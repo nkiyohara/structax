@@ -10,6 +10,7 @@ from scipy import fft, linalg
 from ..errors import Unsupported
 from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
 from .krylov import Krylov
+from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 
@@ -277,15 +278,6 @@ def _scan(step, state, inputs, *, reverse=False):
     return state, outputs
 
 
-def _semiseparable_scan(step, state, *arrays):
-    def advance(carry, rows):
-        (next_state, *outputs), status = step(carry, *rows)
-        return next_state, (*outputs, status)
-
-    final, outputs = _scan(advance, state, arrays)
-    return final, *outputs
-
-
 def _while_loop(condition, step, state):
     while condition(state):
         state = step(state)
@@ -421,18 +413,21 @@ def _split_key(key, *, count):
 class NumPy(Backend):
     """NumPy arrays with SciPy FFT and LAPACK kernels, on eager CPU."""
 
+    def __init__(self):
+        self.kernels = dict(type(self).kernels)
+        initialize_kernels(self, _krylov, np.dtype, scan=_scan)
+
     name = "numpy"
     default_dtype = _REAL
 
     kernels = {
+        "_lti_expm1": np.expm1,
         "levinson": _floating(_bands.levinson),
         "banded_cholesky": _floating(_bands.banded_cholesky),
         "banded_substitution": _floating(_bands.banded_substitution),
         "banded_lu": _floating(_bands.banded_lu),
         "banded_lu_solve": _floating(_bands.banded_lu_solve, positions=(0, 2)),
         "banded_inverse_diagonal": _floating(_bands.banded_inverse_diagonal),
-        "_semiseparable_scan": _semiseparable_scan,
-        "_semiseparable_factor_scan": _semiseparable_scan,
         "fft": _floating(_fft),
         "dst": _floating(_dst),
         "conjugate_gradient": _conjugate_gradient,

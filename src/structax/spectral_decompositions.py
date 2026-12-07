@@ -1,15 +1,14 @@
 """Eigenpairs and thin singular triplets, exact or by a named method."""
 
 from dataclasses import dataclass, replace
-from functools import partial, reduce
+from functools import reduce
 from numbers import Integral
 from operator import and_
-from sys import modules
 from typing import ClassVar, Literal
 
 from . import checks, kernels
 from .answers import Status
-from .backends import by_name, register_kinds, working_dtype
+from .backends import register_kinds, working_dtype
 from .errors import Unsupported
 from .fields import static
 from .ir import ask, check, guard, hold, measure, verify
@@ -443,7 +442,6 @@ def generalized_lobpcg(
 )
 def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG, key: Array):
     """Find the extreme generalized Ritz pairs using actions of both pencil members."""
-    _register_krylov_kernel(generalized_lobpcg)
     n = int(a.shape[0])
     start = _start(a, key, (a.shape[0], _ritz_count(k, n)))
     rtol = tolerance(method, start.dtype)
@@ -757,17 +755,7 @@ def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key
 
 
 def _register_krylov_kernel(operation, *, schur=False):
-    """Connect a region kernel to each loaded backend's Krylov implementation."""
-    for name in ("jax", "numpy", "torch"):
-        if f"structax.backends.{name}" not in modules:
-            continue
-        backend = by_name(name)
-        if operation.__name__ in backend.kernels:
-            continue
-        routine = getattr(backend.kernels["lanczos"].__self__, operation.__name__)
-        if schur:
-            routine = partial(routine, schur=backend.kernels["schur"])
-        backend.kernels.setdefault(operation.__name__, routine)
+    """Compatibility shim for matrix_functions during Wave 1.5 integration."""
 
 
 def _projection_regions(action, start, *, width, **options):
@@ -850,7 +838,6 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
 
 
 def _project(a, vector, steps, *, lanczos):
-    _register_krylov_kernel(arnoldi_projection)
     dtype = working_precision(a, vector)
     vector = kernels.astype(vector, dtype=dtype)
     q, images, count = arnoldi_projection(lambda x: _action(a, x), vector, width=steps)
@@ -929,7 +916,6 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
     if width <= k:
         raise Unsupported("Arnoldi subspace must be larger than k")
 
-    _register_krylov_kernel(restarted_arnoldi, schur=True)
     start = as_original(_start(a, key, a.shape[:1]), _complex_dtype(a))
     retain = min(width - 1, max(k, width // 2))
     values, vectors, iterations = restarted_arnoldi(

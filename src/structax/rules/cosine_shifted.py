@@ -41,7 +41,7 @@ from ..queries import (
     solve,
     working_precision,
 )
-from ..spectral_decompositions import _matrix_array, _register_krylov_kernel
+from ..spectral_decompositions import _matrix_array
 from . import shapes, spectral
 from .closure import as_original
 from .core import Pullback, derivative, fact, factorization, properties_of, reduction, tangent
@@ -486,7 +486,6 @@ def shifted_lanczos(action, b, *, shifts, limits, tolerances, absolute, max_iter
 )
 def shared_shifted_lanczos(a: Operator, vector: Array, shifts, methods):
     """Use one Lanczos recurrence and a separate projected LDLᵀ solve for each shift."""
-    _register_krylov_kernel(shifted_lanczos)
     b = as_original(vector, working_precision(a, vector))
     n = int(a.shape[0])
     budgets = tuple(10 * n if m.max_iterations is None else int(m.max_iterations) for m in methods)

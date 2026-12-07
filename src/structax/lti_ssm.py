@@ -4,13 +4,18 @@ from dataclasses import dataclass, replace
 from math import pi, prod, sqrt
 
 from . import kernels as k
-from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
+from .backends import canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error, tolerance
 from .displacement import CauchyLike
 from .errors import Unsupported
 from .fields import literal_one, static
 from .ir import ask, check, guard
 from .ir.trace import Value
+from .kernels.scans import (
+    length,
+    semiseparable_associative_scan,
+    semiseparable_scan,
+)
 from .operators import (
     Array,
     Dense,
@@ -52,12 +57,6 @@ from .queries import (
 from .rules import shapes
 from .rules.closure import as_original
 from .rules.core import factorization, reduction
-from .semiseparable import (
-    _length,
-    _register_scans,
-    _semiseparable_associative_scan,
-    _semiseparable_scan,
-)
 
 _RECURRENCE = "Structax.LTI.recurrence_toeplitz"
 _TRANSFER = "Structax.LTI.diagonal_transfer_fft"
@@ -94,8 +93,6 @@ class LTIStateSpace(Operator):
         if self.d is not None and self.d.shape != ():
             raise ValueError("feedthrough must be a scalar")
         object.__setattr__(self, "length", _static_size(self.length, "length"))
-        _register_scans(self.b)
-        _register_core_solve(self.b)
 
     @property
     def shape(self):
@@ -154,8 +151,8 @@ class LTIStateSpace(Operator):
         geometric = self.length * k.power(k.maximum(bound, 1), exponent=self.length - 1)
         return (
             geometric
-            * _length(k.astype(self.b, dtype=dtype))
-            * _length(k.astype(self.c, dtype=dtype))
+            * length(k.astype(self.b, dtype=dtype))
+            * length(k.astype(self.c, dtype=dtype))
         ) + k.abs(_feedthrough(self, dtype))
 
 
@@ -235,7 +232,7 @@ def _affine_action(transition, b, c, d, rhs, dtype):
         previous = k.matmul(transfer, state) if dense else transfer[:, None] * state
         return previous + source, state
 
-    final, starts = _semiseparable_associative_scan(
+    final, starts = semiseparable_associative_scan(
         step, state, sources, transfers, block_sources=True, dense_transfers=dense
     )
     states = k.concatenate((starts[1:], final[None]))
@@ -278,7 +275,7 @@ def _scan_action(a, rhs, action, *, inverse=False):
 
     values = first[None]
     if a.length > 1:
-        _, rest = _semiseparable_scan(step, state, rhs[1:])
+        _, rest = semiseparable_scan(step, state, rhs[1:])
         values = k.concatenate((values, rest))
     if inverse:
         values = guard(values, check(valid))
@@ -391,7 +388,7 @@ def _correct_output(a, b, c, d, action):
         updated = k.astype(action(transition, state), dtype=canonical_dtype(state))
         return updated, k.sum(state * b)
 
-    last, column = _semiseparable_scan(step, c, k.arange(c, n=a.length))
+    last, column = semiseparable_scan(step, c, k.arange(c, n=a.length))
     return c - last, k.concatenate((column[:1] + d, column[1:]))
 
 
@@ -404,7 +401,7 @@ def _impulse(a, b, c, d, action):
         state = k.astype(action(a.transition, state), dtype=canonical_dtype(state))
         return state, k.sum(c * state)
 
-    _, tail = _semiseparable_scan(step, b, k.arange(b, n=a.length - 1))
+    _, tail = semiseparable_scan(step, b, k.arange(b, n=a.length - 1))
     return k.concatenate((first, tail))
 
 
@@ -449,69 +446,6 @@ def _core_solve(core, rhs):
     """Solve a stored system with an equation-based derivative and residual check."""
 
 
-def _solve_core(core, rhs, *, linear_solve=None, stop_gradient=None):
-    size = int(core.shape[0])
-    if not size:
-        return rhs, k.all(k.isfinite(rhs))
-    fixed = core if stop_gradient is None else stop_gradient(core)
-    unit = _eye(size, fixed)
-    finite = k.all(k.isfinite(fixed))
-    packed, pivots = k.lu(k.where(finite, fixed, unit))
-    pivots_size = k.abs(k.diagonal(packed))
-    scale = k.max(k.abs(fixed))
-    valid = finite & k.all(
-        k.isfinite(pivots_size) & (pivots_size > tolerance(size, core.dtype) * scale)
-    )
-    packed = k.where(valid, packed, unit)
-    permutation = k.pivots_to_permutation(pivots)
-
-    def substitute(_, source):
-        ordered = k.gather(source, permutation)
-        value = k.solve_triangular(packed, ordered, lower=True, unit=True)
-        return k.solve_triangular(packed, value, lower=False)
-
-    def substitute_transpose(_, source):
-        value = k.solve_triangular(packed, source, lower=False, orientation="transpose")
-        value = k.solve_triangular(packed, value, lower=True, unit=True, orientation="transpose")
-        return k.gather(value, k.inverse_permutation(permutation))
-
-    safe_rhs = k.where(valid, rhs, 0)
-    if linear_solve is None:
-        value = substitute(None, safe_rhs)
-    else:
-        # Differentiate A x = b by solving A dx = db − dA x with the same factors.
-        matrix = k.where(valid, core, unit)
-        value = linear_solve(matrix, safe_rhs, substitute, substitute_transpose)
-    error = backward_error(k.matmul(core, value), value, rhs, k.sum(k.abs(core)))
-    return value, valid & k.all(error <= tolerance(size, core.dtype))
-
-
-def _register_core_solve(like):
-    backend = backend_of(like)
-    if _core_solve.__name__ in backend.kernels:
-        return
-    if backend.name == "jax":
-        from jax.lax import custom_linear_solve, stop_gradient
-
-        def linear_solve(matrix, rhs, substitute, transpose):
-            return custom_linear_solve(lambda x: k.matmul(matrix, x), rhs, substitute, transpose)
-
-        def solve(core, rhs):
-            return _solve_core(core, rhs, linear_solve=linear_solve, stop_gradient=stop_gradient)
-    elif backend.name == "torch":
-        from torch import Tensor
-        from torch.linalg import solve as torch_solve
-
-        def linear_solve(matrix, rhs, _substitute, _transpose):
-            return torch_solve(matrix, rhs)
-
-        def solve(core, rhs):
-            return _solve_core(core, rhs, linear_solve=linear_solve, stop_gradient=Tensor.detach)
-    else:
-        solve = _solve_core
-    backend.kernels.setdefault(_core_solve.__name__, solve)
-
-
 def _dplr_inverse_parts(denominator, u, w, scale):
     """Write (D − U W)⁻¹ = diag(inverse) + left core⁻¹ right."""
     n, rank = map(int, u.shape)
@@ -528,7 +462,7 @@ def _dplr_inverse_parts(denominator, u, w, scale):
 
     # A rank-r update cannot remove more than r zero diagonal pivots.
     retained = min(rank, n)
-    _, indices = _semiseparable_scan(select, gap, k.arange(coordinates, n=retained))
+    _, indices = semiseparable_scan(select, gap, k.arange(coordinates, n=retained))
     active = indices >= 0
     selection = k.eq(coordinates[:, None], indices[None, :])
     unselected = k.eq(k.max(k.astype(selection, dtype="index"), axis=1), 0)
@@ -560,7 +494,7 @@ def _dplr_inverse_parts(denominator, u, w, scale):
 
 def _dplr_resolved(denominator, u, w, value, rhs):
     applied = denominator * value - k.matmul(u, k.matmul(w, value))
-    bound = k.max(k.abs(denominator)) + _length(u) * _length(w)
+    bound = k.max(k.abs(denominator)) + length(u) * length(w)
     error = backward_error(applied, value, rhs, bound)
     return error <= tolerance(denominator.shape[0], denominator.dtype)
 
@@ -747,8 +681,6 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         scaled = half * _diagonal_values(transition, b, dtype)
         return diag((1 + scaled) / (1 - scaled)), dt * b / (1 - scaled)
     if (base := _dplr_indices(transition)) is not None:
-        _register_scans(b)
-        _register_core_solve(b)
         lam, u, w = _dplr_arrays(transition, base, b, dtype, _direct)
         scaled, u = half * lam, half * u
         denominator = 1 - scaled
@@ -763,7 +695,6 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         resolved = _dplr_resolved(denominator, u, w, value, rhs)
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
-        _register_core_solve(b)
         matrix = k.astype(transition.oriented(transition.matrix), dtype=dtype)
         unit = identity(transition.shape[0], dtype)
         scaled = transition * half
@@ -779,25 +710,11 @@ def _lti_expm1(x):
     """Evaluate exp(x) − 1 accurately near zero."""
 
 
-def _register_expm1(like):
-    backend = backend_of(like)
-    if _lti_expm1.__name__ in backend.kernels:
-        return
-    if backend.name == "torch":
-        from torch import expm1
-    elif backend.name == "jax":
-        from jax.numpy import expm1
-    else:
-        from numpy import expm1
-    backend.kernels.setdefault(_lti_expm1.__name__, expm1)
-
-
 def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
     """Discretize a diagonal continuous transition by zero-order hold."""
     b, dt, dtype = _step_inputs(transition, b, dt)
     if not isinstance(transition, (Diagonal, Identity)):
         raise ValueError("zero-order hold needs a diagonal transition")
-    _register_expm1(b)
     lam = _diagonal_values(transition, b, dtype)
     exponent = dt * lam
     zero = k.eq(exponent, 0)
