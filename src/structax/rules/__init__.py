@@ -13,20 +13,12 @@
     tangents        the tangent of each kind of query
 
 `default_rules` holds all of them. To add your own, write a rule with the decorators
-here and pass `rules=sx.rules.default_rules.extend(my_rule)`. A rule body computes with
+here and pass `rules=sx.rules.default_rules.extend(my_rule)`. The API assembles this
+collection from `core_rules` and the structure modules; the package entry point binds
+it and the IR helpers here. A rule body computes with
 `structax.kernels` and uses `ask`, `check`, `verify` and `guard` from `structax.ir`.
 """
 
-from .. import matrix_functions, semiseparable, tiled
-from ..block_banded import rules as block_banded_rules
-from ..displacement import rules as displacement_rules
-from ..hierarchical import rules as hierarchical_rules
-from ..ir import ask, check, guard, measure, norm_witness, verify
-from ..lti_ssm import rules as lti_ssm_rules
-from ..preconditioning import rules as preconditioning_rules
-from ..sparse_direct import rules as sparse_direct_rules
-from ..spectral_decompositions import rules as spectral_decomposition_rules
-from ..tensor_train import rules as tensor_train_rules
 from . import (
     algebra_extra,
     closure,
@@ -64,28 +56,17 @@ from .core import (
     tangent,
 )
 
-default_rules = Rules(
+core_rules = Rules(
     rewrites.rules
     + factorizations.rules
-    + semiseparable.rules
     + closure.rules
     + structured.rules
-    + block_banded_rules
     + schur.rules
-    + tensor_train_rules
-    + lti_ssm_rules
-    + hierarchical_rules
-    + sparse_direct_rules
     + spectral.rules
-    + spectral_decomposition_rules
     + named.rules
     + facts.rules
     + derivatives.rules
     + tangents.rules
-    + matrix_functions.rules
-    + preconditioning_rules
-    + tiled.rules
-    + displacement_rules
     + kron_block.rules
     + algebra_extra.rules
     + polar_wy.rules
@@ -103,6 +84,7 @@ __all__ = [
     "Rules",
     "ask",
     "check",
+    "core_rules",
     "default_rules",
     "derivative",
     "fact",

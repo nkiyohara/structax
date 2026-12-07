@@ -765,61 +765,24 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     return ask(apply(reduce(matmul, factors[:end]), vector), columns=True) if end else vector
 
 
-def _scalar_triangle(a):
-    from ..lti_ssm import LTIStateSpace
-    from ..operators import Triangular
-    from ..semiseparable import SemiseparableTriangular
-    from ..sparse_direct.analysis import SparseTriangular
-
-    return (
-        isinstance(a, (Triangular, SemiseparableTriangular, SparseTriangular))
-        or (isinstance(a, Banded) and _one_sided(a))
-        or isinstance(a, LTIStateSpace)
-        and not a.truncated
-    )
-
-
 @reduction(
     Query,
     where=lambda q: (
-        isinstance(q.operator, Inverse) and not q.offset and _scalar_triangle(q.operator.operand)
+        isinstance(q.operator, Inverse)
+        and not q.offset
+        and q.operator.operand.is_scalar_triangular()
     ),
     proof="Structax.Closure.diagonal_inverse_triangular",
 )
 def diagonal_inverse_triangular(query: Diag) -> Array:
     """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
-    from ..operators import Triangular
-    from ..sparse_direct.analysis import SparseTriangular, _indices, _pattern, stored_values
     from .closure import _checked_reciprocal
 
     a = query.operator.operand
     values = ask(diagonal(a))
     result = _checked_reciprocal(a, values)
-    if isinstance(a, SparseTriangular):
-        entries = stored_values(a)
-        result = guard(result, check(kernels.all(kernels.isfinite(entries))))
-        if not a.unit:
-            rows, _ = _pattern(a)
-            pivots = kernels.gather(values, _indices(rows, entries))
-            result = guard(
-                result,
-                check(
-                    kernels.all(
-                        kernels.abs(pivots) > tolerance(1, values.dtype) * kernels.abs(entries)
-                    )
-                ),
-            )
-    if getattr(a, "unit", False) or not int(a.shape[0]):
-        return result
-    if isinstance(a, Triangular):
-        stored = kernels.tril(a.matrix) if a.lower else kernels.triu(a.matrix)
-        scale = kernels.max(
-            kernels.abs(stored), axis=0 if a.orientation in ("adjoint", "transpose") else 1
-        )
-        result = guard(result, check(resolved(values, scale)))
-    elif isinstance(a, Banded):
-        scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in a.bands))
-        result = guard(result, check(resolved(values, scale)))
+    for valid in a.inverse_diagonal_guards(values, rtol=tolerance(1, values.dtype)):
+        result = guard(result, check(valid))
     return result
 
 

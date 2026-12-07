@@ -11,7 +11,6 @@ from structax import kernels
 from structax.backends import backend_of, by_name, canonical_dtype, providing, register_kinds
 from structax.operators import Dense
 from structax.planner.structure import split
-from structax.preconditioning import _register_adi_backend
 from structax.queries import Apply
 from structax.sparse_direct.kernels import _register_sparse_backend
 
@@ -196,7 +195,6 @@ def test_torch_dtype_dispatch_and_hilbert_pullback():
 def test_torch_kernel_table_and_eager_scalar_operands():
     torch = pytest.importorskip("torch")
     x = torch.tensor([-1.0, 2.0], dtype=torch.float32)
-    _register_adi_backend("torch")
     _register_sparse_backend("torch")
     assert by_name("torch").kernels.keys() == by_name("jax").kernels.keys()
     assert providing("matmul") == (by_name("jax"), by_name("torch"))

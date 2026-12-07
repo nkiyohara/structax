@@ -202,6 +202,20 @@ class SparseTriangular(Leaf):
     lower: bool = static(default=True)
     unit: bool = static(default=False)
 
+    directly_solvable: ClassVar[bool] = True
+
+    def inverse_diagonal_guards(self, values, *, rtol):
+        entries = stored_values(self)
+        guards = (k.all(k.isfinite(entries)),)
+        if self.unit:
+            return guards
+        rows, _ = _pattern(self)
+        pivots = k.gather(values, _indices(rows, entries))
+        return (*guards, k.all(k.abs(pivots) > rtol * k.abs(entries)))
+
+    def is_scalar_triangular(self) -> bool:
+        return True
+
     @property
     def shape(self):
         return self.size

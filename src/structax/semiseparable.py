@@ -112,6 +112,11 @@ class SemiseparableTriangular(Leaf):
     lower: bool = static(default=True)
     chunk_size: int | None = static(default=None)
 
+    directly_solvable: ClassVar[bool] = True
+
+    def is_scalar_triangular(self) -> bool:
+        return True
+
     def __post_init__(self):
         if not isinstance(self.lower, (bool, np.bool_)):
             raise TypeError("lower must be a static Boolean")

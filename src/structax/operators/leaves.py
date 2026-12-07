@@ -67,6 +67,8 @@ class Diagonal(Leaf):
 
     values: Array
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return (self.values.shape[0], self.values.shape[0])
@@ -104,6 +106,8 @@ class Identity(Leaf):
     n: int = static()
     scalar_type: DType = static(default=None)
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return (self.n, self.n)
@@ -133,6 +137,20 @@ class Triangular(Leaf):
     matrix: Array
     lower: bool = static(default=True)
     unit: bool = static(default=False)
+
+    directly_solvable: ClassVar[bool] = True
+
+    def inverse_diagonal_guards(self, values, *, rtol):
+        if self.unit or not int(self.shape[0]):
+            return ()
+        stored = kernels.tril(self.matrix) if self.lower else kernels.triu(self.matrix)
+        scale = kernels.max(
+            kernels.abs(stored), axis=0 if self.orientation in ("adjoint", "transpose") else 1
+        )
+        return (kernels.all(kernels.abs(values) > (rtol * max(values.shape)) * scale),)
+
+    def is_scalar_triangular(self) -> bool:
+        return True
 
     @property
     def shape(self):
@@ -172,6 +190,9 @@ class Orthonormal(Leaf):
 
     matrix: Array
 
+    def is_directly_solvable(self) -> bool:
+        return self.shape[0] == self.shape[1]
+
     @property
     def shape(self):
         return self._size(self.matrix.shape)
@@ -196,6 +217,8 @@ class Permutation(Leaf):
 
     indices: Array = field(metadata={"coordinate": lambda op: op.indices.shape[0]})
     scalar_type: DType = static(default=None, kw_only=True)
+
+    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -529,6 +552,18 @@ class Banded(Leaf):
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
 
+    def is_directly_solvable(self) -> bool:
+        return self.is_scalar_triangular()
+
+    def is_scalar_triangular(self) -> bool:
+        return min(self.offsets) >= 0 or max(self.offsets) <= 0
+
+    def inverse_diagonal_guards(self, values, *, rtol):
+        if not int(self.shape[0]):
+            return ()
+        scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in self.bands))
+        return (kernels.all(kernels.abs(values) > (rtol * max(values.shape)) * scale),)
+
     @property
     def shape(self):
         n = self.bands[0].shape[0] + abs(self.offsets[0])
@@ -584,6 +619,8 @@ class ToeplitzLevinson(Leaf):
     last: Array
     variances: Array
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return (self.last.shape[0],) * 2
@@ -609,6 +646,8 @@ class BandedLU(Leaf):
     lower: int = static()
     upper: int = static()
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return (self.factors.shape[1],) * 2
@@ -626,6 +665,8 @@ class Fourier(Leaf):
 
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
+
+    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -656,6 +697,8 @@ class Sine(Leaf):
 
     n: int = static()
     scalar_type: DType = static(default=None, kw_only=True)
+
+    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):

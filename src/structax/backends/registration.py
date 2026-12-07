@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from .adi import register_adi
 from .core_solve import register_core_solve
 from .displacement import register_displacement
 from .scans import register_scans
@@ -23,3 +24,4 @@ def initialize_kernels(backend, krylov, dtype_of, *, scan):
     register_scans(backend, scan)
     register_displacement(backend, dtype_of)
     register_core_solve(backend, dtype_of)
+    register_adi(backend)

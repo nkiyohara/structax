@@ -60,6 +60,29 @@ class Operator(Structured):
 
     serializable: ClassVar[bool] = True
 
+    directly_solvable: ClassVar[bool] = False
+
+    def is_directly_solvable(self) -> bool:
+        """Whether this structure has a direct solve rule without factorization."""
+        return self.directly_solvable
+
+    def is_structured_block_bidiagonal(self) -> bool:
+        """Whether block bidiagonal rules should preserve the blocks' structure."""
+        return False
+
+    def is_scalar_triangular(self) -> bool:
+        """Whether scalar triangular identities apply to this operator."""
+        return False
+
+    def inverse_diagonal_guards(self, values, *, rtol):
+        """Additional Boolean checks for reciprocal triangular pivots.
+
+        The caller checks the pivots themselves. Implementations check stored
+        entries and pivot scales using the supplied one-entry relative tolerance.
+        Return an iterable of scalar predicates, computed only with kernels.
+        """
+        return ()
+
     bounded: ClassVar[bool] = True
     bound_fields: ClassVar[tuple[str, ...] | None] = None
 
