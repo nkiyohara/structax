@@ -1,0 +1,110 @@
+module
+
+public import Structax.Semiseparable
+public import Mathlib.LinearAlgebra.Matrix.Block
+public import Mathlib.LinearAlgebra.Matrix.SchurComplement
+
+public section
+
+open scoped Matrix BigOperators
+
+namespace Structax.SemiseparableMIMO
+
+variable {R n r p q : Type*} [CommRing R]
+variable [Fintype n] [Fintype r] [Fintype p] [Fintype q]
+
+/-- Eliminating the two auxiliary generator states recovers the original system. -/
+theorem augmented_solve (D : Matrix n n R) (U : Matrix n r R) (P : Matrix n p R)
+    (L : Matrix r n R) (H : Matrix p n R) (x b : n → R) (l : r → R) (h : p → R)
+    (hl : l = L *ᵥ x) (hh : h = H *ᵥ x)
+    (hb : D *ᵥ x + U *ᵥ l + P *ᵥ h = b) :
+    (D + U * L + P * H) *ᵥ x = b := by
+  simpa [Matrix.add_mulVec, Matrix.mulVec_mulVec, hl, hh] using hb
+
+
+/-- Introducing a unit state block preserves the scalar Schur determinant. -/
+lemma augmented_determinant [DecidableEq n] [DecidableEq r]
+    (D : Matrix n n R) (U : Matrix n r R) (L : Matrix r n R) :
+    (Matrix.fromBlocks D U (-L) 1).det = (D + U * L).det := by
+  rw [Matrix.det_fromBlocks_one₂₂, Matrix.mul_neg, sub_neg_eq_add]
+
+/-- Unit-determinant orthogonal row rotations preserve the determinant. -/
+theorem orthogonal_determinant [DecidableEq n]
+    (Q U M : Matrix n n R) (h : Q * M = U) (hQ : Q.det = 1) :
+    M.det = U.det := by
+  rw [← h, Matrix.det_mul, hQ, one_mul]
+
+/-- The diagonal of an inverse is read from coordinate solves. -/
+theorem inverse_diagonal [DecidableEq n] (M : Matrix n n R) (i : n) :
+    (M *ᵥ Pi.single i 1) i = M i i := by
+  simp [Matrix.mulVec, dotProduct, Pi.single_apply]
+
+/-- Independent generator spaces add without cross terms. -/
+theorem generator_sum (u v : r → R) (s t : p → R) :
+    Sum.elim u s ⬝ᵥ Sum.elim v t = u ⬝ᵥ v + s ⬝ᵥ t := by
+  simp [dotProduct, Fintype.sum_sum_type]
+
+omit [CommRing R] [Fintype n] in
+/-- Replacing an operator by its exact combined generators preserves every query. -/
+theorem through_generators {α : Type*} (f : Matrix n n R → α)
+    (A B : Matrix n n R) (h : A = B) : f A = f B := congrArg f h
+
+omit [Fintype p] in
+/-- Dense affine matrix steps form an associative operation, with their usual action. -/
+theorem affine_prefix :
+    let compose : (Matrix r r R × Matrix r p R) → (Matrix r r R × Matrix r p R) →
+        (Matrix r r R × Matrix r p R) := fun x y ↦ (y.1 * x.1, y.1 * x.2 + y.2)
+    (∀ x y z, compose (compose x y) z = compose x (compose y z)) ∧
+      (∀ x y (s : Matrix r p R),
+        (compose x y).1 * s + (compose x y).2 = y.1 * (x.1 * s + x.2) + y.2) := by
+  dsimp only
+  constructor
+  · intro x y z
+    apply Prod.ext <;> simp [Matrix.mul_add, Matrix.mul_assoc, add_assoc]
+  · intro x y s
+    simp [Matrix.mul_add, Matrix.mul_assoc, add_assoc]
+
+omit [Fintype q] in
+/-- Closing the feedback through the diagonal block gives the exact inverse recurrence. -/
+theorem inverse_recurrence [DecidableEq p]
+    (A : Matrix r r R) (B : Matrix r p R) (C : Matrix p r R)
+    (D E : Matrix p p R) (hDE : D * E = 1) (s : Matrix r q R) (y : Matrix p q R) :
+    let x := E * (y - C * s)
+    C * s + D * x = y ∧
+      A * s + B * x = (A - B * E * C) * s + B * E * y := by
+  dsimp only
+  constructor
+  · rw [← Matrix.mul_assoc, hDE, Matrix.one_mul]
+    abel
+  · simp only [Matrix.mul_sub, Matrix.sub_mul, Matrix.mul_assoc]
+    abel
+
+/-- A lower block triangle's determinant multiplies its diagonal-block determinants. -/
+theorem block_determinant [DecidableEq n] [DecidableEq p]
+    (A : Matrix n n R) (B : Matrix p n R) (D : Matrix p p R) :
+    (Matrix.fromBlocks A 0 B D).det = A.det * D.det :=
+  Matrix.det_fromBlocks_zero₁₂ A B D
+
+omit [Fintype n] [Fintype p] in
+/-- The diagonal of a lower block triangle concatenates its diagonal blocks. -/
+theorem block_diagonal (A : Matrix n n R) (B : Matrix p n R) (D : Matrix p p R) :
+    (Matrix.fromBlocks A 0 B D).diag = Sum.elim A.diag D.diag := by
+  funext i
+  cases i <;> rfl
+
+/-- Inverses of the diagonal blocks are the diagonal blocks of the triangular inverse. -/
+theorem block_inverse_diagonal [DecidableEq n] [DecidableEq p]
+    (A E : Matrix n n R) (D F : Matrix p p R) (B : Matrix p n R)
+    (hA : A * E = 1) (hD : D * F = 1) :
+    Matrix.fromBlocks A 0 B D * Matrix.fromBlocks E 0 (-(F * B * E)) F = 1 := by
+  rw [Matrix.fromBlocks_multiply]
+  simp only [Matrix.mul_zero, Matrix.zero_mul, add_zero, zero_add, hA, hD,
+    Matrix.mul_neg, ← Matrix.mul_assoc, Matrix.one_mul]
+  simp
+
+/-- Positive block determinant factors turn products into sums of logarithms. -/
+theorem block_logdet {ι : Type*} [Fintype ι] (d : ι → ℝ) (h : ∀ i, 0 < d i) :
+    Real.log (∏ i, d i) = ∑ i, Real.log (d i) :=
+  Real.log_prod (fun i _ ↦ (h i).ne')
+
+end Structax.SemiseparableMIMO

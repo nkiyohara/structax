@@ -1,5 +1,7 @@
 """LTI state-space transformations and numerical algorithms."""
 
+import numpy as np
+
 from ... import kernels as k
 from ...errors import Unsupported
 from ...ir import ask
@@ -48,10 +50,13 @@ def _constant_diagonal(a):
     return k.conj(value) if a.orientation in _CONJUGATED else value
 
 
-def _step_inputs(transition, b, dt):
+def _step_inputs(transition, b, dt, *, matrix_input=False):
     if not isinstance(transition, Operator):
         raise TypeError("transition must be a Structax operator")
-    b = array_input(b, 1)
+    dimensions = len(np.shape(b)) if matrix_input else 1
+    if dimensions not in (1, 2):
+        raise ValueError("input must be a vector or a matrix")
+    b = array_input(b, dimensions)
     dt = _scalar(dt, b)
     if transition.shape != (b.shape[0], b.shape[0]):
         raise ValueError("transition must be square and match b")
@@ -98,12 +103,27 @@ def _lti_expm1(x):
 
 
 def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
-    """Discretize a diagonal continuous transition by zero-order hold."""
-    b, dt, dtype = _step_inputs(transition, b, dt)
+    """Discretize diagonal, DPLR or dense transitions exactly by zero-order hold."""
+    b, dt, dtype = _step_inputs(transition, b, dt, matrix_input=True)
     if not isinstance(transition, (Diagonal, Identity)):
-        raise ValueError("zero-order hold needs a diagonal transition")
+        from ...kernels.semisep_mimo import semisep_matrix_exponential
+
+        if not isinstance(transition, Dense) and _dplr_indices(transition) is None:
+            raise ValueError("zero-order hold needs a diagonal, DPLR, or dense transition")
+        vector = len(b.shape) == 1
+        inputs = b[:, None] if vector else b
+        r, p = inputs.shape
+        matrix = k.astype(_direct(transition, _eye(r, k.astype(b, dtype=dtype))), dtype=dtype)
+        top = k.concatenate((matrix, k.astype(inputs, dtype=dtype)), axis=1)
+        bottom = k.zeros((p, r + p), dtype=dtype, like=b)
+        exponential = semisep_matrix_exponential(
+            k.astype(dt, dtype=dtype) * k.concatenate((top, bottom))
+        )
+        discrete_b = exponential[:r, r:]
+        return Dense(exponential[:r, :r]), discrete_b[:, 0] if vector else discrete_b
     lam = _diagonal_values(transition, b, dtype)
     exponent = dt * lam
     zero = k.eq(exponent, 0)
     ratio = _lti_expm1(exponent) / k.where(zero, 1, exponent)
-    return diag(k.exp(exponent)), dt * b * k.where(zero, 1 + exponent / 2, ratio)
+    scale = dt * k.where(zero, 1 + exponent / 2, ratio)
+    return diag(k.exp(exponent)), b * (scale[:, None] if len(b.shape) == 2 else scale)

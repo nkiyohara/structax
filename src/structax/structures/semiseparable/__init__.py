@@ -10,8 +10,11 @@ from .algorithms import (
     semiseparable_scan as semiseparable_scan,
 )
 from .operators import (
+    BlockSemiseparable,
     Semiseparable,
+    SemiseparableQR,
     SemiseparableTriangular,
+    block_causal_ssm,
     causal_ssm,
     semiseparable,
     semiseparable_triangular,
@@ -22,6 +25,7 @@ from .rules import (
     diagonal_inv_semiseparable,
     diagonal_semiseparable,
     empty_semiseparable,
+    factor_semiseparable_general,
     fuse_semiseparable_bands,
     logabsdet_semiseparable_triangular,
     logdet_semiseparable_triangular,
@@ -48,7 +52,10 @@ def _semiseparable_scan(*args, **kwargs):
 
 
 __all__ = [
+    "BlockSemiseparable",
+    "block_causal_ssm",
     "Semiseparable",
+    "SemiseparableQR",
     "SemiseparableTriangular",
     "causal_ssm",
     "semiseparable",
@@ -65,6 +72,7 @@ __all__ = [
     "logdet_semiseparable_triangular",
     "diagonal_inv_semiseparable",
     "fuse_semiseparable_bands",
+    "factor_semiseparable_general",
     "empty_semiseparable",
     "sum_semiseparable_diagonal",
     "shifted_semiseparable_form",

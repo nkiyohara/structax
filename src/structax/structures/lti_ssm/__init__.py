@@ -12,6 +12,7 @@ from .rules import (
     query_lti_toeplitz,
     rules,
     slogdet_lti,
+    solve_lti_parallel,
     solve_lti_scan,
     trace_lti,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "diagonal_lti",
     "trace_lti",
     "solve_lti_scan",
+    "solve_lti_parallel",
     "lti_diagonal_to_toeplitz",
     "lti_dplr_to_toeplitz",
     "lti_impulse_to_toeplitz",

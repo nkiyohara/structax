@@ -409,3 +409,164 @@ def inverse_diagonal(factor, result_dtype):
         diagonal = k.real(pivots)
     valid = _valid_pivots(pivots) & k.all(k.isfinite(diagonal) & (diagonal >= 0))
     return guard(_cast(diagonal, result_dtype), check(valid))
+
+
+def _full_steps(transitions, n, rank, like, dtype):
+    unit = k.one_hot(k.arange(like, n=rank), n=rank, dtype=dtype)
+    if transitions is None:
+        return k.broadcast_to(unit, shape=(max(0, n - 1), rank, rank))
+    transitions = _cast(transitions, dtype)
+    return transitions[:, :, None] * unit if _steps(transitions) else transitions
+
+
+def general_band(a, dtype):
+    """Embed both generator recurrences in a banded system with unit state pivots.
+
+    The Schur complement on the scalar coordinates is exactly the original
+    operator. Its determinant is unchanged. Band QR costs O(n (rL+rU+1)^3)
+    and stores O(n (rL+rU+1)^2) entries, including dense transitions.
+    """
+    sides = a._sides()[::-1] if _transposed(a) else a._sides()
+    (u, v, t), (p, q, z) = tuple(tuple(_cast(x, dtype) for x in side) for side in sides)
+    n, rl, ru = map(int, (a.shape[0], u.shape[1], p.shape[1]))
+    stride = 1 + rl + ru
+    t = _full_steps(t, n, rl, u, dtype)
+    z = _full_steps(z, n, ru, p, dtype)
+
+    def zero(rows, cols):
+        return k.zeros((n, rows, cols), dtype=dtype, like=u)
+
+    def unit(rank):
+        eye = k.one_hot(k.arange(u, n=rank), n=rank, dtype=dtype)
+        return k.broadcast_to(eye, shape=(n, rank, rank))
+
+    diagonal = _cast(_diagonal(a), dtype)
+    center = k.concatenate(
+        (
+            k.concatenate((diagonal[:, None, None], u[:, None, :], p[:, None, :]), axis=2),
+            k.concatenate((zero(rl, 1), unit(rl), zero(rl, ru)), axis=2),
+            k.concatenate((zero(ru, 1), zero(ru, rl), unit(ru)), axis=2),
+        ),
+        axis=1,
+    )
+    tv = k.matmul(t, v[:-1, :, None])
+    zq = k.matmul(z, q[1:, :, None])
+    left = k.concatenate(
+        (
+            zero(1, stride),
+            k.concatenate((-k.pad(tv, before=1), -k.pad(t, before=1), zero(rl, ru)), axis=2),
+            zero(ru, stride),
+        ),
+        axis=1,
+    )
+    right = k.concatenate(
+        (
+            zero(1 + rl, stride),
+            k.concatenate((-k.pad(zq, after=1), zero(ru, rl), -k.pad(z, after=1)), axis=2),
+        ),
+        axis=1,
+    )
+    blocks = k.reshape(k.concatenate((left, center, right), axis=2), shape=(n * stride, 3 * stride))
+    # Translate three neighboring blocks to diagonals relative to each row.
+    half = 2 * stride - 1
+    row = k.arange(u, n=n * stride)
+    local = k.reshape(k.broadcast_to(k.arange(u, n=stride), shape=(n, stride)), shape=(n * stride,))
+    offset = k.arange(u, n=2 * half + 1) - half
+    column = local[:, None] + offset + stride
+    valid = (column >= 0) & (column < 3 * stride)
+    clipped = k.maximum(0, k.where(column < 3 * stride, column, 3 * stride - 1))
+    indices = row[:, None] * (3 * stride) + clipped
+    band = k.gather(k.reshape(blocks, shape=(n * stride * 3 * stride,)), indices)
+    return k.where(valid, band, 0), stride
+
+
+def general_qr(a, dtype):
+    from ...kernels.semisep_mimo import semisep_banded_qr
+
+    band, stride = general_band(a, dtype)
+    return (*semisep_banded_qr(band), stride)
+
+
+def general_substitute(factors, vector, *, transposed=False):
+    from ...kernels.semisep_mimo import semisep_qr_substitute
+
+    upper, cosine, sine, valid, stride = factors
+    rhs = vector[:, None] if len(vector.shape) == 1 else vector
+    padding = k.zeros((rhs.shape[0], stride - 1, rhs.shape[1]), dtype=rhs.dtype, like=rhs)
+    extended = k.reshape(
+        k.concatenate((rhs[:, None, :], padding), axis=1), shape=(upper.shape[0], rhs.shape[1])
+    )
+    result = semisep_qr_substitute(upper, cosine, sine, extended, transposed=transposed)[::stride]
+    result = result[:, 0] if len(vector.shape) == 1 else result
+    return guard(result, check(valid & k.all(k.isfinite(result))))
+
+
+def block_data(a, dtype):
+    """Read an oriented block recurrence in its traversal order."""
+    transition, b, c, d = tuple(_cast(x, dtype) for x in (a.transitions, a.b, a.c, a.d))
+    if a.orientation in ("conjugate", "adjoint"):
+        transition, b, c, d = tuple(k.conj(x) for x in (transition, b, c, d))
+    if _transposed(a):
+        transition, b, c, d = tuple(k.flip(_transpose(x)) for x in (transition, c, b, d))
+    return transition, b, c, d
+
+
+def block_action(a, vector, *, inverse=False):
+    from ...kernels.semisep_mimo import matrix_affine_prefix, mimo_block_solve
+
+    dtype = (
+        working_dtype(a.dtype, canonical_dtype(vector))
+        if inverse
+        else promote_dtypes(a.dtype, canonical_dtype(vector))
+    )
+    transition, b, c, d = block_data(a, dtype)
+    n = int(b.shape[0])
+    vector_rhs = len(vector.shape) == 1
+    columns = 1 if vector_rhs else vector.shape[1]
+    inputs = k.reshape(_cast(vector, dtype), shape=(n, d.shape[2], columns))
+    if _transposed(a):
+        inputs = k.flip(inputs)
+    if inverse:
+        solved, valid = mimo_block_solve(d, k.concatenate((inputs, c), axis=2))
+        inputs, response = solved[:, :, :columns], solved[:, :, columns:]
+        transition = transition - k.matmul(b, response)
+    source = k.matmul(b, inputs)
+    starts = matrix_affine_prefix(transition, source)
+    values = (
+        inputs - k.matmul(response, starts)
+        if inverse
+        else k.matmul(c, starts) + k.matmul(d, inputs)
+    )
+    if _transposed(a):
+        values = k.flip(values)
+    shape = (a.shape[0],) if vector_rhs else (a.shape[0], columns)
+    values = k.reshape(values, shape=shape)
+    return guard(values, check(valid)) if inverse else values
+
+
+def parallel_triangle(triangle, vector):
+    """Close the scalar pivot feedback, then scan dense affine transitions."""
+    from ...kernels.semisep_mimo import matrix_affine_prefix
+
+    dtype = working_dtype(triangle.dtype, canonical_dtype(vector))
+    (reverse,) = _directions(triangle)
+    u, v, t = _ordered(triangle._sides()[0], reverse, dtype)
+    n, rank = map(int, u.shape)
+    pivots = _cast(_diagonal(triangle), dtype)
+    pivots = k.flip(pivots) if reverse else pivots
+    rhs = _cast(vector, dtype)
+    rhs = rhs[:, None] if len(rhs.shape) == 1 else rhs
+    rhs = k.flip(rhs) if reverse else rhs
+    t = _full_steps(t, n, rank, u, dtype)
+    unit = k.one_hot(k.arange(u, n=rank), n=rank, dtype=dtype)
+    t = k.concatenate((t, unit[None])) if n else t
+    valid = _valid_pivots(pivots)
+    divisor = k.where(k.ne(pivots, 0), pivots, 1)
+    response = u / divisor[:, None]
+    source = rhs / divisor[:, None]
+    transfer = t - k.matmul(t, v[:, :, None] * response[:, None, :])
+    injection = k.matmul(t, v[:, :, None] * source[:, None, :])
+    starts = matrix_affine_prefix(transfer, injection)
+    values = source - k.sum(response[:, :, None] * starts, axis=1)
+    values = k.flip(values) if reverse else values
+    return guard(values[:, 0] if len(vector.shape) == 1 else values, check(valid))
