@@ -16,6 +16,7 @@ from ...operators import (
     Inverse,
     Operator,
     Product,
+    Selection,
     Stack,
     Sum,
     diag,
@@ -28,6 +29,7 @@ from ...queries import (
     Diag,
     LeastSquares,
     LogDet,
+    Matrix,
     Query,
     SLogDet,
     Trace,
@@ -41,7 +43,15 @@ from ...queries import (
 )
 from ...rules import shapes
 from ...rules.closure_parts import determinant_of_part
-from ...rules.core import factorization, properties_of, reduction, rewrite
+from ...rules.core import (
+    Pullback,
+    derivative,
+    factorization,
+    properties_of,
+    reduction,
+    rewrite,
+    tangent,
+)
 from ...rules.forwarding import as_original, forward_query
 from ...rules.structured import banded_lu
 from . import algorithms
@@ -57,7 +67,7 @@ from .algorithms import (
     _packed_layout,
     _selected_diagonal,
 )
-from .operators import BandedQ, BlockBanded, BlockBidiagonal, CyclicReduction, _cast
+from .operators import BandedQ, BlockBanded, BlockBidiagonal, CyclicReduction, InverseBlocks, _cast
 
 _BANDED = "Golub & Van Loan, Matrix Computations, 4th ed., §4.3"
 _CYCLIC = "B. L. Buzbee, G. H. Golub and C. W. Nielson, SIAM J. Numer. Anal. 7 (1970)"
@@ -270,6 +280,161 @@ def solve_cyclic_reduction(
 ) -> Array:
     """Eliminate all odd block rows together and recover them after solving the even rows."""
     return algorithms.solve_cyclic_reduction(a, vector, method, key)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=_is_block_tridiagonal_inverse,
+    proof="Structax.BandedSpectral.block_cyclic_solve",
+    reference=_CYCLIC,
+)
+def solve_block_cyclic_auto(a: Inverse, vector: Array) -> Array:
+    """Cost odd-even elimination alongside sequential block substitution."""
+    return algorithms.parallel_solve(a.operand, vector)
+
+
+@reduction(
+    SLogDet,
+    where=_is_tridiagonal,
+    proof="Structax.BandedSpectral.block_cyclic_det",
+    reference=_CYCLIC,
+)
+def slogdet_block_cyclic(a: BlockBanded) -> tuple[Array, Array]:
+    """Multiply all eliminated pivot determinants."""
+    return algorithms.parallel_slogdet(a)
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    where=_is_tridiagonal,
+    proof="Structax.BandedSpectral.block_cyclic_det",
+    reference=_CYCLIC,
+)
+def logdet_block_cyclic(a: BlockBanded) -> Array:
+    """Sum positive cyclic-reduction pivot logarithms."""
+    return algorithms.parallel_slogdet(a)[1]
+
+
+@reduction(
+    Diag,
+    where=lambda a: (
+        isinstance(a.operand, BlockBanded)
+        and a.operand.blocks[0] == a.operand.blocks[1] > 0
+        and a.operand.bands[0].shape[1] == a.operand.bands[0].shape[2]
+    ),
+    proof="Structax.BandedSpectral.block_cyclic_selected",
+    reference=_SELECTED,
+)
+def selected_inverse_block_cyclic(a: Inverse, offset: int) -> Array:
+    """Extract scalar diagonals within the selected inverse block envelope."""
+    return algorithms.parallel_selected_diagonal(a.operand, offset)
+
+
+@reduction(
+    InverseBlocks, proof="Structax.BandedSpectral.block_cyclic_selected", reference=_SELECTED
+)
+def selected_inverse_blocks(a: BlockBanded, offset: int) -> Array:
+    """Return every inverse block on a requested diagonal of the band envelope."""
+    return algorithms.selected_blocks(a, offset)
+
+
+def _selected_inverse_slice(a):
+    if len(a.factors) != 3:
+        return False
+    left, middle, right = a.factors
+    if not (
+        isinstance(left, Selection)
+        and isinstance(right, Selection)
+        and left.interval is not None
+        and right.interval is not None
+        and left.orientation in ("plain", "conjugate")
+        and right.orientation in ("adjoint", "transpose")
+        and isinstance(middle, Inverse)
+        and isinstance(middle.operand, BlockBanded)
+    ):
+        return False
+    base = middle.operand
+    width = base.bands[0].shape[1]
+    if base.shape[0] != base.shape[1] or width != base.bands[0].shape[2]:
+        return False
+    i, end_i = left.interval
+    j, end_j = right.interval
+    envelope = max(map(abs, base.offsets))
+    return (
+        i < end_i
+        and j < end_j
+        and max(abs(i // width - (end_j - 1) // width), abs(j // width - (end_i - 1) // width))
+        <= envelope
+    )
+
+
+@reduction(
+    Matrix,
+    where=_selected_inverse_slice,
+    proof="Structax.BandedSpectral.block_cyclic_selected",
+    reference=_SELECTED,
+)
+def selected_inverse_entries(a: Product) -> Array:
+    """Read a contiguous inverse slice lying inside the selected block envelope."""
+    left, middle, right = a.factors
+    base = middle.operand
+    width = int(base.bands[0].shape[1])
+    bands = {}
+    rows = []
+    for i in range(*left.interval):
+        entries = []
+        for j in range(*right.interval):
+            bi, ri = divmod(i, width)
+            bj, rj = divmod(j, width)
+            offset = bj - bi
+            if offset not in bands:
+                bands[offset] = ask(InverseBlocks(operator=base, offset=offset))
+            entries.append(bands[offset][min(bi, bj), ri, rj])
+        rows.append(k.concatenate(tuple(v[None] for v in entries)))
+    valid = left.index_status()
+    return guard(k.concatenate(tuple(row[None] for row in rows)), valid, right.index_status())
+
+
+def _inverse_block_columns(query):
+    a = query.operator
+    width = int(a.bands[0].shape[1])
+    for t in range(int(a.blocks[0]) - abs(query.offset)):
+        i, j = t + max(-query.offset, 0), t + max(query.offset, 0)
+        columns = k.arange(a.bands[0], n=width) + j * width
+        rhs = k.transpose(k.one_hot(columns, n=int(a.shape[0]), dtype=working_precision(a)))
+        yield i * width, ask(solve(a, rhs))
+
+
+@tangent(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
+def inverse_blocks_tangent(query, value, d):
+    """Differentiate A X = E on each requested block column."""
+    width = int(query.operator.bands[0].shape[1])
+    blocks = []
+    for start, columns in _inverse_block_columns(query):
+        change = d(lambda q: ask(apply(q.operator, columns)))
+        solution = ask(solve(query.operator, -change))
+        blocks.append(solution[start : start + width])
+    return k.concatenate(tuple(block[None] for block in blocks))
+
+
+@derivative(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
+def inverse_blocks_pullback(query, value, cotangent):
+    """Transpose the selected inverse equation using adjoint block solves."""
+    width = int(query.operator.bands[0].shape[1])
+    fixed = []
+    for t, (start, columns) in enumerate(_inverse_block_columns(query)):
+        seed = k.pad(cotangent[t], before=start, after=int(query.operator.shape[0]) - start - width)
+        fixed.append((columns, ask(solve(query.operator.H, seed))))
+
+    def scalar(operator):
+        return -sum(
+            k.real(k.sum(k.conj(adjoint) * ask(apply(operator, columns))))
+            for columns, adjoint in fixed
+        )
+
+    return Pullback({}, scalar)
 
 
 _QR = "S. Olver and A. Townsend, A Fast and Well-Conditioned Spectral Method, SIAM Rev. 55 (2013)"
@@ -530,6 +695,14 @@ def block_closure_form(a: Sum | Product, forms: Any) -> Operator:
 
 
 rules = (
+    selected_inverse_entries,
+    inverse_blocks_tangent,
+    inverse_blocks_pullback,
+    selected_inverse_blocks,
+    solve_block_cyclic_auto,
+    slogdet_block_cyclic,
+    logdet_block_cyclic,
+    selected_inverse_block_cyclic,
     diagonal_block_bidiagonal,
     trace_block_bidiagonal,
     diagonal_inv_block_bidiagonal,

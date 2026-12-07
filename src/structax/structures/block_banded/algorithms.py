@@ -669,3 +669,82 @@ def _aligned_product(a):
         and all(p.shape[1] == q.shape[0] for p, q in zip(x.blocks, y.blocks, strict=True))
         for x, y in zip(a.factors, a.factors[1:])
     )
+
+
+def parallel_solve(a, vector):
+    """Backend odd-even elimination with a logarithmic-depth work declaration."""
+    from ...kernels.banded_spectral import block_cyclic_solve
+
+    dtype = working_precision(a, vector)
+    lower, diagonal, upper = _tridiagonal(a, dtype)
+    rhs = k.reshape(_cast(vector, dtype), shape=(*diagonal.shape[:2], prod(vector.shape[1:])))
+    value, valid = block_cyclic_solve(
+        lower, diagonal, upper, rhs, positive=positive_definite in properties_of(a)
+    )
+    return guard(k.reshape(value, shape=vector.shape), check(valid))
+
+
+def parallel_slogdet(a):
+    """A geometric series of independent pivots gives the determinant."""
+    from ...kernels.banded_spectral import block_cyclic_slogdet
+
+    phase, value, valid = block_cyclic_slogdet(
+        *_tridiagonal(a, working_precision(a)), positive=positive_definite in properties_of(a)
+    )
+    status = check(valid)
+    return guard(phase, status), guard(value, status)
+
+
+def parallel_selected_diagonal(a, offset):
+    """Read scalar inverse diagonals from selected block diagonals."""
+    from ...errors import Unsupported
+    from .operators import InverseBlocks
+
+    width = int(a.bands[0].shape[1])
+    if abs(offset) > max(map(abs, a.offsets)) * width:
+        raise Unsupported("selected inverse diagonal exceeds the block envelope")
+    n = int(a.shape[0])
+    bands, values = {}, []
+    for t in range(n - abs(offset)):
+        i, j = t + max(-offset, 0), t + max(offset, 0)
+        bi, ri = divmod(i, width)
+        bj, rj = divmod(j, width)
+        block_offset = bj - bi
+        if block_offset not in bands:
+            bands[block_offset] = ask(InverseBlocks(operator=a, offset=block_offset))
+        values.append(bands[block_offset][min(bi, bj), ri, rj])
+    return _stack(values)
+
+
+def selected_blocks(a, offset):
+    """Reblock a wider envelope, then read its selected inverse entries."""
+    from ...kernels.banded_spectral import block_cyclic_selected, reblock_bands
+
+    width = int(a.bands[0].shape[1])
+    group = max(1, max(map(abs, a.offsets)))
+    bands = dict(a._bands())
+    coarse_width = group * width
+    if group == 1:
+        triple = _tridiagonal(a, working_precision(a))
+    else:
+        triple = reblock_bands(
+            *(_cast(x, working_precision(a)) for x in bands.values()),
+            offsets=tuple(bands),
+            n=int(a.shape[0]),
+            width=coarse_width,
+            block_width=width,
+        )
+    diagonal, below, above, valid = block_cyclic_selected(
+        *triple, positive=positive_definite in properties_of(a)
+    )
+    # Each requested small block belongs to one diagonal or adjacent coarse block.
+    blocks = []
+    for t in range(int(a.blocks[0]) - abs(offset)):
+        i, j = t + max(-offset, 0), t + max(offset, 0)
+        bi, ri = divmod(i, group)
+        bj, rj = divmod(j, group)
+        data = diagonal if bi == bj else below if bi > bj else above
+        blocks.append(
+            data[min(bi, bj), ri * width : (ri + 1) * width, rj * width : (rj + 1) * width]
+        )
+    return guard(_stack(blocks), check(valid))
