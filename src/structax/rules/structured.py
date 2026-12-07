@@ -245,6 +245,7 @@ def _banded_triangle(a: Inverse) -> bool:
 
 @reduction(
     Apply,
+    batchable=True,
     where=_banded_triangle,
     reference="Golub & Van Loan, §4.3",
     proof="Structax.Closure.solve_triangular",
@@ -267,7 +268,9 @@ def _inverse_of_banded_lu(a: Inverse) -> bool:
     return isinstance(a.operand, BandedLU)
 
 
-@reduction(Apply, where=_inverse_of_banded_lu, proof="Structax.Structured.banded_lu_solve")
+@reduction(
+    Apply, batchable=True, where=_inverse_of_banded_lu, proof="Structax.Structured.banded_lu_solve"
+)
 def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     """A⁻¹ x from the pivoted banded LU factorization of A, in its orientation."""
     f = a.operand
@@ -409,6 +412,7 @@ def levinson(a: Toeplitz) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, ToeplitzLevinson),
     proof="Structax.Structured.gohberg_semencul",
     reference=(
@@ -499,7 +503,8 @@ def _block_query(query):
     )
 
 
-@reduction(Query, where=_block_query, proof="Structax.Structured.blockwise")
+# The stack map reduces child statuses across RHS columns.
+@reduction(Query, batchable=False, where=_block_query, proof="Structax.Structured.blockwise")
 def blockwise(query: Query) -> Any:
     """A query on a direct sum of blocks is the same query on each block, combined: a
     product is a product per block, a determinant a sum of logs, a diagonal a
@@ -747,6 +752,7 @@ def _contraction_ranges(a):
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: next(_contraction_ranges(a), None) is not None,
     proof="Structax.Structured.apply_selection_contraction",
 )

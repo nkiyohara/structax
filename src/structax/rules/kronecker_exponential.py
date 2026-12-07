@@ -71,6 +71,7 @@ def _axis_exp(axis, weight, form, name):
 
 @reduction(
     Apply,
+    batchable=True,
     where=_independent_exponential,
     forms=_exponential_axis_forms,
     proof=_EXP,

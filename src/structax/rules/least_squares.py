@@ -19,6 +19,8 @@ def _no_truncation(rtol, rank):
 
 @reduction(
     LeastSquares,
+    # The stack map reduces child statuses across RHS columns.
+    batchable=False,
     where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
     proof="Structax.SamplingLsq.lstsq_stack",
 )
@@ -99,6 +101,7 @@ def _recover(r, top, head, shared_fit):
 
 @reduction(
     LeastSquares,
+    batchable=True,
     where=_coupled,
     forms=_coupled_forms,
     proof="Structax.SamplingLsq.coupled_qr",

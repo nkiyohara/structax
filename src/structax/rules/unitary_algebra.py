@@ -48,7 +48,7 @@ def unitary_adjoint_pair(a: Product):
     return (a.factors[0],)
 
 
-@reduction(Apply, when=_unitary_pair, where=_pair, proof=_CANCEL)
+@reduction(Apply, batchable=True, when=_unitary_pair, where=_pair, proof=_CANCEL)
 def apply_unitary_cancellation(a: Product, vector):
     """U Uᴴ and Uᴴ U both act as identity for square unitary U."""
     return identity(a.shape[0], a.dtype).matvec(vector)
@@ -71,7 +71,7 @@ def _unitary_pair_choices(a):
                 yield ("unitary factor", left), i
 
 
-@reduction(Apply, choices=_unitary_pair_choices, proof=_CANCEL)
+@reduction(Apply, batchable=True, choices=_unitary_pair_choices, proof=_CANCEL)
 def apply_product_with_unitary_pair(a: Product, vector, *, choice):
     """An adjacent unitary pair in a product acts as identity."""
     before, pair, after = (

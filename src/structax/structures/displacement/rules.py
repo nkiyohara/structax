@@ -117,6 +117,7 @@ def gko_lu(a: CauchyLike | Toeplitz) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, GKOFactor),
     proof="Structax.Displacement.gko_solve",
     reference=_GKO,

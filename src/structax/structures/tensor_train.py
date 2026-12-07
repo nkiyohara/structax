@@ -295,13 +295,14 @@ def _tt_closure_requests(a):
 
 @reduction(
     (Apply, Diag, Trace),
+    batchable=True,
     forms=_tt_closure_requests,
     where=lambda q: bool(_tt_closure_requests(q.operator)),
     proof="Structax.Closure.through_a_form",
 )
 def through_tensor_train_closure(query: Query, forms: Any) -> Array:
     """Contract an exact tensor-train closure when cheaper than its separate actions."""
-    return ask(replace(query, operator=forms[0]))
+    return ask(replace(query, operator=forms[0]), columns=True)
 
 
 def _trace_pair(a):

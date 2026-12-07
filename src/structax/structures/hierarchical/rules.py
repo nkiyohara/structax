@@ -60,6 +60,7 @@ def hodlr_cholesky(a: HODLR) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, HODLRFactor),
     proof="Structax.Hierarchical.hodlr_root_solve",
 )
@@ -93,6 +94,7 @@ def hss_ulv(a: HSS) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, HSSULV),
     proof="Structax.Hierarchical.hss_ulv_solve",
 )

@@ -120,7 +120,7 @@ def pseudoinverse_fit(a: Pseudoinverse, vector: Array) -> LeastSquares:
     return LeastSquares(operator=a.operand, vector=vector, rtol=a.rtol, rank=a.rank)
 
 
-@reduction(Apply, proof="Structax.Spectral.lstsq_isometric", reference=PENROSE)
+@reduction(Apply, batchable=True, proof="Structax.Spectral.lstsq_isometric", reference=PENROSE)
 def apply_pseudoinverse(a: Pseudoinverse, vector: Array) -> Array:
     """A⁺ b is the minimum-norm least-squares fit of A x to b."""
     value = ask(pseudoinverse_fit(a, vector), columns=True)
@@ -142,6 +142,7 @@ def isometric_from_unitary_eigen(a: Operator, forms: Any) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     forms=lambda a: _isometric_form(a.operand),
     proof="Structax.Spectral.null_projector",
     reference=PENROSE,
@@ -158,7 +159,9 @@ def apply_null_space(a: NullSpace, forms: Any, vector: Array) -> Array:
     return as_original(vector - projected, apply(a, vector).result(frozenset())[1])
 
 
-@reduction(LeastSquares, forms=_isometric_form, proof="Structax.Spectral.lstsq_isometric")
+@reduction(
+    LeastSquares, batchable=True, forms=_isometric_form, proof="Structax.Spectral.lstsq_isometric"
+)
 def least_squares_isometric(
     a: Operator, forms: Any, vector: Array, rtol: float | None, rank: int | None
 ) -> Array:
@@ -220,7 +223,8 @@ def svdvals_isometric(a: Operator, forms: Any, k: int | None) -> Array:
     return values if k is None else values[:k]
 
 
-@reduction(LeastSquares, proof="Structax.Spectral.pinv_kron", reference=PENROSE)
+# Factor callbacks flatten structural axes with RHS columns and collapse status.
+@reduction(LeastSquares, batchable=False, proof="Structax.Spectral.pinv_kron", reference=PENROSE)
 def lstsq_kron(a: Kronecker, vector: Array, rtol: float | None, rank: int | None) -> Array:
     """The pseudoinverse of a Kronecker product is the Kronecker product of its
     factors' pseudoinverses."""
@@ -231,7 +235,9 @@ def lstsq_kron(a: Kronecker, vector: Array, rtol: float | None, rank: int | None
     return a.H.apply_parts(vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns)))
 
 
-@reduction(LeastSquares, proof="Structax.Spectral.pinv_direct_sum", reference=PENROSE)
+@reduction(
+    LeastSquares, batchable=True, proof="Structax.Spectral.pinv_direct_sum", reference=PENROSE
+)
 def lstsq_direct_sum(
     a: BlockDiagonal, vector: Array, rtol: float | None, rank: int | None
 ) -> Array:

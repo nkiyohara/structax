@@ -114,6 +114,7 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, BlockBidiagonal) and not a.operand.structured,
     proof="Structax.BlockBanded.bidiagonal_solve",
     reference=_BANDED,
@@ -141,6 +142,7 @@ def _dplr_bidiagonal(a):
 
 @reduction(
     Apply,
+    batchable=True,
     where=_dplr_bidiagonal,
     proof="Structax.BlockBanded.structured_cyclic_reduction",
     reference=_CYCLIC,
@@ -150,8 +152,10 @@ def solve_dplr_block_bidiagonal(a: Inverse, vector: Array) -> Array:
     return algorithms.solve_dplr_block_bidiagonal(a, vector)
 
 
+# The algorithm delegates RHS solves without column-aligned status.
 @reduction(
     Apply,
+    batchable=False,
     where=lambda a: (
         isinstance(a.operand, BlockBidiagonal) and a.operand.structured and not _dplr_bidiagonal(a)
     ),
@@ -255,6 +259,7 @@ def diagonal_inv_block_tridiagonal(a: Inverse, forms: Any, offset: int) -> Array
 
 @reduction(
     Apply,
+    batchable=True,
     where=_is_block_tridiagonal_inverse,
     method=CyclicReduction,
     proof="Structax.BlockBanded.cyclic_reduction",
@@ -302,6 +307,7 @@ def banded_qr(a: Banded | BlockBanded) -> Operator:
 
 @reduction(
     LeastSquares,
+    batchable=True,
     forms=lambda a: (shapes.Request(a, _banded_qr),),
     proof="Structax.BlockBanded.banded_lstsq",
     reference=_QR,
@@ -499,6 +505,7 @@ def _block_closure_requests(a):
 
 @reduction(
     Query,
+    batchable=True,
     forms=_block_closure_requests,
     where=lambda q: bool(_block_closure_requests(q.operator)),
     proof="Structax.Closure.through_a_form",

@@ -76,6 +76,7 @@ def _exact_function_query(q):
 
 @reduction(
     Query,
+    batchable=True,
     where=_exact_function_query,
     forms=_eigen_request,
     proof="Structax.Functions.of_eigen",
@@ -156,6 +157,7 @@ def _schur_parts(form):
 
 @reduction(
     Query,
+    batchable=True,
     where=lambda q: _exact_function_query(q) and normal not in properties_of(q.operator.operand),
     forms=_schur_request,
     proof="Structax.Functions.schur_parlett",

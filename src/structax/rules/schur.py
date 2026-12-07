@@ -209,6 +209,7 @@ def _solve(a, forms, vector, requests):
 
 @reduction(
     Apply,
+    batchable=True,
     where=_is_sylvester,
     forms=_schur_forms,
     proof="Structax.Schur.solve_sylvester_schur",
@@ -222,6 +223,7 @@ def solve_sylvester_schur(a: Inverse, forms: Any, vector: Array, *, requests: An
 
 @reduction(
     Apply,
+    batchable=True,
     where=_is_sylvester,
     forms=_hessenberg_schur_forms,
     proof="Structax.Schur.solve_sylvester_hessenberg_schur",
@@ -336,6 +338,7 @@ def _stein_columns(t, rhs):
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: _stein_axis(a.operand) is not None,
     forms=lambda a: (shapes.Request(a.operand, _stein_form),),
     proof="Structax.Schur.solve_stein_schur",

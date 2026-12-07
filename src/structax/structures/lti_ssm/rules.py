@@ -52,7 +52,8 @@ _DETERMINANT = "Structax.LTI.triangular_det"
 _S4 = "A. Gu, K. Goel and C. Ré, ICLR 2022, §3.2, arXiv:2111.00396"
 
 
-@reduction(Apply, where=lambda a: not a.truncated, proof=_RECURRENCE)
+# The scan combines callback statuses across RHS columns for implicit transitions.
+@reduction(Apply, batchable=False, where=lambda a: not a.truncated, proof=_RECURRENCE)
 def apply_lti_scan(a: LTIStateSpace, vector: Array) -> Array:
     """Apply the finite state recurrence, reversing the time order for a transpose."""
     return _scan_action(a, vector, _planned)
@@ -86,7 +87,8 @@ def _standard_inverse(a):
     return isinstance(a.operand, LTIStateSpace) and not a.operand.truncated
 
 
-@reduction(Apply, where=_standard_inverse, proof=_RECURRENCE)
+# The scan combines callback statuses across RHS columns for implicit transitions.
+@reduction(Apply, batchable=False, where=_standard_inverse, proof=_RECURRENCE)
 def solve_lti_scan(a: Inverse, vector: Array) -> Array:
     """Solve the triangular recurrence by dividing by its constant pivot."""
     return _scan_action(a.operand, vector, _planned, inverse=True)
@@ -148,7 +150,7 @@ def _toeplitz_query(query):
     )
 
 
-@reduction(Query, where=_toeplitz_query, forms=_plain_form, proof=_RECURRENCE)
+@reduction(Query, batchable=True, where=_toeplitz_query, forms=_plain_form, proof=_RECURRENCE)
 def query_lti_toeplitz(query: Query, forms: tuple[Operator, ...]):
     """Use the same impulse response for a query in any time orientation."""
     a = query.operator
