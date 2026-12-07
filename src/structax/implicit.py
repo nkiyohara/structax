@@ -11,7 +11,45 @@ from array_api_compat import is_torch_array
 
 import structax as sx
 
-from .backends import by_name
+from .backends import backend_of, by_name, canonical_dtype
+
+
+def _default_limits(n, coefficient, method, limits):
+    """Budget only the implicit solver's unconfigured default dense derivative."""
+    if coefficient is None and method is None and limits is None:
+        if n > 256:
+            raise sx.PlanningError(
+                "implicit Newton solve",
+                "default derivative",
+                (f"{n} coordinates exceed the default dense cap of 256",),
+                (
+                    "supply a structured jacobian= or hessian=",
+                    "select method=sx.GMRES() (or sx.MINRES() for a Hermitian Hessian)",
+                    "set limits=sx.Limits(form=n*n) to allow a larger dense solve",
+                ),
+            )
+        return sx.Limits(form=n * n)
+    return sx.Limits() if limits is None else limits
+
+
+def _root_jacobian(function, x, *params):
+    if canonical_dtype(x).kind != "c":
+        return sx.jacobian(function, x, *params)
+
+    # The general differential operator API accepts real coordinates only.
+    def action(vector, point, *parameters):
+        return backend_of(point).jvp(lambda u: function(u, *parameters), point, vector)
+
+    def adjoint(vector, point, *parameters):
+        return backend_of(point).vjp(lambda u: function(u, *parameters), point, vector)
+
+    return sx.linear(
+        action,
+        (x.shape[0], x.shape[0]),
+        canonical_dtype(x),
+        adjoint=adjoint,
+        inputs=(x, *params),
+    )
 
 
 def _norm(vector):
@@ -155,7 +193,7 @@ def _torch_root(
         )
 
     backend = by_name("torch")
-    limits = sx.Limits() if limits is None else limits
+    limits = _default_limits(x0.shape[0], coefficient, method, limits)
     rules = sx.rules.default_rules if rules is None else rules
     restore, arrays = split_args(args)
 
@@ -175,7 +213,7 @@ def _torch_root(
 
     if coefficient is None:
         derivative, function = (
-            (sx.jacobian, residual) if objective is None else (sx.hessian, objective)
+            (_root_jacobian, residual) if objective is None else (sx.hessian, objective)
         )
         if all(is_torch_array(p) for p in args):
             operator_at = partial(derivative, function)
@@ -291,8 +329,11 @@ def root(
 
     The residual and ``x0`` are inexact vectors of the same shape and field. Supply
     ``jacobian(x, *args)`` as a Structax operator to use structure. The default
-    ``sx.jacobian`` takes real coordinates and needs room to form the Jacobian for a
-    direct solve. A complex Jacobian must be complex linear.
+    Jacobian uses automatic differentiation. Complex residuals must be holomorphic.
+    When ``jacobian``, ``method`` and ``limits`` are all omitted, up to 256 coordinates
+    get a dense formation budget of ``n*n``. Larger problems require a structured
+    ``jacobian=``, an iterative ``method=`` such as ``sx.GMRES()``, or explicit
+    ``limits=sx.Limits(form=n*n)``. Explicit controls retain their usual limits.
 
     Success requires a finite point with residual norm at most ``atol``. Diagnostics
     give the final ``residual_norm`` and the number of Newton steps attempted.
@@ -300,7 +341,8 @@ def root(
     At a regular root, first-order derivatives with respect to ``args`` use the
     Jacobian at the solution. The initial guess selects the solution branch. Pass
     changing parameters through ``args`` and close over fixed configuration.
-    PyTorch tensors support reverse mode through ``torch.autograd``.
+    PyTorch tensors support forward and reverse mode through ``torch.autograd``
+    and ``torch.func.jvp``.
     """
     if is_torch_array(x0):
         return _torch_root(
@@ -334,10 +376,10 @@ def root(
         raise TypeError("residual must return an inexact array with the shape and field of x0")
 
     backend = by_name("jax")
-    limits = sx.Limits() if limits is None else limits
+    limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = sx.rules.default_rules if rules is None else rules
     if jacobian is None:
-        jacobian = _operator_at(sx.jacobian, residual, args)
+        jacobian = _operator_at(_root_jacobian, residual, args)
 
     def solve(operator, rhs):
         return sx.compute(sx.solve(operator, rhs, method=method), limits=limits, rules=rules)
@@ -416,6 +458,11 @@ def minimize(
     is ``sx.hessian``. Success requires a gradient norm at most ``atol``, within
     ``max_iterations`` Newton steps. A stationary point is a minimum when the
     objective is strictly convex around it.
+
+    When ``hessian``, ``method`` and ``limits`` are all omitted, up to 256 coordinates
+    get a dense formation budget of ``n*n``. Larger problems require a structured
+    ``hessian=``, an iterative ``method=`` such as ``sx.MINRES()``, or explicit
+    ``limits=sx.Limits(form=n*n)``. Explicit controls retain their usual limits.
     """
     if is_torch_array(x0):
         import torch
@@ -437,6 +484,7 @@ def minimize(
 
     if jnp.iscomplexobj(x0):
         raise TypeError("minimize needs real coordinates")
+    limits = _default_limits(jnp.size(x0), hessian, method, limits)
     if hessian is None:
         hessian = _operator_at(sx.hessian, objective, args)
 
