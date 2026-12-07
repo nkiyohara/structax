@@ -1,38 +1,47 @@
 """Kronecker-sum exponentials and their derivatives."""
 
+from dataclasses import replace
+
 from .. import kernels
 from ..fields import literal_one
 from ..functions.matrix_functions import matrix_function_pullback, matrix_function_tangent
+from ..functions.matrix_functions import rules as matrix_function_rules
 from ..ir import check, guard, hold
+from ..kernels.kron_multi import kron_axis_exponential
 from ..operators import (
     Applied,
+    Inverse,
     Kronecker,
     Sum,
     dense,
     exp,
     kron,
 )
-from ..queries import Apply, apply, working_precision
+from ..queries import Apply, Diag, Query, Trace, apply, working_precision
 from . import shapes
+from .closure_apply import ResidualAction
 from .core import (
     Pullback,
     derivative,
     reduction,
     tangent,
 )
-from .forwarding import as_original
-from .schur import _triangular_schur, _upper_core, schur_axes
+from .forwarding import as_original, forward_query
+from .kron_block import kron_axes
+from .schur import _triangular_schur, _upper_core
 
-_EXP = "Structax.AlgebraExtra.exp_kronecker_sum"
+_EXP = "Structax.KronMulti.exponential"
 
 
 def _independent_exponential(a):
-    axes = schur_axes(a) if a.function.name == "exp" else None
-    return axes is not None and all(int(axis.shape[0]) for axis in axes[0])
+    axes = kron_axes(a.operand) if isinstance(a, Applied) and a.function.name == "exp" else None
+    return axes is not None and not axes[3]
 
 
 def _exponential_axis_forms(a):
-    axes, _ = schur_axes(a)
+    if isinstance(a, Inverse):
+        a = a.operand
+    axes, _, _, _ = kron_axes(a.operand)
     return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
 
 
@@ -82,41 +91,100 @@ def exponential_kronecker_sum(a: Applied, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
     from ..functions.matrix_functions.schur_parlett import function_result
 
-    axes, weights = schur_axes(a)
+    axes, weights, shift, _ = kron_axes(a.operand)
     factors = tuple(
-        _axis_exp(*parts, name)
-        for parts, name in zip(
-            zip(axes, weights, forms, strict=True), ("left", "right"), strict=True
-        )
+        _axis_exp(axis, weight, form, f"axis_{j}")
+        for j, (axis, weight, form) in enumerate(zip(axes, weights, forms, strict=True))
     )
-    return function_result(apply(a, vector), kron(*factors).matvec(vector))
+    scale = hold(
+        "shift_scale", kernels.exp(shift + kernels.constant(value=0, dtype=working_precision(a)))
+    )
+    return function_result(apply(a, vector), scale * kron(*factors).matvec(vector))
 
 
 def _exponential_linearization(a, held):
     from ..functions.matrix_functions.schur_parlett import hermite, polynomial_action
 
-    first = hermite(a, held["left_nodes"], held["left_values"], held["left_labels"])
-    second = hermite(a, held["right_nodes"], held["right_values"], held["right_labels"])
-    fixed_left, fixed_right = dense(held["left_factor"]), dense(held["right_factor"])
+    axes, _, _, _ = kron_axes(a.operand)
+    polynomials = tuple(
+        hermite(a, held[f"axis_{j}_nodes"], held[f"axis_{j}_values"], held[f"axis_{j}_labels"])
+        for j in range(len(axes))
+    )
+    fixed = tuple(dense(held[f"axis_{j}_factor"]) for j in range(len(axes)))
+    scale = held["shift_scale"]
+    whole = kron(*fixed) * scale
 
     def linear(operator, b):
-        axes, weights = schur_axes(operator)
-        left, right = map(_weighted_axis, axes, weights)
-        da = Kronecker((left, fixed_right)).apply_parts(
-            b,
-            lambda part, x: (
-                part.matvec(x) if part is fixed_right else polynomial_action(left, x, *first)
-            ),
-        )
-        db = Kronecker((fixed_left, right)).apply_parts(
-            b,
-            lambda part, x: (
-                part.matvec(x) if part is fixed_left else polynomial_action(right, x, *second)
-            ),
-        )
-        return da + db
+        axes, weights, shift, _ = kron_axes(operator.operand)
+        value = shift * whole.matvec(b)
+        for j, (axis, weight) in enumerate(zip(axes, weights, strict=True)):
+            variable = _weighted_axis(axis, weight)
+            factors = (*fixed[:j], variable, *fixed[j + 1 :])
+            value = value + scale * Kronecker(factors).apply_parts(
+                b,
+                lambda part, x: (
+                    polynomial_action(variable, x, *polynomials[j])
+                    if part is variable
+                    else part.matvec(x)
+                ),
+            )
+        return value
 
-    return kron(fixed_left, fixed_right), linear
+    return whole, linear
+
+
+def _exponential_query(query):
+    a = query.operator
+    if isinstance(a, Inverse):
+        return isinstance(query, Apply) and _independent_exponential(a.operand)
+    return isinstance(query, (Diag, Trace)) and _independent_exponential(a)
+
+
+@reduction(
+    Query,
+    where=_exponential_query,
+    forms=_exponential_axis_forms,
+    proof=_EXP,
+)
+def query_exponential_kron_multi(query: Query, forms):
+    """Read tensor exponential entries or solve using the negative exponent."""
+    inverse = isinstance(query.operator, Inverse)
+    a = query.operator.operand if inverse else query.operator
+    axes, weights, shift, _ = kron_axes(a.operand)
+    sign = -1 if inverse else 1
+    factors = tuple(
+        _axis_exp(axis, sign * weight, form, f"axis_{j}")
+        for j, (axis, weight, form) in enumerate(zip(axes, weights, forms, strict=True))
+    )
+    scale = hold(
+        "shift_scale",
+        kernels.exp(sign * shift + kernels.constant(value=0, dtype=working_precision(a))),
+    )
+    return forward_query(query, kron(*factors) * scale)
+
+
+@reduction(
+    ResidualAction,
+    batchable=True,
+    where=_independent_exponential,
+    forms=lambda a: tuple(shapes.Request(axis, shapes.dense) for axis in kron_axes(a.operand)[0]),
+    proof=_EXP,
+)
+def exponential_kron_residual(a: Applied, forms, vector):
+    """Check the original axis exponentials independently of the saved Schur forms."""
+    _, weights, shift, _ = kron_axes(a.operand)
+    factors = tuple(
+        dense(
+            kron_axis_exponential(
+                kernels.astype(
+                    weight * form.oriented(form.matrix), dtype=working_precision(a, vector)
+                )
+            )
+        )
+        for weight, form in zip(weights, forms, strict=True)
+    )
+    shift = shift + kernels.constant(value=0, dtype=working_precision(a, vector))
+    return kernels.exp(shift) * kron(*factors).matvec(vector)
 
 
 @tangent(
@@ -136,7 +204,7 @@ def kronecker_exponential_tangent(query: Apply, value, d, *, held):
     Apply, specializes=matrix_function_pullback, producers=(exponential_kronecker_sum,), proof=_EXP
 )
 def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
-    """Transpose the product rule using the same two fixed exponential factors."""
+    """Transpose the product rule using the saved exponential factors."""
     fixed, linear = _exponential_linearization(query.operator, held)
     adjoint = as_original(fixed.H.matvec(cotangent), query.vector.dtype)
 
@@ -147,7 +215,60 @@ def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
     return Pullback({"vector": adjoint}, scalar)
 
 
+def _entry_variation(query, operator, held):
+    _, linear = _exponential_linearization(query.operator, held)
+    row, column, length = (
+        query.span() if isinstance(query, Diag) else (0, 0, query.operator.shape[0])
+    )
+
+    def entry(i):
+        unit = kernels.one_hot(i + column, n=query.operator.shape[0], dtype=query.operator.dtype)
+        return kernels.gather(linear(operator, unit), i + row)
+
+    values = kernels.map(entry, kernels.arange(n=length), count=length)
+    return kernels.sum(values) if isinstance(query, Trace) else values
+
+
+def _entry_tangent(query, value, d, *, held):
+    """Contract the tensor exponential product rule with the requested entries."""
+    if isinstance(query, Diag) and not int(value.shape[0]):
+        return kernels.zeros(value.shape, dtype=value.dtype, like=value)
+    return d(lambda q: as_original(_entry_variation(query, q.operator, held), value.dtype))
+
+
+def _entry_pullback(query, value, cotangent, *, held):
+    """Transpose the tensor exponential product rule for a trace or diagonal."""
+    if isinstance(query, Diag) and not int(value.shape[0]):
+        return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
+
+    def scalar(operator):
+        variation = as_original(_entry_variation(query, operator, held), value.dtype)
+        return kernels.real(kernels.sum(kernels.conj(cotangent) * variation))
+
+    return Pullback({}, scalar)
+
+
+def _entry_differentials():
+    for query, name in ((Trace, "trace"), (Diag, "diagonal")):
+        for suffix, decorator, body in (
+            ("tangent", tangent, _entry_tangent),
+            ("pullback", derivative, _entry_pullback),
+        ):
+            parent = next(
+                rule
+                for rule in matrix_function_rules
+                if rule.name == f"matrix_function_{name}_{suffix}"
+            )
+            rule = decorator(
+                query, specializes=parent, producers=(query_exponential_kron_multi,), proof=_EXP
+            )(body)
+            yield replace(rule, name=f"kronecker_exponential_{name}_{suffix}")
+
+
 rules = (
+    *_entry_differentials(),
+    exponential_kron_residual,
+    query_exponential_kron_multi,
     exponential_kronecker_sum,
     kronecker_exponential_tangent,
     kronecker_exponential_pullback,
