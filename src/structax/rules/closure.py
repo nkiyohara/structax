@@ -947,7 +947,15 @@ def trace_from_eigen(a: Operator, forms: Any) -> Array:
     return as_original(kernels.sum(ask(diagonal(middle))), trace(a).result(frozenset())[1])
 
 
-@reduction(LogDet, where=_square_congruence, proof="Structax.Closure.inertia")
+@reduction(
+    LogDet,
+    where=lambda a: (
+        _square_congruence(a)
+        and shapes.congruence.parts(a) is None
+        and shapes.blockwise.parts(a) is None
+    ),
+    proof="Structax.Closure.inertia",
+)
 def logdet_congruent_product(a: Product) -> Array:
     """A square congruence needs only a planned finite log magnitude for its basis."""
     basis, middle = shapes.congruent_product(a)

@@ -21,6 +21,7 @@ from ..operators import (
     inv,
     inverse_operand,
     kron,
+    operators_in,
     power,
     same,
 )
@@ -82,6 +83,8 @@ def factor_out_product(a: Sum) -> Iterator[Operator]:
         x, y = a.terms[i], a.terms[j]
         if isinstance(x, Product) != isinstance(y, Product):
             product, bare = (x, y) if isinstance(x, Product) else (y, x)
+            if isinstance(bare, Inverse):
+                continue
             weights = (a.weights[i], a.weights[j])
 
             def remainder(part):
@@ -153,6 +156,7 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
         and adjoint_update_bases(left, right)
         and positive_definite in properties_of(base)
         and hermitian in properties_of(a.operand)
+        and not any(isinstance(part, (Sum, Kronecker)) for part in operators_in(middle))
     ):
         # (I + C G)⁻¹ C = C - C H (I + H C H)⁻¹ H C, H² = G.
         # This avoids inverting either C or G, and shares logdet's Hermitian core.

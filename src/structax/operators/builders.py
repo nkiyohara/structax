@@ -594,7 +594,7 @@ def inv(a: Operator) -> Operator:
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
-        if (
+        if isinstance(a.terms[0], Inverse) or (
             type(weight) in (int, float, complex)
             and np.isfinite(weight)
             and weight != 0

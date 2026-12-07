@@ -406,6 +406,7 @@ def positive_capacitance(base, basis, middle, right, weight):
         and adjoint_update_bases(basis, right)
         and positive_definite in properties_of(base)
         and positive_definite in properties_of(middle)
+        and not any(isinstance(part, (Sum, Kronecker)) for part in operators_in(middle))
     ):
         return assume(inv(middle) + right @ lowrank_base_inverse(base) @ basis, positive_definite)
     return None

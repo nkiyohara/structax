@@ -200,7 +200,7 @@ Promises about an operator. Plans depend on them, never on values.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [assume, Property, hermitian, symmetric, normal, invertible, full_column_rank, full_row_rank, isometry, unitary, positive_semidefinite, positive_definite]
+      members: [assume, Property, hermitian, skew_hermitian, symmetric, normal, invertible, diagonally_dominant, positive_diagonal, full_column_rank, full_row_rank, isometry, unitary, positive_semidefinite, positive_definite]
 
 ## Queries
 

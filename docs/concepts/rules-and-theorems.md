@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 455 default rules, each one fact of numerical linear algebra,
+Structax has 503 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 443 cite one of the
-324 theorems in the Structax library under `lean/`, and 12 cite
+row of this page. Each rule cites a Lean 4 theorem: 491 cite one of the
+359 theorems in the Structax library under `lean/`, and 12 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -11,12 +11,12 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
-| `rewrite` | 19 | Offers an equal expression to choose from |
-| `factorization` | 86 | Computes an equal operator of a named form |
-| `reduction` | 230 | Answers a query from smaller queries |
-| `fact` | 53 | Infers a property |
-| `derivative` | 34 | Gives the cotangent of a query |
-| `tangent` | 33 | Gives the tangent of a query |
+| `rewrite` | 20 | Offers an equal expression to choose from |
+| `factorization` | 97 | Computes an equal operator of a named form |
+| `reduction` | 249 | Answers a query from smaller queries |
+| `fact` | 62 | Infers a property |
+| `derivative` | 38 | Gives the cotangent of a query |
+| `tangent` | 37 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -41,8 +41,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Preconditioning` | 4 |
 | `Structax.SamplingLsq` | 4 |
 | `Structax.Schur` | 6 |
+| `Structax.SelectionLowRank` | 19 |
 | `Structax.Semiseparable` | 13 |
 | `Structax.Separable` | 4 |
+| `Structax.SoundnessExtra` | 16 |
 | `Structax.Sparse` | 20 |
 | `Structax.Spectral` | 18 |
 | `Structax.SpectralExtra` | 15 |
@@ -463,9 +465,67 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `schur_factorization` | factorization | A = Q T Qᴴ by Schur decomposition, with Q unitary. | `Structax.Schur.schur` |
 | `stein_schur_form` | factorization | Keep both Kronecker factors in the same Schur basis for further solves. | `Structax.Schur.stein_coefficient_schur` |
 | `triangular_schur` | factorization | Use complex Schur so real conjugate eigenvalue pairs have scalar pivots. | `Structax.Schur.schur` |
+| `eigvals_from_schur` | reduction | Read the complex Schur pivots, ordered by magnitude with deterministic ties. | `Structax.SoundnessExtra.eigvals_from_schur` |
 | `solve_stein_schur` | reduction | Reduce the row-major Stein equation to one Schur basis. | `Structax.Schur.solve_stein_schur` |
 | `solve_sylvester_hessenberg_schur` | reduction | Hessenberg–Schur on either choice of Hessenberg axis of a Kronecker sum. | `Structax.Schur.solve_sylvester_hessenberg_schur` |
 | `solve_sylvester_schur` | reduction | Bartels–Stewart on the Schur forms of both axes of a Kronecker sum. | `Structax.Schur.solve_sylvester_schur` |
+
+## `structax.rules.selection_lowrank`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `norm_pullback` | derivative | d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization. | `Structax.SelectionLowRank.frobenius_differential` |
+| `qr_root_pullback` | derivative | Differentiate S Sᴴ = A in its triangular gauge, using the original covariance. | `Structax.SelectionLowRank.root_differential` |
+| `root_pullback` | derivative | Differentiate the explicitly chosen covariance factor, keeping its gauge. | `Structax.SelectionLowRank.root_differential` |
+| `spectral_norm_pullback` | derivative | Use the analytic derivative of the leading, separated singular value. | `Structax.Derivatives.svals` |
+| `concat_lowrank` | factorization | Concatenate low-rank factors and place their weighted cores on a block diagonal. | `Structax.SelectionLowRank.concat_lowrank` |
+| `contract_psd_diagonal` | factorization | B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros. | `Structax.SelectionLowRank.psd_diagonal` |
+| `qr_lowrank_root` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
+| `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
+| `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
+| `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
+| `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
+| `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
+| `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
+| `lstsq_right_diagonal` | reduction | For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b. | `Structax.SelectionLowRank.scaled_lstsq` |
+| `norm_blocks` | reduction | Disjoint blocks contribute disjoint entries to the Frobenius sum of squares. | `Structax.SelectionLowRank.frobenius_blocks` |
+| `norm_fallback` | reduction | Form a matrix within Limits.form, then compute its norm with safe scaling. | `Structax.SelectionLowRank.frobenius_entries` |
+| `norm_isometry` | reduction | The Frobenius norm of a selection is √k and that of a unitary is √n. | `Structax.SelectionLowRank.frobenius_isometry` |
+| `norm_kronecker` | reduction | Frobenius norms multiply over a Kronecker product, with binary rescaling. | `Structax.SelectionLowRank.frobenius_kron` |
+| `norm_scaled` | reduction | The norm of w A is \|w\| times the norm of A. | `Structax.SelectionLowRank.frobenius_scale` |
+| `norm_singular` | reduction | Isometric factors preserve the Frobenius norm; the largest singular value is the 2-norm. | `Structax.SelectionLowRank.frobenius_singular` |
+| `norm_spectral` | reduction | The spectral norm is the largest singular value, zero for an empty operator. | `Structax.SelectionLowRank.frobenius_singular` |
+| `norm_stored` | reduction | The Frobenius norm sums the squared magnitudes of actual entries with multiplicity. | `Structax.SelectionLowRank.frobenius_entries` |
+| `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
+| `root_from_form` | reduction | Read the square factor of A = S Sᴴ. | `Structax.SelectionLowRank.root_read` |
+| `root_qr` | reduction | Explicit QRCholesky selects the stacked-root QR factorization. | `Structax.SelectionLowRank.root_read` |
+| `sample_psd_contraction` | reduction | A checked PSD diagonal contraction samples through its safely scaled thin factor. | `Structax.SelectionLowRank.psd_diagonal` |
+| `sample_psd_diagonal` | reduction | A PSD diagonal samples with a safe square root, including exact zero variances. | `Structax.SelectionLowRank.psd_diagonal` |
+| `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
+| `norm_tangent` | tangent | The Frobenius tangent pairs the normalized original operator with its variation. | `Structax.SelectionLowRank.frobenius_differential` |
+| `qr_root_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |
+| `root_tangent` | tangent | Differentiate the chosen square-root factorization in forward mode. | `Structax.SelectionLowRank.root_differential` |
+| `spectral_norm_tangent` | tangent | The spectral tangent uses only the leading singular direction and its gap. | `Structax.Derivatives.svals` |
+
+## `structax.rules.soundness`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `cayley_unitary` | fact | The Cayley transform of a skew-Hermitian map is unitary. | `Structax.SoundnessExtra.cayley_unitary` |
+| `dominant_permutation` | fact | A simultaneous permutation of rows and columns preserves strict dominance. | `Structax.SoundnessExtra.dominant_permutation` |
+| `dominant_positive_definite` | fact | Hermitian strict diagonal dominance with positive diagonal implies positivity. | `Structax.SoundnessExtra.dominant_positive_definite` |
+| `dominant_positive_scale` | fact | Positive scalar multiplication preserves strict diagonal dominance. | `Structax.SoundnessExtra.dominant_scale` |
+| `exp_skew_hermitian` | fact | The exponential of a skew-Hermitian map is unitary. | `Structax.SoundnessExtra.exp_skew_unitary` |
+| `imaginary_skew_hermitian` | fact | A purely imaginary combination of skew-Hermitian matrices is Hermitian. | `Structax.SoundnessExtra.imaginary_skew` |
+| `skew_hermitian_congruence` | fact | X S Xᴴ is skew-Hermitian when S is. | `Structax.SoundnessExtra.skew_congruence` |
+| `skew_hermitian_sum` | fact | Real linear combinations of skew-Hermitian matrices are skew-Hermitian. | `Structax.SoundnessExtra.skew_sum` |
+| `skew_shift_invertible` | fact | Both I + S and I - S are invertible for skew-Hermitian S. | `Structax.SoundnessExtra.skew_shift_invertible` |
+| `component_diagonal` | factorization | An entrywise component of a diagonal map remains diagonal. | `Structax.SoundnessExtra.component_diagonal` |
+| `component_matrix` | factorization | Read a component of the stored entries in their actual orientation. | `Structax.SoundnessExtra.component_matrix` |
+| `congruence_through_root` | factorization | Bᴴ K⁻¹ B = (L⁻¹ B)ᴴ (L⁻¹ B) for K = L Lᴴ; solve only thin columns. | `Structax.SoundnessExtra.congruence_through_root` |
+| `apply_component` | reduction | Apply real and imaginary components using real right-hand sides. | `Structax.SoundnessExtra.component_apply` |
+| `component_entries` | reduction | Diagonal extraction and trace commute with entrywise real or imaginary parts. | `Structax.SoundnessExtra.component_entries` |
+| `diagonal_congruence` | reduction | diag(Bᴴ M B) consists of the column quadratic forms of M on B. | `Structax.SoundnessExtra.diagonal_congruence` |
 
 ## `structax.rules.spectral`
 

@@ -54,7 +54,7 @@ equal expressions remain choices for rewrite rules.
 
 ## 2. Rules that could apply
 
-A rule is one fact of numerical linear algebra, written as a function. There are 455
+A rule is one fact of numerical linear algebra, written as a function. There are 503
 of them. This is the rule for solving with a diagonal:
 
 ```py

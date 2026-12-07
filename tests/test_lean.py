@@ -352,7 +352,7 @@ def test_the_library_declares_the_wave_five_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 324
+    assert len(lean().theorems(LEAN)) == 359
 
 
 MATHLIB_PROOFS = {
@@ -371,7 +371,7 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 455
+    assert len(rules) == 503
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [
@@ -424,24 +424,19 @@ def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
     assert "import Structax" in proof.source
     for name in proof.theorems:
         assert f"#check @{name}" in proof.source
-    first, second = proof.validations
-    step, factored = plan.rewrite_steps
-    assert first.step is step
-    assert second.step is factored
+    (validation,) = proof.validations
+    (step,) = plan.rewrite_steps
+    assert validation.step is step
     assert step.rule is woodbury
-    assert factored.rule is factor_out_product
     assert step.choice == 1
     assert step.label[0] == "update"
     assert step.result.weights == (1, -1)
-    assert first.contract == "Same problem"
-    assert [premise.name for premise in first.premises] == ["hA", "hcore"]
-    assert all("runtime solve" in premise.runtime_evidence for premise in first.premises)
-    assert {item.rule.name for item in proof.unvalidated} == used - {
-        "woodbury",
-        "factor_out_product",
-    }
+    assert validation.contract == "Same problem"
+    assert [premise.name for premise in validation.premises] == ["hA", "hcore"]
+    assert all("runtime solve" in premise.runtime_evidence for premise in validation.premises)
+    assert {item.rule.name for item in proof.unvalidated} == used - {"woodbury"}
     assert any("translation" in component for component in proof.trusted)
-    assert len(proof.compositions) == 1
+    assert proof.compositions == ()
 
 
 @pytest.fixture(scope="module")
@@ -602,9 +597,8 @@ def test_lean_checks_rectangular_woodbury_with_smaller_left_inner_dim(lean_libra
         plan = sx.plan(query, limits=sx.Limits(form=4))
         actual = plan(query)
     generated = lean().proof(plan, LEAN)
-    validation, factored = generated.validations
+    (validation,) = generated.validations
     assert validation.step.rule is woodbury
-    assert factored.step.rule is factor_out_product
     result = check_lean(generated, tmp_path / "RectWoodbury.lean")
     assert result.returncode == 0, result.stdout + result.stderr
     assert actual.ok
@@ -732,11 +726,10 @@ def woodbury_chain_plan():
 def test_the_proof_composes_inverse_context_and_outer_woodbury_rewrites():
     generated = lean().proof(woodbury_chain_plan(), LEAN)
     (composition,) = generated.compositions
-    assert composition.validations == generated.validations[:3]
-    assert tuple(validation.step.rule for validation in generated.validations) == (
+    assert composition.validations == generated.validations
+    assert tuple(validation.step.rule for validation in composition.validations) == (
         factor_out_product,
         woodbury,
-        factor_out_product,
         factor_out_product,
     )
     assert composition.inverse_steps == generated.validations[:1]
@@ -858,7 +851,7 @@ def test_lean_checks_every_rule_reference(lean_library, tmp_path):
 @pytest.mark.slow
 def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
     names = sorted(lean().theorems(LEAN))
-    assert len(names) == 324
+    assert len(names) == 359
     assert WAVES_TWO_TO_FOUR <= set(names)
     source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
     generated = lean().Proof((), (), source)
@@ -951,9 +944,8 @@ def test_lean_rejects_a_woodbury_rewrite_with_the_wrong_sign(lean_library, tmp_p
     calls_after_planning = calls.copy()
     proof = lean().proof(plan, LEAN)
     assert calls == calls_after_planning
-    validation, factored = proof.validations
-    correct, _ = lean().proof(woodbury_plan(), LEAN).validations
-    assert factored.step.rule is factor_out_product
+    (validation,) = proof.validations
+    (correct,) = lean().proof(woodbury_plan(), LEAN).validations
     assert validation.premises == correct.premises
     assert validation.step.rule.proof == correct.step.rule.proof
     assert validation.step.result.weights == (1, 1)
@@ -989,9 +981,8 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
         plan = sx.plan(query, limits=sx.Limits(form=4))
         actual = plan(query)
     proof = lean().proof(plan, LEAN)
-    validation, factored = proof.validations
+    (validation,) = proof.validations
     assert validation.step.rule is woodbury
-    assert factored.step.rule is factor_out_product
     assert validation.step.choice == 0
     assert "Matrix.conjTranspose" in proof.source
     result = check_lean(proof, tmp_path / "SingularMiddle.lean")
