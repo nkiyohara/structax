@@ -26,6 +26,7 @@ from ..queries import Diag, LeastSquares, SVDvals, Trace, apply, diagonal, solve
 from . import shapes, spectral
 from .closure import as_original
 from .named import sign_probes
+from .schur_values import magnitude_order
 
 PSEUDOINVERSE_DERIVATIVE = (
     "G. H. Golub and V. Pereyra, SIAM J. Numer. Anal. 10 (1973); "
@@ -121,7 +122,8 @@ def projected_column(left, operator, right, index):
 def eigenvalue_variation(fixed, operator, value):
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ with the eigenvectors X of the plan's eigen form held fixed, and
     −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the answer: ascending for a
-    Hermitian spectrum. Without a saved eigen form there is no derivative."""
+    Hermitian spectrum, decreasing magnitude otherwise. Without a saved eigen form
+    there is no derivative."""
     parts = shapes.eigen.parts(fixed)
     if parts is None:
         if shapes.gram_factor(operator) is not None:
@@ -135,14 +137,15 @@ def eigenvalue_variation(fixed, operator, value):
     varied = operator.operand if inverse else operator
     changes = ask(Diag(operator=inv(basis) @ varied @ basis))
     hermitian = value.dtype.kind != "c"
-    if inverse or hermitian:
-        eigenvalues = ask(diagonal(middle))
-        if inverse:
-            changes = -eigenvalues * changes * eigenvalues
-        if hermitian:
-            order = kernels.argsort(kernels.real(eigenvalues))
-            changes = kernels.gather(changes, order)
-    return as_original(changes, value.dtype)
+    eigenvalues = ask(diagonal(middle))
+    if inverse:
+        changes = -eigenvalues * changes * eigenvalues
+    order = (
+        kernels.argsort(kernels.real(eigenvalues))
+        if hermitian
+        else magnitude_order(eigenvalues, "largest")
+    )
+    return as_original(kernels.gather(changes, order), value.dtype)
 
 
 def eigenvalue_separation(values):

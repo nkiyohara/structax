@@ -28,10 +28,13 @@ class Property:
         return self.name
 
 
+positive_diagonal = Property("positive_diagonal")  # Real, strictly positive diagonal entries.
 normal = Property("normal")
 hermitian = Property("hermitian", (normal,))
+skew_hermitian = Property("skew_hermitian", (normal,))  # Aᴴ = -A.
 symmetric = Property("symmetric")
 invertible = Property("invertible")
+diagonally_dominant = Property("diagonally_dominant", (invertible,))  # Strict row dominance.
 full_column_rank = Property("full_column_rank")
 full_row_rank = Property("full_row_rank")
 isometry = Property("isometry", (full_column_rank,))
@@ -60,7 +63,7 @@ def shape_conflict(shape, properties):
     if rows == cols:
         return None
     required = implied(properties)
-    if required.intersection((normal, symmetric, invertible)):
+    if required.intersection((normal, symmetric, invertible, positive_diagonal)):
         names = ", ".join(sorted(p.name for p in properties))
         return f"{names} requires a square operator, got {(rows, cols)}"
     if full_column_rank in required and rows < cols:

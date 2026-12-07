@@ -294,8 +294,9 @@ class Cost:
     """The cost of a plan.
 
     `factor` is the work shared by the queries, paid once per set of values. `queries`
-    maps each query to its own work after that, and `checks` is the backward-error
-    measurement. Work inside a loop is multiplied by k, the number of iterations,
+    maps each query to its own work after that, and `checks` includes backward-error
+    measurements and output validation. Work inside a loop is multiplied by k, the
+    number of iterations,
     whose value is the method's limit. `str` gives the table that `sx.cost` prints.
     """
 

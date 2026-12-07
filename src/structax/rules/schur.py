@@ -8,6 +8,7 @@ import numpy as np
 from .. import kernels
 from ..backends import working_dtype
 from ..checks import tolerance
+from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
 from ..ir import check, guard
 from ..operators import (
@@ -23,10 +24,12 @@ from ..operators import (
     orthonormal,
     triangular,
 )
-from ..queries import Apply
+from ..properties import hermitian
+from ..queries import Apply, Eigvals
 from . import shapes
 from .closure import as_original
-from .core import factorization, reduction
+from .core import factorization, properties_of, reduction
+from .schur_values import magnitude_order, schur_eigenvalues
 
 Array = Any
 
@@ -70,6 +73,23 @@ def schur_factorization(a: Operator, forms: Any) -> Operator:
         else dense(core, shapes.schur_blocks)
     )
     return matrix.in_orientation(q @ t @ q.H)
+
+
+@reduction(
+    Eigvals,
+    where=_square,
+    forms=lambda a: (shapes.Request(a, shapes.schur),),
+    proof="Structax.SoundnessExtra.eigvals_from_schur",
+)
+def eigvals_from_schur(a: Operator, forms: Any, k: int | None, which: str) -> Array:
+    """Read the complex Schur pivots, ordered by magnitude with deterministic ties."""
+    if hermitian in properties_of(a):
+        raise Unsupported("Hermitian eigenvalues use an orthonormal eigen form")
+    _, core = shapes.schur.parts(forms[0])
+    entries, _ = _upper_core(core)
+    values = schur_eigenvalues(entries)
+    order = magnitude_order(values, "largest" if k is None else which)[:k]
+    return kernels.gather(values, order)
 
 
 @factorization(
@@ -348,6 +368,7 @@ def solve_stein_schur(a: Inverse, forms: Any, vector: Array) -> Array:
 
 
 rules = (
+    eigvals_from_schur,
     schur_factorization,
     hessenberg_factorization,
     solve_sylvester_schur,

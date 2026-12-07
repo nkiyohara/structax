@@ -183,14 +183,16 @@ def test_least_squares_at_the_cutoff(rtol, constant):
 def test_eigenvalue_pullback_uses_the_complex_pairing():
     values = np.array([1 + 2j, 3 - 1j, -0.5 + 1j])
     direction = np.array([3j, 1.5 - 2j, 2 + 1j])
-    bar = np.array([2 + 1.5j, -1j, 2 - 1j])
+    bar = np.array([2 + 1.5j, -1j, 3 - 1j])
 
     def objective(t):
         result = sx.compute(sx.eigvals(sx.diag(values + t * direction)))
         return jnp.vdot(bar, result.value).real
 
     def reference(t):
-        return np.vdot(bar, np.linalg.eigvals(np.diag(values + t * direction))).real
+        spectrum = np.linalg.eigvals(np.diag(values + t * direction))
+        order = np.lexsort((-spectrum.imag, -spectrum.real, -np.abs(spectrum)))
+        return np.vdot(bar, spectrum[order]).real
 
     np.testing.assert_allclose(jax.grad(objective)(0.0), _difference(reference), rtol=1e-8)
 

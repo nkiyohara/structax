@@ -22,6 +22,7 @@ public import Structax.Schur
 public import Structax.SelectionLowRank
 public import Structax.Semiseparable
 public import Structax.Separable
+public import Structax.SoundnessExtra
 public import Structax.Sparse
 public import Structax.Spectral
 public import Structax.SpectralExtra

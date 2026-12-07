@@ -130,10 +130,6 @@ class TiledKernel(_PointKernel):
     def norm_bound(self):
         return self.bound
 
-    def conj(self):
-        """Conjugate the kernel entries."""
-        return self._transform(False)._transform(True)
-
     def _points(self):
         if self.orientation in _TRANSPOSED:
             return self.right, self.left

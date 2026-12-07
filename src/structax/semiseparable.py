@@ -26,7 +26,7 @@ from .operators import (
     inv,
     same,
 )
-from .operators.helpers import _array, _orientations, _promote, _static_size
+from .operators.helpers import _array, _promote, _static_size
 from .properties import Property, assume, hermitian, positive_definite
 from .queries import Apply, Diag, LogAbsDet, LogDet, Query, SLogDet, Trace, logabsdet, slogdet
 from .rules import shapes
@@ -357,10 +357,6 @@ class Semiseparable(Leaf):
     def dtype(self):
         return _dtype(self.diagonal, *self._lower(), *self._upper_storage())
 
-    def conj(self):
-        """Conjugate every entry by changing the orientation."""
-        return _conjugate(self)
-
     def _lower(self):
         return self.u, self.v, self.transitions
 
@@ -407,10 +403,6 @@ class SemiseparableTriangular(Leaf):
     @property
     def dtype(self):
         return _dtype(self.diagonal, self.u, self.v, self.transitions)
-
-    def conj(self):
-        """Conjugate every entry by changing the orientation."""
-        return _conjugate(self)
 
     def _stored(self):
         return self.u, self.v, self.transitions
@@ -513,10 +505,6 @@ def _dtype(*arrays):
 
 def _cast(x, dtype):
     return x if x is None or canonical_dtype(x) == dtype else k.astype(x, dtype=dtype)
-
-
-def _conjugate(a):
-    return replace(a, orientation=_orientations[True][_orientations[False][a.orientation]])
 
 
 def _transposed(a):

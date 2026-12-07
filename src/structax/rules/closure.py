@@ -85,6 +85,7 @@ from ..queries import (
 from . import core, shapes
 from .core import factorization, reduction
 from .factorizations import _diagonal_root, _diagonal_values
+from .schur_values import magnitude_order
 from .shapes import (
     LowRankChoice,
     adjoint_update_bases,
@@ -929,7 +930,7 @@ def diagonal_thin_product(query: Diag, forms: Any) -> Array:
         isinstance(q.operator, Product)
         and not q.offset
         and isinstance(q.operator.factors[0], Permutation)
-        and shapes._adjoints(q.operator.factors[0], q.operator.factors[-1])
+        and shapes.adjoint_pair(q.operator.factors[0], q.operator.factors[-1])
     ),
     proof="Structax.Closure.diag_selected_principal",
 )
@@ -1469,7 +1470,11 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
     properties = core.properties_of(a)
     _, dtype = Eigvals(operator=a).result(properties)
     values = as_original(ask(diagonal(middle)), dtype)
-    return kernels.sort(values) if hermitian in properties else values
+    return (
+        kernels.sort(values)
+        if hermitian in properties
+        else kernels.gather(values, magnitude_order(values, "largest"))
+    )
 
 
 @reduction(

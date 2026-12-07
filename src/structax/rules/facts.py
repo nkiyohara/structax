@@ -132,14 +132,14 @@ through_products = tuple(
 )
 
 
-def _real_weights(a: Sum) -> bool:
+def real_weights(a: Sum) -> bool:
     """Whether every weight is real by its dtype."""
     return all(
         canonical_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in a.weights
     )
 
 
-@fact(hermitian, when=hermitian, where=_real_weights, proof="Structax.Algebra.hermitian_sum")
+@fact(hermitian, when=hermitian, where=real_weights, proof="Structax.Algebra.hermitian_sum")
 def hermitian_sum(a: Sum) -> tuple[Operator, ...]:
     """A real combination of Hermitian operators is Hermitian."""
     return a.terms

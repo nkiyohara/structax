@@ -20,6 +20,7 @@ from ..fields import (
 from ..kernels.array import check, guard
 from ..properties import (
     Property,
+    diagonally_dominant,
     full_column_rank,
     full_row_rank,
     implied,
@@ -220,7 +221,7 @@ def _transposed_properties(properties):
         full_row_rank: full_column_rank,
         isometry: full_row_rank,
     }
-    return frozenset(swapped.get(p, p) for p in properties)
+    return frozenset(swapped.get(p, p) for p in properties if p != diagonally_dominant)
 
 
 def _same_dtype(left, right):

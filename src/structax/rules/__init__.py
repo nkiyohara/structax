@@ -42,6 +42,7 @@ from . import (
     schur,
     selection_lowrank,
     shapes,
+    soundness,
     spectral,
     structured,
     tangents,
@@ -89,6 +90,7 @@ default_rules = Rules(
     + lsq_sampling.rules
     + cosine_shifted.rules
     + selection_lowrank.rules
+    + soundness.rules
 )
 
 __all__ = [

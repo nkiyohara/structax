@@ -318,7 +318,8 @@ def test_complex_eigenvalue_tangent_with_a_rotating_unitary_basis():
     dbasis = basis @ (rotation - rotation.conj().T)
     values = jnp.array([2 + 0.5j, -1 - 0.3j, 1.3 - 0.8j])
     reference = jnp.linalg.eigvals(basis @ jnp.diag(values) @ basis.conj().T)
-    order = np.abs(np.asarray(reference)[:, None] - np.asarray(values)).argmin(axis=0)
+    reference = np.asarray(reference)
+    order = np.lexsort((-reference.imag, -reference.real, -np.abs(reference)))
 
     def structured(x, v):
         operator = sx.orthonormal(x)

@@ -69,10 +69,6 @@ class CauchyLike(Leaf):
     def dtype(self):
         return _dtype(self.omega, self.lam, self.u, self.v)
 
-    def conj(self):
-        """Conjugate the entries."""
-        return self.T.H
-
     def _generators(self):
         omega, lam, u, v = (
             k.astype(x, dtype=self.dtype) for x in (self.omega, self.lam, self.u, self.v)

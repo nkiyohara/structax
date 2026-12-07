@@ -34,6 +34,7 @@ from .rules import shapes
 from .rules.closure import as_original
 from .rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
 from .rules.named import _precondition, _ritz_count, _start
+from .rules.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from .rules.spectral import singular_parts
 
 End = Literal["largest", "smallest"]
@@ -274,13 +275,6 @@ def _algebraic_order(values, count, which):
     if count is None:
         return order
     return (kernels.flip(order) if which == "largest" else order)[:count]
-
-
-def _magnitude_order(values, which):
-    order = kernels.argsort(-values.imag)
-    order = kernels.gather(order, kernels.argsort(-kernels.gather(values.real, order)))
-    magnitude = kernels.abs(kernels.gather(values, order))
-    return kernels.gather(order, kernels.argsort(-magnitude if which == "largest" else magnitude))
 
 
 # The planner binds both operands through the coefficient of the query.
@@ -524,36 +518,18 @@ def _complex_schur(core, basis):
     """Convert real 2×2 Schur blocks to complex triangular form."""
     n = core.shape[0]
     dtype = _complex_dtype_from(core)
-    entries = kernels.diagonal(core)
     basis = as_original(basis, dtype)
     if core.dtype.kind == "c" or int(n) < 2:
         return as_original(core, dtype), basis
 
     index = kernels.arange(core, n=n)
-    below = kernels.pad(kernels.diagonal(core[1:, :-1]), after=1)
-    above = kernels.pad(kernels.diagonal(core[:-1, 1:]), after=1)
-    following = kernels.pad(entries[1:], after=1)
-    starts = kernels.ne(below, 0)
-    ends = kernels.pad(starts[:-1], before=1)
-    # A real Schur pair is scaled before forming its quadratic discriminant.
-    scale = _nonzero(
-        kernels.maximum(
-            kernels.maximum(kernels.abs(entries), kernels.abs(following)),
-            kernels.maximum(kernels.abs(above), kernels.abs(below)),
-        )
-    )
-    a, b, c, d = entries / scale, above / scale, below / scale, following / scale
-    half_difference = (a - d) / 2
-    root = kernels.sqrt(as_original(half_difference * half_difference + b * c, dtype))
-    eigenvalue = (a + d) / 2 + root
+    starts, _, _, half_difference, root, b, c = real_schur_blocks(core)
     x1, y1 = as_original(b, dtype), root - half_difference
     x2, y2 = root + half_difference, as_original(c, dtype)
     first = kernels.abs(x1) + kernels.abs(y1) >= kernels.abs(x2) + kernels.abs(y2)
     x, y = _pair_rotation(kernels.where(first, x1, x2), kernels.where(first, y1, y2))
     triangular, basis = _rotate_pairs(as_original(core, dtype), basis, starts, x, y)
-    eigenvalue = eigenvalue * scale
-    values = kernels.where(starts, eigenvalue, entries)
-    values = kernels.where(ends, kernels.pad(eigenvalue[:-1], before=1).conj(), values)
+    values = schur_eigenvalues(core)
     return kernels.where(
         kernels.eq(index[:, None], index), values, kernels.triu(triangular, k=1)
     ), basis
@@ -632,7 +608,7 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
             ),
         )
     values, coordinates, resolved = _schur_vectors(upper)
-    order = _magnitude_order(values, "largest" if k is None else which)[:k]
+    order = magnitude_order(values, "largest" if k is None else which)[:k]
     values = kernels.gather(values, order) * scale
     vectors = _normalize(vectors @ _columns(coordinates, order))
     vectors = vectors * _phase(vectors)

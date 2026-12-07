@@ -18,6 +18,9 @@ status is what says it failed. `OK` means:
 A status is about the whole answer, or, with several right-hand sides, about each
 column, when the method keeps the columns apart.
 
+Every inexact answer marked `OK` is finite. This output check remains active with
+`check=False`, which disables only the optional residual verification.
+
 What `OK` never means is that Structax changed the problem to make it solvable.
 """
 

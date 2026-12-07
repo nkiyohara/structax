@@ -66,6 +66,7 @@ from . import shapes
 from .closure import diagonal_block_parts
 from .core import factorization, properties_of, reduction
 from .factorizations import separate_with_identity
+from .schur_values import magnitude_order
 
 Array = Any
 
@@ -529,6 +530,8 @@ def blockwise(query: Query) -> Any:
         flat = kernels.reshape(values, shape=(a.shape[0],))
         if isinstance(query, Eigvals) and hermitian in properties_of(a):
             return kernels.sort(kernels.real(flat))
+        if isinstance(query, Eigvals):
+            return kernels.gather(flat, magnitude_order(flat, "largest"))
         return flat
     return kernels.sum(values, axis=0)
 
@@ -786,14 +789,14 @@ def _scalar_triangle(a):
 def diagonal_inverse_triangular(query: Diag) -> Array:
     """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
     from ..operators import Triangular
-    from ..sparse_direct.analysis import SparseTriangular, _indices, _pattern, _values
+    from ..sparse_direct.analysis import SparseTriangular, _indices, _pattern, stored_values
     from .closure import _checked_reciprocal
 
     a = query.operator.operand
     values = ask(diagonal(a))
     result = _checked_reciprocal(a, values)
     if isinstance(a, SparseTriangular):
-        entries = _values(a)
+        entries = stored_values(a)
         result = guard(result, check(kernels.all(kernels.isfinite(entries))))
         if not a.unit:
             rows, _ = _pattern(a)

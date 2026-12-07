@@ -45,6 +45,13 @@ class Dense(Leaf):
     def dtype(self):
         return canonical_dtype(self.matrix)
 
+    def diagonal_margins(self):
+        entries = kernels.astype(self.oriented(self.matrix), dtype=working_dtype(self.dtype))
+        d = kernels.diagonal(entries)
+        index = kernels.arange(entries, n=self.shape[0])
+        off = kernels.where(kernels.eq(index[:, None], index), 0, kernels.abs(entries))
+        return d, kernels.sum(off, axis=1)
+
     def norm_bound(self):
         return _matrix_bound(self.matrix)
 
@@ -67,6 +74,12 @@ class Diagonal(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.values)
+
+    def diagonal_margins(self):
+        d = kernels.astype(self.values, dtype=working_dtype(self.dtype))
+        if self.orientation in ("adjoint", "conjugate"):
+            d = kernels.conj(d)
+        return d, kernels.zeros(d.shape, dtype=kernels.real(d).dtype, like=d)
 
     def norm_bound(self):
         return kernels.max(kernels.abs(self.values)) if int(self.shape[0]) else 0
@@ -524,6 +537,22 @@ class Banded(Leaf):
     @property
     def dtype(self):
         return _promote(*(canonical_dtype(band) for band in self.bands))
+
+    def diagonal_margins(self):
+        n = self.shape[0]
+        d = kernels.zeros((n,), dtype=working_dtype(self.dtype), like=self.bands[0])
+        off = kernels.real(d)
+        for offset, band in zip(self.offsets, self.bands, strict=True):
+            band = kernels.astype(band, dtype=working_dtype(self.dtype))
+            if self.orientation in ("transpose", "adjoint"):
+                offset = -offset
+            if offset == 0:
+                d = kernels.conj(band) if self.orientation in ("adjoint", "conjugate") else band
+            else:
+                off = off + kernels.pad(
+                    kernels.abs(band), before=max(-offset, 0), after=max(offset, 0)
+                )
+        return d, off
 
     def norm_bound(self):
         return sum(kernels.max(kernels.abs(band)) for band in self.bands)

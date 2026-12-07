@@ -118,10 +118,6 @@ class LTIStateSpace(Operator):
             properties=_transposed_properties(self.properties),
         )
 
-    def conj(self):
-        """Conjugate every entry."""
-        return self._transform(False)._transform(True)
-
     def matvec(self, x):
         if not self.truncated:
             return _scan_action(self, x, _direct)
