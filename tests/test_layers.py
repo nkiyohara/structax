@@ -79,15 +79,8 @@ ALLOWED_CYCLE_EDGES = frozenset(
 # Promote shared helpers to public internal APIs instead of adding new entries here.
 ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
     {
-        ("structax.displacement", "structax.operators.helpers", "_array"),
         ("structax.hierarchical", "structax.operators.helpers", "_array"),
         ("structax.hierarchical", "structax.operators.helpers", "_promote"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_array"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_in_orientation"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_orientations"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_promote"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_static_size"),
-        ("structax.lti_ssm", "structax.operators.helpers", "_transposed_properties"),
         ("structax.semiseparable", "structax.operators.helpers", "_array"),
         ("structax.semiseparable", "structax.operators.helpers", "_promote"),
         ("structax.semiseparable", "structax.operators.helpers", "_static_size"),
