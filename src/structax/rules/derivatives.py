@@ -42,7 +42,9 @@ from ..operators import (
     Factored,
     Inverse,
     Kronecker,
+    MatrixFunction,
     NullSpace,
+    Operator,
     Orthonormal,
     Product,
     Pseudoinverse,
@@ -153,7 +155,12 @@ def operator_variation(fixed, varied, rhs):
     raise Unsupported("nested differentiation needs a supported decomposition of the operator")
 
 
-def _function_chain(a):
+def function_chain(a: Operator) -> tuple[Operator, tuple[MatrixFunction, ...]]:
+    """Unwrap nested scalar functions, returning the base and inner-to-outer order.
+
+    An operator with no applied function returns itself and an empty tuple.
+    Reapplying the returned functions in order reconstructs the original chain.
+    """
     functions = []
     while isinstance(a, Applied):
         functions.append(a.function)
@@ -190,7 +197,7 @@ def _normal_chain(form, functions, *, original=None):
 
 
 def _chain_form(a):
-    base, _ = _function_chain(a)
+    base, _ = function_chain(a)
     return (shapes.Request(base, shapes.eigen),)
 
 
@@ -207,7 +214,7 @@ def _chain_form(a):
 )
 def normal_function_chain(query: Query, forms: Any) -> Array:
     """A chain of scalar matrix functions maps the eigenvalues in one unitary basis."""
-    base, functions = _function_chain(query.operator)
+    base, functions = function_chain(query.operator)
     if isinstance(query, Apply):
         basis, values, _ = _normal_chain(forms[0], functions, original=base)
         coordinates = _apply(basis.H, query.vector, columns=True)
@@ -235,7 +242,7 @@ def _single_function_index(a):
 def trace_normal_product(a: Product, forms: Any) -> Array:
     """Contract a single matrix function in a cyclic product in its unitary eigenbasis."""
     i = _single_function_index(a)
-    base, functions = _function_chain(a.factors[i])
+    base, functions = function_chain(a.factors[i])
     basis, values, _ = _normal_chain(forms[0], functions, original=base)
     rest = reduce(matmul, a.factors[i + 1 :] + a.factors[:i])
     if isinstance(basis, Orthonormal):
@@ -254,8 +261,8 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
 
 
 def _frechet_data(fixed, varied):
-    base, functions = _function_chain(fixed)
-    variable, expected = _function_chain(varied)
+    base, functions = function_chain(fixed)
+    variable, expected = function_chain(varied)
     if functions != expected:
         raise Unsupported("nested matrix-function differentiation needs the saved eigenbasis")
     basis, values, stages = _normal_chain(base, functions)

@@ -1,0 +1,202 @@
+"""Scalar matrix-function descriptors and analytic scalar callbacks."""
+
+from collections.abc import Callable
+from dataclasses import KW_ONLY, dataclass
+from math import factorial
+from math import log as scalar_log
+
+from .. import kernels
+from ..checks import tolerance as roundoff
+from ..operators import MatrixFunction
+
+_DOMAINS = ("complex", "positive", "nonnegative", "nonzero", "unit_disk")
+
+
+_LOG_TWO = scalar_log(2)
+
+
+@dataclass(frozen=True, eq=False)
+class _ScalarFunction(MatrixFunction):
+    _: KW_ONLY
+    fn: Callable
+    derivative: Callable | None
+    declared_domain: str | Callable
+    taylor: Callable | None
+    reference: str | None
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError("a scalar function needs a nonempty string name")
+        if self.name in ("sqrt", "exp", "log", "power"):
+            raise ValueError(f"{self.name!r} is already a built-in matrix function")
+        if not callable(self.fn):
+            raise TypeError("fn must be callable")
+        if any(f is not None and not callable(f) for f in (self.derivative, self.taylor)):
+            raise TypeError("derivative and taylor must be callable")
+        if not callable(self.declared_domain) and self.declared_domain not in _DOMAINS:
+            raise ValueError(f"unknown scalar function domain {self.declared_domain!r}")
+        # The expression stores this descriptor as static pytree data.
+        hash(self)
+
+    @property
+    def domain(self):
+        return self.declared_domain
+
+    def scalar(self, values):
+        return self.fn(values)
+
+    def slope(self, values):
+        if self.derivative is not None:
+            return self.derivative(values)
+        if self.taylor is not None:
+            return self.taylor(values, 1)
+        # Distinct nodes require only values. A repeated node requires its slope.
+        return kernels.ones(values.shape, dtype=values.dtype, like=values) * float("nan")
+
+
+def scalar_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
+    """Define a scalar function whose call on an operator constructs f(A).
+
+    Write callbacks with Structax kernels. They act elementwise and should commute
+    with conjugation. A domain predicate takes spectral nodes and returns a boolean
+    array. The optional Taylor callback takes (center, order) and gives f⁽ᵏ⁾/k!.
+    Supply it for analytic evaluation on clusters and defective matrices.
+    """
+    return _ScalarFunction(
+        name,
+        fn=fn,
+        derivative=derivative,
+        declared_domain="complex" if domain == "all" else domain,
+        taylor=taylor,
+        reference=reference,
+    )
+
+
+def _sin(x):
+    if x.dtype.kind != "c":
+        return kernels.imag(kernels.exp(1j * x))
+    real, imaginary = kernels.real(x), kernels.imag(x)
+    return _sin(real) * _cosh(imaginary) + 1j * (kernels.cos(real) * _sinh(imaginary))
+
+
+def _sinh(x):
+    small = kernels.abs(x) <= 0.5
+    z = kernels.where(small, x, 0)
+    square = z * z
+    series = 1 / factorial(15)
+    for degree in range(13, 0, -2):
+        series = 1 / factorial(degree) + square * series
+    return kernels.where(small, z * series, kernels.exp(x - _LOG_TWO) - kernels.exp(-x - _LOG_TWO))
+
+
+def _cosh(x):
+    return kernels.exp(x - _LOG_TWO) + kernels.exp(-x - _LOG_TWO)
+
+
+def _tanh(x):
+    sign = kernels.where(kernels.real(x) >= 0, 1, -1)
+    decaying = kernels.exp(-2 * sign * x)
+    small = kernels.abs(x) <= 0.5
+    z = kernels.where(small, x, 0)
+    return kernels.where(small, _sinh(z) / _cosh(z), sign * (1 - decaying) / (1 + decaying))
+
+
+def _factorial_inverse(order):
+    # Converting a huge Python integer to float can overflow before division.
+    return 1 / factorial(order) if order < 171 else 0.0
+
+
+def _tanh_coefficient(center, order):
+    coefficients = [_tanh(center)]
+    for k in range(order):
+        # y' = 1 − y².
+        convolution = sum(coefficients[j] * coefficients[k - j] for j in range(k + 1))
+        coefficients.append((int(k == 0) - convolution) / (k + 1))
+    return coefficients[-1]
+
+
+sin = scalar_function(
+    "sin",
+    _sin,
+    derivative=kernels.cos,
+    taylor=lambda x, k: (
+        (_sin if k % 2 == 0 else kernels.cos)(x) * ((-1) ** (k // 2) * _factorial_inverse(k))
+    ),
+)
+
+
+cos = scalar_function(
+    "cos",
+    kernels.cos,
+    derivative=lambda x: -_sin(x),
+    taylor=lambda x, k: (
+        (kernels.cos if k % 2 == 0 else _sin)(x) * ((-1) ** ((k + 1) // 2) * _factorial_inverse(k))
+    ),
+)
+
+
+sinh = scalar_function(
+    "sinh",
+    _sinh,
+    derivative=_cosh,
+    taylor=lambda x, k: (_cosh if k % 2 else _sinh)(x) * _factorial_inverse(k),
+)
+
+
+cosh = scalar_function(
+    "cosh",
+    _cosh,
+    derivative=_sinh,
+    taylor=lambda x, k: (_sinh if k % 2 else _cosh)(x) * _factorial_inverse(k),
+)
+
+
+tanh = scalar_function(
+    "tanh",
+    _tanh,
+    derivative=lambda x: 1 - _tanh(x) * _tanh(x),
+    taylor=_tanh_coefficient,
+    domain=lambda x: kernels.abs(_cosh(x)) > roundoff(1, x.dtype),
+)
+
+
+inv_sqrt = scalar_function(
+    "inv_sqrt",
+    lambda x: 1 / kernels.sqrt(x),
+    derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
+    domain="positive",
+)
+
+
+def _domain(function):
+    if function.name == "power" and function.exponent < 0 and function.domain == "complex":
+        return "nonzero"
+    return function.domain
+
+
+def _map_nodes(a, nodes, *, schur=False):
+    domain = _domain(a.function)
+    finite = kernels.isfinite(nodes)
+    real = kernels.real(nodes)
+    if domain in ("positive", "nonnegative"):
+        imaginary = kernels.abs(kernels.imag(nodes))
+        # A complex Schur factor may round a real root off the real axis.
+        threshold = roundoff(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
+        allowed = (imaginary <= threshold) & (real > 0 if domain == "positive" else real >= 0)
+        nodes = real
+    elif domain == "nonzero":
+        allowed = kernels.ne(nodes, 0)
+    elif domain == "unit_disk":
+        allowed = kernels.abs(nodes) < 1
+    elif callable(domain):
+        allowed = domain(kernels.where(finite, nodes, 1))
+    else:
+        allowed = finite
+    safe = kernels.where(finite & allowed, nodes, 1)
+    if a.function.name == "sqrt":
+        # Sample differentiates this factor. Fixed zero modes contribute zero.
+        nonzero = kernels.ne(safe, 0)
+        mapped = kernels.where(nonzero, a.function.scalar(kernels.where(nonzero, safe, 1)), 0)
+    else:
+        mapped = a.function.scalar(safe)
+    return safe, mapped, kernels.where(finite, allowed, True), finite & kernels.isfinite(mapped)
