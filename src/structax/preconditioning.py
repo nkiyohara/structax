@@ -51,9 +51,9 @@ from .properties import (
 from .queries import Apply, Diag, apply, solve, working_precision
 from .rules.core import Pullback, derivative, infer, reduction, tangent
 from .rules.derivatives import apply_pullback, diagonal_pullback
-from .rules.named import _product
-from .rules.schur import _axes
-from .rules.structured import _circulant_column
+from .rules.named import operator_product
+from .rules.schur import schur_axes
+from .rules.structured import circulant_column
 from .rules.tangents import diagonal_tangent
 
 __all__ = [
@@ -520,7 +520,7 @@ def _shifted_axis(axis, weight, shift, dtype):
         bands[0] = bands[0] + shift if 0 in bands else kernels.broadcast_to(shift, shape=(n,))
         return Banded(tuple(bands.values()), tuple(bands))
     if isinstance(axis, Circulant):
-        column = weight * _as_dtype(_circulant_column(axis), dtype)
+        column = weight * _as_dtype(circulant_column(axis), dtype)
         return circulant(kernels.concatenate((column[:1] + shift, column[1:])))
     if isinstance(axis, Diagonal):
         return diag(weight * _as_dtype(axis.oriented(axis.values), dtype) + shift)
@@ -538,7 +538,7 @@ def _shifted_axis(axis, weight, shift, dtype):
 def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
     """Solve a weighted Kronecker sum by alternating shifted axis solves.
     Check the final residual on the original coefficient."""
-    axes = _axes(a)
+    axes = schur_axes(a)
     if axes is None:
         raise Unsupported("ADI needs w1 (A ⊗ I) + w2 (I ⊗ B)")
     (left, right), (left_weight, right_weight) = axes
@@ -787,7 +787,7 @@ def _graph_colors(a, method, offset):
 def diagonal_graph(a: Operator, method: GraphProbing, offset: int) -> Array:
     """Exact diagonal under the supplied sparsity promise, with one product per color."""
     colors, indices = _graph_colors(a, method, offset)
-    return _recover(a, colors, indices, indices, _product(a, method))
+    return _recover(a, colors, indices, indices, operator_product(a, method))
 
 
 @reduction(
@@ -799,7 +799,7 @@ def diagonal_graph(a: Operator, method: GraphProbing, offset: int) -> Array:
 def diagonal_inverse_graph(a: Inverse, method: GraphProbing, offset: int) -> Array:
     """Approximate the inverse diagonal by probing the coefficient's graph."""
     colors, indices = _graph_colors(a, method, offset)
-    return _recover(a, colors, indices, indices, _product(a, method))
+    return _recover(a, colors, indices, indices, operator_product(a, method))
 
 
 def is_inverse_graph(query):

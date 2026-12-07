@@ -1,16 +1,25 @@
 """Rules: what Structax knows, as data.
 
-    rewrites        equal expressions the planner may choose between
-    factorizations  operators rewritten as products of easy parts
-    closure         how each query passes through each way of building an operator
-    structured      circulant, Toeplitz and banded matrices, transforms, and stacks
-    schur           Schur and Hessenberg reductions and Sylvester solves
-    kron_block      block diagonalization and one-axis low-rank Kronecker updates
-    spectral        least squares, singular values and functions of matrices
-    named           iterations, used only when named
-    facts           properties that follow from structure
-    derivatives     the cotangent of each kind of query
-    tangents        the tangent of each kind of query
+    rewrites                equal expressions the planner may choose between
+    factorizations          operators rewritten as products of easy parts
+    closure                 how each query passes through each way of building an operator
+    structured              circulant, Toeplitz and banded matrices, transforms, and stacks
+    schur                   Schur and Hessenberg reductions and Sylvester solves
+    kron_block              block diagonalization and one-axis low-rank Kronecker updates
+    spectral                least squares, singular values and functions of matrices
+    least_squares           rectangular direct sums and coupled block least squares
+    sampling                sampling through a precision solve
+    shifted_spectral        cosine bases, determinant polynomials and shifted solves
+    unitary_algebra         cancellation and algebra in a shared unitary basis
+    kronecker_exponential   Kronecker-sum exponentials and their derivatives
+    periodic_circulant      periodic restrictions and Fourier block decompositions
+    lowrank_complement      low-rank inverse complements and their derivatives
+    polar_wy                polar factors and compact rank-one update products
+    schur_values            scalar Schur-block algebra and spectral ordering
+    named                   iterations, used only when named
+    facts                   properties that follow from structure
+    derivatives             the cotangent of each kind of query
+    tangents                the tangent of each kind of query
 
 `default_rules` holds all of them. To add your own, write a rule with the decorators
 here and pass `rules=sx.rules.default_rules.extend(my_rule)`. The API assembles this
@@ -20,26 +29,30 @@ it and the IR helpers here. A rule body computes with
 """
 
 from . import (
-    algebra_extra,
     closure,
-    cosine_shifted,
     derivatives,
     factorizations,
     facts,
     kron_block,
+    kronecker_exponential,
+    least_squares,
     lowrank,
-    lsq_sampling,
+    lowrank_complement,
     named,
     norms,
+    periodic_circulant,
     polar_wy,
     rewrites,
+    sampling,
     schur,
     selection,
     shapes,
+    shifted_spectral,
     soundness,
     spectral,
     structured,
     tangents,
+    unitary_algebra,
 )
 from .core import (
     Pullback,
@@ -68,10 +81,14 @@ core_rules = Rules(
     + derivatives.rules
     + tangents.rules
     + kron_block.rules
-    + algebra_extra.rules
+    + unitary_algebra.rules
+    + kronecker_exponential.rules
+    + periodic_circulant.rules
+    + lowrank_complement.rules
     + polar_wy.rules
-    + lsq_sampling.rules
-    + cosine_shifted.rules
+    + sampling.rules
+    + least_squares.rules
+    + shifted_spectral.rules
     + selection.rules
     + lowrank.rules
     + norms.rules
