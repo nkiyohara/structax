@@ -13,7 +13,7 @@ from .backends import arithmetic_dtype, canonical_dtype, register_kinds, working
 from .errors import Unsupported
 from .ir import ask
 from .operators import Array, Leaf, Product, Sum
-from .operators.helpers import _array, _orientations, _promote, _static_size
+from .operators.helpers import _array, _promote, _static_size
 from .properties import Property, assume
 from .queries import Apply, Diag, Query, Trace
 from .rules import shapes
@@ -62,12 +62,6 @@ class TensorTrain(Leaf):
     @property
     def dtype(self):
         return _promote(*(canonical_dtype(core) for core in self.cores))
-
-    def conj(self):
-        """Conjugate the operator by changing its orientation."""
-        return replace(
-            self, orientation=_orientations[True][_orientations[False][self.orientation]]
-        )
 
     def oriented(self, core):
         """Read a core in this orientation, keeping its bonds in place."""

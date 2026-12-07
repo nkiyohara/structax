@@ -8,12 +8,11 @@ from typing import Any, Literal
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.scipy.special import gammaln
 
 from . import kernels
 from .answers import Diagnostics, Result, Status
 from .api import compute, factor
-from .backends import canonical_dtype, register_kinds
+from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .fields import Structured, array_leaves, static
 from .limits import Limits
 from .methods import Method
@@ -25,6 +24,22 @@ from .rules import Rules, default_rules, infer
 __all__ = ["Gaussian", "StudentT"]
 
 _EMPTY_DIAGNOSTICS = Diagnostics(float("nan"), float("nan"), float("nan"))
+
+
+def _special(name, value):
+    """Distribution-only scalar functions in the observation's native backend."""
+    backend = backend_of(value).name
+    if backend == "torch":
+        import torch
+
+        return (torch.special.gammaln if name == "gammaln" else torch.log1p)(value)
+    if backend == "numpy":
+        from scipy.special import gammaln
+
+        return (gammaln if name == "gammaln" else np.log1p)(value)
+    from jax.scipy.special import gammaln
+
+    return (gammaln if name == "gammaln" else jnp.log1p)(value)
 
 
 def _positive_operator(operator):
@@ -43,7 +58,7 @@ def _real_array(value):
     dtype = canonical_dtype(value)
     if not isinstance(dtype, np.dtype) or dtype.kind not in "iuf":
         raise TypeError("distributions require real numeric arrays")
-    return value
+    return kernels.astype(value, dtype=working_dtype(dtype)) if dtype.kind in "iu" else value
 
 
 def _vector(value, size):
@@ -56,7 +71,7 @@ def _vector(value, size):
 
 def _columns(x, size):
     """Use the event axis first. For two-dimensional inputs, prefer columns."""
-    _real_array(x)
+    x = _real_array(x)
     shape = x.shape
     if len(shape) in (1, 2) and shape[0] == size:
         return x, shape[1:]
@@ -149,7 +164,7 @@ class Gaussian(Structured):
             raise ValueError("pass at most one of linear and mean")
         parameter = mean if linear is None else linear
         if parameter is not None:
-            _vector(parameter, precision.shape[0])
+            parameter = _vector(parameter, precision.shape[0])
         return cls(
             _positive_operator(precision),
             parameter,
@@ -192,7 +207,7 @@ class Gaussian(Structured):
                 dtype=working_precision(self.operator),
                 like=arrays[0] if arrays else None,
             )
-        return _result(value)
+        return _result(_real_array(value))
 
     def _mean_query(self, parameter):
         return solve(self.operator, parameter.value)
@@ -282,7 +297,7 @@ class Gaussian(Structured):
         rows, cols = observation.shape
         if cols != self.operator.shape[0]:
             raise ValueError(f"observation must have {self.operator.shape[0]} columns")
-        _vector(y, rows)
+        y = _vector(y, rows)
         status = None
         if isinstance(noise, Operator):
             if noise.shape != (rows, rows):
@@ -325,7 +340,7 @@ class StudentT(Structured):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
     The operator holds the scale matrix or its inverse, as named by `form`, and is
-    promised positive definite. Special functions and draws use JAX.
+    promised positive definite. Densities use the input backend; random draws use JAX.
     """
 
     df: Any
@@ -339,13 +354,19 @@ class StudentT(Structured):
         if self.form not in ("scale", "inverse_scale"):
             raise ValueError("form must be 'scale' or 'inverse_scale'")
         if self.loc is not None:
-            _vector(self.loc, self.operator.shape[0])
+            object.__setattr__(self, "loc", _vector(self.loc, self.operator.shape[0]))
         if isinstance(self.df, Real) and not (np.isfinite(self.df) and self.df > 0):
             raise ValueError("df must be positive and finite")
-        df = _real_array(jnp.asarray(self.df))
+        arrays = array_leaves(self.operator)
+        df = self.df
+        if isinstance(df, Real):
+            df = df * kernels.ones(
+                (), dtype=working_precision(self.operator), like=arrays[0] if arrays else None
+            )
+        df = _real_array(df)
         if df.ndim:
             raise ValueError("df must be a scalar")
-        object.__setattr__(self, "df", df.astype(jnp.result_type(df, 0.5)))
+        object.__setattr__(self, "df", df)
         object.__setattr__(self, "operator", _positive_operator(self.operator))
 
     @classmethod
@@ -365,9 +386,9 @@ class StudentT(Structured):
         return Gaussian(self.operator, self.loc, form, self.limits, self._rules)
 
     def _degrees(self, minimum=0):
-        valid = jnp.isfinite(self.df) & (self.df > minimum)
-        status = jnp.where(valid, int(Status.OK), int(Status.VIOLATED))
-        return jnp.where(valid, self.df, minimum + 1), status
+        valid = kernels.isfinite(self.df) & (self.df > minimum)
+        status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
+        return kernels.where(valid, self.df, minimum + 1), status
 
     def factor(self, *, serve=None, rules: Rules = default_rules, limits=None) -> "StudentT":
         """Retain factors of the supplied operator for later queries."""
@@ -395,11 +416,11 @@ class StudentT(Structured):
         """Return the multivariate Student-t log density of each event."""
         quadratic, magnitude, parts, batch = self._gaussian()._density_terms(x)
         df, status = self._degrees()
-        df = df.astype(jnp.result_type(df, quadratic, 0.5))
+        df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         n = self.operator.shape[0]
-        normalizer = gammaln((df + n) / 2) - gammaln(df / 2)
-        value = normalizer - (magnitude + n * (jnp.log(df) + log(pi))) / 2
-        value = value - ((df + n) / 2) * jnp.log1p(quadratic / df)
+        normalizer = _special("gammaln", (df + n) / 2) - _special("gammaln", df / 2)
+        value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
+        value = value - ((df + n) / 2) * _special("log1p", quadratic / df)
         return _result(value, *parts, status=status, batch=batch)
 
     def sample(self, key, *, count: int | None = None) -> Result[Any]:

@@ -15,7 +15,7 @@ import numpy as np
 from .backends import arithmetic_dtype, canonical_dtype, working_dtype
 from .fields import Structured, key_field, static
 from .methods import Approx, Method
-from .operators import Leaf, Operator, Sum, inv, operators_in
+from .operators import Component, Leaf, Operator, Sum, inv
 from .operators.helpers import _spectral_rank
 from .properties import Property, hermitian
 
@@ -200,7 +200,8 @@ class SVDvals(Query):
 @dataclass(frozen=True, repr=False, kw_only=True)
 class Eigvals(Query):
     """The eigenvalues of `operator`, or the `k` at one end of a Hermitian spectrum. A
-    full Hermitian spectrum is in ascending order; any other is in no stated order."""
+    full Hermitian spectrum is in ascending order. A general spectrum is in decreasing
+    magnitude order, breaking ties by decreasing real then imaginary part."""
 
     k: int | None = static(default=None)
     which: Literal["largest", "smallest"] = static(default="largest")
@@ -388,14 +389,26 @@ def working_precision(operator, *arrays):
     kind = operator.dtype
     if not isinstance(kind, str):
         return working_dtype(kind, *others)
-    # A widthless kind can still have stored inputs, e.g. an inverse of an int64 matrix.
-    types = [kind, *others]
-    for part in operators_in(operator):
-        if isinstance(part, Leaf):
-            types.append(part.dtype)
-        elif isinstance(part, Sum):
-            types.extend(canonical_dtype(w) for w in part.weights if hasattr(w, "dtype"))
-    return working_dtype(*types)
+
+    # Widthless kinds can retain sized inputs. Component nodes delimit a real
+    # computation even when their underlying storage is complex.
+    def sources(part):
+        if isinstance(part, Component):
+            dtype = working_precision(part.operand)
+            yield "real" if isinstance(dtype, str) else np.empty((), dtype=dtype).real.dtype
+        elif isinstance(part, Leaf):
+            yield part.dtype
+        elif isinstance(part, Operator):
+            if isinstance(part, Sum):
+                yield from (canonical_dtype(w) for w in part.weights if hasattr(w, "dtype"))
+            for item in fields(part):
+                if not item.metadata.get("static"):
+                    yield from sources(getattr(part, item.name))
+        elif isinstance(part, (tuple, list)):
+            for child in part:
+                yield from sources(child)
+
+    return working_dtype(kind, *others, *sources(operator))
 
 
 def entry_dtype(operator):

@@ -141,10 +141,6 @@ class BlockBanded(Leaf):
     def dtype(self):
         return _promote(*(canonical_dtype(band) for band in self.bands))
 
-    def conj(self):
-        """Conjugate the band entries, keeping the block grid."""
-        return self.T.H
-
     def _bands(self):
         transposed = self.orientation in ("transpose", "adjoint")
         conjugated = self.orientation in ("conjugate", "adjoint")
@@ -311,10 +307,6 @@ class BlockBidiagonal(Leaf):
                 )
             )
         return _promote(canonical_dtype(self.diagonal), canonical_dtype(self.off_diagonal))
-
-    def conj(self):
-        """Conjugate the stored triangular factor."""
-        return self.T.H
 
     def _entries(self):
         diagonal = k.tril(self.diagonal) if self.lower else k.triu(self.diagonal)

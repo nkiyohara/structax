@@ -87,6 +87,7 @@ from .expressions import (
     Applied,
     Block,
     BlockDiagonal,
+    Component,
     Factored,
     Hadamard,
     Inverse,
@@ -123,6 +124,7 @@ from .leaves import (
 )
 
 __all__ = [
+    "Component",
     "Array",
     "DType",
     "Operator",

@@ -26,6 +26,12 @@ from structax.rules import (
 jax.config.update("jax_enable_x64", True)
 
 
+def _numeric_work(plan):
+    """Compare algorithm work independently of each answer's output validation."""
+    cost = plan.cost()
+    return cost.factor + sum(cost.queries.values(), kernels.Work())
+
+
 def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
     @reduction(
         Trace, choices=lambda a: ((("unit columns", a), True), (("stored diagonal", a), False))
@@ -74,8 +80,7 @@ def test_distinct_reduction_choices_share_a_diagonal_subquery_with_another_root(
     assert plan.choice[trace_goal].choice_label[0] == "sum"
     assert sum(i.op == "diagonal" for i in plan.program.body) == 1
     baseline = sx.plan(workload[0], rules=Rules((ordinary, closure.diagonal_stored)))
-    assert plan.program.work == baseline.program.work
-    assert [i.op for i in plan.program.body] == [i.op for i in baseline.program.body]
+    assert _numeric_work(plan) == _numeric_work(baseline)
 
 
 def test_a_reduction_cannot_compute_a_weight_while_enumerating_choices():
@@ -285,8 +290,8 @@ def test_joint_choice_reuses_a_product_that_neither_query_would_form_alone():
     together = sx.plan(queries, rules=rules)
     assert root_rules(together) == (apply_stored, trace_stored)
     assert sum(step.rule is form_product for step in together.choice.values()) == 1
-    assert float(together.program.work.flops) == 18
-    assert sum(float(plan.program.work.flops) for plan in separate) == 24
+    assert float(_numeric_work(together).flops) == 18
+    assert sum(float(_numeric_work(plan).flops) for plan in separate) == 24
 
     applied, traced = together(queries)
     expected = left @ right
@@ -369,7 +374,7 @@ def test_directional_rule_runs_on_torch_and_respects_limits():
     torch.testing.assert_close(answer.value, torch.ones(2))
     with pytest.raises(sx.PlanningError) as limited:
         sx.plan(query, rules=rules, limits=sx.Limits(flops=0))
-    assert limited.value.options == ("limits=sx.Limits(flops=15)",)
+    assert limited.value.options == ("limits=sx.Limits(flops=25)",)
 
 
 def test_nested_mapped_subqueries_keep_their_parameters_out_of_the_outer_captures():

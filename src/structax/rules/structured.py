@@ -66,6 +66,7 @@ from . import shapes
 from .closure import diagonal_block_parts
 from .core import factorization, properties_of, reduction
 from .factorizations import separate_with_identity
+from .schur_values import magnitude_order
 
 Array = Any
 
@@ -529,6 +530,8 @@ def blockwise(query: Query) -> Any:
         flat = kernels.reshape(values, shape=(a.shape[0],))
         if isinstance(query, Eigvals) and hermitian in properties_of(a):
             return kernels.sort(kernels.real(flat))
+        if isinstance(query, Eigvals):
+            return kernels.gather(flat, magnitude_order(flat, "largest"))
         return flat
     return kernels.sum(values, axis=0)
 

@@ -49,6 +49,7 @@ from ..rules.closure import ResidualAction, as_original, original_action
 from ..rules.core import Joint
 from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
+from ..rules.soundness import verify_promises
 from .fusion import ColumnAgreement, bind_projections, delegated_calls
 from .goals import (
     Answer,
@@ -1136,7 +1137,7 @@ class _Search:
             builder = self.builder(params)
             try:
                 with builder:
-                    result = rule.body(*inputs, **args)
+                    result = verify_promises(operator, rule.body(*inputs, **args))
                     if (template := self.placeholders.get(goal)) is not None:
                         result = _in_entry_template(result, template, rule.name)
                     if query is not None:

@@ -41,6 +41,7 @@ from . import (
     rewrites,
     schur,
     shapes,
+    soundness,
     spectral,
     structured,
     tangents,
@@ -87,6 +88,7 @@ default_rules = Rules(
     + polar_wy.rules
     + lsq_sampling.rules
     + cosine_shifted.rules
+    + soundness.rules
 )
 
 __all__ = [

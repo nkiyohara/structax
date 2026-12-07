@@ -126,6 +126,7 @@ from .preconditioning import (
 from .properties import (
     Property,
     assume,
+    diagonally_dominant,
     full_column_rank,
     full_row_rank,
     hermitian,
@@ -133,7 +134,9 @@ from .properties import (
     isometry,
     normal,
     positive_definite,
+    positive_diagonal,
     positive_semidefinite,
+    skew_hermitian,
     symmetric,
     unitary,
 )
@@ -270,6 +273,9 @@ __all__ = [
     "full_row_rank",
     "isometry",
     "unitary",
+    "skew_hermitian",
+    "diagonally_dominant",
+    "positive_diagonal",
     "positive_semidefinite",
     "positive_definite",
     # Queries

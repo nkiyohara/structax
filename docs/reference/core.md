@@ -75,6 +75,23 @@ What a query returns, what a plan may use, and how planning fails.
 
 Expressions for linear maps. A factorization is an operator too.
 
+`A.conj()` takes the entrywise conjugate; `A.real` and `A.imag` are the
+entrywise real and imaginary parts. They preserve structured sums, products,
+Kronecker products and blocks, and support the same planned queries as other
+operators. Double conjugation cancels; for a real operator, `A.real` and
+`A.conj()` return `A`, and `A.imag` is a zero map.
+
+`sx.skew_hermitian` promises `A.H = -A` and implies normality. Real scaling
+and congruence preserve it; its exponential and Cayley transform
+`sx.inv(sx.identity(n) - A) @ (sx.identity(n) + A)` are unitary.
+
+`sx.diagonally_dominant` means strict **row** diagonal dominance:
+`abs(A[i, i]) > sum(abs(A[i, j]) for j != i)`. It implies invertibility.
+Together with `sx.hermitian` and `sx.positive_diagonal` (real, strictly positive
+diagonal entries), it implies positive definiteness. Dense, diagonal, banded
+and static sparse storage check these diagonal promises in time proportional
+to stored entries. Transpose does not generally preserve row dominance.
+
 ::: structax.operators
     options:
       show_root_heading: false

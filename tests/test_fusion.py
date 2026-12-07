@@ -61,7 +61,8 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
     assert batched_dense_products in joint.rules_used
     assert "[shared by" in joint.explain()
     # The selected batch runs once and is charged once across the two roots.
-    assert int(joint.program.work.flops) == int(serial.program.work.flops) == 2 * matrix.size
+    assert joint.program.work.flops == serial.program.work.flops
+    assert int(joint.program.work.flops - joint.cost().checks.flops) == 2 * matrix.size
     rows = [int(work.flops) for work in joint.cost().queries.values()]
     assert sorted(rows) == [0, 2 * matrix.size]
     # Packing both columns requires more storage than the independent actions.

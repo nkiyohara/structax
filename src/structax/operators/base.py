@@ -18,6 +18,7 @@ from ..properties import (
     hermitian,
     positive_definite,
     positive_semidefinite,
+    skew_hermitian,
     symmetric,
 )
 from .helpers import (
@@ -100,6 +101,14 @@ class Operator(Structured):
         """Apply a composite operator using `action(part, vector)` for its children."""
         raise Unsupported(f"{type(self).__name__} has no direct action")
 
+    def diagonal_margins(self):
+        """Stored diagonal entries and absolute off-diagonal row sums, or None.
+
+        Implementations must use O(stored entries) work without forming the map.
+        These quantities let the planner verify diagonal promises cheaply.
+        """
+        return None
+
     def norm_bound(self) -> Array | None:
         """An upper bound on the spectral norm, from the structure alone, or None when the
         structure gives none, as for a map known only by its action."""
@@ -110,6 +119,8 @@ class Operator(Structured):
         """The adjoint (conjugate transpose)."""
         if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)):
             return self
+        if skew_hermitian in self.properties:
+            return -self
         return self._transform(True)
 
     @property
@@ -118,6 +129,28 @@ class Operator(Structured):
         if symmetric in self.properties:
             return self
         return self._transform(False)
+
+    def conj(self) -> "Operator":
+        """Entrywise conjugation, distributed through the expression to its leaves."""
+        from .expressions import is_real
+
+        if is_real(self.dtype):
+            return self
+        return replace(self._transform(False)._transform(True), properties=self.properties)
+
+    @property
+    def real(self) -> "Operator":
+        """The entrywise real part as a real linear map."""
+        from .expressions import component
+
+        return component(self, False)
+
+    @property
+    def imag(self) -> "Operator":
+        """The entrywise imaginary part as a real linear map."""
+        from .expressions import component
+
+        return component(self, True)
 
     def __add__(self, other: "Operator") -> "Operator":
         from .expressions import Sum, _summands

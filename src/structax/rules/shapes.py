@@ -354,7 +354,7 @@ def adjoint_update_bases(left, right):
         for part in operators_in(left)
     ):
         return hermitian in implied(left.properties) and same(left, right)
-    return _adjoints(left, right)
+    return adjoint_pair(left, right)
 
 
 def lowrank_factors(left, middle, right):
@@ -417,7 +417,7 @@ def unit_block(a: Block) -> Literal["lower", "upper"] | None:
     return None
 
 
-def _adjoints(left, right):
+def adjoint_pair(left, right):
     if same(left.H, right):
         return True
     dtype = left.dtype
@@ -431,7 +431,7 @@ def congruent_product(a: Operator) -> tuple[Operator, Operator] | None:
         return None
     factors = a.factors
     count = 0
-    while count < len(factors) // 2 and _adjoints(factors[count], factors[-1 - count]):
+    while count < len(factors) // 2 and adjoint_pair(factors[count], factors[-1 - count]):
         count += 1
     if not count:
         return None
@@ -494,7 +494,7 @@ def _unitary_reduction(a, band):
     if isinstance(a, Product) and len(a.factors) == 3:
         basis, core, right = a.factors
         if isinstance(basis, Orthonormal) and _square(basis) and is_core(core):
-            if _adjoints(basis, right):
+            if adjoint_pair(basis, right):
                 return basis, core
     return None
 

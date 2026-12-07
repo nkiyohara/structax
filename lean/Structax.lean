@@ -19,6 +19,7 @@ public import Structax.PolarWY
 public import Structax.Preconditioning
 public import Structax.SamplingLsq
 public import Structax.Schur
+public import Structax.SoundnessExtra
 public import Structax.Semiseparable
 public import Structax.Separable
 public import Structax.Sparse

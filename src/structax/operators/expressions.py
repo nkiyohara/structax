@@ -39,7 +39,7 @@ from .helpers import (
     _weight,
     _weight_dtype,
 )
-from .leaves import Dense, Diagonal, Identity, Permutation, Selection
+from .leaves import Dense, Diagonal, Identity, Permutation, Selection, Zero
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -735,3 +735,77 @@ def operators_in(value):
     elif isinstance(value, (tuple, list, dict)):
         for part in value.values() if isinstance(value, dict) else value:
             yield from operators_in(part)
+
+
+def is_real(dtype):
+    return dtype is None or dtype == "real" or isinstance(dtype, np.dtype) and dtype.kind != "c"
+
+
+def real_dtype(dtype):
+    if is_real(dtype):
+        return dtype
+    return "real" if isinstance(dtype, str) else np.empty((), dtype=dtype).real.dtype
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class Component(Operator):
+    """An entrywise component of a leaf or a non-polynomial operator."""
+
+    operand: Operator
+    imaginary: bool = static(default=False)
+
+    @property
+    def shape(self):
+        return self.operand.shape
+
+    @property
+    def dtype(self):
+        return real_dtype(self.operand.dtype)
+
+    def norm_bound(self):
+        return self.operand.norm_bound()
+
+    def apply_parts(self, vector, action):
+        part = kernels.imag if self.imaginary else kernels.real
+        real = part(action(self.operand, kernels.real(vector)))
+        if canonical_dtype(vector).kind != "c":
+            return real
+        return real + 1j * part(action(self.operand, kernels.imag(vector)))
+
+    def _transform(self, adjoint):
+        return component(self.operand.T, self.imaginary)
+
+
+def component(a, imaginary):
+    """Distribute components over sums, blocks and bilinear products."""
+    if is_real(a.dtype):
+        return Zero(a.shape, a.dtype) if imaginary else a
+    if isinstance(a, (Identity, Zero)):
+        return Zero(a.shape, real_dtype(a.dtype)) if imaginary else a.to(dtype=real_dtype(a.dtype))
+    if isinstance(a, Sum):
+        terms = []
+        for weight, term in zip(a.weights, a.terms, strict=True):
+            if hasattr(weight, "dtype"):
+                wr, wi = kernels.real(weight), kernels.imag(weight)
+            else:
+                wr, wi = weight.real, weight.imag
+            terms.append(wr * component(term, imaginary))
+            if not is_real(canonical_dtype(weight if hasattr(weight, "dtype") else type(weight))):
+                terms.append((wi if imaginary else -wi) * component(term, not imaginary))
+        return sum(terms[1:], terms[0])
+    if isinstance(a, BlockDiagonal):
+        return BlockDiagonal(tuple(component(p, imaginary) for p in a.blocks))
+    if isinstance(a, Block):
+        return Block(tuple(tuple(component(p, imaginary) for p in row) for row in a.rows))
+    if isinstance(a, (Product, Kronecker)):
+        from .builders import kron
+
+        multiply = (lambda x, y: x @ y) if isinstance(a, Product) else kron
+        real, imag = a.factors[0].real, a.factors[0].imag
+        for part in a.factors[1:]:
+            real, imag = (
+                multiply(real, part.real) - multiply(imag, part.imag),
+                multiply(real, part.imag) + multiply(imag, part.real),
+            )
+        return imag if imaginary else real
+    return Component(a, imaginary)

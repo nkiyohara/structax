@@ -113,6 +113,28 @@ class Fragments:
                 start = len(self.builder.body)
                 result = self.checked(query, result, index)
                 checked.extend(self.builder.body[start:])
+            start = len(self.builder.body)
+            values = components(result.value)
+            # Finiteness is an output contract, independent of optional residual
+            # checks. Reduce event axes only; a bad column must not poison its peers.
+            finite = kernels.constant(value=True, dtype=bool)
+            columns = result.status.shape
+            for value in values:
+                if value.dtype.kind in "biu":
+                    continue
+                holds = kernels.isfinite(value)
+                trailing = bool(columns) and value.shape[-len(columns) :] == columns
+                axes = tuple(range(value.ndim - len(columns) if trailing else value.ndim))
+                if axes:
+                    holds = kernels.all(holds, axis=axes)
+                finite = finite & holds
+            valid = check(
+                kernels.where(kernels.eq(result.status, int(Status.OK)), finite, True),
+                per_column=True,
+            )
+            parts = tuple(guard(value, valid) for value in values)
+            value = parts if isinstance(result.value, tuple) else parts[0]
+            result = self.builder.result(value, result.diagnostics, columns=columns)
             values = components(result.value)
             if any(v.guards for v in values):
                 valid = kernels.eq(result.status, int(Status.OK))
@@ -128,6 +150,7 @@ class Fragments:
                 )
                 value = masked if isinstance(result.value, tuple) else masked[0]
                 result = Output(value, result.status, result.diagnostics)
+            checked.extend(self.builder.body[start:])
             results.append(result)
         forms = {}
         positions = {}

@@ -13,6 +13,7 @@ from structax import kernels
 from structax.ir import Value
 from structax.ir.program import deepest_repeats
 from structax.operators import Diagonal, Product, Sum, stack
+from structax.planner.assemble import assemble
 from structax.planner.extract import choice_score, extract, select, total
 from structax.planner.fusion import ColumnAgreement
 from structax.planner.goals import Answer, Candidate, CandidateCost, Form, Graph, operand
@@ -47,6 +48,13 @@ def _graph(queries, rules, **limits):
     return search(split(queries)[0], Rules(rules), sx.Limits(**limits), check=True)
 
 
+def _numeric_flops(graph, choice):
+    """Compare the value algorithms separately from mandatory output validation."""
+    assembled = assemble(graph, choice)
+    checks = set(assembled.checks)
+    return float(sum(ins.work.flops for ins in assembled.program.body if ins not in checks))
+
+
 def test_part_names_preserve_joint_form_order_and_sharing():
     axes = tuple(sx.diag(Value((2,), np.float64)) for _ in range(3))
     shape = shapes.separated
@@ -69,7 +77,7 @@ def test_independent_alternatives_fit_a_linear_extraction_budget():
     graph = _graph(queries, (trace_negated_diagonal, trace_diagonal), budget=3 * count)
     choice = extract(graph)
     assert [choice[root].rule for root, _ in graph.roots] == [trace_diagonal] * count
-    assert float(total(graph, choice).flops) == 4 * count
+    assert _numeric_flops(graph, choice) == 4 * count
 
 
 def test_extraction_budget_exhaustion_even_after_a_feasible_choice():
@@ -94,7 +102,7 @@ def test_one_root_with_many_independent_subqueries_fits_a_linear_budget():
     graph = _graph(sx.trace(matrix), rules, budget=4 * count)
     choice = extract(graph)
     assert len(choice) == count + 1
-    assert float(total(graph, choice).flops) == count * 4 + count - 1
+    assert _numeric_flops(graph, choice) == count * 4 + count - 1
 
 
 @reduction(Apply)
@@ -160,10 +168,10 @@ def test_selection_counts_intersections_only_when_the_rules_request_a_form():
         apply_in_sequence,
         contract_trace,
     )
-    assert float(total(graph, selected).flops) == 24
+    assert _numeric_flops(graph, selected) == 24
     # With the stored-product rules forced, assembly still merges their matmul.
     forced = _graph(_quantities(3), (apply_stored_product, trace_stored_product))
-    assert float(total(forced, extract(forced)).flops) == 18
+    assert _numeric_flops(forced, extract(forced)) == 18
 
 
 def test_a_memory_limit_checks_the_winner():
@@ -183,7 +191,7 @@ def test_an_answer_costs_per_use_and_its_form_only_once():
     assert graph.roots[0][0] == graph.roots[1][0]
     selected = extract(graph)
     assert selected[graph.roots[0][0]].rule is apply_form
-    assert float(total(graph, selected).flops) == 20
+    assert _numeric_flops(graph, selected) == 20
 
 
 def test_checks_are_executed_but_do_not_choose_the_value_algorithm():

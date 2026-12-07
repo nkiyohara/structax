@@ -12,7 +12,7 @@ from .errors import Unsupported
 from .fields import Structured, literal_one, static
 from .ir import ask, check, guard, verify
 from .operators import Array, Diagonal, Identity, Inverse, Leaf, Operator, Sum, inv
-from .operators.helpers import _array, _orientations, _promote
+from .operators.helpers import _array, _promote
 from .properties import Property, assume, hermitian, positive_definite
 from .queries import Apply, Diag, LogDet, Query, SLogDet, Trace, diagonal
 from .rules import shapes
@@ -45,11 +45,6 @@ def _identity(size, like):
 
 def _dtype(arrays):
     return _promote(*(canonical_dtype(x) for x in arrays))
-
-
-def _conj(a):
-    orientation = _orientations[True][_orientations[False][a.orientation]]
-    return replace(a, orientation=orientation)
 
 
 def _adjointed(a):
@@ -129,10 +124,6 @@ class HODLR(Leaf):
             for x in pair
         )
         return _dtype(chain(self.diagonal_blocks, factors))
-
-    def conj(self):
-        """Conjugate the represented matrix."""
-        return _conj(self)
 
     def matvec(self, x):
         return _hierarchical_action(self, x, _hodlr_apply)
@@ -231,10 +222,6 @@ class HSS(Leaf):
             if x is not None
         )
         return _dtype(chain(self.diagonals, self.u_bases, self.v_bases or (), factors))
-
-    def conj(self):
-        """Conjugate the represented matrix."""
-        return _conj(self)
 
     def matvec(self, x):
         return _hierarchical_action(self, x, _hss_apply)
@@ -464,10 +451,6 @@ class HODLRFactor(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.tree[-1])
-
-    def conj(self):
-        """Conjugate the represented factor."""
-        return _conj(self)
 
     def matvec(self, x):
         return _hierarchical_action(self, x, _hodlr_factor_apply)
@@ -741,10 +724,6 @@ class HSSULV(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.lu)
-
-    def conj(self):
-        """Conjugate the represented factor."""
-        return _conj(self)
 
     def matvec(self, x):
         return self.in_orientation(self.original).matvec(x)

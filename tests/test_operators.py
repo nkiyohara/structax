@@ -639,8 +639,8 @@ def test_determinant_of_a_block_triangle(lower, singular):
     last = sx.diag(np.array([1.0, 0.0])) if singular else i
     block = sx.block([[d, i], [None, last]])
     answer = sx.compute(sx.slogdet(block.T if lower else block), limits=sx.Limits(form=0))
-    assert answer.ok
-    expected = [0.0, -np.inf] if singular else [-1.0, np.log(6.0)]
+    assert answer.status == (sx.Status.UNRESOLVED if singular else sx.Status.OK)
+    expected = [np.nan, np.nan] if singular else [-1.0, np.log(6.0)]
     np.testing.assert_allclose(answer.value, expected)
 
 
@@ -796,10 +796,10 @@ def test_logabsdet_compares_to_the_dense_reference():
             assert all(instruction.op != "lu" for instruction in plan.program.body)
 
 
-def test_zero_determinant_has_a_magnitude_but_no_inverse():
+def test_zero_determinant_and_its_inverse_have_unresolved_log_magnitude():
     matrix = sx.diag(np.array([0.0, -3.0]))
     magnitude, inverse = sx.compute((logabsdet(matrix), logabsdet(sx.inv(matrix))))
-    assert magnitude.ok and np.isneginf(magnitude.value)
+    assert magnitude.status == sx.Status.UNRESOLVED and np.isnan(magnitude.value)
     assert inverse.status == sx.Status.UNRESOLVED and np.isnan(inverse.value)
 
 
@@ -833,10 +833,11 @@ def test_weighted_determinant_preserves_precision(weight):
     matrix = np.diag(np.array([2.0, 3.0], np.float32))
     operator = sx.dense(matrix) * weight
     answer = sx.compute(sx.slogdet(operator))
-    assert answer.ok
+    assert answer.status == (sx.Status.UNRESOLVED if weight == 0 else sx.Status.OK)
     phase, magnitude = answer.value
     assert phase.dtype == operator.dtype and magnitude.dtype == np.float32
-    np.testing.assert_allclose((phase, magnitude), np.linalg.slogdet(weight * matrix))
+    expected = (np.nan, np.nan) if weight == 0 else np.linalg.slogdet(weight * matrix)
+    np.testing.assert_allclose((phase, magnitude), expected)
 
 
 def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
@@ -1253,6 +1254,7 @@ def test_bound_availability_for_every_operator_kind():
     pattern = sx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
     cases = (
         a,
+        sx.dense(matrix.astype(complex)).real,
         d,
         sx.identity(3),
         Zero((3, 3)),

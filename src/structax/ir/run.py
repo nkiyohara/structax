@@ -1,5 +1,6 @@
 """Running a program on a backend."""
 
+from functools import lru_cache
 from typing import Any
 
 from ..backends import Backend
@@ -17,7 +18,16 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
     differentiate.
     """
     values = dict(zip(program.inputs, arrays, strict=True))
-    _execute(program.body, values, backend)
+    retained = tuple(
+        v
+        for result in program.results
+        for v in (
+            *(result.value if isinstance(result.value, tuple) else (result.value,)),
+            result.status,
+            *(v for _, v in result.diagnostics),
+        )
+    )
+    _execute(program.body, values, backend, retained)
 
     def read(result):
         value = result.value
@@ -31,22 +41,55 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
     return tuple(read(result) for result in program.results)
 
 
-def _execute(body, values, backend):
+def _last_uses(body, retained):
+    """Static release schedule, including captures consumed by nested regions."""
+    edges = tuple(
+        (
+            ins.outputs,
+            tuple(
+                v
+                for arg in ins.inputs
+                for v in (arg.captures if isinstance(arg, Region) else (arg,))
+            ),
+        )
+        for ins in body
+    )
+    return _release_schedule(edges, retained)
+
+
+@lru_cache(maxsize=256)
+def _release_schedule(edges, retained):
+    keep = frozenset(retained)
+    last = {}
+    for index, (outputs, dependencies) in enumerate(edges):
+        for value in (*outputs, *dependencies):
+            if value not in keep:
+                last[value] = index
+    releases = [[] for _ in edges]
+    for value, index in last.items():
+        releases[index].append(value)
+    return tuple(tuple(values) for values in releases)
+
+
+def _execute(body, values, backend, retained):
     def function(region):
         captures = {v: values[v] for v in region.captures}
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}
-            _execute(region.body, local, backend)
+            _execute(region.body, local, backend, (*region.results, region.status))
             values = tuple(local[v] for v in region.results)
             return (values[0] if len(values) == 1 else values), local[region.status]
 
         return call
 
-    for ins in body:
+    for ins, release in zip(body, _last_uses(body, retained), strict=True):
         operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
         result = backend.kernels[ins.op](*operands, **dict(ins.static))
         values.update(zip(ins.outputs, _leaves(result), strict=True))
+        del operands, result
+        for value in release:
+            del values[value]
 
 
 def _leaves(result):

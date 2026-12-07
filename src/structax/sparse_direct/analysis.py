@@ -1,6 +1,6 @@
 """Fixed sparse patterns, orderings and symbolic elimination."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
 from heapq import heapify, heappop, heappush
@@ -8,12 +8,12 @@ from operator import index
 from typing import ClassVar
 
 from .. import kernels as k
-from ..backends import canonical_dtype
+from ..backends import canonical_dtype, working_dtype
 from ..errors import Unsupported
 from ..fields import static
 from ..kernels.declare import inexact
 from ..operators import Array, Leaf, sparse
-from ..operators.helpers import _array, _orientations, _static_size
+from ..operators.helpers import _array, _static_size
 from ..properties import Property, assume
 from ..queries import (
     Diag,
@@ -61,10 +61,6 @@ def _coordinates(rows, cols, size):
 
 def _pattern(a):
     return (a.cols, a.rows) if a.orientation in ("transpose", "adjoint") else (a.rows, a.cols)
-
-
-def _conjugate(a):
-    return replace(a, orientation=_orientations[True][_orientations[False][a.orientation]])
 
 
 def _values(a, *, dtype=None):
@@ -122,16 +118,23 @@ class StaticSparse(Leaf):
     def dtype(self):
         return canonical_dtype(self.values)
 
+    def diagonal_margins(self):
+        rows, cols = _pattern(self)
+        values = k.astype(
+            _values(self, dtype=working_dtype(self.dtype)), dtype=working_dtype(self.dtype)
+        )
+        indices = _indices(rows, values)
+        on_diagonal = k.eq(indices, _indices(cols, values))
+        d = k.scatter_add(k.where(on_diagonal, values, 0), indices, n=self.shape[0])
+        off = k.scatter_add(k.where(on_diagonal, 0, k.abs(values)), indices, n=self.shape[0])
+        return d, off
+
     def norm_bound(self):
         """Bound the 2-norm by the row and column sums."""
         return _norm_bound(self)
 
     def matvec(self, x):
         return _matvec(self, x)
-
-    def conj(self):
-        """Conjugate the operator by changing its orientation."""
-        return _conjugate(self)
 
     def to_sparse(self):
         """Convert to ordinary COO with array coordinates."""
@@ -212,10 +215,6 @@ class SparseTriangular(Leaf):
     def matvec(self, x):
         value = _matvec(self, x)
         return k.add(value, x) if self.unit else value
-
-    def conj(self):
-        """Conjugate the factor by changing its orientation."""
-        return _conjugate(self)
 
 
 @reduction(Diag, proof="Structax.Sparse.diagonal")
