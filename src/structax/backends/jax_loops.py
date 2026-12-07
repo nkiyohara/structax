@@ -34,32 +34,47 @@ def _identity(x):
     return x, jnp.int32(0)
 
 
-def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iterations):
+def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iterations, x0=None):
     if min(rtol, atol, max_iterations) < 0:
         raise ValueError("Tolerances and the iteration limit must be nonnegative")
     b = jnp.asarray(b)
     if b.ndim not in (1, 2) or not jnp.issubdtype(b.dtype, jnp.inexact):
         raise ValueError("CG needs a real or complex vector, or a matrix of right-hand sides")
 
+    if x0 is not None and (x0.shape != b.shape or x0.dtype != b.dtype):
+        raise ValueError("x0 must have the RHS shape and dtype")
+
     apply_m = _identity if precondition is None else precondition
 
     def unused_direction(r):
         return jnp.zeros_like(r), jnp.int32(0)
 
-    def column(rhs):
+    def column(rhs, guess=None):
         # Scale the homogeneous system and the preconditioner independently.
         scale = _unit(jnp.max(jnp.abs(rhs), initial=0))
         residual = rhs / scale
         rhs_norm = _norm(residual)
         threshold = rtol * rhs_norm + atol / scale
+        initial_x = jnp.zeros_like(rhs) if guess is None else guess / scale
+        initial_status = jnp.int32(0)
+        if guess is not None:
+            image, initial_status = action(guess)
+            residual = (rhs - image) / scale
+        residual_norm = _norm(residual)
         z, status = jax.lax.cond(
-            (rhs_norm > threshold) & (max_iterations > 0), apply_m, unused_direction, residual
+            (residual_norm > threshold) & (max_iterations > 0), apply_m, unused_direction, residual
         )
         m_scale = _unit(jnp.max(jnp.abs(z), initial=0))
         direction = z / m_scale
         rho = jnp.vdot(residual, direction).real
         initial = _State(
-            jnp.int32(0), jnp.zeros_like(direction), residual, direction, rho, rhs_norm, status
+            jnp.int32(0),
+            initial_x,
+            residual,
+            direction,
+            rho,
+            residual_norm,
+            jnp.maximum(status, initial_status),
         )
 
         def active(state):
@@ -103,6 +118,9 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
         return x, converged, state.iteration, status
 
     if b.ndim == 1:
-        return column(b)
-    values, *info = jax.lax.map(column, b.T)
+        return column(b, x0)
+    if x0 is None:
+        values, *info = jax.lax.map(column, b.T)
+    else:
+        values, *info = jax.lax.map(lambda pair: column(*pair), (b.T, x0.T))
     return (values.T, *info)

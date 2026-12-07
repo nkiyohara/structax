@@ -11,6 +11,12 @@ from .scans import register_scans
 def initialize_kernels(backend, krylov, dtype_of, *, scan):
     """Install composite routines before a backend is exposed to callers."""
     for name in (
+        "shifted_gmres",
+        "iterative_solve",
+        "warm_lsmr",
+        "bicgstab",
+        "chebyshev",
+        "flexible_cg",
         "generalized_lobpcg",
         "arnoldi_projection",
         "shifted_lanczos",

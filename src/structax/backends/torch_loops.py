@@ -29,22 +29,30 @@ def _norm(v):
     return scale * torch.linalg.vector_norm(v / scale)
 
 
-def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iterations):
+def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iterations, x0=None):
     if min(rtol, atol, max_iterations) < 0:
         raise ValueError("Tolerances and the iteration limit must be nonnegative")
     if b.ndim not in (1, 2) or not (b.is_floating_point() or b.is_complex()):
         raise ValueError("CG needs a real or complex vector, or a matrix of right-hand sides")
 
-    def column(rhs):
+    if x0 is not None and (x0.shape != b.shape or x0.dtype != b.dtype):
+        raise ValueError("x0 must have the RHS shape and dtype")
+
+    def column(rhs, guess=None):
         zero = rhs.new_zeros((), dtype=torch.int32)
         scale = _unit(_magnitude(rhs))
         residual = rhs / scale
         norm = _norm(residual)
         threshold = rtol * norm + atol / scale
-        x = torch.zeros_like(rhs)
+        x = torch.zeros_like(rhs) if guess is None else guess / scale
+        status = zero
+        if guess is not None:
+            image, status = action(guess)
+            residual = (rhs - image) / scale
+            norm = _norm(residual)
         initial = (
             zero,
-            zero,
+            status,
             x,
             residual,
             x,
@@ -97,12 +105,12 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
         return x, converged, count, status
 
     if b.ndim == 1:
-        return column(b)
+        return column(b, x0)
     if b.shape[1] == 0:
         info = b.new_empty((0,), dtype=torch.int32)
         return b.clone(), info.bool(), info, info
     xs, converged, iterations, statuses = zip(
-        *(column(b[:, i]) for i in range(b.shape[1])), strict=True
+        *(column(b[:, i], None if x0 is None else x0[:, i]) for i in range(b.shape[1])), strict=True
     )
     return (
         torch.stack(xs, dim=1),

@@ -301,7 +301,12 @@ _krylov = Krylov(
 )
 
 
-def _conjugate_gradient(action, b, precondition=None, **options):
+def _conjugate_gradient(action, b, precondition=None, *, x0=None, **options):
+    if x0 is not None:
+        return _krylov.iterative_solve(
+            action, b, x0, 1.0, 1.0, precondition, solver="cg", **options
+        )
+
     def column(rhs):
         def block(function):
             def apply(value):

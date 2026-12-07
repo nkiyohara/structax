@@ -71,6 +71,10 @@ class Recurrence:
 
     def lengths(self, vectors, *, axis=0):
         xp = self.xp
+        if not vectors.shape[axis]:
+            axis = axis % vectors.ndim
+            shape = vectors.shape[:axis] + vectors.shape[axis + 1 :]
+            return self.zeros(shape, xp.real(vectors))
         scales = xp.max(xp.abs(vectors), axis=axis, keepdims=True)
         return xp.squeeze(scales, axis=axis) * xp.sqrt(
             xp.sum(xp.abs(vectors / self.unit(scales)) ** 2, axis=axis)
