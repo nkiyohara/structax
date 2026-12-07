@@ -419,3 +419,138 @@ def analyze_sparse(a: StaticSparse) -> SparseAnalysis:
     if a.shape[0] != a.shape[1]:
         raise Unsupported("sparse direct factorization requires a square matrix")
     return _analyze(a.size[0], a.rows, a.cols, a.ordering, a.max_nnz)
+
+
+@dataclass(frozen=True)
+class SparseQRAnalysis:
+    """Column ordering, packed R, and a value-independent row-insertion schedule.
+
+    Rotations mix a row of R with one input row. The augmented workspace starts
+    at [0; A P], so no dense Q, design, or numerical Gram matrix is stored.
+    """
+
+    size: tuple[int, int]
+    permutation: tuple[int, ...]
+    parent: tuple[int, ...]
+    rows: tuple[int, ...]
+    cols: tuple[int, ...]
+    row_ptr: tuple[int, ...]
+    input_slots: tuple[int, ...]
+    input_cols: tuple[int, ...]
+    input_ptr: tuple[int, ...]
+    rotation_rows: tuple[int, ...]
+    rotation_cols: tuple[int, ...]
+    rotation_ptr: tuple[int, ...]
+    update_slots: tuple[int, ...]
+    update_ptr: tuple[int, ...]
+
+    @property
+    def nnz(self):
+        return len(self.rows)
+
+    @property
+    def rotations(self):
+        return len(self.rotation_cols)
+
+    @property
+    def index_entries(self):
+        """Index slots materialized by the factorization kernel."""
+        return sum(
+            map(
+                len,
+                (
+                    self.input_slots,
+                    self.input_cols,
+                    self.input_ptr,
+                    self.cols,
+                    self.row_ptr,
+                    self.rotation_cols,
+                    self.rotation_ptr,
+                    self.update_slots,
+                    self.update_ptr,
+                ),
+            )
+        )
+
+    @property
+    def workspace(self):
+        """Numeric scalar slots, including output and a row of scratch storage."""
+        return self.nnz + 2 * self.rotations + self.size[1]
+
+
+@lru_cache(maxsize=128)
+def _analyze_qr(size, rows, cols, ordering, max_nnz):
+    m, n = size
+    if m < n:
+        raise Unsupported("sparse QR requires at least as many rows as columns")
+    supports = [set() for _ in range(m)]
+    for i, j in zip(rows, cols, strict=True):
+        supports[i].add(j)
+    # Only graph edges are formed: never an n by n numerical or boolean array.
+    adjacent = [set() for _ in range(n)]
+    for support in supports:
+        for j in support:
+            adjacent[j].update(support - {j})
+    edges = tuple((i, j) for i, neighbors in enumerate(adjacent) for j in sorted(neighbors))
+    analysis = _analyze(
+        n, tuple(i for i, _ in edges), tuple(j for _, j in edges), ordering, max_nnz
+    )
+    inverse = _inverse_order(analysis.permutation)
+    r_rows, r_cols = analysis.cols, analysis.rows
+    positions = {pair: p for p, pair in enumerate(zip(r_rows, r_cols, strict=True))}
+    inputs = [[] for _ in range(m)]
+    for p, (i, j) in enumerate(zip(rows, cols, strict=True)):
+        inputs[i].append((inverse[j], p))
+    input_slots, input_cols, input_ptr = [], [], [0]
+    rotation_rows, rotation_cols, rotation_ptr = [], [], [0]
+    update_slots, update_ptr = [], [0]
+    filled = [set() for _ in range(n)]
+    for i, entries in enumerate(inputs):
+        entries.sort()
+        input_cols.extend(j for j, _ in entries)
+        input_slots.extend(p for _, p in entries)
+        input_ptr.append(len(input_slots))
+        pending = {j for j, _ in entries}
+        while pending:
+            j = min(pending)
+            pending.remove(j)
+            pending.update(filled[j])
+            filled[j].update(pending)
+            rotation_rows.append(i)
+            rotation_cols.append(j)
+            update_slots.extend(positions[j, col] for col in (j, *sorted(pending)))
+            update_ptr.append(len(update_slots))
+        rotation_ptr.append(len(rotation_cols))
+    return SparseQRAnalysis(
+        size,
+        analysis.permutation,
+        analysis.parent,
+        r_rows,
+        r_cols,
+        analysis.column_ptr,
+        tuple(input_slots),
+        tuple(input_cols),
+        tuple(input_ptr),
+        tuple(rotation_rows),
+        tuple(rotation_cols),
+        tuple(rotation_ptr),
+        tuple(update_slots),
+        tuple(update_ptr),
+    )
+
+
+def analyze_sparse_qr(a: StaticSparse, *, limits=None) -> SparseQRAnalysis:
+    """Analyze a tall oriented pattern; optional Limits bound workspace entries.
+
+    The planner also accounts for kernel workspace, index arrays and live values
+    through the ordinary memory cost. ``max_nnz`` bounds the symbolic R factor.
+    """
+    rows, cols = _pattern(a)
+    result = _analyze_qr(a.shape, rows, cols, a.ordering, a.max_nnz)
+    if limits is not None and limits.memory is not None:
+        required = result.workspace + result.index_entries + 1
+        if required > limits.memory:
+            raise Unsupported(
+                f"sparse QR workspace needs {required} entries, memory={limits.memory}"
+            )
+    return result

@@ -380,9 +380,152 @@ def _register_sparse_backend(name):
         ),
         (_sparse_selected, _run_selected, ("kind", "unit", "work", "depth")),
         (_sparse_update, _run_update, ("entries",)),
+        (_sparse_qr_factor, _run_qr_factor, ("analysis",)),
+        (_sparse_qr_apply, _run_qr_apply, ("analysis", "adjoint")),
     ):
         backend.kernels.setdefault(
             kernel.__name__,
             jit(partial(routine, xp=xp, fori=fori, put=put), static_argnames=options),
         )
     backend.kernels.setdefault(_sparse_indices.__name__, indices)
+
+
+@k.kernel(
+    result=lambda values, *, analysis: (
+        ((analysis.nnz,), values.dtype),
+        ((analysis.rotations,), values.dtype),
+        ((analysis.rotations,), values.dtype),
+        ((), "bool"),
+    ),
+    flops=lambda values, *, analysis: 30 * analysis.rotations + 12 * len(analysis.update_slots),
+    memory=lambda values, *, analysis: analysis.workspace + analysis.index_entries + 1,
+    kind="factorization",
+)
+def _sparse_qr_factor(values, *, analysis):
+    """Insert sparse rows by unitary rotations into a statically packed R."""
+
+
+def _run_qr_factor(values, *, analysis, xp, fori, put):
+    device = getattr(values, "device", None)
+
+    def indices(v):
+        return xp.asarray(v, dtype=xp.int32, device=device)
+
+    inputs, columns, iptr = map(
+        indices, (analysis.input_slots, analysis.input_cols, analysis.input_ptr)
+    )
+    rcols, rptr = map(indices, (analysis.cols, analysis.row_ptr))
+    pivots, rotations = map(indices, (analysis.rotation_cols, analysis.rotation_ptr))
+    slots, uptr = map(indices, (analysis.update_slots, analysis.update_ptr))
+    m, n = analysis.size
+    upper = xp.zeros((analysis.nnz,), dtype=values.dtype, device=device)
+    cosine = xp.zeros((analysis.rotations,), dtype=values.dtype, device=device)
+    sine = xp.zeros_like(cosine)
+
+    def row(i, state):
+        scratch = xp.zeros((n,), dtype=values.dtype, device=device)
+        scratch = fori(
+            iptr[i], iptr[i + 1], lambda p, w: put(w, columns[p], values[inputs[p]]), scratch
+        )
+
+        def rotate(t, state):
+            upper, cosine, sine, scratch = state
+            j = pivots[t]
+            a, b = upper[rptr[j]], scratch[j]
+            aa, bb = xp.abs(a), xp.abs(b)
+            scale = xp.maximum(aa, bb)
+            safe = xp.where(scale > 0, scale, 1)
+            norm = xp.sqrt((aa / safe) ** 2 + (bb / safe) ** 2)
+            norm = xp.where(norm > 0, norm, 1)
+            phase = xp.where(aa > 0, a, 1) / xp.where(aa > 0, aa, 1)
+            c = xp.where(scale > 0, (aa / safe) / norm, 1)
+            s = phase * xp.conj(b / safe) / norm
+
+            def entry(p, pair):
+                upper, scratch = pair
+                slot = slots[p]
+                col = rcols[slot]
+                x, y = upper[slot], scratch[col]
+                # Compute both outputs before mutating either backend buffer.
+                head, tail = c * x + s * y, -xp.conj(s) * x + c * y
+                return put(upper, slot, head), put(scratch, col, tail)
+
+            upper, scratch = fori(uptr[t], uptr[t + 1], entry, (upper, scratch))
+            return upper, put(cosine, t, c), put(sine, t, s), scratch
+
+        upper, cosine, sine, _ = fori(rotations[i], rotations[i + 1], rotate, (*state, scratch))
+        return upper, cosine, sine
+
+    # Empty schedules must not trace indexing into zero-length arrays under JAX.
+    if analysis.rotations:
+        upper, cosine, sine = fori(0, m, row, (upper, cosine, sine))
+    good = xp.all(xp.isfinite(values)) & xp.all(xp.isfinite(upper))
+    if n:
+        row_sums = xp.zeros((n,), dtype=xp.abs(upper).dtype, device=device)
+        row_sums = fori(
+            0,
+            n,
+            lambda i, sums: put(
+                sums,
+                i,
+                fori(
+                    rptr[i],
+                    rptr[i + 1],
+                    lambda p, s: s + xp.abs(upper[p]),
+                    xp.asarray(0.0, dtype=sums.dtype, device=device),
+                ),
+            ),
+            row_sums,
+        )
+        tol = 8 * np.finfo(canonical_dtype(values)).eps
+        good = good & xp.all(xp.abs(upper[rptr[:-1]]) > tol * xp.max(row_sums))
+    return upper, cosine, sine, good
+
+
+@k.kernel(
+    result=lambda cosine, sine, vector, *, analysis, adjoint: (
+        (analysis.size[1] if adjoint else analysis.size[0], *vector.shape[1:]),
+        vector.dtype,
+    ),
+    flops=lambda cosine, sine, vector, *, analysis, adjoint: (
+        12 * analysis.rotations * prod(vector.shape[1:])
+    ),
+    memory=lambda cosine, sine, vector, *, analysis, adjoint: (
+        sum(analysis.size) * prod(vector.shape[1:]) + 2 * analysis.rotations
+    ),
+)
+def _sparse_qr_apply(cosine, sine, vector, *, analysis, adjoint):
+    """Apply the thin Q or Qᴴ directly from saved unitary rotations."""
+
+
+def _run_qr_apply(cosine, sine, vector, *, analysis, adjoint, xp, fori, put):
+    device = getattr(vector, "device", None)
+    rows = xp.asarray(analysis.rotation_rows, dtype=xp.int32, device=device)
+    cols = xp.asarray(analysis.rotation_cols, dtype=xp.int32, device=device)
+    m, n = analysis.size
+    head = (
+        xp.zeros((n, *vector.shape[1:]), dtype=vector.dtype, device=device)
+        if adjoint
+        else xp.asarray(vector, copy=True)
+    )
+    tail = (
+        xp.asarray(vector, copy=True)
+        if adjoint
+        else xp.zeros((m, *vector.shape[1:]), dtype=vector.dtype, device=device)
+    )
+
+    def rotate(step, state):
+        head, tail = state
+        t = step if adjoint else analysis.rotations - 1 - step
+        i, j = rows[t], cols[t]
+        c, s = cosine[t], sine[t]
+        x, y = head[j], tail[i]
+        if adjoint:
+            a, b = c * x + s * y, -xp.conj(s) * x + c * y
+        else:
+            a, b = c * x - s * y, xp.conj(s) * x + c * y
+        return put(head, j, a), put(tail, i, b)
+
+    if analysis.rotations:
+        head, tail = fori(0, analysis.rotations, rotate, (head, tail))
+    return head if adjoint else tail
