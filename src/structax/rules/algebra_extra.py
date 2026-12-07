@@ -195,19 +195,25 @@ def _weighted_axis(axis, weight):
 
 
 def _axis_exp(axis, weight, form, name):
-    from ..matrix_functions import _atomic_blocks, _cluster_labels, _parlett, _reorder, _spectrum
+    from ..matrix_functions.schur_parlett import (
+        atomic_blocks,
+        cluster_labels,
+        parlett,
+        reorder,
+        spectrum,
+    )
 
     basis, core = _triangular_schur.parts(form)
     f = exp(_weighted_axis(axis, weight))
     t, reverse = _upper_core(core)
     t = weight * t
-    labels = _cluster_labels(f.function, kernels.diagonal(t))
-    t, rotation, labels = _reorder(t, labels)
-    nodes, values = _spectrum(f, kernels.diagonal(t), schur=True)
+    labels = cluster_labels(f.function, kernels.diagonal(t))
+    t, rotation, labels = reorder(t, labels)
+    nodes, values = spectrum(f, kernels.diagonal(t), schur=True)
     hold(f"{name}_nodes", nodes)
     hold(f"{name}_values", values)
     hold(f"{name}_labels", labels)
-    matrix = _parlett(t, _atomic_blocks(f, t, nodes, values, labels), labels)
+    matrix = parlett(t, atomic_blocks(f, t, nodes, values, labels), labels)
     if reverse:
         rotation = kernels.flip(rotation, axis=0)
     q = basis.matvec(rotation)
@@ -227,7 +233,7 @@ def _axis_exp(axis, weight, form, name):
 )
 def exponential_kronecker_sum(a: Applied, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
-    from ..matrix_functions import _function_result
+    from ..matrix_functions.schur_parlett import function_result
 
     axes, weights = _axes(a)
     factors = tuple(
@@ -236,14 +242,14 @@ def exponential_kronecker_sum(a: Applied, forms, vector):
             zip(axes, weights, forms, strict=True), ("left", "right"), strict=True
         )
     )
-    return _function_result(apply(a, vector), kron(*factors).matvec(vector))
+    return function_result(apply(a, vector), kron(*factors).matvec(vector))
 
 
 def _exponential_linearization(a, held):
-    from ..matrix_functions import _hermite, _polynomial_action
+    from ..matrix_functions.schur_parlett import hermite, polynomial_action
 
-    first = _hermite(a, held["left_nodes"], held["left_values"], held["left_labels"])
-    second = _hermite(a, held["right_nodes"], held["right_values"], held["right_labels"])
+    first = hermite(a, held["left_nodes"], held["left_values"], held["left_labels"])
+    second = hermite(a, held["right_nodes"], held["right_values"], held["right_labels"])
     fixed_left, fixed_right = dense(held["left_factor"]), dense(held["right_factor"])
 
     def linear(operator, b):
@@ -252,13 +258,13 @@ def _exponential_linearization(a, held):
         da = Kronecker((left, fixed_right)).apply_parts(
             b,
             lambda part, x: (
-                part.matvec(x) if part is fixed_right else _polynomial_action(left, x, *first)
+                part.matvec(x) if part is fixed_right else polynomial_action(left, x, *first)
             ),
         )
         db = Kronecker((fixed_left, right)).apply_parts(
             b,
             lambda part, x: (
-                part.matvec(x) if part is fixed_left else _polynomial_action(right, x, *second)
+                part.matvec(x) if part is fixed_left else polynomial_action(right, x, *second)
             ),
         )
         return da + db
