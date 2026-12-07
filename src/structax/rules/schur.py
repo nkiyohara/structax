@@ -107,7 +107,7 @@ def hessenberg_factorization(a: Operator, forms: Any) -> Operator:
     return matrix.in_orientation(q @ dense(guard(core, status), shapes.hessenberg_band) @ q.H)
 
 
-def _axes(a):
+def schur_axes(a):
     """The axes and weights of w₁ (A ⊗ I) + w₂ (I ⊗ B)."""
     coefficient = a.operand
     if not isinstance(coefficient, Sum) or len(coefficient.terms) != 2:
@@ -131,16 +131,16 @@ def _axes(a):
 
 
 def _is_sylvester(a):
-    return _axes(a) is not None
+    return schur_axes(a) is not None
 
 
 def _schur_forms(a):
-    axes, _ = _axes(a)
+    axes, _ = schur_axes(a)
     return tuple(shapes.Request(axis, shapes.schur) for axis in axes)
 
 
 def _hessenberg_schur_forms(a):
-    axes, _ = _axes(a)
+    axes, _ = schur_axes(a)
     for kinds in ((shapes.hessenberg, shapes.schur), (shapes.schur, shapes.hessenberg)):
         yield tuple(shapes.Request(axis, form) for axis, form in zip(axes, kinds, strict=True))
 
@@ -157,7 +157,7 @@ def _upper_core(core):
 
 
 def _solve(a, forms, vector, requests):
-    _, weights = _axes(a)
+    _, weights = schur_axes(a)
     (qa, left), (qb, right) = (
         request.shape.parts(form) for request, form in zip(requests, forms, strict=True)
     )
@@ -377,3 +377,7 @@ rules = (
     stein_schur_form,
     solve_stein_schur,
 )
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_axes = schur_axes

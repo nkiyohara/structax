@@ -14,7 +14,19 @@ import structax as sx
 
 from .answers import Array
 from .backends import by_name, register_kinds
-from .backends.jax_loops import _norm
+
+
+def _norm(vector):
+    """A scaled Euclidean residual norm, including empty JAX and PyTorch vectors."""
+    if is_torch_array(vector):
+        import torch
+
+        scale = vector.abs().amax() if vector.numel() else vector.real.new_zeros(())
+        scale = torch.where(scale == 0, 1, scale)
+        return scale * torch.linalg.vector_norm(vector / scale)
+    scale = jnp.max(jnp.abs(vector), initial=0)
+    normalized = vector / jnp.where(scale == 0, 1, scale)
+    return scale * jnp.sqrt(jnp.vdot(normalized, normalized).real)
 
 
 @dataclass(frozen=True, repr=False)
@@ -103,8 +115,6 @@ def _operator_at(derivative, function, args):
 
 
 def _torch_newton(evaluate, step, x, atol, max_iterations):
-    from .backends.torch_loops import _norm
-
     if not x.isfinite().all():
         return x, sx.Status.UNRESOLVED, 0, x.real.new_full((), float("nan"))
 
@@ -144,7 +154,7 @@ def _torch_root(
 ):
     import torch
 
-    from .interop.torch import _split
+    from .interop.torch import split_args
 
     if x0.ndim != 1 or not (x0.is_floating_point() or x0.is_complex()):
         raise TypeError("x0 must be a one-dimensional inexact array")
@@ -157,7 +167,7 @@ def _torch_root(
     backend = by_name("torch")
     limits = sx.Limits() if limits is None else limits
     rules = sx.rules.default_rules if rules is None else rules
-    restore, arrays = _split(args)
+    restore, arrays = split_args(args)
 
     def evaluate(x, params):
         f = residual(x, *restore(params))

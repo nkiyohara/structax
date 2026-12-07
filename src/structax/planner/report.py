@@ -360,7 +360,8 @@ class _FormPaths:
                     self._label(part, f"the {role} of {origin}")
 
 
-def _selected(assembled):
+def selected_steps(assembled):
+    """Yield selected steps once, following query and residual dependencies."""
     roots = [root for root, _ in assembled.graph.roots]
     roots.extend(assembled.graph.residuals.values())
     goals = dict.fromkeys(goal for root in roots for goal in _reachable(assembled.choice, root))
@@ -370,13 +371,15 @@ def _selected(assembled):
 
 def rewrite_steps(assembled):
     """The selected rewrites in query and dependency order."""
-    return tuple(rewrite for step in _selected(assembled) for rewrite in step.rewrites)
+    return tuple(rewrite for step in selected_steps(assembled) for rewrite in step.rewrites)
 
 
 def methods_used(assembled):
     """The concrete method classes of the selected reductions, each once."""
     return tuple(
-        dict.fromkeys(method for step in _selected(assembled) if (method := concrete_method(step)))
+        dict.fromkeys(
+            method for step in selected_steps(assembled) if (method := concrete_method(step))
+        )
     )
 
 
@@ -440,7 +443,7 @@ def named_error(graph, error, names):
 
 def _legend(assembled, facts):
     rules = {}
-    for step in _selected(assembled):
+    for step in selected_steps(assembled):
         if step.rule:
             for rewrite in step.rewrites:
                 rules[rewrite.rule] = None

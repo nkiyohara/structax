@@ -28,16 +28,16 @@ from .helpers import (
     _combine_bounds,
     _conjugate,
     _euclidean_bound,
-    _in_orientation,
     _inexact_kind,
-    _orientations,
-    _promote,
     _Slice,
-    _spectral_rank,
     _square,
-    _transposed_properties,
     _weight,
     _weight_dtype,
+    in_orientation,
+    orientations,
+    promote_dtypes,
+    spectral_rank,
+    transposed_properties,
 )
 from .leaves import Dense, Diagonal, Identity, Permutation, Selection, Zero
 
@@ -58,7 +58,7 @@ class Sum(Operator):
 
     @property
     def dtype(self):
-        return _promote(
+        return promote_dtypes(
             *(a.dtype for a in self.terms),
             *(_weight_dtype(w) for w in self.weights),
         )
@@ -86,11 +86,11 @@ class Sum(Operator):
         return Sum(
             weights,
             tuple(part.H if adjoint else part.T for part in self.terms),
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
-class _ProductExpression(Operator):
+class ProductExpression(Operator):
     """An operator whose ordered factors are available to algebraic facts."""
 
     serializable: ClassVar[bool] = False
@@ -99,7 +99,7 @@ class _ProductExpression(Operator):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Product(_ProductExpression):
+class Product(ProductExpression):
     """`factors[0] @ factors[1] @ …`."""
 
     serializable: ClassVar[bool] = True
@@ -115,7 +115,7 @@ class Product(_ProductExpression):
 
     @property
     def dtype(self):
-        return _promote(*(part.dtype for part in self.factors))
+        return promote_dtypes(*(part.dtype for part in self.factors))
 
     def norm_bound(self):
         groups = self._action_groups()
@@ -152,7 +152,7 @@ class Product(_ProductExpression):
 
     def _transform(self, adjoint):
         factors = tuple(part.H if adjoint else part.T for part in reversed(self.factors))
-        return Product(factors, properties=_transposed_properties(self.properties))
+        return Product(factors, properties=transposed_properties(self.properties))
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -170,7 +170,7 @@ class Kronecker(Operator):
 
     @property
     def dtype(self):
-        return _promote(*(part.dtype for part in self.factors))
+        return promote_dtypes(*(part.dtype for part in self.factors))
 
     def norm_bound(self):
         return _combine_bounds(self.factors, prod)
@@ -196,7 +196,7 @@ class Kronecker(Operator):
     def apply_selected(self, left, right, vector, action):
         """Apply selected rows of this grid to a vector on its selected columns."""
         rows, columns = left.checked_indices(), right.checked_indices()
-        dtype = _promote(self.dtype, canonical_dtype(vector))
+        dtype = promote_dtypes(self.dtype, canonical_dtype(vector))
         count = rows.shape[0]
         if not int(count) or not int(columns.shape[0]):
             shape = (count, *vector.shape[1:])
@@ -228,7 +228,7 @@ class Kronecker(Operator):
     def _transform(self, adjoint):
         return Kronecker(
             tuple(p.H if adjoint else p.T for p in self.factors),
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -283,7 +283,7 @@ class BlockDiagonal(Operator):
 
     @property
     def dtype(self):
-        return _promote(*(part.dtype for part in self.blocks))
+        return promote_dtypes(*(part.dtype for part in self.blocks))
 
     def norm_bound(self):
         return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
@@ -299,7 +299,7 @@ class BlockDiagonal(Operator):
     def _transform(self, adjoint):
         return BlockDiagonal(
             tuple(p.H if adjoint else p.T for p in self.blocks),
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -315,7 +315,7 @@ class Block(Operator):
 
     @property
     def dtype(self):
-        return _promote(*(part.dtype for row in self.rows for part in row))
+        return promote_dtypes(*(part.dtype for row in self.rows for part in row))
 
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
@@ -337,7 +337,7 @@ class Block(Operator):
                 tuple(p.H if adjoint else p.T for p in column)
                 for column in zip(*self.rows, strict=True)
             ),
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -355,7 +355,7 @@ class Hadamard(Operator):
 
     @property
     def dtype(self):
-        return _promote(self.left.dtype, self.right.dtype)
+        return promote_dtypes(self.left.dtype, self.right.dtype)
 
     def norm_bound(self):
         return _combine_bounds((self.left, self.right), prod)
@@ -370,7 +370,7 @@ class Hadamard(Operator):
         return Hadamard(
             self.left.H if adjoint else self.left.T,
             self.right.H if adjoint else self.right.T,
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -411,7 +411,7 @@ class Stack(Operator):
         )
         replacements = dict(zip(map(id, inputs), slices, strict=True))
         operand = map_leaves(self.operand, lambda _, a: replacements[id(a)])
-        operand = _in_orientation(operand, self.orientation)
+        operand = in_orientation(operand, self.orientation)
         if arrays is not None and isinstance(operand, Inverse) and not operand.properties:
             return inv(operand.operand)
         return operand
@@ -441,8 +441,8 @@ class Stack(Operator):
     def _transform(self, adjoint):
         return replace(
             self,
-            orientation=_orientations[adjoint][self.orientation],
-            properties=_transposed_properties(self.properties),
+            orientation=orientations[adjoint][self.orientation],
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -530,7 +530,7 @@ class Applied(Operator):
         return replace(
             self,
             operand=self.operand.H if adjoint else self.operand.T,
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -553,7 +553,7 @@ class Inverse(Operator):
     def _transform(self, adjoint):
         return Inverse(
             self.operand.H if adjoint else self.operand.T,
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -568,7 +568,7 @@ class Pseudoinverse(Operator):
     bounded = False
 
     def __post_init__(self):
-        object.__setattr__(self, "rank", _spectral_rank(self.operand, self.rtol, self.rank))
+        object.__setattr__(self, "rank", spectral_rank(self.operand, self.rtol, self.rank))
 
     @property
     def shape(self):
@@ -582,7 +582,7 @@ class Pseudoinverse(Operator):
         return replace(
             self,
             operand=self.operand.H if adjoint else self.operand.T,
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -612,7 +612,7 @@ class NullSpace(Operator):
         if adjoint:
             return self
         return replace(
-            self, operand=self.operand.T.H, properties=_transposed_properties(self.properties)
+            self, operand=self.operand.T.H, properties=transposed_properties(self.properties)
         )
 
 
@@ -675,7 +675,7 @@ class Factored(Operator):
                 (original if same(source, self.original) else orient(source), orient(form))
                 for source, form in self.saved_forms
             ),
-            properties=_transposed_properties(self.properties),
+            properties=transposed_properties(self.properties),
         )
 
 
@@ -809,3 +809,7 @@ def component(a, imaginary):
             )
         return imag if imaginary else real
     return Component(a, imaginary)
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_ProductExpression = ProductExpression

@@ -82,7 +82,8 @@ def _rhs(a, vector):
     return kernels.astype(vector, dtype=dtype) if dtype != vector.dtype else vector
 
 
-def _precondition(method, *, columns=False):
+def apply_preconditioner(method, *, columns=False):
+    """Build a preconditioner solve action, or return None when none is specified."""
     if method.preconditioner is None:
         return None
 
@@ -129,7 +130,7 @@ def conjugate_gradients(a: Operator, vector: Array, method: CG) -> Array:
     result = kernels.conjugate_gradient(
         lambda v: ask(apply(a, v)),
         rhs,
-        precondition=_precondition(method),
+        precondition=apply_preconditioner(method),
         rtol=tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=limit,
@@ -152,7 +153,7 @@ def solve_minres(a: Operator, vector: Array, method: MINRES) -> Array:
     result = kernels.minres(
         lambda v: ask(apply(a, v)),
         rhs,
-        precondition=_precondition(method),
+        precondition=apply_preconditioner(method),
         rtol=tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * int(a.shape[0])
@@ -178,7 +179,7 @@ def generalized_minimal_residual(a: Operator, vector: Array, method: GMRES) -> A
     result = kernels.gmres(
         lambda v: ask(apply(a, v)),
         rhs,
-        precondition=_precondition(method),
+        precondition=apply_preconditioner(method),
         rtol=tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
@@ -219,13 +220,15 @@ def least_squares_minimal_residual(
     return _solution(result)
 
 
-def _start(a, key, shape):
+def start_vector(a, key, shape):
+    """Draw starting vectors in the operator's working precision; require a key."""
     if key is None:
         raise Unsupported("pass key= for the iteration's starting vectors")
     return kernels.normal(key, shape=shape, dtype=working_precision(a))
 
 
-def _ritz_count(k, dimension):
+def ritz_count(k, dimension):
+    """Reserve one extra Ritz vector when the dimension permits a partial spectrum."""
     if k is None:
         raise Unsupported("an iterative spectrum requires a partial count k")
     return min(k + 1, int(dimension))
@@ -254,11 +257,11 @@ def lanczos_eigenvalues(a: Operator, k: int, which: str, method: Lanczos, key: A
     """The k extreme eigenvalues of a Hermitian operator by Lanczos iteration from a
     starting vector drawn with the query's key."""
     n = int(a.shape[0])
-    start = _start(a, key, (a.shape[0],))
+    start = start_vector(a, key, (a.shape[0],))
     result = kernels.lanczos(
         lambda v: ask(apply(a, v)),
         start,
-        k=_ritz_count(k, n),
+        k=ritz_count(k, n),
         largest=which == "largest",
         rtol=tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
@@ -276,11 +279,11 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
     """The k largest singular values of A, as the square roots of the eigenvalues of
     Aᴴ A found by Lanczos iteration."""
     n = int(a.shape[1])
-    start = _start(a, key, (a.shape[1],))
+    start = start_vector(a, key, (a.shape[1],))
     result = kernels.lanczos(
         lambda v: ask(apply(a.H, ask(apply(a, v)))),
         start,
-        k=_ritz_count(k, min(a.shape, key=int)),
+        k=ritz_count(k, min(a.shape, key=int)),
         largest=True,
         rtol=tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
@@ -333,11 +336,11 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
 def lobpcg_eigenvalues(a: Operator, k: int, which: str, method: LOBPCG, key: Array) -> Array:
     """The k extreme eigenvalues of a Hermitian operator by LOBPCG."""
     n = int(a.shape[0])
-    start = _guard_preconditioner(_start(a, key, (a.shape[0], _ritz_count(k, n))), method)
+    start = _guard_preconditioner(start_vector(a, key, (a.shape[0], ritz_count(k, n))), method)
     result = kernels.lobpcg(
         lambda v: ask(apply(a, v)),
         start,
-        precondition=_precondition(method),
+        precondition=apply_preconditioner(method),
         largest=which == "largest",
         rtol=tolerance(method, start.dtype),
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
@@ -351,7 +354,7 @@ def _probe_key(key):
     return key
 
 
-def _product(a: Operator, method: Any) -> Callable[[Array], Array]:
+def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
     """v ↦ A v for an estimator's probes. When `method.solve` is named, each part at the
     top of A (A itself, or a factor of a product or a term of a sum there) that is an
     inverse is one solve by that method: an explicit inverse with its own operand, and a
@@ -427,7 +430,7 @@ def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
     """tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over
     the probes."""
     probes = sign_probes(a, key, method.probes)
-    return _mean(kernels.sum(kernels.conj(probes) * _product(a, method)(probes), axis=0))
+    return _mean(kernels.sum(kernels.conj(probes) * operator_product(a, method)(probes), axis=0))
 
 
 @reduction(
@@ -451,7 +454,7 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
             measure("standard_error", kernels.abs(values))
             return values
     probes = sign_probes(a, key, method.probes)
-    images = _product(a, method)(probes)
+    images = operator_product(a, method)(probes)
     return _mean(diagonal_probe_samples(query, probes, images))
 
 
@@ -477,7 +480,7 @@ def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
     is Hutchinson's estimate from another third."""
     count = method.probes // 3
     range_key, remainder_key = kernels.split_key(_probe_key(key), count=2)
-    action = _product(a, method)
+    action = operator_product(a, method)
     basis, _ = kernels.qr(action(sign_probes(a, range_key, count)))
     hold("basis", basis)
     exact = kernels.sum(kernels.conj(basis) * action(basis))
@@ -492,7 +495,7 @@ XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1�
 
 def exchangeable_sketch(a, method, key):
     probes = sign_probes(a, key, method.probes // 2)
-    images = _product(a, method)(probes)
+    images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)
     # In full rank these projectors are I − sᵢ sᵢᴴ, with normalized
@@ -529,7 +532,7 @@ def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
             images,
             basis,
             projectors,
-            _product(a, method)(basis),
+            operator_product(a, method)(basis),
             diagonal=False,
         )
     )
@@ -552,7 +555,7 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
             images,
             basis,
             projectors,
-            _product(adjoint, method)(basis),
+            operator_product(adjoint, method)(basis),
             diagonal=True,
         )
     )
@@ -575,7 +578,7 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
     n = int(a.shape[0])
     if n:
         tridiagonal = kernels.lanczos_tridiagonal(
-            _product(a, method), probes, steps=min(n, method.steps)
+            operator_product(a, method), probes, steps=min(n, method.steps)
         )
         magnitude = _log_quadrature(tridiagonal, n)
     else:
@@ -683,7 +686,7 @@ def shared_krylov(a: Operator, queries, *, precondition):
         result = kernels.batched_conjugate_gradient(
             lambda v: ask(apply(a, v)),
             _guard_preconditioner(rhs, method),
-            precondition=_precondition(method),
+            precondition=apply_preconditioner(method),
             steps=0,
             probe_columns=0,
             **options,
@@ -697,7 +700,7 @@ def shared_krylov(a: Operator, queries, *, precondition):
             rhs,
             starts,
             initial_status,
-            precondition=_precondition(method, columns=True),
+            precondition=apply_preconditioner(method, columns=True),
             steps=min(n, settings.steps),
             **options,
         )
@@ -733,3 +736,7 @@ rules = (
     logdet_slq,
 )
 pending = ()
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_product = operator_product

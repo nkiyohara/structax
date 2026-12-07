@@ -16,7 +16,7 @@ from .backends import arithmetic_dtype, canonical_dtype, working_dtype
 from .fields import Structured, key_field, static
 from .methods import Approx, Method
 from .operators import Component, Leaf, Operator, Sum, inv
-from .operators.helpers import _spectral_rank
+from .operators.helpers import spectral_rank
 from .properties import Property, hermitian
 
 Array = Any
@@ -82,7 +82,7 @@ class Apply(Query):
     vector: Array
 
     def result(self, properties: frozenset[Property]):
-        return (self.operator.shape[0], *self.vector.shape[1:]), _action_dtype(
+        return (self.operator.shape[0], *self.vector.shape[1:]), action_dtype(
             self.operator, self.vector
         )
 
@@ -94,7 +94,7 @@ class Quad(Query):
     vector: Array
 
     def result(self, properties: frozenset[Property]):
-        return self.vector.shape[1:], _action_dtype(self.operator, self.vector)
+        return self.vector.shape[1:], action_dtype(self.operator, self.vector)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -145,7 +145,7 @@ class Norm(Query):
     ord: str | int = static(default="fro")
 
     def result(self, properties: frozenset[Property]):
-        return (), _real_dtype(self.operator)
+        return (), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -161,7 +161,7 @@ class LogDet(Query):
     """`log det operator`, for a positive definite operator."""
 
     def result(self, properties: frozenset[Property]):
-        return (), _real_dtype(self.operator)
+        return (), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -169,7 +169,7 @@ class LogAbsDet(Query):
     """log |det A|, for a square operator."""
 
     def result(self, properties: frozenset[Property]):
-        return (), _real_dtype(self.operator)
+        return (), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -177,7 +177,7 @@ class SLogDet(Query):
     """`(phase, log |det operator|)`, for any square operator."""
 
     def result(self, properties: frozenset[Property]):
-        return ((), working_precision(self.operator)), ((), _real_dtype(self.operator))
+        return ((), working_precision(self.operator)), ((), real_dtype(self.operator))
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -212,7 +212,7 @@ class SVDvals(Query):
     k: int | None = static(default=None)
 
     def result(self, properties: frozenset[Property]):
-        return (self.k or min(self.operator.shape, key=int),), _real_dtype(self.operator)
+        return (self.k or min(self.operator.shape, key=int),), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -226,7 +226,7 @@ class Eigvals(Query):
 
     def result(self, properties: frozenset[Property]):
         dtype = (
-            _real_dtype(self.operator) if hermitian in properties else _complex_dtype(self.operator)
+            real_dtype(self.operator) if hermitian in properties else complex_dtype(self.operator)
         )
         return (self.k or self.operator.shape[0],), dtype
 
@@ -247,7 +247,7 @@ def apply(
     a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None
 ) -> Apply:
     """`a @ b`, planned and checked."""
-    _vector_shape(a, b)
+    vector_shape(a, b)
     return Apply(operator=a, vector=b, method=method, key=key)
 
 
@@ -260,8 +260,8 @@ def solve(
 
 def quad(a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None) -> Quad:
     """`bᴴ a b`. With `inv(K)` this is the quadratic form of a Gaussian."""
-    _square(a)
-    _vector_shape(a, b)
+    is_square(a)
+    vector_shape(a, b)
     return Quad(operator=a, vector=b, method=method, key=key)
 
 
@@ -285,25 +285,25 @@ def matrix(a: Operator) -> Matrix:
 
 def trace(a: Operator, *, method: Method | None = None, key: Array | None = None) -> Trace:
     """The trace of `a`."""
-    _square(a)
+    is_square(a)
     return Trace(operator=a, method=method, key=key)
 
 
 def logdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> LogDet:
     """`log det a` for positive definite `a`. An indefinite `a` answers `VIOLATED`."""
-    _square(a)
+    is_square(a)
     return LogDet(operator=a, method=method, key=key)
 
 
 def logabsdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> LogAbsDet:
     """log |det A|, for a square operator."""
-    _square(a)
+    is_square(a)
     return LogAbsDet(operator=a, method=method, key=key)
 
 
 def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> SLogDet:
     """The phase of `det a` and `log |det a|`."""
-    _square(a)
+    is_square(a)
     return SLogDet(operator=a, method=method, key=key)
 
 
@@ -321,7 +321,7 @@ def lstsq(
     arithmetic_dtype(b)
     if len(b.shape) not in (1, 2) or int(b.shape[0]) != int(a.shape[0]):
         raise ValueError(f"least squares needs a right-hand side with {a.shape[0]} rows")
-    rank = _spectral_rank(a, rtol, rank)
+    rank = spectral_rank(a, rtol, rank)
     return LeastSquares(operator=a, vector=b, rtol=rtol, rank=rank, method=method, key=key)
 
 
@@ -330,7 +330,7 @@ def svdvals(
 ) -> SVDvals:
     """The singular values of `a`, in decreasing order. A few of them, `k`, can be found
     by an iterative `method`, which then needs a `key` for its start."""
-    k = _spectral_count(k, min(a.shape, key=int), method)
+    k = spectral_count(k, min(a.shape, key=int), method)
     return SVDvals(operator=a, k=k, method=method, key=key)
 
 
@@ -344,8 +344,8 @@ def eigvals(
 ) -> Eigvals:
     """The eigenvalues of `a`. A few of them, `k`, can be found by an iterative `method`,
     which then needs a `key` for its start."""
-    _square(a)
-    k = _spectral_count(k, a.shape[0], method)
+    is_square(a)
+    k = spectral_count(k, a.shape[0], method)
     if which not in ("largest", "smallest"):
         raise ValueError("which must be 'largest' or 'smallest'")
     return Eigvals(operator=a, k=k, which=which, method=method, key=key)
@@ -355,7 +355,7 @@ def sample(
     a: Operator, key: Array, *, count: int | None = None, method: Method | None = None
 ) -> Sample:
     """A draw from the Gaussian with covariance `a`, or `count` draws as columns."""
-    _square(a)
+    is_square(a)
     if count is not None and count < 0:
         raise ValueError("count must be nonnegative")
     return Sample(operator=a, key=key, count=count, method=method)
@@ -366,19 +366,22 @@ def _require_array(b):
         raise TypeError(f"expected an array vector or matrix, got {type(b).__name__}")
 
 
-def _vector_shape(a, b):
+def vector_shape(a, b):
+    """Validate an arithmetic vector or matrix with one row per operator column."""
     _require_array(b)
     arithmetic_dtype(b)
     if len(b.shape) not in (1, 2) or int(b.shape[0]) != int(a.shape[1]):
         raise ValueError(f"expected a vector or matrix with {a.shape[1]} rows, got {b.shape}")
 
 
-def _square(a):
+def is_square(a):
+    """Require a square operator, raising ValueError otherwise."""
     if int(a.shape[0]) != int(a.shape[1]):
         raise ValueError(f"expected a square operator, got {a.shape}")
 
 
-def _spectral_count(k, size, method):
+def spectral_count(k, size, method):
+    """Validate a spectral method's requested count and return an integer or None."""
     if k is None:
         if method is not None and not isinstance(method, Approx):
             raise ValueError("a named spectral method needs k")
@@ -389,11 +392,12 @@ def _spectral_count(k, size, method):
         k = index(k)
     except TypeError:
         raise ValueError("k must be an integer") from None
-    _count(k, size)
+    count_arg(k, size)
     return k
 
 
-def _count(k, size):
+def count_arg(k, size):
+    """Require an optional count to lie between one and the available size."""
     if k is not None and not 1 <= k <= int(size):
         raise ValueError(f"k must be between 1 and {size}")
 
@@ -435,16 +439,19 @@ def entry_dtype(operator):
     return dtype if isinstance(dtype, np.dtype) else working_precision(operator)
 
 
-def _real_dtype(operator):
+def real_dtype(operator):
+    """Return the real component dtype of the operator's working precision."""
     dtype = working_precision(operator)
     return "real" if isinstance(dtype, str) else np.empty((), dtype=dtype).real.dtype
 
 
-def _complex_dtype(operator):
+def complex_dtype(operator):
+    """Return a complex dtype compatible with the operator's working precision."""
     return working_dtype(working_precision(operator), "complex")
 
 
-def _action_dtype(operator, vector):
+def action_dtype(operator, vector):
+    """Return the result dtype for applying an operator to a vector or matrix."""
     dtype = canonical_dtype(vector)
     scalar = operator.dtype
     if scalar is None:
@@ -469,5 +476,9 @@ def norm(a: Operator, ord: str | int = "fro") -> Norm:
 
 def root(a: Operator, *, method: Method | None = None) -> Root:
     """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
-    _square(a)
+    is_square(a)
     return Root(operator=a, method=method)
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_action_dtype = action_dtype
