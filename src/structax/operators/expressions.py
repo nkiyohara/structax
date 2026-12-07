@@ -40,6 +40,7 @@ from .helpers import (
     transposed_properties,
 )
 from .leaves import Dense, Diagonal, Identity, Permutation, Selection, Zero
+from .positive import PositiveScalar, checked_positive
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -67,7 +68,14 @@ class Sum(Operator):
         return _combine_bounds(
             self.terms,
             lambda bounds: sum(
-                (kernels.abs(weight) if hasattr(weight, "dtype") else abs(weight)) * bound
+                (
+                    checked_positive(weight)
+                    if isinstance(weight, PositiveScalar)
+                    else kernels.abs(weight)
+                    if hasattr(weight, "dtype")
+                    else abs(weight)
+                )
+                * bound
                 for weight, bound in zip(self.weights, bounds, strict=True)
             ),
         )

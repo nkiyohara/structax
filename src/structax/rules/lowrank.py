@@ -12,6 +12,7 @@ from ..operators import (
     Diagonal,
     Identity,
     Operator,
+    PositiveScalar,
     Product,
     Sum,
     block,
@@ -23,6 +24,7 @@ from ..operators import (
     product,
     triangular,
 )
+from ..operators.positive import checked_positive
 from ..properties import (
     full_column_rank,
     invertible,
@@ -161,19 +163,22 @@ def _ridge(a):
     )
 
 
-@reduction(LeastSquares, where=_ridge, proof=PROOF + "ridge_normal")
+@reduction(LeastSquares, batchable=True, where=_ridge, proof=PROOF + "ridge_normal")
 def lstsq_ridge(a: Block, vector: Any, rtol: float | None, rank: int | None) -> Any:
     """A vertical diagonal penalty contributes Dᴴ D to the normal equations."""
     if rtol is not None or rank is not None:
         raise Unsupported("a global spectral cutoff requires the singular values of the design")
     upper, lower = a.rows[0][0], a.rows[1][0]
     cut = upper.shape[0]
-    rhs = ask(apply(upper.H, vector[:cut])) + ask(apply(lower.H, vector[cut:]))
-    return ask(solve(upper.H @ upper + lower.H @ lower, rhs))
+    rhs = ask(apply(upper.H, vector[:cut]), columns=True) + ask(
+        apply(lower.H, vector[cut:]), columns=True
+    )
+    return ask(solve(upper.H @ upper + lower.H @ lower, rhs), columns=True)
 
 
 @reduction(
     LeastSquares,
+    batchable=True,
     where=lambda a: (
         isinstance(a.factors[-1], Diagonal)
         and invertible in properties_of(a.factors[-1])
@@ -185,16 +190,21 @@ def lstsq_right_diagonal(a: Product, vector: Any, rtol: float | None, rank: int 
     """For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b."""
     if rtol is not None or rank is not None:
         raise Unsupported("a diagonal scaling does not preserve a singular-value cutoff")
-    return ask(solve(a.factors[-1], ask(lstsq(product(*a.factors[:-1]), vector))))
+    rhs = ask(lstsq(product(*a.factors[:-1]), vector), columns=True)
+    return ask(solve(a.factors[-1], rhs), columns=True)
 
 
 def _root_weight(weight):
+    if isinstance(weight, PositiveScalar):
+        return True
     if type(weight) in (int, float, complex):
         return weight.imag == 0 and 0 < weight.real < float("inf")
     return hasattr(weight, "shape") and weight.shape == ()
 
 
 def _sqrt_weight(weight):
+    if isinstance(weight, PositiveScalar):
+        return k.sqrt(checked_positive(weight))
     if type(weight) in (int, float, complex):
         return weight.real**0.5
     real = k.real(weight)
@@ -276,7 +286,24 @@ def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     return factor @ factor.H
 
 
-@reduction(Root, forms=lambda a: (shapes.Request(a, shapes.root),), proof=PROOF + "root_read")
+def _automatic_qr(a):
+    # Unlike an explicit QRCholesky request, an automatic choice must know
+    # the signs from structure: an unpromised negative update may still be PD.
+    if not isinstance(a, Sum) or not all(
+        isinstance(w, PositiveScalar) or type(w) in (int, float, complex) and _root_weight(w)
+        for w in a.weights
+    ):
+        return False
+    parts = _qr_parts(a)
+    return parts is not None and positive_semidefinite in properties_of(parts[0])
+
+
+def _root_requests(a):
+    form = qr_root if _automatic_qr(a) else shapes.root
+    return (shapes.Request(a, form),)
+
+
+@reduction(Root, forms=_root_requests, proof=PROOF + "root_read")
 def root_from_form(a: Operator, forms: Any) -> Any:
     """Read the square factor of A = S Sᴴ."""
     return ask(matrix(shapes.root.parts(forms[0])[0]))
@@ -361,9 +388,11 @@ def _qr_root_variation(factor, variation):
 
 @derivative(
     Root,
-    where=lambda q: isinstance(q.method, QRCholesky),
+    where=lambda q: (
+        isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
+    ),
     specializes=root_pullback,
-    producers=(root_qr,),
+    producers=(root_qr, root_from_form),
     proof=PROOF + "root_differential",
 )
 def qr_root_pullback(query: Root, value: Any, cotangent: Any) -> Pullback:
@@ -378,9 +407,11 @@ def qr_root_pullback(query: Root, value: Any, cotangent: Any) -> Pullback:
 
 @tangent(
     Root,
-    where=lambda q: isinstance(q.method, QRCholesky),
+    where=lambda q: (
+        isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
+    ),
     specializes=root_tangent,
-    producers=(root_qr,),
+    producers=(root_qr, root_from_form),
     proof=PROOF + "root_differential",
 )
 def qr_root_tangent(query: Root, value: Any, d: Any) -> Any:

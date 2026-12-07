@@ -385,7 +385,7 @@ def same(a: Operator, b: Operator) -> bool:
             return True
         if type(left) is not type(right):
             return False
-        if isinstance(left, Operator):
+        if isinstance(left, Structured):
             return all(
                 getattr(left, field.name) == getattr(right, field.name)
                 if field.metadata.get("static")

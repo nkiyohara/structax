@@ -122,8 +122,11 @@ from .leaves import (
     Triangular,
     Zero,
 )
+from .positive import PositiveScalar, positive
 
 __all__ = [
+    "PositiveScalar",
+    "positive",
     "Component",
     "Array",
     "DType",

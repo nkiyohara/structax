@@ -14,6 +14,7 @@ from ..operators import (
     Operator,
     Orthonormal,
     Permutation,
+    PositiveScalar,
     Product,
     Sine,
     Stack,
@@ -34,7 +35,7 @@ from ..properties import (
     unitary,
 )
 from .core import Rule, fact
-from .shapes import congruent_product, gram_factor, positive_literal_weights
+from .shapes import congruent_product, gram_factor
 
 
 @fact(positive_definite, unitary, proof="Structax.Algebra.identity_properties")
@@ -132,6 +133,15 @@ through_products = tuple(
 )
 
 
+def positive_weights(a: Sum) -> bool:
+    """Whether weights are positive literals or carry a checked scalar promise."""
+    return all(
+        isinstance(w, PositiveScalar)
+        or (type(w) in (int, float, complex) and w.imag == 0 and 0 < w.real < float("inf"))
+        for w in a.weights
+    )
+
+
 def real_weights(a: Sum) -> bool:
     """Whether every weight is real by its dtype."""
     return all(
@@ -148,11 +158,11 @@ def hermitian_sum(a: Sum) -> tuple[Operator, ...]:
 @fact(
     positive_semidefinite,
     when=positive_semidefinite,
-    where=positive_literal_weights,
+    where=positive_weights,
     proof="Structax.Algebra.posSemidef_weighted_sum",
 )
 def positive_semidefinite_sum(a: Sum) -> tuple[Operator, ...]:
-    """A sum with positive literal weights is positive semidefinite when every term is."""
+    """A sum with positive weights is positive semidefinite when every term is."""
     return a.terms
 
 
@@ -160,11 +170,11 @@ def positive_semidefinite_sum(a: Sum) -> tuple[Operator, ...]:
     positive_definite,
     when=positive_semidefinite,
     some=positive_definite,
-    where=positive_literal_weights,
+    where=positive_weights,
     proof="Structax.Algebra.posDef_weighted_sum",
 )
 def positive_definite_sum(a: Sum) -> tuple[Operator, ...]:
-    """A sum with positive literal weights is positive definite when every term is
+    """A sum with positive weights is positive definite when every term is
     positive semidefinite and at least one is positive definite."""
     return a.terms
 
