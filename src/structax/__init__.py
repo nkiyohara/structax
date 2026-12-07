@@ -10,7 +10,7 @@ The names fall into five groups: operators, properties, queries, methods and the
 points. `sx.rules` is the extension interface.
 """
 
-from . import rules
+from . import ir, rules
 from .answers import Diagnostics, Result, Status
 from .api import (
     InspectionReport,
@@ -18,6 +18,7 @@ from .api import (
     calibrate_target,
     compute,
     cost,
+    default_rules,
     explain,
     factor,
     inspect,
@@ -182,6 +183,16 @@ from .tensor_train import (
     tensor_train_vector,
 )
 from .tiled import convolve, tiled_kernel
+
+# Package initialization also runs for "from structax.rules import default_rules".
+# Bind the public extension collection only after the API has assembled it.
+rules.default_rules = default_rules
+rules.ask = ir.ask
+rules.check = ir.check
+rules.guard = ir.guard
+rules.measure = ir.measure
+rules.norm_witness = ir.norm_witness
+rules.verify = ir.verify
 
 __version__ = "0.1.0"
 

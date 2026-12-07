@@ -220,6 +220,11 @@ class BlockBidiagonal(Leaf):
     off_diagonal: Array | tuple[Operator, ...] | Stack
     lower: bool = static(default=True)
 
+    directly_solvable: ClassVar[bool] = True
+
+    def is_structured_block_bidiagonal(self) -> bool:
+        return self.structured
+
     def __post_init__(self):
         if isinstance(self.diagonal, (Sequence, Stack, BlockDiagonal)):
             for name in ("diagonal", "off_diagonal"):

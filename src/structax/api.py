@@ -18,16 +18,20 @@ from weakref import ReferenceType, ref
 
 import numpy as np
 
-from . import kernels
+from . import kernels, matrix_functions, semiseparable, tiled
 from .answers import Diagnostics, Result
 from .backends import backend_of, by_name, canonical_dtype, snapshot, storage_backend
 from .backends.base import Backend
+from .block_banded import rules as block_banded_rules
+from .displacement import rules as displacement_rules
 from .errors import PlanningError, SearchBudgetExceeded
 from .fields import map_container
+from .hierarchical import rules as hierarchical_rules
 from .ir import Program, Region, Value, run
 from .ir.trace import project, target_time
 from .kernels.cost import Cost
 from .limits import Limits, TargetProfile
+from .lti_ssm import rules as lti_ssm_rules
 from .methods import Method
 from .operators import Dense, Factored, Operator
 from .planner import report
@@ -48,10 +52,29 @@ from .planner.goals import Candidate, Goal, Graph, RewriteStep, operand, require
 from .planner.pullback import Reverse
 from .planner.search import search
 from .planner.structure import Structure, join, separated_slots, slots, split, strong_arrays
+from .preconditioning import rules as preconditioning_rules
 from .properties import Property, positive_definite
 from .queries import Query, matrix, sample, solve
-from .rules import Rule, Rules, default_rules, infer, shapes
+from .rules import Rule, Rules, core_rules, infer, shapes
 from .rules.shapes import dense as dense_form
+from .sparse_direct import rules as sparse_direct_rules
+from .spectral_decompositions import rules as spectral_decomposition_rules
+from .tensor_train import rules as tensor_train_rules
+
+# Assemble structure-specific extensions above the rules and structure layers.
+default_rules = core_rules.extend(
+    *semiseparable.rules,
+    *block_banded_rules,
+    *tensor_train_rules,
+    *lti_ssm_rules,
+    *hierarchical_rules,
+    *sparse_direct_rules,
+    *spectral_decomposition_rules,
+    *matrix_functions.rules,
+    *preconditioning_rules,
+    *tiled.rules,
+    *displacement_rules,
+)
 
 Queries: TypeAlias = Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
 _Tree = TypeVar("_Tree", bound=Queries)

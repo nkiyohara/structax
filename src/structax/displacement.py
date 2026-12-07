@@ -318,6 +318,8 @@ class GKOFactor(Leaf):
     right_pivots: Array
     pivots: Array
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return self.source.shape

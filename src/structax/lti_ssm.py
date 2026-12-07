@@ -82,6 +82,12 @@ class LTIStateSpace(Operator):
     orientation: Orientation = static(default="plain")
     bound_fields = ()
 
+    def is_directly_solvable(self) -> bool:
+        return not self.truncated
+
+    def is_scalar_triangular(self) -> bool:
+        return not self.truncated
+
     def __post_init__(self):
         if not isinstance(self.transition, Operator):
             raise TypeError("transition must be a Structax operator")

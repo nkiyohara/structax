@@ -38,7 +38,6 @@ from ..backends import canonical_dtype
 from ..fields import literal_one
 from ..operators import (
     Banded,
-    BandedLU,
     Block,
     BlockDiagonal,
     Circulant,
@@ -58,7 +57,6 @@ from ..operators import (
     Stack,
     Sum,
     Toeplitz,
-    ToeplitzLevinson,
     Triangular,
     Zero,
     block,
@@ -125,39 +123,13 @@ class Request:
 
 
 def structured_block_bidiagonal(a):
-    from ..block_banded import BlockBidiagonal
-
-    return isinstance(a, BlockBidiagonal) and a.structured
+    return a.is_structured_block_bidiagonal()
 
 
 def _solvable(a: Operator) -> tuple[Operator, ...] | None:
-    from ..block_banded import BlockBidiagonal
-    from ..displacement import GKOFactor
-    from ..hierarchical import HSSULV, HODLRFactor
-    from ..semiseparable import SemiseparableTriangular
-    from ..sparse_direct import SparseTriangular
-
     if _square(a) and unitary in implied(a.properties):
         return (a,)
-    if isinstance(
-        a,
-        (
-            BlockBidiagonal,
-            GKOFactor,
-            HODLRFactor,
-            HSSULV,
-            SemiseparableTriangular,
-            SparseTriangular,
-        ),
-    ):
-        return (a,)
-    if isinstance(a, Banded) and (min(a.offsets) >= 0 or max(a.offsets) <= 0):
-        return (a,)
-    if isinstance(
-        a, (ToeplitzLevinson, BandedLU, Diagonal, Triangular, Permutation, Identity, Fourier, Sine)
-    ):
-        return (a,)
-    if isinstance(a, Orthonormal) and _square(a):
+    if a.is_directly_solvable():
         return (a,)
     if isinstance(a, Stack) and _solvable(a.block()):
         return (a,)

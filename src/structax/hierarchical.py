@@ -445,6 +445,8 @@ class HODLRFactor(Leaf):
 
     tree: tuple
 
+    directly_solvable: ClassVar[bool] = True
+
     @property
     def shape(self):
         return (_root_size(self.tree),) * 2
@@ -717,6 +719,8 @@ class HSSULV(Leaf):
     pivots: Array
     phase: Array
     magnitude: Array
+
+    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):

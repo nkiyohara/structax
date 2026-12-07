@@ -113,8 +113,7 @@ def test_where_predicates_never_mutate_backend_tables():
         before = [dict(backend.kernels) for backend in backends]
         evaluated = set()
         for rule in default_rules.rules:
-            # Ref-Planner owns ADI; migrate its registration after lane integration.
-            if rule.where is None or rule.name == "solve_adi":
+            if rule.where is None:
                 continue
             parameters = inspect.signature(rule.where).parameters
             for sample in samples:
@@ -141,11 +140,7 @@ def test_where_predicates_never_mutate_backend_tables():
                 finally:
                     evaluated.add(rule.name)
                     assert [dict(backend.kernels) for backend in backends] == before, rule.name
-        assert evaluated == {
-            rule.name
-            for rule in default_rules.rules
-            if rule.where is not None and rule.name != "solve_adi"
-        }
+        assert evaluated == {rule.name for rule in default_rules.rules if rule.where is not None}
 
 
 @pytest.mark.parametrize("module", ["block_banded", "lti_ssm"])
