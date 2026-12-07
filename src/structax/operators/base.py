@@ -337,13 +337,17 @@ class Leaf(Operator):
         )
 
 
-class _Entrywise(Leaf):
+class Entrywise(Leaf):
     """Entries defined on a domain that can be restricted before evaluation."""
 
     serializable: ClassVar[bool] = False
 
     def _on_support(self, support):
         raise NotImplementedError
+
+
+# Temporary compatibility alias until tiled migrates in Wave 1.5 Batch B2.
+_Entrywise = Entrywise
 
 
 def bounded(a: Operator) -> bool:

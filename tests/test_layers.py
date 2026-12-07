@@ -18,6 +18,8 @@ LAYERS = (
     (
         (
             "rules",
+            "structures",
+            "functions",
             "tensor_train",
             "spectral_decompositions",
             "matrix_functions",

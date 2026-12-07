@@ -44,7 +44,7 @@ Kronecker products together, are not part of the normal form. They are rules.
 Building an expression never touches array values, apart from arithmetic on scalar weights.
 """
 
-from .base import Leaf, Operator, Orientation, bounded, same
+from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
 from .builders import (
     banded,
     batched,
