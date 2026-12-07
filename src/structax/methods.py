@@ -1,0 +1,480 @@
+"""Methods for approximate queries.
+
+By default Structax answers a query exactly, up to rounding. A method from this module
+is used only when you attach it to a query: an iteration, as in
+`sx.solve(K, b, method=sx.CG())`, answers to a tolerance you give; an estimator, as in
+`sx.trace(K, method=sx.Hutchinson(100), key=key)`, answers from random probes drawn from
+your key and reports its standard error.
+
+An iteration's `rtol` defaults to max(10⁻⁸, 100 ε) for the precision it works in, so
+the default is 10⁻⁸ in double precision and attainable in single precision too.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, fields, replace
+from decimal import ROUND_CEILING, Context, Decimal, localcontext
+from inspect import isroutine
+from math import isfinite
+from numbers import Integral, Real
+from sys import modules
+from typing import Any, ClassVar, Literal
+
+import numpy as np
+
+from .backends import canonical_dtype
+from .fields import Structured, key_field, static
+from .operators import Operator
+from .properties import Property, invertible, positive_definite
+
+
+@dataclass(frozen=True)
+class Method(Structured):
+    """A named way to answer a query approximately."""
+
+    preconditioner_requirement: ClassVar[Property] = invertible
+
+    def _count(self, name, minimum=1):
+        value = getattr(self, name)
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
+            requirement = {0: "a nonnegative integer", 1: "a positive integer"}.get(
+                minimum, f"an integer >= {minimum}"
+            )
+            raise ValueError(f"{type(self).__name__} {name} must be {requirement}")
+        object.__setattr__(self, name, int(value))
+
+    def _real(self, name, *, positive=False):
+        value = getattr(self, name)
+        sign = "positive" if positive else "nonnegative"
+        message = f"{type(self).__name__} {name} must be finite and {sign}"
+        if isinstance(value, bool) or not isinstance(value, Real) or value < 0:
+            raise ValueError(message)
+        try:
+            number = float(value)
+        except OverflowError:
+            raise ValueError(message) from None
+        if not isfinite(number) or (positive and number == 0):
+            raise ValueError(message)
+        object.__setattr__(self, name, number)
+
+    def describe(self) -> str:
+        """This method as code you can paste, the way `explain` and failures print it:
+        Structax's own methods as `sx.CG(...)`, nested methods alike, and only the
+        settings that differ from their defaults."""
+        settings = []
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if isinstance(value, Operator):
+                settings.append(f"{field.name}=<operator>")
+            elif isinstance(value, Method):
+                settings.append(f"{field.name}={value.describe()}")
+            elif field.metadata.get("key") and value is not None:
+                settings.append(f"{field.name}=...")
+            elif callable(value):
+                name = getattr(value, "__qualname__", None) if isroutine(value) else None
+                settings.append(f"{field.name}={name or '<factory>'}")
+            elif value != field.default:
+                settings.append(f"{field.name}={value!r}")
+        kind = type(self)
+        namespace = vars(modules[__package__])
+        public = kind.__name__ in namespace.get("__all__", ())
+        prefix = "sx." if public and namespace.get(kind.__name__) is kind else ""
+        return f"{prefix}{kind.__name__}({', '.join(settings)})"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _LowRankPreconditioner(Method):
+    rank: int = static(kw_only=False)
+    shift: float | None = static(default=None)
+
+    def __post_init__(self):
+        self._count("rank")
+        if self.shift is not None:
+            self._real("shift", positive=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Nystrom(_LowRankPreconditioner):
+    """A randomized low-rank preconditioner for CG or LOBPCG.
+
+    Draw a sketch of a positive semidefinite coefficient from `key`. The sketch
+    rank must be smaller than the operator's order. `shift` regularizes the
+    preconditioner, with a floor set by the rounding scale of the sketch.
+    """
+
+    key: Any = key_field(default=None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PivotedCholesky(_LowRankPreconditioner):
+    """A shifted low-rank Cholesky preconditioner for CG or LOBPCG.
+
+    Read the diagonal and up to `rank` columns of a positive semidefinite
+    coefficient, with rank smaller than its order. The default shift bounds the
+    remaining Schur complement diagonal and has a precision-dependent floor.
+    """
+
+
+Preconditioner = Operator | Callable[[Operator], Operator] | Literal["auto"] | None
+"""An operator close to the coefficient and easy to invert, a function that builds one,
+`"auto"` to let the planner choose, or `None`."""
+
+
+def _check_preconditioner(method, *extra):
+    setting = method.preconditioner
+    if setting is None or isinstance(setting, str) and setting == "auto":
+        return
+    if not isinstance(setting, (Operator, *extra)):
+        choices = ", ".join(kind.__name__ for kind in (Operator, *extra))
+        raise ValueError(
+            f'{type(method).__name__} preconditioner must be {choices}, "auto", or None'
+        )
+
+
+class _Iteration(Method):
+    def __post_init__(self):
+        if self.rtol is not None:
+            self._real("rtol")
+        if self.max_iterations is not None:
+            self._count("max_iterations", 0)
+        if hasattr(self, "atol"):
+            self._real("atol")
+
+
+@dataclass(frozen=True)
+class Approx(Method):
+    """Allow the planner to choose an exact rule or a suitable approximate method.
+
+    If a log determinant uses SLQ, its derivative estimates Jacobi's trace on
+    the same probes, using this policy for the solves.
+    """
+
+    rtol: float = static(default=1e-6)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+    probes: int = static(default=32)
+    steps: int = static(default=30)
+    preconditioner: Operator | Literal["auto"] | None = "auto"
+    restart: int = static(default=30)
+
+    def __post_init__(self):
+        for name in ("rtol", "atol"):
+            self._real(name)
+        for name in ("probes", "steps", "restart"):
+            self._count(name)
+        if self.max_iterations is not None:
+            self._count("max_iterations")
+        _check_preconditioner(self)
+
+
+def tolerance(method, dtype):
+    """The relative tolerance an iteration is held to in `dtype`: the method's `rtol`, or
+    max(10⁻⁸, 100 ε) when it gives none."""
+    if method.rtol is not None:
+        return method.rtol
+    return max(1e-8, 100 * float(np.finfo(canonical_dtype(dtype)).eps))
+
+
+def _cg_spectral_steps(n, lower, upper, rtol):
+    if rtol >= 1 or n == 0:
+        return 0
+    if lower == upper:
+        return 1
+    if rtol == 0:
+        return n
+
+    # Evaluate the sufficient bound outwards: rounding it down at a threshold
+    # could certify one step too few. Use a local context independent of callers.
+    lo_num, lo_den = (int(lower), 1) if isinstance(lower, Integral) else lower.as_integer_ratio()
+    hi_num, hi_den = (int(upper), 1) if isinstance(upper, Integral) else upper.as_integer_ratio()
+    with localcontext(Context(prec=40, rounding=ROUND_CEILING)):
+        kappa = Decimal(hi_num * lo_den) / Decimal(lo_num * hi_den)
+        sqrt_kappa = kappa.sqrt().next_plus()
+        ratio = (sqrt_kappa - 1) / (sqrt_kappa + 1).next_minus()
+        if ratio >= 1:
+            return n
+        target = Decimal.from_float(float(rtol))
+        low, high = 1, n
+        while low < high:
+            k = (low + high) // 2
+            if 2 * sqrt_kappa * (ratio**k).next_plus() <= target:
+                high = k
+            else:
+                low = k + 1
+        return low
+
+
+@dataclass(frozen=True)
+class CG(_Iteration):
+    """Conjugate gradients for `inv(K) @ b` with positive definite K.
+
+    Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
+    """
+
+    preconditioner_requirement: ClassVar[Property] = positive_definite
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+    preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
+
+    def __post_init__(self):
+        super().__post_init__()
+        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
+
+    @classmethod
+    def from_spectrum(
+        cls,
+        operator: Operator,
+        interval: tuple[float, float],
+        *,
+        rtol: float,
+        max_iterations: int | None = None,
+    ) -> "CG":
+        """Set a plain CG budget for a Hermitian positive-definite operator with spectrum in [a, b].
+
+        Supply the spectral interval as a promise. With zero initial guess and κ = b/a,
+        the exact-arithmetic relative residual
+        is bounded by 2√κ ((√κ−1)/(√κ+1))ᵏ after k steps, and vanishes by step n.
+        This follows from the CG energy-norm bound (Y. Saad, Iterative Methods for
+        Sparse Linear Systems, 2nd ed., §6.11.3). The actual solve checks its residual
+        in working precision. A cap below the sufficient budget raises ValueError.
+        """
+        n, columns = operator.shape
+        if n != columns:
+            raise ValueError("CG needs a square operator")
+        lower, upper = interval
+        if (
+            any(
+                isinstance(x, bool) or not isinstance(x, Real) or not isfinite(x) or x <= 0
+                for x in (lower, upper)
+            )
+            or lower > upper
+        ):
+            raise ValueError("CG needs a finite positive spectral interval with lower <= upper")
+        method = cls(rtol=rtol, max_iterations=max_iterations, preconditioner=None)
+        if method.rtol is None:
+            raise ValueError("CG rtol must be finite and nonnegative")
+        steps = _cg_spectral_steps(n, lower, upper, method.rtol)
+        if max_iterations is not None and steps > max_iterations:
+            raise ValueError(
+                f"CG's a priori residual bound needs {steps} iterations for this interval "
+                f"and rtol, exceeding max_iterations={max_iterations}"
+            )
+        return replace(method, max_iterations=steps)
+
+
+@dataclass(frozen=True)
+class MINRES(_Iteration):
+    """Minimum residual iteration for Hermitian, possibly indefinite systems.
+
+    The preconditioner must be positive definite. Stops at `rtol · ‖b‖ + atol`.
+    C. C. Paige and M. A. Saunders, SIAM J. Numer. Anal. 12(4), 617–629 (1975).
+    """
+
+    preconditioner_requirement: ClassVar[Property] = positive_definite
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+    preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
+
+    def __post_init__(self):
+        super().__post_init__()
+        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
+
+
+@dataclass(frozen=True)
+class GMRES(_Iteration):
+    """Restarted GMRES for `inv(K) @ b` with invertible K, preconditioned on the right.
+
+    Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
+    Y. Saad and M. H. Schultz, SIAM J. Sci. Stat. Comput. 7 (1986).
+    """
+
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+    restart: int = static(default=30)
+    preconditioner: Preconditioner = "auto"
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("restart")
+        _check_preconditioner(self, Callable)
+
+
+@dataclass(frozen=True)
+class LSMR(_Iteration):
+    """LSMR for the minimum-norm least-squares solution, from products with A and Aᴴ.
+
+    Stops when, per column, ‖r‖ ≤ atol + rtol (‖b‖ + ‖A‖ ‖x‖), as for a compatible system,
+    or ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖; both are recomputed from the actions at the end, with
+    ‖A‖ estimated from below.
+    D. C.-L. Fong and M. Saunders, SIAM J. Sci. Comput. 33 (2011).
+    """
+
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+
+
+@dataclass(frozen=True)
+class Lanczos(_Iteration):
+    """Lanczos iteration with full reorthogonalization, for a few extreme eigenvalues of
+    a Hermitian operator, or singular values through Aᴴ A.
+
+    It runs min(n, max_iterations) steps, then accepts the pairs whose residuals pass.
+    By default, max_iterations is n.
+
+    A single start vector cannot reveal an eigenvalue whose eigenvectors it is orthogonal to;
+    a multiple eigenvalue may be reported fewer times than its multiplicity.
+
+    When the dimension permits, the method computes one pair beyond k, to tell whether the
+    k-th is separated from the next. An eigenvalue is accepted when its residual
+    ‖A v − θ v‖ is at most `rtol · max |θ|`. C. Lanczos, J. Res. NBS 45 (1950).
+    """
+
+    rtol: float | None = static(default=None)
+    max_iterations: int | None = static(default=None)
+
+
+@dataclass(frozen=True)
+class RandomizedSVD(Method):
+    """The largest singular values from a Gaussian range sketch and subspace iteration.
+
+    Pass `key` and a partial count `k` to `svdvals`. The sketch uses at most
+    `k + oversampling` columns, fewer than the shorter dimension of the operator.
+    """
+
+    oversampling: int = static(default=10)
+    power_iterations: int = static(default=2)
+
+    def __post_init__(self):
+        for name in ("oversampling", "power_iterations"):
+            self._count(name, 0)
+
+
+@dataclass(frozen=True)
+class LOBPCG(_Iteration):
+    """LOBPCG for a few extreme eigenvalues of a Hermitian operator.
+
+    When the dimension permits, the method computes one pair beyond k, to tell whether the
+    k-th is separated from the next. Accepts an eigenvalue as Lanczos does.
+    A. V. Knyazev, SIAM J. Sci. Comput. 23 (2001).
+    """
+
+    preconditioner_requirement: ClassVar[Property] = positive_definite
+    rtol: float | None = static(default=None)
+    max_iterations: int | None = static(default=None)
+    preconditioner: Preconditioner | Nystrom | PivotedCholesky = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
+
+
+def _check_solver(method):
+    setting = method.solve
+    if setting is None or isinstance(setting, Method):
+        return
+    raise ValueError(f"{type(method).__name__} solve must be a method or None")
+
+
+@dataclass(frozen=True)
+class Hutchinson(Method):
+    """Hutchinson's estimator of a trace or a diagonal, from `probes` products with
+    vectors of random signs drawn from the query's key. The answer reports its standard
+    error. M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989); for a diagonal,
+    C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007).
+
+    With `solve`, a product with an inverse is a solve by that method, as in
+    `sx.trace(sx.inv(K) @ dK, method=sx.Hutchinson(32, solve=sx.CG()), key=key)`;
+    without it, such a solve is exact.
+    """
+
+    probes: int = static()
+    solve: Method | None = None
+
+    def __post_init__(self):
+        self._count("probes")
+        _check_solver(self)
+
+
+@dataclass(frozen=True)
+class HutchPP(Method):
+    """Hutch++ for a trace: with `k = probes // 3`, uses `k` products to build a range
+    basis, `k` to evaluate its projected trace, and `k` to estimate the residual trace.
+    Requires `probes >= 3`. R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff,
+    SOSA (2021). `solve` is as for `Hutchinson`.
+    The derivative holds the sketch basis fixed and estimates tr(dA).
+    """
+
+    probes: int = static()
+    solve: Method | None = None
+
+    def __post_init__(self):
+        self._count("probes", 3)
+        _check_solver(self)
+
+
+@dataclass(frozen=True)
+class XTrace(Method):
+    """Exchangeable trace estimation with `probes // 2` sign probes (`probes >= 4`).
+
+    Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
+    normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
+    rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
+    The derivative holds the sketch bases fixed. `solve` is as for `Hutchinson`.
+    """
+
+    probes: int = static()
+    solve: Method | None = None
+
+    def __post_init__(self):
+        self._count("probes", minimum=4)
+        _check_solver(self)
+
+
+@dataclass(frozen=True)
+class XDiag(Method):
+    """Exchangeable main-diagonal estimation with `probes // 2` sign probes (`probes >= 4`).
+
+    Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
+    normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
+    rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
+    The derivative holds the sketch bases fixed. `solve` is as for `Hutchinson`.
+    """
+
+    probes: int = static()
+    solve: Method | None = None
+
+    def __post_init__(self):
+        self._count("probes", minimum=4)
+        _check_solver(self)
+
+
+@dataclass(frozen=True)
+class SLQ(Method):
+    """Stochastic Lanczos quadrature for the log determinant of a positive definite
+    operator: Hutchinson's estimator of tr log A, each probe's term computed by Gauss
+    quadrature after `steps` Lanczos steps. S. Ubaru, J. Chen and Y. Saad, SIAM J.
+    Matrix Anal. Appl. 38 (2017).
+
+    `derivative="quadrature"` differentiates the finite quadrature for the same
+    probes and step count. `derivative="logdet"` uses Jacobi's trace tr(A⁻¹ dA):
+    exactly with `solve=None`, or estimated on the same probes with `solve=method`.
+
+    Independently, `solve` evaluates inverse terms in the primal action, as in
+    `logdet(inv(K))`. It has no effect on products without inverse terms and never
+    selects the derivative. Without a solve method, inverse actions are exact.
+    """
+
+    probes: int = static()
+    steps: int = static(default=30)
+    solve: Method | None = None
+    derivative: Literal["quadrature", "logdet"] = static(default="quadrature", kw_only=True)
+
+    def __post_init__(self):
+        self._count("probes")
+        self._count("steps")
+        _check_solver(self)
+        if not isinstance(self.derivative, str) or self.derivative not in ("quadrature", "logdet"):
+            raise ValueError('SLQ derivative must be "quadrature" or "logdet"')

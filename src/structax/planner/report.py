@@ -1,0 +1,806 @@
+"""Explaining a plan in the terms of the user's expression."""
+
+import re
+from collections import Counter, defaultdict, deque
+from collections.abc import Mapping
+from dataclasses import fields
+from functools import partial
+from itertools import chain
+from numbers import Number
+
+from ..errors import PlanningError, Unsupported
+from ..ir import Builder
+from ..ir.trace import project
+from ..kernels import Cost, Poly, Work, declaration
+from ..methods import Method
+from ..operators import (
+    BlockDiagonal,
+    Factored,
+    Inverse,
+    Kronecker,
+    Leaf,
+    Operator,
+    Product,
+    Stack,
+    Sum,
+    Toeplitz,
+    coefficient,
+    inv,
+    inverse_operand,
+)
+from ..properties import Property, implied
+from ..queries import Apply, Diag, LeastSquares
+from ..rules import infer
+from ..rules.core import Joint
+from ..sparse_direct import SelectedInverseEntries
+from .assemble import Assembled, components
+from .goals import Form, Graph, concrete_method, make_query, operand, uses_approx
+from .structure import Slot
+
+_QUERY_NAMES = {
+    Diag: "diagonal",
+    LeastSquares: "lstsq",
+    SelectedInverseEntries: "selected_inverse_entries",
+}
+
+
+def right_hand_sides(graph):
+    """Display paths for distinct right-hand sides, in root order."""
+    vectors = dict.fromkeys(
+        values[slot.index]
+        for goal, values in graph.roots
+        for name, slot in goal.arguments
+        if name == "vector" and isinstance(slot, Slot)
+    )
+    return {"y" if len(vectors) == 1 else f"y[{i}]": vector for i, vector in enumerate(vectors)}
+
+
+def questions(graph, names=None):
+    """The user's queries with their original operator, path and display label, in order."""
+    entries, indices = [], {}
+    known = set(graph.inputs)
+    for goal, values in graph.roots:
+        query = make_query(goal, values, selected=False)
+        # Inverting a normalized weighted solve may transform a symbolic weight.
+        # Its input expression still provides a stable identity for the displayed root.
+        with Builder(values, default_dtype=graph.default_dtype):
+            original = coefficient(query.operator) if isinstance(query, Apply) else None
+        if original is not None:
+            root = original
+        elif isinstance(query.operator, Inverse):
+            root = query.operator.operand
+        else:
+            root = query.operator
+        source = operand(root, graph.structure.backend)
+        key = source if known.issuperset(source.values) else goal.operator
+        index = indices.setdefault(key, len(indices))
+        entries.append((query, root, index, original is not None))
+    vectors = {v: p for p, v in right_hand_sides(graph).items()} if names else {}
+    named = []
+    for query, root, index, solve in entries:
+        path = "K" if len(indices) == 1 else f"K[{index}]"
+        name = "solve" if solve else _QUERY_NAMES.get(type(query), type(query).__name__.lower())
+        inverse = isinstance(query.operator, Inverse) and not solve
+        display = _display_path(path, names)
+        args = [f"inv({display})" if inverse else display]
+        if hasattr(query, "vector"):
+            args.append((names or {}).get(vectors.get(query.vector), "y"))
+        if query.method is not None:
+            args.append(f"method={query.method.describe()}")
+        named.append((query, root, path, f"{name}({', '.join(args)})"))
+    repeats = Counter(label for _, _, _, label in named)
+    seen = Counter()
+    for query, root, path, label in named:
+        seen[label] += 1
+        yield query, root, path, f"{label} [{seen[label]}]" if repeats[label] > 1 else label
+
+
+def _walk(value, path, blocks=None):
+    if isinstance(value, (Operator, Method)):
+        if isinstance(value, Operator):
+            yield path, value
+        if isinstance(value, Factored):
+            yield from _walk(value.original, f"{path}.original", blocks)
+            return
+        if isinstance(value, Stack) and blocks is not None:
+            for block in blocks(value):
+                yield from _walk(block, f"{path}.operand", blocks)
+            return
+        for item in fields(value):
+            if not item.metadata.get("static"):
+                yield from _walk(getattr(value, item.name), f"{path}.{item.name}", blocks)
+    elif isinstance(value, (tuple, list)):
+        for index, part in enumerate(value):
+            yield from _walk(part, f"{path}[{index}]", blocks)
+
+
+def locations(graph: Graph) -> dict[str, Operator]:
+    """The operator at each path in the user's queries, with symbolic input leaves."""
+    return dict(_locations(graph))
+
+
+def _display_path(path, names):
+    if names:
+        for prefix in sorted(names, key=len, reverse=True):
+            if path == prefix or path.startswith((prefix + ".", prefix + "[")):
+                return names[prefix] + path[len(prefix) :]
+    return path
+
+
+def _locations(graph, blocks=None):
+    roots = set()
+    methods = {}
+    for query, root, name, _ in questions(graph):
+        if name not in roots:
+            roots.add(name)
+            yield from _walk(root, name, blocks)
+        if query.method is not None:
+            methods.setdefault(operand(query.method, graph.structure.backend), query.method)
+    for i, method in enumerate(methods.values()):
+        name = "method" if len(methods) == 1 else f"method[{i}]"
+        yield from _walk(method, name, blocks)
+
+
+def _paths(graph, locations):
+    paths = {}
+    for where, operator in locations.items():
+        paths.setdefault(operand(operator, graph.structure.backend), where)
+    return paths
+
+
+def choice_paths(graph, places):
+    paths = defaultdict(list)
+    for path, part in places.items():
+        paths[operand(part, graph.structure.backend)].append(path)
+    return paths
+
+
+def choice_text(label, originals, paths, parent):
+    role, subject = label
+    names = originals.get(subject)
+    location = " or ".join(names) if names else path_of(subject, paths) or f"within {parent}"
+    return f"{role} {location}"
+
+
+def _plan_paths(assembled, places, blocks=None):
+    graph = assembled.graph
+    paths = _paths(graph, places)
+    matrices = {}
+    for step in assembled.choice.values():
+        if step.preconditioner:
+            for matrix, _ in _preconditioners(step, graph.default_dtype):
+                if matrix is not None:
+                    matrices.setdefault(operand(matrix, graph.structure.backend), matrix)
+    for i, matrix in enumerate(matrices.values()):
+        name = "M" if len(matrices) == 1 else f"M[{i}]"
+        for path, part in _walk(matrix, name):
+            paths.setdefault(operand(part, graph.structure.backend), path)
+    if not any(isinstance(op, Stack) for op in places.values()):
+        return paths
+    for path, part in _locations(graph, blocks or _block_slices(assembled.choice)):
+        paths.setdefault(operand(part, graph.structure.backend), path)
+    return paths
+
+
+def _block_slices(choice):
+    regions = defaultdict(list)
+    for step in choice.values():
+        if not isinstance(step.operator.structure.tree, Stack):
+            continue
+        for ins in step.body:
+            for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
+                if spec.position >= len(ins.inputs):
+                    continue
+                params = ins.inputs[spec.position].params
+                slices = {
+                    source: param
+                    for (source, shape), param in zip(spec.parameters, params, strict=True)
+                    if shape == source.shape[1:]
+                }
+                regions[frozenset(step.operator.values)].append(slices)
+
+    def blocks(stack):
+        arrays = stack.arrays()
+        for slices in regions.get(frozenset(arrays), ()):
+            if all(v in slices for v in arrays):
+                yield stack.block(tuple(slices[v] for v in arrays))
+
+    return blocks
+
+
+def _subject(goal):
+    return goal.operators if isinstance(goal, Form) else goal.operator
+
+
+def path_of(subject, paths):
+    """The original path of an operand, its inverse, or the members of a joint form."""
+    direct = paths.get(subject)
+    if direct is not None:
+        return direct
+    operator = subject.read()
+    if isinstance(operator, Inverse):
+        return paths.get(operand(operator.operand, subject.structure.backend))
+    if isinstance(operator, tuple):
+        members = (paths.get(operand(part, subject.structure.backend)) for part in operator)
+        known = tuple(dict.fromkeys(p for p in members if p is not None))
+        if known:
+            return ", ".join(known)
+    return None
+
+
+def _statement(rule):
+    source = " · ".join(s for s in (rule.reference, rule.proof) if s)
+    statement = " ".join(rule.statement.split())
+    label = f"{rule.name}  {statement}" if statement else rule.name
+    return f"{label}  [{source}]" if source else label
+
+
+def _reachable(choice, root):
+    stack = [root]
+    seen = set()
+    while stack:
+        goal = stack.pop()
+        if goal in seen:
+            continue
+        seen.add(goal)
+        yield goal
+        stack.extend(reversed(choice[goal].needs))
+
+
+def _scale(operator):
+    weight = operator.weights[0]
+    if isinstance(weight, Number):
+        if weight == 1:
+            return "A"
+        if weight == -1:
+            return "-A"
+        return f"{weight} * A"
+    return "c * A"
+
+
+def _preconditioners(step, default_dtype):
+    choice = step.preconditioner
+    if choice:
+        for reason in choice.skipped:
+            yield None, reason
+    for ins in step.body:
+        regions = declaration(ins.op).regions(*ins.inputs, **dict(ins.static))
+        precondition = next((spec for spec in regions if spec.name == "precondition"), None)
+        if precondition is None:
+            continue
+        if precondition.position >= len(ins.inputs):
+            yield None, "no preconditioner"
+            continue
+        (result,) = ins.inputs[precondition.position].results
+        for goal, args, answer, _, _ in step.holes:
+            if answer is result:
+                with Builder(args, default_dtype=default_dtype):
+                    matrix = inv(make_query(goal, args).operator)
+                name = f" ({choice.factory})" if choice and choice.factory else ""
+                yield matrix, f"preconditioner: {type(matrix).__name__}{name}"
+                break
+        else:
+            yield None, "preconditioner from the iteration’s kernel region"
+
+
+class _FormPaths:
+    def __init__(self, assembled, places, names):
+        self.backend = assembled.graph.structure.backend
+        self.properties = partial(infer, rules=assembled.graph.rules)
+        self.blocks = _block_slices(assembled.choice)
+        self.names = {
+            operator: _display_path(path, names)
+            for operator, path in _plan_paths(assembled, places, self.blocks).items()
+        }
+        self.depths = dict.fromkeys(self.names, -1)
+
+    def location(self, subject, *, solve=False):
+        operator = subject.read()
+        if isinstance(operator, Inverse):
+            matrix = self.names.get(operand(operator.operand, self.backend))
+            if matrix is not None:
+                if solve:
+                    return matrix
+                return self.names.get(subject, f"inv({matrix})")
+        return path_of(subject, self.names)
+
+    def _label(self, part, name, depth=0):
+        key = operand(part, self.backend)
+        if key in self.depths and self.depths[key] <= depth:
+            return
+        self.names[key] = name
+        self.depths[key] = depth
+        try:
+            adjoint = operand(part.H, self.backend)
+        except Unsupported:
+            pass
+        else:
+            if adjoint not in self.depths or self.depths[adjoint] > depth:
+                self.names[adjoint] = f"{name}, adjoint"
+                self.depths[adjoint] = depth
+        if isinstance(part, Stack):
+            for block in self.blocks(part):
+                self._label(block, name, depth + 1)
+            return
+        if isinstance(part, (Product, Kronecker)):
+            role, children = "factor", part.factors
+        elif isinstance(part, Sum):
+            role, children = "term", part.terms
+        elif isinstance(part, BlockDiagonal):
+            role, children = "block", part.blocks
+        else:
+            return
+        for i, child in enumerate(children):
+            self._label(child, f"{role} {i} of {name}", depth + 1)
+
+    def locate(self, step, graph):
+        for form, producer in step.forms:
+            template = producer.result if producer is not None else graph.placeholders[form]
+            sources = components(form.operators.read())
+            origins = [self.location(operand(source, self.backend)) for source in sources]
+            if not all(origins):
+                continue
+            for made, origin in zip(components(template), origins, strict=True):
+                self.names.setdefault(operand(made, self.backend), origin)
+            if not form.shape.part_names or producer and not producer.rule and producer.forms:
+                continue
+            with Builder(
+                form.operators.values, properties=self.properties, default_dtype=graph.default_dtype
+            ):
+                parts = form.shape.parts(template)
+                if parts is None:
+                    continue
+                labels = [" and ".join(dict.fromkeys(origins))] * len(parts)
+                if isinstance(template, tuple) and len(parts) == 1 + len(origins):
+                    labels[1:] = origins
+                roles = form.shape.part_names
+                if len(roles) < len(parts):
+                    roles += (roles[-1],) * (len(parts) - len(roles))
+                for part, role, origin in zip(parts, roles, labels, strict=True):
+                    self._label(part, f"the {role} of {origin}")
+
+
+def _selected(assembled):
+    roots = [root for root, _ in assembled.graph.roots]
+    roots.extend(assembled.graph.residuals.values())
+    goals = dict.fromkeys(goal for root in roots for goal in _reachable(assembled.choice, root))
+    for goal in goals:
+        yield assembled.choice[goal]
+
+
+def rewrite_steps(assembled):
+    """The selected rewrites in query and dependency order."""
+    return tuple(rewrite for step in _selected(assembled) for rewrite in step.rewrites)
+
+
+def methods_used(assembled):
+    """The concrete method classes of the selected reductions, each once."""
+    return tuple(
+        dict.fromkeys(method for step in _selected(assembled) if (method := concrete_method(step)))
+    )
+
+
+def with_key_options(graph, error):
+    """Keep missing keys actionable when the diagnosis follows a failed exact route."""
+    limited_roots = {goal for goal, _ in graph.roots} if "exceeded" in error.task() else set()
+    keys = tuple(
+        dict.fromkeys(
+            refusal.option
+            for goal, refusals in graph.refusals.items()
+            if goal in limited_roots or not graph.candidates.get(goal)
+            for refusal in refusals
+            if refusal.option is not None
+        )
+    )
+    if not keys:
+        return error
+    reasons = tuple(dict.fromkeys((*error.missing, *keys)))
+    options = tuple(dict.fromkeys((*error.options, *keys)))
+    return PlanningError(
+        error.query, error.where, reasons, options, task=error.task() | {"options": list(options)}
+    )
+
+
+def named_error(graph, error, names):
+    """Apply display names to an error's text and its structured task."""
+    labels = {
+        old: new
+        for (*_, old), (*_, new) in zip(questions(graph), questions(graph, names), strict=True)
+    }
+    paths = {path: names[path] for path in locations(graph) if path in names}
+    changed = labels | paths
+    # Method remedies insert or replace the last argument of a query.
+    for label in labels:
+        if error.query == label:
+            old = label.rpartition(")")[0].split(", method=")[0]
+            new = labels[label].rpartition(")")[0].split(", method=")[0]
+            changed[old + ", method"] = new + ", method"
+    if not changed:
+        return error
+    alternatives = "|".join(map(re.escape, sorted(changed, key=len, reverse=True)))
+    pattern = re.compile(rf"(?:(?<![\w.])|(?<=\bsx\.))(?:{alternatives})(?!\w)")
+
+    def rename(value):
+        if isinstance(value, str):
+            return pattern.sub(lambda m: changed[m[0]], value)
+        if isinstance(value, list):
+            return [rename(part) for part in value]
+        if isinstance(value, dict):
+            return {key: rename(part) for key, part in value.items()}
+        return value
+
+    return type(error)(
+        rename(error.query),
+        rename(error.where),
+        [rename(reason) for reason in error.missing],
+        [rename(option) for option in error.options],
+        task=rename(error.task()),
+    )
+
+
+def _legend(assembled, facts):
+    rules = {}
+    for step in _selected(assembled):
+        if step.rule:
+            for rewrite in step.rewrites:
+                rules[rewrite.rule] = None
+            rules[step.rule] = None
+    rules.update(dict.fromkeys(rule for rule in assembled.graph.rules if rule in facts))
+    return tuple(rules)
+
+
+def rules_used(assembled):
+    derived = any(
+        prop not in implied(subject.structure.tree.properties)
+        for step in assembled.choice.values()
+        for subject, prop in step.relied_on
+    )
+    facts = _promise_report(assembled)[3] if derived else ()
+    return _legend(assembled, facts)
+
+
+def explain(
+    assembled: Assembled, names: Mapping[str, str] | None = None, *, brief: bool = False
+) -> str:
+    """The chosen rules as a tree, with shared steps, followed by their statements and sources."""
+    graph, choice = assembled.graph, assembled.choice
+    places = locations(graph)
+    forms = _FormPaths(assembled, places, names)
+    paths = forms.names
+    originals = {
+        operator: tuple(dict.fromkeys(_display_path(path, names) for path in paths))
+        for operator, paths in choice_paths(graph, places).items()
+    }
+    roots = [
+        (label, _display_path(path, names), root)
+        for (_, _, path, label), (root, _) in zip(questions(graph, names), graph.roots, strict=True)
+    ]
+    for (i, adjoint), goal in graph.residuals.items():
+        label, path, _ = roots[i]
+        check = "adjoint residual check" if adjoint else "residual check"
+        roots.append((f"{check} for {label}", path, goal))
+    owners = defaultdict(list)
+    for label, _, root in roots:
+        for goal in _reachable(choice, root):
+            if isinstance(goal, Form) or goal.query is Joint:
+                owners[goal].append(label)
+    lines = [
+        f"{_display_path(p, names)} = {_scale(a)}"
+        for p, a in places.items()
+        if isinstance(a, Sum) and len(a.terms) == 1
+    ]
+    shown = set()
+    for label, path, root in roots:
+        lines.append(label)
+        stack = [(root, 1, path)]
+        seen = set()
+        while stack:
+            goal, depth, parent = stack.pop()
+            step = choice[goal]
+            subject = _subject(goal)
+            here = forms.location(subject, solve=not isinstance(goal, Form) and goal.query is Apply)
+            if here is None and isinstance(operator := subject.read(), Operator):
+                with Builder(subject.values, default_dtype=graph.default_dtype):
+                    original = inverse_operand(operator)
+                if original is not None:
+                    here = path_of(operand(original, graph.structure.backend), paths)
+            location = here or (parent if goal == root else f"within {parent}")
+            if step.rule and goal in shown:
+                lines.append(f"{'  ' * depth}{step.rule.name}  ({location})  [shared]")
+                continue
+            if step.rule and goal in seen:
+                continue
+            seen.add(goal)
+            forms.locate(step, graph)
+            if step.rule:
+                rules_and_labels = (
+                    *((rewrite.rule, rewrite.label) for rewrite in step.rewrites),
+                    (step.rule, step.choice_label),
+                )
+                for rule, label_part in rules_and_labels:
+                    text = f"{'  ' * depth}{rule.name}  ({location})"
+                    if label_part is not None:
+                        text += f"  [{choice_text(label_part, originals, paths, here or parent)}]"
+                    if rule is step.rule and step.settings is not None and uses_approx(goal):
+                        text += f"  [{step.settings.read().describe()}]"
+                    if rule is step.rule and len(owners.get(goal, ())) > 1:
+                        text += f"  [shared by {', '.join(owners[goal])}]"
+                    lines.append(text)
+                    depth += 1
+                if goal in owners:
+                    shown.add(goal)
+                lines.extend(
+                    f"{'  ' * depth}{detail}"
+                    for _, detail in _preconditioners(step, graph.default_dtype)
+                )
+            stack.extend((need, depth, here or parent) for need in reversed(step.needs))
+    if brief:
+        return "\n".join(lines)
+    verified, relied, derivations, facts = _promise_report(assembled)
+    legend = _legend(assembled, facts)
+    if legend:
+        lines.extend(("", "Rules"))
+        lines.extend(_statement(rule) for rule in legend)
+    for label, pairs in (("verified", verified), ("relied on", relied)):
+        entries = []
+        for path, prop in pairs:
+            entry = f"{_display_path(path, names)} {prop.name}"
+            if origins := derivations.get((path, prop)):
+                display_origins = []
+                for origin in sorted(origins):
+                    source, _, fact = origin.partition(" ")
+                    display_origins.append(f"{_display_path(source, names)} {fact}")
+                entry += "  (" + ", ".join(display_origins) + ")"
+            entries.append(entry)
+        if entries:
+            lines.append(f"{label}  " + ", ".join(entries))
+    if graph.limits.target is not None:
+        from .extract import choice_score
+
+        seconds, *_ = choice_score(graph, choice)
+        lines.append(
+            f"objective  {graph.limits.target.name}: estimated {float(seconds):.6g} s"
+            " for numerical work before assembly"
+        )
+    lines.append(str(cost(assembled, None, labels=names)))
+    return "\n".join(lines)
+
+
+def _forms(choice):
+    for goal, step in choice.items():
+        if isinstance(goal, Form):
+            yield from zip(components(goal.operators.read()), components(step.result), strict=True)
+
+
+def _propagate(names, pairs, *, unique=False):
+    adjacent = defaultdict(set)
+    for a, b in pairs:
+        adjacent[a].add(b)
+        adjacent[b].add(a)
+    pending = deque(names)
+    while pending:
+        a = pending.popleft()
+        for b in adjacent[a]:
+            if b not in names:
+                names[b] = names[a]
+                pending.append(b)
+            elif unique and names[b] != names[a]:
+                raise ValueError(f"One dimension has two names, {names[a]!r} and {names[b]!r}")
+
+
+def promises(
+    assembled: Assembled,
+) -> tuple[tuple[tuple[str, Property], ...], tuple[tuple[str, Property], ...]]:
+    """`(verified, relied_on)`: the promises the chosen rules confirm when the plan
+    runs, and the ones they use without confirming, each with the path of the operator
+    it is about.
+
+    A promise is verified only by a rule that lists it in `verifies`, and only as far as
+    that rule's statement goes: a Cholesky factorization verifies definiteness given
+    that the matrix is Hermitian, so `hermitian` stays relied on.
+    """
+    verified, relied, _, _ = _promise_report(assembled)
+    return verified, relied
+
+
+def _promise_report(assembled):
+    graph, choice = assembled.graph, assembled.choice
+    paths = _plan_paths(assembled, locations(graph))
+    backend = graph.structure.backend
+    rewrites = ((_subject(g), c.operator) for g, c in choice.items())
+    forms = ((operand(a, backend), operand(b, backend)) for a, b in _forms(choice))
+    _propagate(paths, chain(rewrites, forms))
+
+    def ordered(records):
+        return tuple(sorted(records, key=lambda pair: (pair[0], pair[1].name)))
+
+    checked = {pair for step in choice.values() for pair in step.verified}
+    verified = {(path, prop) for sub, prop in checked if (path := path_of(sub, paths))}
+    requirements = defaultdict(set)
+    for step in choice.values():
+        for sub, prop in step.relied_on:
+            requirements[sub].add(prop)
+
+    relied = set()
+    derivations = defaultdict(set)
+    facts = set()
+    for subject, required in requirements.items():
+        a = subject.read()
+        path = path_of(subject, paths)
+        required = {
+            p for p in required if (subject, p) not in checked and (path, p) not in verified
+        }
+        provenance = {}
+        if required - implied(a.properties):
+            with Builder(subject.values, default_dtype=graph.default_dtype):
+                infer(a, graph.rules, provenance=provenance)
+        pending = []
+        for prop in sorted(required, key=lambda p: p.name, reverse=True):
+            proof = provenance.get((a, prop))
+            origin = f"{path} {prop.name} by {proof[0].name}" if path and proof else None
+            pending.append((a, prop, path, origin))
+
+        seen = set()
+        while pending:
+            op, prop, path, origin = pending.pop()
+            if (op, prop, origin) in seen or (path, prop) in verified:
+                continue
+            seen.add((op, prop, origin))
+            if proof := provenance.get((op, prop)):
+                fact, premises = proof
+                facts.add(fact)
+                for part, premise in reversed(premises):
+                    part_subject = operand(part, backend)
+                    if (part_subject, premise) in checked:
+                        continue
+                    part_path = path_of(part_subject, paths)
+                    if isinstance(op, Stack) and path and not part_path:
+                        part_path = f"{path}.operand"
+                        for name, node in _walk(part, part_path):
+                            paths.setdefault(operand(node, backend), name)
+                    pending.append((part, premise, part_path, origin))
+            elif path:
+                # A conditional verification (e.g. Cholesky on a Hermitian matrix)
+                # leaves its weaker, independently required premise in the report.
+                declared = sorted(op.properties, key=lambda p: p.name)
+                source = next((p for p in declared if prop in implied((p,))), None)
+                if source is not None:
+                    promise = prop if prop in declared or (path, source) in verified else source
+                    relied.add((path, promise))
+                    if origin:
+                        derivations[path, promise].add(origin)
+    return ordered(verified), ordered(relied), derivations, facts
+
+
+def _atom(size):
+    match Poly.constant(size).terms:
+        case ((((name, 1),), 1),):
+            return name
+        case _:
+            return None
+
+
+def _axis_names(graph, choice, places, names):
+    axes = {atom: int(n) for value in graph.inputs for n in value.shape if (atom := _atom(n))}
+    sizes, named = {}, {}
+    if names and any(isinstance(op, Stack) for op in places.values()):
+        places = dict(_locations(graph, lambda stack: (stack.block(),)))
+    stored = {
+        p
+        for p, a in places.items()
+        if isinstance(a, Leaf) and (_atom(a.shape[0]) or isinstance(a, Toeplitz))
+    }
+    toeplitz = {}
+    for path, name in names.items():
+        if path not in places:
+            raise ValueError(
+                f"Unknown operator path {path!r}; available paths: {', '.join(places)}"
+            )
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"Expected a nonempty size name at {path}")
+        if path not in stored:
+            leaves = sorted(p for p in stored if p.startswith(path + "."))
+            options = ", ".join(leaves) if leaves else "none at this path"
+            raise ValueError(
+                f"{path} has no stored size of its own. Name its stored leaves: {options}"
+            )
+        rows, columns = places[path].shape
+        if sizes.setdefault(name, int(rows)) != int(rows):
+            raise ValueError(f"The size {name!r} has different values at {path}")
+        operator = places[path]
+        if isinstance(operator, Toeplitz):
+            toeplitz[operand(operator, graph.structure.backend)] = name
+            dimensions = (
+                v.shape[0]
+                for v in (operator.column, operator.row)
+                if v is not None and int(v.shape[0]) == int(rows)
+            )
+        else:
+            dimensions = (rows, columns) if int(rows) == int(columns) else (rows,)
+        for n in dimensions:
+            axis = _atom(n)
+            if axis and named.setdefault(axis, name) != name:
+                raise ValueError(f"{path} labels a size already named {named[axis]!r}")
+    if names:
+        # A change of form preserves dimensions. A query's right-hand side uses the column size.
+        forms = (pair for a, b in _forms(choice) for pair in zip(a.shape, b.shape, strict=True))
+        rhs = []
+        for q, root, *_ in questions(graph):
+            if not hasattr(q, "vector"):
+                continue
+            size = q.operator.shape[0 if isinstance(q, LeastSquares) else 1]
+            length = q.vector.shape[0]
+            if (name := toeplitz.get(operand(root, graph.structure.backend))) is not None:
+                if (axis := _atom(length)) is not None and named.setdefault(axis, name) != name:
+                    raise ValueError(
+                        f"The right-hand side labels a size already named {named[axis]!r}"
+                    )
+            rhs.append((size, length))
+        pairs = ((_atom(a), _atom(b)) for a, b in chain(forms, rhs))
+        _propagate(named, ((a, b) for a, b in pairs if a and b), unique=True)
+    axes.update(named)
+    if named:
+        for size, length in rhs:
+            vector = _atom(length)
+            if vector and vector not in named and _atom(size) is None:
+                formula = Poly.constant(size).substitute(axes)
+                if any(powers for powers, _ in formula.terms):
+                    axes[vector] = formula
+    return axes, sizes
+
+
+def cost(
+    assembled: Assembled,
+    names: Mapping[str, str] | None,
+    *,
+    labels: Mapping[str, str] | None = None,
+) -> Cost:
+    """The plan's cost in the named sizes: the work shared by the queries once, then
+    each query's own. `names` gives operator sizes and right-hand-side labels."""
+    graph = assembled.graph
+    places = locations(graph)
+    rhs = right_hand_sides(graph)
+    dimensions = {path: name for path, name in (names or {}).items() if path not in rhs}
+    axes, sizes = _axis_names(graph, assembled.choice, places, dimensions)
+    if labels is None:
+        labels = {path: name for path, name in (names or {}).items() if path in rhs}
+    program = assembled.program
+    factor_results, intermediates = set(), {}
+    arguments = {
+        values[slot.index]
+        for goal, values in graph.roots
+        for _, slot in goal.arguments
+        if isinstance(slot, Slot)
+    }
+    for form, (_, positions) in assembled.forms.items():
+        fragment = project(program, tuple(program.results[i] for i in positions))
+        if form in assembled.requested_forms and arguments.isdisjoint(fragment.inputs):
+            factor_results.update(positions)
+        else:
+            intermediates[form] = positions
+
+    def instructions(positions):
+        return set(project(program, [program.results[i] for i in sorted(positions)]).body)
+
+    def work(instructions):
+        amount = sum((ins.work for ins in program.body if ins in instructions), Work())
+        return Work(
+            Poly.constant(amount.flops).substitute(axes),
+            Poly.constant(amount.memory).substitute(axes),
+        )
+
+    checks = set(assembled.checks)
+    factor = instructions(factor_results) - checks
+    paid = factor | checks
+    quantities = {}
+    for i, ((root, _), (_, _, _, label)) in enumerate(
+        zip(graph.roots, questions(graph, labels), strict=True)
+    ):
+        # Charge each retained intermediate to the query that asked for it.
+        positions = {i}
+        for goal in _reachable(assembled.choice, root):
+            positions.update(intermediates.get(goal, ()))
+        needed = instructions(positions)
+        quantities[label] = work(needed - paid)
+        paid.update(needed)
+    return Cost(work(factor), quantities, work(checks), sizes)

@@ -1,0 +1,163 @@
+"""Marking dataclass fields as structure or as values."""
+
+from collections.abc import Mapping
+from copy import copy
+from dataclasses import field, fields, replace
+from functools import cached_property
+from struct import pack
+from typing import Any
+
+import numpy as np
+
+
+def static(**options: Any) -> Any:
+    """A dataclass field that belongs to the structure, not to the values."""
+    return field(metadata={"static": True}, **options)
+
+
+def key_field(**options: Any) -> Any:
+    """A dataclass field that holds a random key: its value is recorded as a key, whatever
+    its dtype."""
+    return field(metadata={"key": True}, **options)
+
+
+def is_structure(value) -> bool:
+    """Whether a value found in a field that is not marked static is structure all the same:
+    None, a string, a function or a Python number. Arrays and operators are data."""
+    return (
+        value is None
+        or isinstance(value, str)
+        or callable(value)
+        or type(value) in (bool, int, float, complex)
+    )
+
+
+def literal_one(value) -> bool:
+    """Whether a value is the Python number one, written as a literal. An array is never
+    a literal, whatever it holds."""
+    return type(value) in (int, float, complex) and value == 1
+
+
+def literal_key(value):
+    """A type-sensitive key for static values, including signed zeros and NaNs."""
+    if type(value) in (float, complex):
+        return type(value), pack(">dd", value.real, value.imag)
+    if isinstance(value, (np.floating, np.complexfloating)):
+        return type(value), value.tobytes()
+    if isinstance(value, (tuple, list)):
+        return type(value), tuple(map(literal_key, value))
+    if isinstance(value, Mapping):
+        return type(value), tuple((literal_key(k), literal_key(v)) for k, v in value.items())
+    if isinstance(value, (set, frozenset)):
+        return type(value), frozenset(map(literal_key, value))
+    return type(value), value
+
+
+class LiteralFields:
+    """Value equality for immutable descriptors with numeric or nested static fields."""
+
+    @cached_property
+    def _comparison_key(self):
+        return tuple(literal_key(getattr(self, f.name)) for f in fields(self) if f.compare)
+
+    def __eq__(self, other):
+        if type(self) is not type(other):
+            return NotImplemented
+        return self._comparison_key == other._comparison_key
+
+    @cached_property
+    def _comparison_hash(self):
+        return hash((type(self), self._comparison_key))
+
+    def __hash__(self):
+        return self._comparison_hash
+
+
+class Structured:
+    """A dataclass whose fields the traversal walks: operators, queries, methods and
+    answers. Every other value is a leaf."""
+
+
+def map_container(tree, visit):
+    """Map (key, child) pairs, preserving sequences and returning a dict for mappings."""
+    if isinstance(tree, Mapping):
+        return {key: visit(key, child) for key, child in tree.items()}
+    children = (visit(i, child) for i, child in enumerate(tree))
+    if isinstance(tree, tuple) and hasattr(type(tree), "_fields"):
+        return type(tree)(*children)
+    return type(tree)(children)
+
+
+def map_nodes(tree, update):
+    """`tree` with `update` applied to every structured node, outermost first, and the
+    node's fields then mapped in turn. Static fields are left as they are."""
+    if isinstance(tree, Structured):
+        node = update(tree)
+        return replace(
+            node,
+            **{
+                f.name: map_nodes(getattr(node, f.name), update)
+                for f in fields(node)
+                if not f.metadata.get("static")
+            },
+        )
+    if isinstance(tree, (tuple, list, Mapping)):
+        return map_container(tree, lambda _, child: map_nodes(child, update))
+    return tree
+
+
+def map_leaves(tree, function, *, key_function=None, coordinate_function=None):
+    """Replace storage leaves without rebuilding the logical expressions they describe."""
+
+    def walk(node, path):
+        if isinstance(node, Structured):
+            changes = {}
+            for item in fields(node):
+                if not item.metadata.get("static"):
+                    child = getattr(node, item.name)
+                    child_path = f"{path}.{item.name}"
+                    extent = item.metadata.get("coordinate")
+                    if extent and coordinate_function is not None:
+                        value = coordinate_function(child_path, child, extent(node))
+                    elif (
+                        item.metadata.get("key") and key_function is not None and child is not None
+                    ):
+                        value = key_function(child_path, child)
+                    else:
+                        value = walk(child, child_path)
+                    if value is not child:
+                        changes[item.name] = value
+            if changes:
+                node = copy(node)
+                for name, value in changes.items():
+                    object.__setattr__(node, name, value)
+            return node
+        if isinstance(node, (tuple, list, Mapping)):
+            return map_container(node, lambda key, child: walk(child, f"{path}[{key!r}]"))
+        return node if is_structure(node) else function(path, node)
+
+    return walk(tree, "")
+
+
+def array_leaves(tree) -> tuple[Any, ...]:
+    """The arrays in a tree of dataclasses, tuples, lists and dicts, in field order:
+    the values of fields not marked static that are not structure."""
+    found = {}
+
+    def collect(path, value):
+        found[id(value)] = value
+        return value
+
+    map_leaves(tree, collect)
+    return tuple(found.values())
+
+
+def shared_leaves(leaves, indices=None):
+    """Pack repeated array references once; an unpacked tree keeps its original sharing."""
+    if indices is None:
+        by_identity = {}
+        indices = tuple(by_identity.setdefault(id(v), len(by_identity)) for v in leaves)
+    distinct = {}
+    for index, value in zip(indices, leaves, strict=True):
+        distinct.setdefault(index, value)
+    return tuple(distinct.values()), indices

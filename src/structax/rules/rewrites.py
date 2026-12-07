@@ -1,0 +1,202 @@
+"""Rewrites: equal expressions the planner may choose between."""
+
+from collections.abc import Iterator
+from functools import reduce
+from itertools import combinations
+from operator import matmul
+
+from ..fields import literal_one
+from ..operators import (
+    Block,
+    Inverse,
+    Kronecker,
+    Operator,
+    Product,
+    Sum,
+    Zero,
+    block,
+    block_diag,
+    identity,
+    inv,
+    kron,
+    same,
+)
+from .core import rewrite
+from .shapes import (
+    LowRankChoice,
+    lowrank_choices,
+    lowrank_core,
+    lowrank_factors,
+    unit_block,
+    weighted_lowrank_parts,
+)
+
+
+def _combined(a, i, j, replacement):
+    terms = tuple(replacement if n == i else p for n, p in enumerate(a.terms) if n != j)
+    if len(terms) == 1:
+        return terms[0]
+    weights = tuple(1 if n == i else w for n, w in enumerate(a.weights) if n != j)
+    return Sum(weights, terms)
+
+
+@rewrite(proof="Structax.Algebra.kron_add")
+def factor_out_kronecker(a: Sum) -> Iterator[Operator]:
+    """A ⊗ B + A ⊗ C = A ⊗ (B + C), on any axis, for any two terms that agree on the
+    other axes. Each use leaves one term fewer."""
+    for i, j in combinations(range(len(a.terms)), 2):
+        left, right = a.terms[i], a.terms[j]
+        if not isinstance(left, Kronecker) or not isinstance(right, Kronecker):
+            continue
+        if len(left.factors) != len(right.factors):
+            continue
+        different = [
+            axis
+            for axis, (x, y) in enumerate(zip(left.factors, right.factors, strict=True))
+            if not same(x, y)
+        ]
+        if len(different) > 1:
+            continue
+        axis = different[0] if different else len(left.factors) - 1
+        x, y = left.factors[axis], right.factors[axis]
+        if x.shape != y.shape:
+            continue
+        middle = Sum((a.weights[i], a.weights[j]), (x, y))
+        combined = kron(*left.factors[:axis], middle, *left.factors[axis + 1 :])
+        yield _combined(a, i, j, combined)
+
+
+@rewrite(proof="Structax.Algebra.mul_add")
+def factor_out_product(a: Sum) -> Iterator[Operator]:
+    """A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a
+    leading or trailing factor."""
+    for i, j in combinations(range(len(a.terms)), 2):
+        x, y = a.terms[i], a.terms[j]
+        if not isinstance(x, Product) or not isinstance(y, Product):
+            continue
+        weights = (a.weights[i], a.weights[j])
+        if same(x.factors[0], y.factors[0]):
+            terms = tuple(reduce(matmul, p.factors[1:]) for p in (x, y))
+            yield _combined(a, i, j, x.factors[0] @ Sum(weights, terms))
+        if same(x.factors[-1], y.factors[-1]):
+            terms = tuple(reduce(matmul, p.factors[:-1]) for p in (x, y))
+            yield _combined(a, i, j, Sum(weights, terms) @ x.factors[-1])
+
+
+@rewrite(proof="Structax.Algebra.kron_mul_kron")
+def multiply_kronecker(a: Product) -> Iterator[Operator]:
+    """(A ⊗ B)(C ⊗ D) = (A C) ⊗ (B D), for neighbouring factors over the same axes.
+
+    A choice, not a simplification: for one product with a vector the factors are
+    cheaper apart, while a diagonal or a trace of the product needs them together.
+    """
+    combined = []
+    for factor in a.factors:
+        if combined and isinstance(combined[-1], Kronecker) and isinstance(factor, Kronecker):
+            previous = combined[-1].factors
+            current = factor.factors
+            if len(previous) == len(current) and all(
+                x.shape[1] == y.shape[0] for x, y in zip(previous, current)
+            ):
+                combined[-1] = kron(*(x @ y for x, y in zip(previous, current)))
+                continue
+        combined.append(factor)
+    if len(combined) < len(a.factors):
+        yield reduce(matmul, combined)
+
+
+@rewrite(
+    where=lambda a: isinstance(a.operand, Sum),
+    choices=lambda a: lowrank_choices(a.operand),
+    proof="Structax.Updates.woodbury",
+    reference="M. A. Woodbury, Inverting modified matrices, 1950",
+)
+def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
+    """For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹.
+
+    It applies to single or grouped updates, whatever their signs or weights, and needs no
+    inverse of C. Both A and the small matrix `I + w Y A⁻¹ X` must be invertible, which
+    their own solves report when the plan runs. Cancellation in the subtraction is caught by
+    the backward-error check of the solve.
+    """
+    base, left, middle, right, weight = weighted_lowrank_parts(a.operand, choice)
+    left, right = lowrank_factors(left, middle, right)
+    solve = inv(base)
+    kernel = lowrank_core(base, left, right, weight, a.dtype)
+    correction = solve @ left @ inv(kernel) @ right @ solve
+    yield solve - (correction if literal_one(weight) else correction * weight)
+
+
+@rewrite(
+    proof="Structax.Updates.block_ldu",
+    reference="I. Schur, 1917; see F. Zhang (ed.), The Schur Complement and Its Applications",
+)
+def eliminate_block(a: Block) -> Iterator[Operator]:
+    """[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]],
+    and the same with the roles of A and D exchanged. Both are offered. When B or C is
+    zero the complement is D itself, so a block-triangular matrix factors without a
+    Schur complement, and with both zero the matrix is A ⊕ D."""
+    if len(a.rows) != 2 or len(a.rows[0]) != 2 or unit_block(a) is not None:
+        return
+    (first, upper), (lower, last) = a.rows
+    if first.shape[0] != first.shape[1] or last.shape[0] != last.shape[1]:
+        return
+    first_id, last_id = (identity(part.shape[0], part.dtype) for part in (first, last))
+
+    def lower_unit(part):
+        return block(((first_id, None), (part, last_id)))
+
+    def upper_unit(part):
+        return block(((first_id, part), (None, last_id)))
+
+    if isinstance(lower, Zero) or isinstance(upper, Zero):
+        # An explicitly typed zero block can set the dtype of the whole operator.
+        diagonal = identity(a.shape[0], a.dtype) @ block_diag(first, last)
+        if isinstance(lower, Zero) and isinstance(upper, Zero):
+            yield diagonal
+        elif isinstance(lower, Zero):
+            yield diagonal @ upper_unit(inv(first) @ upper)
+            yield upper_unit(upper @ inv(last)) @ diagonal
+        else:
+            yield lower_unit(lower @ inv(first)) @ diagonal
+            yield diagonal @ lower_unit(inv(last) @ lower)
+        return
+
+    pivot = inv(first)
+    yield (
+        lower_unit(lower @ pivot)
+        @ block_diag(first, last - lower @ pivot @ upper)
+        @ upper_unit(pivot @ upper)
+    )
+    pivot = inv(last)
+    yield (
+        upper_unit(upper @ pivot)
+        @ block_diag(first - upper @ pivot @ lower, last)
+        @ lower_unit(pivot @ lower)
+    )
+
+
+@rewrite(proof="Structax.Updates.inv_unit_block")
+def invert_unit_block(a: Inverse) -> Iterator[Operator]:
+    """[[I, 0], [C, I]]⁻¹ = [[I, 0], [−C, I]], and likewise for the upper form."""
+    if isinstance(a.operand, Block):
+        kind = unit_block(a.operand)
+        if kind is None:
+            return
+        (first, upper), (lower, last) = a.operand.rows
+        if kind == "lower":
+            yield block(((first, None), (-lower, last)))
+        elif kind == "upper":
+            yield block(((first, -upper), (None, last)))
+
+
+rules = (
+    factor_out_kronecker,
+    factor_out_product,
+    multiply_kronecker,
+    woodbury,
+    eliminate_block,
+    invert_unit_block,
+)
+
+pending = ()

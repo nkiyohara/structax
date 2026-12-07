@@ -1,0 +1,616 @@
+"""The JAX backend.
+
+Programs run as pure functions of arrays, so they pass through `jit`, `vmap` and
+`grad`. `implicit` is `jax.custom_jvp` whose tangent is a linear primitive carrying both
+derivative programs (see `jax_linear`), so `jax.jvp` runs the tangent program and
+`jax.grad` its transpose, the pullback; loops are `jax.lax.while_loop` and maps are
+`jax.lax.map`.
+"""
+
+from dataclasses import dataclass, field
+from functools import partial
+from operator import index as integer_index
+
+import jax
+import jax.numpy as jnp
+import jax.scipy.linalg as la
+import numpy as np
+from jax.core import ShapedArray
+from jax.custom_batching import custom_vmap
+from jax.experimental import io_callback
+
+from ..errors import Unsupported
+from ..fields import is_structure, literal_key, shared_leaves
+from .base import Backend, component_abs, inexact_routine, sum_squares
+from .jax_linear import linear
+from .jax_loops import conjugate_gradient, map_slices
+from .jax_parallel import banded_substitution
+from .krylov import Krylov
+from .sketches import leave_one_out
+from .structured import Recurrences
+
+
+def physical_dtype(dtype):
+    return jax.dtypes.canonicalize_dtype(dtype)
+
+
+_floating = partial(
+    inexact_routine,
+    dtype_of=physical_dtype,
+    cast=lambda x, dtype, like: jnp.asarray(x, dtype=dtype),
+    default=lambda: jnp.result_type(float),
+)
+
+
+def _ldexp(x, exponent):
+    if x.dtype.kind == "c":
+        return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
+    return jnp.ldexp(x, exponent)
+
+
+def _pivots_to_permutation(pivots):
+    return jax.lax.linalg.lu_pivots_to_permutation(pivots, pivots.shape[0])
+
+
+def _inverse_permutation(indices):
+    positions = jnp.arange(indices.shape[0], dtype=indices.dtype)
+    return jnp.zeros_like(indices).at[indices].set(positions)
+
+
+def _scatter_add(x, indices, *, n):
+    return jnp.zeros_like(x, shape=(n, *x.shape[1:])).at[indices].add(x)
+
+
+def _full(value, like=None, *, shape, dtype):
+    if like is None:
+        return jnp.full(shape, value, dtype=dtype)
+    return jnp.full_like(like, value, dtype=dtype, shape=shape)
+
+
+def _reduce(operation, x, *, axis=None):
+    x = jnp.asarray(x)
+    return operation(x, axis=axis, dtype=x.dtype if x.dtype.kind in "iu" else None)
+
+
+def _permutation_sign(indices):
+    indices = jnp.asarray(indices)
+    n = indices.shape[0]
+    if n == 0:
+        return jnp.int32(1)
+
+    # A cycle of length k accounts for k - 1 transpositions.
+    def visit(i, state):
+        seen, cycles = state
+        new = ~seen[i]
+
+        def walk(position):
+            j, seen = position
+            return indices[j], seen.at[j].set(True)
+
+        _, seen = jax.lax.while_loop(
+            lambda s: ~s[1][s[0]], walk, (jnp.asarray(i, dtype=indices.dtype), seen)
+        )
+        return seen, cycles + new.astype(jnp.int32)
+
+    _, cycles = jax.lax.fori_loop(0, n, visit, (jnp.zeros((n,), dtype=bool), jnp.int32(0)))
+    return 1 - 2 * ((n % 2 - cycles) % 2)
+
+
+def _triangular(a, b, *, lower, unit=False, orientation="plain"):
+    if orientation == "conjugate":
+        a = jnp.conj(a)
+        trans = "N"
+    else:
+        trans = {"plain": "N", "transpose": "T", "adjoint": "C"}[orientation]
+    return la.solve_triangular(a, b, lower=lower, unit_diagonal=unit, trans=trans)
+
+
+def _similarity(factor, a):
+    if a.dtype not in (np.float32, np.float64, np.complex64, np.complex128):
+        raise Unsupported("Schur and Hessenberg kernels require float32 or higher precision")
+    finite = jnp.all(jnp.isfinite(a))
+    safe = jnp.where(finite, a, 0)
+    core, basis = (safe, jnp.eye(len(a), dtype=a.dtype)) if len(a) < 2 else factor(safe)
+    ok = finite & jnp.all(jnp.isfinite(core)) & jnp.all(jnp.isfinite(basis))
+    return jnp.where(ok, core, jnp.nan), jnp.where(ok, basis, jnp.nan), _check(ok, otherwise=2)
+
+
+def _shifted_hessenberg(left, shift, rhs, tolerance, triangular):
+    size = len(left)
+    matrix = left + shift * jnp.eye(size, dtype=left.dtype)
+    rhs = rhs.astype(matrix.dtype)
+
+    def eliminate(i, state):
+        upper, values = state
+        first, second = upper[i], upper[i + 1]
+        swap = jnp.abs(second[i]) > jnp.abs(first[i])
+        pivot, below = jnp.where(swap, second, first), jnp.where(swap, first, second)
+        top = jnp.where(swap, values[i + 1], values[i])
+        bottom = jnp.where(swap, values[i], values[i + 1])
+        divisor = pivot[i]
+        multiplier = below[i] / jnp.where(divisor == 0, 1, divisor)
+        row = (below - multiplier * pivot).at[i].set(0)
+        upper = upper.at[i].set(pivot).at[i + 1].set(row)
+        values = values.at[i].set(top).at[i + 1].set(bottom - multiplier * top)
+        return upper, values
+
+    if not triangular:
+        matrix, rhs = jax.lax.fori_loop(0, size - 1, eliminate, (matrix, rhs))
+    separated = jnp.all(jnp.abs(jnp.diag(matrix)) > tolerance)
+    return la.solve_triangular(matrix, rhs), separated
+
+
+def _schur_pair(block):
+    # An eigenvector and its orthogonal complement triangularize one 2×2 block.
+    a, b, c, d = block.astype(jnp.result_type(block, 1j)).ravel()
+    half_difference = a / 2 - d / 2
+    scale = jnp.maximum(jnp.abs(half_difference), jnp.maximum(jnp.abs(b), jnp.abs(c)))
+    safe_scale = jnp.where(scale == 0, 1, scale)
+    half_difference, b, c = half_difference / safe_scale, b / safe_scale, c / safe_scale
+    root = jnp.sqrt(half_difference**2 + b * c)
+    vector = jnp.where(
+        jnp.abs(b) >= jnp.abs(c),
+        jnp.stack((b, root - half_difference)),
+        jnp.stack((root + half_difference, c)),
+    )
+    norm = jnp.linalg.norm(vector)
+    vector = vector / jnp.where(norm == 0, 1, norm)
+    complement = jnp.stack((-vector[1].conj(), vector[0].conj()))
+    basis = jnp.stack((vector, complement), axis=1)
+    return basis, basis.conj().T @ block @ basis
+
+
+def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
+    left, right, rhs = map(jnp.asarray, (left, right, rhs))
+    m, n = rhs.shape[:2]
+    if not rhs.size:
+        return rhs, jnp.zeros(rhs.shape[2:], dtype=jnp.int32)
+    single_rhs = rhs.ndim == 2
+    if single_rhs:
+        rhs = rhs[..., None]
+
+    scale = jnp.max(jnp.abs(left))
+    relative = 8 * max(m, n) * max(jnp.finfo(rhs.dtype).eps, factor_roundoff)
+
+    def solve(shift, values):
+        return _shifted_hessenberg(
+            left, shift, values, relative * jnp.maximum(scale, jnp.abs(shift)), left_triangular
+        )
+
+    def step(state):
+        j, solution, separated = state
+
+        def single():
+            residual = rhs[:, j] - jnp.einsum("ink,n->ik", solution, right[:, j])
+            value, ok = solve(right[j, j], residual)
+            return j + 1, solution.at[:, j].set(value), separated & ok
+
+        if n == 1:
+            return single()
+
+        def pair():
+            block = jax.lax.dynamic_slice(right, (j, j), (2, 2))
+            basis, upper = _schur_pair(block)
+            coefficients = jax.lax.dynamic_slice_in_dim(right, j, 2, axis=1)
+            residual = jax.lax.dynamic_slice_in_dim(rhs, j, 2, axis=1)
+            residual -= jnp.einsum("ink,nj->ijk", solution, coefficients)
+            rotated = jnp.einsum("imk,mn->ink", residual, basis)
+            first, ok_first = solve(upper[0, 0], rotated[:, 0])
+            second, ok_second = solve(upper[1, 1], rotated[:, 1] - upper[0, 1] * first)
+            values = jnp.einsum("imk,mn->ink", jnp.stack((first, second), axis=1), basis.conj().T)
+            if not jnp.iscomplexobj(rhs):
+                values = values.real
+            solution_pair = solution.at[:, j].set(values[:, 0]).at[:, j + 1].set(values[:, 1])
+            return j + 2, solution_pair, separated & ok_first & ok_second
+
+        return jax.lax.cond((j < n - 1) & (right[j + 1, j] != 0), pair, single)
+
+    valid = jnp.all(jnp.isfinite(left)) & jnp.all(jnp.isfinite(right))
+    _, result, separated = jax.lax.while_loop(
+        lambda state: state[0] < n, step, (0, jnp.zeros_like(rhs), valid)
+    )
+    ok = separated & jnp.all(jnp.isfinite(result), axis=(0, 1))
+    result, status = jnp.where(ok, result, jnp.nan), _check(ok, otherwise=2)
+    return (result[..., 0], status[0]) if single_rhs else (result, status)
+
+
+def _fft(a, *, axis=0, inverse=False):
+    transform = jnp.fft.ifft if inverse else jnp.fft.fft
+    return transform(a, axis=axis, norm="ortho")
+
+
+def _dst(a, *, axis=0):
+    x = jnp.moveaxis(a, axis, 0)
+    zero = jnp.zeros_like(x[:1])
+    extended = jnp.concatenate((zero, x, zero, -x[::-1]))
+    result = 1j * _fft(extended)[1 : x.shape[0] + 1]
+    return jnp.moveaxis(result if jnp.iscomplexobj(x) else result.real, 0, axis)
+
+
+def _getitem(x, *, index):
+    index = tuple(
+        slice(*item[1:]) if isinstance(item, tuple) and item[0] == "slice" else item
+        for item in index
+    )
+    return x[index]
+
+
+def _typed_output(result, shape, dtype):
+    result = jnp.asarray(result)
+    expected = jax.dtypes.canonicalize_dtype(dtype)
+    if result.shape != tuple(shape) or result.dtype != expected:
+        raise ValueError(
+            f"Linear action returned {result.shape} {result.dtype}; expected {shape} {expected}"
+        )
+    return result
+
+
+def _call(x, *inputs, function, shape, dtype):
+    return _typed_output(function(x, *inputs), shape, dtype)
+
+
+def _conjugate_cotangents(tree):
+    # Integer status leaves have float0 cotangents, which admit no array arithmetic.
+    return jax.tree.map(lambda x: jnp.conj(x) if jnp.iscomplexobj(x) else x, tree)
+
+
+def _hilbert_vjp(function, x, cotangent, *, has_aux=False):
+    output, pullback, *aux = jax.vjp(function, x, has_aux=has_aux)
+    if isinstance(cotangent, (int, float, complex)):
+        cotangent = jnp.asarray(cotangent, dtype=jnp.result_type(output))
+    (result,) = pullback(_conjugate_cotangents(cotangent))
+    bars = _conjugate_cotangents(result)
+    return (bars, aux[0]) if has_aux else bars
+
+
+def _call_if(predicate, x, *inputs, function, shape, dtype):
+    return jax.lax.cond(
+        predicate,
+        lambda: _call(x, *inputs, function=function, shape=shape, dtype=dtype),
+        lambda: jnp.zeros(shape, dtype=dtype),
+    )
+
+
+def _call_adjoint(y, *inputs, function, like, adjoint=None):
+    shape, dtype = like
+    if adjoint is not None:
+        result = adjoint(y, *inputs)
+    else:
+        zero = jnp.zeros(tuple(map(int, shape)), dtype=dtype)
+        cotangent = jnp.asarray(y, dtype=dtype)
+        result = _hilbert_vjp(lambda x: function(x, *inputs), zero, cotangent)
+    return _typed_output(result, shape, dtype)
+
+
+def _check(holds, *, otherwise):
+    return jnp.where(holds, jnp.int32(0), jnp.int32(otherwise))
+
+
+def _directional(function, *arrays):
+    count = len(arrays) // 2
+    _, derivative, status = jax.jvp(function, arrays[:count], arrays[count:], has_aux=True)
+    values = derivative if isinstance(derivative, tuple) else (derivative,)
+    return (*values, status)
+
+
+@dataclass(frozen=True)
+class _TangentTree:
+    structure: jax.tree_util.PyTreeDef
+    avals: tuple[ShapedArray, ...]
+
+    @classmethod
+    def from_primals(cls, tree):
+        leaves, structure = jax.tree.flatten(tree)
+        avals = []
+        for leaf in leaves:
+            dtype = jnp.result_type(leaf)
+            if not jax.dtypes.issubdtype(dtype, jnp.inexact):
+                dtype = jax.dtypes.float0
+            avals.append(ShapedArray(jnp.shape(leaf), dtype))
+        return tuple(leaves), cls(structure, tuple(avals))
+
+    def pack(self, tree):
+        leaves = self.structure.flatten_up_to(tree)
+        return tuple(
+            jnp.zeros(a.shape, a.dtype) if v is None else v
+            for a, v in zip(self.avals, leaves, strict=True)
+            if a.dtype != jax.dtypes.float0
+        )
+
+    def unpack(self, active):
+        values = iter(active)
+        return self.structure.unflatten(
+            jnp.zeros(a.shape, a.dtype) if a.dtype == jax.dtypes.float0 else next(values)
+            for a in self.avals
+        )
+
+
+_registered = set()
+_bands = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
+_krylov = Krylov(
+    jnp,
+    jax.lax.while_loop,
+    map_slices,
+    lambda a, i, v: a.at[i].set(v),
+    jax.lax.cond,
+    asarray=jnp.asarray,
+)
+
+
+# Static nodes preserve the paths through mixed fields such as weights=(1, array).
+# The type is part of the structure, so the literals 1 and 1.0 have distinct trees.
+@jax.tree_util.register_static
+@dataclass(frozen=True)
+class _Literal:
+    value: object = field(compare=False)
+    key: object = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "key", literal_key(self.value))
+
+
+def _map_field(function, value):
+    containers = (tuple, list, dict)
+    if not isinstance(value, containers):
+        return function((), value)
+    return jax.tree_util.tree_map_with_path(
+        function, value, is_leaf=lambda v: not isinstance(v, containers)
+    )
+
+
+class JAX(Backend):
+    """`Backend` on `jax.numpy`, `jax.scipy.linalg` and `jax.lax`."""
+
+    name = "jax"
+
+    @property
+    def default_dtype(self):
+        return jnp.result_type(float)
+
+    kernels = {
+        "levinson": _floating(_bands.levinson),
+        "banded_cholesky": _floating(_bands.banded_cholesky),
+        "banded_substitution": _floating(partial(banded_substitution, _bands.banded_substitution)),
+        "banded_lu": _floating(_bands.banded_lu),
+        "banded_lu_solve": _floating(_bands.banded_lu_solve, positions=(0, 2)),
+        "banded_inverse_diagonal": _floating(_bands.banded_inverse_diagonal),
+        "fft": _floating(_fft),
+        "dst": _floating(_dst),
+        "conjugate_gradient": conjugate_gradient,
+        "batched_conjugate_gradient": _krylov.batched_conjugate_gradient,
+        "cg_lanczos": _krylov.cg_lanczos,
+        "pivoted_cholesky": _krylov.pivoted_cholesky,
+        "gmres": _krylov.gmres,
+        "minres": _krylov.minres,
+        "leave_one_out": partial(leave_one_out, xp=_krylov.xp, cond=_krylov.cond),
+        "lsmr": _krylov.lsmr,
+        "lanczos": _krylov.lanczos,
+        "lanczos_tridiagonal": _krylov.lanczos_tridiagonal,
+        "log_quadrature_factors": _krylov.log_quadrature_factors,
+        "gauss_quadrature": _floating(_krylov.gauss_quadrature),
+        "lobpcg": _krylov.lobpcg,
+        "map": map_slices,
+        "directional": _directional,
+        "matmul": jnp.matmul,
+        "cholesky": _floating(lambda a: jax.lax.linalg.cholesky(a, symmetrize_input=False)),
+        "lu": _floating(la.lu_factor),
+        "pivots_to_permutation": _pivots_to_permutation,
+        "solve_triangular": _floating(_triangular),
+        "eigh": _floating(lambda a: jnp.linalg.eigh(a, UPLO="L", symmetrize_input=False)),
+        "qr": _floating(lambda a: jnp.linalg.qr(a, mode="reduced")),
+        "svd": _floating(lambda a: jnp.linalg.svd(a, full_matrices=False)),
+        "schur": _floating(partial(_similarity, la.schur)),
+        "hessenberg": _floating(partial(_similarity, partial(la.hessenberg, calc_q=True))),
+        "sylvester_triangular": _floating(_sylvester_triangular),
+        "exp": _floating(jnp.exp),
+        "power": _floating(lambda x, *, exponent: x**exponent),
+        "sort": jnp.sort,
+        "argsort": lambda x: jnp.argsort(x).astype(jnp.int32),
+        "add": jnp.add,
+        "sub": jnp.subtract,
+        "mul": jnp.multiply,
+        "div": _floating(jnp.true_divide),
+        "neg": jnp.negative,
+        "conj": jnp.conj,
+        "frexp": _floating(jnp.frexp),
+        "ldexp": _floating(_ldexp, positions=(0,)),
+        "component_abs": _floating(partial(component_abs, jnp)),
+        "sum_squares": _floating(partial(sum_squares, jnp)),
+        "abs": _floating(jnp.abs),
+        "real": jnp.real,
+        "imag": jnp.imag,
+        "log": _floating(jnp.log),
+        "sqrt": _floating(jnp.sqrt),
+        "cos": _floating(jnp.cos),
+        "lt": jnp.less,
+        "le": jnp.less_equal,
+        "gt": jnp.greater,
+        "ge": jnp.greater_equal,
+        "eq": jnp.equal,
+        "ne": jnp.not_equal,
+        "logical_and": jnp.logical_and,
+        "isfinite": jnp.isfinite,
+        "astype": lambda x, *, dtype: jnp.asarray(x, dtype=dtype),
+        "where": jnp.where,
+        "maximum": jnp.maximum,
+        "all": jnp.all,
+        "sum": partial(_reduce, jnp.sum),
+        "prod": partial(_reduce, jnp.prod),
+        "max": jnp.max,
+        "reshape": jnp.reshape,
+        "broadcast_to": jnp.broadcast_to,
+        "moveaxis": jnp.moveaxis,
+        "concatenate": lambda *arrays, axis=0: jnp.concatenate(arrays, axis=axis),
+        "outer": jnp.outer,
+        "call": _call,
+        "call_if": _call_if,
+        "call_adjoint": _call_adjoint,
+        "arange": lambda source=None, *, n: jnp.arange(
+            int(n),
+            dtype=jnp.int32,
+            device=getattr(source, "device", None) if isinstance(source, jax.Array) else None,
+        ),
+        "one_hot": lambda i, *, n, dtype: jax.nn.one_hot(i, int(n), dtype=dtype),
+        "transpose": jnp.transpose,
+        "flip": lambda x, *, axis=0: jnp.flip(x, axis=axis),
+        "pad": lambda x, *, before=0, after=0: jnp.pad(
+            x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
+        ),
+        "diagonal": jnp.diagonal,
+        "tril": jnp.tril,
+        "triu": jnp.triu,
+        "gather": lambda x, indices: jnp.take(x, indices, axis=0),
+        "scatter_add": _scatter_add,
+        "inverse_permutation": _inverse_permutation,
+        "permutation_sign": _permutation_sign,
+        "getitem": _getitem,
+        "constant": lambda *, value, dtype: jnp.asarray(value, dtype=dtype),
+        "zeros": partial(_full, 0),
+        "ones": partial(_full, 1),
+        "normal": lambda key, *, shape, dtype: jax.random.normal(
+            key, tuple(map(int, shape)), dtype
+        ),
+        "rademacher": lambda key, *, shape, dtype: jax.random.rademacher(
+            key, tuple(map(int, shape)), dtype
+        ),
+        "split_key": lambda key, *, count: tuple(jax.random.split(key, count)),
+        "eye": lambda *, n, dtype, like=None: jnp.eye(
+            int(n),
+            dtype=dtype,
+            device=getattr(like, "device", None) if isinstance(like, jax.Array) else None,
+        ),
+        "guard": lambda x, *statuses: x,
+        "check": _check,
+        "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
+    }
+
+    def implicit(self, value, *, vjp, jvp=None):
+        wrapped = jax.custom_jvp(value)
+
+        @wrapped.defjvp
+        def derivative(args, directions):
+            result = wrapped(*args)
+            inputs, domain = _TangentTree.from_primals(args)
+            outputs, codomain = _TangentTree.from_primals(result)
+            count = len(inputs)
+
+            def unpack(residuals):
+                return (
+                    domain.structure.unflatten(residuals[:count]),
+                    codomain.structure.unflatten(residuals[count:]),
+                )
+
+            def tangent(residuals, active):
+                if jvp is None:
+                    raise Unsupported("No tangent rule was supplied for this JAX function")
+                args, result = unpack(residuals)
+                return codomain.pack(jvp(args, domain.unpack(active), result))
+
+            def transpose(residuals, active):
+                args, result = unpack(residuals)
+                cotangent = _conjugate_cotangents(codomain.unpack(active))
+                return domain.pack(_conjugate_cotangents(vjp(args, result, cotangent)))
+
+            active = domain.pack(directions)
+            avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)
+            derivatives = (
+                linear(
+                    (*inputs, *outputs),
+                    active,
+                    tangent=tangent,
+                    transpose=transpose,
+                    results=avals,
+                )
+                if active and avals
+                else tuple(jnp.zeros(a.shape, a.dtype) for a in avals)
+            )
+            return result, codomain.unpack(derivatives)
+
+        return wrapped
+
+    def vjp(self, function, x, cotangent, *, has_aux=False):
+        return _hilbert_vjp(function, x, cotangent, has_aux=has_aux)
+
+    def jvp(self, function, x, tangent):
+        return jax.jvp(function, (x,), (tangent,))[1]
+
+    def output_spec(self, function, *arrays):
+        result = jax.eval_shape(function, *arrays)
+        if not isinstance(result, jax.ShapeDtypeStruct):
+            raise TypeError("Expected the function to return one array")
+        return result.shape, result.dtype
+
+    def is_concrete(self, value):
+        return not isinstance(value, jax.core.Tracer) and isinstance(
+            value, (jax.Array, np.ndarray, np.generic, int, float, complex)
+        )
+
+    def check_traced_status(self, status, fail):
+        @custom_vmap
+        def check(codes):
+            worst = jnp.max(codes, initial=0)
+            jax.lax.cond(worst != 0, lambda s: io_callback(fail, None, s), lambda s: None, worst)
+            return ()
+
+        @check.def_vmap
+        def check_batch(size, batched, codes):
+            # Reduce all mapped lanes before deciding whether to call the host.
+            return check(codes), ()
+
+        check(status)
+
+    def register(self, kind, data, static):
+        if kind in _registered:
+            return
+
+        def flatten(node):
+            literals = getattr(node, "_jax_literals", None)
+
+            def encode(name, path, value):
+                static_leaf = is_structure(value) if literals is None else (name, path) in literals
+                return _Literal(value) if static_leaf else value
+
+            children = tuple(
+                (
+                    jax.tree_util.GetAttrKey(name),
+                    _map_field(lambda path, v: encode(name, path, v), getattr(node, name)),
+                )
+                for name in data
+            )
+            metadata = tuple(_Literal(getattr(node, name)) for name in static)
+            if getattr(kind, "_preserve_sharing", False):
+                leaves, tree = jax.tree_util.tree_flatten(tuple(v for _, v in children))
+                leaves, indices = shared_leaves(leaves, getattr(node, "_sharing", None))
+                children = tuple(
+                    (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
+                )
+                metadata = metadata, tree, indices
+            return children, metadata
+
+        def unflatten(metadata, children):
+            # Transforms can put arbitrary placeholders in array fields. Keep only the
+            # original literals static and leave constructors to callers building operators.
+            node = object.__new__(kind)
+            if getattr(kind, "_preserve_sharing", False):
+                metadata, tree, indices = metadata
+                leaves = tuple(children)
+                children = tree.unflatten([leaves[i] for i in indices])
+                object.__setattr__(node, "_sharing", indices)
+            literals = set()
+
+            def decode(name, path, value):
+                if isinstance(value, _Literal):
+                    literals.add((name, path))
+                    return value.value
+                return value
+
+            for name, metadata_value in zip(static, metadata, strict=True):
+                object.__setattr__(node, name, metadata_value.value)
+            for name, child in zip(data, children, strict=True):
+                value = _map_field(lambda path, v: decode(name, path, v), child)
+                object.__setattr__(node, name, value)
+            object.__setattr__(node, "_jax_literals", frozenset(literals))
+            return node
+
+        jax.tree_util.register_pytree_with_keys(kind, flatten, unflatten)
+        _registered.add(kind)

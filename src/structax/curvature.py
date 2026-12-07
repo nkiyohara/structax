@@ -1,0 +1,224 @@
+"""Structured curvature approximations and exact local Jacobians and metrics.
+
+The builders take supplied factors and use zero damping by default. Array-valued
+damping is a nonnegative scalar supplied by the caller. To solve for several
+directions with shared work, pass them as columns to `sx.solve(H, rhs)`.
+"""
+
+from math import isfinite, prod
+
+import numpy as np
+from array_api_compat import array_namespace
+
+from .backends import arithmetic_dtype, backend_of
+from .operators import Dense, Operator, dense, diag, identity_like, kron, low_rank, orthonormal
+from .properties import assume, hermitian, positive_definite, positive_semidefinite, unitary
+from .rules import default_rules, infer
+
+__all__ = [
+    "kfac",
+    "factored_kfac",
+    "ekfac",
+    "gauss_newton",
+    "empirical_fisher",
+    "softmax_jacobian",
+    "softmax_fisher",
+    "layernorm_jacobian",
+    "rmsnorm_jacobian",
+    "dirichlet_fisher",
+]
+
+
+def _nonnegative(value, name):
+    if isinstance(value, (np.integer, np.floating)):
+        value = value.item()
+    if type(value) in (int, float):
+        if not (isfinite(value) and value >= 0):
+            raise ValueError(f"{name} must be finite and nonnegative")
+    elif getattr(value, "shape", None) != () or arithmetic_dtype(value).kind not in "iuf":
+        raise TypeError(f"{name} must be a real scalar")
+    return value
+
+
+def _positive_literal(value):
+    return type(value) in (int, float) and value > 0
+
+
+def _shift(a, damping, name="damping"):
+    damping = _nonnegative(damping, name)
+    if type(damping) in (int, float) and damping == 0:
+        return a
+    shifted = a + identity_like(a) * damping
+    if _positive_literal(damping) and positive_semidefinite in infer(a, default_rules):
+        return assume(shifted, positive_definite)
+    return shifted
+
+
+def _square_factor(factor, name, from_array):
+    a = factor if isinstance(factor, Operator) else from_array(factor)
+    if a.shape[0] != a.shape[1]:
+        raise ValueError(f"{name} must be square, got {a.shape}")
+    return a
+
+
+def _psd_dense(factor):
+    return dense(factor, positive_semidefinite)
+
+
+def kfac(a, g, *, damping=0.0, properties=()) -> Operator:
+    """Kronecker-factored approximate curvature `A ⊗ G + damping I`.
+
+    Array factors are promised positive semidefinite. Operator factors retain
+    their properties. `properties` gives additional promises about the result.
+    See Martens and Grosse (2015), https://proceedings.mlr.press/v37/martens15.html.
+    """
+    a = _square_factor(a, "a", _psd_dense)
+    g = _square_factor(g, "g", _psd_dense)
+    return assume(_shift(kron(a, g), damping), *properties)
+
+
+def factored_kfac(a, g, *, damping_a=0.0, damping_g=0.0) -> Operator:
+    """Factored damping `(A + damping_a I) ⊗ (G + damping_g I)`.
+
+    The shifts act on the factors and introduce cross terms when expanded.
+    Array factors are promised positive semidefinite.
+    """
+    a = _square_factor(a, "a", _psd_dense)
+    g = _square_factor(g, "g", _psd_dense)
+    return kron(_shift(a, damping_a, "damping_a"), _shift(g, damping_g, "damping_g"))
+
+
+def _array(value):
+    return value if hasattr(value, "shape") else np.asarray(value)
+
+
+def _unitary_basis(factor, name):
+    basis = _square_factor(factor, name, orthonormal)
+    if unitary not in infer(basis, default_rules):
+        raise ValueError(f"{name} must be unitary")
+    if isinstance(basis, Dense):
+        return basis.in_orientation(orthonormal(basis.matrix))
+    return basis
+
+
+def ekfac(qa, qg, scale, *, damping=0.0) -> Operator:
+    """Eigenvalue-corrected K-FAC `Q diag(scale + damping) Qᴴ`, with `Q = QA ⊗ QG`.
+
+    Both bases are square and unitary. `scale` contains nonnegative eigenvalues
+    as a vector or a matrix flattened in row-major order.
+    See George et al. (2018), https://arxiv.org/abs/1806.03884.
+    """
+    qa = _unitary_basis(qa, "qa")
+    qg = _unitary_basis(qg, "qg")
+    scale = _array(scale)
+    size = qa.shape[0] * qg.shape[0]
+    if scale.ndim not in (1, 2) or prod(scale.shape) != size:
+        raise ValueError(f"scale must contain {size} eigenvalues in a vector or matrix")
+    if arithmetic_dtype(scale).kind not in "iuf":
+        raise TypeError("scale must be real")
+    damping = _nonnegative(damping, "damping")
+    definiteness = positive_definite if _positive_literal(damping) else positive_semidefinite
+    basis = kron(qa, qg)
+    return basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H
+
+
+def gauss_newton(jacobian: Operator, *, weight=None, damping=0.0) -> Operator:
+    """Generalized Gauss–Newton `Jᴴ W J + damping I`, with identity weight by default.
+
+    A vector weight supplies a diagonal with promised nonnegative entries.
+    An operator weight retains its properties.
+    """
+    if weight is None:
+        gram = jacobian.H @ jacobian
+    else:
+        metric = weight if isinstance(weight, Operator) else diag(weight, positive_semidefinite)
+        if metric.shape != (jacobian.shape[0],) * 2:
+            raise ValueError("weight must act on the output space of the Jacobian")
+        gram = jacobian.H @ metric @ jacobian
+    return _shift(gram, damping)
+
+
+def empirical_fisher(grads, *, damping=0.0) -> Operator:
+    """Empirical Fisher `U Uᴴ / m + damping I`, with gradients in columns of `(p, m)` U."""
+    grads = _array(grads)
+    if grads.ndim != 2 or not grads.shape[1]:
+        raise ValueError("grads must have shape (dimension, count) with positive count")
+    return _shift(low_rank(grads) / grads.shape[1], damping)
+
+
+def _real_vector(value, name):
+    value = _array(value)
+    if value.ndim != 1 or not value.shape[0]:
+        raise ValueError(f"{name} must be a nonempty vector")
+    if arithmetic_dtype(value).kind not in "iuf":
+        raise TypeError(f"{name} must be real")
+    return value
+
+
+def softmax_jacobian(probs) -> Operator:
+    """`diag(p) - p pᵀ` for a probability vector `p`.
+
+    The all-ones vector is in the null space. Use explicit damping, gauge fixing,
+    or `sx.pinv` for solves.
+    """
+    p = _real_vector(probs, "probs")
+    return assume(diag(p) - low_rank(p[:, None]), hermitian, positive_semidefinite)
+
+
+def softmax_fisher(probs) -> Operator:
+    """Categorical logits Fisher metric, equal to `softmax_jacobian(probs)`."""
+    return softmax_jacobian(probs)
+
+
+def _normalization_jacobian(x, eps, weight, *, center):
+    x = _real_vector(x, "x")
+    xp = array_namespace(x)
+    if arithmetic_dtype(x).kind != "f":
+        x = xp.astype(x, xp.asarray(0.0, device=getattr(x, "device", None)).dtype)
+    eps = _nonnegative(eps, "eps")
+    centered = x - xp.mean(x) if center else x
+    scale = xp.sqrt(xp.mean(centered**2) + eps)
+    normalized = centered / scale
+    if center:
+        basis = xp.stack((xp.ones_like(x), normalized), axis=1)
+    else:
+        basis = normalized[:, None]
+    if weight is None:
+        weight = xp.ones_like(x)
+    else:
+        weight = _array(weight)
+        if weight.shape != x.shape:
+            raise ValueError("weight must have the same shape as x")
+    diagonal = diag(weight / scale)
+    return diagonal @ (identity_like(diagonal) - low_rank(basis) / x.shape[0])
+
+
+def layernorm_jacobian(x, *, eps=1e-5, weight=None) -> Operator:
+    """Jacobian of `w * (x - mean(x)) / sqrt(var(x) + eps)` for a real vector."""
+    return _normalization_jacobian(x, eps, weight, center=True)
+
+
+def rmsnorm_jacobian(x, *, eps=1e-5, weight=None) -> Operator:
+    """Jacobian of `w * x / sqrt(mean(x**2) + eps)` for a real vector."""
+    return _normalization_jacobian(x, eps, weight, center=False)
+
+
+def dirichlet_fisher(alpha) -> Operator:
+    """Dirichlet Fisher metric `diag(ψ₁(alpha)) - ψ₁(sum(alpha)) 1 1ᵀ`.
+
+    Concentrations must be positive. The metric is positive definite for two
+    or more concentrations and zero for a single concentration.
+    """
+    alpha = _real_vector(alpha, "alpha")
+    backend = backend_of(alpha)
+    if backend.name == "torch":
+        from torch.special import polygamma
+    elif backend.name == "numpy" or isinstance(alpha, np.ndarray):
+        from scipy.special import polygamma
+    else:
+        from jax.scipy.special import polygamma
+
+    diagonal = polygamma(1, alpha)
+    rank_one = low_rank(array_namespace(diagonal).ones_like(diagonal)[:, None])
+    metric = diag(diagonal, positive_definite) - rank_one * polygamma(1, alpha.sum())
+    return assume(metric, positive_definite if alpha.shape[0] > 1 else positive_semidefinite)

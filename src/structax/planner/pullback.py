@@ -1,0 +1,226 @@
+"""Compiling the derivative of a plan.
+
+A plan's cotangent is planned like its value. The forward program also returns the arrays
+of the forms it chose. A derivative rule is then run once, on symbolic values, with those
+forms held fixed: what it asks is planned by the same search, extraction and assembly,
+and its scalar becomes a small program over the original input slots, which the backend
+differentiates. So an adjoint solve reuses the factors, and nothing is ever differentiated
+through a factorization or a loop. A candidate whose program would put a factorization
+or an iteration downstream of a varied input is not admissible. A derivative rule
+declared with `holds_forms=False`, which only `sample` is, recomputes its forms from the
+varied inputs, and a factorization is then admissible; an iteration never is.
+Whether an argument of a sub-query varies is not tracked through the search; the check
+of the assembled program catches a rule that would factor or iterate on one, and the
+derivative is then refused rather than computed.
+One scalar per root keeps an invalid contribution local to its query and to the columns
+whose cotangents are not zero.
+"""
+
+from dataclasses import replace
+from functools import cached_property, lru_cache
+
+from .. import kernels
+from ..errors import Unsupported
+from ..ir import Builder, Value, run
+from ..ir.trace import project, variation
+from ..rules import infer
+from .assemble import check_limits, components
+from .diagnose import derivative_error, trial_program
+from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
+from .goals import make_query
+
+
+def _fresh(value):
+    if isinstance(value, tuple):
+        return tuple(_fresh(v) for v in value)
+    return Value(value.shape, value.dtype)
+
+
+def _flat(values):
+    return tuple(v for group in values for v in (group if isinstance(group, tuple) else (group,)))
+
+
+class Reverse:
+    """The lazily compiled scalar program of a plan's derivative rules, and its pullback.
+
+    `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
+
+    def __init__(self, assembled, backend):
+        self.program = assembled.program
+        self.graph = assembled.graph
+        self.rules = self.graph.rules
+        self.backend = backend
+        self.count = len(self.graph.roots)
+        self.saved = Held(assembled)
+        self._project = lru_cache(maxsize=16)(self._build_contributions)
+
+    def _checked(self, program, varied, permissions):
+        for result, (rule, recomputed) in zip(program.results, permissions, strict=True):
+            part = project(program, (result,))
+            _, forbidden = variation(part.body, varied, recomputed=recomputed)
+            if forbidden:
+                detail = f"varied inputs reach {', '.join(sorted(forbidden))} in {rule.name}"
+                raise Unsupported(detail)
+        check_limits(self.graph, program)
+        return program
+
+    @cached_property
+    def scalar_program(self):
+        return self._program_for((True,) * self.count)
+
+    def _program_for(self, seeded):
+        try:
+            return self._compile(seeded)
+        except Unsupported as error:
+            works = trial_program(self.graph, lambda a: Reverse(a, self.backend)._compile(seeded))
+            raise derivative_error(self.graph, str(error), mode="reverse", works=works) from error
+
+    def _compile(self, seeded):
+        original = self.program.inputs
+        varied = tuple(_fresh(v) for v in original)
+        held = tuple(_fresh(r.value) for r in self.program.results[self.count :])
+        primals = tuple(_fresh(r.value) for r in self.program.results[: self.count])
+        bars = tuple(_fresh(r.value) for r in self.program.results[: self.count])
+        masks = tuple(Value(r.status.shape, bool) for r in self.program.results[: self.count])
+        inputs = original + held + _flat(primals) + _flat(bars) + masks + varied
+        moving = {
+            v: point if differentiable(v) else v for v, point in zip(original, varied, strict=True)
+        }
+        builder = Builder(
+            inputs,
+            properties=lambda op: infer(op, self.rules),
+            default_dtype=self.graph.default_dtype,
+        )
+        with builder:
+            scalars = []
+            permissions = []
+            for index, ((goal, actuals), result, bar) in enumerate(
+                zip(self.graph.roots, primals, bars, strict=True)
+            ):
+                if not seeded[index] or not any(map(differentiable, components(result))):
+                    scalars.append(kernels.constant(value=0, dtype="real"))
+                    permissions.append((None, ()))
+                    continue
+                query = make_query(goal, actuals)
+                rule = self.saved.differential("derivative", query, index)
+                variable = varied_query(goal, tuple(moving[v] for v in actuals))
+                recomputed = ()
+                if not rule.holds_forms:
+                    fixed = query
+                    n = len(goal.operator.values)
+                    args = (*[moving[v] for v in actuals[:n]], *actuals[n:])
+                    result, recomputed = self.saved.recompute(builder, goal, args)
+                else:
+                    fixed = query if rule.via else self.saved.query(query, held)
+                if hasattr(fixed, "vector"):
+                    fixed = replace(fixed, vector=kernels.where(masks[index], fixed.vector, 0))
+                pullback = self.saved.invoke(rule, query, fixed, (result, bar), held, index)
+                terms = []
+                if pullback.scalar is not None:
+                    terms.append(pullback.scalar(variable.operator))
+                for name, weight in pullback.arguments.items():
+                    argument = getattr(variable, name)
+                    terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
+                scalars.append(sum(terms[1:], terms[0]))
+                permissions.append((rule, recomputed))
+        primals = self.program.results[: self.count]
+        if not builder.holes:
+            return self._checked(finish_derivatives(builder, scalars, primals), varied, permissions)
+        output = Builder(inputs, default_dtype=self.graph.default_dtype)
+        with output:
+            resolve = plan_asked(
+                self.graph,
+                builder,
+                output,
+                scalars,
+                varied=varied,
+                bound={v: v for v in inputs},
+            )
+            results = tuple(resolve(value) for value in scalars)
+            permissions = [(rule, {resolve(v) for v in accepted}) for rule, accepted in permissions]
+            return self._checked(finish_derivatives(output, results, primals), varied, permissions)
+
+    @property
+    def _contributions(self):
+        return self._project((True,) * self.count)
+
+    def _build_contributions(self, seeded):
+        program = self.scalar_program if all(seeded) else self._program_for(seeded)
+        positions = {v: i for i, v in enumerate(program.inputs)}
+        start = len(program.inputs) - len(self.program.inputs)
+        groups = []
+        for (goal, actuals), scalar in zip(self.graph.roots, program.results, strict=True):
+            part = project(program, (scalar,))
+            indices = tuple(positions[v] for v in part.inputs)
+            varied = {i - start for i in indices if i >= start}
+            query = make_query(goal, actuals)
+            vector = getattr(query, "vector", None)
+            rhs = None
+            if vector in self.program.inputs and vector not in goal.operator.values:
+                rhs = self.program.inputs.index(vector)
+            groups.append((part, indices, varied, rhs))
+        return groups
+
+    def backward(self, arrays, output, cotangent):
+        records, held = output
+        bars, _ = cotangent
+        table = self.backend.kernels
+        where = table["where"]
+        primals, weights, masks, active = [], [], [], []
+        for (value, status, _), (bar, _, _), root in zip(
+            records, bars, self.program.results[: self.count], strict=True
+        ):
+            parts = components(value)
+            seeds = tuple(
+                seed if differentiable(slot) else None
+                for seed, slot in zip(components(bar), components(root.value), strict=True)
+            )
+            if all(seed is None for seed in seeds):
+                primals.extend(parts)
+                weights.extend(parts)
+                masks.append(None)
+                active.append(None)
+                continue
+            zero = True
+            for seed in seeds:
+                if seed is None:
+                    continue
+                inactive = table["eq"](seed, 0)
+                axes = tuple(range(inactive.ndim - status.ndim))
+                zero = zero & (table["all"](inactive, axis=axes) if axes else inactive)
+            active.append(~zero)
+            mask = ~zero & (status == 0)
+            masks.append(mask)
+            primals.extend(where(mask, v, 0) for v in parts)
+            weights.extend(
+                table["zeros"](shape=v.shape, dtype=v.dtype)
+                if seed is None
+                else where(mask, seed, 0)
+                for v, seed in zip(parts, seeds, strict=True)
+            )
+        fixed = (*arrays, *held, *primals, *weights, *masks)
+        totals = [None] * len(arrays)
+        groups = self._project(tuple(mask is not None for mask in active))
+        for i, (program, positions, depends, rhs) in enumerate(groups):
+            if active[i] is None:
+                continue
+
+            def scalar(varied):
+                inputs = (*fixed, *varied)
+                (result,) = run(program, tuple(inputs[p] for p in positions), self.backend)
+                return result.value, result.status
+
+            one = table["constant"](value=1, dtype=program.results[0].value.dtype)
+            gradients, status = self.backend.vjp(scalar, arrays, one, has_aux=True)
+            valid = (status == 0) & (records[i][1] == 0)
+            failed = active[i] & ~valid
+            for j, (slot, g) in enumerate(zip(self.program.inputs, gradients, strict=True)):
+                if j not in depends or g is None or not differentiable(slot):
+                    if totals[j] is None:
+                        totals[j] = g
+                    continue
+                seeded = active[i] if j == rhs else ~table["all"](~active[i])
+                invalid = failed if j == rhs else ~table["all"](~failed)
+                contribution = where(invalid, float("nan"), where(seeded, g, 0))
+                totals[j] = contribution if totals[j] is None else totals[j] + contribution
+        return tuple(totals)

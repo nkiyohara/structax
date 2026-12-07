@@ -1,0 +1,702 @@
+from dataclasses import replace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as sx
+from structax import sparse_direct
+from structax.sparse_direct import (
+    SparseOrdering,
+    SparseTriangular,
+    analyze_sparse,
+    inertia,
+    rules,
+    selected_inverse_entries,
+    sparse_cholesky_update,
+    static_sparse,
+)
+
+LIMITS = sx.Limits(form=0)
+RULES = sx.rules.default_rules.extend(
+    *(rule for rule in rules if rule not in sx.rules.default_rules)
+)
+
+
+@pytest.fixture(autouse=True)
+def sparse_solvable_shape(monkeypatch):
+    # Standalone lane wiring. The Wave Gate adds SparseTriangular to _solvable.
+    shapes = sx.rules.shapes
+    lower = SparseTriangular(np.ones(1), (0,), (0,), (1, 1))
+    if shapes.solvable.parts(lower) is None:
+        original = shapes._solvable
+
+        def solvable(a):
+            return (a,) if isinstance(a, SparseTriangular) else original(a)
+
+        monkeypatch.setattr(shapes, "_solvable", solvable)
+        monkeypatch.setattr(shapes, "solvable", replace(shapes.solvable, parts=solvable))
+
+
+def _plan(query, limits=LIMITS):
+    return sx.plan(query, rules=RULES, limits=limits)
+
+
+def _answer(query, limits=LIMITS):
+    return _plan(query, limits)(query)
+
+
+def _reference(a, *properties, **kwargs):
+    rows, cols = np.nonzero(a)
+    return static_sparse(a[rows, cols], rows, cols, a.shape, *properties, **kwargs)
+
+
+def _grid(width):
+    n = width**2
+    matrix = 5 * np.eye(n, dtype=np.float32)
+    for i in range(n):
+        if i % width:
+            matrix[i, i - 1] = matrix[i - 1, i] = -1
+        if i >= width:
+            matrix[i, i - width] = matrix[i - width, i] = -1
+    return matrix
+
+
+def _factor_pattern_reference(matrix, permutation):
+    pattern = matrix[np.ix_(permutation, permutation)] != 0
+    parent, filled = [], []
+    for j in range(len(matrix)):
+        later = np.flatnonzero(pattern[j + 1 :, j]) + j + 1
+        parent.append(int(later[0]) if later.size else -1)
+        filled.extend((int(i), j) for i in (j, *later))
+        pattern[np.ix_(later, later)] = True
+    return tuple(parent), tuple(filled)
+
+
+@pytest.mark.parametrize("width", [6, 8])
+def test_ordering_and_elimination_tree(width):
+    matrix = _grid(width)
+    counts = {}
+    for order in SparseOrdering:
+        a = _reference(matrix, sx.positive_definite, ordering=order)
+        analysis = analyze_sparse(a)
+        assert sorted(analysis.permutation) == list(range(len(matrix)))
+        if order is SparseOrdering.NATURAL:
+            assert analysis.permutation == tuple(range(len(matrix)))
+        parent, filled = _factor_pattern_reference(matrix, analysis.permutation)
+        assert analysis.parent == parent
+        assert tuple(zip(analysis.rows, analysis.cols, strict=True)) == filled
+        assert analysis.nnz == analysis.column_ptr[-1] == len(filled)
+        counts[order] = analysis.nnz
+
+    assert counts["amd"] < counts["natural"]
+    assert counts["nested_dissection"] < counts["natural"]
+
+
+@pytest.mark.parametrize("n", [1000, 2000, 4000, 8000])
+def test_nested_dissection_diagonal_pattern(n, monkeypatch):
+    scanned = 0
+
+    def count_minimum(*args, **kwargs):
+        nonlocal scanned
+        if len(args) == 1 and isinstance(args[0], set):
+            scanned += len(args[0])
+        return min(*args, **kwargs)
+
+    # Count the repeated minimum searches directly to avoid a wall-clock threshold.
+    monkeypatch.setattr(sparse_direct, "min", count_minimum, raising=False)
+    a = sx.static_sparse(np.ones(n), range(n), range(n), (n, n), ordering="nested_dissection")
+    analysis = sx.analyze_sparse(a)
+    assert analysis.permutation == tuple(range(n))
+    assert analysis.nnz == n
+    assert scanned <= n
+
+
+def test_fill_limit_refuses_planning():
+    matrix = _grid(4)
+    a = _reference(matrix, sx.positive_definite, ordering="natural")
+    nnz = analyze_sparse(a).nnz
+    a = replace(a, max_nnz=nnz - 1)
+    with pytest.raises(sx.PlanningError) as error:
+        _plan(sx.solve(a, np.ones(len(matrix), dtype=np.float32)))
+    assert any(
+        f"nnz(L)={nnz}, max_nnz={nnz - 1}" in attempt["reason"]
+        for attempt in error.value.task()["attempts"]
+    )
+    small = _reference(np.array([[2.0, 1.0], [1.0, 2.0]], np.float32), sx.positive_definite)
+    with pytest.raises(sx.PlanningError, match="memory"):
+        _plan(sx.solve(small, jnp.ones(2)), sx.Limits(form=0, memory=1))
+
+
+def test_static_coordinates_and_orientation():
+    values = jnp.array([2j, 1, 4, -1j], dtype=jnp.complex64)
+    a = static_sparse(values, (1, 0, 1, 1), (2, 0, 1, 2), (2, 3))
+    assert a.rows == (0, 1, 1) and a.cols == (0, 1, 2)
+    leaves = jax.tree.leaves(a)
+    assert len(leaves) == 1 and leaves[0] is values
+    expected = np.array([[1, 0, 0], [0, 4, 1j]])
+    for op, matrix in [(a, expected), (a.T, expected.T), (a.H, expected.conj().T)]:
+        rhs = jnp.ones((op.shape[1], 2), dtype=jnp.complex64)
+        np.testing.assert_allclose(jax.jit(lambda m, x: m.matvec(x))(op, rhs), matrix @ rhs)
+        np.testing.assert_allclose(op.to_sparse().matvec(rhs), matrix @ rhs)
+        np.testing.assert_allclose(_answer(sx.diagonal(op, 1)).value, np.diag(matrix, 1))
+        assert float(op.norm_bound()) >= np.linalg.norm(matrix, 2) - 1e-6
+    square = static_sparse(jnp.array([2.0, 3.0, 4.0]), (0, 1, 1), (0, 0, 1), (2, 2))
+    assert _answer(sx.trace(square)).value == 6
+    with pytest.raises(ValueError, match="outside"):
+        static_sparse([1.0], [2], [0], (2, 2))
+
+
+def test_static_sparse_duplicate_narrow_integers():
+    with jax.enable_x64():
+        values = jnp.array([100, 100], dtype=jnp.int8)
+        coords = (0, 0)
+        a = static_sparse(values, coords, coords, (1, 1))
+        x = jnp.ones(1, dtype=jnp.float64)
+        answer = sx.compute(a @ x)
+        adjoint = sx.compute(a.H @ x)
+        for result in (answer, adjoint):
+            assert result.ok
+            assert result.value.dtype == np.float64
+            np.testing.assert_array_equal(result.value, [200.0])
+        assert a.norm_bound() >= 200
+        np.testing.assert_array_equal(a.to_sparse().matvec(x), [200.0])
+        solved = _answer(sx.solve(sx.assume(a, sx.positive_definite), x))
+        assert solved.ok
+        np.testing.assert_allclose(solved.value, [1 / 200], atol=0, rtol=1e-14)
+
+
+def _cycle(dtype):
+    return np.array([[5, 1, 0, 1], [1, 4, 1, 0], [0, 1, 6, 2], [1, 0, 2, 5]], dtype=dtype)
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+def test_spd_solve_determinants_and_selected_inverse(complex_):
+    matrix = _cycle(np.complex64 if complex_ else np.float32)
+    if complex_:
+        matrix[0, 1], matrix[1, 0] = 1 + 0.5j, 1 - 0.5j
+        matrix[3, 2], matrix[2, 3] = 2 + 0.3j, 2 - 0.3j
+    # This ordering makes the coordinate (3, 1) a fill entry.
+    a = _reference(matrix, sx.positive_definite, ordering="natural")
+    b = jnp.arange(8, dtype=jnp.float32).reshape((4, 2))
+    coords = ((0, 3, 1), (1, 1, 3))
+    queries = (
+        sx.solve(a, b),
+        sx.logdet(a),
+        sx.slogdet(a),
+        sx.diagonal(sx.inv(a)),
+        selected_inverse_entries(a, *coords),
+        inertia(a),
+    )
+    plan = _plan(queries)
+    results = plan(queries)
+    for result in results:
+        assert result.ok, result
+    x, log, slog, diagonal, entries, counts = (r.value for r in results)
+    inverse = np.linalg.inv(matrix)
+    np.testing.assert_allclose(x, np.linalg.solve(matrix, b), rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(log, np.linalg.slogdet(matrix).logabsdet, rtol=2e-6)
+    np.testing.assert_allclose(slog[0], 1)
+    np.testing.assert_allclose(slog[1], log, rtol=2e-6)
+    np.testing.assert_allclose(diagonal, np.diag(inverse), rtol=2e-6)
+    np.testing.assert_allclose(entries, inverse[coords], rtol=2e-6)
+    np.testing.assert_array_equal(counts, [4, 0, 0])
+    assert "sparse_cholesky" in plan.explain()
+    assert "selected_inverse_diagonal" in plan.explain()
+    assert any(prop == sx.positive_definite for _, prop in plan.verified)
+    assert np.max(results[0].diagnostics.backward_error) < 1e-6
+    with pytest.raises(sx.PlanningError, match="outside the filled pattern"):
+        _plan(selected_inverse_entries(a, [0], [2]))
+
+
+@pytest.mark.parametrize("ordering", ["amd", "nested_dissection"])
+def test_permuted_solve_and_selected_inverse(ordering):
+    matrix = _grid(3)
+    a = _reference(matrix, sx.positive_definite, ordering=ordering)
+    symbolic = analyze_sparse(a)
+    assert symbolic.permutation != tuple(range(len(matrix)))
+    r, c = (tuple(symbolic.permutation[i] for i in axis) for axis in (symbolic.rows, symbolic.cols))
+    b = np.arange(len(matrix), dtype=np.float32)
+    queries = sx.solve(a, b), sx.diagonal(sx.inv(a)), selected_inverse_entries(a, r, c)
+    solution, diagonal, selected = _answer(queries)
+    reference = np.linalg.inv(matrix)
+    assert solution.ok and diagonal.ok and selected.ok
+    np.testing.assert_allclose(solution.value, reference @ b, rtol=2e-6)
+    np.testing.assert_allclose(diagonal.value, np.diag(reference), rtol=2e-6)
+    np.testing.assert_allclose(selected.value, reference[r, c], rtol=3e-6)
+
+
+@pytest.mark.parametrize("properties", [(sx.positive_definite,), (sx.hermitian,)])
+def test_samples_for_coefficient_and_inverse(properties):
+    matrix = np.array([[3.0, 1.0], [1.0, 5.0]], dtype=np.float32)
+    a = _reference(matrix, *properties, ordering="natural")
+    key = jax.random.key(37)
+    queries = sx.sample(a, key, count=8), sx.sample(sx.inv(a), key, count=8)
+    draws = jax.random.normal(key, (2, 8), dtype=matrix.dtype)
+    factor = np.linalg.cholesky(matrix)
+    forward, inverse = _answer(queries)
+    assert forward.ok and inverse.ok
+    np.testing.assert_allclose(forward.value, factor @ draws, rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(
+        inverse.value, np.linalg.solve(factor.T, draws), rtol=2e-6, atol=2e-7
+    )
+
+
+def test_sqd_ldlt_and_breakdown():
+    matrix = np.array([[2.0, 1.0], [1.0, -3.0]], dtype=np.float32)
+    a = _reference(matrix, sx.hermitian)
+    b = jnp.array([3.0, 5.0])
+    queries = sx.solve(a, b), sx.slogdet(a), sx.diagonal(sx.inv(a)), inertia(a)
+    plan = _plan(queries)
+    solution, determinant, diagonal, counts = plan(queries)
+    assert all(result.ok for result in (solution, determinant, diagonal, counts))
+    np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, b), rtol=2e-6)
+    np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), rtol=2e-6)
+    np.testing.assert_allclose(diagonal.value, np.diag(np.linalg.inv(matrix)), rtol=2e-6)
+    np.testing.assert_array_equal(counts.value, [1, 1, 0])
+    assert "sparse_ldlt" in plan.explain()
+
+    broken = (
+        (_reference(matrix, sx.positive_definite), sx.Status.VIOLATED),
+        (_reference(np.ones((2, 2), np.float32), sx.hermitian), sx.Status.UNRESOLVED),
+        (
+            _reference(np.array([[0.0, 1.0], [1.0, 0.0]], np.float32), sx.hermitian),
+            sx.Status.UNRESOLVED,
+        ),
+        (
+            _reference(np.array([[2.0, 1.0], [0.0, 2.0]], np.float32), sx.hermitian),
+            sx.Status.VIOLATED,
+        ),
+    )
+    for coefficient, status in broken:
+        result = _answer(sx.solve(coefficient, b))
+        assert int(result.status) == status
+        assert np.isnan(result.value).all()
+
+
+def test_triangular_orientation():
+    matrix = np.array([[2.0, 0, 0], [1j, 4.0, 0], [0, 2j, 3.0]], np.complex64)
+    rows, cols = np.nonzero(matrix)
+    a = SparseTriangular(
+        jnp.asarray(matrix[rows, cols]), tuple(map(int, rows)), tuple(map(int, cols)), (3, 3)
+    )
+    x = jnp.ones((3, 2), dtype=jnp.complex64)
+    for op, expected in (
+        (a, matrix),
+        (a.H, matrix.conj().T),
+        (a.T, matrix.T),
+        (a.conj(), matrix.conj()),
+    ):
+        result = _answer(sx.solve(op, x))
+        assert result.ok
+        np.testing.assert_allclose(result.value, np.linalg.solve(expected, x), rtol=1e-6)
+
+
+def test_bordering_and_woodbury():
+    matrix = _cycle(np.float32)
+    a = _reference(matrix, sx.positive_definite)
+    u = np.array([[1.0], [0.0], [0.0], [2.0]], dtype=np.float32)
+    b = sx.dense(u)
+    c = sx.diag(np.array([3.0], dtype=np.float32))
+    block = sx.block(((a, b), (b.H, c)))
+    bordered = np.block([[matrix, u], [u.T, np.array([[3.0]], dtype=np.float32)]])
+    rhs = jnp.arange(5, dtype=jnp.float32)
+    query = sx.solve(block, rhs)
+    plan = _plan(query, sx.Limits(form=1))
+    result = plan(query)
+    assert result.ok and "eliminate_block" in plan.explain()
+    np.testing.assert_allclose(result.value, np.linalg.solve(bordered, rhs), rtol=2e-6, atol=2e-7)
+
+    update = sx.low_rank(u)
+    queries = sx.solve(a, rhs[:4]), sx.solve(a + update, rhs[:4])
+    plan = _plan(queries, sx.Limits(form=1))
+    base, updated = plan(queries)
+    reference = np.linalg.solve(matrix + u @ u.T, rhs[:4])
+    assert base.ok and updated.ok and "woodbury" in plan.explain()
+    assert sum(ins.op == "_sparse_eliminate" for ins in plan.program.body) == 1
+    np.testing.assert_allclose(updated.value, reference, rtol=2e-6)
+
+    factored = sx.factor(a, rules=RULES, limits=LIMITS)
+    query = sx.solve(factored + update, rhs[:4])
+    plan = _plan(query, sx.Limits(form=1))
+    result = plan(query)
+    assert result.ok and "woodbury" in plan.explain()
+    assert "sparse_cholesky" not in plan.explain()
+    np.testing.assert_allclose(result.value, reference, rtol=2e-6)
+
+
+@pytest.mark.parametrize("alpha", [0.4, -0.2])
+def test_explicit_cholesky_rank_one_update(alpha):
+    matrix = _cycle(np.complex64)
+    matrix[0, 1], matrix[1, 0] = 1 + 0.5j, 1 - 0.5j
+    a = _reference(matrix, sx.positive_definite, ordering="natural")
+    factored = sx.factor(a, rules=RULES, limits=LIMITS)
+    lower = factored.form.factors[1]
+    u = jnp.array([0.0, 1j, 0.5, 0.0], dtype=jnp.complex64)
+    query = sparse_cholesky_update(lower, u, alpha)
+    plan = _plan(query)
+    result = plan(query)
+    assert result.ok and "update_sparse_cholesky" in plan.explain()
+    updated = query.factored(result)
+    rhs = np.arange(4, dtype=np.float32)
+    wanted = matrix + alpha * np.outer(u, np.conj(u))
+    solution = _answer(sx.solve(updated, rhs))
+    assert solution.ok
+    np.testing.assert_allclose(solution.value, np.linalg.solve(wanted, rhs), rtol=3e-6, atol=1e-6)
+
+    invalid = sparse_cholesky_update(lower, jnp.array([1.0, 0.0, 1.0, 0.0]))
+    result = _answer(invalid)
+    assert int(result.status) == sx.Status.VIOLATED
+    assert np.isnan(result.value).all()
+
+
+def test_jax_transformations():
+    rows, cols = (0, 0, 1, 1), (0, 1, 0, 1)
+    b = jnp.array([2.0, 3.0])
+
+    def solve(values):
+        a = static_sparse(values, rows, cols, (2, 2), sx.positive_definite)
+        return _answer(sx.solve(a, b)).value
+
+    values = jnp.array([4.0, 1.0, 1.0, 3.0])
+    direction = jnp.array([1.0, 0.1, 0.1, -0.5])
+    actual = jax.jit(solve)(values)
+    reference = lambda v: jnp.linalg.solve(v.reshape((2, 2)), b)  # noqa: E731
+    np.testing.assert_allclose(actual, reference(values), rtol=2e-6)
+    expected = jax.jvp(reference, (values,), (direction,))
+    result = jax.jvp(solve, (values,), (direction,))
+    np.testing.assert_allclose(result, expected, rtol=2e-6)
+    np.testing.assert_allclose(
+        jax.grad(lambda v: solve(v).sum())(values),
+        jax.grad(lambda v: reference(v).sum())(values),
+        rtol=2e-6,
+    )
+    batched = jnp.stack((values, 2 * values))
+    np.testing.assert_allclose(
+        jax.jit(jax.vmap(solve))(batched), jax.vmap(reference)(batched), rtol=2e-6
+    )
+
+    def exact(values):
+        a = static_sparse(values, rows, cols, (2, 2), sx.positive_definite)
+        logdet, diagonal = _answer((sx.logdet(a), sx.diagonal(sx.inv(a))))
+        return logdet.value + diagonal.value.sum()
+
+    def exact_reference(values):
+        a = values.reshape((2, 2))
+        return jnp.linalg.slogdet(a)[1] + jnp.trace(jnp.linalg.inv(a))
+
+    np.testing.assert_allclose(
+        jax.grad(exact)(values), jax.grad(exact_reference)(values), rtol=3e-6
+    )
+    np.testing.assert_allclose(
+        jax.jvp(exact, (values,), (direction,)),
+        jax.jvp(exact_reference, (values,), (direction,)),
+        rtol=3e-6,
+    )
+
+
+def test_selected_inverse_and_sample_derivatives():
+    values = jnp.array([4.0, 1.0, 1.0, 3.0])
+    direction = jnp.array([1.0, 0.2, 0.2, -0.5])
+    rows, cols = (0, 0, 1, 1), (0, 1, 0, 1)
+    key = jax.random.key(94)
+
+    def operator(v):
+        return static_sparse(v, rows, cols, (2, 2), sx.positive_definite)
+
+    def selected(v):
+        return _answer(selected_inverse_entries(operator(v), (0, 1), (1, 1))).value
+
+    def dense_selected(v):
+        return jnp.linalg.inv(v.reshape((2, 2)))[:, 1]
+
+    np.testing.assert_allclose(
+        jax.jvp(selected, (values,), (direction,)),
+        jax.jvp(dense_selected, (values,), (direction,)),
+        rtol=3e-6,
+    )
+    np.testing.assert_allclose(
+        jax.grad(lambda v: selected(v).sum())(values),
+        jax.grad(lambda v: dense_selected(v).sum())(values),
+        rtol=3e-6,
+    )
+
+    def sample(v):
+        return _answer(sx.sample(sx.inv(operator(v)), key)).value
+
+    def dense_sample(v):
+        lower = jnp.linalg.cholesky(v.reshape((2, 2)))
+        return jnp.linalg.solve(lower.T, jax.random.normal(key, (2,)))
+
+    np.testing.assert_allclose(
+        jax.jvp(sample, (values,), (direction,)),
+        jax.jvp(dense_sample, (values,), (direction,)),
+        rtol=3e-6,
+    )
+
+
+def test_torch_cpu():
+    torch = pytest.importorskip("torch")
+    values = torch.tensor([4.0, 1.0, 1.0, 3.0], dtype=torch.float64, requires_grad=True)
+    a = static_sparse(values, (0, 0, 1, 1), (0, 1, 0, 1), (2, 2), sx.positive_definite)
+    b = torch.tensor([2.0, 3.0], dtype=torch.float64)
+    solve, diagonal = _answer((sx.solve(a, b), sx.diagonal(sx.inv(a))))
+    assert solve.ok and diagonal.ok
+    expected = torch.linalg.solve(values.view(2, 2), b)
+    torch.testing.assert_close(solve.value, expected)
+    torch.testing.assert_close(diagonal.value, torch.linalg.inv(values.view(2, 2)).diagonal())
+    (actual_grad,) = torch.autograd.grad(solve.value.sum(), values)
+    (expected_grad,) = torch.autograd.grad(expected.sum(), values)
+    torch.testing.assert_close(actual_grad, expected_grad)
+
+    values = torch.tensor([2.0, 1.0, 1.0, -3.0], dtype=torch.float64)
+    a = static_sparse(values, (0, 0, 1, 1), (0, 1, 0, 1), (2, 2), sx.hermitian)
+    solution, entries = _answer((sx.solve(a, b), selected_inverse_entries(a, [0], [1])))
+    assert solution.ok and entries.ok
+    torch.testing.assert_close(solution.value, torch.linalg.solve(values.view(2, 2), b))
+    torch.testing.assert_close(entries.value, torch.linalg.inv(values.view(2, 2))[0, 1:2])
+
+
+def test_sparse_elimination_and_substitution_have_constant_ir_size():
+    counts = []
+    for width in (4, 16):
+        matrix = _grid(width)
+        a = _reference(matrix, sx.positive_definite)
+        rhs = jnp.linspace(-1.0, 1.0, matrix.shape[0], dtype=jnp.float32)
+        query = sx.solve(a, rhs)
+        plan = _plan(query)
+        counts.append(len(plan.program.body))
+        assert sum(ins.op == "_sparse_eliminate" for ins in plan.program.body) == 1
+        assert sum(ins.op == "_sparse_substitute" for ins in plan.program.body) == 2
+        result = plan(query)
+        assert result.ok
+        np.testing.assert_allclose(matrix @ result.value, rhs, atol=2e-6)
+    assert abs(counts[1] - counts[0]) <= 4
+
+
+def test_static_sum_weighted_gram_joint_factor_and_derivatives():
+    n = 12
+    shape = (n - 1, n)
+    rows = (*range(n - 1), *range(n - 1), 0)
+    cols = (*range(n - 1), *range(1, n), 0)
+    rhs = jnp.linspace(1.0, 2.0, n)
+    weights = jnp.linspace(1.0, 2.0, n - 1)
+    values = jnp.asarray([1j] * (n - 1) + [0.3 + 0.2j] * (n - 1) + [-0.2j])
+    base = static_sparse(jnp.linspace(3.0, 5.0, n), range(n), range(n), (n, n))
+
+    def operator(v):
+        j = static_sparse(v, rows, cols, shape)
+        return sx.assume(base + j.H @ sx.diag(weights) @ j, sx.positive_definite)
+
+    def queries(v):
+        a = operator(v)
+        return sx.solve(a, rhs), sx.diagonal(sx.inv(a))
+
+    def reference(v):
+        matrix = jnp.zeros(shape, dtype=v.dtype).at[jnp.asarray(rows), jnp.asarray(cols)].add(v)
+        a = jnp.diag(base.values) + matrix.conj().T @ (weights[:, None] * matrix)
+        return jnp.linalg.solve(a, rhs), jnp.diag(jnp.linalg.inv(a))
+
+    p = _plan(queries(values))
+    assert "assemble_sparse_sum" in p.explain()
+    assert sum(ins.op == "_sparse_eliminate" for ins in p.program.body) == 1
+
+    def observed(v):
+        return tuple(answer.value for answer in p(queries(v)))
+
+    for v in (values, values.at[2].set(0)):
+        assert all(r.ok for r in p(queries(v)))
+        for actual, expected in zip(observed(v), reference(v), strict=True):
+            np.testing.assert_allclose(actual, expected, rtol=4e-6, atol=3e-7)
+
+    def loss(f, x):
+        solved, inverse_diagonal = f(x)
+        return jnp.real(solved.sum() + inverse_diagonal.sum())
+
+    np.testing.assert_allclose(
+        jax.grad(lambda x: loss(observed, x))(values),
+        jax.grad(lambda x: loss(reference, x))(values),
+        rtol=4e-6,
+        atol=5e-8,
+    )
+
+
+def test_inverse_sandwich_contraction_and_cross_block():
+    matrix = _grid(4).astype(np.complex64)
+    matrix[0, 1], matrix[1, 0] = -1 + 0.2j, -1 - 0.2j
+    a = _reference(matrix, sx.positive_definite)
+    n = matrix.shape[0]
+    b = np.zeros((30, n), dtype=np.complex64)
+    b[:-1, 0], b[:-1, 1] = 1j, np.linspace(0.5, 1.5, 29)
+    sparse_b = _reference(b)
+    diagonal = sx.diagonal(sparse_b @ sx.inv(a) @ sparse_b.H)
+    block = sparse_direct.sparse_inverse_block(sparse_b, a, rows=(0, 29, 4), cols=(3, 0))
+    queries = diagonal, block
+    p = _plan(queries)
+    assert "diagonal_sparse_inverse_sandwich" in p.explain()
+    assert "selected_sparse_inverse_block" in p.explain()
+    assert sum(ins.op == "_sparse_selected" for ins in p.program.body) == 1
+    diagonal_answer, block_answer = p(queries)
+    assert diagonal_answer.ok and block_answer.ok
+    expected = b @ np.linalg.solve(matrix, b.conj().T)
+    np.testing.assert_allclose(diagonal_answer.value, np.diag(expected), atol=3e-7)
+    np.testing.assert_allclose(block_answer.value, expected[np.ix_([0, 29, 4], [3, 0])], atol=3e-7)
+    explicit = sx.factor(a, rules=RULES, limits=LIMITS)
+    saved_cols = tuple(range(15))
+    saved = sparse_direct.sparse_inverse_block(sparse_b, explicit, rows=(0, 29, 4), cols=saved_cols)
+    p = _plan(saved)
+    assert "selected_sparse_inverse_block" in p.explain()
+    assert not any(ins.op == "_sparse_eliminate" for ins in p.program.body)
+    answer = p(saved)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, expected[np.ix_([0, 29, 4], saved_cols)], atol=3e-7)
+
+    # The opposite grid corners are outside the filled pattern. Use column solves.
+    off = np.zeros((1, n), dtype=np.complex64)
+    off[0, [0, n - 1]] = [1, 1j]
+    missing = _reference(off)
+    q = sparse_direct.sparse_inverse_block(missing, a, rows=(0,), cols=(0,))
+    p = _plan(q)
+    assert "solved_sparse_inverse_block" in p.explain()
+    answer = p(q)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, off @ np.linalg.solve(matrix, off.conj().T), atol=3e-7)
+
+
+@pytest.mark.parametrize("alpha", [0.5, -0.15])
+def test_batched_sparse_cholesky_update_with_fill_and_permutation(alpha):
+    matrix = _grid(3).astype(np.complex64)
+    matrix[0, 1], matrix[1, 0] = -1 + 0.2j, -1 - 0.2j
+    a = _reference(matrix, sx.positive_definite)
+    factor = sx.factor(a, rules=RULES, limits=LIMITS)
+    lower = factor.form.factors[1]
+    old = np.asarray(lower.values).copy()
+    u = np.zeros((9, 2), dtype=np.complex64)
+    u[[0, 8], 0] = [1 + 0.2j, -0.7]
+    u[[0, 4], 1] = [-0.2j, 0.6]
+    update = sparse_cholesky_update(factor, _reference(u), alpha)
+    plan = _plan(update)
+    assert sum(ins.op == "_sparse_update" for ins in plan.program.body) == 1
+    result = plan(update)
+    assert result.ok
+    assert result.value.shape[0] > old.shape[0]
+    np.testing.assert_array_equal(lower.values, old)
+    actual = update.factored(result)
+    wanted = matrix + alpha * u @ u.conj().T
+    rhs = jnp.arange(9.0, dtype=jnp.float32)
+    solution = _answer(sx.solve(actual, rhs))
+    assert solution.ok
+    np.testing.assert_allclose(solution.value, np.linalg.solve(wanted, rhs), rtol=2e-6, atol=8e-7)
+
+    bad = _answer(sparse_cholesky_update(factor, _reference(u), -30))
+    assert bad.status == sx.Status.UNRESOLVED
+    assert np.all(np.isnan(bad.value))
+
+
+def test_general_sparse_lu_selected_entries_and_shift_reuse():
+    h = _grid(3).astype(np.complex64)
+    h[0, 1], h[1, 0] = -1 + 0.7j, -1 - 0.7j
+    s = _grid(3).astype(np.complex64) / 5
+    s[0, 3], s[3, 0] = -0.2 + 0.3j, -0.2 - 0.3j
+    left, right = _reference(h, sx.hermitian), _reference(s, sx.hermitian)
+    rows, cols = (0, 1, 8, 3), (1, 0, 8, 0)
+    rhs = jnp.arange(9.0, dtype=jnp.float32)
+    unit_columns = jnp.eye(9, dtype=rhs.dtype)[:, jnp.asarray(cols)]
+
+    def queries(shift):
+        matrix = left - shift * right
+        return (
+            sx.solve(matrix, rhs),
+            selected_inverse_entries(matrix, rows, cols),
+            sx.solve(matrix, unit_columns),
+        )
+
+    first, second = jnp.array(0.2 + 0.3j), jnp.array(0.2 - 0.3j)
+    p = _plan(queries(first))
+    assert "sparse_lu" in p.explain()
+    assert sum(ins.op == "_sparse_eliminate" for ins in p.program.body) == 1
+    for shift in (first, second):
+        solution, selected, columns = p(queries(shift))
+        assert solution.ok and selected.ok and columns.ok
+        matrix = h - np.asarray(shift) * s
+        np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=6e-7)
+        np.testing.assert_allclose(selected.value, np.linalg.inv(matrix)[rows, cols], atol=3e-7)
+        np.testing.assert_allclose(
+            selected.value, columns.value[rows, jnp.arange(len(rows))], atol=3e-7
+        )
+
+    near = _reference(np.array([[1, 1], [1, 1 + 1e-7j]], dtype=np.complex64))
+    result = _answer(selected_inverse_entries(near, (0,), (0,)))
+    assert result.status == sx.Status.UNRESOLVED
+    assert np.isnan(result.value).all()
+
+
+def test_sparse_lu_distinct_row_and_column_permutations():
+    matrix = np.array([[0, 2j, 0], [0, 0, 3], [4, 0, 0]], dtype=np.complex64)
+    a = _reference(matrix, ordering="natural")
+    rows, cols = (0, 1, 2), (2, 0, 1)
+    rhs = jnp.arange(1.0, 4.0)
+    queries = sx.solve(a, rhs), selected_inverse_entries(a, rows, cols)
+    p = _plan(queries)
+    assert "sparse_lu" in p.explain()
+    solution, entries = p(queries)
+    assert solution.ok and entries.ok
+    np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=2e-7)
+    np.testing.assert_allclose(entries.value, np.linalg.inv(matrix)[rows, cols], atol=2e-7)
+
+
+def test_sparse_inverse_block_variations():
+    matrix = _cycle(np.float32)
+    rows, cols = np.nonzero(matrix)
+    stored = jnp.asarray(matrix[rows, cols])
+    left = _reference(np.array([[0, 1, 2, 0], [1, 0, 0, 1]], dtype=np.float32))
+    right = _reference(np.array([[0, 0, 1, 0], [1, -1, 0, 0]], dtype=np.float32))
+
+    def observed(scale):
+        a = static_sparse(scale * stored, rows, cols, matrix.shape, sx.positive_definite)
+        q = sparse_direct.sparse_inverse_block(left, a, right, rows=(1,), cols=(0, 1))
+        return _answer(q).value.sum()
+
+    left_dense = jnp.array([[1, 0, 0, 1]], dtype=stored.dtype)
+    right_dense = jnp.array([[0, 0, 1, 0], [1, -1, 0, 0]], dtype=stored.dtype)
+
+    def reference(scale):
+        return (left_dense @ jnp.linalg.solve(scale * matrix, right_dense.T)).sum()
+
+    np.testing.assert_allclose(jax.grad(observed)(1.0), jax.grad(reference)(1.0), atol=3e-7)
+    np.testing.assert_allclose(
+        jax.jvp(observed, (1.0,), (0.5,)),
+        jax.jvp(reference, (1.0,), (0.5,)),
+        atol=3e-7,
+    )
+
+
+@pytest.mark.parametrize("unit", [False, True])
+def test_selected_inverse_from_supplied_triangular_root(unit):
+    lower = SparseTriangular(
+        jnp.array([2j, 0.4 + 0.3j, -3j]), (0, 1, 1), (0, 0, 1), (2, 2), unit=unit
+    )
+    diagonal = [1, 1] if unit else [2j, -3j]
+    matrix = np.array([[diagonal[0], 0], [0.4 + 0.3j, diagonal[1]]])
+    rows, cols = (0, 1, 1), (1, 0, 1)
+    q = selected_inverse_entries(lower @ lower.H, rows, cols)
+    answer = _answer(q)
+    assert answer.ok
+    np.testing.assert_allclose(
+        answer.value, np.linalg.inv(matrix @ matrix.conj().T)[rows, cols], atol=3e-7
+    )
+
+
+def test_dense_update_columns_have_one_factor_status():
+    matrix = _cycle(np.float32)
+    factor = sx.factor(_reference(matrix, sx.positive_definite), rules=RULES, limits=LIMITS)
+    u = jnp.array([[0.3, 0.0], [0, 0.2], [0.4, 0.3], [0.2, -0.1]], dtype=jnp.float32)
+    query = sparse_cholesky_update(factor, u, -0.25)
+    answer = _answer(query)
+    assert answer.ok and answer.status.shape == ()
+    rhs = jnp.ones(4, dtype=u.dtype)
+    result = _answer(sx.solve(query.factored(answer), rhs))
+    expected = _answer(sx.solve(_reference(matrix - 0.25 * u @ u.T, sx.positive_definite), rhs))
+    assert result.ok and expected.ok
+    np.testing.assert_allclose(result.value, expected.value, rtol=2e-6)

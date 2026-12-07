@@ -1,0 +1,391 @@
+"""Choosing one candidate per goal, for the plan as a whole."""
+
+from collections import Counter
+from dataclasses import replace
+from fractions import Fraction
+from heapq import heappop, heappush
+from math import prod
+
+from ..errors import SearchBudgetExceeded
+from ..ir.program import deepest_repeats
+from ..kernels import Work
+from ..rules.core import Joint
+from .assemble import assemble, exceeds_work_limits
+from .diagnose import planning_error
+from .goals import Candidate, Form, Goal, Graph, with_selected_methods
+
+
+def extract(graph: Graph) -> dict[Goal, Candidate]:
+    """The choice of candidates that answers every root with the least total work.
+
+    Selection minimizes the declared coefficient-action calls when a shared method
+    competes with independent calls, then numerical work. An explicit target instead
+    minimizes estimated seconds.
+    A form is counted once for each pass of the regions its operator depends on, and
+    once if it depends on none. Projections of a joint call share its one evaluation.
+    Other answers are counted each time they are asked. Goals that several
+    others may need are decided together, each as unused or as one of its candidates,
+    within the budget; given those, every other goal is chosen on its own, bottom-up.
+    Instructions that two different goals happen to share are merged when the program
+    is assembled, which selection does not anticipate.
+
+    Ties go to less memory, then to fewer instructions. Raises `PlanningError`, built
+    from the refusals, when a root has no solution, and `SearchBudgetExceeded` when
+    either expansion or extraction exhausts the budget before proving optimality.
+    """
+    choice = select(graph)
+    if choice is None:
+        raise planning_error(graph)
+    return choice
+
+
+def assemble_feasible(graph, choice):
+    """Assemble the highest-ranked policy satisfying the finished program's work limits."""
+    limits = graph.limits
+    if limits.flops is None and limits.memory is None:
+        return assemble(with_selected_methods(graph, choice), choice)
+
+    # Work limits apply to the final instructions, including independent checks and
+    # shared calls. Enumerate candidate policies in the same order as extraction.
+    uncapped = replace(graph, limits=replace(limits, flops=None, memory=None))
+    pending = [((), 0, uncapped, choice)]
+    partitions = 1
+    first = None
+    while pending:
+        _, _, region, choice = heappop(pending)
+        assembled = assemble(with_selected_methods(uncapped, choice), choice)
+        if first is None:
+            first = assembled
+        if not exceeds_work_limits(limits, assembled.program.work):
+            return replace(assembled, graph=with_selected_methods(graph, choice))
+
+        # Each remaining policy first differs from this one at some selected goal.
+        # Fix earlier choices in the prefix; the partitions are disjoint.
+        prefix = dict(region.candidates)
+        for goal, step in choice.items():
+            group = prefix[goal]
+            if len(group) < 2:
+                continue
+            remainder = tuple(candidate for candidate in group if candidate is not step)
+            branch = replace(region, candidates={**prefix, goal: remainder})
+            prefix[goal] = (step,)
+            partitions += 1
+            if partitions > limits.budget:
+                raise SearchBudgetExceeded(
+                    "plan",
+                    "checking work limits",
+                    (f"search budget {limits.budget} exhausted before proving optimality",),
+                    ("increase Limits.budget",),
+                )
+            if (alternate := select(branch)) is not None:
+                heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
+    raise planning_error(graph, work=first.program.work)
+
+
+def total(graph: Graph, choice: dict[Goal, Candidate]) -> Work:
+    """The work of a choice in the graph: the sum over the distinct instructions of the candidates
+    reachable from the roots."""
+    return assemble(graph, choice).program.work
+
+
+def choice_score(graph, choice):
+    """Score a fixed choice with the same repeat and sharing accounting as extraction."""
+    fixed = replace(graph, candidates={goal: (candidate,) for goal, candidate in choice.items()})
+    return _Trial(_Selection(fixed), {}).policy()[1]
+
+
+def _number(poly):
+    value = getattr(poly, "value", poly)
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else Fraction(value)
+    return value
+
+
+def _add(left, right):
+    return left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3]
+
+
+def _scale(score, n):
+    if n == 1:
+        return score
+    return score[0] * n, score[1] * n, score[2] * n, score[3] * n
+
+
+def _divide(score, n):
+    return score if n == 1 else tuple(Fraction(x, n) for x in score)
+
+
+_ZERO = (0, 0, 0, 0)
+
+
+class _Selection:
+    """The goal DAG, with small integer indices for repeated bottom-up evaluations."""
+
+    def __init__(self, graph):
+        self.limit = graph.limits.budget
+        self.assignments = 0
+        self.best = None
+        self.score = None
+        self.max_uses = None
+        self.goals = []
+        self.original = {}
+        self.groups = []
+        self.shared = []
+        self.cost = {}
+        self.needs = {}
+        goals = {}
+
+        def visit(goal):
+            if goal not in goals:
+                repeats = deepest_repeats(goal.operators.values) if isinstance(goal, Form) else ()
+                passes = prod(map(int, repeats))
+                group = []
+                for candidate in graph.candidates.get(goal, ()):
+                    edges = [
+                        (visit(f), None if p is None else id(p), 1) for f, p in candidate.forms
+                    ]
+                    edges.extend(
+                        (visit(h), None, passes * int(times))
+                        for h, _, _, _, times in candidate.holes
+                    )
+                    key = id(candidate)
+                    group.append(key)
+                    self.original[key] = candidate
+                    self.needs[key] = edges
+                    cost = candidate.cost
+                    work = cost.work
+                    primary = cost.action_calls if graph.limits.target is None else cost.seconds
+                    score = (primary, _number(work.flops), _number(work.memory), cost.size)
+                    self.cost[key] = _scale(score, passes)
+                goals[goal] = len(self.goals)
+                self.goals.append(goal)
+                self.groups.append(tuple(group))
+                self.shared.append(isinstance(goal, Form) or goal.query is Joint)
+            return goals[goal]
+
+        self.indices = goals
+        self.roots = tuple(visit(g) for g, _ in graph.roots) + tuple(
+            map(visit, graph.residuals.values())
+        )
+
+        self.agreements = {
+            key: c.column_agreement for key, c in self.original.items() if c.column_agreement
+        }
+
+    def run(self):
+        self._explore({})
+        return self.best
+
+    def _alternative_demand(self, demand):
+        """Bound uses of each shared goal by summing child uses within a candidate and
+        taking the maximum over competing candidates. Dividing a shared goal's nonnegative
+        cost by this upper bound gives a lower bound on its price per use, for both forms
+        and joint calls."""
+        below = []
+        for goal, group in enumerate(self.groups):
+            maximum = {}
+            for candidate in group:
+                uses = Counter()
+                for child, _, count in self.needs[candidate]:
+                    for form, n in below[child].items():
+                        uses[form] += max(1, count) * n
+                for form, n in uses.items():
+                    maximum[form] = max(maximum.get(form, 0), n)
+            if self.shared[goal] and demand[goal] > 1:
+                maximum[goal] = 1
+            below.append(maximum)
+        total = Counter()
+        for root in self.roots:
+            total.update(below[root])
+        return total
+
+    def _explore(self, assigned):
+        self.assignments += 1
+        if self.assignments > self.limit:
+            raise _exhausted(self.limit, "choosing shared goals")
+        trial = _Trial(self, assigned)
+        relaxed = trial.bound()
+        if relaxed is None or (self.score is not None and relaxed >= self.score):
+            return
+        chosen, score, branch = trial.policy()
+        if chosen is not None and (self.score is None or score < self.score):
+            self.best = {self.goals[g]: self.original[c] for g, c in chosen.items()}
+            self.score = score
+        if self.score is not None and relaxed >= self.score:
+            return
+        # A consistent relaxation with no fractional form is already exact.
+        if branch is None:
+            return
+        if self.max_uses is None:
+            self.max_uses = self._alternative_demand(trial.demand)
+            self._explore(assigned)
+            return
+        for candidate in (None, *trial.allowed[branch]):
+            self._explore({**assigned, branch: candidate})
+
+
+class _Trial:
+    """Fix some shared goals and solve the remaining independent subproblems bottom-up."""
+
+    def __init__(self, selection, assigned):
+        self.selection = selection
+        self.assigned = assigned
+        self.allowed = []
+        feasible = set()
+        for g, group in enumerate(selection.groups):
+            valid = tuple(
+                c
+                for c in group
+                if (g not in assigned or assigned[g] == c)
+                and all(
+                    self.allowed[h] if p is None else p in feasible
+                    for h, p, _ in selection.needs[c]
+                )
+            )
+            self.allowed.append(valid)
+            feasible.update(valid)
+        # An optimistic price for an undecided shared goal: split its work among the maximum
+        # possible number of uses. No consistent policy can be charged more than once.
+        demand = Counter(selection.roots)
+        for g, c in assigned.items():
+            if c is not None and selection.shared[g]:
+                demand[g] = max(demand[g], 1)
+        for g in reversed(range(len(self.allowed))):
+            if g not in demand:
+                continue
+            # Even a zero-trip region must have a compilable body. Any chosen form
+            # is paid once, since its arrays may be hoisted and saved by the plan.
+            if selection.shared[g]:
+                demand[g] = max(demand[g], 1)
+            n = 1 if selection.shared[g] else demand[g]
+            maximum = Counter()
+            for c in self.allowed[g]:
+                calls = Counter()
+                for h, _, times in selection.needs[c]:
+                    calls[h] += times
+                for h, uses in calls.items():
+                    maximum[h] = max(maximum[h], uses)
+            for h, uses in maximum.items():
+                demand[h] += n * uses
+        if selection.max_uses is not None:
+            for g, uses in selection.max_uses.items():
+                if g in demand:
+                    demand[g] = min(demand[g], uses)
+        self.demand = demand
+        self.cheapest = {}
+        self.work = {}
+        self.price = {}
+        for g, group in enumerate(self.allowed):
+            if not group or g not in demand:
+                continue
+            divisor = demand[g] if selection.shared[g] else 1
+            for c in group:
+                score = selection.cost[c]
+                for h, pin, times in selection.needs[c]:
+                    producer = self.cheapest[h] if pin is None else pin
+                    score = _add(score, _scale(self.price[producer], times))
+                self.work[c] = score
+                paid_once = selection.shared[g] and g in assigned
+                self.price[c] = _ZERO if paid_once else _divide(score, divisor)
+            self.cheapest[g] = min(group, key=self.work.__getitem__)
+
+    def bound(self):
+        score = _ZERO
+        for g in self.selection.roots:
+            if g not in self.cheapest:
+                return None
+            score = _add(score, self.price[self.cheapest[g]])
+        for g, c in self.assigned.items():
+            if c is not None and self.selection.shared[g]:
+                if c not in self.work:
+                    return None
+                score = _add(score, self.work[c])
+        return score
+
+    def policy(self):
+        # Charge forms and joint calls once, other answers at each use.
+        # Different pins on one form need a decision.
+        chosen = {}
+        uses = Counter()
+        conflict = None
+
+        def require(g, pin, n):
+            nonlocal conflict
+            c = self.cheapest[g] if pin is None else pin
+            if chosen.setdefault(g, c) != c:
+                conflict = g
+            uses[g] += n
+
+        for g in self.selection.roots:
+            require(g, None, 1)
+        score = _ZERO
+        for g in reversed(range(len(self.allowed))):
+            if g not in chosen:
+                continue
+            c = chosen[g]
+            n = 1 if self.selection.shared[g] else uses[g]
+            score = _add(score, _scale(self.selection.cost[c], n))
+            for h, pin, times in self.selection.needs[c]:
+                require(h, pin, times * n)
+        if conflict is not None:
+            return None, None, conflict
+        if self.selection.agreements:
+            for c in chosen.values():
+                agreement = self.selection.agreements.get(c)
+                if agreement is None:
+                    continue
+                consulted = []
+
+                def selected(goal):
+                    g = self.selection.indices.get(goal)
+                    if g in chosen:
+                        consulted.append(g)
+                        return self.selection.original[chosen[g]]
+                    return None
+
+                if not agreement.compatible(selected, self.selection.limit):
+                    # Try another producer in the incompatible recipes, or retire this
+                    # joint alternative. Unrelated decisions cannot resolve this conflict.
+                    joint = self.selection.indices[self.selection.original[c].goal]
+                    branch = next(
+                        (
+                            g
+                            for g in consulted
+                            if g not in self.assigned and len(self.selection.groups[g]) > 1
+                        ),
+                        None,
+                    )
+                    if branch is None and joint not in self.assigned:
+                        branch = joint
+                    return None, None, branch
+        underpaid = [
+            g
+            for g in chosen
+            if self.selection.shared[g] and g not in self.assigned and uses[g] < self.demand[g]
+        ]
+        # Decide the largest discrepancy first; other choices remain implicit if the
+        # lower bound meets the feasible score without ever needing them.
+        branch = max(
+            underpaid,
+            default=None,
+            key=lambda g: _scale(
+                self.work[chosen[g]], Fraction(self.demand[g] - uses[g], self.demand[g])
+            ),
+        )
+        return chosen, score, branch
+
+
+def _exhausted(limit, stage):
+    return SearchBudgetExceeded(
+        "plan",
+        stage,
+        (f"search budget {limit} exhausted before proving optimality",),
+        ("increase Limits.budget",),
+    )
+
+
+def select(graph: Graph) -> dict[Goal, Candidate] | None:
+    """Find the additive optimum, returning None when no candidate policy answers all roots."""
+    if not graph.complete:
+        raise _exhausted(graph.limits.budget, "expanding the goals")
+    return _Selection(graph).run()

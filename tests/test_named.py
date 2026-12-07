@@ -1,0 +1,883 @@
+from fractions import Fraction
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as sx
+from structax import kernels
+from structax.ir import check, guard, run
+from structax.methods import Method
+from structax.operators import Diagonal
+from structax.planner.structure import split
+from structax.queries import Apply
+from structax.rules import Rules, reduction
+from structax.rules.named import logdet_slq
+
+jax.config.update("jax_enable_x64", True)
+
+
+def test_inverse_quadratic_offers_the_solvers_that_work_without_forming():
+    matrix = jnp.array([[2.0, 0.1], [0.1, 4.0]])
+    operator = sx.linear(
+        lambda b, a: a @ b, matrix.shape, matrix.dtype, sx.positive_definite, inputs=(matrix,)
+    )
+    query = sx.quad(sx.inv(operator), jnp.ones(2))
+    with pytest.raises(sx.PlanningError) as failed:
+        sx.plan(query, limits=sx.Limits(form=0))
+    assert set(failed.value.options) == {
+        "limits=sx.Limits(form=4)",
+        "sx.quad(inv(K), y, method=sx.CG())",
+        "sx.quad(inv(K), y, method=sx.MINRES())",
+        "sx.quad(inv(K), y, method=sx.GMRES())",
+    }
+
+
+def test_a_quadratic_delegates_its_preconditioner_factory_to_the_solve():
+    entries = jnp.array([2.0, 5.0])
+    operator = sx.diag(entries, sx.positive_definite)
+    visited = []
+
+    def preconditioner(a):
+        visited.append(type(a))
+        return a
+
+    method = sx.CG(max_iterations=1, preconditioner=preconditioner)
+    result = sx.compute(sx.quad(sx.inv(operator), jnp.ones(2), method=method))
+    assert visited == [Diagonal]
+    assert result.ok
+    np.testing.assert_allclose(result.value, 1 / 2 + 1 / 5)
+
+
+@pytest.mark.parametrize("method", [sx.CG, sx.GMRES])
+def test_named_quadratic_keeps_the_solve_status_per_rhs(method):
+    operator = sx.diag(jnp.array([2.0, 5.0]), sx.positive_definite)
+    rhs = jnp.array([[1.0, 1.0], [0.0, 1.0]])
+    query = sx.quad(
+        sx.inv(operator), rhs, method=method(rtol=1e-12, max_iterations=1, preconditioner=None)
+    )
+    answer = sx.compute(query)
+    np.testing.assert_array_equal(answer.status, [sx.Status.OK, sx.Status.NOT_CONVERGED])
+    np.testing.assert_allclose(answer.value[0], 0.5)
+    assert jnp.isnan(answer.value[1])
+
+
+def test_quadratic_delegates_a_user_product_method_and_its_key_in_both_derivatives():
+    class RandomScale(Method):
+        pass
+
+    @reduction(Apply, method=RandomScale)
+    def scaled_action(a: Diagonal, vector, key):
+        sign = kernels.rademacher(key, shape=(), dtype=a.dtype)
+        return (1 + 0.5 * sign) * a.matvec(vector)
+
+    rules = sx.rules.default_rules.extend(scaled_action)
+    key = jax.random.key(7)
+    entries = jnp.array([1.5, 2.0])
+    rhs = jnp.array([-1.0, 0.75])
+    scale = 1 + 0.5 * jax.random.rademacher(key, (), dtype=entries.dtype)
+
+    def value(d, b):
+        return sx.compute(sx.quad(sx.diag(d), b, method=RandomScale(), key=key), rules=rules).value
+
+    directions = (jnp.array([0.2, -0.1]), jnp.array([0.3, 0.7]))
+    q, dq = jax.jvp(value, (entries, rhs), directions)
+    expected = (scale * rhs**2, 2 * scale * entries * rhs)
+    np.testing.assert_allclose(q, scale * jnp.vdot(entries, rhs**2))
+    np.testing.assert_allclose(
+        dq, sum(jnp.vdot(g, d) for g, d in zip(expected, directions, strict=True))
+    )
+    for got, want in zip(jax.grad(value, argnums=(0, 1))(entries, rhs), expected, strict=True):
+        np.testing.assert_allclose(got, want)
+
+
+@pytest.mark.parametrize("shape", [(3, 5), (5, 3)])
+def test_rectangular_hutchinson_diagonal_uses_the_same_probes_in_the_pullback(shape):
+    rng = np.random.default_rng(71)
+    a = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
+    weights = rng.normal(size=min(shape)) + 1j * rng.normal(size=min(shape))
+    key, method = jax.random.key(17), sx.Hutchinson(9)
+    z = kernels.rademacher(key, shape=(shape[1], method.probes), dtype=a.dtype)
+    n = min(shape)
+
+    def samples(matrix):
+        return z[:n].conj() * (matrix @ z)[:n]
+
+    def estimate(matrix):
+        return sx.compute(sx.diagonal(sx.dense(matrix), method=method, key=key))
+
+    answer = estimate(a)
+    expected = samples(a)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, expected.mean(axis=1))
+    np.testing.assert_allclose(
+        answer.diagnostics.standard_error, expected.std(axis=1, ddof=1) / np.sqrt(method.probes)
+    )
+    computed = jax.grad(lambda matrix: jnp.vdot(weights, estimate(matrix).value).real)(a)
+    direct = jax.grad(lambda matrix: jnp.vdot(weights, samples(matrix).mean(axis=1)).real)(a)
+    np.testing.assert_allclose(computed, direct, atol=1e-12)
+
+
+@pytest.mark.parametrize("query", [sx.trace, sx.diagonal])
+def test_inverse_estimate_differentiates_the_same_draws_in_their_original_order(query):
+    rng = np.random.default_rng(73)
+    a = jnp.asarray(4 * np.eye(4) + rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
+    weights = 0.6 - 1.2j if query is sx.trace else jnp.asarray([0.5, -0.7j, 1.4, 0.2 + 0.3j])
+    key, method = jax.random.key(11), sx.Hutchinson(5)
+    z = kernels.rademacher(key, shape=(4, method.probes), dtype=a.dtype)
+    rules = sx.rules.default_rules.without("apply_sum")
+
+    def estimate(matrix):
+        inverse_query = query(sx.inv(sx.dense(matrix)), method=method, key=key)
+        value = sx.compute(inverse_query, rules=rules).value
+        return jnp.vdot(weights, value).real
+
+    def reference(matrix):
+        entries = (z.conj() * jnp.linalg.solve(matrix, z)).mean(axis=1)
+        return jnp.vdot(weights, entries.sum() if query is sx.trace else entries).real
+
+    np.testing.assert_allclose(estimate(a), reference(a), atol=1e-12)
+    np.testing.assert_allclose(jax.jit(jax.grad(estimate))(a), jax.grad(reference)(a), atol=1e-12)
+
+
+@pytest.mark.parametrize("query", [sx.trace, sx.diagonal])
+def test_one_probe_returns_the_draw_and_an_undefined_standard_error(query):
+    diagonal = jnp.array([1.0, 3.0, -2.0])
+    answer = sx.compute(query(sx.diag(diagonal), method=sx.Hutchinson(1), key=jax.random.key(2)))
+    assert answer.ok
+    np.testing.assert_array_equal(answer.value, diagonal.sum() if query is sx.trace else diagonal)
+    assert answer.diagnostics.standard_error.shape == answer.value.shape
+    assert np.isnan(answer.diagnostics.standard_error).all()
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_hutchinson_standard_error_scales_with_the_matrix(scale):
+    key, count = jax.random.key(11), 13
+    z = np.asarray(kernels.rademacher(key, shape=(2, count), dtype=np.float64))
+    matrix = sx.dense(jnp.array([[0.0, scale], [scale, 0.0]]))
+    answer = sx.compute(sx.trace(matrix, method=sx.Hutchinson(count), key=key))
+    expected = np.std(2 * z[0] * z[1], ddof=1) / np.sqrt(count)
+    np.testing.assert_allclose(answer.diagnostics.standard_error / scale, expected)
+
+
+@pytest.mark.parametrize(
+    "factory,args", [(sx.Hutchinson, (0,)), (sx.HutchPP, (2,)), (sx.SLQ, (0,)), (sx.SLQ, (2, 0))]
+)
+def test_estimator_settings_refuse_an_empty_sample_or_iteration(factory, args):
+    with pytest.raises(ValueError, match="probe|step"):
+        factory(*args)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_integer_operators_get_a_floating_point_estimator_remedy(backend):
+    if backend == "jax":
+        matrix = jnp.eye(3, dtype=jnp.int32)
+        key = jax.random.key(13)
+    else:
+        torch = pytest.importorskip("torch")
+        matrix = torch.eye(3, dtype=torch.int32)
+        key = torch.tensor(13)
+    with pytest.raises(sx.PlanningError, match="pass a floating-point array"):
+        sx.plan(sx.trace(sx.dense(matrix), method=sx.Hutchinson(3), key=key))
+
+
+@pytest.mark.parametrize("method", [sx.CG, sx.GMRES])
+@pytest.mark.parametrize("backend", ["jax32", "torch32", "jax64"])
+def test_default_iteration_tolerance_uses_the_working_precision(method, backend):
+    matrix = [[2.3, 0.7, -0.1], [0.7, 3.1, 0.2], [-0.1, 0.2, 5.7]]
+    b = [0.3, -1.2, 2.1]
+
+    def solve(a, rhs):
+        query = sx.solve(sx.dense(a, sx.positive_definite), rhs, method=method(preconditioner=None))
+        plan = sx.plan(query)
+        instruction = next(i for i in plan.program.body if i.op in ("gmres", "conjugate_gradient"))
+        expected = 1e-8 if backend == "jax64" else 100 * np.finfo(np.float32).eps
+        assert dict(instruction.static)["rtol"] == expected
+        answer = plan(query)
+        assert answer.ok
+        residual = np.asarray(b) - np.asarray(matrix) @ np.asarray(answer.value)
+        assert np.linalg.norm(residual) <= expected * np.linalg.norm(b)
+
+    if backend == "torch32":
+        torch = pytest.importorskip("torch")
+        previous = torch.get_default_dtype()
+        try:
+            torch.set_default_dtype(torch.float32)
+            solve(torch.tensor(matrix), torch.tensor(b))
+        finally:
+            torch.set_default_dtype(previous)
+    else:
+        with jax.enable_x64(backend == "jax64"):
+            solve(jnp.asarray(matrix), jnp.asarray(b))
+
+
+@pytest.fixture(params=["jax", "torch"])
+def integer_system(request):
+    if request.param == "jax":
+        diagonal = jnp.array([2, 4], dtype=jnp.int16)
+        rhs, key = jnp.ones_like(diagonal), jax.random.key(13)
+        dtype = jnp.asarray(1.0).dtype
+    else:
+        torch = pytest.importorskip("torch")
+        diagonal = torch.tensor([2, 4], dtype=torch.int16)
+        rhs, key = torch.ones_like(diagonal), torch.tensor(13)
+        dtype = torch.tensor(1.0).numpy().dtype
+    return sx.diag(diagonal, sx.positive_definite), rhs, key, dtype
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        sx.CG(rtol=1e-5, preconditioner=None),
+        sx.GMRES(rtol=1e-5, preconditioner=None),
+        sx.LSMR(rtol=1e-5),
+    ],
+    ids=["cg", "gmres", "lsmr"],
+)
+def test_integer_rhs_uses_the_working_precision_of_the_named_solve(integer_system, method):
+    a, rhs, _, dtype = integer_system
+    solve = sx.lstsq if isinstance(method, sx.LSMR) else sx.solve
+    answer = sx.compute(solve(a, rhs, method=method))
+    assert answer.ok
+    assert np.asarray(answer.value).dtype == dtype
+    np.testing.assert_allclose(answer.value, [0.5, 0.25], rtol=1e-5)
+
+
+def test_lanczos_starts_in_the_working_precision_of_an_integer_matrix(integer_system):
+    a, _, key, dtype = integer_system
+    answer = sx.compute(sx.eigvals(a, k=1, method=sx.Lanczos(rtol=1e-5), key=key))
+    assert answer.ok
+    assert np.asarray(answer.value).dtype == dtype
+    np.testing.assert_allclose(answer.value, [4.0], rtol=1e-5)
+
+
+def test_slq_uses_floating_probes_for_an_integer_log_determinant(integer_system):
+    a, _, key, dtype = integer_system
+    answer = sx.compute(sx.logdet(a, method=sx.SLQ(probes=4, steps=2), key=key))
+    assert answer.ok
+    assert np.asarray(answer.value).dtype == dtype
+    np.testing.assert_allclose(answer.value, np.log(8.0), rtol=1e-5)
+
+
+def test_named_queries_keep_the_stored_precision_of_an_integer_inverse():
+    torch = pytest.importorskip("torch")
+    default = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float32)
+        a = sx.inv(sx.diag(torch.tensor([2, 4], dtype=torch.int64), sx.positive_definite))
+        key = torch.tensor(13)
+        answers = sx.compute(
+            (
+                sx.lstsq(a, torch.ones(2, dtype=torch.int16), method=sx.LSMR()),
+                sx.eigvals(a, k=1, method=sx.Lanczos(), key=key),
+                sx.trace(a, method=sx.Hutchinson(4), key=key),
+                sx.logdet(a, method=sx.SLQ(4, steps=2), key=key),
+            )
+        )
+    finally:
+        torch.set_default_dtype(default)
+    expected_values = ([2.0, 4.0], [0.5], 0.75, -np.log(8.0))
+    for answer, expected in zip(answers, expected_values, strict=True):
+        assert answer.ok and answer.value.dtype == torch.float64
+        np.testing.assert_allclose(answer.value, expected)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_hutchpp_splits_the_draws_and_reports_the_residual_standard_error(backend):
+    rng = np.random.default_rng(32)
+    matrix = rng.normal(size=(7, 7)) + 1j * rng.normal(size=(7, 7))
+    if backend == "jax":
+        a, key = jnp.asarray(matrix), jax.random.key(34)
+    else:
+        torch = pytest.importorskip("torch")
+        a, key = torch.tensor(matrix), torch.tensor(34)
+    method = sx.HutchPP(11)
+    count = method.probes // 3
+    first, second = kernels.split_key(key, count=2)
+    sketch = np.asarray(kernels.rademacher(first, shape=(7, count), dtype=matrix.dtype))
+    probes = np.asarray(kernels.rademacher(second, shape=(7, count), dtype=matrix.dtype))
+    basis, _ = np.linalg.qr(matrix @ sketch)
+    residual = probes - basis @ (basis.conj().T @ probes)
+    exact = np.trace(basis.conj().T @ matrix @ basis)
+    samples = np.diag(residual.conj().T @ matrix @ residual)
+
+    estimate = sx.compute(sx.trace(sx.dense(a), method=method, key=key))
+    assert estimate.ok
+    np.testing.assert_allclose(estimate.value, exact + samples.mean(), atol=1e-12)
+    np.testing.assert_allclose(
+        estimate.diagnostics.standard_error, samples.std(ddof=1) / count**0.5
+    )
+
+
+@pytest.mark.parametrize("joint_sample", [False, True])
+def test_hutchpp_holds_its_basis_with_a_joint_sample(joint_sample):
+    def estimate(matrix):
+        a = sx.dense(matrix, sx.positive_definite)
+        query = sx.trace(a, method=sx.HutchPP(6), key=jax.random.key(41))
+        if joint_sample:
+            sample, trace = sx.compute((sx.sample(a, jax.random.key(14)), query))
+            return jnp.sum(sample.value) + trace.value
+        return sx.compute(query).value
+
+    assert np.isfinite(jax.grad(estimate)(jnp.eye(4))).all()
+
+
+def test_slq_rejects_a_nonfinite_start(monkeypatch):
+    draw = kernels.rademacher
+
+    def nonfinite(key, *, shape, dtype):
+        return draw(key, shape=shape, dtype=dtype) * float("nan")
+
+    monkeypatch.setattr(kernels, "rademacher", nonfinite)
+    a = sx.linear(lambda x: x, (3, 3), np.float64, sx.positive_definite)
+    answer = sx.compute(sx.logdet(a, method=sx.SLQ(2, steps=3), key=jax.random.key(17)))
+    assert answer.status == sx.Status.UNRESOLVED
+    assert np.isnan(answer.value)
+
+
+def test_slq_rejects_a_nonpositive_quadrature_node():
+    a = sx.diag(jnp.array([-3.0, 2.0]), sx.positive_definite)
+    answer = sx.compute(sx.logdet(a, method=sx.SLQ(4, steps=2), key=jax.random.key(31)))
+    assert answer.status == sx.Status.UNRESOLVED
+    assert np.isnan(answer.value)
+
+
+def test_slq_inherits_the_status_of_its_action():
+    @reduction(Apply)
+    def guarded_action(a: Diagonal, vector):
+        return guard(a.matvec(vector), check(kernels.abs(vector[0]) > 2, sx.Status.VIOLATED))
+
+    a = sx.diag(jnp.array([1.0, 2.0]), sx.positive_definite)
+    query = sx.logdet(a, method=sx.SLQ(4, steps=2), key=jax.random.key(25))
+    answer = sx.compute(query, rules=Rules((logdet_slq, guarded_action)))
+    assert answer.status == sx.Status.VIOLATED
+    assert np.isnan(answer.value)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_slq_matches_each_probe_of_the_exact_matrix_log_at_full_order(backend):
+    matrix = np.array([[3.0, 0.2j, 0.7], [-0.2j, 4.0, 0.3j], [0.7, -0.3j, 2.0]])
+    if backend == "jax":
+        a, key = jnp.asarray(matrix), jax.random.key(5)
+    else:
+        torch = pytest.importorskip("torch")
+        a, key = torch.tensor(matrix), torch.tensor(5)
+    method = sx.SLQ(13, steps=3)
+    z = np.asarray(kernels.rademacher(key, shape=(3, method.probes), dtype=matrix.dtype))
+    values, basis = np.linalg.eigh(matrix)
+    samples = np.log(values) @ np.abs(basis.conj().T @ z) ** 2
+    answer = sx.compute(sx.logdet(sx.dense(a, sx.positive_definite), method=method, key=key))
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, np.mean(samples), atol=1e-12)
+    np.testing.assert_allclose(answer.diagnostics.standard_error, np.std(samples, ddof=1) / 13**0.5)
+
+
+@pytest.mark.parametrize("quantity", [sx.logdet, sx.logabsdet, sx.slogdet])
+def test_slq_derivative_names_the_identity_for_its_derivative_mode(quantity):
+    a = sx.diag(jnp.ones(2), sx.positive_definite)
+    key = jax.random.key(0)
+    for kind in ("derivative", "tangent"):
+        fixed = quantity(a, method=sx.SLQ(2), key=key)
+        quadrature = sx.rules.default_rules.differential(kind, fixed)
+        assert quadrature.proof == "Structax.Derivatives.log_gauss_quadrature"
+        assert "Daleckii–Krein" in quadrature.reference
+        jacobi = sx.rules.default_rules.differential(kind, quantity(a))
+        assert jacobi.proof == (
+            "Structax.Derivatives.logdet"
+            if quantity is sx.logdet
+            else "Structax.Derivatives.slogdet"
+        )
+        for solve in (None, sx.CG()):
+            query = quantity(a, method=sx.SLQ(2, solve=solve, derivative="logdet"), key=key)
+            assert sx.rules.default_rules.differential(kind, query) is jacobi
+
+
+def test_slq_distinguishes_the_fixed_key_and_jacobi_derivatives():
+    key = jax.random.key(0)
+
+    def estimate(t, derivative="quadrature"):
+        a = sx.dense(jnp.array([[2.0, t], [t, 2.0]]), sx.positive_definite)
+        return sx.compute(
+            sx.logdet(a, method=sx.SLQ(1, steps=2, derivative=derivative), key=key)
+        ).value
+
+    t, h = 0.1, 1e-5
+    fixed_key_derivative = (estimate(t + h) - estimate(t - h)) / (2 * h)
+    jacobi = jax.grad(lambda x: estimate(x, "logdet"))(t)
+    assert fixed_key_derivative > 0 > jacobi
+    np.testing.assert_allclose(jacobi, -2 * t / (4 - t**2))
+    forward = jax.jvp(estimate, (t,), (1.0,))[1]
+    reverse = jax.grad(estimate)(t)
+    np.testing.assert_allclose([forward, reverse], fixed_key_derivative, rtol=1e-9)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("inverse", [False, True])
+def test_truncated_complex_slq_differentiates_the_same_draw_on_a_matrix_free_operator(
+    backend, inverse
+):
+    matrix = np.array([[2, 0.5j, 0.3], [-0.5j, 3, 0.2j], [0.3, -0.2j, 5]])
+    direction = np.array([[0.25, 0.3j, 0.2], [-0.3j, -0.4, 0.5j], [0.2, -0.5j, 0.1]])
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        matrix, direction = torch.tensor(matrix), torch.tensor(direction)
+        key = torch.tensor(3)
+    else:
+        matrix, direction = jnp.asarray(matrix), jnp.asarray(direction)
+        key = jax.random.key(3)
+
+    def product(v, m):
+        return m @ v
+
+    def estimate(entries):
+        a = sx.linear(product, (3, 3), entries.dtype, sx.positive_definite, inputs=(entries,))
+        solver = sx.CG(rtol=1e-13, preconditioner=None) if inverse else None
+        method = sx.SLQ(3, steps=2, solve=solver)
+        return sx.compute(
+            sx.logdet(sx.inv(a) if inverse else a, method=method, key=key),
+            limits=sx.Limits(form=0),
+        ).value
+
+    h = 1e-5
+    difference = (estimate(matrix + h * direction) - estimate(matrix - h * direction)) / (2 * h)
+    if backend == "torch":
+        matrix.requires_grad_()
+        gradient = torch.autograd.grad(estimate(matrix), matrix)[0]
+        reverse = torch.real((gradient.conj() * direction).sum())
+        forward = torch.func.jvp(estimate, (matrix,), (direction,))[1].detach()
+        torch.testing.assert_close(gradient, gradient.mH)
+    else:
+        gradient = jax.jit(jax.grad(estimate))(matrix)
+        reverse = jnp.real(jnp.sum(gradient * direction))
+        forward = jax.jvp(jax.jit(estimate), (matrix,), (direction,))[1]
+        np.testing.assert_allclose(gradient, gradient.conj().T, atol=1e-12)
+    np.testing.assert_allclose([float(forward), float(reverse)], float(difference), atol=1e-8)
+
+
+@pytest.mark.parametrize("quantity", [sx.logdet, sx.logabsdet, sx.slogdet])
+def test_fixed_key_slq_differentiates_an_inverse_in_the_coefficient(quantity):
+    key = jax.random.key(13)
+    base = sx.diag(jnp.array([1.5, 3.0, 2.5]), sx.positive_definite)
+
+    def value(entries):
+        coefficient = sx.inv(sx.diag(entries, sx.positive_definite)) + base
+        query = quantity(coefficient, method=sx.SLQ(4, steps=2), key=key)
+        result = sx.compute(query, limits=sx.Limits(form=0)).value
+        return result[0] + result[1] if quantity is sx.slogdet else result
+
+    entries = jnp.array([1.1, 2.1, 1.7])
+    direction = jnp.array([-0.1, 0.3, 0.7])
+    h = 1e-5
+    difference = (value(entries + h * direction) - value(entries - h * direction)) / (2 * h)
+    reverse = jax.grad(value)(entries) @ direction
+    forward = jax.jvp(value, (entries,), (direction,))[1]
+    np.testing.assert_allclose([forward, reverse], difference, atol=1e-8)
+
+
+@pytest.mark.parametrize("compose", [sx.block_diag, sx.kron])
+def test_fixed_key_slq_differentiates_inverses_inside_direct_sums_and_kronecker_products(compose):
+    key = jax.random.key(2)
+
+    def estimate(d):
+        first = sx.inv(sx.diag(d, sx.positive_definite))
+        second = sx.diag(d + 1, sx.positive_definite)
+        query = sx.logdet(compose(first, second), method=sx.SLQ(3, steps=2), key=key)
+        return sx.compute(query, limits=sx.Limits(form=0)).value
+
+    d, v = jnp.array([2.0, 3.0]), jnp.array([0.3, -0.1])
+    h = 1e-5
+    difference = (estimate(d + h * v) - estimate(d - h * v)) / (2 * h)
+    np.testing.assert_allclose(jax.jvp(estimate, (d,), (v,))[1], difference, atol=1e-9)
+    np.testing.assert_allclose(jax.grad(estimate)(d) @ v, difference, atol=1e-9)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_an_unused_slq_estimate_does_not_require_a_surrogate_gradient(backend):
+    def objective(entries, rhs, key):
+        a = sx.diag(entries, sx.positive_definite)
+        queries = sx.solve(a, rhs), sx.logdet(a, method=sx.SLQ(1, steps=2), key=key)
+        return sx.compute(queries)[0].value.sum()
+
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        d = torch.tensor([2.0, 3.0], dtype=torch.float64, requires_grad=True)
+        objective(d, torch.ones_like(d), torch.tensor(1)).backward()
+        actual = d.grad
+    else:
+        d = jnp.array([2.0, 3.0])
+
+        def solve_loss(entries):
+            return objective(entries, jnp.ones_like(d), jax.random.key(1))
+
+        actual = jax.jit(jax.grad(solve_loss))(d)
+        np.testing.assert_allclose(jax.jvp(solve_loss, (d,), (d,))[1], -5 / 6)
+    np.testing.assert_allclose(actual, [-0.25, -1 / 9])
+
+
+def test_slq_uses_the_exact_jacobi_gradient():
+    a = jnp.array([[4.0, 0.3, 0.5], [0.3, 2.0, 0.4], [0.5, 0.4, 3.0]])
+
+    def logdet(matrix):
+        op = sx.dense(matrix, sx.positive_definite)
+        return sx.compute(
+            sx.logdet(op, method=sx.SLQ(1, steps=1, derivative="logdet"), key=jax.random.key(9))
+        ).value
+
+    np.testing.assert_allclose(jax.grad(logdet)(a), jnp.linalg.inv(a).T, atol=1e-12)
+
+
+def test_slq_refuses_a_jacobi_gradient_that_would_exceed_the_forming_limit():
+    def logdet(matrix):
+        a = sx.linear(
+            lambda v, m: m @ v, matrix.shape, matrix.dtype, sx.positive_definite, inputs=(matrix,)
+        )
+        query = sx.logdet(a, method=sx.SLQ(3, steps=2, derivative="logdet"), key=jax.random.key(4))
+        return sx.compute(query, limits=sx.Limits(form=1)).value
+
+    matrix = jnp.diag(jnp.array([2.0, 3.0, 4.0]))
+    assert jnp.isfinite(logdet(matrix))
+    with pytest.raises(sx.Unsupported, match="No admissible derivative for LogDet"):
+        jax.grad(logdet)(matrix)
+
+
+@pytest.mark.parametrize("expression", ["product", "weighted sum", "inverse"])
+def test_estimator_routes_a_named_solve_only_to_the_inverse(expression):
+    key, count = jax.random.key(21), 7
+    matrix = jnp.array([[3.0, 0.4], [0.4, 2.0]])
+    other = jnp.array([[-0.3, 0.7], [1.1, 2.0]])
+    inverse = sx.inv(sx.dense(matrix, sx.positive_definite))
+    z = jax.random.rademacher(key, (2, count), jnp.float64)
+    inner = sx.CG(rtol=1e-13, preconditioner=None)
+    if expression == "product":
+        operator = inverse @ sx.dense(other)
+        images = jnp.linalg.solve(matrix, other @ z)
+    elif expression == "weighted sum":
+        operator = 2.5 * inverse - 0.75 * sx.dense(other)
+        images = 2.5 * jnp.linalg.solve(matrix, z) - 0.75 * (other @ z)
+    else:
+        operator, inner = inverse, None
+        images = jnp.linalg.solve(matrix, z)
+
+    query = sx.trace(operator, method=sx.Hutchinson(count, solve=inner), key=key)
+    plan = sx.plan(query)
+    answer = plan(query)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, jnp.sum(z * images, axis=0).mean(), rtol=1e-12)
+    assert ("conjugate_gradients" in plan.explain()) == (inner is not None)
+    if inner is None:
+        assert "cholesky" in plan.explain()
+
+
+@pytest.mark.parametrize(
+    "quantity,method",
+    [
+        (sx.trace, sx.Hutchinson),
+        (sx.diagonal, sx.Hutchinson),
+        (sx.trace, sx.HutchPP),
+        (sx.logdet, sx.SLQ),
+    ],
+)
+def test_estimate_inherits_nonconvergence_of_its_inner_solve(quantity, method):
+    matrix = jnp.diag(jnp.array([1.0, 2.0, 4.0, 8.0]))
+    inverse = sx.inv(sx.dense(matrix, sx.positive_definite))
+    cg = sx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
+    query = quantity(inverse, method=method(6, solve=cg), key=jax.random.key(25))
+    answer = sx.compute(query)
+    assert answer.status == sx.Status.NOT_CONVERGED
+    assert np.isnan(answer.value).all()
+
+
+@pytest.mark.parametrize(
+    "quantity", ["inverse trace", "inverse diagonal", "logdet", "inverse logdet"]
+)
+def test_nested_estimator_jvp_and_vjp_pair_the_same_complex_probes(quantity):
+    rng = np.random.default_rng(41)
+    matrix, direction = (
+        jnp.asarray(rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4))) for _ in range(2)
+    )
+    matrix = matrix @ matrix.conj().T + 2 * jnp.eye(4)
+    cg = sx.CG(rtol=1e-13, preconditioner=None)
+    key, count = jax.random.key(19), 5
+    z = jax.random.rademacher(key, (4, count), jnp.float64).astype(matrix.dtype)
+    solved = jnp.linalg.solve(matrix, z)
+
+    def value(a):
+        op = sx.dense(a, sx.positive_definite)
+        if quantity.startswith("inverse"):
+            op = sx.inv(op)
+        if quantity.endswith("logdet"):
+            query = sx.logdet(
+                op, method=sx.SLQ(count, steps=2, solve=cg, derivative="logdet"), key=key
+            )
+        else:
+            estimator = sx.trace if quantity == "inverse trace" else sx.diagonal
+            query = estimator(op, method=sx.Hutchinson(count, solve=cg), key=key)
+        return sx.compute(query).value
+
+    if quantity == "logdet":
+        expected = jnp.vdot(solved, direction @ z).real / count
+    elif quantity == "inverse logdet":
+        expected = -jnp.vdot(z, direction @ solved).real / count
+    else:
+        images = -jnp.linalg.solve(matrix, direction @ solved)
+        diagonal = (z.conj() * images).mean(axis=1)
+        expected = diagonal.sum() if quantity == "inverse trace" else diagonal
+
+    _, tangent = jax.jvp(value, (matrix,), (direction,))
+    np.testing.assert_allclose(tangent, expected, rtol=2e-10, atol=2e-11)
+    bar = jnp.asarray(rng.normal(size=expected.shape))
+    if jnp.iscomplexobj(expected):
+        bar = bar + 1j * rng.normal(size=bar.shape)
+    gradient = jax.grad(lambda a: jnp.vdot(bar, value(a)).real)(matrix)
+    np.testing.assert_allclose(
+        jnp.sum(gradient * direction).real, jnp.vdot(bar, tangent).real, rtol=2e-10, atol=2e-11
+    )
+
+
+@pytest.mark.parametrize("position", ["whole", "factor", "term"])
+def test_named_solve_on_a_distributed_inverse_reaches_the_estimator(position):
+    a = sx.dense(jnp.array([[3.0, 0.4], [0.4, 2.0]]), sx.positive_definite)
+    b = sx.dense(jnp.array([[2.5, 0.7], [0.7, 1.8]]), sx.positive_definite)
+    inverse = sx.inv(sx.kron(a, b))
+    other = sx.dense(jnp.diag(jnp.array([1.0, 1.3, 1.5, 1.8])))
+    if position == "factor":
+        operator = inverse @ other
+    elif position == "term":
+        operator = other + 2 * inverse
+    else:
+        operator = inverse
+    cg = sx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
+    query = sx.trace(operator, method=sx.Hutchinson(4, solve=cg), key=jax.random.key(3))
+    plan = sx.plan(query)
+    answer = plan(query)
+    assert answer.status == sx.Status.NOT_CONVERGED
+    assert np.isnan(answer.value)
+    steps = [
+        line
+        for line in plan.explain().splitlines()
+        if line.strip().startswith("conjugate_gradients  (")
+    ]
+    assert len(steps) == 1
+    if position == "whole":
+        assert "(K)" in steps[0]
+
+
+@pytest.mark.parametrize("kronecker", [False, True])
+def test_permutation_after_an_inverse_preserves_the_coefficient_of_cg(kronecker):
+    matrix = jnp.array([[3.0, 0.2], [0.2, 2.0]])
+    a = sx.dense(matrix, sx.positive_definite)
+    if kronecker:
+        b = jnp.array([[2.0, 0.4], [0.4, 1.5]])
+        a = sx.kron(a, sx.dense(b, sx.positive_definite))
+        matrix = jnp.kron(matrix, b)
+    indices = jnp.arange(matrix.shape[0] - 1, -1, -1, dtype=jnp.int32)
+    key, count = jax.random.key(4), 5
+    method = sx.Hutchinson(count, solve=sx.CG(rtol=1e-13, preconditioner=None))
+    z = jax.random.rademacher(key, (matrix.shape[0], count), jnp.float64)
+    expected = jnp.sum(z * jnp.linalg.solve(matrix, z[indices]), axis=0).mean()
+    for permutation in (sx.permutation(indices), sx.dense(jnp.eye(matrix.shape[0])[indices])):
+        query = sx.trace(sx.inv(a) @ permutation, method=method, key=key)
+        answer = sx.compute(query)
+        assert answer.ok
+        np.testing.assert_allclose(answer.value, expected, rtol=2e-12)
+
+
+@pytest.mark.parametrize("iterations", [None, 0])
+def test_explicit_inverse_solves_its_coefficient_when_a_term_is_an_inverse(iterations):
+    a = jnp.array([[3.0, 0.2], [0.2, 2.0]])
+    diagonal = jnp.array([2.0, 3.0])
+    coefficient = sx.assume(
+        sx.dense(a, sx.positive_definite) + sx.inv(sx.diag(diagonal, sx.positive_definite)),
+        sx.positive_definite,
+    )
+    key, count = jax.random.key(3), 5
+    method = sx.Hutchinson(count, solve=sx.CG(max_iterations=iterations, preconditioner=None))
+    query = sx.trace(sx.inv(coefficient), method=method, key=key)
+    plan = sx.plan(query, limits=sx.Limits(form=4))
+    answer = plan(query)
+    assert any(i.op == "conjugate_gradient" for i in plan.program.body)
+    if iterations == 0:
+        assert answer.status == sx.Status.NOT_CONVERGED
+        assert np.isnan(answer.value)
+    else:
+        z = jax.random.rademacher(key, (2, count), jnp.float64)
+        expected = jnp.sum(z * jnp.linalg.solve(a + jnp.diag(1 / diagonal), z), axis=0).mean()
+        assert answer.ok
+        np.testing.assert_allclose(answer.value, expected, rtol=2e-12)
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
+    a = jnp.array([[3.0, 0.4], [0.4, 2.0]])
+    b = jnp.array([[2.5, 0.7], [0.7, 1.8]])
+    cg = sx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
+    estimator = sx.SLQ(4, steps=3, solve=cg, derivative="logdet")
+    key = jax.random.key(3)
+
+    def queries(x):
+        coefficient = sx.kron(sx.dense(x, sx.positive_definite), sx.dense(b, sx.positive_definite))
+        logdet = sx.logdet(coefficient, method=estimator, key=key)
+        return (sx.solve(coefficient, jnp.ones(4)), logdet) if joint else (logdet,)
+
+    def value(x):
+        return sx.compute(queries(x))[-1].value
+
+    primal, tangent = jax.jvp(value, (a,), (jnp.ones_like(a),))
+    assert np.isfinite(primal)
+    assert np.isnan(tangent)
+    assert np.isnan(jax.grad(value)(a)).all()
+
+    workload = queries(a)
+    plan = sx.plan(workload)
+    _, arrays = split(workload)
+    records = run(plan.program, arrays, plan.backend)
+    roots = records[: len(workload)]
+    held = tuple(r.value for r in records[len(workload) :])
+    fixed = (*arrays, *held, *(r.value for r in roots))
+    directions = tuple(jnp.ones_like(arrays[i]) for i in plan.forward.floating)
+    seeds = tuple(jnp.ones_like(r.value) for r in roots)
+    masks = tuple(r.status == sx.Status.OK for r in roots)
+    for program, inputs in (
+        (plan.forward.program, (*fixed, *directions)),
+        (plan.reverse.scalar_program, (*fixed, *seeds, *masks, *arrays)),
+    ):
+        assert run(program, inputs, plan.backend)[-1].status == sx.Status.NOT_CONVERGED
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        sx.CG,
+        sx.GMRES,
+        sx.LSMR,
+        sx.Lanczos,
+        sx.LOBPCG,
+        sx.TaylorExp,
+        sx.LanczosFunction,
+        sx.Arnoldi,
+        sx.ADI,
+        sx.CyclicReduction,
+    ],
+)
+def test_user_named_iterations_check_their_tolerance(method):
+    for invalid in (True, -1, np.inf, np.nan):
+        with pytest.raises(ValueError, match="rtol"):
+            method(rtol=invalid)
+
+
+@pytest.mark.parametrize("method", [sx.ADI, sx.CyclicReduction])
+def test_extended_iterations_check_absolute_tolerance(method):
+    for invalid in (True, -1, np.inf, np.nan):
+        with pytest.raises(ValueError, match="atol"):
+            method(atol=invalid)
+
+
+@pytest.mark.parametrize(
+    "method, name",
+    [
+        (sx.TaylorExp, "max_terms"),
+        (sx.TaylorExp, "scale"),
+        (sx.LanczosFunction, "steps"),
+        (sx.Arnoldi, "subspace"),
+        (sx.Arnoldi, "restarts"),
+        (sx.ADI, "max_iterations"),
+    ],
+)
+def test_extended_iterations_normalize_counts_and_tolerances(method, name):
+    for invalid in (True, 0, 1.5):
+        with pytest.raises(ValueError, match=name):
+            method(**{name: invalid})
+    setting = method(**{name: np.int64(2), "rtol": Fraction(1, 1000)})
+    assert type(getattr(setting, name)) is int
+    assert type(setting.rtol) is float and setting.rtol == 0.001
+
+
+@pytest.mark.parametrize("estimator", [sx.Hutchinson, sx.HutchPP, sx.SLQ])
+def test_stochastic_probe_counts_are_integers(estimator):
+    with pytest.raises(ValueError, match="probes"):
+        estimator(3.5)
+
+
+def test_non_native_numeric_settings_use_the_same_plan_and_run():
+    method = sx.CG(rtol=Fraction(1, 1000), max_iterations=np.int64(2), preconditioner=None)
+    assert type(method.rtol) is float and type(method.max_iterations) is int
+    matrix = sx.dense(jnp.diag(jnp.array([2.0, 4.0])), sx.positive_definite)
+    rhs = jnp.ones(2)
+    query = sx.solve(matrix, rhs, method=method)
+    native = sx.solve(matrix, rhs, method=sx.CG(rtol=0.001, max_iterations=2, preconditioner=None))
+    assert sx.plan(query) is sx.plan(native)
+    np.testing.assert_allclose(sx.compute(query).unwrap(), [0.5, 0.25], rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", [sx.Nystrom, sx.PivotedCholesky])
+def test_low_rank_preconditioners_normalize_rank_and_shift(method):
+    specification = method(np.int64(2), shift=Fraction(1, 4))
+    assert type(specification.rank) is int and type(specification.shift) is float
+    assert specification.shift == 0.25
+
+
+@pytest.mark.parametrize("method", [sx.Hutchinson, sx.HutchPP, sx.SLQ])
+def test_estimators_reject_unknown_solve_specifications_on_construction(method):
+    with pytest.raises(ValueError, match="solve must be"):
+        method(4, solve="typo")
+
+
+@pytest.mark.parametrize(
+    "method,setting",
+    [(sx.CG, 1), (sx.GMRES, sx.Nystrom(1)), (sx.LOBPCG, "typo"), (sx.Approx, object())],
+)
+def test_methods_reject_invalid_preconditioners_on_construction(method, setting):
+    with pytest.raises(ValueError, match="preconditioner"):
+        method(preconditioner=setting)
+
+
+def test_eigenpair_selection_is_static():
+    with pytest.raises(ValueError, match="which"):
+        sx.eigenpairs(sx.diag(np.ones(2)), which=np.array(["largest"]))
+
+
+@pytest.mark.parametrize("inverse", [False, True])
+@pytest.mark.parametrize("solver", [None, sx.CG(rtol=1e-13, preconditioner=None)])
+@pytest.mark.parametrize("derivative", ["quadrature", "logdet"])
+def test_slq_solver_and_derivative_modes_are_independent(inverse, solver, derivative):
+    matrix = jnp.array([[2.0, 0.3, -0.2], [0.3, 3.0, 0.1], [-0.2, 0.1, 5.0]])
+    direction = jnp.array([[0.1, 0.2, 0.0], [0.2, -0.3, 0.4], [0.0, 0.4, 0.2]])
+    key, count = jax.random.key(6), 2
+    method = sx.SLQ(count, steps=2, solve=solver, derivative=derivative)
+
+    def query(entries, method=method):
+        a = sx.dense(entries, sx.positive_definite)
+        return sx.logdet(sx.inv(a) if inverse else a, method=method, key=key)
+
+    def estimate(entries):
+        return sx.compute(query(entries)).unwrap()
+
+    # Selecting a derivative never changes the primal estimate.
+    default = sx.compute(query(matrix, sx.SLQ(count, steps=2, solve=solver))).unwrap()
+    np.testing.assert_allclose(estimate(matrix), default, atol=1e-12)
+    if derivative == "quadrature":
+        h = 1e-5
+        expected = (estimate(matrix + h * direction) - estimate(matrix - h * direction)) / (2 * h)
+    elif solver is None:
+        expected = jnp.trace(jnp.linalg.solve(matrix, direction)) * (-1 if inverse else 1)
+    else:
+        z = jax.random.rademacher(key, (3, count), jnp.float64)
+        solved = jnp.linalg.solve(matrix, z)
+        expected = jnp.vdot(solved, direction @ z) / count * (-1 if inverse else 1)
+    forward = jax.jvp(estimate, (matrix,), (direction,))[1]
+    reverse = jnp.vdot(jax.grad(estimate)(matrix), direction)
+    np.testing.assert_allclose([forward, reverse], expected, rtol=2e-7, atol=1e-9)
+    primal = sx.plan(query(matrix))
+    assert ("conjugate_gradients" in primal.explain()) == (inverse and solver is not None)
+
+
+@pytest.mark.parametrize("derivative", ["exact", "jacobi", None, 1, []])
+def test_slq_rejects_unknown_derivative_modes(derivative):
+    with pytest.raises(ValueError, match='SLQ derivative must be "quadrature" or "logdet"'):
+        sx.SLQ(2, derivative=derivative)
+
+
+def test_slq_solve_accepts_only_methods_or_none():
+    with pytest.raises(ValueError, match="solve must be a method or None"):
+        sx.SLQ(2, solve="exact")

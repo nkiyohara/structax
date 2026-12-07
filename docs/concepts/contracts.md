@@ -1,0 +1,100 @@
+# Contracts
+
+Structax keeps seven promises to you, across planning, running and differentiation.
+Each is one line here. Open **Details** for the precise statement, and follow the link
+for examples.
+
+1. **It solves the problem you wrote.** No jitter, truncation, symmetrization or silent
+   switch to an approximation.
+
+    ??? info "Details"
+
+        Structax never changes the mathematical problem unless you wrote the change into
+        the expression or named the method. Iterative and randomized methods (`CG`,
+        `MINRES`, `GMRES`, `Lanczos`, `Hutchinson`, `HutchPP`, `XTrace`, `XDiag`, `SLQ`)
+        run only when you select them or allow them with `sx.Approx()`. Damping in
+        `structax.curvature` is added only when you pass `damping`.
+
+2. **Properties are your promises.** Plans depend on structure and promises, never on the
+   numbers in your arrays.
+
+    ??? info "Details"
+
+        A property such as `sx.positive_definite` is a promise the planner takes on
+        trust. A plan checks a promise when its own work makes that free (a Cholesky
+        factorization confirms definiteness), reports a false one as `VIOLATED`, and
+        lists the promises it relied on unchecked in `plan.relied_on`. See
+        [promises](../guide/results-and-failures.md#promises).
+
+3. **Every answer has a status.** A value that is not `OK` is NaN, zero for an integer,
+   or false for a boolean.
+
+    ??? info "Details"
+
+        A checked direct solve (`check=True`, the default) is `OK` only when its
+        normwise backward error
+        $\lVert b - Kx \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)$ is at
+        the level of rounding, with $K$ applied as you wrote it and $\lVert K \rVert$
+        bounded from its structure. If the planner cannot check the residual against the
+        original operator, it refuses the checked solve. With `check=False`, `OK` reports
+        the retained kernel checks and does not certify the backward error. A named
+        iteration is held to its own stopping tolerance on the same operator. Probe
+        estimators report sampling diagnostics such as `standard_error`, and the error of
+        SLQ also includes finite quadrature error. See
+        [results and failures](../guide/results-and-failures.md).
+
+4. **Memory is bounded, and cost is known first.** No matrix is formed beyond your
+   limits, and a plan over a limit is refused before it runs.
+
+    ??? info "Details"
+
+        By default a plan may form no matrix with more entries than the largest input
+        array, and forms one through its shorter side. This limit does not bound every
+        output or workspace array; `Limits.memory` caps the plan's stored entries.
+        `sx.cost` gives the cost of a plan before anything runs, and a plan over
+        `sx.Limits(form=..., memory=..., flops=...)` is refused, never replaced; the error
+        lists options that would work. Explicit `sx.to_dense(a)` allows up to 1,000,000
+        formed entries by default (8 MB in float64), and an explicit `limits` is honored
+        unchanged. See [planning and limits](../guide/planning-and-limits.md).
+
+5. **Derivatives are derivatives of the mathematics.** No factorization and no iteration
+   is differentiated, except the chosen root of a sample.
+
+    ??? info "Details"
+
+        The derivative of a query is the derivative of the quantity it names, stated as
+        further queries: the derivative of a solve is another solve with the same
+        factors. The one exception is `sample`, whose value is defined by the square root
+        the plan chose, so its derivative differentiates that factorization. Linear
+        estimators such as `Hutchinson` differentiate their own draw from the same key.
+        `HutchPP`, `XTrace` and `XDiag` hold their random orthonormal sketch bases fixed,
+        never differentiating QR; their derivatives are unbiased estimates of the
+        mathematical derivative on the same key and basis. An `SLQ` log determinant
+        differentiates the finite Gauss quadrature for its probes; with
+        `derivative="logdet"`, `solve=None` uses Jacobi's formula exactly and
+        `solve=method` estimates it on the same probes. A direction that breaks a promise
+        is outside the contract, but forward and reverse mode remain transposes on every
+        direction. See [derivatives](../guide/derivatives.md).
+
+6. **It explains itself.** A plan names its rules and their sources, and a failure to plan
+   says what is missing and what would work.
+
+    ??? info "Details"
+
+        `sx.explain` prints the rule tree, each rule's statement, its published source
+        and its Lean theorem, and the promises verified and relied on. A
+        `PlanningError` lists the missing pieces and options that the planner has tried.
+        See [how it works](how-it-works.md).
+
+7. **It is deterministic.** The same structure, rules and limits give the same plan, and
+   randomness comes only from keys you pass.
+
+    ??? info "Details"
+
+        Plans are cached by structure, so a plan is built once and reused for new values,
+        under `jax.jit` and in loops. Every randomized method and `sample` takes an
+        explicit key, and the same key gives the same draws.
+
+Every rule behind these contracts states an identity, and each one cites a Lean 4
+theorem: see [Lean proofs](lean-proofs.md) and the full
+[table of rules and theorems](rules-and-theorems.md).

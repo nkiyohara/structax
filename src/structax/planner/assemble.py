@@ -1,0 +1,448 @@
+"""Joining the chosen candidates into one program."""
+
+from dataclasses import dataclass, field
+
+from .. import checks, kernels, methods
+from ..answers import Status
+from ..errors import PlanningError, Unsupported
+from ..ir import Builder, Instruction, Output, Program, Region, Value, check, guard
+from ..ir.trace import current
+from ..operators import Factored, Stack, coefficient, operators_in
+from ..queries import Apply, LeastSquares
+from ..rules import shapes
+from ..rules.core import Joint, Rule
+from ..rules.spectral import kept_singular_values, singular_parts
+from .goals import Candidate, Form, Goal, Graph, answer_call, make_query, operand
+from .structure import join, split
+
+
+@dataclass(frozen=True)
+class Assembled:
+    """A plan as a program, together with the forms it chose.
+
+    The program's results are the answers, one per query, followed by one result for
+    each array of each chosen form, with its own status; `forms` gives, for each chosen
+    form goal, the operator's structure and the positions of its arrays among those results.
+    `requested_forms` are the forms the answers asked for, as instantiated, including
+    those hoisted out of loops. When a stronger form serves a request, it is the one
+    recorded, and forms used only to build it are not. These are what `sx.factor` keeps
+    and what `cost` charges to its factor row.
+    `held` gives the producer and residual positions for each root and each call to
+    which its differential delegates, identified by the path of delegating differential rules.
+    """
+
+    graph: Graph
+    choice: dict[Goal, Candidate]
+    program: Program
+    forms: dict
+    requested_forms: frozenset[Form]
+    checks: tuple[Instruction, ...]
+    held: tuple[dict[tuple[Rule, ...], tuple[Candidate, dict[str, int]]], ...] = field(default=())
+
+
+def assemble(graph: Graph, choice: dict[Goal, Candidate]) -> Assembled:
+    """The program for a choice of candidates in the graph.
+
+    Every candidate is replayed into one builder: its parameters are bound to the
+    arrays it is used on, and each hole to the result of the candidate chosen for that
+    goal, so equal instructions merge. Regions are rebuilt in the same builder, which
+    is when a factorization asked for inside a loop moves out of it. A `Factored`
+    operator contributes its stored form, with its status as a guard on every leaf.
+    Each root's status is the worst of the guards of its value, and its value is NaN
+    where that is not `OK`. The program is then checked against the limits; a plan
+    over a limit is refused, with its cost.
+    """
+    builder = Builder(graph.inputs, default_dtype=graph.default_dtype)
+    with builder:
+        assembled = Fragments(builder, graph, choice).finish()
+    check_limits(graph, assembled.program)
+    return assembled
+
+
+def exceeds_work_limits(limits, work):
+    return (limits.flops is not None and work.flops > limits.flops) or (
+        limits.memory is not None and work.memory > limits.memory
+    )
+
+
+def check_limits(graph, program):
+    """Enforce the resource limits on the instructions of the finished program."""
+    if graph.limits.flops is None and graph.limits.memory is None:
+        return
+    if exceeds_work_limits(graph.limits, program.work):
+        from .diagnose import planning_error
+
+        raise planning_error(graph, work=program.work)
+
+
+def components(value):
+    """The SSA values of a single- or multiple-output instruction or query."""
+    return value if isinstance(value, tuple) else (value,)
+
+
+class Fragments:
+    """Instantiate the selected fragments into a common builder and share their calls."""
+
+    def __init__(self, builder, graph, choice):
+        self.builder = builder
+        self.graph = graph
+        self.choice = choice
+        self.calls = {}
+        self.forms = {}
+        self.requested_forms = set()
+        self.norm_directions = {}
+        self.held = {}
+
+    def finish(self):
+        """Assemble root answers and retained factor arrays into this builder."""
+        roots = self.graph.roots
+        answers = [self.instantiate(self.choice[g], args) for g, args in roots]
+        results, checked = [], []
+        for index, ((goal, actuals), result) in enumerate(zip(roots, answers, strict=True)):
+            query = make_query(goal, actuals)
+            statuses = tuple(
+                dict.fromkeys(
+                    op.status for op in operators_in(query.operator) if isinstance(op, Factored)
+                )
+            )
+            if statuses:
+                parts = tuple(guard(v, *statuses) for v in components(result.value))
+                value = parts if isinstance(result.value, tuple) else parts[0]
+                result = self.builder.result(value, result.diagnostics, columns=result.status.shape)
+            if self.graph.check:
+                start = len(self.builder.body)
+                result = self.checked(query, result, index)
+                checked.extend(self.builder.body[start:])
+            values = components(result.value)
+            if any(v.guards for v in values):
+                valid = kernels.eq(result.status, int(Status.OK))
+                masked = tuple(
+                    kernels.where(
+                        valid,
+                        v,
+                        kernels.constant(
+                            value=0 if v.dtype.kind in "biu" else float("nan"), dtype=v.dtype
+                        ),
+                    )
+                    for v in values
+                )
+                value = masked if isinstance(result.value, tuple) else masked[0]
+                result = Output(value, result.status, result.diagnostics)
+            results.append(result)
+        forms = {}
+        positions = {}
+        primal = self.builder.finish(results)
+        live = {out for ins in primal.body for out in ins.outputs}
+        live.update(v for result in primal.results for v in components(result.value))
+        for goal, form in self.forms.items():
+            structure, leaves = split(form, backend=goal.operators.structure.backend)
+            if not any(v in live for v in leaves):
+                continue
+            for value in leaves:
+                if value not in positions:
+                    positions[value] = len(results)
+                    results.append(self.builder.result(value))
+            forms[goal] = structure, tuple(positions[v] for v in leaves)
+        held = self._retained(roots, positions, results)
+        program = self.builder.finish(results)
+        live_checks = set(checked)
+        return Assembled(
+            self.graph,
+            self.choice,
+            program,
+            forms,
+            frozenset(self.requested_forms.intersection(forms)),
+            tuple(ins for ins in program.body if ins in live_checks),
+            held,
+        )
+
+    def _retained(self, roots, positions, results):
+        """Keep residuals for exactly the selected calls named by a differential."""
+        delegating = {}
+        for rule in self.graph.rules:
+            if rule.via is not None:
+                for kind in rule.query_types:
+                    delegating.setdefault(kind, set()).add(rule.kind)
+
+        def visit(goal, args, path, ancestors, records):
+            candidate = self.choice.get(goal)
+            key = candidate, args
+            if key not in self.calls or key in ancestors:
+                return
+            indices = {}
+            for name, value in self.held.get(key, {}).items():
+                if value not in positions:
+                    positions[value] = len(results)
+                    results.append(self.builder.result(value))
+                indices[name] = positions[value]
+            records[path] = candidate, indices
+            if goal.query in delegating:
+                query = make_query(goal, args)
+                kinds = (path[-1].kind,) if path else sorted(delegating[goal.query])
+                for kind in kinds:
+                    try:
+                        rule = self.graph.rules.differential(kind, query, producer=candidate.rule)
+                    except Unsupported:
+                        # This mode remains unavailable when the primal is differentiated.
+                        continue
+                    child = rule.via(query) if rule.via is not None else None
+                    if child is not None:
+                        subgoal, actuals = answer_call(child, self.graph.structure.backend)
+                        visit(subgoal, actuals, (*path, rule), ancestors | {key}, records)
+
+        held = []
+        for goal, args in roots:
+            records = {}
+            visit(goal, args, (), set(), records)
+            held.append(records)
+        return tuple(held)
+
+    def checked(self, query, result, index):
+        """Measure a root solve against its original coefficient, column by column."""
+        least_squares = isinstance(query, LeastSquares)
+        if not isinstance(query, (Apply, LeastSquares)):
+            return result
+        a = query.operator if least_squares else coefficient(query.operator)
+        if a is None:
+            return result
+
+        def action(operator, vector, *, adjoint=False):
+            goal = self.graph.residuals.get((index, adjoint))
+            if goal is not None:
+                _, args = answer_call(
+                    Apply(operator=operator, vector=vector), self.graph.structure.backend
+                )
+                return self.instantiate(self.choice[goal], args).value
+            try:
+                return operator.matvec(vector)
+            except Unsupported as error:
+                name = "lstsq" if least_squares else "solve"
+                raise PlanningError(
+                    f"{name}(K, b)",
+                    "K",
+                    (f"cannot measure the backward error of the original coefficient: {error}",),
+                    ("provide a coefficient with a direct action, or pass check=False",),
+                ) from error
+
+        ax = action(a, result.value)
+        b = query.vector
+        if least_squares and query.rtol is not None:
+            form = Form(operand(a, self.graph.structure.backend), shapes.isometric)
+            left, magnitudes, _ = singular_parts(self.forms.get(form, a))
+            keep = kept_singular_values(magnitudes, query.rtol)
+            projected = left.H.matvec(b - ax)
+            mask = keep if len(projected.shape) == 1 else keep[:, None]
+            projected = kernels.where(mask, projected, 0)
+            maximum = kernels.max(magnitudes) if int(magnitudes.shape[0]) else 0
+            error = checks.projected_error(projected, result.value, b, maximum)
+        elif least_squares:
+            normal_residual = action(a.H, b - ax, adjoint=True)
+            error = checks.least_squares_error(ax, normal_residual, result.value, b, a.norm_bound())
+        else:
+            error = checks.backward_error(ax, result.value, b, a.norm_bound())
+        diagnostics = (*result.diagnostics, ("backward_error", error))
+        if query.method is None:
+            cutoff = checks.tolerance(max(a.shape, key=int), result.value.dtype)
+            valid = check(error <= cutoff, per_column=True)
+        else:
+            method = query.method
+            rtol = methods.tolerance(method, result.value.dtype)
+            if least_squares:
+                goal, args = self.graph.roots[index]
+                direction = self.norm_directions.get((self.choice[goal], args))
+                witness = (direction, action(a, direction)) if direction is not None else None
+                holds = checks.least_squares_converged(
+                    ax, normal_residual, result.value, b, rtol, method.atol, witness=witness
+                )
+            else:
+                holds = checks.within_tolerance(ax, b, rtol, method.atol)
+            valid = check(holds, Status.NOT_CONVERGED, per_column=True)
+        return self.builder.result(
+            guard(result.value, valid),
+            diagnostics,
+            columns=b.shape[1:],
+        )
+
+    def resolver(self, body, bound, calls, forwarded=None, saved=None):
+        """Resolve fragment values, substituting its inputs and its sub-query calls."""
+        holes = {
+            out: (goal, arguments, components(answer), columns)
+            for goal, arguments, answer, columns, _ in calls
+            for out in components(answer)
+        }
+        instructions = {out: ins for ins in body for out in ins.outputs}
+
+        def region(old, params, times, columns):
+            def trace(*params):
+                nested = Fragments(current(), self.graph, self.choice)
+                inner = dict(bound)
+                inner.update(zip(old.params, params, strict=True))
+                get = nested.resolver((*body, *old.body), inner, calls, saved=saved)
+                outputs = tuple(guard(get(v), get(old.status)) for v in old.results)
+                if nested.forms:
+                    outer = set(self.builder.inputs)
+                    outer.update(v for ins in self.builder.body for v in ins.outputs)
+                    for form, result in nested.forms.items():
+                        _, leaves = split(result, backend=form.operators.structure.backend)
+                        if outer.issuperset(leaves) and outer.issuperset(form.operators.values):
+                            self.forms[form] = result
+                            if form in nested.requested_forms:
+                                self.requested_forms.add(form)
+                return outputs
+
+            return self.builder.region(trace, tuple(params), times=times, columns=columns)
+
+        def replay(value):
+            if value in holes:
+                goal, arguments, outputs, columns = holes[value]
+                actuals = []
+                for argument in arguments:
+                    actuals.append(self.builder.boundary((yield argument), columns))
+                result = self.instantiate(self.choice[goal], tuple(actuals), saved)
+                if forwarded is not None:
+                    forwarded.update(result.diagnostics)
+                mapped = tuple(self.builder.boundary(v, columns) for v in components(result.value))
+            else:
+                ins = instructions[value]
+                outputs = ins.outputs
+                declaration = kernels.declaration(ins.op)
+                specs = declaration.regions(*ins.inputs, **dict(ins.static))
+                regions = {spec.position: spec for spec in specs}
+                operands = []
+                for i, v in enumerate(ins.inputs):
+                    if isinstance(v, Region):
+                        spec = regions[i]
+                        params = []
+                        for source, shape in spec.parameters:
+                            params.append(
+                                Value(shape, source.dtype, repeats=(yield source).repeats)
+                            )
+                        operands.append(
+                            region(v, params, spec.times, declaration.per_column_status)
+                        )
+                    else:
+                        operands.append((yield v))
+                if ins.op == "guard":
+                    first, *guards = operands
+                    # A subquery boundary may have reduced column guards to scalars.
+                    replaced = {
+                        bound[g]
+                        for g in ins.inputs[0].guards
+                        if g in bound and g not in ins.inputs[1:]
+                    }
+                    inherited = (g for g in first.guards if g not in replaced)
+                    operands = (first, *dict.fromkeys((*inherited, *guards)))
+                mapped = self.builder.emit(
+                    ins.op, *operands, per_column=ins.outputs[0].per_column, **dict(ins.static)
+                )
+            bound.update(zip(outputs, mapped, strict=True))
+
+        def resolve(value):
+            if value in bound:
+                return bound[value]
+            # Resume each instruction after visiting its operands in their original order.
+            stack = [(value, replay(value))]
+            resolved = None
+            while stack:
+                current_value, visit = stack[-1]
+                try:
+                    dependency = visit.send(resolved)
+                except StopIteration:
+                    stack.pop()
+                    resolved = bound[current_value]
+                else:
+                    if dependency in bound:
+                        resolved = bound[dependency]
+                    else:
+                        stack.append((dependency, replay(dependency)))
+                        resolved = None
+            return bound[value]
+
+        return resolve
+
+    def _mapped_form(self, candidate, arrays, saved):
+        backend = self.graph.structure.backend
+        stack = join(candidate.goal.operators.structure, arrays)
+        ((need, pinned),) = candidate.forms
+        producer = pinned or self.choice[need]
+        template, leaves = split(producer.result, backend=backend)
+        if not leaves:
+            return Stack(join(template, ()), stack.count)
+
+        def factor_block(*slices):
+            block = stack.block(slices if arrays else ())
+            inputs = operand(block, backend).values
+            nested = Fragments(current(), self.graph, self.choice)
+            form = nested.instantiate(producer, inputs, saved)
+            return operand(form, backend).values
+
+        outputs = kernels.map(
+            factor_block, arrays or (kernels.arange(n=stack.count),), count=stack.count
+        )
+        return Stack(join(template, components(outputs)), stack.count)
+
+    def instantiate(self, candidate, actuals, saved=None):
+        key = candidate, actuals
+        if key in self.calls:
+            return self.calls[key]
+        bound = dict(zip(candidate.params, actuals, strict=True))
+        if self.graph.saved_inputs:
+            # A retained form lives on the enclosing Factored operator. Keep its
+            # input bindings available when a rule delegates to a smaller operand.
+            saved = (saved or {}) | {v: x for v, x in bound.items() if v in self.graph.saved_inputs}
+            bound = saved | bound
+        if isinstance(candidate.goal, Form) and candidate.goal.shape.element and candidate.forms:
+            self.calls[key] = self._mapped_form(candidate, actuals, saved)
+            return self.calls[key]
+        backend = candidate.operator.structure.backend
+        forwarded = {} if candidate.forwarded_call is not None else None
+        resolve = self.resolver(candidate.body, bound, candidate.holes, forwarded, saved)
+        for form, producer in candidate.forms:
+            inputs = tuple(resolve(v) for v in form.operators.values)
+            chosen = producer or self.choice[form]
+            actual_form = self.instantiate(chosen, inputs, saved)
+            if not isinstance(candidate.goal, Form) and form not in candidate.intermediate_forms:
+                while chosen.rule is None and chosen.forms:
+                    (stronger,) = chosen.forms
+                    chosen = self.choice[stronger[0]]
+                source = join(form.operators.structure, inputs)
+                self.requested_forms.add(Form(operand(source, backend), chosen.goal.shape))
+            template = producer.result if producer is not None else self.graph.placeholders[form]
+            _, formal_values = split(template, backend=backend)
+            _, actual_values = split(actual_form, backend=backend)
+            bound.update(zip(formal_values, actual_values, strict=True))
+        result = candidate.result
+        if isinstance(result, Output):
+            values = tuple(resolve(v) for v in components(result.value))
+            value = values if isinstance(result.value, tuple) else values[0]
+            diagnostics = tuple((n, resolve(v)) for n, v in result.diagnostics)
+            if forwarded:
+                diagnostics = tuple((forwarded | dict(diagnostics)).items())
+            columns = next(
+                (s.shape[1:] for name, s in candidate.goal.arguments if name == "vector"), ()
+            )
+            if candidate.goal.query is Joint:
+                # The projection of each answer will collect its component guards.
+                output = Output(value, resolve(result.status))
+            else:
+                output = self.builder.result(
+                    value,
+                    diagnostics,
+                    columns=columns,
+                    rule=candidate.rule.name if candidate.rule else candidate.goal.query.__name__,
+                )
+            if candidate.norm_direction is not None:
+                self.norm_directions[key] = resolve(candidate.norm_direction)
+            if candidate.held:
+                self.held[key] = {name: resolve(v) for name, v in candidate.held.items()}
+        else:
+            structure, values = split(result, backend=backend)
+            output = join(
+                structure, tuple(self.builder.boundary(resolve(v), False) for v in values)
+            )
+            if isinstance(candidate.goal, Form) and candidate.rule is not None:
+                source = join(candidate.goal.operators.structure, actuals)
+                form = Form(operand(source, backend), candidate.goal.shape)
+                self.forms[form] = output
+        self.calls[key] = output
+        return output

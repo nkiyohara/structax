@@ -1,0 +1,498 @@
+"""The six kinds of rule.
+
+A rule is a small, general piece of numerical knowledge, written as a function whose
+docstring is its statement. The first parameter is the operator the rule is about, and
+its annotation says which kinds of operator the rule applies to.
+
+- `rewrite`: other expressions for the same map. Symbolic; nothing is computed. A
+  rewrite is a choice the planner may take, such as pulling out a common factor;
+  simplifications that always apply belong to the normal form instead.
+- `factorization`: an equal operator of a named form, computed from the values.
+- `reduction`: the answer to a query, from smaller queries.
+- `fact`: a property that follows from the properties of the parts.
+- `derivative`: the cotangent of a query, for reverse mode.
+- `tangent`: the tangent of a query, for forward mode.
+
+Rules match by looking at the operator: its kind, its parts, its shape. Operators are in
+normal form, so there are no wrappers to look through. `when=` lists the properties the
+operator must have, and `where=` is a further test on structure.
+
+The bodies of factorizations, reductions, derivatives and tangents are run once, on symbolic
+values, to build the program (see `structax.ir`). They compute with kernels, ask for
+smaller queries with `ask`, and report conditions with `check` and `verify`.
+
+Nothing here is registered globally. Decorators return `Rule`s, and a `Rules` value
+collects them.
+"""
+
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from functools import cache, cached_property
+from inspect import signature
+from typing import Any, Literal, get_type_hints
+
+from ..errors import Unsupported
+from ..ir.trace import current
+from ..methods import Approx, Method
+from ..operators import Operator
+from ..properties import Property, implied
+from ..queries import Query
+
+RuleKind = Literal["rewrite", "factorization", "reduction", "fact", "derivative", "tangent"]
+Properties = Property | tuple[Property, ...]
+QueryTypes = type[Query] | tuple[type[Query], ...]
+Choices = Callable[[Operator], Iterable[tuple[tuple[str, Operator], Any]]]
+
+
+def properties_of(a: Operator) -> frozenset[Property]:
+    """The properties of an operator, as the plan's rules infer them. For use in
+    `where` tests, in `forms` functions and in rule bodies. Not for use in facts, which
+    declare what they need with `when` and `some`."""
+    return current().properties(a)
+
+
+def infer(a: "Operator", rules: "Rules", *, provenance=None) -> frozenset[Property]:
+    """Every property of `a` that follows from the declared ones by the `fact` rules.
+
+    Closed under `Property.implies`. Reads structure only, never values. With a
+    `provenance` dictionary, each property a fact establishes is recorded under
+    `(operator, property)` as that fact and the premises it used; where the fact needs
+    only some part to hold, the first such part in order is the premise.
+    """
+    facts = rules.of_kind("fact")
+    known = {}
+
+    def visit(operator):
+        if operator in known:
+            return known[operator]
+        result = implied(operator.properties)
+        while True:
+            known[operator] = result
+            for fact in facts:
+                if not isinstance(operator, _subject(fact.body)):
+                    continue
+                if fact.where and not fact.where(operator):
+                    continue
+                required = (fact.when,) if isinstance(fact.when, Property) else fact.when
+                some = (fact.some,) if isinstance(fact.some, Property) else fact.some
+                parts = fact.body(operator)
+                if provenance is not None:
+                    parts = tuple(parts)
+                children = tuple(visit(part) for part in parts)
+                if all(set(required) <= child for child in children) and (
+                    not children or not some or any(set(some) <= child for child in children)
+                ):
+                    conclusions = implied(fact.implies)
+                    if provenance is not None and not conclusions <= result:
+                        premises = [(part, p) for part in parts for p in required]
+                        if some and parts:
+                            witness = next(
+                                part
+                                for part, child in zip(parts, children, strict=True)
+                                if set(some) <= child
+                            )
+                            premises.extend((witness, p) for p in some)
+                        for p in conclusions - result:
+                            provenance[operator, p] = fact, tuple(premises)
+                    result |= conclusions
+            if result == known[operator]:
+                return known[operator]
+
+    return visit(a)
+
+
+@cache
+def _subject(function):
+    annotation = get_type_hints(function).get(next(iter(signature(function).parameters)), object)
+    return object if annotation is Any else annotation
+
+
+@dataclass(frozen=True, eq=False, repr=False, kw_only=True)
+class Rule:
+    """One piece of knowledge. Two rules are the same only if they are the same object.
+
+    `statement` is the mathematics in one line, taken from the docstring. `proof` names
+    the Lean theorem that proves it, and `reference` cites where a published method
+    comes from. `explain` shows all three.
+    `when` lists the properties the rule assumes of its operator, or one tuple per
+    operator for a joint rule. `holds_forms` is false only for a derivative or tangent
+    that must differentiate the forms it asks for, as `derivative` explains.
+    `fallback_for` names a factorization this one only stands in for: it is not tried
+    where that rule, in the same rules and limits, can give its form, unless a flop or
+    memory limit is set, when both are tried and the limit decides.
+    """
+
+    kind: RuleKind
+    name: str
+    statement: str
+    body: Callable[..., Any]
+    when: Properties = ()
+    some: Properties = ()
+    where: Callable[..., bool] | None = None
+    query: QueryTypes | None = None
+    method: type[Method] | None = None
+    gives: Any = None
+    fallback_for: "Rule | None" = None
+    forms: Callable[..., Any] | None = None
+    choices: Choices | None = None
+    groups: Callable | None = None
+    offer: Callable[[Query], Method | Query | None] | None = None
+    specializes: "Rule | None" = None
+    producers: tuple["Rule", ...] = ()
+    verifies: tuple[Property, ...] = ()
+    implies: tuple[Property, ...] = ()
+    proof: str | None = None
+    reference: str | None = None
+    batchable: bool = False
+    holds_forms: bool = True
+    via: Callable[[Query], Query | None] | None = None
+
+    @property
+    def query_types(self) -> tuple[type[Query], ...]:
+        """The query classes this rule answers."""
+        if self.query is None:
+            return ()
+        return self.query if isinstance(self.query, tuple) else (self.query,)
+
+    def __repr__(self) -> str:
+        return f"Rule({self.kind!r}, {self.name!r})"
+
+
+def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
+    def declare(body: Callable) -> Rule:
+        statement = (body.__doc__ or "").strip().split("\n\n")[0]
+        return Rule(kind=kind, name=body.__name__, statement=statement, body=body, **fields)
+
+    return declare
+
+
+def rewrite(
+    *,
+    when: Properties = (),
+    where: Callable[..., bool] | None = None,
+    choices: Choices | None = None,
+    proof: str | None = None,
+    reference: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """Other expressions for the same map.
+
+    The body takes an operator and yields operators equal to it, none when the rule
+    does not apply. Every rewrite must make progress toward a form that can be
+    answered, so that applying rewrites always ends: fewer terms, a smaller inverse, a
+    smaller matrix to factor. With `choices`, the body runs once per structural choice,
+    as for a reduction.
+    """
+    return _declare(
+        "rewrite", when=when, where=where, choices=choices, proof=proof, reference=reference
+    )
+
+
+def factorization(
+    gives: Any,
+    *,
+    when: Properties = (),
+    where: Callable[..., bool] | None = None,
+    forms: Callable[..., Any] | None = None,
+    fallback_for: Rule | None = None,
+    verifies: tuple[Property, ...] = (),
+    proof: str | None = None,
+    reference: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """An operator equal to the given one, of the form `gives`, built from its values.
+
+    `gives` is a shape from `structax.rules.shapes`, or a tuple of shapes for a rule that
+    gives several; its `forms` function then receives the requested one as `shape=`. The
+    planner uses the rule when a reduction asks for that form. A rule that factors
+    several operators jointly takes a tuple of them and returns one result for each,
+    sharing factors.
+
+    `forms`, when given, maps the operator to the forms of it or of its parts that the
+    body needs, as a tuple of `shapes.Request`s; the body receives the results as its
+    second argument. It may yield several such tuples when there is a choice, and the
+    body is then run once for each. Declaring forms outside the body is what lets a body
+    be run a single time, with every choice already made. A body that names a
+    `requests` parameter receives the tuple of requests it was run for, aligned with
+    its forms, so it knows which choice it is answering.
+
+    `verifies` lists the promises the body confirms with `verify`.
+    """
+    return _declare(
+        "factorization",
+        gives=gives,
+        when=when,
+        where=where,
+        forms=forms,
+        fallback_for=fallback_for,
+        verifies=verifies,
+        proof=proof,
+        reference=reference,
+    )
+
+
+def reduction(
+    query: QueryTypes,
+    *,
+    when: Properties = (),
+    where: Callable[..., bool] | None = None,
+    forms: Callable[..., Any] | None = None,
+    choices: Choices | None = None,
+    method: type[Method] | None = None,
+    batchable: bool = False,
+    offer: Callable[[Query], Method | Query | None] | None = None,
+    proof: str | None = None,
+    reference: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """The answer to a `query` on an operator, from smaller queries.
+
+    The body takes the operator, then the query's own fields (`vector`, `key`, …), and
+    returns the value. With `forms`, it receives factored forms of the operator or its
+    parts as its second argument, and `requests` if it names it, as for a factorization.
+    A reduction with a `method` is used only when the user names that method on the
+    query, and receives it as `method`; with `method=Method` it serves any method, or
+    none, and passes it on to the queries it asks.
+    An optional `offer(query)` proposes a setting of this method for an Approx query.
+    It reads only structure and returns None outside its domain. A forwarding reduction
+    may return its subquery to offer that query's methods.
+    With `batchable=True`, applying the rule to a matrix returns the independent
+    vector actions, with identical checks that depend only on the coefficient.
+    A straight-line rule that forwards the named method to a single
+    `ask(..., columns=True)` inherits its diagnostics. A measurement by the caller
+    with the same name takes precedence.
+    With `choices`, the rule is a candidate once per structural choice: `choices(a)`
+    reads structure only and yields `((role, operator), value)` pairs in a fixed order,
+    where the operator is a part of `a`. The body receives the value as `choice`, and
+    explanations and refusals name the role and the part's paths, e.g. `update
+    K.terms[2]`. Any arithmetic on the choice belongs in the body.
+    """
+    return _declare(
+        "reduction",
+        query=query,
+        when=when,
+        where=where,
+        forms=forms,
+        choices=choices,
+        method=method,
+        batchable=batchable,
+        offer=offer,
+        proof=proof,
+        reference=reference,
+    )
+
+
+class Joint(Query):
+    """Answers computed together by a fusion rule."""
+
+
+def fusion(
+    groups, *, producers: tuple[Rule, ...] = (), when: Properties = (), proof=None, reference=None
+):
+    """Answer several queries with one computation.
+
+    `groups(queries, identify)` yields pairs of a common operator and the queries
+    the rule can answer together. The matcher reads structure only; use
+    `identify(operator)` to group operators that share their inputs. By default it
+    sees the requested queries. With `producers`, it also sees eligible calls to
+    the named reductions inside other queries. The planner owns eligibility and
+    preserves each caller's remaining computation, checks and diagnostics.
+
+    The body receives the operator and the group's queries, and yields one answer
+    per query in order. Call `measure` before yielding to attach a diagnostic to
+    that answer. A recurrence may accept the keyword `precondition`.
+    `precondition(method)` supplies the resolved preconditioner. Each query keeps
+    its own status and derivative. Overlapping groups compete with independent
+    reductions in the same plan.
+    """
+    return _declare(
+        "reduction",
+        query=Joint,
+        groups=groups,
+        producers=producers,
+        when=when,
+        proof=proof,
+        reference=reference,
+    )
+
+
+def fact(
+    *implies: Property,
+    when: Properties = (),
+    some: Properties = (),
+    where: Callable[..., bool] | None = None,
+    proof: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """A property that an operator has when the parts returned by the body all have the
+    properties in `when`, and at least one of them has those in `some`. An empty tuple of
+    parts means the property holds unconditionally."""
+    return _declare("fact", implies=implies, when=when, some=some, where=where, proof=proof)
+
+
+def derivative(
+    query: QueryTypes,
+    *,
+    where: Callable[[Query], bool] | None = None,
+    holds_forms: bool = True,
+    specializes: Rule | None = None,
+    producers: tuple[Rule, ...] = (),
+    via: Callable[[Query], Query | None] | None = None,
+    proof: str | None = None,
+    reference: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """The cotangent of a `query`, for reverse mode.
+
+    A single identity can serve a tuple of query classes. A rule may specialize a general
+    differential on a narrower domain; when both match, the specialization supplies it.
+    A differential declaring `producers` applies only to a call answered by one of them.
+    The body takes the query, its value and the cotangent of the value, and returns a
+    `Pullback`. It asks queries for what it needs, so a derivative reuses the factors of
+    the plan and is itself planned and costed. A derivative body that names a `held`
+    parameter receives an immutable mapping of the names and values saved by `hold(name, value)`.
+
+    With `via`, `delegate(value, cotangent)` runs the derivative of the indicated child
+    query with the values retained for that call by the forward plan.
+
+    The forms the plan computed are held fixed, so no factorization is differentiated.
+    With `holds_forms=False` they are instead recomputed from the varied inputs and the
+    backend differentiates the factorization that gives them. That is right only for a
+    quantity defined by the factor itself, which is the case of `sample` alone; an
+    iteration is never differentiated either way.
+    """
+    return _declare(
+        "derivative",
+        query=query,
+        where=where,
+        holds_forms=holds_forms,
+        specializes=specializes,
+        producers=producers,
+        via=via,
+        proof=proof,
+        reference=reference,
+    )
+
+
+def tangent(
+    query: QueryTypes,
+    *,
+    where: Callable[[Query], bool] | None = None,
+    holds_forms: bool = True,
+    specializes: Rule | None = None,
+    producers: tuple[Rule, ...] = (),
+    via: Callable[[Query], Query | None] | None = None,
+    proof: str | None = None,
+    reference: str | None = None,
+) -> Callable[[Callable], Rule]:
+    """The tangent of a `query`, for forward mode: the reverse of `derivative`.
+
+    The body takes the query, its value and `d`, and returns the tangent of the value.
+    `d(f)` is the derivative of `f` at the current inputs along their tangents, where
+    `f` takes the query with its arrays varied and returns an array. Like the scalar of
+    a pullback, `f` asks queries with everything else held fixed, so it never factors or
+    iterates on a varied input. What the body does with `d(f)` is planned as usual: the
+    tangent of a solve is `d(f)` for `f(q) = q.vector − K x`, followed by a solve with K's
+    factors held, or by the query's method. A tangent body that names a `held` parameter
+    receives the same immutable named mapping as a derivative body. With `via`,
+    `delegate(value, d)` runs the indicated child query's tangent with its retained values.
+    """
+    return _declare(
+        "tangent",
+        query=query,
+        where=where,
+        holds_forms=holds_forms,
+        specializes=specializes,
+        producers=producers,
+        via=via,
+        proof=proof,
+        reference=reference,
+    )
+
+
+@dataclass(frozen=True)
+class Pullback:
+    """How a cotangent reaches the inputs of a query.
+
+    `arguments` gives the cotangent of each array the query holds directly, such as its
+    `vector`. The cotangents of the operator's arrays are the gradient of
+    `scalar(operator)`, a real number computed from the operator by queries with
+    everything else held fixed. For `x = K⁻¹ b` with cotangent x̄ and `λ = K⁻ᴴ x̄`, the
+    scalar is `−Re⟨λ, K x⟩`: no matrix the size of K is formed, and no rule is needed
+    for each kind of operator.
+    """
+
+    arguments: dict[str, Any]
+    scalar: Callable[[Any], Any] | None = None
+
+
+@dataclass(frozen=True, repr=False)
+class Rules:
+    """An immutable collection of rules. Pass one as `rules=`."""
+
+    rules: tuple[Rule, ...]
+
+    def __repr__(self) -> str:
+        count = len(self.rules)
+        return f"Rules({count} {'rule' if count == 1 else 'rules'})"
+
+    @cached_property
+    def _by_kind(self):
+        groups = {}
+        for rule in self.rules:
+            groups.setdefault(rule.kind, []).append(rule)
+        return {kind: tuple(group) for kind, group in groups.items()}
+
+    def of_kind(self, kind: RuleKind) -> tuple[Rule, ...]:
+        """The rules of one kind in their declaration order."""
+        return self._by_kind.get(kind, ())
+
+    def extend(self, *rules: Rule) -> "Rules":
+        """These rules followed by `rules`."""
+        return Rules(self.rules + rules)
+
+    def without(self, *names: str) -> "Rules":
+        """These rules except the named ones."""
+        return Rules(tuple(rule for rule in self.rules if rule.name not in names))
+
+    def approximate_methods(self, query: Query) -> tuple[Method, ...]:
+        """Methods offered by installed reductions for an Approx query, in declaration order."""
+        if not isinstance(query.method, Approx):
+            return ()
+
+        def visit(q, forwarding):
+            for rule in self.of_kind("reduction"):
+                if rule.offer is None or rule in forwarding or not isinstance(q, rule.query):
+                    continue
+                proposal = rule.offer(q)
+                if isinstance(proposal, Query):
+                    yield from visit(proposal, forwarding | {rule})
+                elif proposal is not None:
+                    if type(proposal) is not rule.method:
+                        raise TypeError(f"{rule.name} must offer its declared method")
+                    yield proposal
+
+        return tuple(dict.fromkeys(visit(query, frozenset())))
+
+    def differential(
+        self, kind: Literal["tangent", "derivative"], query: Query, *, producer: Rule | None = None
+    ) -> Rule:
+        """The differentiation rule for a query, using the selected producer when supplied."""
+        matches = [
+            r
+            for r in self.of_kind(kind)
+            if (not r.producers or producer in r.producers)
+            and type(query) in r.query_types
+            and (r.where is None or r.where(query))
+        ]
+        if not matches:
+            raise Unsupported(f"no {kind} rule for {type(query).__name__}")
+        if len(matches) > 1:
+            general = set()
+            for rule in matches:
+                parent = rule.specializes
+                while parent is not None and parent not in general:
+                    general.add(parent)
+                    parent = parent.specializes
+            matches = [rule for rule in matches if rule not in general]
+        if len(matches) != 1:
+            raise Unsupported(f"ambiguous {kind} rules: " + ", ".join(r.name for r in matches))
+        return matches[0]
+
+    def __iter__(self) -> Iterator[Rule]:
+        return iter(self.rules)

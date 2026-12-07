@@ -1,0 +1,185 @@
+"""Values, instructions, regions and programs."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from .. import kernels
+from ..errors import Unsupported
+from ..kernels.cost import Poly, Work
+
+
+@dataclass(frozen=True, eq=False)
+class Value:
+    """An array that an instruction will produce, known by its shape and dtype.
+
+    Sizes are polynomials in the named sizes of the inputs, which is how cost comes out
+    as a formula. `guards` are the status values that must be `OK` for this value to be
+    trusted: a Cholesky factor carries the check that the factorization succeeded.
+    `repeats` are the counts of the regions the value is computed in, outermost first,
+    empty for a value computed once per run.
+
+    Arithmetic, indexing with static indices, `.conj()` and `.T` on a value record
+    instructions. Using a value where a Python number or truth value is needed raises
+    `Unsupported`: a plan may not depend on data.
+    """
+
+    shape: tuple[Poly, ...]
+    dtype: Any
+    guards: tuple["Value", ...] = ()
+    per_column: bool = False
+    repeats: tuple[int | Poly, ...] = ()
+
+    def __add__(self, other):
+        return kernels.add(self, other)
+
+    def __radd__(self, other):
+        return kernels.add(other, self)
+
+    def __sub__(self, other):
+        return kernels.sub(self, other)
+
+    def __rsub__(self, other):
+        return kernels.sub(other, self)
+
+    def __mul__(self, other):
+        return kernels.mul(self, other)
+
+    def __rmul__(self, other):
+        return kernels.mul(other, self)
+
+    def __truediv__(self, other):
+        return kernels.div(self, other)
+
+    def __rtruediv__(self, other):
+        return kernels.div(other, self)
+
+    def __matmul__(self, other):
+        return kernels.matmul(self, other)
+
+    def __rmatmul__(self, other):
+        return kernels.matmul(other, self)
+
+    def __lt__(self, other):
+        return kernels.lt(self, other)
+
+    def __le__(self, other):
+        return kernels.le(self, other)
+
+    def __gt__(self, other):
+        return kernels.gt(self, other)
+
+    def __ge__(self, other):
+        return kernels.ge(self, other)
+
+    def __and__(self, other):
+        return kernels.logical_and(self, other)
+
+    def __rand__(self, other):
+        return kernels.logical_and(other, self)
+
+    def __neg__(self):
+        return kernels.neg(self)
+
+    def __abs__(self):
+        return kernels.abs(self)
+
+    def conj(self):
+        return kernels.conj(self)
+
+    @property
+    def T(self):
+        return kernels.transpose(self)
+
+    @property
+    def real(self):
+        return kernels.real(self)
+
+    @property
+    def imag(self):
+        return kernels.imag(self)
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+    def __getitem__(self, item):
+        indices = item if isinstance(item, tuple) else (item,)
+        encoded = tuple(
+            ("slice", i.start, i.stop, i.step) if isinstance(i, slice) else i for i in indices
+        )
+        return kernels.getitem(self, index=encoded)
+
+    def __bool__(self):
+        raise Unsupported("A symbolic value cannot decide a branch")
+
+    def __int__(self):
+        raise Unsupported("A symbolic value has no numeric value at planning time")
+
+    __float__ = __index__ = __int__
+
+
+def deepest_repeats(values) -> tuple:
+    """The repeats of the most deeply repeated of these values."""
+    return max((v.repeats for v in values), key=len, default=())
+
+
+@dataclass(frozen=True)
+class Instruction:
+    """One operation: `outputs = op(*inputs, **static)`.
+
+    `inputs` are values and regions; `static` holds everything else, hashable. Two
+    instructions with the same `op`, `inputs` and `static` are the same instruction.
+    """
+
+    op: str
+    inputs: tuple[Any, ...]
+    static: tuple[tuple[str, Any], ...]
+    outputs: tuple[Value, ...]
+    work: Work
+
+
+@dataclass(frozen=True)
+class Region:
+    """A sub-program that an instruction runs zero or more times: the body of a loop or
+    of a map, or a function handed to an iterative kernel.
+
+    `params` are its formal arguments and `captures` the outer values it reads. An
+    instruction that does not depend on `params` never appears in `body`: it is
+    emitted outside, so the factorization behind a preconditioner is computed once,
+    not once per iteration.
+    `status` is the worst status of its results, returned alongside them.
+    """
+
+    params: tuple[Value, ...]
+    captures: tuple[Value, ...]
+    body: tuple[Instruction, ...]
+    results: tuple[Value, ...]
+    status: Value
+
+
+@dataclass(frozen=True)
+class Output:
+    """What a program returns for one query: its value, its status, and what was measured."""
+
+    value: Value | tuple[Value, ...]
+    status: Value
+    diagnostics: tuple[tuple[str, Value], ...] = ()
+
+
+@dataclass(frozen=True)
+class Program:
+    """A straight-line program from input arrays to results.
+
+    `inputs` stand for the array slots of the queries, in slot order. `results` holds
+    one `Output` for each query.
+    """
+
+    inputs: tuple[Value, ...]
+    body: tuple[Instruction, ...]
+    results: tuple[Output, ...]
+
+    @property
+    def work(self) -> Work:
+        """The total work, with an instruction inside a region counted once for each
+        time the region runs."""
+        return sum((instruction.work for instruction in self.body), Work())

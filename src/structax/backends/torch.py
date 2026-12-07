@@ -1,0 +1,918 @@
+"""The PyTorch backend.
+
+The same plans run on torch tensors: a backend is a table of routines for the kernels,
+and nothing above `structax.backends` names one. `implicit` is a
+`torch.autograd.Function` whose derivatives call the plan's pullback and tangent
+programs, as in JAX. Preplanned tensor execution can be captured by
+`torch.compile`. Randomness comes from a key that the user passes, as with JAX.
+
+Import this module only when torch is installed; `backends.backend_of` does so when it
+meets a tensor.
+"""
+
+from functools import partial, wraps
+from operator import index as integer_index
+
+import array_api_compat.torch as xp
+import numpy as np
+import torch
+from torch.autograd import forward_ad
+from torch.utils._device import DeviceContext
+from torch.utils._pytree import register_pytree_node, tree_flatten, tree_map, tree_unflatten
+
+from ..errors import Unsupported
+from ..fields import is_structure, shared_leaves
+from . import torch_lapack
+from .base import Backend, component_abs, sum_squares, working_dtype
+from .krylov import Krylov
+from .sketches import leave_one_out
+from .structured import Recurrences
+from .torch_loops import conditional, conjugate_gradient, scan, set_at, while_loop
+
+
+def numpy_dtype(dtype):
+    return np.dtype(str(dtype).removeprefix("torch."))
+
+
+def _dtype(dtype):
+    return dtype if isinstance(dtype, torch.dtype) else getattr(torch, np.dtype(dtype).name)
+
+
+@torch.compiler.assume_constant_result
+def _working_dtype(types, default):
+    dtype = working_dtype(*(numpy_dtype(t) if isinstance(t, torch.dtype) else t for t in types))
+    if isinstance(dtype, str):
+        return (
+            default
+            if dtype == "real"
+            else _dtype(np.promote_types(numpy_dtype(default), np.complex64))
+        )
+    return _dtype(dtype)
+
+
+def _floating(function, *, positions=None):
+    @wraps(function)
+    def run(*args, **options):
+        cast = range(len(args)) if positions is None else positions
+        types = tuple(args[i].dtype if isinstance(args[i], torch.Tensor) else args[i] for i in cast)
+        dtype = _working_dtype(types, torch.get_default_dtype())
+        like = next((args[i] for i in cast if isinstance(args[i], torch.Tensor)), None)
+        converted = list(args)
+        for i in cast:
+            if not isinstance(args[i], torch.Tensor) or args[i].dtype != dtype:
+                converted[i] = torch.as_tensor(
+                    args[i], dtype=dtype, device=getattr(like, "device", None)
+                )
+        return function(*converted, **options)
+
+    return run
+
+
+@torch.compiler.assume_constant_result
+def _common_dtype(a, b):
+    types = numpy_dtype(a), numpy_dtype(b)
+    return _dtype(
+        working_dtype(*types) if any(t.kind in "fc" for t in types) else np.result_type(*types)
+    )
+
+
+def _promote(a, b):
+    dtype = _common_dtype(a.dtype, b.dtype)
+    return a.to(dtype), b.to(dtype)
+
+
+@torch.compiler.allow_in_graph
+class _Ldexp(torch.autograd.Function):
+    """Binary scaling with an explicit batch axis on both operands."""
+
+    @staticmethod
+    def forward(x, exponent):
+        if x.is_complex():
+            return torch.complex(torch.ldexp(x.real, exponent), torch.ldexp(x.imag, exponent))
+        return torch.ldexp(x, exponent)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        _, exponent = inputs
+        ctx.save_for_backward(exponent)
+        ctx.save_for_forward(exponent)
+
+    @staticmethod
+    def backward(ctx, gradient):
+        (exponent,) = ctx.saved_tensors
+        return _Ldexp.apply(gradient, exponent), None
+
+    @staticmethod
+    def jvp(ctx, tangent, exponent_tangent):
+        (exponent,) = ctx.saved_tensors
+        return _Ldexp.apply(tangent, exponent)
+
+    @staticmethod
+    def vmap(info, in_dims, x, exponent):
+        def leading(value, dim):
+            return (
+                value.expand((info.batch_size, *value.shape))
+                if dim is None
+                else value.movedim(dim, 0)
+            )
+
+        x, exponent = (leading(value, dim) for value, dim in zip((x, exponent), in_dims))
+        return _Ldexp.apply(x, exponent), 0
+
+
+def _ldexp(x, exponent):
+    if exponent.is_floating_point() or exponent.is_complex():
+        raise TypeError("ldexp needs integer exponents")
+    # Native ldexp allocates from x, so an exponent-only batch needs its own rule.
+    return _Ldexp.apply(*torch.broadcast_tensors(x, exponent))
+
+
+def _matmul(a, b):
+    a, b = _promote(a, b)
+    return a @ b
+
+
+def _binary(operation):
+    def call(a, b):
+        if not isinstance(a, torch.Tensor):
+            a = torch.as_tensor(a, device=b.device)
+        if not isinstance(b, torch.Tensor):
+            b = torch.as_tensor(b, device=a.device)
+        return operation(a, b)
+
+    return call
+
+
+def _ordered(operation, a, b):
+    if not (a.is_complex() or b.is_complex()):
+        return operation(a, b)
+    a, b = _promote(a, b)
+    return torch.where(a.real == b.real, operation(a.imag, b.imag), operation(a.real, b.real))
+
+
+def _maximum(a, b):
+    if a.is_complex() or b.is_complex():
+        return torch.where(_ordered(torch.ge, a, b), a, b)
+    return torch.maximum(a, b)
+
+
+def _pad(x, *, before=0, after=0):
+    widths = (integer_index(before), integer_index(after))
+    if x.ndim == 0 or min(widths) < 0:
+        raise ValueError("pad needs an array with a leading axis and nonnegative widths")
+    return torch.nn.functional.pad(x, (0, 0) * (x.ndim - 1) + widths)
+
+
+def _triangular(a, b, *, lower, unit=False, orientation="plain"):
+    a, b = _promote(a, b)
+    if orientation in ("conjugate", "adjoint"):
+        a = a.conj()
+    if orientation in ("transpose", "adjoint"):
+        a, lower = a.mT, not lower
+    vector = b.ndim == 1
+    out = torch.linalg.solve_triangular(
+        a, b[:, None] if vector else b, upper=not lower, unitriangular=unit
+    )
+    return out[:, 0] if vector else out
+
+
+def _cholesky(a):
+    factor, info = torch.linalg.cholesky_ex(a)
+    return torch.where(info[..., None, None] == 0, factor, float("nan"))
+
+
+def _svd(a):
+    # LAPACK raises on nonfinite input. Preserve the failure in the factors so
+    # the rule can report its status on this backend as well.
+    finite = torch.all(torch.isfinite(a))
+    parts = torch.linalg.svd(torch.where(finite, a, 0), full_matrices=False)
+    return tuple(torch.where(finite, x, float("nan")) for x in parts)
+
+
+def _scipy_linalg(*arrays):
+    if (
+        torch.compiler.is_compiling()
+        or torch.jit.is_tracing()
+        or torch._C._are_functorch_transforms_active()
+        or not all(torch_lapack._eager_cpu(x) for x in arrays)
+    ):
+        raise Unsupported("Schur, Hessenberg and Sylvester kernels require eager CPU PyTorch")
+    if any(x.dtype not in torch_lapack._DTYPES for x in arrays):
+        raise Unsupported("Schur, Hessenberg and Sylvester kernels require float32 or higher")
+    try:
+        from scipy import linalg
+    except ImportError as exc:
+        raise Unsupported("Schur, Hessenberg and Sylvester kernels require SciPy") from exc
+    return linalg
+
+
+def _similarity(a, *, schur):
+    linalg = _scipy_linalg(a)
+    array = a.numpy(force=True)
+    if np.isfinite(array).all():
+        try:
+            if schur:
+                core, basis = linalg.schur(array, check_finite=False)
+            else:
+                core, basis = linalg.hessenberg(array, calc_q=True, check_finite=False)
+            if np.isfinite(core).all() and np.isfinite(basis).all():
+                return (
+                    torch.from_numpy(core),
+                    torch.from_numpy(basis),
+                    a.new_zeros((), dtype=torch.int32),
+                )
+        except np.linalg.LinAlgError:
+            pass
+    invalid = torch.full_like(a, float("nan"))
+    return invalid, invalid, a.new_full((), 2, dtype=torch.int32)
+
+
+def _shifted_hessenberg(linalg, left, shift, rhs, tolerance, triangular):
+    dtype = np.result_type(left, shift, rhs)
+    size = len(left)
+    if triangular:
+        matrix = left.astype(dtype, copy=True)
+        matrix.flat[:: size + 1] += shift
+        if not np.all(np.abs(matrix.diagonal()) > tolerance):
+            return None
+        return linalg.solve_triangular(matrix, rhs, check_finite=False)
+
+    # LAPACK band storage includes one extra row for fill from adjacent row pivots.
+    lower, upper = min(1, size - 1), size - 1
+    main = lower + upper
+    bands = np.zeros((main + lower + 1, size), dtype=dtype, order="F")
+    for offset in range(-lower, size):
+        start = max(0, offset)
+        bands[main - offset, start : start + size - abs(offset)] = left.diagonal(offset)
+    bands[main] += shift
+    factor, solve = linalg.get_lapack_funcs(("gbtrf", "gbtrs"), (bands,))
+    lu, pivots, info = factor(bands, lower, upper, overwrite_ab=True)
+    if info or not np.all(np.abs(lu[main]) > tolerance):
+        return None
+    value, info = solve(lu, lower, upper, rhs.astype(dtype, copy=False), pivots)
+    return None if info else value
+
+
+def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
+    linalg = _scipy_linalg(left, right, rhs)
+    left, right, values = (x.numpy(force=True) for x in (left, right, rhs))
+    m, n = values.shape[:2]
+    if not values.size:
+        return rhs, rhs.new_zeros(values.shape[2:], dtype=torch.int32)
+    solution = np.zeros((m, n, values.size // (m * n)), dtype=values.dtype)
+    values = values.reshape(solution.shape)
+    scale = np.max(np.abs(left))
+    relative = 8 * max(m, n) * max(np.finfo(values.dtype).eps, factor_roundoff)
+
+    def solve(shift, columns):
+        return _shifted_hessenberg(
+            linalg, left, shift, columns, relative * max(scale, abs(shift)), left_triangular
+        )
+
+    def substitute():
+        j = 0
+        while j < n:
+            if j + 1 < n and right[j + 1, j] != 0:
+                block = slice(j, j + 2)
+                upper, basis = linalg.schur(right[block, block], output="complex")
+                residual = values[:, block] - np.einsum("ink,nj->ijk", solution, right[:, block])
+                rotated = np.einsum("imk,mn->ink", residual, basis)
+                first = solve(upper[0, 0], rotated[:, 0])
+                if first is None:
+                    return False
+                second = solve(upper[1, 1], rotated[:, 1] - upper[0, 1] * first)
+                if second is None:
+                    return False
+                pair = np.einsum("imk,mn->ink", np.stack((first, second), axis=1), basis.conj().T)
+                solution[:, block] = pair if np.iscomplexobj(solution) else pair.real
+                j += 2
+            else:
+                residual = values[:, j] - np.einsum("ink,n->ik", solution, right[:, j])
+                column = solve(right[j, j], residual)
+                if column is None:
+                    return False
+                solution[:, j] = column
+                j += 1
+        return True
+
+    try:
+        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
+    except np.linalg.LinAlgError:
+        separated = False
+    ok = separated & np.isfinite(solution).all(axis=(0, 1))
+    solution[:, :, ~ok] = np.nan
+    status = np.where(ok, 0, 2).astype(np.int32).reshape(rhs.shape[2:])
+    return torch.from_numpy(solution.reshape(rhs.shape)), torch.from_numpy(status)
+
+
+def _lu(a):
+    factors, steps, _ = torch.linalg.lu_factor_ex(a)
+    return factors, steps - 1
+
+
+def _pivots_to_permutation(pivots):
+    positions = torch.arange(len(pivots), device=pivots.device)
+    indices = pivots.new_zeros(pivots.shape) + positions.to(pivots.dtype)
+    for i in range(len(pivots)):
+        pivot = pivots[i : i + 1].long()
+        first = indices[i : i + 1].clone()
+        indices[i : i + 1] = indices.gather(0, pivot)
+        indices[pivot] = first
+    return indices
+
+
+def _inverse_permutation(p):
+    positions = torch.arange(len(p), dtype=torch.int64, device=p.device)
+    return torch.empty_like(positions).scatter(0, p.long(), positions).to(p.dtype)
+
+
+def _scatter_add(x, indices, *, n):
+    return x.new_zeros((int(n), *x.shape[1:])).index_add(0, indices.long(), x)
+
+
+def _gather(x, indices):
+    indices = indices.long()
+    return x[indices] if indices.ndim else x[indices[None]][0]
+
+
+def _full(value, like=None, *, shape, dtype):
+    return torch.full(
+        tuple(map(int, shape)), value, dtype=_dtype(dtype), device=getattr(like, "device", None)
+    )
+
+
+def _permutation_sign(indices):
+    p = indices.to(torch.int64, copy=True)
+    inverse = _inverse_permutation(p)
+    sign = indices.new_ones((), dtype=torch.int32)
+    for i in range(len(p)):
+        image, preimage = p[i : i + 1].clone(), inverse[i : i + 1].clone()
+        sign = sign * (1 - 2 * (image[0] != i).to(sign.dtype))
+        p[preimage], inverse[image] = image, preimage
+    return sign
+
+
+def _getitem(x, *, index):
+    parts = [
+        slice(*(None if i is None else integer_index(i) for i in item[1:]))
+        if isinstance(item, tuple)
+        else item
+        if item is None or item is Ellipsis
+        else integer_index(item)
+        for item in index
+    ]
+    if Ellipsis in parts:
+        axis = parts.index(Ellipsis)
+        count = x.ndim - sum(part is not None and part is not Ellipsis for part in parts)
+        parts[axis : axis + 1] = [slice(None)] * count
+    axis = 0
+    for i, part in enumerate(parts):
+        if part is None:
+            continue
+        if isinstance(part, slice) and part.step is not None and part.step < 0:
+            n = x.shape[axis]
+            start, stop, step = part.indices(n)
+            x = x.flip((axis,))
+            parts[i] = slice(n - 1 - start, n - 1 - stop, -step)
+        axis += 1
+    return x[tuple(parts)]
+
+
+def _prod(x, *, axis=None):
+    if axis is None:
+        return torch.prod(x, dtype=x.dtype)
+    axes = (axis,) if isinstance(axis, int) else axis
+    for dim in sorted((i % x.ndim for i in axes), reverse=True):
+        x = torch.prod(x, dim=dim, dtype=x.dtype)
+    return x
+
+
+def _check(holds, *, otherwise):
+    return (~holds).to(torch.int32) * otherwise
+
+
+def _typed_output(result, shape, dtype):
+    if (
+        not isinstance(result, torch.Tensor)
+        or result.shape != tuple(shape)
+        or result.dtype != _dtype(dtype)
+    ):
+        raise ValueError(f"Linear action must return a tensor of shape {shape} and dtype {dtype}")
+    return result
+
+
+def _call(x, *inputs, function, shape, dtype):
+    return _typed_output(function(x, *inputs), shape, dtype)
+
+
+def _call_if(predicate, x, *inputs, function, shape, dtype):
+    def zeros():
+        tensors = tuple(v for v in (x, *inputs, predicate) if isinstance(v, torch.Tensor))
+        device = tensors[0].device if tensors else None
+        zero = torch.zeros((), dtype=_dtype(dtype), device=device)
+        if torch.is_grad_enabled() and (zero.is_floating_point() or zero.is_complex()):
+            # An empty sum supplies a zero cotangent without reading an inactive
+            # element, including when it is infinite or NaN.
+            for value in tensors:
+                if value.requires_grad:
+                    zero = zero + value.unsqueeze(0)[:0].real.sum(dtype=zero.dtype)
+        return zero.expand(tuple(shape))
+
+    return conditional(
+        predicate, lambda: _call(x, *inputs, function=function, shape=shape, dtype=dtype), zeros
+    )
+
+
+def _call_adjoint(y, *inputs, function, like, adjoint=None):
+    shape, dtype = like
+    if adjoint is None:
+        zero = y.new_zeros(tuple(map(int, shape)), dtype=_dtype(dtype))
+        _, pullback = torch.func.vjp(lambda x: function(x, *inputs), zero)
+        result = pullback(y)[0]
+    else:
+        result = adjoint(y, *inputs)
+    return _typed_output(result, shape, dtype)
+
+
+def _fft(a, *, axis=0, inverse=False):
+    transform = torch.fft.ifft if inverse else torch.fft.fft
+    return transform(a, dim=axis, norm="ortho")
+
+
+def _dst(a, *, axis=0):
+    x = a.movedim(axis, 0)
+    zero = torch.zeros_like(x[:1])
+    extended = torch.cat((zero, x, zero, -x.flip((0,))))
+    result = 1j * _fft(extended)[1 : x.shape[0] + 1]
+    return (result if x.is_complex() else result.real).movedim(0, axis)
+
+
+def _generator(key):
+    return torch.Generator(device=key.device).manual_seed(int(key))
+
+
+@torch.library.custom_op("structax::seeded_random", mutates_args=())
+def _seeded_random(
+    key: torch.Tensor, shape: list[int], dtype: torch.dtype, normal: bool
+) -> torch.Tensor:
+    # Generator creation and seeding need a scalar read. Run them together so
+    # compiled plans keep the eager draw sequence and the device-local RNG.
+    generator = _generator(key)
+    if normal:
+        return torch.randn(shape, dtype=dtype, device=key.device, generator=generator)
+    bits = torch.randint(2, shape, device=key.device, dtype=torch.int8, generator=generator)
+    return (2 * bits - 1).to(dtype)
+
+
+@_seeded_random.register_fake
+def _seeded_random_fake(key, shape, dtype, normal):
+    return key.new_empty(shape, dtype=dtype)
+
+
+@_seeded_random.register_vmap
+def _seeded_random_vmap(info, in_dims, key, shape, dtype, normal):
+    (dim, *_) = in_dims
+    if not info.batch_size:
+        return key.new_empty((0, *shape), dtype=dtype), 0
+    keys = key.movedim(dim, 0).unbind()
+    return torch.stack([_seeded_random(seed, shape, dtype, normal) for seed in keys]), 0
+
+
+def _normal(key, *, shape, dtype):
+    return _seeded_random(key, list(map(int, shape)), _dtype(dtype), True)
+
+
+def _rademacher(key, *, shape, dtype):
+    return _seeded_random(key, list(map(int, shape)), _dtype(dtype), False)
+
+
+def _split_key(key, *, count):
+    # SplitMix64 (Steele, Lea and Flood, 2014; Vigna's fixed-increment variant).
+    # Signed int64 multiplication wraps; mask each shift to get unsigned high bits.
+    def xor_shift(x, shift):
+        return x ^ ((x >> shift) & ((1 << (64 - shift)) - 1))
+
+    counters = torch.arange(1, count + 1, dtype=torch.int64, device=key.device)
+    words = key.to(torch.int64) + counters * (0x9E3779B97F4A7C15 - (1 << 64))
+    words = xor_shift(words, 30) * (0xBF58476D1CE4E5B9 - (1 << 64))
+    words = xor_shift(words, 27) * (0x94D049BB133111EB - (1 << 64))
+    return xor_shift(words, 31).unbind()
+
+
+def _map(function, *arrays, count):
+    if not arrays or any(not x.ndim or x.shape[0] != count for x in arrays):
+        raise ValueError("Every mapped array must have count entries on its leading axis")
+    # Maps over indices can generate columns of an implicit operator. Keep
+    # those columns streamed, so diagonal queries do not form the operator.
+    indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
+    chunk = 1 if count and indexed else None
+    try:
+        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
+    except RuntimeError as error:
+        # A region may use data-dependent control flow or an op with no batching
+        # rule. Keep real errors visible and let vmap infer empty output shapes.
+        if not count or not any(
+            message in str(error)
+            for message in (
+                "vmap: It looks like you're either",
+                "vmap: It looks like you're attempting to use a Tensor",
+                "vmap: It looks like you're calling .item()",
+                "vmap: We do not support batching",
+                "vmap: Cannot access data pointer",
+                "Batching rule not implemented",
+            )
+        ):
+            raise
+    return _map_rows(function, *arrays, count=count)
+
+
+def _map_rows(function, *arrays, count):
+    outputs = [function(*(array[i] for array in arrays)) for i in range(count)]
+    return tree_map(lambda *parts: torch.stack(parts), *outputs)
+
+
+def _differentiable(x):
+    return x.is_floating_point() or x.is_complex()
+
+
+def _directional(function, *arrays):
+    count = len(arrays) // 2
+    points, directions = arrays[:count], arrays[count:]
+    if forward_ad._current_level < 0:
+        _, tangents, status = torch.func.jvp(function, points, directions, has_aux=True)
+    else:
+        # A custom Function's jvp runs with forward AD disabled and the dual
+        # level still open. Reuse that level for the planner's directional region.
+        def tangent(value):
+            primal, direction = forward_ad.unpack_dual(value)
+            return torch.zeros_like(primal) if direction is None else direction
+
+        with forward_ad._set_fwd_grad_enabled(True):
+            values, status = function(*map(forward_ad.make_dual, points, directions))
+            tangents = tree_map(tangent, values)
+    return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
+
+
+def _pullback(vjp, inputs, outputs, count, *flat):
+    start = count + outputs.num_leaves
+    actual = tree_unflatten(list(flat[:count]), inputs)
+    results = tree_unflatten(list(flat[count:start]), outputs)
+    bars = tree_unflatten(list(flat[start:]), outputs)
+    with DeviceContext(flat[0].device if count else torch.get_default_device()):
+        gradients = vjp(actual, results, bars)
+    return tuple(tree_flatten(gradients)[0])
+
+
+def _tangent(jvp, inputs, outputs, count, *flat):
+    start = count + outputs.num_leaves
+    # The JVP context can save inputs carrying the caller's forward gradients.
+    # Only the directions passed to a directional region should seed its AD.
+    with forward_ad._set_fwd_grad_enabled(True):
+        primals = [forward_ad.unpack_dual(x).primal for x in flat[:start]]
+    actual = tree_unflatten(primals[:count], inputs)
+    results = tree_unflatten(primals[count:], outputs)
+    directions = tree_unflatten(list(flat[start:]), inputs)
+    with DeviceContext(flat[0].device):
+        derivatives = jvp(actual, directions, results)
+    tangents = []
+    for x, dx in zip(primals[count:], outputs.flatten_up_to(derivatives), strict=True):
+        if _differentiable(x):
+            # PyTorch expects a tensor even for a zero tangent of a float output.
+            tangents.append(torch.zeros_like(x) if dx is None else dx)
+        else:
+            tangents.append(None)
+    return tuple(tangents)
+
+
+class _FirstDerivative(torch.autograd.Function):
+    @staticmethod
+    def forward(function, *args):
+        return function(*args)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        pass
+
+    @staticmethod
+    def backward(ctx, *bars):
+        raise Unsupported("second derivatives of a Structax plan are not supported")
+
+    jvp = backward
+
+
+def _implicit_forward(value, inputs, flat):
+    device = flat[0].device if flat else torch.get_default_device()
+    with DeviceContext(device):
+        return tree_flatten(value(*tree_unflatten(list(flat), inputs)))
+
+
+class _Implicit(torch.autograd.Function):
+    @staticmethod
+    def forward(value, vjp, inputs, *flat):
+        results, outputs = _implicit_forward(value, inputs, flat)
+        # Returning a view lets PyTorch save results that alias inputs.
+        return outputs, *(v.view_as(v) for v in results)
+
+    @staticmethod
+    def setup_context(ctx, args, outputs):
+        _, ctx.vjp, ctx.inputs, *flat = args
+        ctx.set_materialize_grads(False)
+        ctx.outputs, *results = outputs
+        ctx.count = len(flat)
+        ctx.save_for_backward(*flat, *results)
+        ctx.mark_non_differentiable(*(v for v in results if not _differentiable(v)))
+
+    @staticmethod
+    def backward(ctx, _, *bars):
+        args = (ctx.vjp, ctx.inputs, ctx.outputs, ctx.count, *ctx.saved_tensors, *bars)
+        if torch.compiler.is_compiling():
+            gradients = (g.detach() if g is not None else None for g in _pullback(*args))
+            return None, None, None, *gradients
+        return None, None, None, *_FirstDerivative.apply(_pullback, *args)
+
+
+class _EagerImplicit(_Implicit):
+    # Dynamo refuses to trace a custom Function with a jvp.
+    @staticmethod
+    def forward(value, derivatives, inputs, *flat):
+        results, outputs = _implicit_forward(value, inputs, flat)
+        if forward_ad._current_level < 0:
+            return outputs, *(v.view_as(v) for v in results)
+        # Some plans return their inputs. Give each output its own autograd
+        # history so its rule can return a tangent independently of input views.
+        return outputs, *(v.detach() for v in results)
+
+    @staticmethod
+    def setup_context(ctx, args, outputs):
+        value, (vjp, ctx.tangent), inputs, *flat = args
+        _Implicit.setup_context(ctx, (value, vjp, inputs, *flat), outputs)
+        if forward_ad._current_level >= 0:
+            ctx.save_for_forward(*flat, *outputs[1:])
+
+    @staticmethod
+    def jvp(ctx, _value, _derivatives, _inputs, *tangents):
+        if ctx.tangent is None:
+            raise Unsupported("No tangent rule was supplied for this PyTorch function")
+        saved = ctx.saved_tensors
+        directions = tuple(
+            torch.zeros_like(x) if dx is None else dx
+            for x, dx in zip(saved[: ctx.count], tangents, strict=True)
+        )
+        args = (ctx.tangent, ctx.inputs, ctx.outputs, ctx.count, *saved, *directions)
+        return None, *_FirstDerivative.apply(_tangent, *args)
+
+    @staticmethod
+    def vmap(info, in_dims, *flat):
+        raise Unsupported(
+            "batched transforms of a plan, including vmap and jacfwd, "
+            "are not available on the torch backend"
+        )
+
+
+_registered = set()
+_bands = Recurrences(xp, scan, asarray=torch.as_tensor)
+# PyTorch's while_loop has no batching rule. Quadrature also streams its
+# Jacobi matrices, because only one projected matrix is budgeted at a time.
+_krylov = Krylov(
+    xp, while_loop, _map, set_at, conditional, sequential_map=_map_rows, asarray=torch.as_tensor
+)
+
+
+class Torch(Backend):
+    """`Backend` on `torch` and `torch.linalg`, with SciPy Schur kernels on eager CPU."""
+
+    name = "torch"
+
+    @property
+    def default_dtype(self):
+        return numpy_dtype(torch.get_default_dtype())
+
+    kernels = {
+        "conjugate_gradient": conjugate_gradient,
+        "batched_conjugate_gradient": _krylov.batched_conjugate_gradient,
+        "cg_lanczos": _krylov.cg_lanczos,
+        "pivoted_cholesky": _krylov.pivoted_cholesky,
+        "gmres": _krylov.gmres,
+        "minres": _krylov.minres,
+        "leave_one_out": partial(leave_one_out, xp=_krylov.xp, cond=_krylov.cond),
+        "lsmr": _krylov.lsmr,
+        "lanczos": _krylov.lanczos,
+        "lanczos_tridiagonal": _krylov.lanczos_tridiagonal,
+        "log_quadrature_factors": _krylov.log_quadrature_factors,
+        "gauss_quadrature": _floating(_krylov.gauss_quadrature),
+        "lobpcg": _krylov.lobpcg,
+        "levinson": _floating(_bands.levinson),
+        "banded_cholesky": _floating(
+            torch_lapack.with_lapack(torch_lapack.banded_cholesky, _bands.banded_cholesky)
+        ),
+        "banded_substitution": _floating(
+            torch_lapack.with_lapack(torch_lapack.banded_substitution, _bands.banded_substitution)
+        ),
+        "banded_lu": _floating(torch_lapack.with_lapack(torch_lapack.banded_lu, _bands.banded_lu)),
+        "banded_lu_solve": _floating(
+            torch_lapack.with_lapack(torch_lapack.banded_lu_solve, _bands.banded_lu_solve),
+            positions=(0, 2),
+        ),
+        "banded_inverse_diagonal": _floating(_bands.banded_inverse_diagonal),
+        "fft": _floating(_fft),
+        "dst": _floating(_dst),
+        "map": _map,
+        "matmul": _matmul,
+        "cholesky": _floating(_cholesky),
+        "lu": _floating(_lu),
+        "pivots_to_permutation": _pivots_to_permutation,
+        "solve_triangular": _floating(_triangular),
+        "eigh": _floating(torch.linalg.eigh),
+        "qr": _floating(lambda a: torch.linalg.qr(a, mode="reduced")),
+        "svd": _floating(_svd),
+        "schur": _floating(partial(_similarity, schur=True)),
+        "hessenberg": _floating(partial(_similarity, schur=False)),
+        "sylvester_triangular": _floating(_sylvester_triangular),
+        "exp": _floating(torch.exp),
+        "power": _floating(lambda x, *, exponent: x**exponent),
+        "sort": lambda x: torch.sort(x).values,
+        "argsort": lambda x: torch.argsort(x, stable=True).int(),
+        "add": torch.add,
+        "sub": torch.sub,
+        "mul": torch.mul,
+        "div": _floating(torch.true_divide),
+        "neg": torch.neg,
+        "conj": torch.conj,
+        "frexp": _floating(torch.frexp),
+        "ldexp": _binary(_floating(_ldexp, positions=(0,))),
+        "component_abs": _floating(partial(component_abs, xp)),
+        "sum_squares": _floating(partial(sum_squares, xp)),
+        "abs": _floating(torch.abs),
+        "real": torch.real,
+        "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),
+        "log": _floating(torch.log),
+        "sqrt": _floating(torch.sqrt),
+        "cos": _floating(torch.cos),
+        "lt": _binary(partial(_ordered, torch.lt)),
+        "le": _binary(partial(_ordered, torch.le)),
+        "gt": _binary(partial(_ordered, torch.gt)),
+        "ge": _binary(partial(_ordered, torch.ge)),
+        "eq": _binary(torch.eq),
+        "ne": _binary(torch.ne),
+        "logical_and": _binary(torch.logical_and),
+        "isfinite": torch.isfinite,
+        "astype": lambda x, *, dtype: x.to(_dtype(dtype)),
+        "where": torch.where,
+        "maximum": _binary(_maximum),
+        "all": lambda x, *, axis=None: torch.all(x, dim=axis),
+        "sum": lambda x, *, axis=None: torch.sum(x, dim=axis, dtype=x.dtype),
+        "prod": _prod,
+        "max": lambda x, *, axis=None: torch.amax(x, dim=axis),
+        "reshape": lambda x, *, shape: torch.reshape(x, tuple(map(int, shape))),
+        "broadcast_to": lambda value, *, shape: value.expand(shape),
+        "moveaxis": torch.moveaxis,
+        "concatenate": lambda *xs, axis=0: torch.cat(xs, dim=axis),
+        "outer": lambda a, b: torch.outer(a.reshape(-1), b.reshape(-1)),
+        "call": _call,
+        "call_if": _call_if,
+        "call_adjoint": _call_adjoint,
+        "directional": _directional,
+        "arange": lambda source=None, *, n: torch.arange(
+            int(n), dtype=torch.int32, device=getattr(source, "device", None)
+        ),
+        "one_hot": lambda i, *, n, dtype: (
+            i[..., None] == torch.arange(int(n), device=i.device)
+        ).to(_dtype(dtype)),
+        "transpose": lambda x: x.permute(tuple(reversed(range(x.ndim)))),
+        "flip": lambda x, *, axis=0: torch.flip(x, (axis,) if isinstance(axis, int) else axis),
+        "pad": _pad,
+        "diagonal": torch.diagonal,
+        "tril": lambda x, *, k=0: torch.tril(x, diagonal=k),
+        "triu": lambda x, *, k=0: torch.triu(x, diagonal=k),
+        "gather": _gather,
+        "scatter_add": _scatter_add,
+        "inverse_permutation": _inverse_permutation,
+        "permutation_sign": _permutation_sign,
+        "getitem": _getitem,
+        "constant": lambda *, value, dtype: torch.as_tensor(value, dtype=_dtype(dtype)),
+        "zeros": partial(_full, 0),
+        "normal": _normal,
+        "rademacher": _rademacher,
+        "split_key": _split_key,
+        "ones": partial(_full, 1),
+        "eye": lambda *, n, dtype, like=None: torch.eye(
+            int(n), dtype=_dtype(dtype), device=getattr(like, "device", None)
+        ),
+        "guard": lambda x, *statuses: x,
+        "check": _check,
+        "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
+    }
+
+    def implicit(self, value, *, vjp, jvp=None):
+        # The pullback may build its static program on the first call. Trace
+        # its tensor operations without asking Dynamo to trace that planning.
+        compiled_vjp = torch.compiler.nonstrict_trace(vjp)
+
+        def wrapped(*args):
+            leaves, inputs = tree_flatten(args)
+            if torch.compiler.is_compiling():
+                outputs, *results = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
+            else:
+                outputs, *results = _EagerImplicit.apply(value, (vjp, jvp), inputs, *leaves)
+            return tree_unflatten(results, outputs)
+
+        return wrapped
+
+    def vjp(self, function, x, cotangent, *, has_aux=False):
+        leaves, structure = tree_flatten(x)
+        indices = [i for i, v in enumerate(leaves) if _differentiable(v)]
+        gradients = [None] * len(leaves)
+        if indices:
+
+            def active(*values):
+                current = leaves.copy()
+                for i, v in zip(indices, values, strict=True):
+                    current[i] = v
+                return function(tree_unflatten(current, structure))
+
+            output, pullback, *aux = torch.func.vjp(
+                active, *(leaves[i] for i in indices), has_aux=has_aux
+            )
+            if isinstance(cotangent, (int, float, complex)):
+                cotangent = output.new_tensor(cotangent)
+            for i, g in zip(indices, pullback(cotangent), strict=True):
+                gradients[i] = g
+        elif has_aux:
+            _, auxiliary = function(x)
+            aux = (auxiliary,)
+        bars = tree_unflatten(gradients, structure)
+        return (bars, aux[0]) if has_aux else bars
+
+    def jvp(self, function, x, tangent):
+        return torch.func.jvp(function, (x,), (tangent,))[1]
+
+    def output_spec(self, function, *arrays):
+        with torch.no_grad():
+            result = function(*arrays)
+        if not isinstance(result, torch.Tensor):
+            raise TypeError("Expected the function to return one array")
+        return tuple(result.shape), numpy_dtype(result.dtype)
+
+    def is_concrete(self, value):
+        if (
+            not isinstance(value, torch.Tensor)
+            or torch.compiler.is_compiling()
+            or torch.jit.is_tracing()
+        ):
+            return False
+        try:
+            return value.untyped_storage().device.type != "meta"
+        except (RuntimeError, NotImplementedError):
+            # Batched and gradient-tracking tensors have no accessible storage.
+            return False
+
+    def check_traced_status(self, status, fail):
+        # Eager grad and jvp wrap tensors without storage but preserve scalar reads.
+        if torch._C._are_functorch_transforms_active() and not (
+            torch.compiler.is_compiling() or torch.jit.is_tracing()
+        ):
+            try:
+                worst = int(status.max()) if status.numel() else 0
+            except RuntimeError:
+                pass  # Batched or abstract tensors have no single concrete status.
+            else:
+                if worst:
+                    fail(worst)
+                return
+        super().check_traced_status(status, fail)
+
+    def register(self, kind, data, static):
+        if kind in _registered:
+            return
+
+        def flatten(node):
+            leaves, structure = tree_flatten(tuple(getattr(node, name) for name in data))
+            fixed = tuple((i, v) for i, v in enumerate(leaves) if is_structure(v))
+            dynamic = [v for v in leaves if not is_structure(v)]
+            indices = None
+            if getattr(kind, "_preserve_sharing", False):
+                dynamic, indices = shared_leaves(dynamic, getattr(node, "_sharing", None))
+            return dynamic, (
+                tuple(getattr(node, name) for name in static),
+                structure,
+                fixed,
+                indices,
+            )
+
+        def unflatten(children, context):
+            constants, structure, fixed, indices = context
+            leaves = list(children)
+            if indices is not None:
+                leaves = [leaves[i] for i in indices]
+            for i, v in fixed:
+                leaves.insert(i, v)
+            nested = tree_unflatten(leaves, structure)
+            node = kind(
+                **dict(zip(static, constants, strict=True)), **dict(zip(data, nested, strict=True))
+            )
+            if indices is not None:
+                object.__setattr__(node, "_sharing", indices)
+            return node
+
+        register_pytree_node(kind, flatten, unflatten)
+        _registered.add(kind)

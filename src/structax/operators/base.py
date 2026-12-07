@@ -1,0 +1,329 @@
+"""The common interface for linear maps and oriented leaves."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields, replace
+from numbers import Number
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, overload
+
+from .. import kernels
+from ..backends import arithmetic_dtype
+from ..errors import Unsupported
+from ..fields import (
+    Structured,
+    static,
+)
+from ..properties import (
+    Property,
+    hermitian,
+    positive_definite,
+    positive_semidefinite,
+    symmetric,
+)
+from .helpers import (
+    Array,
+    DType,
+    _aligned,
+    _full_slice,
+    _in_orientation,
+    _orientations,
+    _promote,
+    _selection_source,
+    _transposed_properties,
+    _weight,
+)
+
+if TYPE_CHECKING:
+    from ..queries import Apply
+
+
+class _ArrayOperand(Protocol):
+    """An array accepted as the right operand of a matrix product."""
+
+    @property
+    def ndim(self) -> int: ...
+
+    @property
+    def dtype(self) -> Any: ...
+
+
+@dataclass(frozen=True, repr=False, eq=False, kw_only=True)
+class Operator(Structured):
+    """A linear map from 𝔽ⁿ to 𝔽ᵐ, described by how it is built.
+
+    Combine operators with `+`, `-`, `@`, scalar `*` and `/`, `.H` and `.T`.
+    `properties` holds what was promised about this expression with `assume`.
+    `bounded` says whether the kind has a norm bound from structure; a composite
+    has one when all its parts do.
+    """
+
+    serializable: ClassVar[bool] = True
+
+    bounded: ClassVar[bool] = True
+    bound_fields: ClassVar[tuple[str, ...] | None] = None
+
+    properties: frozenset[Property] = static(default=frozenset())
+
+    def __repr__(self):
+        from .display import _operator_text
+
+        for depth in (3, 2, 1, 0):
+            text = _operator_text(self, depth, top=True)
+            if len(text) <= 210 or depth == 0:
+                return text
+
+    def _display_expression(self):
+        return self
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        """`(m, n)` for a map from 𝔽ⁿ to 𝔽ᵐ. Every kind defines this."""
+        raise NotImplementedError
+
+    @property
+    def dtype(self) -> DType:
+        """The result type of the scalars the operator holds, `None` when it holds no scalars,
+        as a permutation does, and the token `"complex"` when its scalars are complex at the
+        precision of what it meets, as the Fourier transform's are."""
+        raise NotImplementedError
+
+    def matvec(self, x: Array) -> Array:
+        """The map applied to `x` of shape `(n,)` or `(n, k)`, straight from the definition.
+
+        This is what the operator *means*. It is unplanned and unchecked; use
+        `sx.apply` for a planned product. Kinds without a direct action, such as
+        `Inverse`, raise `Unsupported`.
+        """
+        return self.apply_parts(x, lambda part, value: part.matvec(value))
+
+    def apply_parts(self, vector, action):
+        """Apply a composite operator using `action(part, vector)` for its children."""
+        raise Unsupported(f"{type(self).__name__} has no direct action")
+
+    def norm_bound(self) -> Array | None:
+        """An upper bound on the spectral norm, from the structure alone, or None when the
+        structure gives none, as for a map known only by its action."""
+        return None
+
+    @property
+    def H(self) -> "Operator":
+        """The adjoint (conjugate transpose)."""
+        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)):
+            return self
+        return self._transform(True)
+
+    @property
+    def T(self) -> "Operator":
+        """The transpose."""
+        if symmetric in self.properties:
+            return self
+        return self._transform(False)
+
+    def __add__(self, other: "Operator") -> "Operator":
+        from .expressions import Sum, _summands
+        from .leaves import Zero
+
+        if not isinstance(other, Operator):
+            return NotImplemented
+        if not _aligned(self.shape, other.shape):
+            raise ValueError(f"incompatible summands {self.shape} and {other.shape}")
+        dtype = _promote(self.dtype, other.dtype)
+        if isinstance(self, Zero) and not self.properties and dtype == other.dtype:
+            return other
+        if isinstance(other, Zero) and not other.properties and dtype == self.dtype:
+            return self
+        left_weights, left_terms = _summands(self)
+        right_weights, right_terms = _summands(other)
+        return Sum(left_weights + right_weights, left_terms + right_terms)
+
+    def __sub__(self, other: "Operator") -> "Operator":
+        return self + (-other)
+
+    def __neg__(self) -> "Operator":
+        return self * -1
+
+    def __mul__(self, scalar: Array) -> "Operator":
+        from .expressions import Sum, _summands
+
+        if isinstance(scalar, Operator) or getattr(scalar, "shape", ()) != ():
+            raise TypeError("operator scaling needs a scalar")
+        if not hasattr(scalar, "dtype") and not isinstance(scalar, Number):
+            return NotImplemented
+        arithmetic_dtype(scalar if hasattr(scalar, "dtype") else type(scalar))
+        weights, terms = _summands(self)
+        return Sum(tuple(_weight(scalar, weight) for weight in weights), terms)
+
+    def __rmul__(self, scalar: Array) -> "Operator":
+        return self * scalar
+
+    def __truediv__(self, scalar: Array) -> "Operator":
+        if not hasattr(scalar, "dtype") and not isinstance(scalar, Number):
+            return NotImplemented
+        arithmetic_dtype(scalar if hasattr(scalar, "dtype") else type(scalar))
+        return self * (1 / scalar)
+
+    @overload
+    def __matmul__(self, other: "Operator") -> "Operator": ...
+
+    @overload
+    def __matmul__(self, other: _ArrayOperand) -> "Apply": ...
+
+    def __matmul__(self, other: "Operator | Array") -> "Operator | Apply":
+        """The product with another operator, or, with an array b, the query `A b`, to be
+        answered by `sx.compute`. `matvec` is the product computed right away."""
+        from .builders import product
+
+        if not isinstance(other, Operator):
+            if not hasattr(other, "shape") or not hasattr(other, "dtype"):
+                return NotImplemented
+            # Queries are built on operators; K @ b is where an operator makes a query.
+            from ..queries import apply
+
+            return apply(self, other)
+        return product(self, other)
+
+    def __rmatmul__(self, other: Array) -> "Apply":
+        """The lazy product of a row vector and this operator."""
+        if not hasattr(other, "shape") or not hasattr(other, "dtype"):
+            return NotImplemented
+        if len(other.shape) == 2:
+            raise ValueError("For a matrix B on the left of A, use sx.compute(A.T @ B.T).value.T")
+        if len(other.shape) != 1:
+            raise ValueError("left multiplication of an operator needs a one-dimensional vector")
+        return self.T @ other
+
+    def __getitem__(self, key) -> "Operator":
+        """Select rows and columns by slices or 1D integer indices. A single
+        selector picks rows, and a length-one selector keeps its axis."""
+        from .conversion import _axis_selection
+
+        if isinstance(key, tuple):
+            if len(key) != 2:
+                raise IndexError("operator indexing needs one row selector or two axis selectors")
+            rows, cols = key
+        else:
+            rows, cols = key, slice(None)
+        m, n = map(int, self.shape)
+        if _full_slice(rows) and _full_slice(cols):
+            return self
+        like = _selection_source(self, rows, cols)
+        left = _axis_selection(rows, m, like)
+        same_axes = rows is cols or (
+            isinstance(rows, slice) and isinstance(cols, slice) and rows == cols
+        )
+        right = left if m == n and same_axes else _axis_selection(cols, n, like)
+        result = self if left is None else left @ self
+        return result if right is None else result @ right.H
+
+    def astype(self, dtype: DType) -> "Operator":
+        """Cast stored entries without forming the matrix. Refuse casts that can
+        discard imaginary parts, truncate to integers or invalidate promises."""
+        if dtype is None:
+            raise TypeError("astype needs a numeric dtype")
+        result = self.to(dtype=dtype)
+        return replace(self) if result is self else result
+
+    def to(self, device: Any = None, *, dtype: DType = None) -> "Operator":
+        """Move stored arrays within their backend and optionally cast the entries."""
+        from .conversion import _convert_operator
+
+        if dtype is None and device is None:
+            return self
+        target = None if dtype is None else arithmetic_dtype(dtype)
+        if target is not None and target.kind not in "iufc":
+            raise TypeError(f"expected a numeric dtype, got {target}")
+        result = _convert_operator(self, device, target)
+        if target is not None and target.kind in "iu" and isinstance(result.dtype, str):
+            raise ValueError(f"{type(self).__name__} needs a floating or complex dtype")
+        return result
+
+    __array_priority__ = 1000
+
+    def _transform(self, adjoint):
+        raise Unsupported(f"{type(self).__name__} has no orientation rule")
+
+
+Orientation = Literal["plain", "transpose", "adjoint", "conjugate"]
+
+
+@dataclass(frozen=True, repr=False, eq=False, kw_only=True)
+class Leaf(Operator):
+    """An operator that is not built from other operators.
+
+    `orientation` says whether the leaf stands for its stored matrix, its transpose,
+    its adjoint or its entrywise conjugate. That is how `.T` and `.H` are taken without
+    touching an array, and why every leaf that can be solved with can also be solved
+    with transposed.
+    """
+
+    serializable: ClassVar[bool] = False
+
+    orientation: Orientation = static(default="plain")
+
+    def _size(self, size):
+        return tuple(size[::-1] if self.orientation in ("transpose", "adjoint") else size)
+
+    def oriented(self, array):
+        """The stored array as the matrix this leaf stands for, in its orientation."""
+        if self.orientation in ("transpose", "adjoint"):
+            array = kernels.transpose(array)
+        return kernels.conj(array) if self.orientation in ("adjoint", "conjugate") else array
+
+    def in_orientation(self, operator: Operator) -> Operator:
+        """`operator`, standing for the stored matrix, taken in this leaf's orientation:
+        as it is, transposed, adjoint or conjugate."""
+        return _in_orientation(operator, self.orientation)
+
+    def _transform(self, adjoint):
+        orientation = _orientations[adjoint][self.orientation]
+        return replace(
+            self, orientation=orientation, properties=_transposed_properties(self.properties)
+        )
+
+
+class _Entrywise(Leaf):
+    """Entries defined on a domain that can be restricted before evaluation."""
+
+    serializable: ClassVar[bool] = False
+
+    def _on_support(self, support):
+        raise NotImplementedError
+
+
+def bounded(a: Operator) -> bool:
+    def visit(part):
+        if isinstance(part, Operator):
+            names = part.bound_fields
+            if names is None:
+                names = (item.name for item in fields(part) if not item.metadata.get("static"))
+            return part.bounded and all(visit(getattr(part, name)) for name in names)
+        if isinstance(part, (tuple, list)):
+            return all(map(visit, part))
+        return True
+
+    return visit(a)
+
+
+def same(a: Operator, b: Operator) -> bool:
+    """Whether two operators are the same expression: the same kinds and static fields,
+    built on the very same arrays. No value is read."""
+
+    def equal(left, right):
+        if left is right:
+            return True
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, Operator):
+            return all(
+                getattr(left, field.name) == getattr(right, field.name)
+                if field.metadata.get("static")
+                else equal(getattr(left, field.name), getattr(right, field.name))
+                for field in fields(left)
+            )
+        if isinstance(left, tuple):
+            return len(left) == len(right) and all(equal(x, y) for x, y in zip(left, right))
+        if hasattr(left, "shape") and hasattr(left, "dtype"):
+            return False
+        return left == right
+
+    return equal(a, b)

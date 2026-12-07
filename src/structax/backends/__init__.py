@@ -1,0 +1,237 @@
+"""Array backends.
+
+A backend is a table of numerical routines, one for each kernel, plus the few hooks
+below. The backend is chosen from the arrays the queries hold. JAX is the default
+when installed, and NumPy can be selected explicitly.
+"""
+
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from dataclasses import fields
+from importlib import import_module
+from threading import RLock
+from typing import Any
+
+import numpy as np
+from array_api_compat import is_jax_array, is_torch_array
+
+from ..errors import Unsupported
+from .base import Backend, working_dtype
+
+try:
+    from .jax import JAX, physical_dtype
+except ModuleNotFoundError as exc:
+    if exc.name not in ("jax", "jaxlib"):
+        raise
+    prng_key = None
+    physical_dtype = np.dtype
+    _backends = {}
+else:
+    from jax.dtypes import prng_key
+
+    # Register JAX pytrees before callers pass them to a JAX transformation.
+    _backends = {"jax": JAX()}
+
+_selected = ContextVar("structax_backend", default=None)
+_roots = set()
+_registration = RLock()
+
+
+def _register(backend):
+    pending = list(_roots)
+    seen = set()
+    while pending:
+        kind = pending.pop()
+        if kind in seen:
+            continue
+        seen.add(kind)
+        pending.extend(kind.__subclasses__())
+        data, static = [], []
+        for item in fields(kind):
+            (static if item.metadata.get("static") else data).append(item.name)
+        backend.register(kind, tuple(data), tuple(static))
+
+
+def register_kinds(*roots: type) -> None:
+    """Make these kinds and their subclasses containers of arrays for every backend's
+    transformations: now for backends already created, and for any other when it is
+    first created."""
+    with _registration:
+        _roots.update(roots)
+        for backend in _backends.values():
+            _register(backend)
+
+
+def snapshot(array):
+    """Keep the current value of an array, preserving its derivative and device."""
+    if isinstance(array, np.ndarray):
+        return array.copy()
+    if is_torch_array(array):
+        return array.clone()
+    return array
+
+
+def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
+    """The NumPy dtype of an array or dtype of any backend, read from its type alone.
+    A random key has the dtype "key": a typed JAX key always, and any other array
+    when it stands in a key's place."""
+    value = dtype
+    if not isinstance(dtype, type):
+        dtype = getattr(dtype, "dtype", dtype)
+    if isinstance(dtype, str) and dtype == "key":
+        return "key"
+    if prng_key is not None and getattr(dtype, "type", None) is prng_key:
+        if key and getattr(value, "shape", ()) != ():
+            raise TypeError("Expected one typed JAX key")
+        return "key"
+    if type(dtype).__module__ == "torch":
+        dtype = import_module(".torch", __name__).numpy_dtype(dtype)
+        if key and (value.shape != () or not np.issubdtype(dtype, np.integer)):
+            raise TypeError("A PyTorch key must be a scalar integer seed tensor")
+    else:
+        dtype = np.dtype(dtype)
+        if _using_numpy() and isinstance(value, (np.ndarray, np.generic)):
+            if key and (value.shape != () or dtype.kind not in "iu"):
+                raise TypeError("A NumPy key must be a scalar integer seed array")
+            return "key" if key else dtype
+        if isinstance(value, (np.ndarray, np.generic)) or is_jax_array(value):
+            dtype = physical_dtype(dtype)
+        if key and (getattr(value, "shape", None) != (2,) or dtype != np.uint32):
+            raise TypeError("A JAX key must be a typed key or a pair of uint32 words")
+    return "key" if key else dtype
+
+
+def arithmetic_dtype(value):
+    """The dtype of an array used as numbers: an operator's entries, a weight, or a
+    query's vector. Boolean arrays and unsupported arithmetic dtypes are refused
+    with what to pass instead. Indices, keys and statuses use `canonical_dtype`."""
+    dtype = canonical_dtype(value)
+    if dtype == np.dtype(bool):
+        raise TypeError(
+            "A Boolean array has no arithmetic as a matrix or vector; "
+            "cast it to an integer or floating dtype, e.g. a.astype(int)"
+        )
+    if dtype.name == "bfloat16":
+        raise TypeError("Structax does not support bfloat16 arithmetic. Cast to float32.")
+    native = getattr(value, "dtype", value)
+    if type(native).__module__ == "torch" and dtype.kind == "u" and dtype.itemsize > 1:
+        raise TypeError(
+            f"PyTorch has no arithmetic for {native}; pass torch.int64 or a floating tensor"
+        )
+    return dtype
+
+
+def by_name(name: str) -> Backend:
+    """The named backend. Load optional backends on first use."""
+    if name in _backends:
+        return _backends[name]
+    if name == "jax":
+        raise Unsupported("The JAX backend needs jax and jaxlib")
+    if name not in ("torch", "numpy"):
+        raise Unsupported(f"No backend for {name} arrays")
+    with _registration:
+        if name not in _backends:
+            try:
+                module = import_module(f".{name}", __name__)
+            except ModuleNotFoundError as exc:
+                if name == "torch" and exc.name == "torch":
+                    raise Unsupported("The PyTorch backend needs torch to be installed") from exc
+                if name == "numpy" and exc.name == "scipy":
+                    raise Unsupported("The NumPy backend needs scipy to be installed") from exc
+                raise
+            backend = module.Torch() if name == "torch" else module.NumPy()
+            _register(backend)
+            _backends[name] = backend
+    return _backends[name]
+
+
+def providing(kernel: str) -> tuple[Backend, ...]:
+    """Backends available to dispatch with a routine for `kernel`, in name order.
+
+    The explicit NumPy backend is listed when selected or when JAX is absent.
+    """
+    with _registration:
+        return tuple(
+            backend
+            for name, backend in sorted(_backends.items())
+            if (name != "numpy" or _using_numpy()) and kernel in backend.kernels
+        )
+
+
+@contextmanager
+def use_backend(name: str):
+    """Select a backend for building, planning and running queries in this context.
+
+    Use NumPy arrays with `use_backend("numpy")`. Leave the context to restore automatic
+    dispatch, which treats plain NumPy arrays as JAX inputs when JAX is installed.
+    """
+    backend = by_name(name)
+    token = _selected.set(name)
+    try:
+        yield backend
+    finally:
+        _selected.reset(token)
+
+
+def _default_backend():
+    return "jax" if "jax" in _backends else "numpy"
+
+
+def storage_backend(array):
+    """Preserve the native backend when reading stored entries, unless one was selected."""
+    if _selected.get() is None and isinstance(array, np.ndarray):
+        return use_backend("numpy")
+    return nullcontext()
+
+
+def _using_numpy():
+    return (_selected.get() or _default_backend()) == "numpy"
+
+
+def backend_of(*arrays: Any) -> Backend:
+    """The backend of these arrays. Mixing backends is an error."""
+    selected = _selected.get()
+    default = _default_backend()
+    families = set()
+    pending = list(arrays)
+    while pending:
+        x = pending.pop()
+        if isinstance(x, (tuple, list)):
+            pending.extend(x)
+        elif isinstance(x, dict):
+            pending.extend(x.values())
+        elif is_torch_array(x):
+            families.add("torch")
+        elif (selected or default) == "numpy" and isinstance(x, (np.ndarray, np.generic)):
+            families.add("numpy")
+        elif hasattr(x, "__dlpack__") or hasattr(x, "__jax_array__"):
+            module = type(x).__module__.split(".")[0]
+            if module in ("jax", "jaxlib", "numpy") or hasattr(x, "__jax_array__"):
+                families.add("jax")
+            else:
+                families.add(module)
+    if len(families) > 1:
+        raise TypeError(f"Cannot mix array backends: {', '.join(sorted(families))}")
+    if selected is not None:
+        if families and selected not in families:
+            if selected == "numpy":
+                raise Unsupported(
+                    "The NumPy backend is eager-only and has no automatic differentiation. "
+                    "Pass NumPy arrays to this context."
+                )
+            raise TypeError(f"The {selected} backend cannot use {next(iter(families))} arrays")
+        return by_name(selected)
+    return by_name(next(iter(families), default))
+
+
+__all__ = [
+    "Backend",
+    "arithmetic_dtype",
+    "backend_of",
+    "by_name",
+    "canonical_dtype",
+    "providing",
+    "register_kinds",
+    "use_backend",
+    "working_dtype",
+]

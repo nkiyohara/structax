@@ -1,0 +1,239 @@
+"""The mathematics that derivatives and tangents share: the variations of determinants,
+traces and diagonals, divided differences for functions of matrices, Ritz directions and
+their separation, and the coefficients of a truncated pseudoinverse. Each is stated once
+and read in either direction."""
+
+from dataclasses import replace
+
+from .. import kernels
+from ..checks import tolerance
+from ..errors import Unsupported
+from ..ir import ask, check
+from ..methods import SLQ, Hutchinson, Lanczos
+from ..methods import tolerance as method_tolerance
+from ..operators import (
+    BlockDiagonal,
+    Identity,
+    Inverse,
+    Kronecker,
+    NullSpace,
+    Pseudoinverse,
+    Triangular,
+    inv,
+    operators_in,
+)
+from ..queries import Diag, LeastSquares, SVDvals, Trace, apply, diagonal, solve, working_precision
+from . import shapes, spectral
+from .closure import as_original
+from .named import sign_probes
+
+PSEUDOINVERSE_DERIVATIVE = (
+    "G. H. Golub and V. Pereyra, SIAM J. Numer. Anal. 10 (1973); "
+    "V. Noferini, SIAM J. Matrix Anal. Appl. 38 (2017)"
+)
+
+
+def spectral_value_derivative(query):
+    """Exact singular triplets and converged Lanczos triplets give this derivative."""
+    return query.method is None or isinstance(query.method, Lanczos)
+
+
+def pseudoinverse_rank_checks(a):
+    """For an unstated rank, require full rank of every isometric core."""
+    if isinstance(a, (Kronecker, BlockDiagonal)):
+        axes = a.factors if isinstance(a, Kronecker) else a.blocks
+        return tuple(status for axis in axes for status in pseudoinverse_rank_checks(axis))
+    parts = shapes.isometric.parts(a)
+    if parts is None:
+        raise Unsupported("the pseudoinverse derivative needs saved isometric factors")
+    _, core, _ = parts
+    if isinstance(core, (Identity, Triangular)):
+        # The triangular solve has already checked its pivots.
+        return ()
+    _, sigma, _ = spectral.singular_parts(a)
+    return (check(kernels.all(spectral.resolved_singular_values(a, sigma))),)
+
+
+def require_apply(a):
+    """A spectral inverse or projector is differentiated in its own application query."""
+    if any(isinstance(part, (Pseudoinverse, NullSpace)) for part in operators_in(a)):
+        raise Unsupported(
+            "differentiate the pseudoinverse or null-space projector in its own Apply"
+        )
+
+
+def projection_fit(a, vector):
+    """A⁺ A b as a least-squares problem, with the projector's rank or cutoff."""
+    rhs = ask(apply(a.operand, vector), columns=True)
+    return LeastSquares(operator=a.operand, vector=rhs, rtol=a.rtol, rank=a.rank)
+
+
+def jacobi_variation(query, operator):
+    """tr(K₀⁻¹ K), the variation of log det K at the query's K₀ along K, asked as a trace
+    with K₀'s factors held, or as −tr(L₀⁻¹ L) when K = L⁻¹. SLQ's `derivative="logdet"`
+    uses this trace with `solve=None`, or estimates it with `solve` on the same probes."""
+    fixed = query.operator
+    if isinstance(query.method, SLQ) and query.method.solve is not None:
+        method = query.method
+        probes = sign_probes(fixed, query.key, method.probes)
+        if isinstance(fixed, Inverse):
+            right = ask(solve(fixed.operand, probes, method=method.solve))
+            left, image = probes, -ask(apply(operator.operand, right))
+        else:
+            left = ask(solve(fixed.H, probes, method=method.solve))
+            image = ask(apply(operator, probes))
+        return kernels.sum(kernels.sum(kernels.conj(left) * image, axis=0) / method.probes)
+    if isinstance(fixed, Inverse):
+        return -ask(Trace(operator=fixed @ operator.operand))
+    return ask(Trace(operator=inv(fixed) @ operator))
+
+
+def trace_or_diagonal_variation(query, operator):
+    """The trace or diagonal the query asks for, of A, or of −K₀⁻¹ K K₀⁻¹ when the query's
+    operator is K₀⁻¹, with the query's method and key, so an estimate varies on the probes
+    it drew."""
+    fixed = query.operator
+    if isinstance(fixed, Inverse):
+        return -ask(replace(query, operator=fixed @ operator.operand @ fixed))
+    return ask(replace(query, operator=operator))
+
+
+def inverse_probe_solutions(query):
+    """The probes z of a Hutchinson estimate on a whole inverse K₀⁻¹ with a named solve,
+    and the fixed solutions K₀⁻¹ z by that method; None for any other query. Both
+    directions start from these, so they share one draw and one solve."""
+    method = query.method
+    if not isinstance(query.operator, Inverse) or not isinstance(method, Hutchinson):
+        return None
+    if method.solve is None:
+        return None
+    probes = sign_probes(query.operator, query.key, method.probes)
+    return probes, ask(apply(query.operator, probes, method=method.solve))
+
+
+def projected_column(left, operator, right, index):
+    """Lᴴ A R eⱼ, the j-th column of the projection of A, from products with A alone."""
+    unit = kernels.one_hot(index, n=right.shape[1], dtype=working_precision(operator))
+    column = ask(apply(right, unit))
+    return ask(apply(left.H, ask(apply(operator, column))))
+
+
+def eigenvalue_variation(fixed, operator, value):
+    """dλᵢ = (X⁻¹ dA X)ᵢᵢ with the eigenvectors X of the plan's eigen form held fixed, and
+    −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the answer: ascending for a
+    Hermitian spectrum. Without a saved eigen form there is no derivative."""
+    parts = shapes.eigen.parts(fixed)
+    if parts is None:
+        if shapes.gram_factor(operator) is not None:
+            raise Unsupported(
+                "the derivative of a Gram spectrum needs its eigenvectors, "
+                "which this plan does not form"
+            )
+        raise Unsupported("the derivative needs the saved eigenvectors")
+    basis, middle = parts
+    inverse = isinstance(operator, Inverse)
+    varied = operator.operand if inverse else operator
+    changes = ask(Diag(operator=inv(basis) @ varied @ basis))
+    hermitian = value.dtype.kind != "c"
+    if inverse or hermitian:
+        eigenvalues = ask(diagonal(middle))
+        if inverse:
+            changes = -eigenvalues * changes * eigenvalues
+        if hermitian:
+            order = kernels.argsort(kernels.real(eigenvalues))
+            changes = kernels.gather(changes, order)
+    return as_original(changes, value.dtype)
+
+
+def eigenvalue_separation(values):
+    """OK when every two eigenvalues are separated beyond rounding, UNRESOLVED otherwise:
+    there the derivative of each one is not defined."""
+    n = values.shape[0]
+    gap = tolerance(n, values.dtype) * (kernels.max(kernels.abs(values)) if int(n) else 0)
+    if values.dtype.kind == "c":
+        indices = kernels.arange(n=n)
+
+        def separated(index, lam):
+            apart = kernels.gt(kernels.abs(values - lam), gap)
+            return kernels.all(kernels.where(kernels.eq(indices, index), True, apart))
+
+        distinct = kernels.map(separated, (indices, values), count=n)
+    else:
+        ordered = kernels.sort(values)
+        distinct = kernels.gt(ordered[1:] - ordered[:-1], gap)
+    return check(kernels.all(distinct))
+
+
+def singular_value_separation(ordered, inactive, dimension):
+    """OK when the selected singular values are positive and separated from each other
+    and from the rest beyond rounding, UNRESOLVED otherwise."""
+    scale = kernels.max(ordered) if int(ordered.shape[0]) else 0
+    gap = tolerance(dimension, ordered.dtype) * scale
+    apart = kernels.gt(ordered[:-1] - ordered[1:], gap)
+    distinct = kernels.all(kernels.where(inactive[:-1] & inactive[1:], True, apart))
+    positive = kernels.all(kernels.where(inactive, True, kernels.gt(ordered, gap)))
+    return check(distinct & positive)
+
+
+def ritz_directions(query, held):
+    """The held left and right directions of a partial spectrum, with a status that is OK
+    only when the guard pair converged, the requested singular values are positive, and
+    the last requested value is separated from the next."""
+    theta, vectors, converged = held["values"], held["vectors"], held["converged"]
+    k = query.k
+    scale = kernels.max(kernels.abs(theta))
+    rtol = method_tolerance(query.method, theta.dtype)
+    gap = (2 * rtol + tolerance(query.operator.shape[1], theta.dtype)) * scale
+    separated = kernels.all(kernels.gt(kernels.abs(theta[1:] - theta[:-1]), gap))
+    valid = kernels.all(converged) & separated
+    right = vectors[:, :k]
+    left = right
+    if isinstance(query, SVDvals):
+        positive = kernels.gt(theta[:k], gap)
+        valid = valid & kernels.all(positive)
+        singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))
+        left = ask(apply(query.operator, right)) / singular[None, :]
+    return left, right, check(valid)
+
+
+def truncation(sigma, rtol, dimension):
+    """Which singular values the truncation at rtol keeps, their reciprocals, and
+    UNRESOLVED when a singular value is within rounding of the cutoff."""
+    keep = spectral.kept_singular_values(sigma, rtol)
+    reciprocal = kernels.where(keep, 1 / kernels.where(keep, sigma, 1), 0)
+    scale = kernels.max(sigma) if int(sigma.shape[0]) else 0
+    threshold = rtol * scale
+    gap = tolerance(dimension, sigma.dtype) * scale
+    separated = check(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
+    return keep, reciprocal, separated
+
+
+def truncated_coefficients(sigma, keep, reciprocal, s, active, h):
+    """The coefficients of the projected variation and of its adjoint in the derivative
+    of the truncated pseudoinverse (Golub and Pereyra; Noferini)."""
+    # Within the kept space the inverse differentiates as −A⁺ E A⁺. Between
+    # kept and dropped spaces the coefficients depend on 1/(σ_kept² − σ_dropped²).
+    both = keep & active
+    mixed = kernels.ne(keep, active)
+    larger = kernels.where(keep, sigma, s)
+    smaller = kernels.where(keep, s, sigma)
+    ratio = smaller / kernels.where(mixed, larger, 1)
+    inverse = kernels.where(keep, reciprocal, h)
+    denominator = kernels.where(mixed, (1 - ratio) * (1 + ratio), 1)
+    direct = kernels.where(mixed, inverse * inverse / denominator, 0)
+    adjoint = kernels.where(both, -reciprocal * h, direct * ratio)
+    return direct, adjoint
+
+
+def divided_differences(function, values, f, lam, f_lam):
+    """Column j of the first divided differences of f on the eigenvalues:
+    (f(λᵢ) − f(λⱼ)) / (λᵢ − λⱼ), and f′(λᵢ) where λᵢ = λⱼ."""
+    if function.name == "sqrt":
+        return 1 / (f + f_lam)
+    delta = values - lam
+    # The midpoint slope has quadratic relative error in a close pair. It also
+    # gives the derivative on an entire repeated-eigenvalue subspace.
+    scale = 1 if function.name == "exp" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
+    near = kernels.le(kernels.abs(delta), tolerance(1, values.dtype, c=1.0) ** (1 / 3) * scale)
+    quotient = (f - f_lam) / kernels.where(near, 1, delta)
+    return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)

@@ -1,0 +1,393 @@
+"""Dense references and matrix-free checks for scalar matrix functions."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import scipy.linalg as sla
+
+import structax as sx
+from structax import kernels
+from structax import matrix_functions as mf
+from structax.backends import use_backend
+from structax.operators import exp, log, power, sqrt
+
+RULES = sx.rules.default_rules
+CUBIC = mf.scalar_function(
+    "cubic",
+    lambda x: x * x * x + 2 * x,
+    derivative=lambda x: 3 * x * x + 2,
+    taylor=lambda x, k: x * 3 if k == 2 else x * 0 + int(k == 3),
+)
+
+
+@pytest.fixture(autouse=True)
+def double_precision():
+    with jax.enable_x64():
+        yield
+
+
+def compute(query, **kwargs):
+    return sx.compute(query, rules=RULES, **kwargs)
+
+
+def check_answer(answer, expected, *, atol=2e-10, rtol=2e-10):
+    assert answer.ok, answer
+    np.testing.assert_allclose(answer.value, expected, atol=atol, rtol=rtol)
+
+
+REFERENCES = (
+    (exp, sla.expm),
+    (log, sla.logm),
+    (sqrt, sla.sqrtm),
+    (lambda a: power(a, -0.5), lambda a: np.linalg.inv(sla.sqrtm(a))),
+    (mf.inv_sqrt, lambda a: np.linalg.inv(sla.sqrtm(a))),
+    (mf.sin, sla.sinm),
+    (mf.cos, sla.cosm),
+    (mf.sinh, sla.sinhm),
+    (mf.cosh, sla.coshm),
+    (mf.tanh, sla.tanhm),
+    (CUBIC, lambda a: a @ a @ a + 2 * a),
+)
+
+
+def triangular(roots):
+    return np.diag(roots) + np.array(((0.0, 0.7, -0.3), (0.0, 0.0, 0.8), (0.0, 0.0, 0.0)))
+
+
+@pytest.mark.parametrize("function,reference", REFERENCES)
+@pytest.mark.parametrize("spectrum", [(0.6, 1.4, 2.7), (1.0, 1.00000001, 1.0), (1.0, 3.0, 1.0)])
+def test_schur_parlett(spectrum, function, reference):
+    a = triangular(spectrum)
+    q, _ = np.linalg.qr(np.array(((1.0, 2.0, 0.0), (2.0, -1.0, 1.0), (0.0, 1.0, 2.0))))
+    # Keep the clustered and defective cases triangular to specify their eigenvalues exactly.
+    if spectrum == (0.6, 1.4, 2.7):
+        a = q @ a @ q.T
+    b = np.arange(1.0, 7.0).reshape(3, 2) / 4
+    expected = reference(a)
+    f = function(sx.dense(a))
+    queries = (sx.apply(f, b), sx.trace(f), sx.diagonal(f, 1), sx.quad(f, b))
+    answers = compute(queries)
+    for answer, value in zip(
+        answers,
+        (
+            expected @ b,
+            np.trace(expected),
+            np.diag(expected, 1),
+            np.sum(b * (expected @ b), axis=0),
+        ),
+        strict=True,
+    ):
+        check_answer(answer, value)
+
+
+def test_complex_pair_and_custom_function_against_funm():
+    a = np.array(((1.0, -0.8, 0.4), (0.9, 1.0, -0.1), (0.0, 0.0, 2.0)))
+    f = mf.scalar_function("shifted_cosine", lambda x: kernels.cos(x + 0.4))
+    b = np.array([0.3, 1.0, -1.0])
+    for function, expected in (
+        (f, sla.funm(a, lambda z: np.cos(z + 0.4))),
+        (mf.sin, sla.sinm(a)),
+    ):
+        query = sx.apply(function(sx.dense(a)), b)
+        plan = sx.plan(query, rules=RULES)
+        check_answer(jax.jit(lambda: plan(query))(), expected @ b)
+
+
+@pytest.mark.parametrize("value", [1e-20j, 2e-20 - 1e-20j])
+def test_sine_preserves_small_complex_coefficients(value):
+    with use_backend("numpy"):
+        a = sx.diag(np.array([value], dtype=np.complex128))
+        x = np.array([1e20])
+        check_answer(sx.compute(sx.sin(a) @ x), np.sin(value) * x, atol=0)
+
+
+@pytest.mark.parametrize("function,reference", REFERENCES)
+def test_hermitian_queries(function, reference):
+    a = np.array(((1.2, 0.3, -0.1), (0.3, 1.5, 0.2), (-0.1, 0.2, 1.3)))
+    expected = reference(a)
+    f = function(sx.dense(a, sx.hermitian))
+    b = np.array([1.0, -0.5, 1.5])
+    answer = compute((sx.apply(f, b), sx.trace(f), sx.diagonal(f), sx.quad(f, b)))
+    for result, wanted in zip(
+        answer,
+        (expected @ b, np.trace(expected), np.diag(expected), b @ expected @ b),
+        strict=True,
+    ):
+        check_answer(result, wanted)
+
+
+def test_nonhermitian_normal_operator():
+    a = np.array(((0.0, -1.0), (1.0, 0.0)))
+    b = np.array([1.0, 2.0])
+    query = sx.apply(mf.sin(sx.dense(a, sx.normal)), b)
+    rules = RULES.without("matrix_function_schur")
+    plan = sx.plan(query, rules=rules)
+    assert "normal_schur_eigen" in plan.explain()
+    check_answer(plan(query), sla.sinm(a) @ b)
+    bad = sx.apply(mf.sin(sx.dense(a + np.diag([0.0, 1.0]), sx.normal)), b)
+    answer = plan(bad)
+    assert np.all(answer.status == sx.Status.VIOLATED)
+    assert np.isnan(answer.value).all()
+
+
+@pytest.mark.parametrize("function", [log, sqrt, mf.inv_sqrt])
+@pytest.mark.parametrize("properties", [(), (sx.hermitian,)])
+def test_invalid_domain(function, properties):
+    a = np.diag([-0.5, 1.0, 2.0])
+    f = function(sx.dense(a, *properties))
+    for query in (sx.apply(f, np.ones(3)), sx.trace(f), sx.diagonal(f)):
+        answer = compute(query)
+        assert np.all(answer.status == sx.Status.VIOLATED)
+        assert np.isnan(answer.value).all()
+
+
+def test_nonanalytic_zero_and_custom_domain():
+    a = sx.triangular(np.array(((0.0, 1.0), (0.0, 0.0))), lower=False)
+    bad_root = compute(sx.apply(sqrt(a), np.ones(2)))
+    assert np.all(bad_root.status == sx.Status.UNRESOLVED)
+    assert np.isnan(bad_root.value).all()
+    f = mf.scalar_function("square_in_unit_disk", lambda x: x * x, domain="unit_disk")
+    a = sx.diag(np.array([0.5, 1.1]))
+    bad_domain = compute(sx.trace(f(a)))
+    assert bad_domain.status == sx.Status.VIOLATED and np.isnan(bad_domain.value)
+
+
+@pytest.mark.parametrize("properties", [(), (sx.hermitian,)])
+@pytest.mark.parametrize(
+    "function,reference", [(exp, sla.expm), (mf.cos, sla.cosm), (log, sla.logm)]
+)
+def test_frechet_action(properties, function, reference):
+    a = np.diag([1.0, 1.0, 2.0])
+    if not properties:
+        a[0, 1], a[0, 2], a[1, 2] = 0.6, -0.3, 0.4
+    e = np.array(((0.1, 0.2, -0.3), (0.2, -0.1, 0.1), (-0.3, 0.1, 0.4)))
+    b = np.array([0.2, 0.7, 0.8])
+    db = np.array([-0.1, 0.4, 0.1])
+    cotangent = np.array([0.6, -0.8, 0.3])
+
+    def action(x, rhs):
+        return compute(sx.apply(function(sx.dense(x, *properties)), rhs)).value
+
+    a, e, b, db = map(jnp.asarray, (a, e, b, db))
+    primal, direction = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
+    check_answer(compute(sx.apply(function(sx.dense(a, *properties)), b)), reference(a) @ b)
+    np.testing.assert_allclose(primal, reference(a) @ b, atol=2e-10)
+    h = 1e-5
+    difference = reference(a + h * e) @ (b + h * db) - reference(a - h * e) @ (b - h * db)
+    np.testing.assert_allclose(direction, difference / (2 * h), atol=3e-8)
+    ga, gb = jax.grad(lambda x, y: jnp.vdot(cotangent, action(x, y)), (0, 1))(a, b)
+    np.testing.assert_allclose(np.sum(ga * e) + gb @ db, cotangent @ direction, atol=2e-9)
+    outside = e.at[1, 2].set(0.7)
+    direction = jax.jvp(action, (a, b), (outside, db))[1]
+    np.testing.assert_allclose(np.sum(ga * outside) + gb @ db, cotangent @ direction, atol=2e-9)
+
+
+@pytest.mark.parametrize("node,gap", [(1e12, 100.0), (1e8, 2.0), (1e12, np.spacing(1e12))])
+def test_sine_frechet_for_large_nodes(node, gap):
+    a = jnp.diag(jnp.array([node, node + gap]))
+    direction = jnp.array([[0.0, 1.0], [1.0, 0.0]])
+    x = jnp.array([0.0, 1.0])
+
+    def action(matrix):
+        return sx.compute(sx.sin(sx.dense(matrix, sx.hermitian)) @ x).value
+
+    if gap < 1:
+        # At adjacent floats, expand sin(node + gap) with the angle addition formula.
+        expected = (np.cos(node) * np.sin(gap) - 2 * np.sin(node) * np.sin(gap / 2) ** 2) / gap
+    else:
+        expected = (np.sin(node + gap) - np.sin(node)) / gap
+    tangent = jax.jvp(action, (a,), (direction,))[1][0]
+    pullback = jnp.sum(jax.grad(lambda matrix: action(matrix)[0])(a) * direction)
+    np.testing.assert_allclose([tangent, pullback], [expected, expected], atol=0, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "function,reference",
+    [
+        (exp, np.exp),
+        (log, np.log),
+        (sqrt, np.sqrt),
+        (mf.inv_sqrt, lambda x: 1 / np.sqrt(x)),
+        (mf.cos, np.cos),
+        (mf.tanh, np.tanh),
+    ],
+)
+def test_slq_traces(function, reference):
+    # Two eigenvalues give exact Gauss quadrature for each probe at two steps.
+    n = 28
+    v = np.ones(n) / np.sqrt(n)
+    a = np.eye(n) + 0.2 * np.outer(v, v)
+    target = (n - 1) * reference(1.0) + reference(1.2)
+    f = function(sx.dense(a, sx.positive_definite))
+    query = sx.trace(f, method=sx.SLQ(64, steps=2), key=jax.random.key(40))
+    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))
+    out = jax.jit(lambda: plan(query))()
+    assert out.ok and out.diagnostics.standard_error > 0
+    np.testing.assert_array_equal(out.value, jax.jit(lambda: plan(query))().value)
+    np.testing.assert_allclose(out.value, target, atol=4 * out.diagnostics.standard_error)
+    assert "trace_function_slq" in plan.explain() and "form_matrix" not in plan.explain()
+
+
+def test_slq_rejects_ritz_nodes_outside_the_declared_domain():
+    a = sx.diag(np.array([-1.0, 2.0]), sx.positive_definite)
+    query = sx.trace(log(a), method=sx.SLQ(3, steps=2), key=jax.random.key(0))
+    answer = compute(query, limits=sx.Limits(form=0))
+    assert answer.status == sx.Status.UNRESOLVED and np.isnan(answer.value)
+
+
+@pytest.mark.parametrize("kind", ["banded", "sparse", "kron"])
+def test_lanczos_action_and_nonconvergence(kind):
+    n = 90
+    main = np.full(n, 1.3)
+    off = np.full(n - 1, 0.3)
+    matrix = np.diag(main) + np.diag(off, 1) + np.diag(off, -1)
+    if kind == "banded":
+        a = sx.banded((main, off, off), (0, 1, -1), sx.hermitian)
+    elif kind == "sparse":
+        rows, cols = np.nonzero(matrix)
+        a = sx.sparse(matrix[rows, cols], rows, cols, matrix.shape, sx.hermitian)
+    else:
+        factor = np.array(((1.2, 0.2), (0.2, 1.1)))
+        a = sx.kron(
+            sx.dense(factor, sx.positive_definite),
+            sx.banded((main, off, off), (0, 1, -1), sx.positive_definite),
+        )
+        matrix = np.kron(factor, matrix)
+    b = np.cos(np.arange(matrix.shape[0], dtype=float))
+    f = exp(a)
+    query = sx.apply(f, b, method=mf.LanczosFunction(steps=12, rtol=1e-9))
+    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))
+    assert query.method.describe() in plan.explain()
+    answer = jax.jit(lambda: plan(query))()
+    check_answer(answer, sla.expm(matrix) @ b, atol=1e-8)
+    assert 0 < answer.diagnostics.iterations <= 12
+    assert "form_matrix" not in plan.explain()
+    short = compute(sx.apply(f, b, method=mf.LanczosFunction(steps=1)), limits=sx.Limits(form=0))
+    assert np.all(short.status == sx.Status.NOT_CONVERGED) and np.isnan(short.value).all()
+
+
+@pytest.mark.parametrize("properties", [(), (sx.hermitian,)])
+def test_frechet_trace_diagonal_and_quad(properties):
+    a = np.diag([1.0, 1.0, 2.0])
+    if not properties:
+        a[0, 1], a[0, 2], a[1, 2] = 0.6, -0.3, 0.4
+    e = jnp.asarray(((0.1, 0.2, -0.3), (0.2, -0.1, 0.1), (-0.3, 0.1, 0.4)))
+    b = jnp.asarray([0.2, 0.7, 0.8])
+    db = jnp.asarray([-0.1, 0.4, 0.1])
+
+    def quantities(x, rhs):
+        f = mf.cos(sx.dense(x, *properties))
+        trace, diagonal, quad = compute((sx.trace(f), sx.diagonal(f, -1), sx.quad(f, rhs)))
+        return jnp.concatenate((trace.value[None], diagonal.value, quad.value[None]))
+
+    def reference(x, rhs):
+        f = sla.cosm(x)
+        return np.hstack((np.trace(f), np.diag(f, -1), rhs @ f @ rhs))
+
+    a = jnp.asarray(a)
+    _, direction = jax.jvp(quantities, (a, b), (e, db))
+    h = 1e-5
+    expected = (reference(a + h * e, b + h * db) - reference(a - h * e, b - h * db)) / (2 * h)
+    np.testing.assert_allclose(direction, expected, atol=1e-8)
+    cotangent = jnp.asarray([0.2, -0.6, 0.7, -0.4])
+    ga, gb = jax.grad(lambda x, y: cotangent @ quantities(x, y), (0, 1))(a, b)
+    np.testing.assert_allclose(np.sum(ga * e) + gb @ db, cotangent @ direction, atol=2e-9)
+
+
+def test_lanczos_column_statuses_and_zero_start():
+    a = sx.diag(np.array([-1.0, 2.0]), sx.positive_definite)
+    starts = np.eye(2)
+    starts = np.column_stack((starts, np.zeros(2)))
+    query = sx.apply(log(a), starts, method=mf.LanczosFunction(steps=2))
+    result = compute(query, limits=sx.Limits(form=0))
+    np.testing.assert_array_equal(result.status, [sx.Status.UNRESOLVED, sx.Status.OK, sx.Status.OK])
+    np.testing.assert_array_equal(result.value[:, 2], 0)
+    np.testing.assert_allclose(result.value[:, 1], np.array([0.0, np.log(2.0)]))
+
+
+def test_torch_cpu():
+    torch = pytest.importorskip("torch")
+    a = triangular((1.0, 1.0, 2.0))
+    b = np.array([0.2, -1.3, 0.7])
+    arrays = tuple(torch.from_numpy(x).requires_grad_() for x in (a, b))
+    matrix, rhs = arrays
+    value = compute(sx.apply(mf.sin(sx.dense(matrix)), rhs))
+    check_answer(replace_for_numpy(value), sla.sinm(a) @ b)
+    ga, gb = torch.autograd.grad(value.value.sum(), arrays)
+    np.testing.assert_allclose(gb, sla.sinm(a).T @ np.ones(3), atol=1e-10)
+    assert bool(torch.isfinite(ga).all())
+    symmetric = torch.from_numpy(np.diag([0.5, 1.0, 1.5]))
+    f = mf.cos(sx.dense(symmetric, sx.hermitian))
+    answer = compute(
+        sx.apply(f, rhs.detach(), method=mf.LanczosFunction(steps=3)),
+        limits=sx.Limits(form=0),
+    )
+    check_answer(answer, np.cos(np.diag(symmetric.numpy())) * b)
+    query = sx.trace(f, method=sx.SLQ(4, steps=3), key=torch.tensor(7, dtype=torch.int64))
+    answer = compute(query, limits=sx.Limits(form=0))
+    check_answer(answer, np.sum(np.cos(np.diag(symmetric.numpy()))))
+
+
+def replace_for_numpy(answer):
+    from dataclasses import replace
+
+    return replace(answer, value=answer.value.detach().numpy())
+
+
+def test_wave3_cross_lane_composition_and_diagnostics():
+    rng = np.random.default_rng(137)
+    n = 10
+    basis, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    eigs = np.linspace(1.0, 5.0, n)
+    matrix = jnp.asarray((basis * eigs) @ basis.T)
+    rhs = jnp.asarray(rng.standard_normal(n))
+    key = jax.random.key(9)
+
+    # 1. LanczosFunction exposes error_indicator on public Diagnostics (#31)
+    k_op = sx.dense(matrix, sx.positive_definite)
+    lanczos_res = sx.compute(
+        sx.apply(sx.log(k_op), rhs, method=sx.LanczosFunction(steps=10, rtol=1e-7)),
+        limits=sx.Limits(form=0),
+    )
+    assert lanczos_res.ok
+    assert np.isfinite(float(lanczos_res.diagnostics.error_indicator))
+
+    # 2. Eigenpairs with LOBPCG + PivotedCholesky (#30 x #37) and adaptive_nystrom (#30 x #38)
+    for pre in (
+        sx.PivotedCholesky(rank=5),
+        sx.adaptive_nystrom(k_op, max_rank=5, key=key),
+    ):
+        ep = sx.compute(
+            sx.eigenpairs(
+                k_op,
+                k=2,
+                which="smallest",
+                method=sx.LOBPCG(rtol=1e-7, preconditioner=pre),
+                key=key,
+            ),
+            limits=sx.Limits(form=0),
+        )
+        assert ep.ok
+        np.testing.assert_allclose(ep.value[0], eigs[:2], rtol=1e-5)
+
+    # 3. Simultaneous AD of diagonal(exp(A)) (#31) and diagonal(inv(T), GraphProbing) (#38)
+    diag_entries = jnp.linspace(2.5, 4.5, 5)
+    off_entries = jnp.full((4,), -0.4)
+    rows = np.concatenate([np.arange(5), np.arange(4), np.arange(1, 5)])
+    cols = np.concatenate([np.arange(5), np.arange(1, 5), np.arange(4)])
+    probing = sx.GraphProbing(rows, cols, distance=2)
+
+    def combined(d, o):
+        tri = sx.banded((o, d, o), (-1, 0, 1), sx.positive_definite)
+        dense_small = sx.dense(jnp.diag(d[:3]) + 0.1 * jnp.ones((3, 3)), sx.hermitian)
+        d1, d2 = sx.compute(
+            (sx.diagonal(sx.exp(dense_small)), sx.diagonal(sx.inv(tri), method=probing)),
+            limits=sx.Limits(form=9),
+        )
+        return jnp.sum(d1.value) + jnp.sum(d2.value)
+
+    val, tangent = jax.jvp(combined, (diag_entries, off_entries), (jnp.ones(5), jnp.ones(4)))
+    gd, go = jax.grad(combined, (0, 1))(diag_entries, off_entries)
+    assert np.isfinite(float(val))
+    np.testing.assert_allclose(float(tangent), float(jnp.sum(gd) + jnp.sum(go)), rtol=1e-10)

@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run pytest -q
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+
+  torch:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      - run: uv run --no-sync pytest -q -k torch
+
+  docs:
+    name: docs (every example, with every integration)
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.13"
+      STRUCTAX_DOCS_REQUIRE: all
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra lineax --extra equinox --extra flax
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      - name: Run every code block of the README and the site
+        run: uv run --no-sync pytest -q tests/test_docs.py tests/test_readme.py
+      - name: Test the Flax integration
+        run: uv run --no-sync pytest -q tests/test_flax_interop.py
+
+  lean:
+    name: lean (experimental proofs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the Structax Lean library
+        working-directory: lean
+        run: |
+          lake exe cache get
+          lake build
+      - name: The library has no sorry, admit or new axioms
+        run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
+      - name: Run the fast suite with Lineax
+        run: uv run --extra lineax pytest -q
+      - name: Compile the Lean source emitted for a plan
+        run: uv run --extra lineax pytest -q -m slow tests/test_lean.py

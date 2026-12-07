@@ -1,0 +1,478 @@
+module
+
+public import Mathlib.Analysis.RCLike.Basic
+public import Mathlib.Analysis.SpecialFunctions.Log.Basic
+public import Mathlib.LinearAlgebra.Matrix.PosDef
+public import Mathlib.LinearAlgebra.UnitaryGroup
+public import Mathlib.LinearAlgebra.Matrix.Block
+public import Mathlib.LinearAlgebra.Matrix.Hadamard
+public import Mathlib.LinearAlgebra.Matrix.Kronecker
+public import Mathlib.LinearAlgebra.Matrix.SchurComplement
+public import Mathlib.LinearAlgebra.Matrix.Permutation
+public import Mathlib.Order.WithBot
+public import Structax.Structured
+
+public section
+
+/-! # Queries on sums, products, Kronecker products, and direct sums -/
+
+open scoped Matrix Kronecker ComplexOrder
+
+section Apply
+
+variable {R l m n p : Type*}
+
+/-- On a grid, a Kronecker product applies one factor along each axis. -/
+theorem Structax.Closure.kron_mulVec [CommSemiring R] [Fintype m] [Fintype p]
+    (A : Matrix l m R) (B : Matrix n p R) (x : Matrix m p R) :
+    (A ⊗ₖ B) *ᵥ (fun j ↦ x j.1 j.2) = fun i ↦ (A * x * Bᵀ) i.1 i.2 := by
+  funext ⟨i, j⟩
+  simp only [Matrix.mulVec, dotProduct, Fintype.sum_prod_type, Matrix.kronecker_apply,
+    Matrix.mul_apply, Matrix.transpose_apply]
+  rw [Finset.sum_comm]
+  simp only [Finset.sum_mul]
+  congr with a
+  congr with b
+  ring
+
+/-- A block matrix applies its blocks to the matching pieces and adds along rows. -/
+theorem Structax.Closure.blockDiag_mulVec {q : Type*}
+    [NonUnitalNonAssocSemiring R] [Fintype m] [Fintype p]
+    (A : Matrix l m R) (B : Matrix l p R) (C : Matrix q m R) (D : Matrix q p R)
+    (x : m ⊕ p → R) :
+    Matrix.fromBlocks A B C D *ᵥ x =
+      Sum.elim (A *ᵥ (x ∘ Sum.inl) + B *ᵥ (x ∘ Sum.inr))
+        (C *ᵥ (x ∘ Sum.inl) + D *ᵥ (x ∘ Sum.inr)) :=
+  Matrix.fromBlocks_mulVec A B C D x
+
+end Apply
+
+section Sampling
+
+variable {𝕜 m n k ι : Type*} [RCLike 𝕜] [Fintype k]
+
+/-- Applying a basis to a draw composes the factors and transforms its covariance
+by congruence, including for a rectangular basis. -/
+theorem Structax.Closure.sample_congruent [Fintype n]
+    (X : Matrix m n 𝕜) (S : Matrix n k 𝕜) (z : k → 𝕜) :
+    X *ᵥ (S *ᵥ z) = (X * S) *ᵥ z ∧ (X * S) * (X * S)ᴴ = X * (S * Sᴴ) * Xᴴ := by
+  exact ⟨Matrix.mulVec_mulVec _ _ _, by simp only [Matrix.conjTranspose_mul, Matrix.mul_assoc]⟩
+
+/-- Independent standardized draws occupy disjoint input spaces, so the cross
+covariances of the embedded factors vanish. Scaling each draw by the square
+root of its weight gives the weighted sum of its covariance matrices. -/
+theorem Structax.Closure.sample_sum
+    (s : Finset ι) (w : ι → ℝ) (S : ι → Matrix n k 𝕜)
+    (hw : ∀ i ∈ s, 0 ≤ w i) (hcross : ∀ i ∈ s, ∀ j ∈ s, i ≠ j → S i * (S j)ᴴ = 0) :
+    let L := ∑ i ∈ s, (RCLike.ofReal (√(w i)) : 𝕜) • S i
+    L * Lᴴ = ∑ i ∈ s, (w i : 𝕜) • (S i * (S i)ᴴ) := by
+  classical
+  dsimp
+  simp only [Matrix.conjTranspose_sum, Matrix.sum_mul, Matrix.mul_sum]
+  refine Finset.sum_congr rfl fun i hi ↦ ?_
+  rw [Finset.sum_eq_single_of_mem i hi]
+  · simp only [Matrix.conjTranspose_smul, RCLike.star_def, RCLike.conj_ofReal,
+      Matrix.smul_mul, Matrix.mul_smul, smul_smul, ← RCLike.ofReal_mul, Real.mul_self_sqrt (hw i hi)]
+  · intro j hj hji
+    simp only [Matrix.conjTranspose_smul, Matrix.smul_mul, Matrix.mul_smul,
+      hcross j hj i hi hji, smul_zero]
+
+end Sampling
+
+section Determinant
+
+variable {R m n : Type*} [Fintype m] [DecidableEq m] [Fintype n] [DecidableEq n]
+
+/-- The determinant of an inverse is the reciprocal of the determinant. -/
+theorem Structax.Closure.det_inv [Field R] (A : Matrix n n R) :
+    A⁻¹.det = A.det⁻¹ := by
+  rw [Matrix.det_nonsing_inv, Ring.inverse_eq_inv]
+
+/-- Determinants of Kronecker products and of direct sums. -/
+theorem Structax.Closure.det_kron [CommRing R] (A : Matrix m m R) (B : Matrix n n R) :
+    (A ⊗ₖ B).det = A.det ^ Fintype.card n * B.det ^ Fintype.card m ∧
+    (Matrix.fromBlocks A 0 0 B).det = A.det * B.det :=
+  ⟨Matrix.det_kronecker A B, Matrix.det_fromBlocks_zero₂₁ A 0 B⟩
+
+/-- Congruence scales the determinant by the squared magnitude of the basis determinant. -/
+theorem Structax.Closure.det_congr [RCLike R] (X A : Matrix n n R) :
+    (X * A * Xᴴ).det = (↑(‖X.det‖ ^ 2) : R) * A.det := by
+  rw [Matrix.det_mul, Matrix.det_mul, Matrix.det_conjTranspose, mul_right_comm]
+  simpa only [RCLike.star_def, RCLike.ofReal_pow] using
+    congrArg (· * A.det) (RCLike.mul_conj X.det)
+
+/-- An invertible congruence preserves positive definiteness and adds twice the
+log magnitude of the basis determinant to the log determinant. -/
+theorem Structax.Closure.inertia [RCLike R] (X M : Matrix n n R) (hX : IsUnit X) :
+    ((X * M * Xᴴ).PosDef ↔ M.PosDef) ∧
+    (M.PosDef → Real.log (RCLike.re (X * M * Xᴴ).det) =
+      Real.log (RCLike.re M.det) + 2 * Real.log ‖X.det‖) := by
+  refine ⟨?_, ?_⟩
+  · simpa only [Matrix.star_eq_conjTranspose] using
+      (Matrix.IsUnit.posDef_star_right_conjugate_iff (x := M) hX)
+  · intro hM
+    have hm := (RCLike.pos_iff.mp hM.det_pos).1
+    have hx : ‖X.det‖ ≠ 0 :=
+      norm_ne_zero_iff.mpr (isUnit_iff_ne_zero.mp (X.isUnit_iff_isUnit_det.mp hX))
+    rw [Structax.Closure.det_congr, RCLike.re_ofReal_mul, Real.log_mul (pow_ne_zero _ hx) hm.ne',
+      Real.log_pow]
+    simp only [Nat.cast_ofNat, add_comm]
+
+/-- Scaling a matrix scales its determinant by the corresponding power. -/
+theorem Structax.Closure.det_smul [CommRing R] (A : Matrix n n R) (w : R) :
+    (w • A).det = w ^ Fintype.card n * A.det :=
+  Matrix.det_smul A w
+
+/-- Both forms of a unit triangular block matrix have determinant one. -/
+theorem Structax.Closure.det_unit_block [CommRing R] (B : Matrix m n R) (C : Matrix n m R) :
+    (Matrix.fromBlocks (1 : Matrix m m R) B 0 (1 : Matrix n n R)).det = 1 ∧
+    (Matrix.fromBlocks (1 : Matrix m m R) 0 C (1 : Matrix n n R)).det = 1 := by
+  simp
+
+end Determinant
+
+section Diagonal
+
+variable {R m n ι : Type*}
+
+/-- Taking the diagonal commutes with a weighted sum. -/
+theorem Structax.Closure.diag_add [Semiring R]
+    (s : Finset ι) (w : ι → R) (A : ι → Matrix n n R) :
+    (∑ i ∈ s, w i • A i).diag = ∑ i ∈ s, w i • (A i).diag := by
+  simp only [Matrix.diag_sum, Matrix.diag_smul]
+
+/-- The diagonal of a Kronecker product multiplies the diagonals along separate axes,
+and the diagonal of a direct sum concatenates them. -/
+theorem Structax.Closure.diag_kron [MulZeroClass R] (A : Matrix m m R) (B : Matrix n n R) :
+    (A ⊗ₖ B).diag = (fun i ↦ A.diag i.1 * B.diag i.2) ∧
+    (Matrix.fromBlocks A 0 0 B).diag = Sum.elim A.diag B.diag := by
+  refine ⟨rfl, ?_⟩
+  funext i
+  cases i <;> rfl
+
+/-- A diagonal sandwich is evaluated by applying an entrywise product to the diagonal. -/
+theorem Structax.Closure.diag_sandwich [CommSemiring R] [Fintype m] [DecidableEq m]
+    (X : Matrix n m R) (Y : Matrix m n R) (d : m → R) :
+    (X * Matrix.diagonal d * Y).diag = (X ⊙ Yᵀ) *ᵥ d := by
+  funext i
+  rw [Matrix.diag_apply, Matrix.mul_apply, Matrix.mulVec, dotProduct]
+  simp only [Matrix.mul_diagonal, Matrix.hadamard_apply, Matrix.transpose_apply, mul_right_comm]
+
+end Diagonal
+
+section Trace
+
+variable {R m n ι : Type*} [Fintype m] [Fintype n]
+
+/-- Taking the trace commutes with a weighted sum. -/
+theorem Structax.Closure.trace_add [Semiring R]
+    (s : Finset ι) (w : ι → R) (A : ι → Matrix n n R) :
+    (∑ i ∈ s, w i • A i).trace = ∑ i ∈ s, w i * (A i).trace := by
+  simp only [Matrix.trace_sum, Matrix.trace_smul, smul_eq_mul]
+
+/-- The trace of a Kronecker product multiplies the traces of its factors. -/
+theorem Structax.Closure.trace_kron [Semiring R] (A : Matrix m m R) (B : Matrix n n R) :
+    (A ⊗ₖ B).trace = A.trace * B.trace :=
+  Matrix.trace_kronecker A B
+
+/-- A weighted sum at any position in a product distributes through its trace. -/
+theorem Structax.Closure.trace_mul_add {p q : Type*} [Fintype p] [Fintype q] [CommSemiring R]
+    (L : Matrix n p R) (M : Matrix q n R)
+    (s : Finset ι) (w : ι → R) (A : ι → Matrix p q R) :
+    (L * (∑ i ∈ s, w i • A i) * M).trace = ∑ i ∈ s, w i * (L * A i * M).trace := by
+  simp only [Matrix.mul_sum, Matrix.sum_mul, Matrix.mul_smul, Matrix.smul_mul,
+    Matrix.trace_sum, Matrix.trace_smul, smul_eq_mul]
+
+/-- The trace of a product sums all matching pairs of entries. -/
+theorem Structax.Closure.trace_mul [NonUnitalNonAssocSemiring R]
+    (A : Matrix m n R) (B : Matrix n m R) :
+    (A * B).trace = ∑ i, ∑ j, A i j * B j i :=
+  rfl
+
+/-- A diagonal factor scales the matching diagonal entries in a trace. -/
+theorem Structax.Closure.trace_diagonal_mul [NonUnitalNonAssocSemiring R] [DecidableEq n]
+    (d : n → R) (A : Matrix n n R) :
+    (Matrix.diagonal d * A).trace = ∑ i, d i * A.diag i := by
+  simp only [Matrix.trace, Matrix.diag_apply, Matrix.diagonal_mul]
+
+/-- Rotating a product across a cut preserves its trace, even for rectangular factors. -/
+theorem Structax.Closure.trace_mul_comm [NonUnitalCommSemiring R]
+    (A : Matrix m n R) (B : Matrix n m R) :
+    (A * B).trace = (B * A).trace :=
+  Matrix.trace_mul_comm A B
+
+end Trace
+
+section Structured
+
+variable {R m n ι : Type*}
+
+/-- Application of a stored entrywise product multiplies and sums matching entries. -/
+theorem Structax.Closure.hadamard_mulVec [NonUnitalNonAssocSemiring R] [Fintype n]
+    (A B : Matrix m n R) (x : n → R) :
+    (A ⊙ B) *ᵥ x = fun i ↦ ∑ j, A i j * B i j * x j :=
+  rfl
+
+/-- A selection has a one on the diagonal at each index it fixes. -/
+theorem Structax.Closure.diagonal_selection {m n : ℕ} [Zero R] [One R]
+    (f : Fin m → Fin n) :
+    (fun i : Fin (min m n) ↦
+      (fun (j : Fin m) (k : Fin n) ↦ if f j = k then (1 : R) else 0)
+        (i.castLE (Nat.min_le_left m n)) (i.castLE (Nat.min_le_right m n))) =
+      fun i ↦ if (f (i.castLE (Nat.min_le_left m n))).val = i.val then 1 else 0 := by
+  funext i
+  simp only [Fin.ext_iff, Fin.val_castLE]
+
+/-- A principal selection reads the original diagonal at the picked indices. -/
+theorem Structax.Closure.diag_selected_principal {R k n : Type*} [Semiring R]
+    [Fintype n] [DecidableEq n] (f : k → n) (A : Matrix n n R) :
+    (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ).diag = A.diag ∘ f := by
+  funext i
+  simp [Matrix.diag, Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+
+/-- The diagonal of a selected Kronecker product reads a pair of axis entries at each pick. -/
+theorem Structax.Closure.diag_selected_kron {R k l m n p : Type*} [CommSemiring R]
+    [Fintype m] [Fintype p] [DecidableEq m] [DecidableEq p]
+    [Fintype l] [Fintype n] [DecidableEq l] [DecidableEq n]
+    (A : Matrix l m R) (B : Matrix n p R) (f : k → l × n) (g : k → m × p) :
+    (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ).diag =
+      fun i ↦ A (f i).1 (g i).1 * B (f i).2 (g i).2 := by
+  funext i
+  simp [Matrix.diag, Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+
+/-- A selected Kronecker application sums over the picked columns, counting repeats. -/
+theorem Structax.Closure.selected_kron_mulVec {R k s l m n p : Type*} [CommSemiring R]
+    [Fintype m] [Fintype p] [DecidableEq m] [DecidableEq p]
+    [Fintype l] [Fintype n] [DecidableEq l] [DecidableEq n] [Fintype s]
+    (A : Matrix l m R) (B : Matrix n p R) (f : k → l × n) (g : s → m × p) (x : s → R) :
+    (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ) *ᵥ x =
+      fun i ↦ ∑ j, A (f i).1 (g j).1 * B (f i).2 (g j).2 * x j := by
+  funext i
+  simp [Matrix.mulVec, dotProduct, Matrix.mul_apply, Structax.selectionMatrix, ite_mul,
+    mul_ite, eq_comm]
+
+/-- A sparse diagonal entry sums every stored value at that coordinate. -/
+theorem Structax.Closure.diagonal_sparse [AddCommMonoid R] [Fintype ι] [DecidableEq n]
+    (row col : ι → n) (v : ι → R) :
+    Matrix.diag (∑ k, Matrix.of (fun i j ↦ if row k = i ∧ col k = j then v k else 0)) =
+      fun i ↦ ∑ k, if row k = col k ∧ row k = i then v k else 0 := by
+  rw [Matrix.diag_sum]
+  funext i
+  simp only [Finset.sum_apply, Matrix.diag_apply, Matrix.of_apply]
+  congr with k
+  by_cases h : row k = i <;> simp [h, eq_comm]
+
+/-- Addition, multiplication and Kronecker products preserve diagonal form. -/
+theorem Structax.Closure.diagonal_algebra [CommSemiring R] [Fintype n] [DecidableEq n]
+    [DecidableEq m] (u v : R) (a b : n → R) (c : m → R) :
+    u • Matrix.diagonal a + v • Matrix.diagonal b =
+      Matrix.diagonal (fun i ↦ u * a i + v * b i) ∧
+    Matrix.diagonal a * Matrix.diagonal b = Matrix.diagonal (fun i ↦ a i * b i) ∧
+    Matrix.diagonal a ⊗ₖ Matrix.diagonal c = Matrix.diagonal (fun i ↦ a i.1 * c i.2) := by
+  refine ⟨?_, Matrix.diagonal_mul_diagonal a b, Matrix.diagonal_kronecker_diagonal a c⟩
+  rw [← Matrix.diagonal_smul, ← Matrix.diagonal_smul, Matrix.diagonal_add]
+  rfl
+
+/-- Direct sums of root factors give a root of the direct sum. -/
+theorem Structax.Closure.root_direct_sum {p q : Type*} [NonUnitalNonAssocSemiring R] [StarAddMonoid R]
+    [Fintype p] [Fintype q] (S : Matrix m p R) (T : Matrix n q R) :
+    Matrix.fromBlocks S 0 0 T * (Matrix.fromBlocks S 0 0 T)ᴴ =
+      Matrix.fromBlocks (S * Sᴴ) 0 0 (T * Tᴴ) := by
+  simp [Matrix.fromBlocks_conjTranspose, Matrix.fromBlocks_multiply]
+
+end Structured
+
+section LogDeterminant
+
+variable {R m n : Type*} [RCLike R] [Fintype m] [DecidableEq m] [Fintype n] [DecidableEq n]
+
+/-- The magnitude projected from the phase and log-magnitude pair is log |det A|,
+with negative infinity at a zero determinant. -/
+theorem Structax.Closure.logabsdet_slogdet (A : Matrix n n R) :
+    ((if A.det = 0 then (0, ⊥) else (A.det / (‖A.det‖ : R), ↑(Real.log ‖A.det‖))) :
+      R × WithBot ℝ).2 = (if A.det = 0 then ⊥ else ↑(Real.log ‖A.det‖)) := by
+  split <;> rfl
+
+/-- A unitary determinant has norm one and log-magnitude zero. -/
+theorem Structax.Closure.logabsdet_unitary (A : Matrix n n R) (hA : A ∈ Matrix.unitaryGroup n R) :
+    Real.log ‖A.det‖ = 0 := by
+  have h := (Matrix.det_of_mem_unitary hA).1
+  rw [RCLike.star_def, RCLike.conj_mul] at h
+  have hs : ‖A.det‖ ^ 2 = 1 := by exact_mod_cast h
+  rw [show ‖A.det‖ = 1 by nlinarith [norm_nonneg A.det], Real.log_one]
+
+/-- The log-magnitude of a block-diagonal determinant adds over its blocks. -/
+theorem Structax.Closure.logdet_blockDiag (A : Matrix m m R) (B : Matrix n n R)
+    (hA : A.det ≠ 0) (hB : B.det ≠ 0) :
+    Real.log ‖(Matrix.fromBlocks A 0 0 B).det‖ = Real.log ‖A.det‖ + Real.log ‖B.det‖ := by
+  rw [Matrix.det_fromBlocks_zero₂₁, norm_mul, Real.log_mul (norm_ne_zero_iff.mpr hA)
+    (norm_ne_zero_iff.mpr hB)]
+
+/-- Inversion negates the log-magnitude of an invertible determinant. -/
+theorem Structax.Closure.logdet_inverse (A : Matrix n n R) :
+    Real.log ‖A⁻¹.det‖ = -Real.log ‖A.det‖ := by
+  rw [Structax.Closure.det_inv, norm_inv, Real.log_inv]
+
+/-- Each axis contributes its log-magnitude once per index on the other axis. -/
+theorem Structax.Closure.logdet_kron (A : Matrix m m R) (B : Matrix n n R)
+    (hA : A.det ≠ 0) (hB : B.det ≠ 0) :
+    Real.log ‖(A ⊗ₖ B).det‖ =
+      Fintype.card n * Real.log ‖A.det‖ + Fintype.card m * Real.log ‖B.det‖ := by
+  rw [Matrix.det_kronecker, norm_mul, norm_pow, norm_pow,
+    Real.log_mul (pow_ne_zero _ (norm_ne_zero_iff.mpr hA))
+      (pow_ne_zero _ (norm_ne_zero_iff.mpr hB)), Real.log_pow, Real.log_pow]
+
+/-- A nonzero triangular determinant has log-magnitude equal to the sum over its pivots. -/
+theorem Structax.Closure.logabsdet_leaf (A : Matrix n n R) [LinearOrder n]
+    (h : A.IsUpperTriangular ∨ A.IsLowerTriangular) (hd : ∀ i, A i i ≠ 0) :
+    Real.log ‖A.det‖ = ∑ i, Real.log ‖A i i‖ := by
+  have hdet := h.elim Matrix.det_of_isUpperTriangular (Matrix.det_of_isLowerTriangular A)
+  rw [hdet, norm_prod, Real.log_prod]
+  exact fun i _ ↦ norm_ne_zero_iff.mpr (hd i)
+
+/-- A real positive definite matrix has positive phase and its usual log determinant. -/
+theorem Structax.Closure.slogdet_of_posdef (A : Matrix n n ℝ) (hA : A.PosDef) :
+    (A.det / ‖A.det‖, Real.log ‖A.det‖) = (1, Real.log A.det) := by
+  rw [Real.norm_of_nonneg hA.det_pos.le, div_self hA.det_pos.ne']
+
+end LogDeterminant
+
+section Inverse
+
+variable {R m n : Type*} [Fintype m] [DecidableEq m] [Fintype n] [DecidableEq n]
+
+/-- Inverting a root factor and taking its adjoint gives a root of the inverse. -/
+theorem Structax.Closure.root_inverse [CommRing R] [StarRing R] (S : Matrix n n R) :
+    (S * Sᴴ)⁻¹ = Sᴴ⁻¹ * (Sᴴ⁻¹)ᴴ := by
+  rw [Matrix.mul_inv_rev, ← Matrix.conjTranspose_nonsing_inv, Matrix.conjTranspose_conjTranspose]
+
+/-- An invertible eigendecomposition gives reciprocal eigenvalues in the same basis. -/
+theorem Structax.Closure.eigvals_inverse [Field R] (X : Matrix n n R) (d : n → R)
+    (hX : IsUnit X) (hd : ∀ i, d i ≠ 0) :
+    (X * Matrix.diagonal d * X⁻¹)⁻¹ = X * Matrix.diagonal (fun i ↦ (d i)⁻¹) * X⁻¹ := by
+  have h : (Matrix.diagonal d)⁻¹ = Matrix.diagonal (fun i ↦ (d i)⁻¹) := by
+    apply Matrix.inv_eq_left_inv
+    rw [Matrix.diagonal_mul_diagonal, ← Matrix.diagonal_one]
+    congr
+    funext i
+    exact inv_mul_cancel₀ (hd i)
+  rw [Matrix.mul_inv_rev, Matrix.mul_inv_rev,
+    Matrix.nonsing_inv_nonsing_inv _ ((Matrix.isUnit_iff_isUnit_det X).mp hX), h, Matrix.mul_assoc]
+
+/-- Direct sums of eigendecompositions concatenate the eigenvalues and combine the bases. -/
+theorem Structax.Closure.eigvals_direct_sum [CommRing R] (X : Matrix m m R) (Y : Matrix n n R)
+    (a : m → R) (b : n → R) (hX : IsUnit X) (hY : IsUnit Y) :
+    Matrix.fromBlocks (X * Matrix.diagonal a * X⁻¹) 0 0 (Y * Matrix.diagonal b * Y⁻¹) =
+      Matrix.fromBlocks X 0 0 Y * Matrix.diagonal (Sum.elim a b) *
+        (Matrix.fromBlocks X 0 0 Y)⁻¹ := by
+  have h : (Matrix.fromBlocks X 0 0 Y)⁻¹ = Matrix.fromBlocks X⁻¹ 0 0 Y⁻¹ := by
+    apply Matrix.inv_eq_left_inv
+    simp [Matrix.fromBlocks_multiply, Matrix.nonsing_inv_mul _ ((Matrix.isUnit_iff_isUnit_det X).mp hX),
+      Matrix.nonsing_inv_mul _ ((Matrix.isUnit_iff_isUnit_det Y).mp hY)]
+  rw [h, ← Matrix.fromBlocks_diagonal]
+  simp only [Matrix.fromBlocks_multiply, Matrix.mul_zero, Matrix.zero_mul, add_zero, zero_add]
+
+end Inverse
+
+section BasicQueries
+
+variable {𝕜 m n p ι : Type*} [RCLike 𝕜]
+
+/-- A leaf action contracts its stored entries with the input. -/
+theorem Structax.Closure.apply_leaf [Fintype n] (A : Matrix m n 𝕜) (x : n → 𝕜) :
+    A *ᵥ x = fun i ↦ ∑ j, A i j * x j := rfl
+
+/-- Application distributes over a finite weighted sum. -/
+theorem Structax.Closure.add_mulVec [Fintype n]
+    (s : Finset ι) (w : ι → 𝕜) (A : ι → Matrix m n 𝕜) (x : n → 𝕜) :
+    (∑ i ∈ s, w i • A i) *ᵥ x = ∑ i ∈ s, w i • (A i *ᵥ x) := by
+  simp only [Matrix.sum_mulVec, Matrix.smul_mulVec]
+
+/-- A product acts by applying the right factor first. -/
+theorem Structax.Closure.mul_mulVec [Fintype n] [Fintype p]
+    (A : Matrix m n 𝕜) (B : Matrix n p 𝕜) (x : p → 𝕜) :
+    (A * B) *ᵥ x = A *ᵥ (B *ᵥ x) := (Matrix.mulVec_mulVec x A B).symm
+
+/-- An invertible diagonal solves by dividing each coordinate by its pivot. -/
+theorem Structax.Closure.inv_diagonal [Fintype n] [DecidableEq n]
+    (d : n → 𝕜) (hd : ∀ i, d i ≠ 0) (b : n → 𝕜) :
+    (Matrix.diagonal d)⁻¹ *ᵥ b = fun i ↦ b i / d i := by
+  have hi : (Matrix.diagonal d)⁻¹ = Matrix.diagonal (fun i ↦ (d i)⁻¹) := by
+    apply Matrix.inv_eq_left_inv
+    rw [Matrix.diagonal_mul_diagonal, ← Matrix.diagonal_one]
+    congr 1
+    funext i
+    exact inv_mul_cancel₀ (hd i)
+  rw [hi]
+  ext i
+  simp [Matrix.mulVec_diagonal, div_eq_mul_inv, mul_comm]
+
+omit [RCLike 𝕜] in
+/-- Every query is invariant under replacing its matrix by an equal form. -/
+theorem Structax.Closure.through_a_form {V : Type*}
+    (query : Matrix m n 𝕜 → V) {A B : Matrix m n 𝕜} (h : A = B) :
+    query A = query B := congrArg query h
+
+/-- Trace is the sum of the diagonal entries. -/
+theorem Structax.Closure.trace_from_diagonal [Fintype n] (A : Matrix n n 𝕜) :
+    A.trace = ∑ i, A.diag i := rfl
+
+/-- The permutation inverse is its adjoint, so solving scatters by that adjoint. -/
+theorem Structax.Closure.solve_permutation [Fintype n] [DecidableEq n]
+    (σ : Equiv.Perm n) (b : n → 𝕜) :
+    (σ.permMatrix 𝕜)⁻¹ *ᵥ b = (σ.permMatrix 𝕜)ᴴ *ᵥ b := by
+  congr 1
+  apply Matrix.inv_eq_left_inv
+  rw [Matrix.conjTranspose_permMatrix, ← Matrix.permMatrix_mul, mul_inv_cancel,
+    Matrix.permMatrix_one]
+
+/-- Determinants multiply; the phase multiplies and the finite log-magnitude adds. -/
+theorem Structax.Closure.det_mul [Fintype n] [DecidableEq n]
+    (A B : Matrix n n 𝕜) (hA : A.det ≠ 0) (hB : B.det ≠ 0) :
+    (A * B).det = A.det * B.det ∧
+    (A * B).det / (‖(A * B).det‖ : 𝕜) =
+      (A.det / (‖A.det‖ : 𝕜)) * (B.det / (‖B.det‖ : 𝕜)) ∧
+    Real.log ‖(A * B).det‖ = Real.log ‖A.det‖ + Real.log ‖B.det‖ := by
+  refine ⟨Matrix.det_mul A B, ?_, ?_⟩
+  · rw [Matrix.det_mul, norm_mul, RCLike.ofReal_mul, div_mul_div_comm]
+  · rw [Matrix.det_mul, norm_mul, Real.log_mul (norm_ne_zero_iff.mpr hA)
+      (norm_ne_zero_iff.mpr hB)]
+
+/-- A triangular determinant is its pivot product, and a permutation determinant is its sign. -/
+theorem Structax.Closure.slogdet_leaf [Fintype n] [LinearOrder n]
+    (A : Matrix n n 𝕜) (d : n → 𝕜) (σ : Equiv.Perm n)
+    (h : A.IsUpperTriangular ∨ A.IsLowerTriangular) :
+    A.det = ∏ i, A i i ∧ (Matrix.diagonal d).det = ∏ i, d i ∧
+      (σ.permMatrix 𝕜).det = (Equiv.Perm.sign σ : 𝕜) ∧ (1 : Matrix n n 𝕜).det = 1 := by
+  exact ⟨h.elim Matrix.det_of_isUpperTriangular (Matrix.det_of_isLowerTriangular A),
+    Matrix.det_diagonal, Matrix.det_permutation σ, Matrix.det_one⟩
+
+end BasicQueries
+
+/-- Substitution on a lower triangular matrix with nonzero pivots solves its
+inverse action. Only the already computed coordinates enter each row. -/
+theorem Structax.Closure.solve_triangular {𝕜 n : Type*} [RCLike 𝕜]
+    [Fintype n] [LinearOrder n] (T : Matrix n n 𝕜) (b x : n → 𝕜)
+    (hT : T.IsLowerTriangular) (hd : ∀ i, T i i ≠ 0)
+    (hx : ∀ i, x i = (b i - ∑ j ∈ Finset.univ.filter (· < i), T i j * x j) / T i i) :
+    T⁻¹ *ᵥ b = x := by
+  have he : T *ᵥ x = b := by
+    ext i
+    have hi := (eq_div_iff (hd i)).mp (hx i)
+    have hs : ∑ j, T i j * x j = T i i * x i +
+        ∑ j ∈ Finset.univ.filter (· < i), T i j * x j := by
+      rw [← Finset.sum_filter_add_sum_filter_not (s := Finset.univ) (p := (· < i))]
+      have hr : ∑ j ∈ Finset.univ.filter (fun j ↦ ¬j < i), T i j * x j = T i i * x i := by
+        apply Finset.sum_eq_single i
+        · intro j hj hji
+          have hij : i < j := lt_of_le_of_ne (le_of_not_gt (Finset.mem_filter.mp hj).2) hji.symm
+          rw [hT hij, zero_mul]
+        · simp
+      rw [hr, add_comm]
+    change ∑ j, T i j * x j = b i
+    rw [hs]
+    linear_combination hi
+  have hu : IsUnit T.det := by
+    rw [Matrix.det_of_isLowerTriangular T hT]
+    exact isUnit_iff_ne_zero.mpr (Finset.prod_ne_zero_iff.mpr fun i _ ↦ hd i)
+  rw [← he, Matrix.mulVec_mulVec, Matrix.nonsing_inv_mul T hu, Matrix.one_mulVec]
