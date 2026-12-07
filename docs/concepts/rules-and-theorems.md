@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 406 default rules, each one fact of numerical linear algebra,
+Structax has 455 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 394 cite one of the
-290 theorems in the Structax library under `lean/`, and 12 cite
+row of this page. Each rule cites a Lean 4 theorem: 443 cite one of the
+324 theorems in the Structax library under `lean/`, and 12 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -11,10 +11,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
-| `rewrite` | 17 | Offers an equal expression to choose from |
-| `factorization` | 68 | Computes an equal operator of a named form |
-| `reduction` | 204 | Answers a query from smaller queries |
-| `fact` | 50 | Infers a property |
+| `rewrite` | 19 | Offers an equal expression to choose from |
+| `factorization` | 86 | Computes an equal operator of a named form |
+| `reduction` | 230 | Answers a query from smaller queries |
+| `fact` | 53 | Infers a property |
 | `derivative` | 34 | Gives the cotangent of a query |
 | `tangent` | 33 | Gives the tangent of a query |
 
@@ -22,17 +22,17 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Module | Theorems |
 |---|---|
-| `Structax.Algebra` | 22 |
+| `Structax.Algebra` | 25 |
 | `Structax.AlgebraExtra` | 6 |
-| `Structax.BlockBanded` | 14 |
-| `Structax.Closure` | 47 |
+| `Structax.BlockBanded` | 21 |
+| `Structax.Closure` | 61 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 19 |
 | `Structax.Diagonal` | 1 |
 | `Structax.Displacement` | 8 |
 | `Structax.Estimators` | 3 |
 | `Structax.Functions` | 11 |
-| `Structax.Hierarchical` | 9 |
+| `Structax.Hierarchical` | 10 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
 | `Structax.Krylov` | 6 |
@@ -41,26 +41,34 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Preconditioning` | 4 |
 | `Structax.SamplingLsq` | 4 |
 | `Structax.Schur` | 6 |
-| `Structax.Semiseparable` | 12 |
+| `Structax.Semiseparable` | 13 |
 | `Structax.Separable` | 4 |
-| `Structax.Sparse` | 19 |
-| `Structax.Spectral` | 17 |
+| `Structax.Sparse` | 20 |
+| `Structax.Spectral` | 18 |
 | `Structax.SpectralExtra` | 15 |
-| `Structax.Structured` | 24 |
-| `Structax.TensorTrain` | 2 |
+| `Structax.Structured` | 26 |
+| `Structax.TensorTrain` | 5 |
 | `Structax.Tiled` | 5 |
-| `Structax.Updates` | 7 |
+| `Structax.Updates` | 8 |
 
 ## `structax.block_banded`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `banded_qr` | factorization | Eliminate subdiagonals with local rotations, keeping upper-band fill only. | `Structax.BlockBanded.banded_qr` |
+| `block_closure_form` | factorization | An exact block closure inherits every factorization of the resulting operator. | `Structax.Structured.through_combined_leaf` |
 | `block_tridiagonal_cholesky` | factorization | Eliminate one block at a time to factor A = L Lᴴ, with bidiagonal L. | `Structax.BlockBanded.cholesky` |
 | `block_tridiagonal_lu` | factorization | Eliminate block rows with partial pivoting inside each diagonal block. | `Structax.BlockBanded.lu` |
+| `combine_block_banded_terms` | factorization | Add compatible block bands and diagonal shifts on their union of offsets. | `Structax.BlockBanded.combine_bands` |
+| `combine_block_diagonal_terms` | factorization | An aligned sum of direct sums adds its blocks independently. | `Structax.Sparse.assemble_sum` |
+| `combine_stack_diagonal` | factorization | A scalar diagonal shift splits over the blocks of a stack. | `Structax.BlockBanded.combine_direct_sum` |
+| `multiply_aligned_block_diagonal` | factorization | Products of aligned direct sums multiply their corresponding blocks. | `Structax.BlockBanded.multiply_direct_sum` |
+| `multiply_block_banded` | factorization | Multiply packed block bands by convolving offsets over valid inner block indices. | `Structax.BlockBanded.multiply_bands` |
 | `projected_inverse_qr` | factorization | Factor a narrow projected inverse update by applying it one column at a time. | `Structax.BlockBanded.projected_qr` |
 | `solvable_banded_qr` | factorization | Use square banded QR as a product of an orthogonal and a triangular factor. | `Structax.BlockBanded.banded_qr` |
 | `apply_structured_block_bidiagonal` | reduction | Apply each diagonal and adjacent block through its own planned action. | `Structax.BlockBanded.bidiagonal_apply` |
+| `diagonal_block_bidiagonal` | reduction | The main diagonal of a block triangle concatenates its block diagonals. | `Structax.BlockBanded.bidiagonal_diagonal` |
+| `diagonal_inv_block_bidiagonal` | reduction | The diagonal blocks of an inverse block triangle are the inverse diagonal blocks. | `Structax.BlockBanded.bidiagonal_inverse_diagonal` |
 | `diagonal_inv_block_tridiagonal` | reduction | Recover the main inverse diagonal from successive trailing inverse blocks. | `Structax.BlockBanded.selected_inverse` |
 | `least_squares_banded` | reduction | Use thin QR for a full-column-rank fit, or thin LQ for a full-row-rank fit. | `Structax.BlockBanded.banded_lstsq` |
 | `logdet_structured_block_bidiagonal` | reduction | Positive definite block triangles have positive definite diagonal blocks. | `Structax.BlockBanded.structured_bidiagonal_det` |
@@ -71,7 +79,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_cyclic_reduction` | reduction | Eliminate all odd block rows together and recover them after solving the even rows. | `Structax.BlockBanded.cyclic_reduction` |
 | `solve_dplr_block_bidiagonal` | reduction | Solve diagonal pivots with diagonal plus low-rank off-diagonal blocks. | `Structax.BlockBanded.structured_cyclic_reduction` |
 | `solve_structured_block_bidiagonal` | reduction | Substitute using each block's own solve and action. | `Structax.BlockBanded.bidiagonal_solve` |
+| `through_block_closure` | reduction | Evaluate a query on an equal packed band or aligned direct sum. | `Structax.Closure.through_a_form` |
 | `trace_bidiagonal_inverse_product` | reduction | The trace of A⁻¹ B uses only their matching triangular diagonal blocks. | `Structax.BlockBanded.triangular_inverse_trace` |
+| `trace_block_bidiagonal` | reduction | The trace of a block triangle sums the traces of its diagonal blocks. | `Structax.BlockBanded.bidiagonal_trace` |
 | `empty_block_banded` | rewrite | The empty square map is the identity. | `Structax.Semiseparable.empty_eq_identity` |
 
 ## `structax.displacement`
@@ -93,12 +103,16 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `hodlr_cholesky` | factorization | Whiten each sibling pair and factor the interaction in its thin QR bases. | `Structax.Hierarchical.hodlr_cholesky` |
 | `hss_ulv` | factorization | Rotate away the external column basis, then eliminate the decoupled rows. | `Structax.Hierarchical.hss_ulv` |
+| `shifted_hierarchy_form` | factorization | A hierarchy with an absorbed diagonal shift inherits the hierarchy's exact forms. | `Structax.Structured.through_combined_leaf` |
+| `sum_hodlr_diagonal` | factorization | Absorb a weighted diagonal shift into the diagonal leaves of a HODLR matrix. | `Structax.Hierarchical.absorb_diagonal` |
+| `sum_hss_diagonal` | factorization | Absorb a weighted diagonal shift into the diagonal leaves of an HSS matrix. | `Structax.Hierarchical.absorb_diagonal` |
 | `diagonal_hierarchical` | reduction | The main diagonal lies entirely in the stored diagonal blocks. | `Structax.Hierarchical.diagonal` |
 | `logdet_hss` | reduction | Factor the exact sibling bases to check positive definiteness for logdet. | `Structax.Hierarchical.hss_logdet` |
 | `slogdet_hodlr_root` | reduction | Only the triangular leaf and core factors contribute to the determinant. | `Structax.Hierarchical.hodlr_root_det` |
 | `slogdet_hss_ulv` | reduction | Multiply pivot and unitary phases, and add local log-magnitudes. | `Structax.Hierarchical.hss_ulv_det` |
 | `solve_hodlr_root` | reduction | Invert each local triangular factor in reverse product order. | `Structax.Hierarchical.hodlr_root_solve` |
 | `solve_hss_ulv` | reduction | Sweep the local eliminations up to the root and recover the solution. | `Structax.Hierarchical.hss_ulv_solve` |
+| `through_shifted_hierarchy` | reduction | Evaluate a query on the hierarchy after absorbing its diagonal shift. | `Structax.Closure.through_a_form` |
 | `trace_hierarchical` | reduction | Add the traces of the diagonal blocks. | `Structax.Hierarchical.trace` |
 
 ## `structax.lti_ssm`
@@ -182,8 +196,11 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `inverse_diagonal_form` | factorization | A reciprocal diagonal form lets diagonal algebra compose through Schur complements. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `apply_block_diagonal` | reduction | (A ⊕ B) [x; y] = [A x; B y]. | `Structax.Closure.blockDiag_mulVec` |
 | `apply_hadamard` | reduction | (A ∘ B) x through the stored matrix of the entrywise product, which is formed from stored A and B. | `Structax.Closure.hadamard_mulVec` |
+| `apply_hadamard_diagonal` | reduction | A diagonal Hadamard operand annihilates all off-diagonal entries. | `Structax.Closure.apply_hadamard_diagonal` |
+| `apply_hadamard_lowrank` | reduction | A Hadamard low-rank product is a sum of diagonally scaled actions of A. | `Structax.Closure.apply_hadamard_lowrank` |
 | `apply_kron` | reduction | (A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid. | `Structax.Closure.kron_mulVec` |
 | `apply_leaf` | reduction | A x by the definition of the leaf, in its orientation. | `Structax.Closure.apply_leaf` |
 | `apply_product` | reduction | (A B) x = A (B x). | `Structax.Closure.mul_mulVec` |
@@ -193,8 +210,11 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_blocks` | reduction | Read each intersected diagonal block and fill gaps with zeros. | `Matrix.blockDiagonal'_apply` |
 | `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. | `Matrix.mulVec_single_one` |
 | `diagonal_hadamard` | reduction | An entrywise product is the product of the two diagonals at the same offset. | `Matrix.hadamard_apply` |
+| `diagonal_inverse_diagonal` | reduction | Reciprocate the checked diagonal, including composite diagonal expressions. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_kron` | reduction | For square parts, diag(A ⊗ B) = diag A ⊗ diag B, and diag(A ⊕ B) concatenates. | `Structax.Closure.diag_kron` |
 | `diagonal_kron_entries` | reduction | Decode the rows and columns of an offset diagonal on their own Kronecker grids. | `Matrix.kronecker_apply` |
+| `diagonal_outer` | reduction | Diagonal outer factors scale the corresponding entries of the inner diagonal. | `Structax.Closure.diagonal_outer` |
+| `diagonal_permutation_conjugate` | reduction | A permutation conjugation permutes the diagonal in the same orientation. | `Structax.Closure.diag_selected_principal` |
 | `diagonal_product_entries` | reduction | Contract each selected row and column of a product across one shared dimension. | `Matrix.mul_apply` |
 | `diagonal_sandwich` | reduction | diag(X D Y) = (X ∘ Yᵀ) d for a diagonal D, the inverse of one, or the identity. | `Structax.Closure.diag_sandwich` |
 | `diagonal_selected_kronecker` | reduction | Multiply the axis entries at each paired pick. | `Structax.Closure.diag_selected_kron` |
@@ -203,6 +223,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_sparse` | reduction | Sum the stored entries whose column minus row equals the offset. | `Structax.Closure.diagonal_sparse` |
 | `diagonal_stored` | reduction | The diagonal of a stored matrix is read off. | `Matrix.diag_apply` |
 | `diagonal_sum` | reduction | A diagonal of a weighted sum is the weighted sum of those diagonals. | `Structax.Closure.diag_add` |
+| `diagonal_thin_product` | reduction | Contract at the narrowest cut using thin r-row factors within Limits.form. | `Structax.Closure.diagonal_thin_product` |
 | `eigvals_from_eigen` | reduction | The eigenvalues of A = X Λ X⁻¹ are the entries of Λ. | `Structax.Spectral.eigvals_from_eigen` |
 | `logabsdet_congruent` | reduction | log \|det(X M Xᴴ)\| = 2 log \|det X\| + log \|det M\|. | `Structax.Closure.det_congr` |
 | `logabsdet_from_slogdet` | reduction | log \|det A\| is the magnitude part of slogdet A. | `Structax.Closure.logabsdet_slogdet` |
@@ -213,9 +234,14 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `logabsdet_unitary` | reduction | \|det Q\| = 1 for a unitary Q. | `Structax.Closure.logabsdet_unitary` |
 | `logdet_block_diagonal` | reduction | The log determinant of a direct sum is the sum of the blocks' log determinants. | `Structax.Closure.logdet_blockDiag` |
 | `logdet_congruent` | reduction | log det(X M Xᴴ) = log det M + 2 log \|det X\| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia. | `Structax.Closure.inertia` |
+| `logdet_congruent_product` | reduction | A square congruence needs only a planned finite log magnitude for its basis. | `Structax.Closure.inertia` |
+| `logdet_exp` | reduction | The log determinant of a Hermitian exponential is its operand's real trace. | `Structax.Closure.logdet_exp` |
 | `logdet_inverse` | reduction | log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A. | `Structax.Closure.logdet_inverse` |
 | `logdet_kron` | reduction | log det(A₁ ⊗ … ⊗ A_k) = Σᵢ (N / nᵢ) log \|det Aᵢ\| when the product, of side N, is positive definite; nᵢ is the side of Aᵢ, and no factor need be positive definite. | `Structax.Closure.logdet_kron` |
 | `logdet_lowrank_update` | reduction | For positive definite A, put G = Uᴴ A⁻¹ U. | `Structax.Updates.logdet_update` |
+| `logdet_power` | reduction | A real power of a positive matrix scales its log determinant. | `Structax.Closure.logdet_power` |
+| `logdet_sum_of_inverses` | reduction | The positive inverse sum has determinant det(w₁ B + w₂ A)/(det A det B). | `Structax.Closure.logdet_sum_of_inverses` |
+| `logdet_weighted` | reduction | Positive real scaling adds n log(w) to the positive log determinant. | `Structax.Closure.logdet_weighted` |
 | `matrix_from_dense` | reduction | A stored matrix gives all entries in its declared orientation. | `Matrix.ext_iff` |
 | `quad_from_apply` | reduction | bᴴ A b = bᴴ (A b). | `Matrix.dotProduct_mulVec` |
 | `sample_congruent` | reduction | X y is a draw from N(0, X M Xᴴ) when y is a draw from N(0, M). | `Structax.Closure.sample_congruent` |
@@ -230,17 +256,20 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `slogdet_kron` | reduction | det(A ⊗ B) = (det A)ⁿ (det B)ᵐ for A of order m and B of order n, and det(A ⊕ B) = det A · det B. | `Structax.Closure.det_kron` |
 | `slogdet_leaf` | reduction | The determinant of a diagonal or triangular matrix is the product of its diagonal, and that of a permutation is its sign. | `Structax.Closure.slogdet_leaf` |
 | `slogdet_orthonormal` | reduction | A square matrix with orthonormal columns has \|det\| = 1 exactly; its phase is that of the determinant of the stored matrix. | `Structax.Closure.logabsdet_unitary` |
+| `slogdet_power` | reduction | Integer powers raise the phase and multiply the log magnitude. | `Structax.Closure.slogdet_power` |
 | `slogdet_product` | reduction | det(A B) = det A · det B for square factors. | `Structax.Closure.det_mul` |
 | `slogdet_unit_block` | reduction | det [[I, 0], [C, I]] = det [[I, B], [0, I]] = 1. | `Structax.Closure.det_unit_block` |
 | `slogdet_weighted` | reduction | det(c A) = cⁿ det A, for a sum of one term. | `Structax.Closure.det_smul` |
 | `solve_diagonal` | reduction | diag(d)⁻¹ x = x / d. | `Structax.Closure.inv_diagonal` |
 | `solve_permutation` | reduction | P⁻¹ x scatters x back: the inverse permutation. | `Structax.Closure.solve_permutation` |
 | `solve_triangular` | reduction | T⁻¹ x by substitution, in the orientation of T. | `Structax.Closure.solve_triangular` |
+| `solve_weighted` | reduction | A scalar multiple shares its operand's solve and factorization. | `Structax.Closure.solve_weighted` |
 | `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Updates.woodbury` |
 | `through_a_form` | reduction | A query on A is the same query on any operator equal to A. | `Structax.Closure.through_a_form` |
 | `trace_at_narrowest` | reduction | tr(A B) = tr(B A): rotate the product so that it is cut where it is narrowest. | `Structax.Closure.trace_mul_comm` |
 | `trace_distribute` | reduction | tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors. | `Structax.Closure.trace_mul_add` |
 | `trace_from_diagonal` | reduction | tr A = Σ diag A. | `Structax.Closure.trace_from_diagonal` |
+| `trace_from_eigen` | reduction | Similarity preserves trace, including eigen forms of inverse operators. | `Structax.Closure.trace_from_eigen` |
 | `trace_kron` | reduction | tr(A ⊗ B) = tr A · tr B. | `Structax.Closure.trace_kron` |
 | `trace_of_stored_product` | reduction | tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product. | `Structax.Closure.trace_mul` |
 | `trace_sum` | reduction | tr(Σ wₜ Aₜ) = Σ wₜ tr Aₜ. | `Structax.Closure.trace_add` |
@@ -347,10 +376,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `normal_stack` | fact | A stack of blocks is normal when its blocks are. | `Structax.Structured.stack_property` |
 | `normal_through_products` | fact | A ⊗ B and A ⊕ B are normal when A and B are. | `Structax.Algebra.normal_through_products` |
 | `orthonormal_is_isometry` | fact | A matrix with orthonormal columns is an isometry. | `Structax.Algebra.orthonormal_isometry` |
+| `positive_definite_function` | fact | Real powers and square roots preserve a strictly positive spectrum. | `Structax.Algebra.positive_function` |
 | `positive_definite_stack` | fact | A stack of blocks is positive definite when its blocks are. | `Structax.Structured.stack_property` |
 | `positive_definite_sum` | fact | A sum with positive literal weights is positive definite when every term is positive semidefinite and at least one is positive definite. | `Structax.Algebra.posDef_weighted_sum` |
 | `positive_definite_through_products` | fact | A ⊗ B and A ⊕ B are positive definite when A and B are. | `Structax.Algebra.positive_definite_through_products` |
+| `positive_hermitian_function` | fact | Exponential and hyperbolic cosine are strictly positive on the real spectrum. | `Structax.Algebra.positive_function` |
 | `positive_semidefinite_congruence` | fact | X D Xᴴ is positive semidefinite when D is. | `Structax.Algebra.posSemidef_congruence` |
+| `positive_semidefinite_sqrt` | fact | Square roots preserve a nonnegative spectrum. | `Structax.Algebra.nonnegative_function` |
 | `positive_semidefinite_stack` | fact | A stack of blocks is positive semidefinite when its blocks are. | `Structax.Structured.stack_property` |
 | `positive_semidefinite_sum` | fact | A sum with positive literal weights is positive semidefinite when every term is. | `Structax.Algebra.posSemidef_weighted_sum` |
 | `positive_semidefinite_through_products` | fact | A ⊗ B and A ⊕ B are positive semidefinite when A and B are. | `Structax.Algebra.positive_semidefinite_through_products` |
@@ -419,6 +451,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `factor_out_product` | rewrite | A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a leading or trailing factor. | `Structax.Algebra.mul_add` |
 | `invert_unit_block` | rewrite | [[I, 0], [C, I]]⁻¹ = [[I, 0], [−C, I]], and likewise for the upper form. | `Structax.Updates.inv_unit_block` |
 | `multiply_kronecker` | rewrite | (A ⊗ B)(C ⊗ D) = (A C) ⊗ (B D), for neighbouring factors over the same axes. | `Structax.Algebra.kron_mul_kron` |
+| `partition_block` | rewrite | Partition the first block row and column from a larger square block grid. | `Structax.Updates.partition_block` |
+| `sum_of_inverses` | rewrite | Move both inverses outside a two-term sum, leaving a sum of their operands. | `Structax.Algebra.sum_of_inverses` |
 | `woodbury` | rewrite | For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹. | `Structax.Updates.woodbury` |
 
 ## `structax.rules.schur`
@@ -441,6 +475,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `eigen_inverse` | factorization | A⁻¹ = X Λ⁻¹ X⁻¹ when A = X Λ X⁻¹ is invertible: the same eigenvectors, the reciprocal eigenvalues. | `Structax.Closure.eigvals_inverse` |
 | `eigen_kron` | factorization | The tensor products of eigenvectors diagonalize the Kronecker product, with eigenvalues equal to the products of the factors' eigenvalues. | `Structax.Spectral.eigen_kron` |
 | `isometric_direct_sum` | factorization | The direct sum of thin isometric forms gives a thin isometric form of the direct sum. | `Structax.Spectral.isometric_direct_sum` |
+| `isometric_from_unitary_eigen` | factorization | Retain a unitary eigenbasis as singular subspaces for both derivative directions. | `Structax.Spectral.svdvals_from_unitary_eigen` |
 | `isometric_kron` | factorization | Tensor products of the factors' thin isometric forms give a thin isometric form of their Kronecker product. | `Structax.Spectral.isometric_kron` |
 | `apply_null_space` | reduction | The kernel projector is I − Vₖ Vₖᴴ, where Vₖ spans the kept right singular space. | `Structax.Spectral.null_projector` |
 | `apply_pseudoinverse` | reduction | A⁺ b is the minimum-norm least-squares fit of A x to b. | `Structax.Spectral.lstsq_isometric` |
@@ -448,6 +483,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `least_squares_isometric` | reduction | The minimum-norm least-squares solution of A x ≈ b for A = U C Vᴴ is V C⁺ Uᴴ b. | `Structax.Spectral.lstsq_isometric` |
 | `lstsq_direct_sum` | reduction | The pseudoinverse of a direct sum is the direct sum of the blocks' pseudoinverses. | `Structax.Spectral.pinv_direct_sum` |
 | `lstsq_kron` | reduction | The pseudoinverse of a Kronecker product is the Kronecker product of its factors' pseudoinverses. | `Structax.Spectral.pinv_kron` |
+| `svdvals_from_unitary_eigen` | reduction | The singular values in a unitary eigenbasis are the absolute eigenvalues. | `Structax.Spectral.svdvals_from_unitary_eigen` |
 | `svdvals_isometric` | reduction | The singular values of A = U C Vᴴ are those of C: its diagonal when it is diagonal, and those of a small SVD when it is triangular. | `Structax.Spectral.svals_isometric` |
 
 ## `structax.rules.structured`
@@ -456,6 +492,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `banded_cholesky` | factorization | A = L Lᴴ with L lower triangular and of the same bandwidth. | `Structax.Structured.banded_cholesky` |
 | `banded_lu` | factorization | A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above the diagonal. | `Structax.Structured.banded_lu` |
+| `combine_banded_expressions` | factorization | Combine banded products and shifts after their costed leaf forms are chosen. | `Structax.Structured.combine_terms` |
 | `combine_terms` | factorization | A weighted sum of Toeplitz matrices of one order is the Toeplitz matrix of the weighted sums of their columns and rows; the same holds for circulant, diagonal and banded matrices of one shape, including diagonal and scalar identity shifts. | `Structax.Structured.combine_terms` |
 | `contract_selection` | factorization | Rᴴ diag(d) R = diag(Σᵢ dᵢ e_{jᵢ}) for a selection R of indices j: entry k of the diagonal adds the dᵢ of every pick of k, a scatter-add, and Rᴴ R counts the picks. | `Structax.Structured.select_contraction` |
 | `diagonalize_circulant` | factorization | C = Fᴴ diag(√n · F c) F, with F the unitary Fourier transform. | `Structax.Structured.circulant` |
@@ -463,12 +500,17 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonalize_tridiagonal_toeplitz` | factorization | tridiag(b, a, b) = S diag(a + 2b cos(kπ/(n+1))) S, with S the sine transform. | `Structax.Structured.sine` |
 | `diagonalize_tridiagonal_toeplitzes` | factorization | Real symmetric tridiagonal Toeplitz matrices of one order, and multiples of the identity, are diagonalized by the same sine transform. | `Structax.Structured.sine_family` |
 | `levinson` | factorization | The Levinson–Durbin recursion gives the last column of the inverse and the prediction error variances of a Hermitian positive definite Toeplitz matrix. | `Structax.Structured.levinson` |
+| `multiply_banded` | factorization | Convolve the stored diagonals, clipping intermediate coordinates at boundaries. | `Structax.Structured.multiply_banded` |
 | `stack_form` | factorization | A direct sum of blocks in the same root, congruence, solvable or eigen form has that form: the block bases and factors are taken in direct sum, and diagonal entries are concatenated. | `Structax.Structured.stack_form` |
+| `through_banded_expression` | factorization | Use a combined band only when its requested factorization is cheaper. | `Structax.Structured.through_combined_leaf` |
 | `through_combined_leaf` | factorization | A sum that combines into one leaf has every form that leaf has. | `Structax.Structured.through_combined_leaf` |
 | `apply_selection_contraction` | reduction | Apply the disjoint diagonal selection contractions in a product by associativity. | `Structax.Structured.apply_selection_contraction` |
 | `blockwise` | reduction | A query on a direct sum of blocks is the same query on each block, combined: a product is a product per block, a determinant a sum of logs, a diagonal a concatenation. | `Structax.Structured.blockwise` |
+| `diagonal_inv_circulant` | reduction | Every inverse circulant diagonal entry is the mean reciprocal spectrum. | `Structax.Structured.diagonal_inv_circulant` |
+| `diagonal_inverse_triangular` | reduction | The inverse triangle has reciprocal pivots, with the solve's pivot checks. | `Structax.Closure.diagonal_inverse_triangular` |
 | `diagonal_stack` | reduction | Read diagonals inside the stacked blocks, with zeros between them. | `Matrix.blockDiagonal_apply` |
 | `diagonal_structured` | reduction | Read the stored band or repeat the entry of a constant diagonal. | `Matrix.of_apply` |
+| `hadamard_lowrank` | reduction | Row-wise tensor products of the two bases give rank r times s generators. | `Structax.Closure.hadamard_lowrank` |
 | `logabsdet_banded_lu` | reduction | log \|det A\| is the sum of the logs of the magnitudes of the diagonal of U. | `Structax.Structured.banded_lu_det` |
 | `logabsdet_banded_triangular` | reduction | The log \|det\| of a banded triangle is the sum of the logs of the magnitudes of its diagonal. | `Structax.Structured.banded_triangular_det` |
 | `logdet_toeplitz` | reduction | log det T = Σ log σₖ², the prediction error variances of the Levinson–Durbin recursion. | `Structax.Structured.toeplitz_logdet` |
@@ -508,6 +550,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `mirrored_semiseparable_is_hermitian` | fact | A real diagonal and adjoint strict triangles give a Hermitian matrix. | `Structax.Semiseparable.hermitian_of_mirrored` |
 | `cholesky_semiseparable` | factorization | Compute L Lᴴ by carrying the rank-sized Gram matrix of the eliminated columns. | `Structax.Semiseparable.cholesky` |
+| `shifted_semiseparable_form` | factorization | A semiseparable matrix with its diagonal shift absorbed retains its exact forms. | `Structax.Structured.through_combined_leaf` |
+| `sum_semiseparable_diagonal` | factorization | A diagonal shift changes only the diagonal of a semiseparable matrix. | `Structax.Semiseparable.absorb_diagonal` |
 | `apply_semiseparable_diagonal` | reduction | Apply the generators using associative composition of diagonal affine steps. | `Structax.Semiseparable.affine_scan_assoc` |
 | `diagonal_inv_semiseparable` | reduction | Accumulate the squared norms of columns of L⁻¹ with a backward state Gramian. | `Structax.Semiseparable.inverse_diagonal` |
 | `diagonal_semiseparable` | reduction | The main diagonal is stored directly. | `Structax.Semiseparable.diagonal` |
@@ -516,6 +560,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `slogdet_semiseparable_triangular` | reduction | The determinant of a triangle is the product of its pivots. | `Structax.Semiseparable.triangular_det` |
 | `solve_semiseparable_triangular` | reduction | Eliminate local blocks, then propagate their rank-sized boundary states. | `Structax.Semiseparable.chunked_triangular_solve` |
 | `substitute_semiseparable_triangular` | reduction | Substitute row by row when no chunk decomposition was requested. | `Structax.Semiseparable.triangular_solve` |
+| `through_shifted_semiseparable` | reduction | Evaluate a query on a semiseparable matrix with the shift absorbed. | `Structax.Closure.through_a_form` |
 | `trace_semiseparable` | reduction | Sum the stored diagonal. | `Structax.Semiseparable.trace` |
 | `empty_semiseparable` | rewrite | The unique linear map on the zero-dimensional space is the identity. | `Structax.Semiseparable.empty_eq_identity` |
 | `fuse_semiseparable_bands` | rewrite | Add bands to the diagonal and independent generator states for the two sides. | `Structax.Semiseparable.add_banded` |
@@ -538,7 +583,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `slogdet_sparse_triangular` | reduction | The determinant of a sparse triangular factor is the product of its diagonal. | `Structax.Sparse.triangular_det` |
 | `solve_sparse_triangular` | reduction | Substitute once over the stored entries, in the factor's orientation. | `Structax.Sparse.triangular_solve` |
 | `assemble_sparse_product` | rewrite | Accumulate each static product along its matching inner coordinates. | `Structax.Sparse.assemble_product` |
-| `assemble_sparse_sum` | rewrite | Accumulate a weighted sum on the union of its static supports. | `Structax.Sparse.assemble_sum` |
+| `assemble_sparse_sum` | rewrite | Assemble weighted sums and block grids on their union of static supports. | `Structax.Sparse.assemble_structures` |
 
 ## `structax.sparse_direct.selected_inverse`
 
@@ -588,8 +633,12 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `combine_tensor_train_terms` | factorization | A weighted tensor-train sum is an exact direct sum of its bond spaces. | `Structax.TensorTrain.add` |
+| `multiply_tensor_train_terms` | factorization | Multiply matching tensor-train modes exactly, pairing their bond spaces. | `Structax.TensorTrain.matmul` |
 | `diagonal_tensor_train` | reduction | Contract the bonds of the mode diagonals, retaining every physical index. | `Structax.TensorTrain.diagonal` |
+| `through_tensor_train_closure` | reduction | Contract an exact tensor-train closure when cheaper than its separate actions. | `Structax.Closure.through_a_form` |
 | `trace_tensor_train` | reduction | Sum each core over its mode diagonal, then contract the transfer matrices. | `Structax.TensorTrain.trace` |
+| `trace_tensor_train_product` | reduction | Contract a two-train trace through a two-bond environment without forming product cores. | `Structax.TensorTrain.trace_product` |
 
 ## `structax.tiled`
 

@@ -1,8 +1,8 @@
 # Lean proofs
 
-Every rule in Structax states one identity of linear algebra, and every one of the 406
-default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 394 cite one of
-the 290 theorems in the Structax library under `lean/`, and 12 cite a lemma of Mathlib
+Every rule in Structax states one identity of linear algebra, and every one of the 455
+default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 443 cite one of
+the 324 theorems in the Structax library under `lean/`, and 12 cite a lemma of Mathlib
 directly. The library is built on Mathlib, covers real and complex matrices, and has no
 `sorry`, no `admit` and no new axioms. CI builds it on every change.
 
@@ -25,7 +25,7 @@ print(len(lean.theorems(Path("lean"))))
 ```
 
 ```text
-290
+324
 ```
 
 ## The theorems behind a plan
@@ -83,7 +83,7 @@ print(proof.source.split("open scoped Matrix\n\n")[1].split(" :=")[0])
 ```
 
 ```text
-16 theorems cited
+17 theorems cited
 theorem woodbury_step_1 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 6 → 𝕜) (x1 : Matrix (Fin 6) (Fin 2) 𝕜)
     (hA : IsUnit (Matrix.diagonal x0))
     (hcore : IsUnit (1 + (Matrix.conjTranspose x1) * (Matrix.diagonal x0)⁻¹ * x1 * (1 : Matrix (Fin 2) (Fin 2) 𝕜))) :
@@ -124,6 +124,7 @@ print(proof.missing)
 
 ```text
 woodbury_step_1 ['hA', 'hcore']
+factor_out_product_step_2 []
 ()
 ```
 

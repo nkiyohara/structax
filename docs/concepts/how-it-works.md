@@ -54,7 +54,7 @@ equal expressions remain choices for rewrite rules.
 
 ## 2. Rules that could apply
 
-A rule is one fact of numerical linear algebra, written as a function. There are 406
+A rule is one fact of numerical linear algebra, written as a function. There are 455
 of them. This is the rule for solving with a diagonal:
 
 ```py
@@ -157,23 +157,26 @@ print(sx.explain(queries, names={K: "K", D: "D"}, brief=True))
 ```text
 solve(K, y)
   woodbury  (K)  [update K.terms[1]]
-    apply_sum  (K)
-      solve_diagonal  (D)
-      apply_product  (within K)
-        apply_leaf  (K.terms[1].factors[1])
-        through_a_form  (within K)
-          cholesky  (within K)  [shared by solve(K, y), logdet(K)]
-            form_matrix  (within K)  [shared by solve(K, y), logdet(K)]
-              apply_sum  (within K)
-                apply_leaf  (within K)
-                apply_product  (within K)
-                  apply_leaf  (K.terms[1].factors[0])
-                  solve_diagonal  (D)
-                  apply_leaf  (K.terms[1].factors[1])
+    factor_out_product  (K)
+      apply_product  (K)
+        apply_sum  (within K)
+          apply_leaf  (within K)
           apply_product  (within K)
-            solve_triangular  (within K)
-            solve_triangular  (within K)
-        apply_leaf  (K.terms[1].factors[0])
+            solve_diagonal  (D)
+            apply_leaf  (K.terms[1].factors[1])
+            through_a_form  (within K)
+              cholesky  (within K)  [shared by solve(K, y), logdet(K)]
+                form_matrix  (within K)  [shared by solve(K, y), logdet(K)]
+                  apply_sum  (within K)
+                    apply_leaf  (within K)
+                    apply_product  (within K)
+                      apply_leaf  (K.terms[1].factors[0])
+                      solve_diagonal  (D)
+                      apply_leaf  (K.terms[1].factors[1])
+              apply_product  (within K)
+                solve_triangular  (within K)
+                solve_triangular  (within K)
+            apply_leaf  (K.terms[1].factors[0])
 logdet(K)
   logdet_lowrank_update  (K)  [update K.terms[1]]
     logdet_congruent  (D)

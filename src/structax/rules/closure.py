@@ -260,31 +260,45 @@ def _thin_parts(a):
     return reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
 
 
-@reduction(
-    Apply,
-    batchable=True,
-    where=lambda a: _thin_parts(a.left) is not None or _thin_parts(a.right) is not None,
-    proof="Structax.Closure.apply_hadamard_lowrank",
-)
-def apply_hadamard_lowrank(a: Hadamard, vector: Array) -> Array:
-    """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
+def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
     parts = _thin_parts(a.right)
     base = a.left
     if parts is None:
         parts, base = _thin_parts(a.left), a.right
     left, right = parts
+    return base, left, right
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _thin_parts(a.left) is not None or _thin_parts(a.right) is not None,
+    forms=lambda a: (
+        shapes.Request(_hadamard_lowrank_parts(a)[1], shapes.dense),
+        shapes.Request(_hadamard_lowrank_parts(a)[2].T, shapes.dense),
+    ),
+    proof="Structax.Closure.apply_hadamard_lowrank",
+)
+def apply_hadamard_lowrank(a: Hadamard, forms: Any, vector: Array) -> Array:
+    """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
+    base, _, _ = _hadamard_lowrank_parts(a)
+    left_form, right_form = (shapes.dense.parts(form)[0] for form in forms)
+    u = left_form.oriented(left_form.matrix)
+    v = right_form.oriented(right_form.matrix)
     dtype = working_precision(a, vector)
-    result = []
-    for i in range(int(left.shape[1])):
-        index = kernels.constant(value=i, dtype="int32")
-        u = _product_column(left, index, dtype)
-        v = _product_column(right.T, index, dtype)
-        if vector.ndim == 2:
-            u, v = u[:, None], v[:, None]
-        result.append(u * ask(apply(base, v * vector), columns=True))
-    if not result:
+    rank = int(u.shape[1])
+    if rank == 0:
         return kernels.zeros((a.shape[0], *vector.shape[1:]), dtype=dtype)
-    return reduce(add, result)
+    if vector.ndim == 1:
+        acted = ask(apply(base, v * vector[:, None]), columns=True)
+        return kernels.sum(u * acted, axis=1)
+    cols = int(vector.shape[1])
+    scaled = kernels.reshape(v[:, :, None] * vector[:, None, :], shape=(v.shape[0], rank * cols))
+    acted = kernels.reshape(
+        ask(apply(base, scaled), columns=True),
+        shape=(a.shape[0], rank, cols),
+    )
+    return kernels.sum(u[:, :, None] * acted, axis=1)
 
 
 def _inverse_of(kind: type) -> Any:
@@ -855,6 +869,32 @@ def diagonal_outer(query: Diag) -> Array:
     return reduce(mul, scales) * ask(diagonal(reduce(matmul, parts)))
 
 
+def _thin_product_halves(a: Product) -> tuple[Operator, Operator]:
+    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
+    return reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
+
+
+def _stored_thin_factor(part: Operator) -> bool:
+    """True when `part` is already a `Dense` array or applies to one without growing it."""
+    if isinstance(part, Dense):
+        return True
+    return (
+        isinstance(part, Product)
+        and isinstance(part.factors[-1], Dense)
+        and int(part.shape[0]) * int(part.shape[1])
+        <= int(part.factors[-1].shape[0]) * int(part.factors[-1].shape[1])
+    )
+
+
+def _thin_product_forms(a: Product) -> tuple[shapes.Request, ...]:
+    left, right = _thin_product_halves(a)
+    requests = []
+    for part in (left.T, right):
+        if not _stored_thin_factor(part):
+            requests.append(shapes.Request(part, shapes.dense))
+    return tuple(requests)
+
+
 @reduction(
     Query,
     where=lambda q: (
@@ -863,21 +903,24 @@ def diagonal_outer(query: Diag) -> Array:
         and q.operator.shape[0] == q.operator.shape[1]
         and any(int(p.shape[0]) < int(q.operator.shape[0]) for p in q.operator.factors[1:])
     ),
+    forms=_thin_product_forms,
     proof="Structax.Closure.diagonal_thin_product",
 )
-def diagonal_thin_product(query: Diag) -> Array:
-    """Contract at the narrowest cut using only r columns, without a dense form request."""
-    a = query.operator
-    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
-    left, right = reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
-    _, dtype = query.result(frozenset())
+def diagonal_thin_product(query: Diag, forms: Any) -> Array:
+    """Contract at the narrowest cut using thin r-row factors within Limits.form."""
+    left, right = _thin_product_halves(query.operator)
+    formed = iter(forms)
 
-    def columns(part):
+    def rows(part: Operator) -> Array:
         if isinstance(part, Dense):
             return part.oriented(part.matrix)
-        return ask(apply(part, kernels.eye(n=part.shape[1], dtype=dtype)))
+        if _stored_thin_factor(part):
+            leaf = part.factors[-1]
+            return ask(apply(reduce(matmul, part.factors[:-1]), leaf.oriented(leaf.matrix)))
+        stored = shapes.dense.parts(next(formed))[0]
+        return stored.oriented(stored.matrix)
 
-    return kernels.sum(columns(left) * columns(right.T), axis=1)
+    return kernels.sum(rows(left.T) * rows(right), axis=0)
 
 
 @reduction(
