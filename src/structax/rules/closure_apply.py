@@ -95,7 +95,12 @@ def apply_sum(a: Sum, vector: Array) -> Array:
     )
 
 
-@reduction(Apply, batchable=True, proof="Structax.Closure.mul_mulVec")
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: len(a.factors) <= 2 or not any(_column_choices(a)),
+    proof="Structax.Closure.mul_mulVec",
+)
 def apply_product(a: Product, vector: Array) -> Array:
     """(A B) x = A (B x)."""
     result = vector
