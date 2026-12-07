@@ -81,9 +81,6 @@ ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
     {
         ("structax.hierarchical", "structax.operators.helpers", "_array"),
         ("structax.hierarchical", "structax.operators.helpers", "_promote"),
-        ("structax.semiseparable", "structax.operators.helpers", "_array"),
-        ("structax.semiseparable", "structax.operators.helpers", "_promote"),
-        ("structax.semiseparable", "structax.operators.helpers", "_static_size"),
     }
 )
 
