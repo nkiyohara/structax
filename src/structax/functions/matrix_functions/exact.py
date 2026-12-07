@@ -1,0 +1,200 @@
+"""Exact matrix-function reductions through unitary eigen and Schur forms."""
+
+from typing import Any
+
+from ... import kernels
+from ...backends import working_dtype
+from ...checks import tolerance as roundoff
+from ...errors import Unsupported
+from ...ir import ask, check, guard, hold, verify
+from ...operators import Applied, Dense, Operator, Triangular, diag, orthonormal
+from ...properties import hermitian, normal, unitary
+from ...queries import Apply, Diag, Quad, Query, Trace, diagonal
+from ...rules import shapes
+from ...rules.core import factorization, properties_of, reduction
+from ._common import Array, _on_basis
+from .scalar import _domain, _ScalarFunction
+from .schur_parlett import (
+    SCHUR_PARLETT,
+    atomic_blocks,
+    cluster_labels,
+    function_result,
+    parlett,
+    reorder,
+    spectrum,
+)
+
+
+def _eigen_request(a):
+    return (shapes.Request(a.operand, shapes.eigen),)
+
+
+def _spectral_parts(a, form):
+    basis, middle = shapes.eigen.parts(form)
+    if unitary not in properties_of(basis):
+        raise Unsupported("a matrix function needs a unitary eigenbasis")
+    values = ask(diagonal(middle))
+    values, mapped = spectrum(a, values)
+    operand = a.operand
+    if hermitian in properties_of(operand) and isinstance(operand, Dense) and int(operand.shape[0]):
+        stored = operand.matrix
+        finite = kernels.isfinite(stored)
+        scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
+        error = kernels.abs(stored - kernels.conj(stored).T)
+        matches = error <= roundoff(operand.shape[0], stored.dtype) * scale
+        status = verify(
+            hermitian, operand, kernels.all(kernels.where(finite & finite.T, matches, True))
+        )
+        mapped = guard(mapped, status, check(kernels.all(finite)))
+    return basis, values, mapped
+
+
+@factorization(
+    shapes.eigen,
+    forms=_eigen_request,
+    proof="Structax.Functions.of_eigen",
+    reference="N. J. Higham, Functions of Matrices, 2008",
+)
+def scalar_function_of_eigen(a: Applied, forms: Any) -> Operator:
+    """Apply the scalar function in the operand's unitary eigenbasis."""
+    basis, values, mapped = _spectral_parts(a, forms[0])
+    if a.function.name == "sqrt":
+        # A sample's fixed zero modes have zero derivative.
+        nonzero = kernels.ne(values, 0)
+        safe = a.function.scalar(kernels.where(nonzero, values, 1))
+        mapped = guard(kernels.where(nonzero, safe, 0), *mapped.guards)
+    return basis @ diag(mapped) @ basis.H
+
+
+def _exact_function_query(q):
+    return (
+        q.method is None
+        and isinstance(q.operator, Applied)
+        and isinstance(q, (Apply, Diag, Trace, Quad))
+    )
+
+
+@reduction(
+    Query,
+    where=_exact_function_query,
+    forms=_eigen_request,
+    proof="Structax.Functions.of_eigen",
+    reference="N. J. Higham, Functions of Matrices, 2008",
+)
+def matrix_function_eigen(query: Query, forms: Any) -> Array:
+    """Answer in the operand's unitary eigenbasis."""
+    a = query.operator
+    basis, _, mapped = _spectral_parts(a, forms[0])
+    if isinstance(query, Trace):
+        value = kernels.sum(mapped)
+    elif isinstance(query, (Apply, Quad)):
+        coordinates = _on_basis(basis.H, query.vector)
+        image = diag(mapped).matvec(coordinates)
+        value = (
+            _on_basis(basis, image)
+            if isinstance(query, Apply)
+            else kernels.sum(kernels.conj(coordinates) * image, axis=0)
+        )
+    else:
+        value = ask(diagonal(basis @ diag(mapped) @ basis.H, query.offset))
+    return function_result(query, value)
+
+
+def _stored(a):
+    return (shapes.Request(a, shapes.dense),)
+
+
+def _complex_schur(entries):
+    dtype = working_dtype(entries.dtype, "complex")
+    core, basis, status = kernels.schur(kernels.astype(entries, dtype=dtype))
+    return guard(core, status), guard(basis, status)
+
+
+@factorization(
+    shapes.eigen,
+    when=normal,
+    where=lambda a: hermitian not in properties_of(a),
+    forms=_stored,
+    verifies=(normal,),
+    proof="Structax.Functions.normal_schur",
+    reference="N. J. Higham, Functions of Matrices, 2008",
+)
+def normal_schur_eigen(a: Operator, forms: Any) -> Operator:
+    """A triangular normal matrix is diagonal, so a complex Schur form is an eigenform."""
+    (stored,) = forms
+    core, basis = _complex_schur(stored.oriented(stored.matrix))
+    n = int(a.shape[0])
+    values = kernels.diagonal(core)
+    if n:
+        magnitude = kernels.max(kernels.abs(core))
+        finite = kernels.all(kernels.isfinite(core))
+        diagonal_core = kernels.all(
+            kernels.abs(kernels.triu(core, k=1)) <= roundoff(n, core.dtype) * magnitude
+        )
+        values = guard(values, verify(normal, a, kernels.where(finite, diagonal_core, True)))
+    q = orthonormal(basis)
+    return q @ diag(values) @ q.H
+
+
+def _schur_request(a):
+    return (shapes.Request(a.operand, shapes.schur),)
+
+
+def _schur_parts(form):
+    basis, core = shapes.schur.parts(form)
+    if isinstance(core, Triangular):
+        entries = core.entries()
+        lower = core.lower != (core.orientation in ("adjoint", "transpose"))
+        return (
+            kernels.flip(entries, axis=(0, 1)) if lower else entries,
+            basis,
+            lower,
+        )
+    entries, rotation = _complex_schur(core.oriented(core.matrix))
+    return entries, basis @ orthonormal(rotation), False
+
+
+@reduction(
+    Query,
+    where=lambda q: _exact_function_query(q) and normal not in properties_of(q.operator.operand),
+    forms=_schur_request,
+    proof="Structax.Functions.schur_parlett",
+    reference=SCHUR_PARLETT,
+)
+def matrix_function_schur(query: Query, forms: Any) -> Array:
+    """Evaluate f(A) in complex triangular Schur form."""
+    a = query.operator
+    core, basis, reverse = _schur_parts(forms[0])
+    values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
+    if int(a.shape[0]):
+        labels = cluster_labels(a.function, values)
+        core, rotation, labels = reorder(core, labels)
+        values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
+        atomic = atomic_blocks(a, core, values, mapped, labels)
+        matrix = parlett(core, atomic, labels)
+        matrix = guard(matrix, check(kernels.all(kernels.isfinite(matrix))))
+        if reverse:
+            rotation = kernels.flip(rotation, axis=0)
+        basis = basis @ orthonormal(rotation)
+    else:
+        labels = kernels.arange(n=0)
+        matrix = core
+    hold("nodes", values)
+    hold("values", mapped)
+    hold("labels", labels)
+    if isinstance(query, Trace):
+        value = kernels.sum(mapped)
+        if _domain(a.function) == "nonnegative" or (
+            isinstance(a.function, _ScalarFunction) and a.function.taylor is None
+        ):
+            value = guard(value, *matrix.guards)
+    elif isinstance(query, (Apply, Quad)):
+        vector = _on_basis(basis.H, query.vector)
+        image = matrix @ vector
+        if isinstance(query, Apply):
+            value = _on_basis(basis, image)
+        else:
+            value = kernels.sum(kernels.conj(vector) * image, axis=0)
+    else:
+        value = ask(diagonal(basis @ Triangular(matrix, lower=False) @ basis.H, query.offset))
+    return function_result(query, value)
