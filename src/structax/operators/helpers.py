@@ -22,7 +22,9 @@ from ..properties import (
     Property,
     full_column_rank,
     full_row_rank,
+    implied,
     isometry,
+    positive_semidefinite,
 )
 
 Array = Any
@@ -97,6 +99,12 @@ def _coordinate_input(indices, n):
 
 
 def _checked_indices(indices, n):
+    safe, status = checked_index_data(indices, n)
+    return guard(safe, status)
+
+
+def checked_index_data(indices, n):
+    """Safe coordinates and their bounds status, retaining narrow and unsigned ranges."""
     indices = _coordinate_input(indices, n)
     dtype = canonical_dtype(indices)
     bounds = np.iinfo(dtype)
@@ -105,7 +113,10 @@ def _checked_indices(indices, n):
     wide_unsigned = bounds.max > signed_bounds.max
     keep_unsigned = wide_unsigned and n > signed_bounds.max
     if dtype.kind == "u" and n > bounds.max:
-        return kernels.astype(indices, dtype=dtype if keep_unsigned else signed)
+        return (
+            kernels.astype(indices, dtype=dtype if keep_unsigned else signed),
+            kernels.zeros((), dtype="index", like=indices),
+        )
     indices = kernels.astype(indices, dtype=signed)
     if dtype.kind == "u":
         # Moving the sign bit orders unsigned words using signed arithmetic on both backends.
@@ -118,7 +129,7 @@ def _checked_indices(indices, n):
             valid = kernels.logical_and(valid, kernels.lt(indices, n))
     status = check(kernels.all(valid), otherwise=int(Status.VIOLATED))
     safe = kernels.where(valid, indices, 0)
-    return guard(kernels.astype(safe, dtype=dtype) if keep_unsigned else safe, status)
+    return kernels.astype(safe, dtype=dtype) if keep_unsigned else safe, status
 
 
 def _exact_cast(source, target):
@@ -285,3 +296,13 @@ def _spectral_rank(a, rtol, rank):
     if rank > limit:
         raise ValueError(f"rank must be between 0 and {limit}")
     return rank
+
+
+def checked_psd_diagonal(values, properties):
+    """Check a promised PSD diagonal without changing its linear dependence on the entries."""
+    if positive_semidefinite not in implied(properties):
+        return values
+    valid = kernels.all(
+        (kernels.real(values) >= 0) & kernels.eq(kernels.imag(values), 0) & kernels.isfinite(values)
+    )
+    return guard(values, check(valid, otherwise=int(Status.VIOLATED)))

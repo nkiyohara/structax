@@ -333,7 +333,7 @@ def adjoint_update_bases(left, right):
     """Whether the two update bases are adjoints, without conjugating array weights."""
     if isinstance(left, Selection) and isinstance(right, Selection):
         return (
-            left.indices is right.indices
+            left.same_picks(right)
             and left.n == right.n
             and left.shape == right.shape[::-1]
             and (left.orientation in ("plain", "conjugate"))

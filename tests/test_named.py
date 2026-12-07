@@ -337,7 +337,8 @@ def test_slq_rejects_a_nonfinite_start(monkeypatch):
 
 
 def test_slq_rejects_a_nonpositive_quadrature_node():
-    a = sx.diag(jnp.array([-3.0, 2.0]), sx.positive_definite)
+    # Keep the failure in the quadrature: stored diagonals verify their PSD promise earlier.
+    a = sx.linear(lambda x: jnp.array([-3.0, 2.0]) * x, (2, 2), np.float64, sx.positive_definite)
     answer = sx.compute(sx.logdet(a, method=sx.SLQ(4, steps=2), key=jax.random.key(31)))
     assert answer.status == sx.Status.UNRESOLVED
     assert np.isnan(answer.value)

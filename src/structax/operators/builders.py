@@ -131,17 +131,36 @@ def _permutation_from_bijection(indices: Array) -> Permutation:
     return Permutation(indices, properties=frozenset({_bijective_indices}))
 
 
-def select(indices: Array, n: int) -> Operator:
+def select(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
     """The selection `x ↦ x[indices]` of entries of a vector of length `n`, repeats
     allowed: a k × n operator for k indices. `select(i, n).H @ y` adds y back into
     those entries. An index outside [0, n) makes the answer `VIOLATED`. NumPy indices
     retain their bounds when transferred to JAX; enable `jax_enable_x64` for
-    coordinates and dimensions that require 64-bit indexing."""
+    coordinates and dimensions that require 64-bit indexing.
+
+    ``distinct=True`` promises pairwise distinct indices; duplicates report VIOLATED.
+    A static ``slice(start, stop)`` or ``range(start, stop)`` records contiguity for
+    structured principal-submatrix closures, without inspecting array values.
+    """
     n = _static_size(n, "selection size n")
+    interval = None
+    if isinstance(indices, (slice, range)):
+        if isinstance(indices, slice):
+            start, stop, step = indices.indices(n)
+        else:
+            start, stop, step = indices.start, indices.stop, indices.step
+        if step != 1:
+            raise ValueError("static selection requires a contiguous slice or range with step 1")
+        stop = max(start, stop)
+        if not 0 <= start <= stop <= n:
+            raise ValueError("static selection interval must lie in [0, n]")
+        interval = start, stop
+        indices = kernels.arange(n=stop - start) + start
+        distinct = True
     indices = _index_array(indices, "selection indices")
     if n == 0 and int(indices.shape[0]) != 0:
         raise ValueError("a selection from zero entries requires empty indices")
-    return Selection(indices, n)
+    return Selection(indices, n, distinct=distinct, interval=interval)
 
 
 def sparse(

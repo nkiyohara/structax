@@ -1024,7 +1024,7 @@ def _selected_principal(a):
         and isinstance(right, Selection)
         and left.orientation in ("plain", "conjugate")
         and right.orientation in ("transpose", "adjoint")
-        and left.indices is right.indices
+        and left.same_picks(right)
         and left.n == right.n
     )
 

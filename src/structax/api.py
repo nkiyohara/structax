@@ -621,11 +621,11 @@ class Plan:
     @property
     def exact(self) -> bool:
         """Whether every selected rule is exact."""
-        return not self.methods
+        return all(method.exact for method in self.methods)
 
     @property
     def methods(self) -> tuple[type[Method], ...]:
-        """The concrete approximate method classes used by this plan, each once."""
+        """The concrete named method classes used by this plan, each once."""
         return self._methods
 
     @property

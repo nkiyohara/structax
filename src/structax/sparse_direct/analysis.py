@@ -67,7 +67,8 @@ def _conjugate(a):
     return replace(a, orientation=_orientations[True][_orientations[False][a.orientation]])
 
 
-def _values(a, *, dtype=None):
+def stored_values(a, *, dtype=None):
+    """Oriented entries with static duplicates coalesced, or the effective triangular storage."""
     values = a.values
     if isinstance(a, StaticSparse) and a.coalesce is not None:
         if a.dtype.kind in "iu" and dtype is not None and dtype != a.dtype:
@@ -81,7 +82,7 @@ def _values(a, *, dtype=None):
 
 def _matvec(a, x):
     rows, cols = _pattern(a)
-    values = _values(a, dtype=_action_dtype(a, x))
+    values = stored_values(a, dtype=_action_dtype(a, x))
     if len(x.shape) == 2:
         values = k.reshape(values, shape=(len(rows), 1))
     entries = k.mul(values, k.gather(x, _indices(cols, x)))
@@ -89,7 +90,7 @@ def _matvec(a, x):
 
 
 def _norm_bound(a, unit=False):
-    values = _values(a, dtype=inexact(a.values))
+    values = stored_values(a, dtype=inexact(a.values))
     if not a.rows:
         return k.add(k.zeros((), dtype="real", like=values), int(unit and a.shape[0] > 0))
     magnitude = k.abs(values)
@@ -142,7 +143,7 @@ class StaticSparse(Leaf):
             cols = tuple(cols[i] for i in self.coalesce)
             values = self.values
         else:
-            values = _values(self)
+            values = stored_values(self)
         return sparse(
             values, _indices(rows, values), _indices(cols, values), self.shape, *self.properties
         )
@@ -222,7 +223,7 @@ class SparseTriangular(Leaf):
 def diagonal_static_sparse(a: StaticSparse | SparseTriangular, offset: int) -> Array:
     """Gather the stored diagonal and fill absent entries with zeros."""
     row, _, length = diagonal(a, offset).span()
-    values = _values(a)
+    values = stored_values(a)
     if isinstance(a, SparseTriangular) and a.unit and offset == 0:
         return k.ones((length,), dtype=a.dtype, like=values)
     rows, cols = _pattern(a)
