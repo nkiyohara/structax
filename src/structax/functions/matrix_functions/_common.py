@@ -2,11 +2,11 @@
 
 from typing import Any
 
-from .. import kernels
-from ..backends import providing
-from ..ir import ask
-from ..operators import Operator
-from ..queries import apply
+from ... import kernels
+from ...backends import providing
+from ...ir import ask
+from ...operators import Operator
+from ...queries import apply
 
 Array = Any
 
