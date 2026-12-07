@@ -7,20 +7,23 @@ from typing import Any
 from ... import kernels as k
 from ...fields import literal_one
 from ...ir import ask
-from ...operators import Array, Diagonal, Identity, Inverse, Operator, Sum, inv
+from ...operators import Array, Diagonal, Identity, Inverse, Operator, Product, Sum, inv, same
 from ...properties import hermitian, positive_definite
-from ...queries import Apply, Diag, LogDet, Query, SLogDet, Trace, diagonal
+from ...queries import Apply, Diag, Query, SLogDet, Trace, diagonal
 from ...rules import shapes
 from ...rules.core import factorization, properties_of, reduction
 from ...rules.forwarding import forward_query
 from .algorithms import hodlr_cholesky as _hodlr_cholesky
-from .algorithms import hss_ulv as _hss_ulv
-from .algorithms import logdet_hss as _logdet_hss
+from .algorithms import hss_cholesky as _hss_cholesky
+from .algorithms import hss_nested_inverse as _hss_ulv
+from .algorithms import selected_general_hss, selected_hodlr, selected_hss
 from .algorithms import slogdet_hodlr_root as _slogdet_hodlr_root
+from .algorithms import slogdet_hss_root as _slogdet_hss_root
 from .algorithms import slogdet_hss_ulv as _slogdet_hss_ulv
 from .algorithms import solve_hodlr_root as _solve_hodlr_root
+from .algorithms import solve_hss_root as _solve_hss_root
 from .algorithms import solve_hss_ulv as _solve_hss_ulv
-from .operators import HODLR, HSS, HSSULV, HODLRFactor, _adjoint, _cast, _join
+from .operators import HODLR, HSS, HSSULV, HODLRFactor, HSSRoot, _adjoint, _cast, _join
 
 _HODLR = "S. Ambikasaran et al., IEEE TPAMI 38 (2016), 252–265, §3"
 _ULV = "S. Chandrasekaran, M. Gu and T. Pals, SIAM J. Matrix Anal. Appl. 28 (2006), 603–622"
@@ -75,20 +78,82 @@ def slogdet_hodlr_root(a: HODLRFactor) -> tuple[Array, Array]:
     return _slogdet_hodlr_root(a)
 
 
-@reduction(
-    LogDet,
+@factorization(
+    shapes.root,
     when=(hermitian, positive_definite),
-    proof="Structax.Hierarchical.hss_logdet",
-    reference=_HODLR,
+    verifies=(hermitian, positive_definite),
+    where=lambda a: positive_definite in properties_of(a),
+    proof="Structax.HierarchicalSelected.hss_root",
+    reference=_ULV,
 )
-def logdet_hss(a: HSS) -> Array:
-    "Factor the exact sibling bases to check positive definiteness for logdet."
-    return _logdet_hss(a)
+def hss_cholesky(a: HSS) -> Operator:
+    "Eliminate the orthogonal complement of each nested interface symmetrically."
+    return _hss_cholesky(a)
 
 
-@factorization(shapes.solvable, proof="Structax.Hierarchical.hss_ulv", reference=_ULV)
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, HSSRoot),
+    proof="Structax.HierarchicalSelected.hss_root_solve",
+)
+def solve_hss_root(a: Inverse, vector: Array) -> Array:
+    "Substitute through the shared symmetric elimination tree."
+    return _solve_hss_root(a, vector)
+
+
+@reduction(SLogDet, proof="Structax.HierarchicalSelected.hss_root_det")
+def slogdet_hss_root(a: HSSRoot) -> tuple[Array, Array]:
+    "Sum the local pivot log determinants of the symmetric tree."
+    return _slogdet_hss_root(a)
+
+
+def _selected_root(a):
+    if not isinstance(a, Product) or len(a.factors) != 2:
+        return None
+    left, right = a.factors
+    if (
+        isinstance(left, Inverse)
+        and isinstance(right, Inverse)
+        and isinstance(right.operand, (HODLRFactor, HSSRoot))
+        and right.operand.orientation in ("plain", "conjugate")
+        and same(left.operand, right.operand.H)
+    ):
+        return right.operand
+    return None
+
+
+@reduction(
+    Diag,
+    where=lambda q: q.offset == 0 and _selected_root(q.operator) is not None,
+    proof="Structax.HierarchicalSelected.inverse_diagonal",
+    reference=_ULV,
+)
+def diagonal_inverse_root(q: Diag) -> Array:
+    "Select the inverse leaf blocks by the factor's tree recursion."
+    root = _selected_root(q.operator)
+    values = selected_hodlr(root.tree) if isinstance(root, HODLRFactor) else selected_hss(root)
+    return _cast(values, q.operator.dtype)
+
+
+@reduction(
+    Trace,
+    where=lambda a: _selected_root(a) is not None,
+    proof="Structax.HierarchicalSelected.inverse_trace",
+)
+def trace_inverse_root(a: Product) -> Array:
+    "Sum the selected inverse diagonal using the same root factor."
+    return k.sum(ask(diagonal(a)))
+
+
+@factorization(
+    shapes.solvable,
+    where=lambda a: positive_definite not in properties_of(a),
+    proof="Structax.HierarchicalSelected.nested_factor",
+    reference=_ULV,
+)
 def hss_ulv(a: HSS) -> Operator:
-    "Rotate away the external column basis, then eliminate the decoupled rows."
+    "Eliminate nested sibling updates while retaining inverse interface maps."
     return _hss_ulv(a)
 
 
@@ -96,17 +161,42 @@ def hss_ulv(a: HSS) -> Operator:
     Apply,
     batchable=True,
     where=lambda a: isinstance(a.operand, HSSULV),
-    proof="Structax.Hierarchical.hss_ulv_solve",
+    proof="Structax.HierarchicalSelected.nested_solve",
 )
 def solve_hss_ulv(a: Inverse, vector: Array) -> Array:
     "Sweep the local eliminations up to the root and recover the solution."
     return _solve_hss_ulv(a, vector)
 
 
-@reduction(SLogDet, proof="Structax.Hierarchical.hss_ulv_det")
+@reduction(SLogDet, proof="Structax.HierarchicalSelected.nested_det")
 def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     "Multiply pivot and unitary phases, and add local log-magnitudes."
     return _slogdet_hss_ulv(a)
+
+
+@reduction(
+    Diag,
+    where=lambda q: (
+        q.offset == 0
+        and isinstance(q.operator, Inverse)
+        and isinstance(q.operator.operand, HSSULV)
+        and bool(q.operator.operand.inverse_tree)
+    ),
+    proof="Structax.HierarchicalSelected.general_inverse_diagonal",
+)
+def diagonal_inverse_hss_ulv(q: Diag) -> Array:
+    "Propagate inverse interface corrections down a general HSS tree."
+    return selected_general_hss(q.operator.operand)
+
+
+@reduction(
+    Trace,
+    where=lambda a: isinstance(a.operand, HSSULV) and bool(a.operand.inverse_tree),
+    proof="Structax.HierarchicalSelected.general_inverse_trace",
+)
+def trace_inverse_hss_ulv(a: Inverse) -> Array:
+    "Sum the selected diagonal of the shared general HSS factor."
+    return k.sum(ask(diagonal(a)))
 
 
 def _diagonal_sum(a, kind):
@@ -235,8 +325,14 @@ rules = (
     hodlr_cholesky,
     solve_hodlr_root,
     slogdet_hodlr_root,
-    logdet_hss,
+    hss_cholesky,
+    solve_hss_root,
+    slogdet_hss_root,
+    diagonal_inverse_root,
+    trace_inverse_root,
     hss_ulv,
+    diagonal_inverse_hss_ulv,
+    trace_inverse_hss_ulv,
     solve_hss_ulv,
     slogdet_hss_ulv,
 )
