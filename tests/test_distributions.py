@@ -33,7 +33,7 @@ def test_gaussian_density_moments_and_batches(form):
     mean = jnp.arange(5.0) / 2
     limits = sx.Limits(form=1)
     if form == "covariance":
-        distribution = Gaussian.from_covariance(mean, operator, limits=limits)
+        distribution = Gaussian.from_covariance(operator, mean, limits=limits)
         covariance = matrix
     else:
         args = {"mean": mean} if form == "precision" else {"linear": matrix @ mean}
@@ -72,7 +72,7 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
     linear = jnp.array([1.0, -0.5])
     limits = sx.Limits(form=0)
     distribution = (
-        Gaussian.from_covariance(linear, operator, limits=limits)
+        Gaussian.from_covariance(operator, linear, limits=limits)
         if form == "covariance"
         else Gaussian.from_precision(operator, linear, limits=limits)
     )
@@ -132,7 +132,7 @@ def test_gaussian_uses_the_selected_numpy_backend():
     with sx.use_backend("numpy"):
         covariance = sx.diag(np.array([2.0, 3.0]), sx.positive_definite)
         mean = np.array([0.5, -1.0])
-        model = Gaussian.from_covariance(mean, covariance, limits=sx.Limits(form=0))
+        model = Gaussian.from_covariance(covariance, mean, limits=sx.Limits(form=0))
         x = np.ones(2)
         answer = model.log_prob(x)
         np.testing.assert_allclose(
@@ -144,7 +144,7 @@ def test_gaussian_uses_the_selected_numpy_backend():
 
 def test_gaussian_statuses_and_input_validation():
     bad = sx.dense(jnp.array([[1.0, 2.0], [2.0, 1.0]]))
-    distribution = Gaussian.from_covariance(jnp.zeros(2), bad)
+    distribution = Gaussian.from_covariance(bad, jnp.zeros(2))
     failed_factor = distribution.factor()
     for answer in (
         distribution.log_prob(jnp.ones(2)),
@@ -166,7 +166,7 @@ def test_gaussian_statuses_and_input_validation():
     with pytest.raises(ValueError, match="at most one"):
         Gaussian.from_precision(precision, jnp.ones(3), mean=jnp.ones(3))
     with pytest.raises(ValueError, match="vector of shape"):
-        Gaussian.from_covariance(jnp.ones(4), precision)
+        Gaussian.from_covariance(precision, jnp.ones(4))
     with pytest.raises(ValueError, match="event size"):
         distribution.log_prob(jnp.ones((2, 2)))
 
@@ -182,7 +182,7 @@ def test_condition_matches_dense_gaussian_posterior_under_a_small_form_limit(for
     operator = sx.diag(diagonal, sx.positive_definite)
     limits = sx.Limits(form=4)
     if form == "covariance":
-        prior = Gaussian.from_covariance(mean, operator, limits=limits)
+        prior = Gaussian.from_covariance(operator, mean, limits=limits)
         covariance = matrix
         noise = 0.4
         R = 0.4 * np.eye(2)
@@ -262,7 +262,7 @@ def test_student_t_sample_uses_one_independent_chi_square_per_event():
     student = StudentT(df, loc, K)
     key = jax.random.key(12)
     normal, mixing = jax.random.split(key)
-    gaussian = Gaussian.from_covariance(jnp.zeros(2), K)
+    gaussian = Gaussian.from_covariance(K, jnp.zeros(2))
     for count in (None, 4, 0):
         centered = gaussian.sample(normal, count=count).unwrap()
         chi_square = 2 * jax.random.gamma(mixing, df / 2, shape=centered.shape[1:])
@@ -304,7 +304,7 @@ def test_distributions_are_pytrees_under_jit_grad_and_vmap(distribution):
             sx.diag(jnp.array([1.0, 2.0]), sx.positive_definite),
         )
         if distribution == "gaussian":
-            return Gaussian.from_covariance(mean, K, limits=limits)
+            return Gaussian.from_covariance(K, mean, limits=limits)
         return StudentT.from_scale(5, K, loc=mean, limits=limits)
 
     def log_prob(model, position):
@@ -349,7 +349,7 @@ def test_variance_refutes_nonpositive_marginals(inverse, student):
             distribution = (
                 StudentT.from_scale(4.0, parameter)
                 if student
-                else Gaussian.from_covariance(mean, parameter)
+                else Gaussian.from_covariance(parameter, mean)
             )
         return distribution.variance()
 

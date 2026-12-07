@@ -8,7 +8,8 @@ precision is factored one factor at a time. Core Structax never imports this mod
 
 ## Gaussian densities
 
-`Gaussian.from_covariance(mean, K)` takes any square real operator as the covariance.
+`Gaussian.from_covariance(K, mean=None)` takes any square real or complex operator as the
+covariance and defaults to zero mean.
 `log_prob` asks for $(x - \mu)^\mathsf{T} K^{-1} (x - \mu)$ and $\log\det K$ in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
@@ -32,7 +33,7 @@ cov = sx.diag(jnp.asarray(d), sx.positive_definite) + sx.low_rank(jnp.asarray(U)
 mean = jnp.asarray(rng.standard_normal(n))
 x = jnp.asarray(rng.standard_normal((3, n)))  # three events, one per row
 
-model = Gaussian.from_covariance(mean, cov, limits=sx.Limits(form=k * k))
+model = Gaussian.from_covariance(cov, mean, limits=sx.Limits(form=k * k))
 answer = model.log_prob(x)
 
 reference = multivariate_normal(mean, np.diag(d) + U @ U.T).logpdf(np.asarray(x))
@@ -139,8 +140,8 @@ y = rng.standard_normal(m)
 mean = rng.standard_normal(n)
 
 prior = Gaussian.from_covariance(
-    jnp.asarray(mean),
     sx.diag(jnp.asarray(prior_variance), sx.positive_definite),
+    jnp.asarray(mean),
     limits=sx.Limits(form=m * m),
 )
 posterior = prior.condition(sx.dense(jnp.asarray(H)), jnp.asarray(y), noise=0.1)
@@ -177,7 +178,7 @@ jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
 a = rng.standard_normal((3, 3))
 covariance = a @ a.T + np.eye(3)
-model = Gaussian.from_covariance(jnp.ones(3), sx.dense(jnp.asarray(covariance)))
+model = Gaussian.from_covariance(sx.dense(jnp.asarray(covariance)), jnp.ones(3))
 
 key = jax.random.key(0)
 draws = model.sample(key, count=100_000).value
@@ -198,7 +199,7 @@ print(draws.shape, bool((draws == again).all()))
 scale matrix $S$. Use `StudentT.from_inverse_scale(df, inverse_scale, loc=loc)` when
 you have $S^{-1}$. Both constructors default to zero location. The density reuses
 the Gaussian quadratic and log determinant queries. The gamma functions and
-chi-square draws use JAX.
+chi-square draws use the selected NumPy, JAX or PyTorch backend.
 
 ```python
 import jax
@@ -247,3 +248,83 @@ its threshold returns `VIOLATED`.
 The [Gaussian models example](../examples/gaussian-models.md) builds a joint precision,
 samples from it and conditions it, and the [API reference](../reference/distributions.md)
 lists every method.
+
+## Configuration and event layout
+
+Both Gaussian constructors and both Student-t constructors accept `limits`, `check`,
+`working_dtype`, `method`, and `event_axis`. `working_dtype="float64"` sets the core
+working-precision policy through `Limits`; it does not modify the supplied arrays.
+`check=False` disables optional solve residual checks, while numerical failures and
+violated promises still produce a non-OK status and NaN.
+
+The default event axis is the first axis when it has length `n`, otherwise the last
+axis. Set `event_axis=0` for columns or `event_axis=-1` for rows, including square
+`(n, n)` inputs. `log_prob`, `whiten`, and `unwhiten` also accept an override.
+The density result has the input shape with the event axis removed. Whitening
+preserves the entire input layout.
+
+A mean, canonical linear term, or Student-t location can have shape `(n, D)`.
+The `D` columns describe independent output channels sharing one covariance or scale.
+After removing the event axis, the first remaining axis must have size `D`; any
+following axes enumerate repeated observations. Thus `log_prob` of `(n, D, count)`
+returns `(D, count)`, and `sample(key, count=count)` returns `(n, D, count)`.
+Without `count`, sampling returns the same shape as the mean. Marginal variance is
+reported once as `(n,)`, since every channel shares it.
+
+`method` accepts a method or a mapping from query classes to methods, for example
+`{sx.queries.Apply: sx.CG(), sx.queries.LogDet: sx.SLQ(32),
+sx.queries.Diag: sx.XDiag(32)}`. Solves use the application policy, determinants use
+the determinant policy, and variances use the diagonal policy. Randomized query
+policies use a reproducible backend-native seed of zero; sample keys remain supplied
+by the caller. A single `CG` configures solves, `SLQ` configures determinants, and
+`XDiag` configures variances. `Lanczos` configures sampling and whitening through
+core matrix-function actions; its `max_iterations` sets the projection size (at most
+30 by default). Unconfigured quantities use the core's exact planner.
+
+## Complex Gaussians
+
+A complex covariance, mean, or density argument selects a circularly symmetric
+complex normal. Its density is
+
+$$
+\log p(x) = -n\log\pi - \log\det\Gamma
+             -(x-\mu)^H\Gamma^{-1}(x-\mu).
+$$
+
+Samples have covariance `Gamma` and zero pseudo-covariance. Complex KL divergence
+uses the corresponding complex formula without the real Gaussian's factor of one
+half. Student-t distributions use real scales and locations.
+
+## Transformations and fusion
+
+`pushforward(A, offset=None)` returns the law of `A x + offset`.
+`marginal(indices)` selects coordinates in the requested order.
+`predict(H, noise=R, offset=None)` includes independent observation noise; it also
+accepts `noise_precision=W`. `cross_covariance(A, B)` returns the operator
+`A @ covariance @ B.H`, and omitting `B` returns `A @ covariance`.
+These expressions preserve structure and remain usable with core queries.
+
+`whiten(x)` maps to unit covariance coordinates and `unwhiten(z)` reverses the map.
+`kl_divergence(other)` returns `KL(self || other)`.
+`multiply(other)` returns `(fused, log_Z)`, with
+`self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)`.
+
+Conditioning requires exactly one of `noise` and `noise_precision`.
+Either can be an operator, a positive scalar, or `sx.positive(s)`.
+A precision operator may have zero diagonal weights to omit observations.
+When the covariance exposes a square root `L`, conditioning uses
+`L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H`; other cases retain the
+structured information-form update. Formation limits apply to every query.
+
+For sequential JAX updates, call `state = prior.to_precision_dense()` before
+`jax.lax.scan`, then use `state.condition_step(H, y, noise=R)` inside its body.
+This explicit materialization respects `limits.form` and gives a fixed dense
+precision and linear array shape throughout the scan.
+
+`StudentT.marginal(indices)` preserves the degrees of freedom.
+`StudentT.condition(indices, values)` conditions on those coordinates and returns
+the remaining coordinates in ascending order. It adds the observed dimension to the
+degrees of freedom and scales the Schur complement by the residual quadratic.
+Partition conditioning accepts one output, since different output channels would
+in general require different scale operators. NumPy and PyTorch samples accept
+integer seeds or their native generators; JAX accepts integer seeds or random keys.
