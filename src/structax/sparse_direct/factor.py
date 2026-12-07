@@ -1,7 +1,7 @@
 """Sparse assembly, direct factorizations, solves and inertia."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any, ClassVar
 
@@ -12,15 +12,20 @@ from ..ir import ask, check, guard, verify
 from ..kernels.declare import inexact
 from ..operators import (
     Array,
+    Banded,
+    Block,
+    BlockDiagonal,
     Diagonal,
     Identity,
     Inverse,
     Operator,
     Permutation,
     Product,
+    Selection,
     Sum,
     Zero,
     diag,
+    same,
 )
 from ..operators.builders import _permutation_from_bijection
 from ..properties import hermitian, positive_definite
@@ -62,13 +67,21 @@ _CHOL = "Golub & Van Loan, Matrix Computations, 4th ed., §4.2"
 _SQD = "R. J. Vanderbei, Symmetric Quasidefinite Matrices, SIAM J. Optim. 5 (1995)"
 
 
+def _assembly_children(a):
+    if isinstance(a, Block):
+        return tuple(part for row in a.rows for part in row)
+    if isinstance(a, BlockDiagonal):
+        return a.blocks
+    return a.factors if isinstance(a, Product) else a.terms
+
+
 def _has_sparse_parts(a):
     if isinstance(a, StaticSparse):
         return True, True
-    if isinstance(a, (Diagonal, Identity, Zero)):
+    if isinstance(a, (Diagonal, Identity, Zero, Banded, Selection, Permutation)):
         return True, False
-    if isinstance(a, (Product, Sum)):
-        parts = a.factors if isinstance(a, Product) else a.terms
+    if isinstance(a, (Product, Sum, Block, BlockDiagonal)):
+        parts = _assembly_children(a)
         supported, sparse_parts = zip(*map(_has_sparse_parts, parts), strict=True)
         return all(supported), any(sparse_parts)
     return False, False
@@ -82,8 +95,8 @@ def _background(a):
     """Take the first sparse ordering and the strictest explicit fill limit."""
     if isinstance(a, StaticSparse):
         yield a
-    elif isinstance(a, (Product, Sum)):
-        for part in a.factors if isinstance(a, Product) else a.terms:
+    elif isinstance(a, (Product, Sum, Block, BlockDiagonal)):
+        for part in _assembly_children(a):
             yield from _background(part)
 
 
@@ -122,6 +135,39 @@ def _assemble_part(a, dtype, like):
         )
     if isinstance(a, Zero):
         return k.zeros((0,), dtype=dtype, like=like), ()
+    if isinstance(a, Banded):
+        values, pairs = [], []
+        for offset, band in zip(a.offsets, a.bands, strict=True):
+            if a.orientation in ("transpose", "adjoint"):
+                offset = -offset
+            if a.orientation in ("conjugate", "adjoint"):
+                band = k.conj(band)
+            values.append(k.astype(band, dtype=dtype))
+            pairs.extend((i + max(-offset, 0), i + max(offset, 0)) for i in range(band.shape[0]))
+        return _accumulate(k.concatenate(tuple(values)), tuple(pairs))
+    if isinstance(a, (Selection, Permutation)):
+        # Coordinates are dynamic data. A fixed envelope covers every possible pick,
+        # so a compiled plan remains valid when the indices change (including repeats).
+        n = a.n if isinstance(a, Selection) else a.shape[0]
+        entries = k.one_hot(a.checked_indices(), n=n, dtype=dtype)
+        if a.orientation in ("transpose", "adjoint"):
+            entries = k.transpose(entries)
+        pairs = tuple((i, j) for i in range(a.shape[0]) for j in range(a.shape[1]))
+        return k.reshape(entries, shape=(len(pairs),)), pairs
+    if isinstance(a, (Block, BlockDiagonal)):
+        values, pairs = [], []
+        row_start = column_start = 0
+        rows = a.rows if isinstance(a, Block) else tuple((part,) for part in a.blocks)
+        for row in rows:
+            if isinstance(a, Block):
+                column_start = 0
+            for part in row:
+                entries, support = _assemble_part(part, dtype, like)
+                values.append(entries)
+                pairs.extend((i + row_start, j + column_start) for i, j in support)
+                column_start += part.shape[1]
+            row_start += row[0].shape[0]
+        return _accumulate(k.concatenate(tuple(values)), tuple(pairs))
     if isinstance(a, Sum):
         parts = [_assemble_part(part, dtype, like) for part in a.terms]
         values = k.concatenate(
@@ -144,26 +190,48 @@ def _assemble_part(a, dtype, like):
     return values, pairs
 
 
+def _hermitian_block_grid(a):
+    if not isinstance(a, Block) or len(a.rows) != len(a.rows[0]):
+        return False
+    for i, row in enumerate(a.rows):
+        diagonal = row[i]
+        if not isinstance(diagonal, Zero) and hermitian not in properties_of(diagonal):
+            return False
+        for j, part in enumerate(row[:i]):
+            opposite = a.rows[j][i]
+            if not (
+                same(part, opposite.H)
+                or (
+                    part.dtype.kind != "c" and opposite.dtype.kind != "c" and same(part, opposite.T)
+                )
+            ):
+                return False
+    return True
+
+
 def _assembled(a):
     base, *others = _background(a)
     dtype = working_precision(a)
     values, pairs = _assemble_part(a, dtype, base.values)
     limits = [part.max_nnz for part in (base, *others) if part.max_nnz is not None]
     rows, cols = zip(*pairs, strict=True) if pairs else ((), ())
+    properties = properties_of(a)
+    if _hermitian_block_grid(a):
+        properties = properties | {hermitian}
     return static_sparse(
         values,
         rows,
         cols,
         a.shape,
-        *properties_of(a),
+        *properties,
         ordering=base.ordering,
         max_nnz=min(limits, default=None),
     )
 
 
-@rewrite(where=_can_assemble, proof="Structax.Sparse.assemble_sum")
-def assemble_sparse_sum(a: Sum) -> Operator:
-    """Accumulate a weighted sum on the union of its static supports."""
+@rewrite(where=_can_assemble, proof="Structax.Sparse.assemble_structures")
+def assemble_sparse_sum(a: Sum | Block | BlockDiagonal) -> Operator:
+    """Assemble weighted sums and block grids on their union of static supports."""
     yield _assembled(a)
 
 
@@ -221,8 +289,33 @@ def _sparse_permutation(order, like):
     return _SparsePermutation(permutation.indices, order, properties=permutation.properties)
 
 
+def _ldlt_analysis(a):
+    """Retain the requested ordering within the pivot and structural-zero groups.
+
+    A KKT constraint has no diagonal entry until its primal neighbors are
+    eliminated. Delaying those vertices avoids a guaranteed zero first pivot.
+    Numerical zero pivots in the remaining general indefinite case still fail
+    the ordinary LDL checks; this does not promise numerical pivoting.
+    """
+    n = a.size[0]
+    diagonal = {i for i, j in zip(a.rows, a.cols, strict=True) if i == j}
+    if len(diagonal) == n:
+        return analyze_sparse(a)
+    order = _ordering(n, a.rows, a.cols, a.ordering)
+    order = tuple(i for i in order if i in diagonal) + tuple(i for i in order if i not in diagonal)
+    inverse = _inverse_order(order)
+    analysis = _analyze(
+        n,
+        tuple(inverse[i] for i in a.rows),
+        tuple(inverse[j] for j in a.cols),
+        SparseOrdering.NATURAL,
+        a.max_nnz,
+    )
+    return replace(analysis, permutation=order)
+
+
 def _factor_columns(a, *, cholesky):
-    analysis = analyze_sparse(a)
+    analysis = analyze_sparse(a) if cholesky else _ldlt_analysis(a)
     dtype = working_precision(a)
     values = k.astype(_values(a, dtype=dtype), dtype=dtype)
     pattern = _factor_pattern(a, analysis)

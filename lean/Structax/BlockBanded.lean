@@ -194,3 +194,65 @@ theorem Structax.BlockBanded.triangular_inverse_trace
     simp [Matrix.fromBlocks_multiply, Matrix.trace, Fintype.sum_sum_type]
   · rw [Matrix.inv_fromBlocks_zero₂₁_of_isUnit_iff A B D (iff_of_true hA hD)]
     simp [Matrix.fromBlocks_multiply, Matrix.trace, Fintype.sum_sum_type]
+
+omit [Field R] [StarRing R] [DecidableEq m] [DecidableEq n] [Fintype m] [Fintype n] in
+/-- A block triangle's main diagonal is exactly the concatenated block diagonals. -/
+theorem Structax.BlockBanded.bidiagonal_diagonal
+    (A : Matrix m m R) (B : Matrix m n R) (C : Matrix n m R) (D : Matrix n n R) :
+    (Matrix.fromBlocks A B C D).diag = Sum.elim A.diag D.diag := by
+  funext i
+  cases i <;> rfl
+
+omit [StarRing R] [DecidableEq m] [DecidableEq n] in
+/-- The trace ignores all off-diagonal blocks. -/
+theorem Structax.BlockBanded.bidiagonal_trace
+    (A : Matrix m m R) (B : Matrix m n R) (C : Matrix n m R) (D : Matrix n n R) :
+    (Matrix.fromBlocks A B C D).trace = A.trace + D.trace := by
+  simp [Matrix.trace, Matrix.diag]
+
+omit [StarRing R] in
+/-- Inverting either block triangle inverts its diagonal blocks independently. -/
+theorem Structax.BlockBanded.bidiagonal_inverse_diagonal
+    (A : Matrix m m R) (B : Matrix m n R) (C : Matrix n m R) (D : Matrix n n R)
+    (hA : IsUnit A) (hD : IsUnit D) :
+    ((Matrix.fromBlocks A 0 C D)⁻¹).diag = Sum.elim A⁻¹.diag D⁻¹.diag ∧
+    ((Matrix.fromBlocks A B 0 D)⁻¹).diag = Sum.elim A⁻¹.diag D⁻¹.diag := by
+  constructor
+  · rw [Matrix.inv_fromBlocks_zero₁₂_of_isUnit_iff A C D (iff_of_true hA hD)]
+    exact Structax.BlockBanded.bidiagonal_diagonal _ _ _ _
+  · rw [Matrix.inv_fromBlocks_zero₂₁_of_isUnit_iff A B D (iff_of_true hA hD)]
+    exact Structax.BlockBanded.bidiagonal_diagonal _ _ _ _
+
+omit [StarRing R] [DecidableEq m] [DecidableEq n] [Fintype m] [Fintype n] in
+/-- Weighted band assembly commutes with reading every block entry. -/
+theorem Structax.BlockBanded.combine_bands {ι : Type*} [Fintype ι]
+    (w : ι → R) (A : ι → Matrix m n R) (i : m) (j : n) :
+    (∑ t, w t • A t) i j = ∑ t, w t * A t i j := by
+  simp [Matrix.sum_apply]
+
+omit [StarRing R] [DecidableEq m] [DecidableEq n] [Fintype m] in
+/-- Block-offset convolution is matrix multiplication with the inner index split
+into its block and within-block coordinates; zero bands contribute zero summands. -/
+theorem Structax.BlockBanded.multiply_bands {p q r s : Type*} [Fintype p]
+    (A : Matrix (m × q) (n × p) R) (B : Matrix (n × p) (r × s) R)
+    (i : m × q) (j : r × s) :
+    (A * B) i j = ∑ k, ∑ t, A i (k, t) * B (k, t) j := by
+  exact Fintype.sum_prod_type _
+
+omit [StarRing R] [DecidableEq m] [DecidableEq n] [Fintype m] [Fintype n] in
+/-- Adding direct sums and diagonal shifts adds each independent block. -/
+theorem Structax.BlockBanded.combine_direct_sum
+    (A E : Matrix m m R) (D F : Matrix n n R) (w v : R) :
+    w • Matrix.fromBlocks A 0 0 D + v • Matrix.fromBlocks E 0 0 F =
+      Matrix.fromBlocks (w • A + v • E) 0 0 (w • D + v • F) := by
+  ext i j
+  cases i <;> cases j <;> simp [Matrix.fromBlocks]
+
+omit [StarRing R] [DecidableEq m] [DecidableEq n] [Fintype m] [Fintype n] in
+/-- Aligned direct sums multiply block by block, including rectangular blocks. -/
+theorem Structax.BlockBanded.multiply_direct_sum {p q r s : Type*}
+    (A : Matrix m p R) (D : Matrix n q R) (B : Matrix p r R) (E : Matrix q s R)
+    [Fintype p] [Fintype q] :
+    Matrix.fromBlocks A 0 0 D * Matrix.fromBlocks B 0 0 E =
+      Matrix.fromBlocks (A * B) 0 0 (D * E) := by
+  simp [Matrix.fromBlocks_multiply]

@@ -2,20 +2,21 @@
 
 from dataclasses import dataclass, replace
 from itertools import chain
-from typing import ClassVar
+from numbers import Number
+from typing import Any, ClassVar
 
 from . import kernels as k
 from .backends import canonical_dtype, register_kinds, working_dtype
 from .checks import resolved, tolerance
 from .errors import Unsupported
-from .fields import Structured, static
+from .fields import Structured, literal_one, static
 from .ir import ask, check, guard, verify
-from .operators import Array, Inverse, Leaf, Operator
+from .operators import Array, Diagonal, Identity, Inverse, Leaf, Operator, Sum, inv
 from .operators.helpers import _array, _orientations, _promote
 from .properties import Property, assume, hermitian, positive_definite
-from .queries import Apply, Diag, LogDet, SLogDet, Trace, diagonal
+from .queries import Apply, Diag, LogDet, Query, SLogDet, Trace, diagonal
 from .rules import shapes
-from .rules.core import factorization, reduction
+from .rules.core import factorization, properties_of, reduction
 
 _HODLR = "S. Ambikasaran et al., IEEE TPAMI 38 (2016), 252–265, §3"
 _ULV = "S. Chandrasekaran, M. Gu and T. Pals, SIAM J. Matrix Anal. Appl. 28 (2006), 603–622"
@@ -1018,7 +1019,126 @@ def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     return phase, a.magnitude
 
 
+def _diagonal_sum(a, kind):
+    return sum(isinstance(t, kind) for t in a.terms) == 1 and all(
+        isinstance(t, (kind, Diagonal, Identity)) for t in a.terms
+    )
+
+
+def _shifted_hierarchy(a, kind):
+    base = next(t for t in a.terms if isinstance(t, kind))
+    weight = a.weights[a.terms.index(base)]
+    conjugated = base.orientation in ("adjoint", "conjugate")
+    if conjugated:
+        weight = weight.conjugate() if isinstance(weight, Number) else k.conj(weight)
+    blocks = base.diagonal_blocks if isinstance(base, HODLR) else base.diagonals
+    shift = k.zeros((a.shape[0],), dtype=a.dtype, like=blocks[0])
+    for w, term in zip(a.weights, a.terms, strict=True):
+        if term is base:
+            continue
+        values = (
+            k.ones((a.shape[0],), dtype=a.dtype, like=blocks[0])
+            if isinstance(term, Identity)
+            else term.oriented(term.values)
+        )
+        shift = shift + w * _cast(values, a.dtype)
+    if conjugated:
+        shift = k.conj(shift)
+    updated, start = [], 0
+    for block in blocks:
+        n = block.shape[0]
+        unit = k.one_hot(k.arange(block, n=n), n=n, dtype=a.dtype)
+        entries = _cast(block, a.dtype)
+        if not literal_one(weight):
+            entries = entries * weight
+        updated.append(entries + shift[start : start + n, None] * unit)
+        start += n
+    if literal_one(weight):
+        field = "diagonal_blocks" if isinstance(base, HODLR) else "diagonals"
+        return replace(base, **{field: tuple(updated)}, properties=properties_of(a))
+    if isinstance(base, HODLR):
+        levels = tuple(
+            tuple(
+                (
+                    (weight * _cast(up[0], a.dtype), up[1]),
+                    (weight * _cast(down[0], a.dtype), down[1]),
+                )
+                for up, original_down in level
+                for down in (original_down if original_down is not None else (up[1], up[0]),)
+            )
+            for level in base.off_diagonal
+        )
+        return replace(
+            base, diagonal_blocks=tuple(updated), off_diagonal=levels, properties=properties_of(a)
+        )
+    levels = tuple(
+        tuple(
+            (
+                weight * _cast(up, a.dtype),
+                weight * _cast(down if down is not None else _adjoint(up), a.dtype),
+            )
+            for up, down in level
+        )
+        for level in base.b_generators
+    )
+    return replace(base, diagonals=tuple(updated), b_generators=levels, properties=properties_of(a))
+
+
+@factorization(
+    shapes.leaf,
+    where=lambda a: _diagonal_sum(a, HODLR),
+    proof="Structax.Hierarchical.absorb_diagonal",
+)
+def sum_hodlr_diagonal(a: Sum) -> Operator:
+    """Absorb a weighted diagonal shift into the diagonal leaves of a HODLR matrix."""
+    return _shifted_hierarchy(a, HODLR)
+
+
+@factorization(
+    shapes.leaf,
+    where=lambda a: _diagonal_sum(a, HSS),
+    proof="Structax.Hierarchical.absorb_diagonal",
+)
+def sum_hss_diagonal(a: Sum) -> Operator:
+    """Absorb a weighted diagonal shift into the diagonal leaves of an HSS matrix."""
+    return _shifted_hierarchy(a, HSS)
+
+
+@factorization(
+    (shapes.solvable, shapes.root, shapes.congruence),
+    where=lambda a: _diagonal_sum(a, HODLR) or _diagonal_sum(a, HSS),
+    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    proof="Structax.Structured.through_combined_leaf",
+)
+def shifted_hierarchy_form(a: Sum, forms: Any) -> Operator:
+    """A hierarchy with an absorbed diagonal shift inherits the hierarchy's exact forms."""
+    return forms[0]
+
+
+def _shifted_hierarchy_request(a):
+    subject = a.operand if isinstance(a, Inverse) else a
+    if isinstance(subject, Sum) and (_diagonal_sum(subject, HODLR) or _diagonal_sum(subject, HSS)):
+        return (shapes.Request(subject, shapes.leaf),)
+    return ()
+
+
+@reduction(
+    Query,
+    forms=_shifted_hierarchy_request,
+    where=lambda q: bool(_shifted_hierarchy_request(q.operator)),
+    proof="Structax.Closure.through_a_form",
+)
+def through_shifted_hierarchy(query: Query, forms: Any) -> Any:
+    """Evaluate a query on the hierarchy after absorbing its diagonal shift."""
+    form = inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0]
+    return ask(replace(query, operator=form))
+
+
 rules = (
+    through_shifted_hierarchy,
+    sum_hodlr_diagonal,
+    sum_hss_diagonal,
+    shifted_hierarchy_form,
     diagonal_hierarchical,
     trace_hierarchical,
     hodlr_cholesky,

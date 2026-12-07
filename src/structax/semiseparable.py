@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from functools import partial
 from math import prod
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -15,6 +15,7 @@ from .operators import (
     Array,
     Banded,
     Diagonal,
+    Identity,
     Inverse,
     Leaf,
     Operator,
@@ -22,6 +23,7 @@ from .operators import (
     Sum,
     diag,
     identity,
+    inv,
     same,
 )
 from .operators.helpers import _array, _orientations, _promote, _static_size
@@ -1151,7 +1153,73 @@ def empty_semiseparable(a: Semiseparable | SemiseparableTriangular):
     yield identity(0, a.dtype)
 
 
+def _semiseparable_shift(a):
+    return sum(isinstance(t, Semiseparable) for t in a.terms) == 1 and all(
+        isinstance(t, (Semiseparable, Diagonal, Identity)) for t in a.terms
+    )
+
+
+@factorization(
+    shapes.leaf, where=_semiseparable_shift, proof="Structax.Semiseparable.absorb_diagonal"
+)
+def sum_semiseparable_diagonal(a: Sum) -> Operator:
+    """A diagonal shift changes only the diagonal of a semiseparable matrix."""
+    base = next(t for t in a.terms if isinstance(t, Semiseparable))
+    weight = a.weights[a.terms.index(base)]
+    main = _cast(_diagonal(base), a.dtype) * weight
+    for w, term in zip(a.weights, a.terms, strict=True):
+        if term is base:
+            continue
+        values = (
+            k.ones((a.shape[0],), dtype=a.dtype, like=base.diagonal)
+            if isinstance(term, Identity)
+            else term.oriented(term.values)
+        )
+        main = main + w * _cast(values, a.dtype)
+    sides = base._sides()[::-1] if _transposed(base) else base._sides()
+    sides = tuple(
+        (weight * _cast(u, a.dtype), _cast(v, a.dtype), None if t is None else _cast(t, a.dtype))
+        for u, v, t in sides
+    )
+    return Semiseparable(
+        main, *sides[0], *sides[1], chunk_size=base.chunk_size, properties=properties_of(a)
+    )
+
+
+@factorization(
+    (shapes.solvable, shapes.root, shapes.congruence),
+    where=_semiseparable_shift,
+    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    proof="Structax.Structured.through_combined_leaf",
+)
+def shifted_semiseparable_form(a: Sum, forms: Any) -> Operator:
+    """A semiseparable matrix with its diagonal shift absorbed retains its exact forms."""
+    return forms[0]
+
+
+def _shifted_semiseparable_request(a):
+    subject = a.operand if isinstance(a, Inverse) else a
+    if isinstance(subject, Sum) and _semiseparable_shift(subject):
+        return (shapes.Request(subject, shapes.leaf),)
+    return ()
+
+
+@reduction(
+    Query,
+    forms=_shifted_semiseparable_request,
+    where=lambda q: bool(_shifted_semiseparable_request(q.operator)),
+    proof="Structax.Closure.through_a_form",
+)
+def through_shifted_semiseparable(query: Query, forms: Any) -> Any:
+    """Evaluate a query on a semiseparable matrix with the shift absorbed."""
+    form = inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0]
+    return ask(replace(query, operator=form))
+
+
 rules = (
+    through_shifted_semiseparable,
+    sum_semiseparable_diagonal,
+    shifted_semiseparable_form,
     mirrored_semiseparable_is_hermitian,
     apply_semiseparable_diagonal,
     solve_semiseparable_triangular,
