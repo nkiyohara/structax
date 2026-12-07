@@ -422,22 +422,6 @@ def hankel(column: Array, row: Array | None = None, *properties: Property) -> Op
     return assume(result, *properties)
 
 
-def loewner(mu: Array, lam: Array, w: Array, v: Array, *properties: Property) -> Operator:
-    """The rank-two displacement matrix (w[i] - v[j]) / (mu[i] - lam[j])."""
-    from ..displacement import cauchy_like
-
-    mu, lam, w, v = (_array(x, 1) for x in (mu, lam, w, v))
-    if mu.shape != w.shape or lam.shape != v.shape:
-        raise ValueError("Loewner values need one entry per corresponding node")
-    left = kernels.concatenate(
-        (w[:, None], kernels.ones((w.shape[0], 1), dtype=w.dtype, like=w)), axis=1
-    )
-    right = kernels.concatenate(
-        (kernels.ones((v.shape[0], 1), dtype=v.dtype, like=v), -kernels.conj(v[:, None])), axis=1
-    )
-    return cauchy_like(mu, lam, left, right, *properties)
-
-
 def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Property) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients."""
     n = index(n)

@@ -134,6 +134,18 @@ def cauchy_like(omega, lam, u, v, *properties: Property) -> CauchyLike:
     return assume(CauchyLike(omega, lam, u, v), *properties)
 
 
+def loewner(mu: Array, lam: Array, w: Array, v: Array, *properties: Property) -> Operator:
+    """The rank-two displacement matrix (w[i] - v[j]) / (mu[i] - lam[j])."""
+    mu, lam, w, v = (_array(x, 1) for x in (mu, lam, w, v))
+    if mu.shape != w.shape or lam.shape != v.shape:
+        raise ValueError("Loewner values need one entry per corresponding node")
+    left = k.concatenate((w[:, None], k.ones((w.shape[0], 1), dtype=w.dtype, like=w)), axis=1)
+    right = k.concatenate(
+        (k.ones((v.shape[0], 1), dtype=v.dtype, like=v), -k.conj(v[:, None])), axis=1
+    )
+    return cauchy_like(mu, lam, left, right, *properties)
+
+
 def _guard_separation(values, separated):
     return (
         guard(values, check(separated))

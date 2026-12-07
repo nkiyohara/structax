@@ -35,7 +35,7 @@ from .block_banded import (
     periodic_block_tridiagonal,
 )
 from .diagnostics import StructureReport, diagnose_structure
-from .displacement import cauchy_like, toeplitz_to_cauchy_like
+from .displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
 from .errors import PlanningError, SearchBudgetExceeded, Unsupported
 from .hierarchical import hodlr, hss
 from .limits import Limits, TargetProfile
@@ -111,7 +111,7 @@ from .operators import (
     triangular,
     tridiagonal_toeplitz,
 )
-from .operators.builders import hankel, loewner
+from .operators.builders import hankel
 from .preconditioning import (
     ADI,
     GraphProbing,
