@@ -12,6 +12,7 @@ meets a tensor.
 
 from functools import partial, wraps
 from operator import index as integer_index
+from warnings import warn
 
 import array_api_compat.torch as xp
 import numpy as np
@@ -28,7 +29,14 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
-from .torch_loops import conditional, conjugate_gradient, scan, set_at, while_loop
+from .torch_loops import (
+    affine_scan,
+    conditional,
+    conjugate_gradient,
+    scan,
+    set_at,
+    while_loop,
+)
 
 
 def numpy_dtype(dtype):
@@ -312,19 +320,50 @@ def _lu(a):
 
 
 def _pivots_to_permutation(pivots):
-    positions = torch.arange(len(pivots), device=pivots.device)
-    indices = pivots.new_zeros(pivots.shape) + positions.to(pivots.dtype)
-    for i in range(len(pivots)):
-        pivot = pivots[i : i + 1].long()
-        first = indices[i : i + 1].clone()
-        indices[i : i + 1] = indices.gather(0, pivot)
-        indices[pivot] = first
-    return indices
+    """Convert zero-based LU swaps in O(n log n) work and O(n) storage.
+
+    LU pivots satisfy p[i] >= i: their nontrivial edges form a forest. At
+    swap i, its parent's value is the tail of i's previous sibling, or the
+    parent itself for the first child. Find siblings by a stable sort, and
+    tails by doubling along each node's last-child chain. All batch axes
+    participate in tensor operations; there is no sequential swap loop.
+    """
+    n = pivots.shape[-1]
+    if n == 0:
+        return pivots.clone()
+    parents = pivots.long()
+    positions = torch.arange(n, device=pivots.device).expand(pivots.shape)
+    order = torch.argsort(parents, dim=-1, stable=True)
+    sorted_parents = parents.gather(-1, order)
+    previous = torch.cat((order[..., :1], order[..., :-1]), dim=-1)
+    same_parent = torch.cat(
+        (
+            torch.zeros_like(order[..., :1], dtype=torch.bool),
+            sorted_parents[..., 1:] == sorted_parents[..., :-1],
+        ),
+        dim=-1,
+    )
+    sibling = torch.full_like(order, -1).scatter(-1, order, torch.where(same_parent, previous, -1))
+    child = torch.full_like(parents, -1).scatter_reduce(
+        -1,
+        parents,
+        torch.where(parents != positions, positions, -1),
+        reduce="amax",
+        include_self=True,
+    )
+    tail = torch.where(child >= 0, child, positions)
+    distance = 1
+    while distance < n:
+        tail = tail.gather(-1, tail)
+        distance *= 2
+    return torch.where(sibling >= 0, tail.gather(-1, sibling.clamp_min(0)), parents).to(
+        pivots.dtype
+    )
 
 
 def _inverse_permutation(p):
-    positions = torch.arange(len(p), dtype=torch.int64, device=p.device)
-    return torch.empty_like(positions).scatter(0, p.long(), positions).to(p.dtype)
+    positions = torch.arange(p.shape[-1], dtype=torch.int64, device=p.device).expand(p.shape)
+    return torch.empty_like(positions).scatter(-1, p.long(), positions).to(p.dtype)
 
 
 def _scatter_add(x, indices, *, n):
@@ -343,14 +382,18 @@ def _full(value, like=None, *, shape, dtype):
 
 
 def _permutation_sign(indices):
-    p = indices.to(torch.int64, copy=True)
-    inverse = _inverse_permutation(p)
-    sign = indices.new_ones((), dtype=torch.int32)
-    for i in range(len(p)):
-        image, preimage = p[i : i + 1].clone(), inverse[i : i + 1].clone()
-        sign = sign * (1 - 2 * (image[0] != i).to(sign.dtype))
-        p[preimage], inverse[image] = image, preimage
-    return sign
+    """Cycle parity in O(log n) tensor steps and O(n) storage."""
+    n = indices.shape[-1]
+    positions = torch.arange(n, device=indices.device).expand(indices.shape)
+    successor = indices.long()
+    minimum = positions
+    distance = 1
+    while distance < n:
+        minimum = torch.minimum(minimum, minimum.gather(-1, successor))
+        successor = successor.gather(-1, successor)
+        distance *= 2
+    cycles = (minimum == positions).sum(dim=-1)
+    return (1 - 2 * ((n - cycles) % 2)).to(torch.int32)
 
 
 def _getitem(x, *, index):
@@ -506,7 +549,9 @@ def _map(function, *arrays, count, column_loop=False):
     # Maps over indices can generate columns of an implicit operator. Keep
     # those columns streamed, so diagonal queries do not form the operator.
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
-    chunk = 1 if count and indexed else None
+    chunk = 1 if count and (indexed or column_loop) else None
+    if torch.compiler.is_compiling():
+        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
     try:
         return torch.func.vmap(function, chunk_size=chunk)(*arrays)
     except RuntimeError as error:
@@ -524,6 +569,12 @@ def _map(function, *arrays, count, column_loop=False):
             )
         ):
             raise
+    warn(
+        "The mapped region has no PyTorch batching rule; executing sequentially. "
+        "Use tensor control flow to enable vmap and full-graph compilation.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
     return _map_rows(function, *arrays, count=count)
 
 
@@ -685,6 +736,9 @@ class Torch(Backend):
     def __init__(self):
         self.kernels = dict(type(self).kernels)
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
+        self.kernels["_semiseparable_associative_scan"] = partial(
+            affine_scan, self.kernels["_semiseparable_scan"]
+        )
 
     name = "torch"
 
