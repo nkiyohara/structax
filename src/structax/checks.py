@@ -34,7 +34,17 @@ def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
     reject a stable solve of an ill-conditioned system, so it is used only when no
     bound exists.
     """
+    return backward_error_metrics(a_x, x, b, norm)[0]
+
+
+def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
+    """Return backward error, residual norm and RHS norm from one residual evaluation.
+
+    The norms are unscaled physical 2-norms, per column. No operator action or
+    additional norm reduction is performed; the error retains overflow-safe scaling.
+    """
     residual, rhs_norm, exponent = _scaled_residual(a_x, b)
+    residual_norm, original_rhs_norm = k.ldexp(residual, exponent), k.ldexp(rhs_norm, exponent)
     if norm is None:
         power, length = _length(a_x)
         bound = k.ldexp(length, power - exponent)
@@ -51,7 +61,7 @@ def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
         bound = k.ldexp(length, power - shift)
         residual = k.ldexp(residual, -shift)
         rhs_norm = k.ldexp(rhs_norm, -shift)
-    return k.div(residual, _nonzero(bound + rhs_norm))
+    return k.div(residual, _nonzero(bound + rhs_norm)), residual_norm, original_rhs_norm
 
 
 def within_tolerance(a_x: Array, b: Array, rtol: float, atol: float) -> Array:
