@@ -25,13 +25,14 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 """
 
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any, Generic, TypeVar
 
 import numpy as np
 
 from .backends import backend_of, canonical_dtype
-from .fields import Structured
+from .fields import Structured, is_structure, static
 
 Array = Any
 T = TypeVar("T")
@@ -74,9 +75,22 @@ def _summary(value):
     return f"{tuple(getattr(value, 'shape', ()))} {_dtype(value)}"
 
 
+def _is_concrete(value):
+    if isinstance(value, (int, float, complex, np.generic)):
+        return True
+    from array_api_compat import is_torch_array
+
+    if is_torch_array(value):
+        import torch
+
+        if torch.compiler.is_compiling():
+            return False
+    return backend_of(value).is_concrete(value)
+
+
 def _concrete_reduction(value, reduce):
     scalar = reduce(value)
-    if not backend_of(scalar).is_concrete(scalar):
+    if not _is_concrete(scalar):
         # A transformation can trace an operation on a closed-over concrete array.
         scalar = reduce(np.asarray(value.tolist()))
     return scalar.item()
@@ -84,7 +98,7 @@ def _concrete_reduction(value, reduce):
 
 def _status_text(status):
     shape = getattr(status, "shape", ())
-    if backend_of(status).is_concrete(status) and all(shape):
+    if _is_concrete(status) and all(shape):
         if isinstance(status, int) or _dtype(status).kind in "iu":
             code = int(_concrete_reduction(status, lambda s: s.max()) if shape else status)
             try:
@@ -105,18 +119,26 @@ class Diagnostics(Structured):
     estimated standard deviation of a randomized estimate.
     """
 
-    backward_error: Array
-    iterations: Array
-    standard_error: Array
+    backward_error: Array = float("nan")
+    iterations: Array = float("nan")
+    standard_error: Array = float("nan")
     error_indicator: Array = float("nan")
+    residual_norm: Array = float("nan")
+    rhs_norm: Array = float("nan")
+    condition_estimate: Array = float("nan")
+    origin: str | None = static(default=None)
 
     def _parts(self):
         parts = []
         for field in fields(self):
             value = getattr(self, field.name)
+            if field.name == "origin":
+                if value:
+                    parts.append(f"origin={value!r}")
+                continue
             text = _summary(value)
             kind = _dtype(value).kind
-            if backend_of(value).is_concrete(value) and kind in "iuf":
+            if _is_concrete(value) and kind in "iuf":
                 if getattr(value, "shape", ()):
                     if kind == "f" and _concrete_reduction(value, lambda v: (v != v).all()):
                         continue
@@ -152,24 +174,57 @@ class Result(Structured, Generic[T]):
     @property
     def status_name(self) -> str | None:
         """The enum name of a concrete scalar status, or None for arrays and tracers."""
-        if not getattr(self.status, "shape", ()) and backend_of(self.status).is_concrete(
-            self.status
-        ):
+        if not getattr(self.status, "shape", ()) and _is_concrete(self.status):
             return Status(int(self.status)).name
         return None
 
     @property
     def ok(self) -> Array:
         """Whether every entry of `status` is `OK`."""
-        ok = self.status == Status.OK
+        ok = self.status == int(Status.OK)
         return ok if isinstance(ok, bool) else ok.all()
 
-    def unwrap(self) -> T:
-        """Return the value, raising on failure. Under JAX the check runs on execution."""
-        backend = backend_of(self.status)
-        if not backend.is_concrete(self.status):
-            backend.check_traced_status(self.status, _failed_status)
+    def unwrap(self, mode: str = "raise") -> T:
+        """Return the value with a host, functional JAX, or backend assertion check.
+
+        ``raise`` requires concrete status. Transform ``checkify`` with
+        ``jax.experimental.checkify.checkify`` before compiling or exporting it.
+        ``assert`` uses PyTorch assertions, NumPy assertions, or a JAX debug callback.
+        """
+        if mode not in ("raise", "checkify", "assert"):
+            raise ValueError("unwrap mode must be 'raise', 'checkify', or 'assert'")
+        message = "Structax result failed"
+        if self.diagnostics.origin:
+            message += f" at {self.diagnostics.origin}"
+        if mode == "checkify":
+            import jax.numpy as jnp
+            from jax.experimental import checkify
+
+            checkify.check(jnp.all(jnp.asarray(self.status) == int(Status.OK)), message)
             return self.value
+        if mode == "assert":
+            from array_api_compat import is_jax_array, is_torch_array
+
+            if is_torch_array(self.status):
+                import torch
+
+                torch._assert_async((self.status == 0).all(), message)
+            elif is_jax_array(self.status):
+                import jax
+
+                def verify(code):
+                    if np.size(code) and np.max(code):
+                        _failed_status(np.max(code), self.diagnostics)
+
+                jax.debug.callback(verify, self.status)
+            else:
+                assert self.ok, message
+            return self.value
+        if not _is_concrete(self.status):
+            raise RuntimeError(
+                "unwrap(mode='raise') requires a concrete status; use mode='checkify' "
+                "with checkify.checkify, or mode='assert' inside a transformation"
+            )
         shape = getattr(self.status, "shape", ())
         if shape and 0 in shape:
             return self.value
@@ -177,3 +232,57 @@ class Result(Structured, Generic[T]):
         if code:
             _failed_status(code, self.diagnostics)
         return self.value
+
+
+def status(tree):
+    """Worst status of all Results in a tree; an empty tree has status OK.
+
+    Result values may themselves contain Results. Structured static fields and
+    ordinary array leaves are ignored. Reductions stay on the array's backend.
+    """
+    from array_api_compat import is_jax_array, is_torch_array
+
+    codes = []
+
+    def visit(node):
+        if isinstance(node, Result):
+            code = node.status
+            if 0 not in getattr(code, "shape", ()):
+                codes.append(code.max() if getattr(code, "shape", ()) else code)
+            visit(node.value)
+        elif isinstance(node, Structured):
+            for item in fields(node):
+                if not item.metadata.get("static"):
+                    visit(getattr(node, item.name))
+        elif isinstance(node, Mapping):
+            for child in node.values():
+                visit(child)
+        elif isinstance(node, (tuple, list)):
+            for child in node:
+                visit(child)
+        elif not is_structure(node) and not hasattr(node, "shape"):
+            # Honor user-defined JAX pytree containers as well as Structured records.
+            from jax.tree_util import tree_leaves
+
+            for child in tree_leaves(node, is_leaf=lambda value: isinstance(value, Result)):
+                if child is not node:
+                    visit(child)
+
+    visit(tree)
+    tensor = next((c for c in codes if is_torch_array(c)), None)
+    if tensor is not None:
+        import torch
+
+        return torch.stack([torch.as_tensor(c, device=tensor.device) for c in codes]).amax()
+    if any(is_jax_array(c) for c in codes):
+        import jax.numpy as jnp
+
+        return jnp.max(jnp.stack([jnp.asarray(c) for c in codes]))
+    return Status(max((int(c) for c in codes), default=int(Status.OK)))
+
+
+def ok(tree):
+    """Whether every Result in a tree is OK, as a bool or a traced backend scalar."""
+    code = status(tree)
+    answer = code == int(Status.OK)
+    return bool(answer) if _is_concrete(code) else answer

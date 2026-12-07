@@ -1,6 +1,5 @@
 """Damped Newton solves with first-order implicit derivatives on JAX and PyTorch."""
 
-from dataclasses import dataclass
 from functools import partial
 from math import isfinite
 from operator import index
@@ -12,8 +11,7 @@ from array_api_compat import is_torch_array
 
 import structax as sx
 
-from .answers import Array
-from .backends import by_name, register_kinds
+from .backends import by_name
 
 
 def _norm(vector):
@@ -27,14 +25,6 @@ def _norm(vector):
     scale = jnp.max(jnp.abs(vector), initial=0)
     normalized = vector / jnp.where(scale == 0, 1, scale)
     return scale * jnp.sqrt(jnp.vdot(normalized, normalized).real)
-
-
-@dataclass(frozen=True, repr=False)
-class _RootDiagnostics(sx.Diagnostics):
-    residual_norm: Array = float("nan")
-
-
-register_kinds()
 
 
 class _Point(NamedTuple):
@@ -281,7 +271,9 @@ def _torch_root(
     x, status, iterations, norm = solve_root(x0.detach(), arrays)
     norm = norm.detach()
     missing = torch.full_like(norm, float("nan"))
-    return sx.Result(x, status, _RootDiagnostics(missing, iterations, missing, residual_norm=norm))
+    return sx.Result(
+        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin="root")
+    )
 
 
 def root(
@@ -402,7 +394,9 @@ def root(
         x, status, iterations = initial, jnp.int32(sx.Status.OK), jnp.int32(0)
         norm = _norm(jnp.empty((0,), dtype=spec.dtype))
     missing = jnp.full_like(norm, jnp.nan)
-    return sx.Result(x, status, _RootDiagnostics(missing, iterations, missing, residual_norm=norm))
+    return sx.Result(
+        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin="root")
+    )
 
 
 def minimize(
