@@ -83,7 +83,7 @@ from ..queries import (
     working_precision,
 )
 from . import core, shapes
-from .core import reduction
+from .core import factorization, reduction
 from .factorizations import _diagonal_root, _diagonal_values
 from .shapes import (
     LowRankChoice,
@@ -234,6 +234,57 @@ def apply_hadamard(a: Hadamard, forms: Any, vector: Array) -> Array:
     stored A and B."""
     (matrix,) = shapes.dense.parts(forms[0])
     return matrix.matvec(vector)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: shapes.diagonal_expression(a.left) or shapes.diagonal_expression(a.right),
+    proof="Structax.Closure.apply_hadamard_diagonal",
+)
+def apply_hadamard_diagonal(a: Hadamard, vector: Array) -> Array:
+    """A diagonal Hadamard operand annihilates all off-diagonal entries."""
+    entries = ask(diagonal(a.left)) * ask(diagonal(a.right))
+    return entries * vector if vector.ndim == 1 else entries[:, None] * vector
+
+
+def _thin_parts(a):
+    if not isinstance(a, Product):
+        return None
+    cuts = [
+        i for i in range(1, len(a.factors)) if int(a.factors[i].shape[0]) < min(map(int, a.shape))
+    ]
+    if not cuts:
+        return None
+    cut = min(cuts, key=lambda i: int(a.factors[i].shape[0]))
+    return reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _thin_parts(a.left) is not None or _thin_parts(a.right) is not None,
+    proof="Structax.Closure.apply_hadamard_lowrank",
+)
+def apply_hadamard_lowrank(a: Hadamard, vector: Array) -> Array:
+    """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
+    parts = _thin_parts(a.right)
+    base = a.left
+    if parts is None:
+        parts, base = _thin_parts(a.left), a.right
+    left, right = parts
+    dtype = working_precision(a, vector)
+    result = []
+    for i in range(int(left.shape[1])):
+        index = kernels.constant(value=i, dtype="int32")
+        u = _product_column(left, index, dtype)
+        v = _product_column(right.T, index, dtype)
+        if vector.ndim == 2:
+            u, v = u[:, None], v[:, None]
+        result.append(u * ask(apply(base, v * vector), columns=True))
+    if not result:
+        return kernels.zeros((a.shape[0], *vector.shape[1:]), dtype=dtype)
+    return reduce(add, result)
 
 
 def _inverse_of(kind: type) -> Any:
@@ -745,6 +796,133 @@ def matrix_from_dense(a: Operator, forms: Any) -> Array:
 # Diagonals and traces.
 
 
+def _checked_reciprocal(a, values):
+    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    if positive_definite in core.properties_of(a):
+        positive = kernels.all(
+            kernels.isfinite(values)
+            & (kernels.real(values) > 0)
+            & kernels.eq(kernels.imag(values), 0)
+        )
+        valid = kernels.maximum(valid, verify(positive_definite, a, positive))
+    return guard(1 / values, valid)
+
+
+@factorization(
+    shapes.diagonal,
+    where=lambda a: shapes.diagonal_expression(a.operand),
+    proof="Structax.Closure.diagonal_inverse_diagonal",
+)
+def inverse_diagonal_form(a: Inverse) -> Operator:
+    """A reciprocal diagonal form lets diagonal algebra compose through Schur complements."""
+    return diag(_checked_reciprocal(a.operand, ask(diagonal(a.operand))))
+
+
+@reduction(
+    Diag,
+    where=lambda a: shapes.diagonal_expression(a.operand),
+    proof="Structax.Closure.diagonal_inverse_diagonal",
+)
+def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
+    """Reciprocate the checked diagonal, including composite diagonal expressions."""
+    values = _checked_reciprocal(a.operand, ask(diagonal(a.operand)))
+    if offset:
+        shape, dtype = diagonal(a, offset).result(frozenset())
+        return guard(kernels.zeros(shape, dtype=dtype), *values.guards)
+    return values
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and any(
+            shapes.diagonal_expression(p) for p in (q.operator.factors[0], q.operator.factors[-1])
+        )
+    ),
+    proof="Structax.Closure.diagonal_outer",
+)
+def diagonal_outer(query: Diag) -> Array:
+    """Diagonal outer factors scale the corresponding entries of the inner diagonal."""
+    parts = list(query.operator.factors)
+    count = query.span()[2]
+    scales = []
+    while len(parts) > 1 and shapes.diagonal_expression(parts[0]):
+        scales.append(ask(diagonal(parts.pop(0)))[:count])
+    while len(parts) > 1 and shapes.diagonal_expression(parts[-1]):
+        scales.append(ask(diagonal(parts.pop()))[:count])
+    return reduce(mul, scales) * ask(diagonal(reduce(matmul, parts)))
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and q.operator.shape[0] == q.operator.shape[1]
+        and any(int(p.shape[0]) < int(q.operator.shape[0]) for p in q.operator.factors[1:])
+    ),
+    proof="Structax.Closure.diagonal_thin_product",
+)
+def diagonal_thin_product(query: Diag) -> Array:
+    """Contract at the narrowest cut using only r columns, without a dense form request."""
+    a = query.operator
+    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
+    left, right = reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
+    _, dtype = query.result(frozenset())
+
+    def columns(part):
+        if isinstance(part, Dense):
+            return part.oriented(part.matrix)
+        return ask(apply(part, kernels.eye(n=part.shape[1], dtype=dtype)))
+
+    return kernels.sum(columns(left) * columns(right.T), axis=1)
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and isinstance(q.operator.factors[0], Permutation)
+        and shapes._adjoints(q.operator.factors[0], q.operator.factors[-1])
+    ),
+    proof="Structax.Closure.diag_selected_principal",
+)
+def diagonal_permutation_conjugate(query: Diag) -> Array:
+    """A permutation conjugation permutes the diagonal in the same orientation."""
+    first, *middle, _ = query.operator.factors
+    entries = (
+        ask(diagonal(reduce(matmul, middle)))
+        if middle
+        else kernels.ones((first.shape[0],), dtype=query.result(frozenset())[1])
+    )
+    return ask(apply(first, entries))
+
+
+@reduction(
+    Trace,
+    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    proof="Structax.Closure.trace_from_eigen",
+)
+def trace_from_eigen(a: Operator, forms: Any) -> Array:
+    """Similarity preserves trace, including eigen forms of inverse operators."""
+    _, middle = shapes.eigen.parts(forms[0])
+    return as_original(kernels.sum(ask(diagonal(middle))), trace(a).result(frozenset())[1])
+
+
+@reduction(LogDet, where=_square_congruence, proof="Structax.Closure.inertia")
+def logdet_congruent_product(a: Product) -> Array:
+    """A square congruence needs only a planned finite log magnitude for its basis."""
+    basis, middle = shapes.congruent_product(a)
+    magnitude = _magnitude_of_part(basis, a)
+    return guard(
+        2 * magnitude + ask(logdet(middle)),
+        verify(positive_definite, a, kernels.isfinite(magnitude)),
+    )
+
+
 @reduction(Diag, proof="Matrix.diag_apply")
 def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: int) -> Array:
     """The diagonal of a stored matrix is read off."""
@@ -1063,7 +1241,9 @@ def _column_by_action(a, index, dtype, start):
     return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
 
 
-@reduction(Diag, proof="Matrix.mulVec_single_one")
+@reduction(
+    Diag, where=lambda a: not shapes.diagonal_expression(a), proof="Matrix.mulVec_single_one"
+)
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
     """A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. Exact,
     with one column of workspace, and costly enough that the planner picks it only when
@@ -1460,7 +1640,115 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     return guard(phase, check(kernels.isfinite(magnitude))), magnitude
 
 
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, Sum) and len(a.operand.terms) == 1,
+    proof="Structax.Closure.solve_weighted",
+)
+def solve_weighted(a: Inverse, vector: Array) -> Array:
+    """A scalar multiple shares its operand's solve and factorization."""
+    (weight,), (part,) = a.operand.weights, a.operand.terms
+    if not hasattr(weight, "dtype"):
+        weight = kernels.constant(value=weight, dtype=working_precision(a, vector))
+    return guard(
+        ask(solve(part, vector), columns=True) / weight,
+        check(kernels.isfinite(weight) & kernels.ne(weight, 0)),
+    )
+
+
+@reduction(LogDet, where=lambda a: len(a.terms) == 1, proof="Structax.Closure.logdet_weighted")
+def logdet_weighted(a: Sum) -> Array:
+    """Positive real scaling adds n log(w) to the positive log determinant."""
+    (weight,), (part,) = a.weights, a.terms
+    if not hasattr(weight, "dtype"):
+        weight = kernels.constant(value=weight, dtype=working_precision(a))
+    valid = (
+        kernels.isfinite(weight) & kernels.eq(kernels.imag(weight), 0) & (kernels.real(weight) > 0)
+    )
+    return guard(
+        int(a.shape[0]) * kernels.log(kernels.real(weight)) + ask(logdet(part)),
+        verify(positive_definite, a, valid),
+    )
+
+
+@reduction(
+    LogDet,
+    where=lambda a: a.function.name == "exp" and hermitian in core.properties_of(a.operand),
+    proof="Structax.Closure.logdet_exp",
+)
+def logdet_exp(a: Applied) -> Array:
+    """The log determinant of a Hermitian exponential is its operand's real trace."""
+    value = ask(trace(a.operand))
+    return guard(
+        kernels.real(value), check(kernels.isfinite(value) & kernels.eq(kernels.imag(value), 0))
+    )
+
+
+@reduction(
+    LogDet,
+    where=lambda a: (
+        a.function.name == "power" and positive_definite in core.properties_of(a.operand)
+    ),
+    proof="Structax.Closure.logdet_power",
+)
+def logdet_power(a: Applied) -> Array:
+    """A real power of a positive matrix scales its log determinant."""
+    return a.function.exponent * ask(logdet(a.operand))
+
+
+@reduction(
+    SLogDet,
+    where=lambda a: a.function.name == "power" and float(a.function.exponent).is_integer(),
+    proof="Structax.Closure.slogdet_power",
+)
+def slogdet_power(a: Applied) -> tuple[Array, Array]:
+    """Integer powers raise the phase and multiply the log magnitude."""
+    p = int(a.function.exponent)
+    if p == 0:
+        return kernels.constant(value=1, dtype=working_precision(a)), kernels.constant(
+            value=0, dtype=logdet(a).result(frozenset())[1]
+        )
+    phase, magnitude = ask(slogdet(a.operand))
+    value = _integer_power(phase if p > 0 else kernels.conj(phase), abs(p))
+    if p < 0:
+        status = check(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
+        return guard(value, status), guard(p * magnitude, status)
+    return value, p * magnitude
+
+
+def _positive_inverse_sum(a):
+    from .rewrites import _inverse_terms
+
+    return _inverse_terms(a) is not None and shapes.positive_literal_weights(a)
+
+
+@reduction(LogDet, where=_positive_inverse_sum, proof="Structax.Closure.logdet_sum_of_inverses")
+def logdet_sum_of_inverses(a: Sum) -> Array:
+    """The positive inverse sum has determinant det(w₁ B + w₂ A)/(det A det B)."""
+    from .rewrites import _inverse_terms
+
+    first, second = _inverse_terms(a)
+    middle = Sum(a.weights, (second, first))
+    return ask(logdet(middle)) - ask(logdet(first)) - ask(logdet(second))
+
+
 rules = (
+    apply_hadamard_diagonal,
+    inverse_diagonal_form,
+    logdet_sum_of_inverses,
+    solve_weighted,
+    logdet_weighted,
+    logdet_exp,
+    logdet_power,
+    slogdet_power,
+    apply_hadamard_lowrank,
+    diagonal_inverse_diagonal,
+    diagonal_outer,
+    diagonal_thin_product,
+    diagonal_permutation_conjugate,
+    trace_from_eigen,
+    logdet_congruent_product,
     matrix_from_dense,
     sample_from_root,
     sample_diagonal_congruence,

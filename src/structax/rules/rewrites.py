@@ -8,6 +8,7 @@ from operator import matmul
 from ..fields import literal_one
 from ..operators import (
     Block,
+    Identity,
     Inverse,
     Kronecker,
     Operator,
@@ -18,6 +19,7 @@ from ..operators import (
     block_diag,
     identity,
     inv,
+    inverse_operand,
     kron,
     same,
 )
@@ -72,6 +74,22 @@ def factor_out_product(a: Sum) -> Iterator[Operator]:
     leading or trailing factor."""
     for i, j in combinations(range(len(a.terms)), 2):
         x, y = a.terms[i], a.terms[j]
+        if isinstance(x, Product) != isinstance(y, Product):
+            product, bare = (x, y) if isinstance(x, Product) else (y, x)
+            weights = (a.weights[i], a.weights[j])
+
+            def remainder(part):
+                unit = identity(part.shape[0], a.dtype)
+                return Sum(weights, (part, unit) if isinstance(x, Product) else (unit, part))
+
+            if same(product.factors[0], bare):
+                tail = reduce(matmul, product.factors[1:])
+                if tail.shape[0] == tail.shape[1]:
+                    yield _combined(a, i, j, bare @ remainder(tail))
+            if same(product.factors[-1], bare):
+                head = reduce(matmul, product.factors[:-1])
+                if head.shape[0] == head.shape[1]:
+                    yield _combined(a, i, j, remainder(head) @ bare)
         if not isinstance(x, Product) or not isinstance(y, Product):
             continue
         weights = (a.weights[i], a.weights[j])
@@ -127,6 +145,28 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
     yield solve - (correction if literal_one(weight) else correction * weight)
 
 
+def _block_complement(diagonal, lower, pivot, upper):
+    if isinstance(diagonal, Block) and isinstance(lower, Block) and isinstance(upper, Block):
+        if (
+            len(lower.rows[0]) == 1
+            and len(upper.rows) == 1
+            and len(lower.rows) == len(diagonal.rows)
+            and len(upper.rows[0]) == len(diagonal.rows[0])
+        ):
+            return block(
+                tuple(
+                    tuple(
+                        part
+                        if isinstance(lower.rows[i][0], Zero) or isinstance(upper.rows[0][j], Zero)
+                        else part - lower.rows[i][0] @ pivot @ upper.rows[0][j]
+                        for j, part in enumerate(row)
+                    )
+                    for i, row in enumerate(diagonal.rows)
+                )
+            )
+    return diagonal - lower @ pivot @ upper
+
+
 @rewrite(
     proof="Structax.Updates.block_ldu",
     reference="I. Schur, 1917; see F. Zhang (ed.), The Schur Complement and Its Applications",
@@ -165,13 +205,13 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     pivot = inv(first)
     yield (
         lower_unit(lower @ pivot)
-        @ block_diag(first, last - lower @ pivot @ upper)
+        @ block_diag(first, _block_complement(last, lower, pivot, upper))
         @ upper_unit(pivot @ upper)
     )
     pivot = inv(last)
     yield (
         upper_unit(upper @ pivot)
-        @ block_diag(first - upper @ pivot @ lower, last)
+        @ block_diag(_block_complement(first, upper, pivot, lower), last)
         @ lower_unit(pivot @ lower)
     )
 
@@ -190,7 +230,52 @@ def invert_unit_block(a: Inverse) -> Iterator[Operator]:
             yield block(((first, -upper), (None, last)))
 
 
+def _inverse_terms(a):
+    if len(a.terms) != 2 or all(isinstance(p, Identity) for p in a.terms):
+        return None
+    parts = tuple(
+        p
+        if isinstance(p, Identity)
+        else p.operand
+        if isinstance(p, Inverse)
+        else inverse_operand(p)
+        for p in a.terms
+    )
+    return parts if all(p is not None for p in parts) else None
+
+
+@rewrite(where=lambda a: _inverse_terms(a) is not None, proof="Structax.Algebra.sum_of_inverses")
+def sum_of_inverses(a: Sum) -> Iterator[Operator]:
+    """Move both inverses outside a two-term sum, leaving a sum of their operands."""
+    left, right = a.terms
+    first, second = _inverse_terms(a)
+    if first.shape == second.shape and first.shape[0] == first.shape[1]:
+        yield left @ Sum(a.weights, (second, first)) @ right
+
+
+@rewrite(proof="Structax.Updates.partition_block")
+def partition_block(a: Block) -> Iterator[Operator]:
+    """Partition the first block row and column from a larger square block grid."""
+    size = len(a.rows)
+    if (
+        size >= 3
+        and all(len(row) == size for row in a.rows)
+        and all(a.rows[i][i].shape[0] == a.rows[i][i].shape[1] for i in range(size))
+    ):
+        yield block(
+            (
+                (a.rows[0][0], block((a.rows[0][1:],))),
+                (
+                    block(tuple((row[0],) for row in a.rows[1:])),
+                    block(tuple(row[1:] for row in a.rows[1:])),
+                ),
+            )
+        )
+
+
 rules = (
+    partition_block,
+    sum_of_inverses,
     factor_out_kronecker,
     factor_out_product,
     multiply_kronecker,

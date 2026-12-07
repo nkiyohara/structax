@@ -31,7 +31,7 @@ from ..operators import (
     kron,
     orthonormal,
 )
-from ..properties import Property
+from ..properties import Property, unitary
 from ..queries import Apply, Eigvals, LeastSquares, SVDvals, apply, diagonal, lstsq, solve, svdvals
 from . import shapes
 from .closure import as_original
@@ -127,6 +127,19 @@ def apply_pseudoinverse(a: Pseudoinverse, vector: Array) -> Array:
     return as_original(value, apply(a, vector).result(frozenset())[1])
 
 
+@factorization(
+    shapes.isometric,
+    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    proof="Structax.Spectral.svdvals_from_unitary_eigen",
+)
+def isometric_from_unitary_eigen(a: Operator, forms: Any) -> Operator:
+    """Retain a unitary eigenbasis as singular subspaces for both derivative directions."""
+    basis, _ = shapes.eigen.parts(forms[0])
+    if unitary not in properties_of(basis):
+        raise Unsupported("an isometric eigen form needs a unitary basis")
+    return forms[0]
+
+
 @reduction(
     Apply,
     forms=lambda a: _isometric_form(a.operand),
@@ -173,6 +186,24 @@ def least_squares_isometric(
     value = ask(apply(right, coordinates), columns=True)
     _, dtype = LeastSquares(operator=a, vector=vector).result(frozenset())
     return as_original(value, dtype)
+
+
+@reduction(
+    SVDvals,
+    forms=_isometric_form,
+    proof="Structax.Spectral.svdvals_from_unitary_eigen",
+)
+def svdvals_from_unitary_eigen(a: Operator, forms: Any, k: int | None) -> Array:
+    """The singular values in a unitary eigenbasis are the absolute eigenvalues."""
+    parts = shapes.eigen.parts(forms[0])
+    if parts is None:
+        raise Unsupported("singular values need a unitary eigenbasis")
+    basis, middle = parts
+    if unitary not in properties_of(basis):
+        raise Unsupported("singular values need a unitary eigenbasis")
+    values = kernels.flip(kernels.sort(kernels.abs(ask(diagonal(middle)))))
+    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    return values if k is None else values[:k]
 
 
 @reduction(SVDvals, forms=_isometric_form, proof="Structax.Spectral.svals_isometric")
@@ -299,6 +330,8 @@ def eigvals_gram(a: Product, k: int | None) -> Array:
 
 
 rules = (
+    isometric_from_unitary_eigen,
+    svdvals_from_unitary_eigen,
     apply_pseudoinverse,
     apply_null_space,
     least_squares_isometric,

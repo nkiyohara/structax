@@ -343,21 +343,31 @@ def hadamard(a: Operator, b: Operator) -> Operator:
     if isinstance(b, Sparse) and isinstance(a, _Entrywise):
         return a._on_support(b)
     if (
-        not (a.properties or b.properties)
-        and isinstance(a, Kronecker)
+        isinstance(a, Kronecker)
         and isinstance(b, Kronecker)
         and len(a.factors) == len(b.factors)
         and all(_aligned(x.shape, y.shape) for x, y in zip(a.factors, b.factors))
     ):
-        return kron(*(hadamard(x, y) for x, y in zip(a.factors, b.factors)))
+        result = kron(*(hadamard(x, y) for x, y in zip(a.factors, b.factors)))
+        kept = (
+            a.properties
+            & b.properties
+            & {hermitian, symmetric, positive_definite, positive_semidefinite}
+        )
+        return assume(result, *kept)
     if (
-        not (a.properties or b.properties)
-        and isinstance(a, BlockDiagonal)
+        isinstance(a, BlockDiagonal)
         and isinstance(b, BlockDiagonal)
         and len(a.blocks) == len(b.blocks)
         and all(_aligned(x.shape, y.shape) for x, y in zip(a.blocks, b.blocks))
     ):
-        return block_diag(*(hadamard(x, y) for x, y in zip(a.blocks, b.blocks)))
+        result = block_diag(*(hadamard(x, y) for x, y in zip(a.blocks, b.blocks)))
+        kept = (
+            a.properties
+            & b.properties
+            & {hermitian, symmetric, positive_definite, positive_semidefinite}
+        )
+        return assume(result, *kept)
     return Hadamard(a, b)
 
 
@@ -386,6 +396,46 @@ def toeplitz(
     ):
         raise ValueError("Toeplitz row and column must have between one and n stored entries")
     return assume(Toeplitz(column, row, n), *properties)
+
+
+def hankel(column: Array, row: Array | None = None, *properties: Property) -> Operator:
+    """Hankel matrix with the given first column and last row.
+
+    The first row entry is ignored; omitted trailing entries are zero.
+    """
+    column = _array(column, 1)
+    n = int(column.shape[0])
+    if not n:
+        raise ValueError("a Hankel matrix needs a nonempty column")
+    row = kernels.zeros((n,), dtype=column.dtype, like=column) if row is None else _array(row, 1)
+    width = int(row.shape[0])
+    if not width:
+        raise ValueError("a Hankel matrix needs a nonempty row")
+    size = max(n, width)
+    reversal = permutation(kernels.flip(kernels.arange(column, n=n)))
+    result = toeplitz(kernels.flip(column), row=row, n=size)
+    if n < size:
+        result = select(kernels.arange(column, n=n), size) @ result
+    result = reversal @ result
+    if width < size:
+        result = result @ select(kernels.arange(row, n=width), size).T
+    return assume(result, *properties)
+
+
+def loewner(mu: Array, lam: Array, w: Array, v: Array, *properties: Property) -> Operator:
+    """The rank-two displacement matrix (w[i] - v[j]) / (mu[i] - lam[j])."""
+    from ..displacement import cauchy_like
+
+    mu, lam, w, v = (_array(x, 1) for x in (mu, lam, w, v))
+    if mu.shape != w.shape or lam.shape != v.shape:
+        raise ValueError("Loewner values need one entry per corresponding node")
+    left = kernels.concatenate(
+        (w[:, None], kernels.ones((w.shape[0], 1), dtype=w.dtype, like=w)), axis=1
+    )
+    right = kernels.concatenate(
+        (kernels.ones((v.shape[0], 1), dtype=v.dtype, like=v), -kernels.conj(v[:, None])), axis=1
+    )
+    return cauchy_like(mu, lam, left, right, *properties)
 
 
 def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Property) -> Operator:
@@ -541,7 +591,14 @@ def inv(a: Operator) -> Operator:
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
-        return Sum((1 / weight,), (inv(a.terms[0]),))
+        if (
+            type(weight) in (int, float, complex)
+            and np.isfinite(weight)
+            and weight != 0
+            and np.isfinite(1 / weight)
+        ):
+            return Sum((1 / weight,), (inv(a.terms[0]),))
+        return Inverse(a)
     else:
         return Inverse(a)
     kept = a.properties.intersection(

@@ -2,6 +2,7 @@ module
 
 public import Mathlib.Analysis.RCLike.Basic
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
+public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 public import Mathlib.LinearAlgebra.UnitaryGroup
 public import Mathlib.LinearAlgebra.Matrix.Block
@@ -11,6 +12,7 @@ public import Mathlib.LinearAlgebra.Matrix.SchurComplement
 public import Mathlib.LinearAlgebra.Matrix.Permutation
 public import Mathlib.Order.WithBot
 public import Structax.Structured
+public import Structax.Algebra
 
 public section
 
@@ -476,3 +478,143 @@ theorem Structax.Closure.solve_triangular {𝕜 n : Type*} [RCLike 𝕜]
     rw [Matrix.det_of_isLowerTriangular T hT]
     exact isUnit_iff_ne_zero.mpr (Finset.prod_ne_zero_iff.mpr fun i _ ↦ hd i)
   rw [← he, Matrix.mulVec_mulVec, Matrix.nonsing_inv_mul T hu, Matrix.one_mulVec]
+
+section WaveOne
+variable {R m n r s : Type*} [Field R] [Fintype n] [DecidableEq n]
+
+/-- All entries of a diagonal inverse are reciprocal diagonal entries. -/
+theorem Structax.Closure.diagonal_inverse_diagonal (d : n → R) (hd : ∀ i, d i ≠ 0) :
+    (Matrix.diagonal d)⁻¹ = Matrix.diagonal (fun i ↦ (d i)⁻¹) := by
+  apply Matrix.inv_eq_left_inv
+  rw [Matrix.diagonal_mul_diagonal, ← Matrix.diagonal_one]
+  congr 1
+  funext i
+  exact inv_mul_cancel₀ (hd i)
+
+/-- Diagonal factors on either side scale only the corresponding diagonal entry. -/
+theorem Structax.Closure.diagonal_outer [Fintype m] [DecidableEq m]
+    (d : m → R) (e : n → R) (A : Matrix m n R) :
+    Matrix.diagonal d * A * Matrix.diagonal e = Matrix.of (fun i j ↦ d i * e j * A i j) := by
+  ext i j
+  simp [Matrix.mul_diagonal, Matrix.diagonal_mul, mul_comm, mul_left_comm]
+
+omit [Fintype n] [DecidableEq n] in
+/-- The diagonal contracts over the inner dimension, even when it is much narrower. -/
+theorem Structax.Closure.diagonal_thin_product [Fintype r]
+    (U : Matrix n r R) (V : Matrix r n R) :
+    (U * V).diag = fun i ↦ ∑ k, U i k * V k i := rfl
+
+/-- Trace in any invertible eigenbasis is the sum of the eigenvalues. -/
+theorem Structax.Closure.trace_from_eigen (X : Matrix n n R) (d : n → R)
+    (hX : IsUnit X.det) :
+    (X * Matrix.diagonal d * X⁻¹).trace = ∑ i, d i := by
+  rw [Matrix.trace_mul_cycle, Matrix.nonsing_inv_mul X hX, Matrix.one_mul,
+    Matrix.trace_diagonal]
+
+/-- A nonzero scalar multiple has the same inverse factor, scaled reciprocally. -/
+theorem Structax.Closure.solve_weighted (A : Matrix n n R) (w : R)
+    (hw : w ≠ 0) (hA : IsUnit A.det) : (w • A)⁻¹ = w⁻¹ • A⁻¹ := by
+  apply Matrix.inv_eq_left_inv
+  simp [smul_smul, Matrix.nonsing_inv_mul A hA, hw]
+
+/-- A low-rank Hadamard multiplier is a sum of left and right diagonal scalings. -/
+theorem Structax.Closure.apply_hadamard_lowrank [Fintype r]
+    (A : Matrix n n R) (U : Matrix n r R) (V : Matrix r n R) :
+    A ⊙ (U * V) = ∑ k, Matrix.diagonal (fun i ↦ U i k) * A *
+      Matrix.diagonal (fun j ↦ V k j) := by
+  ext i j
+  simp only [Matrix.hadamard_apply, Matrix.sum_apply, Matrix.mul_diagonal, Matrix.diagonal_mul]
+  simp only [Matrix.mul_apply, Finset.mul_sum]
+  apply Finset.sum_congr rfl
+  intro k hk
+  ring
+
+omit [Fintype n] [DecidableEq n] in
+/-- The row tensor product of low-rank generators multiplies ranks, not matrix sizes. -/
+theorem Structax.Closure.hadamard_lowrank [Fintype r] [Fintype s]
+    (U : Matrix n r R) (V : Matrix r m R) (P : Matrix n s R) (Q : Matrix s m R) :
+    (U * V) ⊙ (P * Q) =
+      (Matrix.of fun i (k : r × s) ↦ U i k.1 * P i k.2) *
+      (Matrix.of fun (k : r × s) j ↦ V k.1 j * Q k.2 j) := by
+  ext i j
+  simp only [Matrix.hadamard_apply, Matrix.mul_apply, Matrix.of_apply,
+    Fintype.sum_prod_type, Finset.sum_mul, Finset.mul_sum]
+  rw [Finset.sum_comm]
+  apply Finset.sum_congr rfl
+  intro k hk
+  apply Finset.sum_congr rfl
+  intro l hl
+  ring
+
+end WaveOne
+
+/-- The diagonal of an inverse triangle is the reciprocal pivot diagonal. -/
+theorem Structax.Closure.diagonal_inverse_triangular {R n : Type*} [Field R]
+    [Fintype n] [LinearOrder n] (T : Matrix n n R) [Invertible T]
+    (hT : T.IsUpperTriangular) : T⁻¹.diag = fun i ↦ (T i i)⁻¹ := by
+  have hi : T⁻¹.IsUpperTriangular := Matrix.blockTriangular_inv_of_blockTriangular hT
+  have hmul := Matrix.mul_nonsing_inv T (Matrix.isUnit_det_of_invertible T)
+  funext i
+  have hentry := congrArg (fun A : Matrix n n R ↦ A i i) hmul
+  have hs : (T * T⁻¹) i i = T i i * T⁻¹ i i := by
+    rw [Matrix.mul_apply]
+    apply Finset.sum_eq_single i
+    · intro j _ hji
+      rcases lt_or_gt_of_ne hji with h | h
+      · rw [hT h, zero_mul]
+      · rw [hi h, mul_zero]
+    · simp
+  rw [hs, Matrix.one_apply_eq] at hentry
+  exact (eq_inv_of_mul_eq_one_right hentry)
+
+/-- Positive scaling adds the scalar log determinant. -/
+theorem Structax.Closure.logdet_weighted {n : Type*} [Fintype n] [DecidableEq n]
+    (A : Matrix n n ℝ) (w : ℝ) (hw : 0 < w) (hA : A.det ≠ 0) :
+    Real.log |(w • A).det| = Fintype.card n * Real.log w + Real.log |A.det| := by
+  rw [Matrix.det_smul, abs_mul, abs_pow, abs_of_pos hw,
+    Real.log_mul (pow_ne_zero _ hw.ne') (abs_ne_zero.mpr hA), Real.log_pow]
+
+/-- On a real Hermitian spectrum, log det exp is the real trace. -/
+theorem Structax.Closure.logdet_exp {n : Type*} [Fintype n] [DecidableEq n]
+    (d : n → ℝ) : Real.log (Matrix.diagonal (fun i ↦ Real.exp (d i))).det =
+      (Matrix.diagonal d).trace := by
+  rw [Matrix.det_diagonal, Real.log_prod (fun i _ ↦ (Real.exp_pos (d i)).ne'),
+    Matrix.trace_diagonal]
+  simp
+
+/-- Real powers multiply the sum of logarithms on a positive spectrum. -/
+theorem Structax.Closure.logdet_power {n : Type*} [Fintype n]
+    (d : n → ℝ) (p : ℝ) (hd : ∀ i, 0 < d i) :
+    ∑ i, Real.log (d i ^ p) = p * ∑ i, Real.log (d i) := by
+  simp_rw [Real.log_rpow (hd _), Finset.mul_sum]
+
+/-- Integer powers raise the determinant, with inverses for negative powers. -/
+theorem Structax.Closure.slogdet_power {R n : Type*} [Field R] [Fintype n]
+    [DecidableEq n] (A : Matrix n n R) (p : ℕ) :
+    (A ^ p).det = A.det ^ p ∧ ((A⁻¹) ^ p).det = (A.det)⁻¹ ^ p := by
+  simp [Matrix.det_pow, Matrix.det_nonsing_inv]
+
+/-- The determinant identity for inverse sums gives their logarithmic magnitude. -/
+theorem Structax.Closure.logdet_sum_of_inverses {R n : Type*} [RCLike R]
+    [Fintype n] [DecidableEq n] (A B : Matrix n n R) (u v : R)
+    (hA : IsUnit A.det) (hB : IsUnit B.det) (hM : (u • B + v • A).det ≠ 0) :
+    Real.log ‖(u • A⁻¹ + v • B⁻¹).det‖ =
+      Real.log ‖(u • B + v • A).det‖ - Real.log ‖A.det‖ - Real.log ‖B.det‖ := by
+  rw [Structax.Algebra.sum_of_inverses A B u v hA hB]
+  have ha : ‖A.det‖ ≠ 0 := norm_ne_zero_iff.mpr (isUnit_iff_ne_zero.mp hA)
+  have hb : ‖B.det‖ ≠ 0 := norm_ne_zero_iff.mpr (isUnit_iff_ne_zero.mp hB)
+  have hm : ‖(u • B + v • A).det‖ ≠ 0 := norm_ne_zero_iff.mpr hM
+  simp only [Matrix.det_mul, Matrix.det_nonsing_inv, Ring.inverse_eq_inv, norm_mul, norm_inv,
+    Real.log_mul (mul_ne_zero (inv_ne_zero ha) hm) (inv_ne_zero hb),
+    Real.log_mul (inv_ne_zero ha) hm, Real.log_inv]
+  ring
+
+/-- A diagonal Hadamard operand keeps only the corresponding diagonal entries. -/
+theorem Structax.Closure.apply_hadamard_diagonal {R n : Type*} [Semiring R]
+    [DecidableEq n] (d : n → R) (A : Matrix n n R) :
+    Matrix.diagonal d ⊙ A = Matrix.diagonal (fun i ↦ d i * A i i) := by
+  ext i j
+  by_cases h : i = j
+  · subst j
+    simp
+  · simp [Matrix.hadamard_apply, Matrix.diagonal_apply_ne _ h]

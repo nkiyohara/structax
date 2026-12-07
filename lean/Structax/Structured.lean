@@ -576,3 +576,36 @@ theorem Structax.Structured.banded_lu {R : Type*} [Ring R]
     ∀ j, i + lower + upper < j → row j - l * pivot j = 0 := by
   intro j hj
   rw [hrow j (by omega), hpivot j (by omega), mul_zero, sub_zero]
+
+/-- Every diagonal of a flat unitary spectral form is the mean of its spectrum.
+Applied to reciprocal eigenvalues, this is the inverse circulant diagonal. -/
+theorem Structax.Structured.diagonal_inv_circulant {n : Type*} [Fintype n]
+    [DecidableEq n] (U : Matrix n n ℂ) (d : n → ℂ)
+    (hU : ∀ i j, U i j * star (U i j) = (Fintype.card n : ℂ)⁻¹) :
+    (U * Matrix.diagonal d * Uᴴ).diag = fun _ ↦ (∑ j, d j) / Fintype.card n := by
+  funext i
+  change (U * Matrix.diagonal d * Uᴴ) i i = _
+  rw [Matrix.mul_apply]
+  simp only [Matrix.mul_diagonal, Matrix.conjTranspose_apply]
+  simp only [mul_right_comm _ (d _) _, hU]
+  rw [← Finset.mul_sum]
+  simp [div_eq_mul_inv, mul_comm]
+
+/-- Stored bands multiply by summing over their common intermediate coordinate;
+out-of-range entries vanish, and their offsets add. -/
+theorem Structax.Structured.multiply_banded {R : Type*} [CommSemiring R] {n : ℕ}
+    (a b : ℤ → Fin n → R) (s t : Finset ℤ) (i j : Fin n) :
+    ((∑ k ∈ s, Matrix.of (fun (i j : Fin n) ↦ if (j : ℤ) - i = k then a k i else 0)) *
+      (∑ l ∈ t, Matrix.of (fun (i j : Fin n) ↦ if (j : ℤ) - i = l then b l i else 0))) i j =
+      ∑ k ∈ s, ∑ l ∈ t, ∑ m : Fin n,
+        if (m : ℤ) - i = k ∧ (j : ℤ) - m = l then a k i * b l m else 0 := by
+  simp only [Matrix.sum_mul, Matrix.mul_sum]
+  simp only [Matrix.sum_apply, Matrix.mul_apply, Matrix.of_apply]
+  rw [Finset.sum_comm]
+  apply Finset.sum_congr rfl
+  intro k hk
+  apply Finset.sum_congr rfl
+  intro l hl
+  apply Finset.sum_congr rfl
+  intro m hm
+  split_ifs <;> simp_all

@@ -205,3 +205,27 @@ theorem Structax.Algebra.positive_definite_through_products
       (Structax.Algebra.invertible_through_products A B hA.isUnit hB.isUnit).2
 
 end Products
+
+/-- Weighted inverse sums factor into two inverses around an ordinary sum. -/
+theorem Structax.Algebra.sum_of_inverses {R n : Type*} [Field R] [Fintype n]
+    [DecidableEq n] (A B : Matrix n n R) (u v : R)
+    (hA : IsUnit A.det) (hB : IsUnit B.det) :
+    u • A⁻¹ + v • B⁻¹ = A⁻¹ * (u • B + v • A) * B⁻¹ := by
+  simp [Matrix.mul_add, Matrix.add_mul, Matrix.mul_assoc,
+    Matrix.mul_nonsing_inv B hB, Matrix.nonsing_inv_mul A hA]
+
+/-- Strict positivity of a scalar spectral function gives a positive definite matrix. -/
+theorem Structax.Algebra.positive_function {𝕜 n : Type*} [RCLike 𝕜]
+    [Fintype n] [DecidableEq n] (U : Matrix n n 𝕜) (d : n → ℝ) (f : ℝ → ℝ)
+    (hU : IsUnit U) (hf : ∀ i, 0 < f (d i)) :
+    (U * Matrix.diagonal (fun i ↦ (f (d i) : 𝕜)) * Uᴴ).PosDef := by
+  exact (Matrix.IsUnit.posDef_star_right_conjugate_iff hU).mpr
+    (Matrix.PosDef.diagonal fun i ↦ RCLike.ofReal_pos.mpr (hf i))
+
+/-- Nonnegative scalar spectral functions preserve positive semidefiniteness. -/
+theorem Structax.Algebra.nonnegative_function {𝕜 n : Type*} [RCLike 𝕜]
+    [Fintype n] [DecidableEq n] (U : Matrix n n 𝕜) (d : n → ℝ) (f : ℝ → ℝ)
+    (hf : ∀ i, 0 ≤ f (d i)) :
+    (U * Matrix.diagonal (fun i ↦ (f (d i) : 𝕜)) * Uᴴ).PosSemidef := by
+  exact (Matrix.PosSemidef.diagonal (fun i ↦
+    RCLike.ofReal_nonneg.mpr (hf i))).mul_mul_conjTranspose_same U

@@ -157,3 +157,11 @@ theorem Structax.Updates.sample_whitened_inverse
   have hp : P * Pᴴ = P := complement_self hW
   rw [← Matrix.mul_assoc P Pᴴ, hp, ← Matrix.mul_assoc S Sᴴ, hS]
   simp [B, Matrix.conjTranspose_nonsing_inv, Matrix.mul_assoc, Matrix.add_mul, Matrix.mul_add]
+
+/-- Partitioning a block grid just groups its indices; it preserves every entry. -/
+theorem Structax.Updates.partition_block {R a b : Type*}
+    (M : Matrix (a ⊕ b) (a ⊕ b) R) :
+    M = Matrix.fromBlocks (M.submatrix Sum.inl Sum.inl) (M.submatrix Sum.inl Sum.inr)
+      (M.submatrix Sum.inr Sum.inl) (M.submatrix Sum.inr Sum.inr) := by
+  ext i j
+  cases i <;> cases j <;> rfl
