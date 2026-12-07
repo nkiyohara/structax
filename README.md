@@ -12,7 +12,7 @@
 [![PyPI](https://img.shields.io/pypi/v/structax)](https://pypi.org/project/structax/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-257de0)](https://pypi.org/project/structax/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-257de0)](https://github.com/nkiyohara/structax/blob/main/LICENSE)
-[![Lean 4: 504/504 rules, 359 theorems](https://img.shields.io/badge/Lean%204-504%2F504%20rules%2C%20359%20theorems-257de0)](https://nkiyohara.github.io/structax/concepts/lean-proofs/)
+[![Lean 4: 526/526 rules, 375 theorems](https://img.shields.io/badge/Lean%204-526%2F526%20rules%2C%20375%20theorems-257de0)](https://nkiyohara.github.io/structax/concepts/lean-proofs/)
 
 **[Documentation](https://nkiyohara.github.io/structax/)** ·
 [Get started](https://nkiyohara.github.io/structax/getting-started/) ·
@@ -88,7 +88,7 @@ rules while the `sx.compute` call stays the same.
 
 ## Why Structax
 
-- **Plans from structure.** A plan is assembled from 504 small rules, such as
+- **Plans from structure.** A plan is assembled from 526 small rules, such as
   `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity and a Cholesky
   factorization. `sx.explain` prints the plan and `sx.cost` its work before anything runs.
 - **Shared work.** Quantities asked for together share their factorizations.
@@ -98,8 +98,8 @@ rules while the `sx.compute` call stays the same.
   refused before it runs, with the options that would work.
 - **Real derivatives.** `sx.compute` works inside `jax.jit`, `jax.grad`, `jax.jvp` and
   `jax.vmap`, and the derivative of a solve is another solve with the same factors.
-- **Proved identities.** All 504 default rules cite a Lean 4 theorem: 492 cite one of
-  the 359 theorems in `lean/`, and 12 cite Mathlib directly.
+- **Proved identities.** All 526 default rules cite a Lean 4 theorem: 514 cite one of
+  the 375 theorems in `lean/`, and 12 cite Mathlib directly.
 
 ## Works with
 

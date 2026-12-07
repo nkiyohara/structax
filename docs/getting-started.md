@@ -123,7 +123,7 @@ stage | flops | stored entries | depth
 factor | 14372 | 4985 | 27
 solve(K, y) | 3194 | 1344 | 31
 logdet(K) | 842 | 439 | 28
-checks | 10870 | 5095 | 100
+checks | 10872 | 5097 | 102
 solve(K, y)
   woodbury  (K)  [update K.terms[1]]
 ```
@@ -160,6 +160,12 @@ cannot answer  solve(K, y)
            woodbury [update K.terms[1]]: unmet Apply
   options  limits=sx.Limits(form=25)
            limits=sx.Limits(form=40000)
+           sx.solve(K, y, method=sx.BiCGSTAB())
+           sx.solve(K, y, method=sx.Chebyshev())
+           sx.solve(K, y, method=sx.FlexibleCG())
+           sx.solve(K, y, method=sx.FlexibleGMRES())
+           sx.solve(K, y, method=sx.BlockCG())
+           sx.solve(K, y, method=sx.BlockGMRES())
            sx.solve(K, y, method=sx.CG())
            sx.solve(K, y, method=sx.MINRES())
            sx.solve(K, y, method=sx.GMRES())

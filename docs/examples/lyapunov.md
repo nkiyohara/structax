@@ -55,7 +55,7 @@ solve(K, y)
 stage | flops | stored entries | depth
 factor | 120000000 | 240001 | 1
 solve(K, y) | 56644001 | 721603 | 12
-checks | 16960457 | 640477 | 85
+checks | 16960459 | 640479 | 87
 ```
 
 **What Structax did.** It recognized the Kronecker sum as a Sylvester operator,

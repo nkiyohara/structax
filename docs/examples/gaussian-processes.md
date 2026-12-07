@@ -65,7 +65,7 @@ stage | flops | stored entries | depth
 factor | 2062265 | 241677 | 18
 solve(K, y) | 497664 | 124929 | 33
 logdet(K) | 4096 | 2049 | 2
-checks | 210995 | 67656 | 89
+checks | 210997 | 67658 | 91
 ```
 
 **What Structax did.** It factored $K$ once with the superfast Schur algorithm,
@@ -294,7 +294,7 @@ stage | flops | stored entries | depth
 factor | 6350212 | 172710 | 69
 solve(K, y) | 10620022 | 144029 | 37
 logdet(K) | 1133 | 704 | 47
-checks | 3037717 | 240940 | 116
+checks | 3037719 | 240942 | 118
 ```
 
 **What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the

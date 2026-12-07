@@ -148,7 +148,7 @@ stage | flops | stored entries | depth
 factor | 353334 | 20002 | 4
 solve(K, y) | 51304 | 21607 | 24
 logdet(K) | 506 | 310 | 12
-checks | 42258 | 11578 | 84
+checks | 42260 | 11580 | 86
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -186,13 +186,13 @@ stage | flops | stored entries | depth
 factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 2 n + 194 | 2 m^2 + 3 n + 198 | 15
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 13 m + 4 n + 7 | 6 m n + 2 m^2 + 14 m + 3 n + 13 | 35
 logdet(K) | 5 m + 8 n + 23 | 3 m + 6 n + 35 | 40
-checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + 2 n + 60 | 17 m n + m^2 + 2 m + n + 79 | 92
+checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + 2 n + 62 | 17 m n + m^2 + 2 m + n + 81 | 94
 m = 40, n = 64
 stage | flops | stored entries | depth
 factor | 25239 | 3590 | 15
 solve(K, y) | 246223 | 19325 | 35
 logdet(K) | 735 | 539 | 40
-checks | 194508 | 45343 | 92
+checks | 194510 | 45345 | 94
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -307,8 +307,8 @@ except sx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 17 input[1].shape[0] + 69 = 447402.3333333333, limit 100000
-  options  limits=sx.Limits(flops=447403)
+  missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 17 input[1].shape[0] + 71 = 447404.3333333333, limit 100000
+  options  limits=sx.Limits(flops=447405)
 ```
 
 The `missing` line gives the cost as a formula and its value. `input[i]` is the `i`-th
@@ -346,6 +346,12 @@ cannot answer  solve(A, y)
   at       A
   missing  lu: forming the matrix needs 160000 entries; the limit is 1920
   options  limits=sx.Limits(form=160000)
+           sx.solve(A, y, method=sx.BiCGSTAB())
+           sx.assume(A, sx.positive_definite) with method=sx.Chebyshev()
+           sx.assume(A, sx.positive_definite) with method=sx.FlexibleCG()
+           sx.solve(A, y, method=sx.FlexibleGMRES())
+           sx.assume(A, sx.positive_definite) with method=sx.BlockCG()
+           sx.solve(A, y, method=sx.BlockGMRES())
            sx.assume(A, sx.positive_definite) with method=sx.CG()
            sx.assume(A, sx.hermitian) with method=sx.MINRES()
            sx.solve(A, y, method=sx.GMRES())

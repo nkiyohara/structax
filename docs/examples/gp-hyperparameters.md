@@ -253,7 +253,7 @@ stage | flops | stored entries | depth
 factor | 82667862 | 1308675 | 11
 solve(K, y) | 1331316 | 49290 | 29
 logdet(K) | 334 | 211 | 21
-checks | 3420128 | 790210 | 92
+checks | 3420130 | 790212 | 94
 ```
 
 Both queries share one Cholesky factorization of the 64 × 64 core: `woodbury` for the
