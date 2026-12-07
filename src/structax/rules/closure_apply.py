@@ -140,7 +140,7 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     if column.dtype != dtype:
         column = kernels.astype(column, dtype=dtype)
     # This solve is shared by all RHS, so its status is shared, not column-aligned.
-    projected = ask(apply(left, column))
+    projected = ask(apply(left, column), columns=False)
     if vector.ndim == 2:
         projected = kernels.reshape(projected, shape=(left.shape[0], 1))
     result = projected * vector
@@ -172,7 +172,8 @@ def apply_selected_kronecker(a: Product, vector: Array, *, choice: int) -> Array
     return ask(apply(reduce(matmul, before), result), columns=True) if before else result
 
 
-@reduction(Apply, batchable=True, proof="Structax.Closure.kron_mulVec")
+# Factor callbacks flatten structural axes with RHS columns, collapsing their status.
+@reduction(Apply, batchable=False, proof="Structax.Closure.kron_mulVec")
 def apply_kron(a: Kronecker, vector: Array) -> Array:
     """(A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid."""
     return a.apply_parts(vector, lambda part, x: ask(apply(part, x)))
@@ -220,7 +221,8 @@ def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
 
 @reduction(
     Apply,
-    batchable=True,
+    # The rank axis is flattened with RHS columns; child statuses are not aligned.
+    batchable=False,
     where=lambda a: thin_parts(a.left) is not None or thin_parts(a.right) is not None,
     forms=lambda a: (
         shapes.Request(_hadamard_lowrank_parts(a)[1], shapes.dense),
@@ -309,6 +311,7 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
 
 @reduction(
     Quad,
+    batchable=True,
     method=Method,
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),
     proof="Matrix.dotProduct_mulVec",

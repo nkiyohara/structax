@@ -164,6 +164,7 @@ def _selection_update(a, choice):
 
 @reduction(
     Apply,
+    batchable=True,
     when=positive_definite,
     choices=lambda a: _selection_update_choices(a.operand),
     proof="Structax.Updates.woodbury",

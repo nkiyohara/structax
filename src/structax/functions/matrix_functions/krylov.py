@@ -188,8 +188,10 @@ def _lanczos_column(a, vector, steps, rtol):
     return value, iterations, converged, valid, error
 
 
+# Mapped callback statuses are reduced across columns by the map region.
 @reduction(
     Apply,
+    batchable=False,
     when=_lanczos_domain,
     method=LanczosFunction,
     proof="Structax.Functions.lanczos_action",

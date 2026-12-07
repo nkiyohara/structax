@@ -113,8 +113,13 @@ def _taylor(action, rhs, bound, method):
     return values, passed
 
 
+# The kernel shares stopping, callback status and iteration counts across columns.
 @reduction(
-    Apply, method=TaylorExp, proof="Structax.SpectralExtra.exp_action", reference=_AL_MOHY_HIGHAM
+    Apply,
+    batchable=False,
+    method=TaylorExp,
+    proof="Structax.SpectralExtra.exp_action",
+    reference=_AL_MOHY_HIGHAM,
 )
 def apply_taylor_exp(a: Applied, vector: Array, method: TaylorExp):
     """Apply exp(A) with scaled Taylor steps and only actions of A."""
@@ -130,8 +135,13 @@ def apply_taylor_exp(a: Applied, vector: Array, method: TaylorExp):
     return guard(values, check(passed, Status.NOT_CONVERGED, per_column=True))
 
 
+# The augmentation norm and stopping decision couple RHS columns.
 @reduction(
-    PhiAction, method=TaylorExp, proof="Structax.SpectralExtra.phi_power", reference=_AL_MOHY_HIGHAM
+    PhiAction,
+    batchable=False,
+    method=TaylorExp,
+    proof="Structax.SpectralExtra.phi_power",
+    reference=_AL_MOHY_HIGHAM,
 )
 def augmented_phi_action(
     a: Operator, right_sides: Array, order: int, vector_rhs: bool, method: TaylorExp

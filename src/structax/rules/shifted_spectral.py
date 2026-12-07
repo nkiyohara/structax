@@ -195,6 +195,7 @@ def diagonalize_reflectives(operators: tuple[Operator, ...]) -> tuple[Operator, 
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, ReflectiveTridiagonal),
     forms=lambda a: (shapes.Request(a.operand, shapes.eigen),),
     proof="Structax.SpectralExtra.reflective_diagonalization",
@@ -209,6 +210,7 @@ def solve_reflective(a: Inverse, forms, vector: Array):
 
 @reduction(
     LeastSquares,
+    batchable=True,
     when=hermitian,
     where=lambda a: not isinstance(a, (Diagonal, Identity)),
     forms=lambda a: (shapes.Request(a, shapes.eigen),),

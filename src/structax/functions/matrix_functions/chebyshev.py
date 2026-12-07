@@ -120,7 +120,8 @@ def _chebyshev_regions(action, vector, *, coefficients):
 def chebyshev_stream(action, vector, *, coefficients): ...
 
 
-@reduction(_ChebyshevBatch, proof="Structax.SpectralExtra.chebyshev")
+# The streaming kernel exposes a scalar callback status for the whole RHS.
+@reduction(_ChebyshevBatch, batchable=False, proof="Structax.SpectralExtra.chebyshev")
 def shared_chebyshev(a: Operator, vector: Array, coefficients, interval):
     """Stream all series through one Chebyshev three-term recurrence."""
     dtype = _cheb_dtype(a, vector, coefficients)
@@ -133,7 +134,8 @@ def shared_chebyshev(a: Operator, vector: Array, coefficients, interval):
     return chebyshev_stream(_cheb_scaled_action(a, interval), vector, coefficients=weights)
 
 
-@reduction(ChebyshevPolynomial, proof="Structax.SpectralExtra.chebyshev")
+# The streaming kernel exposes a scalar callback status for the whole RHS.
+@reduction(ChebyshevPolynomial, batchable=False, proof="Structax.SpectralExtra.chebyshev")
 def read_chebyshev(a: Operator, vector: Array, coefficients, interval, index):
     """Read this polynomial from the shared Chebyshev recurrence."""
     if len(coefficients[index]) == 1:

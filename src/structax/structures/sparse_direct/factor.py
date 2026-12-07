@@ -490,6 +490,7 @@ def _substitution_pattern(rows, cols, n):
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: isinstance(a.operand, SparseTriangular),
     proof="Structax.Sparse.triangular_solve",
     reference=_CHOL,

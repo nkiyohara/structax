@@ -59,6 +59,7 @@ def _is_polar(a):
 
 @reduction(
     Apply,
+    batchable=True,
     where=_is_polar,
     forms=lambda a: (shapes.Request(polar_argument(a)[0], shapes.dense),),
     proof="Structax.PolarWY.polar",
@@ -255,6 +256,7 @@ def _wy_forms(a):
 
 @reduction(
     Apply,
+    batchable=True,
     where=lambda a: _rank_one_steps(a) is not None,
     forms=_wy_forms,
     proof="Structax.PolarWY.wy_append",

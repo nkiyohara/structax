@@ -144,7 +144,8 @@ def _shifted_semiseparable_request(a):
 @reduction(
     Apply,
     where=_has_diagonal_sweep,
-    batchable=True,
+    # Optional chunk arithmetic selects its overflow fallback jointly across RHS columns.
+    batchable=False,
     proof="Structax.Semiseparable.affine_scan_assoc",
     reference=_PARALLEL_SSM,
 )
@@ -158,7 +159,8 @@ def apply_semiseparable_diagonal(
 @reduction(
     Apply,
     where=lambda a: _is_triangle_inverse(a) and _has_chunks(a.operand),
-    batchable=True,
+    # The chunk overflow/residual fallback is selected jointly for all RHS columns.
+    batchable=False,
     proof="Structax.Semiseparable.chunked_triangular_solve",
     reference=_CHUNKED_SSM,
 )
@@ -342,6 +344,7 @@ def shifted_semiseparable_form(a: Sum, forms: Any) -> Operator:
 
 @reduction(
     Query,
+    batchable=True,
     forms=_shifted_semiseparable_request,
     where=lambda q: bool(_shifted_semiseparable_request(q.operator)),
     proof="Structax.Closure.through_a_form",
