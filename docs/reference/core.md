@@ -187,7 +187,7 @@ Quantities of an operator. Nothing is computed until a plan runs.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Query, apply, matrix, solve, lstsq, quad, diagonal, trace, logdet, logabsdet, slogdet, eigvals, svdvals, sample]
+      members: [Query, norm, root, apply, matrix, solve, lstsq, quad, diagonal, trace, logdet, logabsdet, slogdet, eigvals, svdvals, sample]
 
 ::: structax.spectral_decompositions
     options:
@@ -227,7 +227,7 @@ Iterative and randomized methods. They run when explicitly selected or permitted
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Method, Approx, CG, MINRES, GMRES, LSMR, Lanczos, LOBPCG, RandomizedSVD, Hutchinson, HutchPP, XTrace, XDiag, SLQ]
+      members: [QRCholesky, Method, Approx, CG, MINRES, GMRES, LSMR, Lanczos, LOBPCG, RandomizedSVD, Hutchinson, HutchPP, XTrace, XDiag, SLQ]
 
 ::: structax.matrix_functions
     options:
@@ -292,3 +292,53 @@ The knowledge the planner uses. Extend it with your own rules; see
       show_root_heading: false
       heading_level: 3
       members: [rewrite, factorization, reduction, fusion, fact, derivative, tangent, default_rules]
+
+## Selected operators, thin factors and norms
+
+`sx.select(indices, n, distinct=True)` promises that indices are pairwise distinct.
+The plan depends on the promise, and each execution checks it: duplicate or out-of-range
+indices produce `Status.VIOLATED`. A principal selection of a diagonal then remains
+diagonal. Without the promise, repeated rows retain their off-diagonal correlations.
+
+Use `sx.select(slice(start, stop), n)` or `sx.select(range(start, stop), n)` for a static
+contiguous selection. Principal slices retain banded, Toeplitz and semiseparable storage.
+Block-banded slices retain their block storage when both endpoints align with square
+block boundaries. Arrayless constructors use the selected backend; for PyTorch, construct
+static selections inside `with sx.use_backend("torch"):`.
+
+Low-rank matrices remain products of operators. A thin QR on each outer factor, followed
+by an SVD of the small core, serves `svdvals`, `pinv`, `lstsq`, `null_space`, and `norm`
+without forming the full matrix. Sums of low-rank products can concatenate their factors
+when the combined inner dimension stays smaller than the outer dimensions. Forming the
+thin factors and small cores remains subject to `Limits.form`.
+
+`sx.norm(A)` computes the Frobenius norm using scaled sums of squares. It supports stored
+and structured entries, duplicate-coordinate aggregation in `StaticSparse`, disjoint
+blocks, and Kronecker factors. `sx.norm(A, ord=2)` computes the spectral norm. These are
+the only supported orders. General expressions use a dense fallback only when permitted
+by `Limits.form`. The Frobenius derivative uses the normalized operator pairing and is
+undefined at the zero operator.
+
+`sx.root(A)` asks for a square factor `S` with `A = S @ S.H`. For a nonnegative diagonal
+plus a PSD low-rank update with a positive-definite sum,
+`sx.root(A, method=sx.QRCholesky())` explicitly chooses QR
+of stacked square-root factors. It avoids forming the updated Gram matrix before the
+factorization; small singular directions can therefore remain more accurate. Positive
+literal or dynamic scalar term weights scale the stacked rows by their square
+roots. Dynamic weights are checked for real, finite, strictly positive values. The square
+output requires a formation limit of at least `n * n`. The update core may be an identity,
+a promised PSD diagonal, or a positive-definite operator with a square-root form. Retain
+this factorization for subsequent queries with
+`sx.factor(A, serve=lambda K: sx.root(K, method=sx.QRCholesky()), limits=limits)`.
+
+PSD diagonal contractions check real, nonnegative weights, including exact zeros.
+Sampling uses guarded square roots, while derivatives of operator quantities act on
+the original weights. QR-root derivatives differentiate the full covariance in the
+triangular gauge, including nonzero derivatives at zero central weights.
+A sampling factor itself is not differentiable at a zero variance;
+the guarded square root uses a finite zero extension at that boundary.
+
+Vertical diagonal penalties in least squares contribute structured normal equations.
+Right diagonal scaling uses `D⁻¹ lstsq(A, y)` only with invertible `D`, full-column-rank
+`A`, and no global singular-value cutoff. This condition preserves the minimum-norm
+problem; arbitrary rank-deficient designs use the general spectral route.

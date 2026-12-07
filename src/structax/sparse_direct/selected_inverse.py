@@ -41,7 +41,7 @@ from .analysis import (
     _coordinates,
     _inverse_order,
     _pattern,
-    _values,
+    stored_values,
 )
 from .factor import (
     _elimination_work,
@@ -280,7 +280,7 @@ def _contract_entries(a, forms, output_pairs):
                 right_slots.append(q)
                 result_slots.append(slot)
     dtype = working_precision(a)
-    left_values, right_values = _values(left, dtype=dtype), _values(right, dtype=dtype)
+    left_values, right_values = stored_values(left, dtype=dtype), stored_values(right, dtype=dtype)
     rows, cols = zip(*inverse_pairs, strict=True) if inverse_pairs else ((), ())
     selected = _read_entries(parts, rows, cols)
     products = (

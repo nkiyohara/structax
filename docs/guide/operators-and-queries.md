@@ -101,7 +101,7 @@ stage | flops | stored entries
 factor | 35672 | 12185
 solve(K, y) | 8195 | 3645
 logdet(K) | 2044 | 1041
-checks | 23553 | 10075
+checks | 25554 | 11577
 ```
 
 The only matrix formed is the $r \times r$ capacitance matrix, and its Cholesky factor

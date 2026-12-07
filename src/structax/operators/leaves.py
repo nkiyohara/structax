@@ -24,6 +24,8 @@ from .helpers import (
     _checked_indices,
     _matrix_bound,
     _promote,
+    checked_index_data,
+    checked_psd_diagonal,
 )
 
 
@@ -69,8 +71,12 @@ class Diagonal(Leaf):
     def norm_bound(self):
         return kernels.max(kernels.abs(self.values)) if int(self.shape[0]) else 0
 
+    def checked_values(self):
+        """Stored values, checking a nonnegative-diagonal promise when present."""
+        return checked_psd_diagonal(self.values, self.properties)
+
     def matvec(self, x):
-        values = self.values
+        values = self.checked_values()
         if self.orientation in ("adjoint", "conjugate"):
             values = kernels.conj(values)
         return (values if len(x.shape) == 1 else values[:, None]) * x
@@ -221,7 +227,17 @@ class Selection(Leaf):
 
     indices: Array = field(metadata={"coordinate": lambda op: op.n})
     n: int = static()
+    distinct: bool = static(default=False, kw_only=True)
+    interval: tuple[int, int] | None = static(default=None, kw_only=True)
     scalar_type: DType = static(default=None, kw_only=True)
+
+    def __post_init__(self):
+        if type(self.distinct) is not bool:
+            raise TypeError("distinct must be a static boolean promise")
+        if self.interval is not None:
+            start, stop = self.interval
+            if not 0 <= start <= stop <= self.n or stop - start != int(self.indices.shape[0]):
+                raise ValueError("selection interval must match its index count and lie in [0, n]")
 
     @property
     def shape(self):
@@ -231,10 +247,35 @@ class Selection(Leaf):
     def dtype(self):
         return self.scalar_type
 
+    def index_status(self):
+        """Verify bounds and static selection promises without inspecting values on the host."""
+        indices, status = checked_index_data(self.indices, self.n)
+        if not self.distinct and self.interval is None:
+            return status
+        valid = kernels.ones((), dtype="bool", like=indices)
+        if self.distinct and int(indices.shape[0]) > 1:
+            ordered = kernels.sort(indices)
+            valid = valid & kernels.all(kernels.ne(ordered[1:], ordered[:-1]))
+        if self.interval is not None:
+            start, stop = self.interval
+            expected = kernels.arange(indices, n=stop - start) + start
+            valid = valid & kernels.all(kernels.eq(indices, expected))
+        return kernels.maximum(status, check(valid, otherwise=int(Status.VIOLATED)))
+
     def checked_indices(self):
-        """The indices with out-of-range entries replaced by zero, guarded by `VIOLATED`
-        if any entry lies outside [0, n)."""
-        return _checked_indices(self.indices, self.n)
+        """Safe indices guarded by VIOLATED when bounds or promises fail."""
+        indices, _ = checked_index_data(self.indices, self.n)
+        return guard(indices, self.index_status())
+
+    def same_picks(self, other):
+        """The same stored picks and static promises, independently of orientation."""
+        return (
+            isinstance(other, Selection)
+            and self.indices is other.indices
+            and self.n == other.n
+            and self.distinct == other.distinct
+            and self.interval == other.interval
+        )
 
     def norm_bound(self):
         """√(the largest number of times one entry is picked)."""

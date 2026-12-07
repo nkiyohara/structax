@@ -40,6 +40,7 @@ from . import (
     polar_wy,
     rewrites,
     schur,
+    selection_lowrank,
     shapes,
     spectral,
     structured,
@@ -87,6 +88,7 @@ default_rules = Rules(
     + polar_wy.rules
     + lsq_sampling.rules
     + cosine_shifted.rules
+    + selection_lowrank.rules
 )
 
 __all__ = [

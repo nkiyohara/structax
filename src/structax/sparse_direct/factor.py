@@ -55,9 +55,9 @@ from .analysis import (
     _ordering,
     _pattern,
     _stack,
-    _values,
     analyze_sparse,
     static_sparse,
+    stored_values,
 )
 from .kernels import _indices, _sparse_eliminate, _sparse_substitute
 
@@ -126,7 +126,9 @@ def _product_support(left, right):
 
 def _assemble_part(a, dtype, like):
     if isinstance(a, StaticSparse):
-        return k.astype(_values(a, dtype=dtype), dtype=dtype), tuple(zip(*_pattern(a), strict=True))
+        return k.astype(stored_values(a, dtype=dtype), dtype=dtype), tuple(
+            zip(*_pattern(a), strict=True)
+        )
     if isinstance(a, Diagonal):
         return k.astype(a.oriented(a.values), dtype=dtype), tuple((i, i) for i in range(a.shape[0]))
     if isinstance(a, Identity):
@@ -317,7 +319,7 @@ def _ldlt_analysis(a):
 def _factor_columns(a, *, cholesky):
     analysis = analyze_sparse(a) if cholesky else _ldlt_analysis(a)
     dtype = working_precision(a)
-    values = k.astype(_values(a, dtype=dtype), dtype=dtype)
+    values = k.astype(stored_values(a, dtype=dtype), dtype=dtype)
     pattern = _factor_pattern(a, analysis)
     padded, hermitian_status = _verify_hermitian(a, values, pattern)
     padded = k.astype(padded, dtype=dtype)
@@ -442,7 +444,7 @@ def sparse_lu(a: StaticSparse) -> Operator:
     row_order, col_order, analysis = _lu_pattern(a.size[0], rows, cols, a.ordering, a.max_nnz)
     row_position, col_position = _inverse_order(row_order), _inverse_order(col_order)
     dtype = working_precision(a)
-    values = k.astype(_values(a, dtype=dtype), dtype=dtype)
+    values = k.astype(stored_values(a, dtype=dtype), dtype=dtype)
     padded = k.concatenate((values, k.zeros((1,), dtype=dtype, like=values)))
     positions = {
         (row_position[i], col_position[j]): p
@@ -503,7 +505,7 @@ def solve_sparse_triangular(a: Inverse, vector: Array) -> Array:
     positions = {p: slot for slot, p in enumerate(off)}
     reverse_slots = tuple(positions[p] for p in transpose_off)
     rows = tuple(pattern_rows[p] for p in off)
-    values = _values(triangle)
+    values = stored_values(triangle)
     dtype = inexact(values, vector)
     entries, vector = k.astype(values, dtype=dtype), k.astype(vector, dtype=dtype)
     values = k.gather(entries, _indices(off, entries))
@@ -533,7 +535,7 @@ def slogdet_sparse_triangular(a: SparseTriangular) -> tuple[Array, Array]:
     phase_dtype = working_precision(a)
     values = k.astype(ask(diagonal(a)), dtype=phase_dtype)
     absolute = k.abs(values)
-    status = check(k.all(k.isfinite(_values(a))))
+    status = check(k.all(k.isfinite(stored_values(a))))
     phase = k.prod(k.div(values, k.where(absolute > 0, absolute, 1)))
     return guard(phase, status), guard(k.sum(k.log(absolute)), status)
 

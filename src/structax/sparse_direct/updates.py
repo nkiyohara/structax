@@ -26,7 +26,7 @@ from .analysis import (
     _inverse_order,
     _pattern,
     _stack,
-    _values,
+    stored_values,
 )
 from .factor import _rows_of_triangle, _sparse_congruence, _sparse_permutation
 from .kernels import _indices, _sparse_update
@@ -266,7 +266,7 @@ def update_sparse_cholesky_columns(
         rows, cols = _pattern(vector)
         size = vector.shape[1]
         dtype = inexact(lower.values, vector.values, alpha)
-        w = k.astype(_values(vector, dtype=dtype), dtype=dtype)
+        w = k.astype(stored_values(vector, dtype=dtype), dtype=dtype)
         slots = tuple(i * size + j for i, j in zip(rows, cols, strict=True))
         w = k.reshape(k.scatter_add(w, _indices(slots, w), n=n * size), shape=(n, size))
     else:

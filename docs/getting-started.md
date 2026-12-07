@@ -123,7 +123,7 @@ stage | flops | stored entries
 factor | 14372 | 4985
 solve(K, y) | 3395 | 1545
 logdet(K) | 844 | 441
-checks | 9453 | 4075
+checks | 10254 | 4677
 solve(K, y)
   woodbury  (K)  [update K.terms[1]]
 ```

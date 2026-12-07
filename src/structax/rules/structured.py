@@ -695,7 +695,7 @@ def _selection_sandwich(factors):
         and left.orientation in ("adjoint", "transpose")
         and right.orientation in ("plain", "conjugate")
         and left.n == right.n
-        and left.indices is right.indices
+        and left.same_picks(right)
         and all(shapes.diagonal_expression(part) for part in middle)
     )
 

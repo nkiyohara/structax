@@ -1,4 +1,4 @@
-"""Methods for approximate queries.
+"""Explicit algorithms for queries.
 
 By default Structax answers a query exactly, up to rounding. A method from this module
 is used only when you attach it to a query: an iteration, as in
@@ -29,7 +29,9 @@ from .properties import Property, invertible, positive_definite
 
 @dataclass(frozen=True)
 class Method(Structured):
-    """A named way to answer a query approximately."""
+    """A named algorithm, usually approximate unless its class declares ``exact``."""
+
+    exact: ClassVar[bool] = False
 
     preconditioner_requirement: ClassVar[Property] = invertible
 
@@ -478,3 +480,13 @@ class SLQ(Method):
         _check_solver(self)
         if not isinstance(self.derivative, str) or self.derivative not in ("quadrature", "logdet"):
             raise ValueError('SLQ derivative must be "quadrature" or "logdet"')
+
+
+@dataclass(frozen=True)
+class QRCholesky(Method):
+    """Factor a diagonal plus a positive low-rank update by QR of stacked roots.
+
+    This exact method avoids forming the Gram matrix before factorization.
+    """
+
+    exact: ClassVar[bool] = True

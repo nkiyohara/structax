@@ -139,6 +139,24 @@ class Trace(Query):
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
+class Norm(Query):
+    """The Frobenius or spectral norm of an operator."""
+
+    ord: str | int = static(default="fro")
+
+    def result(self, properties: frozenset[Property]):
+        return (), _real_dtype(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class Root(Query):
+    """A square factor S such that operator = S Sᴴ."""
+
+    def result(self, properties: frozenset[Property]):
+        return self.operator.shape, working_precision(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
 class LogDet(Query):
     """`log det operator`, for a positive definite operator."""
 
@@ -421,3 +439,22 @@ def _action_dtype(operator, vector):
     if isinstance(scalar, str) or scalar.kind in "fc" or dtype.kind in "fc":
         return working_precision(operator, vector)
     return np.result_type(scalar, dtype)
+
+
+def norm(a: Operator, ord: str | int = "fro") -> Norm:
+    """The Frobenius (``ord="fro"``) or spectral (``ord=2``) norm.
+
+    Frobenius reductions use scaled sums of squares and stored structure.
+    Other orders are not supported.
+    """
+    if not isinstance(a, Operator):
+        raise TypeError("norm expects a Structax operator")
+    if ord not in ("fro", 2):
+        raise ValueError("norm supports only ord='fro' and ord=2")
+    return Norm(operator=a, ord=ord)
+
+
+def root(a: Operator, *, method: Method | None = None) -> Root:
+    """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
+    _square(a)
+    return Root(operator=a, method=method)
