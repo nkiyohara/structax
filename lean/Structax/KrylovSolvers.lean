@@ -12,14 +12,14 @@ variable {R V W : Type*} [Field R] [AddCommGroup V] [Module R V]
   [AddCommGroup W] [Module R W]
 
 /-- A warm start changes the residual, not the linear system. -/
-theorem warm_start_residual_shift (A : V →ₗ[R] W) (x₀ dx : V) (b : W) :
+lemma warm_start_residual_shift (A : V →ₗ[R] W) (x₀ dx : V) (b : W) :
     A (x₀ + dx) = b ↔ A dx = b - A x₀ := by
   rw [map_add]
   rw [eq_sub_iff_add_eq]
   simp only [add_comm]
 
 /-- Right preconditioning is composition with the inverse equivalence. -/
-theorem right_preconditioned_solve (A : V →ₗ[R] W) (M : V ≃ₗ[R] V) (y : V) (b : W) :
+lemma right_preconditioned_solve (A : V →ₗ[R] W) (M : V ≃ₗ[R] V) (y : V) (b : W) :
     A (M.symm y) = b ↔ (A.comp M.symm.toLinearMap) y = b := Iff.rfl
 
 /-- An invertible left factor does not change a normal equation's zero set. -/

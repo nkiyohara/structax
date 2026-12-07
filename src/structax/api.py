@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, lru_cache
 from html import escape
 from inspect import signature
+from pathlib import Path
 from sys import _getframe
 from time import perf_counter
 from typing import Any, Literal, TypeAlias, TypeVar, overload
@@ -55,6 +56,7 @@ from .properties import Property, positive_definite
 from .queries import Query, matrix, sample, solve
 from .rules import Rule, Rules, core_rules, infer, shapes
 from .rules.shapes import dense as dense_form
+from .serialization import load_or_save_plan, plan_cache_key, register_plan_runtime
 from .structures import semiseparable, tiled
 from .structures.block_banded import rules as block_banded_rules
 from .structures.displacement import rules as displacement_rules
@@ -300,12 +302,12 @@ def compute(
     return plan(queries, rules=rules, limits=limits, check=check)(queries)
 
 
-def unwrap(results: Any) -> Any:
+def unwrap(results: Any, *, mode: str = "raise") -> Any:
     """Unwrap every Result in a tuple, list or mapping, checking each status."""
     if isinstance(results, Result):
-        return results.unwrap()
+        return results.unwrap(mode=mode)
     if isinstance(results, (tuple, list, Mapping)):
-        return map_container(results, lambda _, child: unwrap(child))
+        return map_container(results, lambda _, child: unwrap(child, mode=mode))
     raise TypeError(f"unwrap expects Result leaves; got {type(results).__name__}")
 
 
@@ -319,6 +321,7 @@ def plan(
     tune: bool = False,
     tune_candidates: int = 5,
     tune_repeats: int = 5,
+    cache: str | Path | None = None,
 ) -> "Plan":
     """Plan statically, or explicitly measure feasible policies with ``tune=True``.
 
@@ -326,6 +329,7 @@ def plan(
     and chooses the smallest synchronized median execution time. It never changes
     global settings or the static plan cache. Tune outside JAX transformations;
     the returned plan can subsequently be closed over by ``jax.jit``.
+    When ``cache`` is a directory path, static plans are persisted as versioned JSON.
     """
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
@@ -334,6 +338,16 @@ def plan(
     structure, arrays = split(queries)
     try:
         if not tune:
+            if cache is not None:
+                key = plan_cache_key(structure, limits, check, rules)
+                return load_or_save_plan(
+                    cache,
+                    key,
+                    lambda: _compile(
+                        structure, rules, limits, check, by_name(structure.backend).default_dtype
+                    ),
+                    rules=rules,
+                )
             return _compile(
                 structure, rules, limits, check, by_name(structure.backend).default_dtype
             )
@@ -593,6 +607,7 @@ class Plan:
             inspection._record(self, arrays)
         records, _ = self.call(*strong_arrays(arrays, self.backend, self.graph.structure))
         answers = []
+        known_diagnostics = {f.name for f in fields(Diagnostics) if not f.metadata.get("static")}
         for template, (value, status, measured) in zip(
             self.program.results[: len(records)], records, strict=True
         ):
@@ -602,19 +617,27 @@ class Plan:
                     value,
                     status,
                     Diagnostics(
-                        *(
-                            diagnostics.get(n, float("nan"))
-                            for n in (
-                                "backward_error",
-                                "iterations",
-                                "standard_error",
-                                "error_indicator",
-                            )
-                        )
+                        **{
+                            name: value
+                            for name, value in diagnostics.items()
+                            if name in known_diagnostics
+                        }
                     ),
                 )
             )
         return _pack(queries, iter(answers))
+
+    def compile(self, **kwargs):
+        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
+        if self.backend.name == "jax":
+            import jax
+
+            return jax.jit(self, **kwargs)
+        if self.backend.name == "torch":
+            import torch
+
+            return torch.compile(self, **kwargs)
+        return self
 
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
@@ -1244,6 +1267,9 @@ def inspect() -> Iterator[InspectionReport]:
     finally:
         _inspection.reset(token)
         inspection._inputs.clear()
+
+
+register_plan_runtime(Plan, default_rules)
 
 
 __all__ = [

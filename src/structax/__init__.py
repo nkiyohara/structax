@@ -11,7 +11,7 @@ points. `sx.rules` is the extension interface.
 """
 
 from . import ir, rules
-from .answers import Diagnostics, Result, Status
+from .answers import Diagnostics, Result, Status, ok, status
 from .api import (
     InspectionReport,
     Plan,
@@ -53,6 +53,12 @@ from .methods import (
     MINRES,
     SLQ,
     Approx,
+    BiCGSTAB,
+    BlockCG,
+    BlockGMRES,
+    Chebyshev,
+    FlexibleCG,
+    FlexibleGMRES,
     Hutchinson,
     HutchPP,
     Lanczos,
@@ -67,6 +73,7 @@ from .methods import (
 from .operators import (
     Factored,
     Operator,
+    PositiveScalar,
     banded,
     batched,
     block,
@@ -92,6 +99,7 @@ from .operators import (
     orthonormal,
     permutation,
     pinv,
+    positive,
     power,
     product,
     select,
@@ -108,9 +116,12 @@ from .preconditioning import (
     ADI,
     GraphProbing,
     adaptive_nystrom,
+    block_jacobi_preconditioner,
     block_schur_preconditioner,
     chan_preconditioner,
     color_graph,
+    ic0_preconditioner,
+    kronecker_nearest_preconditioner,
     lazy_nystrom,
     probe_sparse,
     strang_preconditioner,
@@ -151,8 +162,22 @@ from .queries import (
     trace,
 )
 from .rules import Rules
+from .rules.condition import cond, rcond
+from .rules.randnla import (
+    cur_decomposition,
+    interpolative_decomposition,
+    nystrom_operator,
+    randomized_svd_operator,
+)
 from .rules.shifted_spectral import cosine, det_poly, reflective_tridiagonal, shifted_solves
-from .serialization import load_operator, plan_summary, save_operator, save_plan_metadata
+from .serialization import (
+    load_operator,
+    load_plan,
+    plan_summary,
+    save_operator,
+    save_plan,
+    save_plan_metadata,
+)
 from .structures.block_banded import (
     CyclicReduction,
     block_banded,
@@ -206,6 +231,8 @@ __all__ = [
     # Operators
     "Operator",
     "Factored",
+    "PositiveScalar",
+    "positive",
     "SparseAnalysis",
     "SparseOrdering",
     "dense",
@@ -294,6 +321,8 @@ __all__ = [
     "positive_definite",
     # Queries
     "Query",
+    "cond",
+    "rcond",
     "norm",
     "root",
     "apply",
@@ -329,6 +358,12 @@ __all__ = [
     "GMRES",
     "LSMR",
     "MINRES",
+    "BiCGSTAB",
+    "Chebyshev",
+    "FlexibleCG",
+    "FlexibleGMRES",
+    "BlockCG",
+    "BlockGMRES",
     "Lanczos",
     "LanczosFunction",
     "TaylorExp",
@@ -340,6 +375,13 @@ __all__ = [
     "Nystrom",
     "PivotedCholesky",
     "RandomizedSVD",
+    "block_jacobi_preconditioner",
+    "kronecker_nearest_preconditioner",
+    "ic0_preconditioner",
+    "randomized_svd_operator",
+    "nystrom_operator",
+    "interpolative_decomposition",
+    "cur_decomposition",
     "strang_preconditioner",
     "chan_preconditioner",
     "block_schur_preconditioner",
@@ -361,11 +403,15 @@ __all__ = [
     "factor",
     "to_dense",
     "unwrap",
+    "status",
+    "ok",
     "explain",
     "cost",
     "inspect",
     "save_operator",
     "load_operator",
+    "save_plan",
+    "load_plan",
     "plan_summary",
     "save_plan_metadata",
     "use_backend",

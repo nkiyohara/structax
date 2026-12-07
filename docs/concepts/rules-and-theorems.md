@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 504 default rules, each one fact of numerical linear algebra,
+Structax has 526 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 492 cite one of the
-359 theorems in the Structax library under `lean/`, and 12 cite
+row of this page. Each rule cites a Lean 4 theorem: 514 cite one of the
+375 theorems in the Structax library under `lean/`, and 12 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -11,12 +11,12 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
-| `rewrite` | 20 | Offers an equal expression to choose from |
+| `rewrite` | 22 | Offers an equal expression to choose from |
 | `factorization` | 97 | Computes an equal operator of a named form |
-| `reduction` | 250 | Answers a query from smaller queries |
+| `reduction` | 268 | Answers a query from smaller queries |
 | `fact` | 62 | Infers a property |
-| `derivative` | 38 | Gives the cotangent of a query |
-| `tangent` | 37 | Gives the tangent of a query |
+| `derivative` | 39 | Gives the cotangent of a query |
+| `tangent` | 38 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -26,6 +26,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.AlgebraExtra` | 6 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.Closure` | 61 |
+| `Structax.ConditionNumber` | 5 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 19 |
 | `Structax.Diagonal` | 1 |
@@ -33,12 +34,15 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Estimators` | 3 |
 | `Structax.Functions` | 11 |
 | `Structax.Hierarchical` | 10 |
+| `Structax.InverseCancellation` | 2 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
 | `Structax.Krylov` | 6 |
+| `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
 | `Structax.PolarWY` | 6 |
 | `Structax.Preconditioning` | 4 |
+| `Structax.RandNLA` | 1 |
 | `Structax.SamplingLsq` | 4 |
 | `Structax.Schur` | 6 |
 | `Structax.SelectionLowRank` | 19 |
@@ -134,6 +138,14 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_inverse_graph` | reduction | Approximate the inverse diagonal by probing the coefficient's graph. | `Structax.Preconditioning.probe_inverse` |
 | `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
 | `inverse_graph_tangent` | tangent | Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves. | `Structax.Preconditioning.probe_inverse_pullback` |
+
+## `structax.rules.cancellation`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `cancel_inverse_product_query` | reduction | Cancel a general inverse pair while checking its determinant with planned work. | `Structax.InverseCancellation.cancel_inverse_product` |
+| `cancel_inverse_product` | rewrite | Cancel adjacent inverse factors, retaining a runtime invertibility certificate. | `Structax.InverseCancellation.cancel_inverse_product` |
+| `cancel_inverse_root_factor` | rewrite | Cancel a root or adjoint against an inverse root product or Gram product. | `Structax.InverseCancellation.cancel_inverse_root_factor` |
 
 ## `structax.rules.closure_apply`
 
@@ -244,6 +256,18 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
 | `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Updates.woodbury` |
 
+## `structax.rules.condition`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `cond_diagonal` | reduction | A diagonal's condition number is its largest magnitude divided by its smallest. | `Structax.ConditionNumber.cond_diagonal` |
+| `cond_hager_higham` | reduction | Estimate κ₁ from actions and adjoint solves, sharing the planner's saved factors. | `Structax.ConditionNumber.cond_lower_bound_one` |
+| `cond_hager_higham_hermitian` | reduction | A Hermitian operator shares its forward and adjoint estimator actions. | `Structax.ConditionNumber.cond_lower_bound_one` |
+| `cond_identity` | reduction | The identity has condition number one in every induced norm. | `Structax.ConditionNumber.cond_identity_eq_one` |
+| `cond_kronecker` | reduction | Induced 1- and 2-norm condition numbers multiply across Kronecker factors. | `Structax.ConditionNumber.cond_kronecker_mul` |
+| `cond_spectral` | reduction | The spectral condition number is the ratio of extreme singular values. | `Structax.ConditionNumber.cond_diagonal` |
+| `cond_unitary` | reduction | A unitary operator has spectral condition number one. | `Structax.ConditionNumber.cond_unitary_eq_one` |
+
 ## `structax.rules.derivatives`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -325,13 +349,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `orthonormal_is_isometry` | fact | A matrix with orthonormal columns is an isometry. | `Structax.Algebra.orthonormal_isometry` |
 | `positive_definite_function` | fact | Real powers and square roots preserve a strictly positive spectrum. | `Structax.Algebra.positive_function` |
 | `positive_definite_stack` | fact | A stack of blocks is positive definite when its blocks are. | `Structax.Structured.stack_property` |
-| `positive_definite_sum` | fact | A sum with positive literal weights is positive definite when every term is positive semidefinite and at least one is positive definite. | `Structax.Algebra.posDef_weighted_sum` |
+| `positive_definite_sum` | fact | A sum with positive weights is positive definite when every term is positive semidefinite and at least one is positive definite. | `Structax.Algebra.posDef_weighted_sum` |
 | `positive_definite_through_products` | fact | A ⊗ B and A ⊕ B are positive definite when A and B are. | `Structax.Algebra.positive_definite_through_products` |
 | `positive_hermitian_function` | fact | Exponential and hyperbolic cosine are strictly positive on the real spectrum. | `Structax.Algebra.positive_function` |
 | `positive_semidefinite_congruence` | fact | X D Xᴴ is positive semidefinite when D is. | `Structax.Algebra.posSemidef_congruence` |
 | `positive_semidefinite_sqrt` | fact | Square roots preserve a nonnegative spectrum. | `Structax.Algebra.nonnegative_function` |
 | `positive_semidefinite_stack` | fact | A stack of blocks is positive semidefinite when its blocks are. | `Structax.Structured.stack_property` |
-| `positive_semidefinite_sum` | fact | A sum with positive literal weights is positive semidefinite when every term is. | `Structax.Algebra.posSemidef_weighted_sum` |
+| `positive_semidefinite_sum` | fact | A sum with positive weights is positive semidefinite when every term is. | `Structax.Algebra.posSemidef_weighted_sum` |
 | `positive_semidefinite_through_products` | fact | A ⊗ B and A ⊕ B are positive semidefinite when A and B are. | `Structax.Algebra.positive_semidefinite_through_products` |
 | `real_diagonal_hermitian` | fact | A real diagonal matrix is Hermitian. | `Structax.Spectral.diagonal_hermitian` |
 | `sine_properties` | fact | The discrete sine transform DST-I is real, orthogonal and symmetric, so it is unitary and Hermitian. | `Structax.Structured.sine_unitary_symmetric` |
@@ -404,11 +428,18 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `generalized_minimal_residual` | reduction | A⁻¹ b by restarted GMRES, preconditioned on the right. | `Structax.Krylov.generalized_minimal_residual` |
 | `lanczos_eigenvalues` | reduction | The k extreme eigenvalues of a Hermitian operator by Lanczos iteration from a starting vector drawn with the query's key. | `Structax.Spectral.lanczos_eigenpairs` |
 | `lanczos_singular_values` | reduction | The k largest singular values of A, as the square roots of the eigenvalues of Aᴴ A found by Lanczos iteration. | `Structax.Spectral.eigvals_gram` |
-| `least_squares_minimal_residual` | reduction | The minimum-norm least-squares solution by LSMR, from products with A and Aᴴ. | `Structax.Krylov.least_squares_minimal_residual` |
+| `least_squares_minimal_residual` | reduction | The minimum-norm least-squares solution by LSMR, from products with A and Aᴴ. | `Structax.KrylovSolvers.right_preconditioned_lsmr_normal` |
 | `lobpcg_eigenvalues` | reduction | The k extreme eigenvalues of a Hermitian operator by LOBPCG. | `Structax.Spectral.lobpcg_eigenpairs` |
 | `logdet_slq` | reduction | log det A = tr log A = E[zᴴ log(A) z], and zᴴ log(A) z ≈ ‖z‖² Σ wᵢ log θᵢ, the Gauss quadrature from `steps` Lanczos steps started at z. | `Structax.Spectral.logdet_slq` |
 | `randomized_singular_values` | reduction | Estimate the leading singular values by factoring the operator's projection. | `Structax.Dense.svd` |
 | `shared_krylov` | reduction | Batch coefficient actions across independent Krylov columns. | `Structax.Krylov.shared_action` |
+| `shared_shifted_gmres` | reduction | Share an unrestarted Arnoldi basis when every requested budget fits the restart. | `Structax.KrylovSolvers.shifted_operator_identity` |
+| `solve_bicgstab` | reduction |  | `Structax.KrylovSolvers.bicgstab_exact_solution` |
+| `solve_block_cg` | reduction |  | `Structax.KrylovSolvers.block_cg_residual` |
+| `solve_block_gmres` | reduction |  | `Structax.KrylovSolvers.block_gmres_residual` |
+| `solve_chebyshev` | reduction |  | `Structax.KrylovSolvers.chebyshev_residual_identity` |
+| `solve_flexible_cg` | reduction |  | `Structax.KrylovSolvers.flexible_cg_residual` |
+| `solve_flexible_gmres` | reduction |  | `Structax.KrylovSolvers.flexible_gmres_residual` |
 | `solve_minres` | reduction | A⁻¹ b by MINRES with a positive definite preconditioner and a true residual check. | `Structax.Krylov.minres_rotation` |
 | `trace_hutchinson` | reduction | tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over the probes. | `Structax.Estimators.trace_hutchinson` |
 | `trace_hutchpp` | reduction | tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the range of A S, with S a third of the probes; the first term is exact and the second is Hutchinson's estimate from another third. | `Structax.Estimators.control_variate` |
@@ -450,6 +481,16 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `apply_polar` | reduction | Apply the thin polar factor U Vᴴ of X without forming its Gram matrix. | `Structax.PolarWY.polar` |
 | `trace_sqrt_gram` | reduction | The trace of the square root of a Gram matrix is the sum of the singular values. | `Structax.PolarWY.trace_sqrt_gram` |
 | `polar_tangent` | tangent | Solve the polar Sylvester equation in the held singular bases. | `Structax.PolarWY.sylvester` |
+
+## `structax.rules.randnla`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `trace_log_slq_pullback` | derivative | Differentiate the same fixed-key log quadrature through the operand. | `Structax.Derivatives.log_gauss_quadrature` |
+| `shared_lanczos` | reduction | Reuse one Lanczos projection for log determinant variants with the same key. | `Structax.Spectral.logdet_slq` |
+| `shared_probes` | reduction | Share the probe block and its image, retaining each query’s diagnostics. | `Structax.RandNLA.shared_probe_linearity` |
+| `trace_log_slq` | reduction | Estimate tr(log A) with the same quadrature as logdet(A). | `Structax.Spectral.logdet_slq` |
+| `trace_log_slq_tangent` | tangent | Forward variation of the same fixed-key log quadrature. | `Structax.Derivatives.log_gauss_quadrature` |
 
 ## `structax.rules.rewrites`
 

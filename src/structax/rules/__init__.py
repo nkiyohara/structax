@@ -1,8 +1,11 @@
 """Rules: what Structax knows, as data.
 
     rewrites                equal expressions the planner may choose between
+    cancellation            inverse-factor and root-factor cancellations
     factorizations          operators rewritten as products of easy parts
     closure                 how each query passes through each way of building an operator
+    condition               matrix-free condition number and reciprocal condition rules
+    randnla                 randomized low-rank builders and shared probe/Krylov fusion
     structured              circulant, Toeplitz and banded matrices, transforms, and stacks
     schur                   Schur and Hessenberg reductions and Sylvester solves
     kron_block              block diagonalization and one-axis low-rank Kronecker updates
@@ -29,7 +32,9 @@ it and the IR helpers here. A rule body computes with
 """
 
 from . import (
+    cancellation,
     closure,
+    condition,
     derivatives,
     factorizations,
     facts,
@@ -42,6 +47,7 @@ from . import (
     norms,
     periodic_circulant,
     polar_wy,
+    randnla,
     rewrites,
     sampling,
     schur,
@@ -93,6 +99,9 @@ core_rules = Rules(
     + lowrank.rules
     + norms.rules
     + soundness.rules
+    + cancellation.rules
+    + condition.rules
+    + randnla.rules
 )
 
 __all__ = [

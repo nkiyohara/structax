@@ -63,7 +63,13 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
         return False
 
     with factory:
-        result = choose(a, accept, source_properties=engine.properties(a))
+        result = choose(
+            a,
+            accept,
+            source_properties=engine.properties(a),
+            limits=limits,
+            iterations=method.max_iterations or 10 * int(a.shape[0]),
+        )
     if result is None:
         return None, PreconditionerChoice(None, tuple(skipped))
     fn, matrix = result

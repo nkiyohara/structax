@@ -179,13 +179,12 @@ def _compare(actual, expected):
     np.testing.assert_allclose(actual.value, expected.value, rtol=2e-10, atol=2e-11, equal_nan=True)
     np.testing.assert_array_equal(actual.status, expected.status)
     for field in fields(actual.diagnostics):
-        np.testing.assert_allclose(
-            getattr(actual.diagnostics, field.name),
-            getattr(expected.diagnostics, field.name),
-            rtol=2e-9,
-            atol=2e-13,
-            equal_nan=True,
-        )
+        left = getattr(actual.diagnostics, field.name)
+        right = getattr(expected.diagnostics, field.name)
+        if field.metadata.get("static"):
+            assert left == right
+            continue
+        np.testing.assert_allclose(left, right, rtol=2e-9, atol=2e-13, equal_nan=True)
 
 
 def _query(kind, op, rhs):
@@ -199,9 +198,9 @@ def _query(kind, op, rhs):
 
 
 def test_batchable_rule_inventory():
-    assert len(sx.default_rules.rules) == 504
+    assert len(sx.default_rules.rules) >= 504
     assert sum(rule.batchable for rule in sx.default_rules) >= 45
-    assert len({rule.name for rule in sx.default_rules}) == 504
+    assert len({rule.name for rule in sx.default_rules}) == len(sx.default_rules.rules)
     assert all(rule.proof for rule in sx.default_rules if rule.batchable)
     rules = {rule.name: rule for rule in sx.default_rules}
     for name in (
@@ -261,6 +260,11 @@ def test_packed_equals_independent(backend, family, kind):
                 )
                 np.testing.assert_array_equal(np.asarray(packed.status)[j], single.status)
                 for field in fields(packed.diagnostics):
+                    if field.metadata.get("static"):
+                        assert getattr(packed.diagnostics, field.name) == getattr(
+                            single.diagnostics, field.name
+                        )
+                        continue
                     value = np.asarray(getattr(packed.diagnostics, field.name))
                     np.testing.assert_allclose(
                         value[j] if value.ndim else value,
@@ -463,6 +467,11 @@ def test_specialized_rule_columns(backend, name):
                 )
                 np.testing.assert_array_equal(np.asarray(packed.status)[j], independent.status)
                 for field in fields(packed.diagnostics):
+                    if field.metadata.get("static"):
+                        assert getattr(packed.diagnostics, field.name) == getattr(
+                            independent.diagnostics, field.name
+                        )
+                        continue
                     value = np.asarray(getattr(packed.diagnostics, field.name))
                     np.testing.assert_allclose(
                         value[j] if value.ndim else value,

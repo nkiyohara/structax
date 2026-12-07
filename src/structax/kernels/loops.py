@@ -576,7 +576,8 @@ def lsmr(
     """LSMR for the minimum-norm least-squares solution, from the actions of A and Aᴴ,
     column by column. Stops when ‖r‖ ≤ atol + rtol (‖b‖ + ‖A‖ ‖x‖) or
     ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖, measured again from the actions after the
-    recurrence, with ‖A‖ estimated from below. D. C.-L. Fong and M. Saunders (2011)."""
+    recurrence, with ‖A‖ estimated from below. D. C.-L. Fong and M. Saunders (2011).
+    Proved in `Structax.Krylov.least_squares_minimal_residual`."""
 
 
 class Ritz(NamedTuple):

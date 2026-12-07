@@ -1,6 +1,6 @@
 """Values, instructions, regions and programs."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .. import kernels
@@ -28,6 +28,7 @@ class Value:
     guards: tuple["Value", ...] = ()
     per_column: bool = False
     repeats: tuple[int | Poly, ...] = ()
+    source: "Value | None" = field(default=None, repr=False)
 
     def __add__(self, other):
         return kernels.add(self, other)

@@ -276,7 +276,7 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
         sx.trace(a, method=methods[0], key=seed),
         sx.diagonal(a, method=methods[1], key=seed),
     )
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
     answers = plan(queries)
     separate = [sx.plan(q, limits=sx.Limits(form=0)) for q in queries]
@@ -298,9 +298,7 @@ def test_slq_variants_share_krylov(backend):
     method = sx.SLQ(4, steps=5)
     seed = key(10)
     queries = (sx.logdet(a, method=method, key=seed), sx.slogdet(a, method=method, key=seed))
-    plan = sx.plan(
-        queries, rules=sx.rules.default_rules.extend(*randnla.rules), limits=sx.Limits(form=0)
-    )
+    plan = sx.plan(queries, rules=sx.rules.default_rules, limits=sx.Limits(form=0))
     answers = plan(queries)
     np.testing.assert_allclose(host(answers[0].value), host(answers[1].value[1]))
     assert flops(plan) < sum(flops(sx.plan(q, limits=sx.Limits(form=0))) for q in queries)
@@ -354,7 +352,7 @@ def test_trace_log_and_logdet_share_projection(backend):
         sx.trace(sx.log(a), method=settings, key=seed),
         sx.logdet(a, method=settings, key=seed),
     )
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
     trace, determinant = plan(queries)
     np.testing.assert_allclose(host(trace.value), host(determinant.value))
@@ -400,7 +398,7 @@ def test_ic0_dynamic_sparse_and_nonzero_incomplete_residual(backend):
 
 
 def test_trace_log_slq_jax_derivative():
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     with jax.enable_x64():
 
         def loss(t):
@@ -442,7 +440,7 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
         sx.trace(a, method=sx.Hutchinson(4), key=key(1)),
         sx.diagonal(a, method=sx.Hutchinson(5), key=key(2)),
     )
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
     assert "shared_probes" not in plan.explain()
     for q, result in zip(queries, plan(queries), strict=True):
@@ -477,7 +475,7 @@ def test_cost_ranks_all_prefix_candidates_and_forwards_target():
 
 
 def test_joint_slq_logdet_derivatives_match_separate():
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     with jax.enable_x64():
 
         def loss(t, joint):
@@ -514,7 +512,7 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
             sx.trace(a, method=sx.Hutchinson(6), key=seed),
             sx.diagonal(a, method=sx.Hutchinson(6), key=seed),
         )
-        joint = sx.plan(queries, rules=sx.rules.default_rules.extend(*randnla.rules))
+        joint = sx.plan(queries, rules=sx.rules.default_rules)
         separate = tuple(sx.plan(q) for q in queries)
         calls.clear()
         joint(queries)
@@ -527,7 +525,7 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
 
 @pytest.mark.parametrize("exchangeable", [False, True])
 def test_joint_probe_gradients_match_separate(exchangeable):
-    rules = sx.rules.default_rules.extend(*randnla.rules)
+    rules = sx.rules.default_rules
     with jax.enable_x64():
         fixed = jnp.asarray(np.random.default_rng(6).normal(size=(9, 9)))
         fixed = fixed @ fixed.T + jnp.eye(9)

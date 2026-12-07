@@ -30,6 +30,8 @@ from ..methods import (
     LOBPCG,
     MINRES,
     Approx,
+    BlockGMRES,
+    FlexibleGMRES,
     Method,
     Nystrom,
     PivotedCholesky,
@@ -950,8 +952,8 @@ class _Search:
         if setting is None or isinstance(setting, Operator):
             return setting, None
         if isinstance(setting, (Nystrom, PivotedCholesky)):
-            if not isinstance(method, (CG, MINRES, LOBPCG)):
-                raise Unsupported(f"use {type(setting).__name__} with CG, MINRES or LOBPCG")
+            if not isinstance(method, (CG, MINRES, GMRES, FlexibleGMRES, BlockGMRES, LOBPCG)):
+                raise Unsupported(f"use {type(setting).__name__} with CG, MINRES, GMRES or LOBPCG")
             return self._named_preconditioner(a, setting)
         if callable(setting):
             matrix = setting(a)

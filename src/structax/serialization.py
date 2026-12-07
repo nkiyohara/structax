@@ -370,12 +370,29 @@ __all__ = ["load_operator", "plan_summary", "save_operator", "save_plan_metadata
 
 
 _PLAN_VERSION = 1
+_PLAN_RUNTIME: dict[str, object] = {}
+
+
+def register_plan_runtime(plan_cls, default_rules) -> None:
+    """Bind the Plan constructor and default rules without creating an import cycle."""
+    _PLAN_RUNTIME["Plan"] = plan_cls
+    _PLAN_RUNTIME["default_rules"] = default_rules
+
+
+def _plan_cls():
+    plan_cls = _PLAN_RUNTIME.get("Plan")
+    if plan_cls is None:
+        import_module("structax")
+        plan_cls = _PLAN_RUNTIME["Plan"]
+    return plan_cls
 
 
 def _plan_rules(rules):
     if rules is None:
-        from .api import default_rules
-
+        default_rules = _PLAN_RUNTIME.get("default_rules")
+        if default_rules is None:
+            import_module("structax")
+            default_rules = _PLAN_RUNTIME["default_rules"]
         return default_rules
     return rules
 
@@ -564,7 +581,7 @@ def save_plan(plan, path):
     compiled instructions, selected candidates and derivative metadata; loading
     neither explores candidates nor repeats planner search.
     """
-    from .api import Plan
+    Plan = _plan_cls()
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
@@ -584,9 +601,10 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
-    from .api import Plan
     from .planner.assemble import Assembled, check_limits
     from .planner.structure import Structure
+
+    Plan = _plan_cls()
 
     rules = _plan_rules(rules)
     try:

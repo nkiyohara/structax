@@ -475,8 +475,16 @@ class Fragments:
             normal_residual = action(a.H, b - ax, adjoint=True)
             error = checks.least_squares_error(ax, normal_residual, result.value, b, a.norm_bound())
         else:
-            error = checks.backward_error(ax, result.value, b, a.norm_bound())
+            error, residual_norm, rhs_norm = checks.backward_error_metrics(
+                ax, result.value, b, a.norm_bound()
+            )
         diagnostics = (*result.diagnostics, ("backward_error", error))
+        if not least_squares:
+            diagnostics = (
+                *diagnostics,
+                ("residual_norm", residual_norm),
+                ("rhs_norm", rhs_norm),
+            )
         if query.method is None:
             cutoff = checks.tolerance(max(a.shape, key=int), result.value.dtype)
             valid = check(error <= cutoff, per_column=True)

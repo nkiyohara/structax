@@ -37,7 +37,7 @@ theorem cond_lower_bound_one {M : Type*} [Monoid M] (N : M → ℝ)
   simpa [condition, hi, hn] using h
 
 /-- Scaling the matrix and inverse by reciprocal nonzero real magnitudes cancels. -/
-theorem cond_scale_invariant {M : Type*} [MulAction ℝ M]
+lemma cond_scale_invariant {M : Type*} [MulAction ℝ M]
     (N : M → ℝ) (hN : ∀ c A, N (c • A) = |c| * N A)
     (c : ℝ) (hc : c ≠ 0) (A B : M) :
     condition N (c • A) (c⁻¹ • B) = condition N A B := by

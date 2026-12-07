@@ -1,11 +1,12 @@
 """Shrinking inverse-factor identities with retained singularity checks."""
 
+from dataclasses import fields
 from functools import reduce
 from operator import matmul
 
 from .. import kernels
-from ..fields import map_leaves
-from ..ir import ask, guard, verify
+from ..fields import Structured, array_leaves, map_leaves
+from ..ir import Value, ask, guard, verify
 from ..operators import (
     Dense,
     Diagonal,
@@ -17,7 +18,6 @@ from ..operators import (
     Triangular,
     identity_like,
     inv,
-    same,
 )
 from ..properties import invertible
 from ..queries import Query, slogdet
@@ -31,17 +31,61 @@ def _invertible(a):
     return a.shape[0] == a.shape[1] and invertible in properties_of(a)
 
 
+def _same_values(a, b) -> bool:
+    """Structural equality up to status guards on shared symbolic operands."""
+
+    def equal(left, right):
+        if left is right:
+            return True
+        if isinstance(left, Value) and isinstance(right, Value):
+            left_src = left.source if left.source is not None else left
+            right_src = right.source if right.source is not None else right
+            return left_src is right_src
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, Structured):
+            return all(
+                getattr(left, f.name) == getattr(right, f.name)
+                if f.metadata.get("static")
+                else equal(getattr(left, f.name), getattr(right, f.name))
+                for f in fields(left)
+            )
+        if isinstance(left, tuple):
+            return len(left) == len(right) and all(equal(x, y) for x, y in zip(left, right))
+        if hasattr(left, "shape") and hasattr(left, "dtype"):
+            return False
+        return left == right
+
+    return equal(a, b)
+
+
+def _carry_guards(operator, *sources):
+    statuses = tuple(
+        dict.fromkeys(
+            g
+            for src in sources
+            for leaf in array_leaves(src)
+            if isinstance(leaf, Value)
+            for g in leaf.guards
+        )
+    )
+    if not statuses:
+        return operator
+    unit = guard(kernels.constant(value=1, dtype=operator.dtype), *statuses)
+    return operator * unit
+
+
 def _pairs(a, *, promised=True):
     for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
         if (
             isinstance(left, Inverse)
-            and same(left.operand, right)
+            and _same_values(left.operand, right)
             and (not promised or _invertible(right))
         ):
             yield i, right
         elif (
             isinstance(right, Inverse)
-            and same(left, right.operand)
+            and _same_values(left, right.operand)
             and (not promised or _invertible(left))
         ):
             yield i, left
@@ -116,7 +160,7 @@ def cancel_inverse_product(a: Product):
         if _stored_certificate(part):
             valid = _certificate(part, _nonsingular(part))
             unit = guard(kernels.constant(value=1, dtype=a.dtype), valid)
-            yield _replace_pair(a, i) * unit
+            yield _carry_guards(_replace_pair(a, i) * unit, a.factors[i], a.factors[i + 1])
 
 
 def _general_choices(a):
@@ -152,14 +196,14 @@ def _root_pairs(a):
             if not isinstance(coefficient, Product) or len(coefficient.factors) != 2:
                 continue
             first, second = coefficient.factors
-            if first.shape[0] != first.shape[1] or not same(first.H, second):
+            if first.shape[0] != first.shape[1] or not _same_values(first.H, second):
                 continue
             if not (_invertible(first) or _invertible(inverse.operand)):
                 continue
-            if on_left and same(other, first):
-                replacement = inv(second)
-            elif not on_left and same(other, second):
-                replacement = inv(first)
+            if on_left and _same_values(other, first):
+                replacement = _carry_guards(inv(second), first, other)
+            elif not on_left and _same_values(other, second):
+                replacement = _carry_guards(inv(first), second, other)
             else:
                 continue
             if isinstance(inverse.operand, Factored):
@@ -189,8 +233,8 @@ def cancel_inverse_root_factor(a: Product):
         if part.shape[0] != part.shape[1]:
             continue
         neighbours = a.factors[max(0, i - 1) : i] + a.factors[i + 2 : i + 3]
-        if any(isinstance(p, Inverse) and same(p.operand, part.H) for p in neighbours):
-            yield _replace_pair(a, i)
+        if any(isinstance(p, Inverse) and _same_values(p.operand, part.H) for p in neighbours):
+            yield _carry_guards(_replace_pair(a, i), a.factors[i], a.factors[i + 1])
 
 
 rules = (cancel_inverse_product, cancel_inverse_product_query, cancel_inverse_root_factor)

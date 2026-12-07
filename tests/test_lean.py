@@ -352,7 +352,7 @@ def test_the_library_declares_the_wave_five_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 359
+    assert len(lean().theorems(LEAN)) == 375
 
 
 MATHLIB_PROOFS = {
@@ -371,7 +371,7 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 504
+    assert len(rules) == 526
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [
@@ -851,13 +851,13 @@ def test_lean_checks_every_rule_reference(lean_library, tmp_path):
 @pytest.mark.slow
 def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
     names = sorted(lean().theorems(LEAN))
-    assert len(names) == 359
+    assert len(names) == 375
     assert WAVES_TWO_TO_FOUR <= set(names)
     source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
     generated = lean().Proof((), (), source)
     result = check_lean(generated, tmp_path / "Axioms.lean")
     assert result.returncode == 0, result.stdout + result.stderr
-    lines = result.stdout.splitlines()
+    lines = re.sub(r"\n ", " ", result.stdout).splitlines()
     assert len(lines) == len(names)
     for name, line in zip(names, lines, strict=True):
         assert line.startswith(f"'{name}' ")

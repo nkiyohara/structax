@@ -118,6 +118,11 @@ class Builder:
             )
             if op == "guard":
                 guards = tuple(dict.fromkeys(operands[1:]))
+            source = (
+                (operands[0].source if operands[0].source is not None else operands[0])
+                if op == "guard" and not per_column and isinstance(operands[0], Value)
+                else None
+            )
             repeats = deepest_repeats(dependencies(operands))
             outputs = tuple(
                 Value(
@@ -129,6 +134,7 @@ class Builder:
                         declaration.per_column_status and bool(shape) and i == len(descriptions) - 1
                     ),
                     repeats,
+                    source if i == 0 else None,
                 )
                 for i, (shape, dtype) in enumerate(descriptions)
             )

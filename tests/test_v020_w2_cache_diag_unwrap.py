@@ -17,7 +17,6 @@ from structax.answers import Diagnostics, Result, Status, ok, status
 from structax.backends import register_kinds, use_backend
 from structax.fields import Structured, static
 from structax.rules.condition import cond, rcond
-from structax.rules.condition import rules as condition_rules
 from structax.serialization import (
     load_or_save_plan,
     load_plan,
@@ -26,7 +25,7 @@ from structax.serialization import (
 )
 
 jax.config.update("jax_enable_x64", True)
-RULES = sx.rules.default_rules.extend(*condition_rules)
+RULES = sx.rules.default_rules
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])
@@ -334,7 +333,7 @@ def test_plan_rejects_tampering_and_mismatches(tmp_path):
                 load_plan(path)
         save_plan(plan, path)
         with pytest.raises(ValueError, match="fingerprint"):
-            load_plan(path, rules=RULES)
+            load_plan(path, rules=sx.rules.default_rules.without("cond_diagonal"))
 
 
 def test_disk_cache_and_atomic_readers(tmp_path):
@@ -377,7 +376,7 @@ def test_lean_condition_proofs_exist():
         "cond_scale_invariant",
         "cond_kronecker_mul",
     ):
-        assert f"theorem {name}" in source
+        assert f"theorem {name}" in source or f"lemma {name}" in source
     assert not any(word in source.split() for word in ("sorry", "admit", "axiom"))
 
 

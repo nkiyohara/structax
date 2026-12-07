@@ -97,7 +97,10 @@ class Proof:
 
 
 _source_tokens = re.compile(
-    r'/-|--[^\n]*|"(?:\\.|[^"\\])*"|^[ \t]*theorem\s+(Structax(?:\.[\w\']+)+)',
+    r'/-|--[^\n]*|"(?:\\.|[^"\\])*"'
+    r"|^[ \t]*namespace\s+([\w'.]+)"
+    r"|^[ \t]*end\s+([\w'.]+)"
+    r"|^[ \t]*theorem\s+([\w'.]+)",
     re.MULTILINE,
 )
 _comment_tokens = re.compile(r"/-|-/")
@@ -105,6 +108,7 @@ _comment_tokens = re.compile(r"/-|-/")
 
 def _declared(source):
     depth = position = 0
+    namespaces: list[str] = []
     while match := (_comment_tokens if depth else _source_tokens).search(source, position):
         position = match.end()
         if match[0] == "/-":
@@ -112,7 +116,15 @@ def _declared(source):
         elif match[0] == "-/":
             depth -= 1
         elif match[1]:
-            yield match[1]
+            namespaces.append(match[1])
+        elif match[2]:
+            if namespaces and namespaces[-1] == match[2]:
+                namespaces.pop()
+        elif match[3]:
+            name = match[3]
+            full = name if name.startswith("Structax.") else ".".join((*namespaces, name))
+            if full.startswith("Structax."):
+                yield full
 
 
 def theorems(root: Path) -> frozenset[str]:

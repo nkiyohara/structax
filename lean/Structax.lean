@@ -4,6 +4,7 @@ public import Structax.Algebra
 public import Structax.AlgebraExtra
 public import Structax.BlockBanded
 public import Structax.Closure
+public import Structax.ConditionNumber
 public import Structax.Dense
 public import Structax.Derivatives
 public import Structax.Estimators
@@ -11,12 +12,15 @@ public import Structax.Diagonal
 public import Structax.Displacement
 public import Structax.Functions
 public import Structax.Hierarchical
+public import Structax.InverseCancellation
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.Krylov
+public import Structax.KrylovSolvers
 public import Structax.LTI
 public import Structax.PolarWY
 public import Structax.Preconditioning
+public import Structax.RandNLA
 public import Structax.SamplingLsq
 public import Structax.Schur
 public import Structax.SelectionLowRank
