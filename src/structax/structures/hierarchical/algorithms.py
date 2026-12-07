@@ -14,6 +14,7 @@ from .operators import (
     HODLRFactor,
     _adjoint,
     _adjointed,
+    _carry,
     _cast,
     _conjugated_action,
     _entries,
@@ -116,7 +117,7 @@ def _hodlr_root(a, blocks, levels):
             if lower is not None:
                 statuses.append(verify(hermitian, a, _hermitian_siblings(upper, lower)))
             parents.append((left, right, ql, qr, coupling, guard(core, *statuses)))
-        trees = parents
+        trees = parents + list(_carry(trees))
     return HODLRFactor(trees[0])
 
 
@@ -171,7 +172,7 @@ def logdet_hss(a: HSS) -> Array:
         return tuple(
             _join((k.matmul(left, tl), k.matmul(right, tr)))
             for (left, right), (tl, tr) in zip(_pairs(children), transfers, strict=True)
-        )
+        ) + _carry(children)
 
     for i, pairs in enumerate(b):
         levels.append(
@@ -295,7 +296,7 @@ def hss_ulv(a: HSS) -> Operator:
                 parents.append(parent)
                 local_phases.append(parent[-2])
                 local_logs.append(parent[-1])
-            level = tuple(parents)
+            level = tuple(parents) + _carry(level)
         if sum(entry[1].shape[0] for entry in level) == a.shape[0]:
             raise Unsupported("the HSS ranks leave a full-size root; allow a dense factorization")
         matrix, nodes, interactions = _merge(*level, b[-1][0])
@@ -441,10 +442,361 @@ def solve_hss_ulv(a: Inverse, vector: Array) -> Array:
     """Sweep the local eliminations up to the root and recover the solution."""
     factor = a.operand
     x = _cast(vector, working_dtype(factor.dtype, canonical_dtype(vector)))
-    return _hierarchical_action(factor, x, _ulv_solve)
+    return _hierarchical_action(factor, x, solve_nested_hss if factor.inverse_tree else _ulv_solve)
 
 
 def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     """Multiply pivot and unitary phases, and add local log-magnitudes."""
     phase = k.conj(a.phase) if a.orientation in ("adjoint", "conjugate") else a.phase
     return phase, a.magnitude
+
+
+def selected_hodlr(tree):
+    """Propagate inverse Schur updates top-down to the diagonal leaves.
+
+    An incoming pair represents ``U M U.H`` in the local root coordinates.
+    Only diagonal child blocks of the inverse covariance are retained. No
+    global identity or inverse columns are formed. For fixed leaf size the
+    conservative bound is O(n r² depth²), since ancestor bases need not nest.
+    """
+    from ...kernels.hierarchical import hierarchical_row_product
+
+    def descend(tree, incoming):
+        if len(tree) == 1:
+            leaf = tree[0]
+            inverse = k.solve_triangular(leaf, _identity(leaf.shape[0], leaf), lower=True)
+            diagonal = k.sum(k.real(k.conj(inverse) * inverse), axis=0)
+            for basis, weight in incoming:
+                mapped = k.solve_triangular(leaf, basis, lower=True, orientation="adjoint")
+                diagonal = diagonal + k.real(
+                    hierarchical_row_product(k.matmul(mapped, weight), mapped)
+                )
+            return diagonal
+        left, right, ql, qr, coupling, core = tree
+        near, far = [], []
+        for basis, weight in incoming:
+            bl, br = k.split(basis, sizes=(ql.shape[0], qr.shape[0]))
+            if int(core.shape[0]):
+                cr = k.matmul(_adjoint(qr), br)
+                transformed = k.solve_triangular(core, cr, lower=True, orientation="adjoint")
+                bl = bl - k.matmul(ql, k.matmul(coupling, transformed))
+                br = br + k.matmul(qr, transformed - cr)
+            near.append((bl, weight))
+            far.append((br, weight))
+        if int(core.shape[0]):
+            unit = _identity(core.shape[0], core)
+            inverse = k.solve_triangular(core, unit, lower=True)
+            schur_inverse = k.matmul(_adjoint(inverse), inverse)
+            near.append((ql, k.matmul(k.matmul(coupling, schur_inverse), _adjoint(coupling))))
+            far.append((qr, schur_inverse - unit))
+        return _join((descend(left, near), descend(right, far))) + k.real(k.sum(core)) * 0
+
+    return descend(tree, ())
+
+
+def _symmetric_eliminate(a, matrix, u, v, children=(), shared=True):
+    from .operators import _SymmetricNode
+
+    basis = u if shared else _join((u, v), axis=1)
+    n, rank = basis.shape
+    active = min(n, rank)
+    count = n - active
+    q = _complete_qr(basis)[0] if int(rank) else _identity(n, matrix)
+    q = _join((q[:, active:], q[:, :active]), axis=1)
+    rotated = k.matmul(k.matmul(_adjoint(q), matrix), q)
+    pivot = k.cholesky(rotated[:count, :count]) if int(count) else rotated[:0, :0]
+    pivot = guard(pivot, verify(positive_definite, a, k.all(k.isfinite(pivot))))
+    cross = (
+        _adjoint(k.solve_triangular(pivot, _adjoint(rotated[count:, :count]), lower=True))
+        if int(count)
+        else rotated[count:, :0]
+    )
+    schur = rotated[count:, count:] - k.matmul(cross, _adjoint(cross))
+    node = _SymmetricNode(
+        q, pivot, cross, children, sum(c.size for c in children) if children else n
+    )
+    return node, schur, k.matmul(_adjoint(q[:, count:]), u), k.matmul(_adjoint(q[:, count:]), v)
+
+
+def hss_cholesky(a):
+    """Symmetric ULV: eliminate only coordinates outside the nested interface."""
+    from .operators import HSSRoot, _SymmetricNode
+
+    blocks, u, v, b, r, w = _hss_data(a, False, working_dtype(a.dtype))
+    blocks = tuple(guard(d, _hermitian_leaf(a, d)) for d in blocks)
+    shared = a.v_bases is None and a.w_transfers is None
+    if not b:
+        matrix, children = blocks[0], ()
+    else:
+        level = tuple(
+            _symmetric_eliminate(a, d, x, y, shared=shared)
+            for d, x, y in zip(blocks, u, v, strict=True)
+        )
+        for i, generators in enumerate(b):
+            parents = []
+            for j, ((left, right), (up, down)) in enumerate(
+                zip(_pairs(level), generators, strict=True)
+            ):
+                ln, dl, ul, vl = left
+                rn, dr, ur, vr = right
+                upper = k.matmul(k.matmul(ul, up), _adjoint(vr))
+                lower = k.matmul(k.matmul(ur, down), _adjoint(vl))
+                gap = (
+                    k.max(k.abs(upper - _adjoint(lower)))
+                    if min(upper.shape)
+                    else k.sum(k.abs(upper))
+                )
+                scale = k.maximum(_matrix_scale(dl), _matrix_scale(dr))
+                status = verify(
+                    hermitian, a, gap <= tolerance(dl.shape[0] + dr.shape[0], gap.dtype) * scale
+                )
+                matrix = guard(
+                    _join((_join((dl, upper), axis=1), _join((lower, dr), axis=1))), status
+                )
+                children = (ln, rn)
+                if i + 1 == len(b) and matrix.shape[0] == a.shape[0]:
+                    raise Unsupported(
+                        "the HSS ranks leave a full-size root; allow a dense factorization"
+                    )
+                if i + 1 < len(b):
+                    rl, rr = r[i][j]
+                    wl, wr = w[i][j]
+                    pu = _join((k.matmul(ul, rl), k.matmul(ur, rr)))
+                    pv = _join((k.matmul(vl, wl), k.matmul(vr, wr)))
+                    parents.append(_symmetric_eliminate(a, matrix, pu, pv, children, shared))
+            level = tuple(parents) + _carry(level)
+    root = k.cholesky(matrix) if matrix.shape[0] else matrix
+    root = guard(root, verify(positive_definite, a, k.all(k.isfinite(root))))
+    n = matrix.shape[0]
+    node = _SymmetricNode(_identity(n, matrix), matrix[:0, :0], matrix[:, :0], children, a.shape[0])
+
+    def phase(node):
+        value = _unitary_phase(node.q)
+        for child in node.children:
+            value = value * phase(child)
+        if node.children:
+            left, right = node.children
+            # Postorder noise coordinates move the left active interface past
+            # the right child's eliminated coordinates.
+            if int(left.active * (right.size - right.active)) % 2:
+                value = -value
+        return value
+
+    factor = HSSRoot(node, root, phase(node))
+    if _conjugated_action(a):
+        factor = factor.conj()
+    return factor @ factor.H
+
+
+def _matrix_scale(a):
+    return k.max(k.abs(a)) if min(a.shape) else k.sum(k.abs(a))
+
+
+def solve_hss_root(a, vector):
+    from .operators import _symmetric_root_action
+
+    factor = a.operand
+    x = _cast(vector, working_dtype(factor.dtype, canonical_dtype(vector)))
+    return _hierarchical_action(
+        factor, x, lambda f, b, adj, dtype: _symmetric_root_action(f, b, adj, dtype, inverse=True)
+    )
+
+
+def slogdet_hss_root(a):
+    def logdet(node):
+        value = k.sum(k.log(k.real(k.diagonal(node.pivot))))
+        return value + sum((logdet(child) for child in node.children), 0)
+
+    value = logdet(a.node) + k.sum(k.log(k.real(k.diagonal(a.root))))
+    phase = k.conj(a.phase) if a.orientation in ("adjoint", "conjugate") else a.phase
+    return phase, value
+
+
+def selected_hss(a):
+    """Propagate active inverse blocks down the symmetric elimination tree."""
+
+    def descend(node, active):
+        count = node.pivot.shape[0]
+        inverse = (
+            k.solve_triangular(node.pivot, _identity(count, node.pivot), lower=True)
+            if int(count)
+            else node.pivot
+        )
+        # x_local = L^-H e - L^-H C^H x_active.
+        lifted = -k.matmul(_adjoint(inverse), _adjoint(node.cross))
+        top = k.matmul(_adjoint(inverse), inverse) + k.matmul(
+            k.matmul(lifted, active), _adjoint(lifted)
+        )
+        off = k.matmul(lifted, active)
+        local = _join((_join((top, off), axis=1), _join((_adjoint(off), active), axis=1)))
+        physical = k.matmul(k.matmul(node.q, local), _adjoint(node.q))
+        if not node.children:
+            return k.real(k.diagonal(physical))
+        values, start = [], 0
+        for child in node.children:
+            stop = start + child.active
+            values.append(descend(child, physical[start:stop, start:stop]))
+            start = stop
+        return _join(values)
+
+    inverse = (
+        k.solve_triangular(a.root, _identity(a.root.shape[0], a.root), lower=True)
+        if int(a.root.shape[0])
+        else a.root
+    )
+    return descend(a.node, k.matmul(_adjoint(inverse), inverse))
+
+
+def _block_diagonal(left, right):
+    z = k.zeros((left.shape[0], right.shape[1]), dtype=left.dtype, like=left)
+    w = k.zeros((right.shape[0], left.shape[1]), dtype=left.dtype, like=left)
+    return _join((_join((left, z), axis=1), _join((w, right), axis=1)))
+
+
+def hss_nested_inverse(a):
+    """Nested Woodbury elimination retaining inverse interface maps.
+
+    No expanded bases are retained. At every internal node the two interface
+    Gramians and the inverse sibling update suffice for both substitution and
+    selected inversion. General matrices require resolved principal pivots.
+    """
+    from .operators import _InverseNode
+
+    dtype = working_dtype(a.dtype)
+    blocks, us, vs, bs, rs, ws = _hss_data(a, _adjointed(a), dtype)
+    if _conjugated_action(a):
+        blocks, us, vs, bs, rs, ws = _conjugate_data(blocks, us, vs, bs, rs, ws)
+    phases, logs, level = [], [], []
+    for d, u, v in zip(blocks, us, vs, strict=True):
+        lu, pivots, phase, magnitude = _lu(d)
+        left = _solve_lu(lu, pivots, u, False)
+        right = _solve_lu(lu, pivots, v, True)
+        gram = k.matmul(_adjoint(v), left)
+        empty = d[:0, :0]
+        level.append(
+            _InverseNode((), lu, pivots, u, v, left, right, gram, empty, empty, empty, d.shape[0])
+        )
+        phases.append(phase)
+        logs.append(magnitude)
+    for i, generators in enumerate(bs):
+        if (
+            i + 1 == len(bs)
+            and sum(min(node.size, node.u.shape[1]) for node in level) == a.shape[0]
+        ):
+            raise Unsupported("the HSS ranks leave a full-size root; allow a dense factorization")
+        parents = []
+        for j, ((left, right), (up, down)) in enumerate(
+            zip(_pairs(level), generators, strict=True)
+        ):
+            gram = _block_diagonal(left.gram, right.gram)
+            z1 = k.zeros((up.shape[0], down.shape[1]), dtype=dtype, like=up)
+            z2 = k.zeros((down.shape[0], up.shape[1]), dtype=dtype, like=up)
+            coupling = _join((_join((z1, up), axis=1), _join((down, z2), axis=1)))
+            if coupling.shape[0] <= gram.shape[0]:
+                small = _identity(coupling.shape[0], coupling) + k.matmul(coupling, gram)
+                lu, pivots, phase, magnitude = _lu(small)
+                correction = -_solve_lu(lu, pivots, coupling, False)
+            else:
+                small = _identity(gram.shape[0], gram) + k.matmul(gram, coupling)
+                lu, pivots, phase, magnitude = _lu(small)
+                correction = -_adjoint(_solve_lu(lu, pivots, _adjoint(coupling), True))
+            if i + 1 < len(bs):
+                rt = _join(rs[i][j])
+                wt = _join(ws[i][j])
+            else:
+                rt = coupling[:, :0]
+                wt = gram[:, :0]
+            p = rt + k.matmul(correction, k.matmul(gram, rt))
+            q = wt + k.matmul(_adjoint(correction), k.matmul(_adjoint(gram), wt))
+            reduced = k.matmul(_adjoint(wt), k.matmul(gram, p))
+            parents.append(
+                _InverseNode(
+                    (left, right),
+                    lu,
+                    pivots,
+                    rt,
+                    wt,
+                    p,
+                    q,
+                    reduced,
+                    correction,
+                    rt,
+                    wt,
+                    left.size + right.size,
+                )
+            )
+            phases.append(phase)
+            logs.append(magnitude)
+        level = parents + list(_carry(level))
+    root = level[0]
+    return HSSULV(
+        a,
+        (),
+        (),
+        root.lu,
+        root.pivots,
+        k.prod(_join(x[None] for x in phases)),
+        k.sum(_join(x[None] for x in logs)),
+        (root,),
+    )
+
+
+def _nested_up(node, rhs, adjoint):
+    if not node.children:
+        x = _solve_lu(node.lu, node.pivots, rhs, adjoint)
+        source = k.matmul(_adjoint(node.u if adjoint else node.v), x)
+        return source, (x, ())
+    parts = k.split(rhs, sizes=tuple(child.size for child in node.children))
+    results = tuple(_nested_up(c, b, adjoint) for c, b in zip(node.children, parts, strict=True))
+    source = _join(result[0] for result in results)
+    correction = _adjoint(node.correction) if adjoint else node.correction
+    local = k.matmul(correction, source)
+    # Project the corrected solution onto the external nested row basis.
+    gram = _block_diagonal(*(child.gram for child in node.children))
+    gram = _adjoint(gram) if adjoint else gram
+    transfer = node.column_transfer if adjoint else node.row_transfer
+    outgoing = k.matmul(_adjoint(transfer), source + k.matmul(gram, local))
+    return outgoing, (local, tuple(result[1] for result in results))
+
+
+def _nested_down(node, state, coefficients, adjoint):
+    local, states = state
+    basis = node.right if adjoint else node.left
+    if not node.children:
+        return local + k.matmul(basis, coefficients)
+    local = local + k.matmul(basis, coefficients)
+    sizes = tuple((c.v if adjoint else c.u).shape[1] for c in node.children)
+    parts = k.split(local, sizes=sizes)
+    return _join(
+        _nested_down(c, s, p, adjoint) for c, s, p in zip(node.children, states, parts, strict=True)
+    )
+
+
+def solve_nested_hss(factor, rhs, adjoint, dtype):
+    node = factor.inverse_tree[0]
+    _, state = _nested_up(node, rhs, adjoint)
+    rank = (node.v if adjoint else node.u).shape[1]
+    return _nested_down(node, state, k.zeros((rank, rhs.shape[1]), dtype=dtype, like=rhs), adjoint)
+
+
+def selected_general_hss(factor):
+    from ...kernels.hierarchical import hierarchical_row_product
+
+    def descend(node, incoming):
+        if not node.children:
+            inverse = _solve_lu(node.lu, node.pivots, _identity(node.size, node.lu), False)
+            return k.diagonal(inverse) + hierarchical_row_product(
+                k.matmul(node.left, incoming), node.right
+            )
+        update = node.correction + k.matmul(k.matmul(node.left, incoming), _adjoint(node.right))
+        values, row, column = [], 0, 0
+        for child in node.children:
+            nr, nc = child.u.shape[1], child.v.shape[1]
+            values.append(descend(child, update[row : row + nr, column : column + nc]))
+            row, column = row + nr, column + nc
+        return _join(values)
+
+    node = factor.inverse_tree[0]
+    incoming = k.zeros((node.u.shape[1], node.v.shape[1]), dtype=factor.dtype, like=node.lu)
+    values = descend(node, incoming)
+    return k.conj(values) if factor.orientation in ("adjoint", "conjugate") else values
