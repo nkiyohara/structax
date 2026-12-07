@@ -229,11 +229,24 @@ def test_slq_traces(function, reference):
     assert "trace_function_slq" in plan.explain() and "form_matrix" not in plan.explain()
 
 
-def test_slq_rejects_ritz_nodes_outside_the_declared_domain():
-    a = sx.diag(np.array([-1.0, 2.0]), sx.positive_definite)
-    query = sx.trace(log(a), method=sx.SLQ(3, steps=2), key=jax.random.key(0))
+# A predicate domain tests numerical domain rejection without a false PD promise.
+POSITIVE_LOG = mf.scalar_function(
+    "positive_log",
+    kernels.log,
+    derivative=lambda x: 1 / x,
+    domain=lambda x: (kernels.real(x) > 0) & kernels.eq(kernels.imag(x), 0),
+)
+
+
+@pytest.mark.parametrize("false_promise", [False, True])
+def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
+    property_ = sx.positive_definite if false_promise else sx.hermitian
+    function = log if false_promise else POSITIVE_LOG
+    a = sx.diag(np.array([-1.0, 2.0]), property_)
+    query = sx.trace(function(a), method=sx.SLQ(3, steps=2), key=jax.random.key(0))
     answer = compute(query, limits=sx.Limits(form=0))
-    assert answer.status == sx.Status.UNRESOLVED and np.isnan(answer.value)
+    expected = sx.Status.VIOLATED if false_promise else sx.Status.UNRESOLVED
+    assert answer.status == expected and np.isnan(answer.value)
 
 
 @pytest.mark.parametrize("kind", ["banded", "sparse", "kron"])
@@ -295,13 +308,23 @@ def test_frechet_trace_diagonal_and_quad(properties):
     np.testing.assert_allclose(np.sum(ga * e) + gb @ db, cotangent @ direction, atol=2e-9)
 
 
-def test_lanczos_column_statuses_and_zero_start():
-    a = sx.diag(np.array([-1.0, 2.0]), sx.positive_definite)
+@pytest.mark.parametrize("false_promise", [False, True])
+def test_lanczos_column_statuses_and_zero_start(false_promise):
+    property_ = sx.positive_definite if false_promise else sx.hermitian
+    function = log if false_promise else POSITIVE_LOG
+    a = sx.diag(np.array([-1.0, 2.0]), property_)
     starts = np.eye(2)
     starts = np.column_stack((starts, np.zeros(2)))
-    query = sx.apply(log(a), starts, method=mf.LanczosFunction(steps=2))
+    query = sx.apply(function(a), starts, method=mf.LanczosFunction(steps=2))
     result = compute(query, limits=sx.Limits(form=0))
+    if false_promise:
+        # The stored diagonal disproves a property of the entire operator, even
+        # for columns whose Krylov spaces avoid its negative eigenvalue.
+        np.testing.assert_array_equal(result.status, [sx.Status.VIOLATED] * 3)
+        assert np.isnan(result.value).all()
+        return
     np.testing.assert_array_equal(result.status, [sx.Status.UNRESOLVED, sx.Status.OK, sx.Status.OK])
+    assert np.isnan(result.value[:, 0]).all()
     np.testing.assert_array_equal(result.value[:, 2], 0)
     np.testing.assert_allclose(result.value[:, 1], np.array([0.0, np.log(2.0)]))
 
