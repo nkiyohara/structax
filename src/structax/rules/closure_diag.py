@@ -1,0 +1,666 @@
+"""Diagonals and traces through operator structure."""
+
+from functools import reduce
+from operator import add, matmul, mul
+from typing import Any
+
+import numpy as np
+
+from .. import kernels
+from ..ir import ask, guard
+from ..operators import (
+    BlockDiagonal,
+    Dense,
+    Diagonal,
+    Hadamard,
+    Identity,
+    Inverse,
+    Kronecker,
+    Operator,
+    Permutation,
+    Product,
+    Selection,
+    Sparse,
+    Sum,
+    Triangular,
+    Zero,
+    diag,
+    hadamard,
+    selected_kronecker_positions,
+)
+from ..queries import (
+    Diag,
+    Query,
+    Trace,
+    apply,
+    diagonal,
+    trace,
+)
+from . import shapes
+from .closure_parts import Array, _checked_reciprocal, _selected_principal
+from .core import factorization, reduction
+from .forwarding import as_original
+
+
+@factorization(
+    shapes.diagonal,
+    where=lambda a: shapes.diagonal_expression(a.operand),
+    proof="Structax.Closure.diagonal_inverse_diagonal",
+)
+def inverse_diagonal_form(a: Inverse) -> Operator:
+    """A reciprocal diagonal form lets diagonal algebra compose through Schur complements."""
+    return diag(_checked_reciprocal(a.operand, ask(diagonal(a.operand))))
+
+
+@reduction(
+    Diag,
+    where=lambda a: shapes.diagonal_expression(a.operand),
+    proof="Structax.Closure.diagonal_inverse_diagonal",
+)
+def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
+    """Reciprocate the checked diagonal, including composite diagonal expressions."""
+    values = _checked_reciprocal(a.operand, ask(diagonal(a.operand)))
+    if offset:
+        shape, dtype = diagonal(a, offset).result(frozenset())
+        return guard(kernels.zeros(shape, dtype=dtype), *values.guards)
+    return values
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and any(
+            shapes.diagonal_expression(p) for p in (q.operator.factors[0], q.operator.factors[-1])
+        )
+    ),
+    proof="Structax.Closure.diagonal_outer",
+)
+def diagonal_outer(query: Diag) -> Array:
+    """Diagonal outer factors scale the corresponding entries of the inner diagonal."""
+    parts = list(query.operator.factors)
+    count = query.span()[2]
+    scales = []
+    while len(parts) > 1 and shapes.diagonal_expression(parts[0]):
+        scales.append(ask(diagonal(parts.pop(0)))[:count])
+    while len(parts) > 1 and shapes.diagonal_expression(parts[-1]):
+        scales.append(ask(diagonal(parts.pop()))[:count])
+    return reduce(mul, scales) * ask(diagonal(reduce(matmul, parts)))
+
+
+def _thin_product_halves(a: Product) -> tuple[Operator, Operator]:
+    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
+    return reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
+
+
+def _stored_thin_factor(part: Operator) -> bool:
+    """True when `part` is already a `Dense` array or applies to one without growing it."""
+    if isinstance(part, Dense):
+        return True
+    return (
+        isinstance(part, Product)
+        and isinstance(part.factors[-1], Dense)
+        and int(part.shape[0]) * int(part.shape[1])
+        <= int(part.factors[-1].shape[0]) * int(part.factors[-1].shape[1])
+    )
+
+
+def _thin_product_forms(a: Product) -> tuple[shapes.Request, ...]:
+    left, right = _thin_product_halves(a)
+    requests = []
+    for part in (left.T, right):
+        if not _stored_thin_factor(part):
+            requests.append(shapes.Request(part, shapes.dense))
+    return tuple(requests)
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and q.operator.shape[0] == q.operator.shape[1]
+        and any(int(p.shape[0]) < int(q.operator.shape[0]) for p in q.operator.factors[1:])
+    ),
+    forms=_thin_product_forms,
+    proof="Structax.Closure.diagonal_thin_product",
+)
+def diagonal_thin_product(query: Diag, forms: Any) -> Array:
+    """Contract at the narrowest cut using thin r-row factors within Limits.form."""
+    left, right = _thin_product_halves(query.operator)
+    formed = iter(forms)
+
+    def rows(part: Operator) -> Array:
+        if isinstance(part, Dense):
+            return part.oriented(part.matrix)
+        if _stored_thin_factor(part):
+            leaf = part.factors[-1]
+            return ask(apply(reduce(matmul, part.factors[:-1]), leaf.oriented(leaf.matrix)))
+        stored = shapes.dense.parts(next(formed))[0]
+        return stored.oriented(stored.matrix)
+
+    return kernels.sum(rows(left.T) * rows(right), axis=0)
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Product)
+        and not q.offset
+        and isinstance(q.operator.factors[0], Permutation)
+        and shapes.adjoint_pair(q.operator.factors[0], q.operator.factors[-1])
+    ),
+    proof="Structax.Closure.diag_selected_principal",
+)
+def diagonal_permutation_conjugate(query: Diag) -> Array:
+    """A permutation conjugation permutes the diagonal in the same orientation."""
+    first, *middle, _ = query.operator.factors
+    entries = (
+        ask(diagonal(reduce(matmul, middle)))
+        if middle
+        else kernels.ones((first.shape[0],), dtype=query.result(frozenset())[1])
+    )
+    return ask(apply(first, entries))
+
+
+@reduction(
+    Trace,
+    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    proof="Structax.Closure.trace_from_eigen",
+)
+def trace_from_eigen(a: Operator, forms: Any) -> Array:
+    """Similarity preserves trace, including eigen forms of inverse operators."""
+    _, middle = shapes.eigen.parts(forms[0])
+    return as_original(kernels.sum(ask(diagonal(middle))), trace(a).result(frozenset())[1])
+
+
+@reduction(Diag, proof="Matrix.diag_apply")
+def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: int) -> Array:
+    """The diagonal of a stored matrix is read off."""
+    if offset or isinstance(a, Zero):
+        query = diagonal(a, offset)
+        (length,), dtype = query.result(frozenset())
+        k = -offset if a.orientation in ("transpose", "adjoint") else offset
+        if (
+            not int(length)
+            or isinstance(a, (Diagonal, Identity, Zero))
+            or isinstance(a, Triangular)
+            and (k > 0) == a.lower
+        ):
+            return kernels.zeros((length,), dtype=dtype)
+        row, col = max(-k, 0), max(k, 0)
+        values = kernels.diagonal(a.matrix[row : row + length, col : col + length])
+        return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
+    if isinstance(a, Identity) or isinstance(a, Triangular) and a.unit:
+        return kernels.ones((a.shape[0],), dtype=a.dtype or "real")
+    values = a.values if isinstance(a, Diagonal) else kernels.diagonal(a.matrix)
+    return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
+
+
+@reduction(Diag, proof="Structax.Closure.diagonal_selection")
+def diagonal_selection(a: Selection | Permutation, offset: int) -> Array:
+    """An entry is 1 when the stored index at its row equals its column."""
+    (size,), dtype = diagonal(a, offset).result(frozenset())
+    if offset and not int(size):
+        return kernels.zeros((size,), dtype=dtype)
+    indices = a.checked_indices()
+    if offset:
+        k = -offset if a.orientation in ("transpose", "adjoint") else offset
+        row, col = max(-k, 0), max(k, 0)
+        # A narrow index array cannot pick columns above its maximum.
+        count = max(0, min(int(size), np.iinfo(indices.dtype).max - col + 1))
+        if not count:
+            return kernels.zeros((size,), dtype=dtype, like=indices)
+        word = np.dtype(f"int{indices.dtype.itemsize * 8}")
+        # Index equality can compare the signed words even for unsigned storage.
+        picked = kernels.astype(indices[row : row + count], dtype=word)
+        columns = kernels.astype(kernels.arange(indices, n=count), dtype=word)
+        if col:
+            columns = columns + _index_word(col, word)
+        values = kernels.astype(kernels.eq(picked, columns), dtype=dtype)
+        return kernels.pad(values, after=size - count) if count != size else values
+    rows = kernels.arange(indices, n=size)
+    if indices.dtype.kind == "u":
+        rows = kernels.astype(rows, dtype=indices.dtype)
+    return kernels.astype(kernels.eq(indices[:size], rows), dtype=dtype)
+
+
+@reduction(Diag, where=_selected_principal, proof="Structax.Closure.diag_selected_principal")
+def diagonal_selected_principal(a: Product, offset: int) -> Array:
+    """Read the paired entries of A at the picks of R A Rᴴ, including repeats."""
+    left, *middle, _ = a.factors
+    query = diagonal(a, offset)
+    (count,), dtype = query.result(frozenset())
+    if offset and not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    indices = left.checked_indices()
+    if offset:
+        row, col, _ = query.span()
+        rows, cols = indices[row : row + count], indices[col : col + count]
+        if not middle:
+            return kernels.astype(kernels.eq(rows, cols), dtype=dtype)
+        operator = reduce(matmul, middle)
+
+        def entry(i, j):
+            return kernels.gather(_product_column(operator, j, dtype), i)
+
+        return as_original(kernels.map(entry, (rows, cols), count=count, column_loop=True), dtype)
+    if not middle:
+        return kernels.ones(indices.shape, dtype=dtype, like=indices)
+    return kernels.gather(ask(diagonal(reduce(matmul, middle))), indices)
+
+
+def _selected_kron_diagonal(a):
+    return len(a.factors) == 3 and next(selected_kronecker_positions(a.factors), None) == 0
+
+
+@reduction(Diag, where=_selected_kron_diagonal, proof="Structax.Closure.diag_selected_kron")
+def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
+    """Multiply the axis entries at each paired pick. For a principal selection of
+    square axes, gather those entries from the axis diagonals."""
+    left, grid, right = a.factors
+    query = diagonal(a, offset)
+    (count,), dtype = query.result(frozenset())
+    if offset and not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    rows = left.checked_indices()
+    widths = tuple(part.shape[0] for part in grid.factors)
+    if not int(count):
+        empty = kernels.zeros((count,), dtype=dtype, like=rows)
+        return empty + kernels.zeros((), dtype=dtype, like=right.checked_indices())
+    if (
+        offset
+        or not _selected_principal(a)
+        or any(part.shape[0] != part.shape[1] for part in grid.factors)
+    ):
+        columns = right.checked_indices()
+        row, col, _ = query.span()
+        rows = rows[row : row + count] if row else rows[:count]
+        columns = columns[col : col + count] if col else columns[:count]
+        row_coords = kernels.grid_coordinates(rows, widths)
+        col_coords = kernels.grid_coordinates(columns, (p.shape[1] for p in grid.factors))
+        return _grid_entries(grid, row_coords, col_coords, count, dtype)
+
+    coords = kernels.grid_coordinates(rows, widths)
+    entries = (
+        kernels.gather(ask(diagonal(part)), i)
+        for part, i in zip(grid.factors, coords, strict=True)
+        if not isinstance(part, Identity)
+    )
+    first = next(entries, None)
+    if first is None:
+        return kernels.ones(rows.shape, dtype=dtype, like=rows)
+    return as_original(reduce(mul, entries, first), dtype)
+
+
+@reduction(Diag, proof="Structax.Closure.diag_add")
+def diagonal_sum(a: Sum, offset: int) -> Array:
+    """A diagonal of a weighted sum is the weighted sum of those diagonals."""
+    return reduce(
+        add, (w * ask(diagonal(term, offset)) for w, term in zip(a.weights, a.terms, strict=True))
+    )
+
+
+@reduction(Diag, proof="Matrix.hadamard_apply")
+def diagonal_hadamard(a: Hadamard, offset: int) -> Array:
+    """An entrywise product is the product of the two diagonals at the same offset."""
+    return ask(diagonal(a.left, offset)) * ask(diagonal(a.right, offset))
+
+
+def _main_diagonal_of_square_parts(query):
+    a = query.operator
+    if query.offset or not isinstance(a, (Kronecker, BlockDiagonal)):
+        return False
+    parts = a.factors if isinstance(a, Kronecker) else a.blocks
+    return all(m == n for m, n in (part.shape for part in parts))
+
+
+@reduction(Query, where=_main_diagonal_of_square_parts, proof="Structax.Closure.diag_kron")
+def diagonal_kron(query: Diag) -> Array:
+    """For square parts, diag(A ⊗ B) = diag A ⊗ diag B, and diag(A ⊕ B) concatenates."""
+    a = query.operator
+    parts = a.factors if isinstance(a, Kronecker) else a.blocks
+    values = tuple(ask(diagonal(part)) for part in parts)
+    return reduce(kernels.kron, values) if isinstance(a, Kronecker) else kernels.concatenate(values)
+
+
+@reduction(
+    Query,
+    where=lambda q: isinstance(q.operator, Kronecker) and not _main_diagonal_of_square_parts(q),
+    proof="Matrix.kronecker_apply",
+)
+def diagonal_kron_entries(query: Diag) -> Array:
+    """Decode the rows and columns of an offset diagonal on their own Kronecker grids."""
+    row, col, count = query.span()
+    _, dtype = query.result(frozenset())
+    if not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    grid = query.operator
+    rows = kernels.grid_range((part.shape[0] for part in grid.factors), start=row, count=count)
+    cols = kernels.grid_range((part.shape[1] for part in grid.factors), start=col, count=count)
+    return _grid_entries(grid, rows, cols, count, dtype)
+
+
+def _grid_entries(grid, rows, cols, count, dtype):
+    axes = len(grid.factors)
+
+    def entry(*coords):
+        return grid.selected_row(
+            coords[:axes], coords[axes:], dtype, lambda part, x: ask(apply(part, x))
+        )
+
+    return as_original(kernels.map(entry, (*rows, *cols), count=count), dtype)
+
+
+@reduction(
+    Query,
+    where=lambda q: isinstance(q.operator, BlockDiagonal) and not _main_diagonal_of_square_parts(q),
+    proof="Matrix.blockDiagonal'_apply",
+)
+def diagonal_blocks(query: Diag) -> Array:
+    """Read each intersected diagonal block and fill gaps with zeros."""
+    return diagonal_block_parts(query, _blocks_with_origins(query.operator))
+
+
+def _blocks_with_origins(a):
+    row = col = 0
+    for block in a.blocks:
+        yield row, col, block
+        m, n = block.shape
+        row, col = row + m, col + n
+
+
+def diagonal_block_parts(query, blocks):
+    """Read each intersected block at its local offset and fill gaps with zeros."""
+    row, col, count = query.span()
+    _, dtype = query.result(frozenset())
+    if not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    pieces = []
+    end = 0
+    for block_row, block_col, block in blocks:
+        start = max(block_row - row, block_col - col, key=int)
+        stop = min(block_row + block.shape[0] - row, block_col + block.shape[1] - col, key=int)
+        if start >= stop:
+            continue
+        if start > end:
+            pieces.append(kernels.zeros((start - end,), dtype=dtype))
+        local = query.offset + int(block_row) - int(block_col)
+        pieces.append(as_original(ask(diagonal(block, local)), dtype))
+        end = stop
+    if end < count or not pieces:
+        pieces.append(kernels.zeros((count - end,), dtype=dtype))
+    return pieces[0] if len(pieces) == 1 else kernels.concatenate(pieces)
+
+
+def _diagonal_factor(a):
+    return (
+        isinstance(a, (Diagonal, Identity))
+        or isinstance(a, Inverse)
+        and isinstance(a.operand, Diagonal)
+    )
+
+
+def _main_square_product(query):
+    return (
+        isinstance(query.operator, Product)
+        and not query.offset
+        and query.operator.shape[0] == query.operator.shape[1]
+    )
+
+
+@reduction(Query, where=_main_square_product, proof="Structax.Closure.diag_sandwich")
+def diagonal_sandwich(query: Diag) -> Array:
+    """diag(X D Y) = (X ∘ Yᵀ) d for a diagonal D, the inverse of one, or the identity.
+
+    This one rule gives the diagonal of any factored form and of its inverse. The
+    entrywise product passes through Kronecker products and direct sums, so only the
+    small factors are ever squared.
+    """
+    a = query.operator
+    _, dtype = query.result(frozenset())
+    for i, middle in enumerate(a.factors[1:-1], start=1):
+        if _diagonal_factor(middle):
+            left = reduce(matmul, a.factors[:i])
+            right = reduce(matmul, a.factors[i + 1 :])
+            ones = kernels.ones((middle.shape[0],), dtype=dtype)
+            entries = ask(apply(middle, ones))
+            return ask(apply(hadamard(left, right.T), entries))
+    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
+    left = reduce(matmul, a.factors[:cut])
+    right = reduce(matmul, a.factors[cut:])
+    return ask(apply(hadamard(left, right.T), kernels.ones((left.shape[1],), dtype=dtype)))
+
+
+@reduction(
+    Query,
+    where=lambda q: isinstance(q.operator, Product) and not _main_square_product(q),
+    proof="Matrix.mul_apply",
+)
+def diagonal_product_entries(query: Diag) -> Array:
+    """Contract each selected row and column of a product across one shared dimension."""
+    a = query.operator
+    row, col, count = query.span()
+    _, dtype = query.result(frozenset())
+    if not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    factors = a.factors
+    middle_index = next(
+        (i for i, part in enumerate(factors[1:-1], 1) if _diagonal_factor(part)), None
+    )
+    if middle_index is None:
+        cut = min(range(1, len(factors)), key=lambda i: int(factors[i].shape[0]))
+        left, right = reduce(matmul, factors[:cut]), reduce(matmul, factors[cut:])
+        weights = None
+    else:
+        middle = factors[middle_index]
+        left = reduce(matmul, factors[:middle_index])
+        right = reduce(matmul, factors[middle_index + 1 :])
+        weights = ask(apply(middle, kernels.ones((middle.shape[0],), dtype=dtype)))
+    left = left.T
+
+    def entry(i):
+        x = _product_column(left, i, dtype, start=row)
+        y = _product_column(right, i, dtype, start=col)
+        return kernels.sum(x * y if weights is None else x * weights * y)
+
+    return as_original(
+        kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True), dtype
+    )
+
+
+def _product_column(a, index, dtype, *, start=0):
+    if isinstance(a, Dense):
+        columns = a.matrix if a.orientation in ("transpose", "adjoint") else a.matrix.T
+        values = kernels.gather(columns[start:] if start else columns, index)
+        return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
+    return _column_by_action(a, index, dtype, start)
+
+
+def _column_by_action(a, index, dtype, start):
+    unit = kernels.one_hot(index, n=a.shape[1] - start if start else a.shape[1], dtype=dtype)
+    return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
+
+
+@reduction(
+    Diag, where=lambda a: not shapes.diagonal_expression(a), proof="Matrix.mulVec_single_one"
+)
+def diagonal_by_columns(a: Operator, offset: int) -> Array:
+    """A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. Exact,
+    with one column of workspace, and costly enough that the planner picks it only when
+    nothing structured applies."""
+    query = diagonal(a, offset)
+    (n,), dtype = query.result(frozenset())
+    if not int(n):
+        return kernels.zeros((n,), dtype=dtype)
+    row, col = max(-offset, 0), max(offset, 0)
+
+    def entry(i):
+        column = _column_by_action(a, i, dtype, col)
+        return kernels.gather(column[row:] if row else column, i)
+
+    return kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+
+
+@reduction(Trace, proof="Structax.Closure.trace_from_diagonal")
+def trace_from_diagonal(a: Operator) -> Array:
+    """tr A = Σ diag A."""
+    return kernels.sum(ask(diagonal(a)))
+
+
+@reduction(Trace, proof="Structax.Closure.trace_add")
+def trace_sum(a: Sum) -> Array:
+    """tr(Σ wₜ Aₜ) = Σ wₜ tr Aₜ."""
+    return reduce(add, (w * ask(trace(term)) for w, term in zip(a.weights, a.terms, strict=True)))
+
+
+@reduction(
+    Trace,
+    where=lambda a: all(p.shape[0] == p.shape[1] for p in a.factors),
+    proof="Structax.Closure.trace_kron",
+)
+def trace_kron(a: Kronecker) -> Array:
+    """tr(A ⊗ B) = tr A · tr B."""
+    return reduce(mul, (ask(trace(part)) for part in a.factors))
+
+
+@reduction(
+    Trace,
+    where=lambda a: any(isinstance(p, Sum) for p in a.factors),
+    proof="Structax.Closure.trace_mul_add",
+)
+def trace_distribute(a: Product) -> Array:
+    """tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors."""
+    i = next(i for i, part in enumerate(a.factors) if isinstance(part, Sum))
+    term = a.factors[i]
+    return reduce(
+        add,
+        (
+            w * ask(trace(reduce(matmul, (*a.factors[:i], p, *a.factors[i + 1 :]))))
+            for w, p in zip(term.weights, term.terms, strict=True)
+        ),
+    )
+
+
+@reduction(
+    Trace,
+    where=lambda a: any(_diagonal_factor(p) for p in a.factors),
+    proof="Structax.Closure.trace_diagonal_mul",
+)
+def trace_with_diagonal(a: Product) -> Array:
+    """tr(diag(d) M) = Σ d · diag M, after rotating a diagonal factor to the front."""
+    i = next(i for i, part in enumerate(a.factors) if _diagonal_factor(part))
+    part = a.factors[i]
+    remaining = reduce(matmul, (*a.factors[i + 1 :], *a.factors[:i]))
+    dtype = diagonal(a).result(frozenset())[1]
+    entries = ask(apply(part, kernels.ones((part.shape[0],), dtype=dtype)))
+    return kernels.sum(entries * as_original(ask(diagonal(remaining)), dtype))
+
+
+def _cuts(a):
+    for cut in range(1, len(a.factors)):
+        left = reduce(matmul, a.factors[:cut])
+        right = reduce(matmul, a.factors[cut:])
+        yield shapes.Request(left, shapes.dense), shapes.Request(right, shapes.dense)
+
+
+@reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
+def trace_of_stored_product(a: Product, forms: Any) -> Array:
+    """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
+    left, right = (shapes.dense.parts(form)[0] for form in forms)
+    return kernels.sum(left.oriented(left.matrix) * kernels.transpose(right.oriented(right.matrix)))
+
+
+@reduction(
+    Trace,
+    where=lambda a: any(int(p.shape[0]) < int(a.shape[0]) for p in a.factors),
+    proof="Structax.Closure.trace_mul_comm",
+)
+def trace_at_narrowest(a: Product) -> Array:
+    """tr(A B) = tr(B A): rotate the product so that it is cut where it is narrowest.
+    A trace through a rank-r factor costs r products, never a matrix of full size."""
+    cut = min(range(len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
+    return ask(trace(reduce(matmul, a.factors[cut:] + a.factors[:cut])))
+
+
+@reduction(Diag, proof="Structax.Closure.diagonal_sparse")
+def diagonal_sparse(a: Sparse, offset: int) -> Array:
+    """Sum the stored entries whose column minus row equals the offset."""
+    if offset:
+        (length,), dtype = diagonal(a, offset).result(frozenset())
+        if not int(length):
+            return kernels.zeros((length,), dtype=dtype)
+    rows, cols = a.checked_coordinates()
+    values = kernels.conj(a.values) if a.orientation in ("adjoint", "conjugate") else a.values
+    if offset:
+        k = -offset if a.orientation in ("transpose", "adjoint") else offset
+        near, far = (rows, cols) if k > 0 else (cols, rows)
+        return _scatter_offset(values, near, far, abs(k), length)
+    indices = rows if a.size[0] <= a.size[1] else cols
+    # Checked coordinates are nonnegative. Compare equal-width words without losing a high bit.
+    if rows.dtype != cols.dtype:
+        if cols.dtype.itemsize > rows.dtype.itemsize:
+            rows = kernels.astype(rows, dtype=cols.dtype)
+        else:
+            cols = kernels.astype(cols, dtype=rows.dtype)
+    entries = kernels.where(kernels.eq(rows, cols), values, 0)
+    return kernels.scatter_add(entries, indices, n=min(a.size))
+
+
+def _index_word(value, dtype):
+    """Represent the bits of a nonnegative index as a signed word."""
+    sign = -np.iinfo(dtype).min
+    return (value + sign) % (2 * sign) - sign
+
+
+def _scatter_offset(values, near, far, shift, length):
+    # Only positions whose shifted coordinate fits in the far index can match.
+    count = min(int(length), np.iinfo(far.dtype).max - shift + 1)
+    if count <= 0:
+        zero = kernels.zeros((length,), dtype=values.dtype, like=near)
+        return zero + kernels.zeros((), dtype=values.dtype, like=far)
+    dtype = np.dtype(f"int{8 * max(near.dtype.itemsize, far.dtype.itemsize)}")
+    near, far = kernels.astype(near, dtype=dtype), kernels.astype(far, dtype=dtype)
+    signed = np.iinfo(dtype)
+    if count <= signed.max:
+        valid = (near >= 0) & (near < count)
+    elif count < -2 * signed.min:
+        valid = near + signed.min < count + signed.min
+    else:
+        valid = True
+    match = kernels.eq(far - near, _index_word(shift, dtype))
+    match = match & valid if valid is not True else match
+    return kernels.scatter_add(
+        kernels.where(match, values, 0), kernels.where(match, near, 0), n=length
+    )
+
+
+rules = (
+    inverse_diagonal_form,
+    diagonal_inverse_diagonal,
+    diagonal_outer,
+    diagonal_thin_product,
+    diagonal_permutation_conjugate,
+    trace_from_eigen,
+    trace_sum,
+    trace_of_stored_product,
+    diagonal_stored,
+    diagonal_selection,
+    diagonal_selected_principal,
+    diagonal_selected_kronecker,
+    diagonal_sparse,
+    diagonal_sum,
+    diagonal_hadamard,
+    diagonal_kron,
+    diagonal_kron_entries,
+    diagonal_blocks,
+    diagonal_sandwich,
+    diagonal_product_entries,
+    trace_from_diagonal,
+    trace_kron,
+    trace_distribute,
+    trace_with_diagonal,
+    trace_at_narrowest,
+    diagonal_by_columns,
+)

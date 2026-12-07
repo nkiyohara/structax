@@ -17,6 +17,7 @@ from .properties import Property, assume, hermitian, positive_definite
 from .queries import Apply, Diag, LogDet, Query, SLogDet, Trace, diagonal
 from .rules import shapes
 from .rules.core import factorization, properties_of, reduction
+from .rules.forwarding import forward_query
 
 _HODLR = "S. Ambikasaran et al., IEEE TPAMI 38 (2016), 252–265, §3"
 _ULV = "S. Chandrasekaran, M. Gu and T. Pals, SIAM J. Matrix Anal. Appl. 28 (2006), 603–622"
@@ -1103,6 +1104,7 @@ def _shifted_hierarchy_request(a):
 
 @reduction(
     Query,
+    batchable=True,
     forms=_shifted_hierarchy_request,
     where=lambda q: bool(_shifted_hierarchy_request(q.operator)),
     proof="Structax.Closure.through_a_form",
@@ -1110,7 +1112,7 @@ def _shifted_hierarchy_request(a):
 def through_shifted_hierarchy(query: Query, forms: Any) -> Any:
     """Evaluate a query on the hierarchy after absorbing its diagonal shift."""
     form = inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0]
-    return ask(replace(query, operator=form))
+    return forward_query(query, form)
 
 
 rules = (
