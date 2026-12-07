@@ -5,12 +5,10 @@ from dataclasses import dataclass, fields, replace
 from inspect import signature
 from math import ceil
 
-import numpy as np
-
 from .. import backends, properties
 from ..errors import PlanningError, Unsupported
 from ..fields import map_nodes
-from ..ir import Builder
+from ..ir import Builder, Value
 from ..kernels import Poly
 from ..methods import CG, GMRES, MINRES, SLQ, Method
 from ..operators import Applied, Inverse, Operator, Product, coefficient, inverse_operand
@@ -157,7 +155,7 @@ def method_probes(rules, *query_kinds):
         if any(name not in ("probes", "k", "key") for name in required):
             yield _RequiredMethod(kind, required)
         else:
-            values = {"probes": 4, "k": 1, "key": np.zeros(2, dtype=np.uint32)}
+            values = {"probes": 4, "k": 1, "key": Value((), "key")}
             try:
                 yield kind(**{name: values[name] for name in required})
             except (TypeError, ValueError):
@@ -198,7 +196,7 @@ def _remedies(graph, index, paths, operators, question):
             "XDiag",
         ):
             if node.key is None:
-                options["key"] = np.zeros(2, dtype=np.uint32)
+                options["key"] = Value((), "key")
             if hasattr(node, "k") and node.k is None:
                 options["k"] = 1
         return options

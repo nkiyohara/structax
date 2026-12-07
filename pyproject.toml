@@ -41,6 +41,7 @@ dev = [
     "equinox>=0.13.8",
     "optax>=0.2.9",
     "pytest>=8",
+    "pytest-xdist>=3.6",
     "ruff>=0.9",
 ]
 docs = [
