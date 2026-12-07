@@ -440,8 +440,8 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     checked = sx.plan(
         (sx.solve(matrix, np.ones(2), method=sx.CG()), sx.logdet(matrix)), limits=sx.Limits(form=4)
     )
-    # The automatic Jacobi preconditioner also checks its diagonal is positive.
-    assert checked.verified == (("K", sx.positive_definite), ("M", sx.positive_definite))
+    # Structural ordering selects the identity term as the preconditioner.
+    assert checked.verified == (("K", sx.positive_definite),)
     assert checked.relied_on == (("K", sx.hermitian),)
     assert sx.rules.facts.positive_definite_sum not in checked.rules_used
     assert sx.rules.facts.identity_is_positive_definite not in checked.rules_used

@@ -90,21 +90,30 @@ def test_eager_torch_circulant_factory_preserves_backend_dtype_and_device(factor
     torch.testing.assert_close(result, column.new_tensor(expected))
 
 
-def test_choice_checks_shorter_weighted_prefixes_in_order():
-    terms = tuple(sx.dense(np.diag([i, i + 1])) for i in range(1, 5))
-    matrix = sx.assume(2 * terms[0] + terms[1] - terms[2] + terms[3], sx.positive_definite)
+def test_choice_checks_structural_prefixes_and_preserves_weights():
+    terms = (
+        sx.diag(np.array([1.0, 2.0])),
+        sx.dense(np.eye(2)),
+        sx.triangular(np.eye(2)),
+        sx.identity(2),
+    )
+    matrix = 2 * terms[0] + terms[1] - terms[2] + terms[3]
     tried = []
 
     def plans(factory, candidate):
         tried.append(candidate)
-        return len(candidate.terms) == 1
+        return not isinstance(candidate, Sum) or len(candidate.terms) == 1
 
     factory, chosen = choose(matrix, plans)
     assert factory is leading_terms and chosen is tried[-1]
-    assert [x.terms for x in tried] == [terms[:3], terms[:2], terms[:1]]
-    assert [x.weights for x in tried] == [(2, 1, -1), (2, 1), (2,)]
-    assert all(not part.properties for part in tried)
-    assert isinstance(leading_terms(matrix), Sum)
+    assert [len(x.terms) if isinstance(x, Sum) else 1 for x in tried] == [3, 2, 1]
+    for candidate in tried:
+        if isinstance(candidate, Sum):
+            for term, weight in zip(candidate.terms, candidate.weights, strict=True):
+                index = next(i for i, original in enumerate(terms) if type(term) is type(original))
+                assert weight == (2, 1, -1, 1)[index]
+    tied = sx.dense(np.eye(2)) + sx.dense(2 * np.eye(2))
+    assert leading_terms(tied) is None
 
 
 def test_choice_visits_jacobi_only_when_the_circulant_inverse_does_not_plan():

@@ -346,28 +346,28 @@ def pivoted_cholesky(action: Action, diagonal: Array, *, rank: int) -> Any:
     """
 
 
-def _map_regions(function, *arrays, count):
+def _map_regions(function, *arrays, count, column_loop=False):
     parameters = tuple((array, array.shape[1:]) for array in arrays)
     return (RegionArgument(0, "function", parameters, count),)
 
 
-def _mapped_types(function, *arrays, count):
+def _mapped_types(function, *arrays, count, column_loop=False):
     if not arrays or any(not x.shape or x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
     values = tuple(((count, *v.shape), v.dtype) for v in function.results)
     return (*values, ((count,), "index"))
 
 
-def _mapped_memory(function, *arrays, count):
+def _mapped_memory(function, *arrays, count, column_loop=False):
     outputs = _mapped_types(function, *arrays, count=count)
     return _body_work(function).memory + sum(prod(shape) for shape, _ in outputs)
 
 
 def _map_inputs(operation):
     @wraps(operation)
-    def mapped(function, inputs, *, count):
+    def mapped(function, inputs, *, count, column_loop=False):
         arrays = inputs if isinstance(inputs, tuple) else (inputs,)
-        return operation(function, *arrays, count=count)
+        return operation(function, *arrays, count=count, column_loop=column_loop)
 
     return mapped
 
@@ -375,14 +375,15 @@ def _map_inputs(operation):
 @_map_inputs
 @kernel(
     result=_mapped_types,
-    flops=lambda function, *arrays, count: count * _body_work(function).flops,
+    flops=lambda function, *arrays, count, column_loop=False: count * _body_work(function).flops,
     memory=_mapped_memory,
     regions=_map_regions,
 )
-def map(function: Callable[..., Any], inputs: Any, *, count: int) -> Any:
+def map(function: Callable[..., Any], inputs: Any, *, count: int, column_loop: bool = False) -> Any:
     """`function` applied to each slice of `inputs` along the leading axis, `count`
     times, with the results stacked. It costs `count` times its region and holds one
-    slice of workspace at a time."""
+    slice of workspace at a time. Set column_loop for a traversal of matrix
+    columns, so resource limits can distinguish it from ordinary batch maps."""
 
 
 def _minres_regions(action, b, precondition=None, *, max_iterations, **options):

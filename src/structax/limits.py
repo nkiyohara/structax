@@ -68,6 +68,7 @@ class Limits:
     the inputs, so by default a plan never holds a matrix bigger than one you gave it.
 
     `memory` and `flops` cap the plan's cost formula evaluated at the input sizes.
+    `column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
     `target` ranks plans by estimated time for an explicit, immutable cost model.
     `budget` bounds each planning stage: goals, fusion proposals, extraction assignments
     and candidate policies tried against work limits. Exhaustion raises `SearchBudgetExceeded`.
@@ -76,11 +77,12 @@ class Limits:
     form: int | None = None
     memory: int | None = None
     flops: int | None = None
+    column_loops: int | None = None
     budget: int = 10_000
     target: CostModel | None = None
 
     def __post_init__(self):
-        for name in ("form", "memory", "flops", "budget"):
+        for name in ("form", "memory", "flops", "column_loops", "budget"):
             value = getattr(self, name)
             if value is None and name != "budget":
                 continue

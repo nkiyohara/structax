@@ -26,7 +26,7 @@ from ..backends import canonical_dtype
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
-from ..ir import ask, check, guard, verify
+from ..ir import ask, check, guard, hold, verify
 from ..methods import Method
 from ..operators import (
     Applied,
@@ -51,15 +51,11 @@ from ..operators import (
     Zero,
     diag,
     hadamard,
-    identity,
     inv,
     inverse_operand,
     selected_kronecker_positions,
 )
-from ..operators import (
-    sqrt as operator_sqrt,
-)
-from ..properties import assume, hermitian, positive_definite, positive_semidefinite, unitary
+from ..properties import hermitian, positive_definite, unitary
 from ..queries import (
     Apply,
     Diag,
@@ -88,10 +84,12 @@ from .factorizations import _diagonal_root, _diagonal_values
 from .shapes import (
     LowRankChoice,
     adjoint_update_bases,
-    lowrank_base_inverse,
+    hermitian_update_core,
     lowrank_choices,
     lowrank_core,
     lowrank_factors,
+    lowrank_gram_root,
+    positive_capacitance,
     unit_block,
     weighted_lowrank_parts,
 )
@@ -647,8 +645,19 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     For C = s I the small matrix simplifies to I + s G."""
     base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
     _require_positive_base(base, basis, right)
-    small = _positive_update_core(base, basis, middle, weight, a.dtype)
+    small = positive_capacitance(base, basis, middle, right, weight)
     base_magnitude = ask(logdet(base))
+    if small is None:
+        small = hermitian_update_core(
+            base,
+            basis,
+            middle,
+            weight,
+            a.dtype,
+            definite=positive_definite in core.properties_of(a),
+        )
+    else:
+        base_magnitude = base_magnitude + ask(logdet(middle))
     magnitude = ask(logdet(small))
     return guard(
         base_magnitude + magnitude,
@@ -691,30 +700,12 @@ def _selection_hermitian_status(a, base, basis, middle, weight):
     return (verify(hermitian, a, holds),)
 
 
-def _gram_root(base, basis):
-    gram = basis.H @ lowrank_base_inverse(base) @ basis
-    return operator_sqrt(assume(gram, positive_semidefinite))
-
-
 def _inverse_diagonal_root(root):
     """Reciprocate the diagonal square root on its active coordinates."""
     scale = kernels.real(ask(diagonal(root)))
     nonzero = scale > 0
     reciprocal = kernels.where(nonzero, 1 / kernels.where(nonzero, scale, 1), 0)
     return diag(reciprocal)
-
-
-def _positive_update_core(base, basis, middle, weight, dtype):
-    if (
-        isinstance(middle, Identity)
-        and canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
-    ):
-        left, right = lowrank_factors(basis, middle, basis.H)
-        small = lowrank_core(base, left, right, weight, dtype)
-    else:
-        root = _gram_root(base, basis)
-        small = identity(root.shape[0], dtype) + (root @ middle @ root) * weight
-    return assume(small, positive_definite)
 
 
 def _selection_update_choices(a):
@@ -735,7 +726,7 @@ def _selection_update_choices(a):
 def _selection_update(a, choice):
     base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
     _require_positive_base(base, basis, right)
-    return base, basis, middle, weight, _positive_update_core(base, basis, middle, weight, a.dtype)
+    return base, basis, middle, weight, hermitian_update_core(base, basis, middle, weight, a.dtype)
 
 
 @reduction(
@@ -750,7 +741,7 @@ def solve_whitened_update(a: Inverse, vector: Array, *, choice: int) -> Array:
     The zero columns of U are inactive. On the other columns I + H² C = H M H⁻¹."""
     coefficient = a.operand
     base, basis, middle, weight, small = _selection_update(coefficient, choice)
-    root = _gram_root(base, basis)
+    root = lowrank_gram_root(base, basis)
     reciprocal = _inverse_diagonal_root(root)
     solution = ask(solve(base, vector), columns=True)
     coordinates = ask(apply(reciprocal @ basis.H, solution), columns=True)
@@ -1048,7 +1039,7 @@ def diagonal_selected_principal(a: Product, offset: int) -> Array:
         def entry(i, j):
             return kernels.gather(_product_column(operator, j, dtype), i)
 
-        return as_original(kernels.map(entry, (rows, cols), count=count), dtype)
+        return as_original(kernels.map(entry, (rows, cols), count=count, column_loop=True), dtype)
     if not middle:
         return kernels.ones(indices.shape, dtype=dtype, like=indices)
     return kernels.gather(ask(diagonal(reduce(matmul, middle))), indices)
@@ -1268,7 +1259,9 @@ def diagonal_product_entries(query: Diag) -> Array:
         y = _product_column(right, i, dtype, start=col)
         return kernels.sum(x * y if weights is None else x * weights * y)
 
-    return as_original(kernels.map(entry, kernels.arange(n=count), count=count), dtype)
+    return as_original(
+        kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True), dtype
+    )
 
 
 def _product_column(a, index, dtype, *, start=0):
@@ -1301,7 +1294,7 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
         column = _column_by_action(a, i, dtype, col)
         return kernels.gather(column[row:] if row else column, i)
 
-    return kernels.map(entry, kernels.arange(n=n), count=n)
+    return kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
 
 
 @reduction(Trace, proof="Structax.Closure.trace_from_diagonal")
@@ -1394,6 +1387,9 @@ def trace_at_narrowest(a: Product) -> Array:
 def quad_from_apply(a: Operator, vector: Array, method: Method | None, key: Array | None) -> Array:
     """bᴴ A b = bᴴ (A b)."""
     product = ask(apply(a, vector, method=method, key=key), columns=True)
+    # Named iterations must keep their delegated action available to joint fusion.
+    if method is None:
+        hold("product", product)
     return kernels.sum(kernels.conj(vector) * product, axis=0)
 
 
@@ -1558,7 +1554,7 @@ def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
 def _selection_sample_forms(a):
     for _, choice in _selection_update_choices(a):
         base, basis, middle, _, weight = weighted_lowrank_parts(a, choice)
-        small = _positive_update_core(base, basis, middle, weight, a.dtype)
+        small = hermitian_update_core(base, basis, middle, weight, a.dtype)
         yield shapes.Request(base, shapes.root), shapes.Request(small, shapes.root)
 
 
@@ -1566,7 +1562,7 @@ def _sample_selection_update(a, forms, key, count, choice, *, inverse):
     if key is None:
         raise Unsupported("a sample needs a random key")
     base, basis, middle, weight, small = _selection_update(a, choice)
-    reciprocal = _inverse_diagonal_root(_gram_root(base, basis))
+    reciprocal = _inverse_diagonal_root(lowrank_gram_root(base, basis))
     (base_root,), (core_root,) = (shapes.root.parts(form) for form in forms)
     dtype = working_precision(a)
     base_key, core_key = kernels.split_key(key, count=2)

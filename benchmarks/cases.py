@@ -415,6 +415,37 @@ def gradient(n: int, rng: np.random.Generator) -> Built:
     return replace(built, structured=structured)
 
 
+def woodbury_nll_grad(n: int, rng: np.random.Generator) -> Built:
+    """Gradient in d and U of (yᵀ(D + U Uᵀ)⁻¹y + logdet(D + U Uᵀ)) / 2."""
+    rank = min(8, max(1, n // 4))
+    arrays = (1 + rng.random(n), rng.normal(size=(n, rank)) / n**0.5, rng.normal(size=n))
+
+    def queries(d, u, y):
+        basis = sx.dense(u)
+        operator = sx.diag(d, sx.positive_definite) + basis @ basis.H
+        return sx.quad(sx.inv(operator), y), sx.logdet(operator)
+
+    def dense_loss(d, u, y):
+        matrix = jnp.diag(d) + u @ u.T
+        solution, determinant = _solve_logdet(matrix, y)
+        return (y @ solution + determinant) / 2
+
+    built = _built(arrays, queries, jax.grad(dense_loss, argnums=(0, 1)))
+
+    def loss(*values, check):
+        quadratic, determinant = built.structured(*values, check=check)
+        return (quadratic + determinant) / 2
+
+    def structured(*values, check=True):
+        if type(values[0]).__module__.startswith("torch"):
+            import torch
+
+            return torch.func.grad(loss, argnums=(0, 1))(*values, check=check)
+        return jax.grad(loss, argnums=(0, 1))(*values, check=check)
+
+    return replace(built, structured=structured)
+
+
 CASES = tuple(
     Case(build.__name__, build)
     for build in (
@@ -432,6 +463,7 @@ CASES = tuple(
         kronecker_sample,
         diagonal_low_rank_sample,
         gradient,
+        woodbury_nll_grad,
         gauss_newton,
     )
 )

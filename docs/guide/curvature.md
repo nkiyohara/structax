@@ -224,9 +224,11 @@ cannot answer  logdet(K)
   missing  eigh: forming the matrix needs 90000 entries; the limit is 4800
            logdet_lowrank_update [update K.terms[0]]: the update needs a positive definite base
   options  limits=sx.Limits(form=90000)
+           sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...
 ```
 
-`sx.assume(H, sx.positive_definite)` on the sum does not help, because the rule needs
+For the exact determinant lemma, `sx.assume(H, sx.positive_definite)` on the sum does
+not help, because the rule needs
 the damping term itself to be positive definite. Write the damping as a diagonal that
 carries the promise, plus the low-rank term. $G G^{\mathsf H} / m$ is
 `sx.low_rank(G / sqrt(m))`:

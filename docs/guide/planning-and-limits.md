@@ -85,6 +85,23 @@ Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
 otherwise it is `None`. The [`StructureReport`](../reference/core.md) fields hold each
 observation.
 
+## Derivative plans and column loops
+
+Pass `derivative="reverse"` or `derivative="forward"` to `sx.explain`, `sx.cost`,
+`Plan.explain`, or `Plan.cost` to compile and inspect derivative work before running
+any arrays. Reports separate primal and derivative work and identify retained factors
+and contractions. Reverse arithmetic uses a conservative three-times estimate for
+the scalar contraction regions differentiated by the backend, matching the convention
+used for forward directional regions; backend fusion can reduce that work.
+
+`Limits(column_loops=0)` excludes plans that traverse matrix columns in maps, including
+derivative column maps. The default, `None`, leaves the count unrestricted. A selected
+column loop is reported by `explain` and `InspectionReport.warnings`: column-by-column
+actions can require quadratic work or more. Ordinary batch maps do not count.
+
+Automatic preconditioning orders sum terms by structure and keeps structurally tied
+terms together. Reordering a sum therefore does not change which subset is chosen.
+
 ## Reading `explain`
 
 `plan.explain()` prints the rule tree, then each rule's statement and source, then the

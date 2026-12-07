@@ -499,7 +499,7 @@ def _split_key(key, *, count):
     return xor_shift(words, 31).unbind()
 
 
-def _map(function, *arrays, count):
+def _map(function, *arrays, count, column_loop=False):
     if not arrays or any(not x.ndim or x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
     # Maps over indices can generate columns of an implicit operator. Keep

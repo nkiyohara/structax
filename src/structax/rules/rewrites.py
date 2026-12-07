@@ -21,14 +21,20 @@ from ..operators import (
     inv,
     inverse_operand,
     kron,
+    power,
     same,
 )
-from .core import rewrite
+from ..properties import hermitian, positive_definite
+from .core import properties_of, rewrite
 from .shapes import (
     LowRankChoice,
+    adjoint_update_bases,
+    hermitian_update_core,
     lowrank_choices,
     lowrank_core,
     lowrank_factors,
+    lowrank_gram_root,
+    positive_capacitance,
     unit_block,
     weighted_lowrank_parts,
 )
@@ -132,15 +138,46 @@ def multiply_kronecker(a: Product) -> Iterator[Operator]:
 def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
     """For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹.
 
-    It applies to single or grouped updates, whatever their signs or weights, and needs no
-    inverse of C. Both A and the small matrix `I + w Y A⁻¹ X` must be invertible, which
-    their own solves report when the plan runs. Cancellation in the subtraction is caught by
+    It applies to single or grouped updates, whatever their signs or weights. A positive
+    middle factor may use its inverse; signed or singular middles use a Hermitian
+    core shared with the determinant, without inverting the middle. Both A and the small
+    matrix `I + w Y A⁻¹ X` must be invertible, which their own solves report when the plan runs.
+    Cancellation in the subtraction is caught by
     the backward-error check of the solve.
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a.operand, choice)
-    left, right = lowrank_factors(left, middle, right)
+    kernel = positive_capacitance(base, left, middle, right, weight)
+    if (
+        kernel is None
+        and not isinstance(middle, Identity)
+        and adjoint_update_bases(left, right)
+        and positive_definite in properties_of(base)
+        and hermitian in properties_of(a.operand)
+    ):
+        # (I + C G)⁻¹ C = C - C H (I + H C H)⁻¹ H C, H² = G.
+        # This avoids inverting either C or G, and shares logdet's Hermitian core.
+        kernel = hermitian_update_core(
+            base,
+            left,
+            middle,
+            weight,
+            a.dtype,
+            definite=positive_definite in properties_of(a.operand),
+        )
+        # A signed core's eigenbasis supplies both its inverse and its inertia.
+        core_inverse = (
+            inv(kernel) if positive_definite in properties_of(kernel) else power(kernel, -1)
+        )
+        root = lowrank_gram_root(base, left)
+        effective = middle - (middle @ root @ core_inverse @ root @ middle) * weight
+        solve = inv(base)
+        correction = solve @ left @ effective @ right @ solve
+        yield solve - (correction if literal_one(weight) else correction * weight)
+        return
+    if kernel is None:
+        left, right = lowrank_factors(left, middle, right)
+        kernel = lowrank_core(base, left, right, weight, a.dtype)
     solve = inv(base)
-    kernel = lowrank_core(base, left, right, weight, a.dtype)
     correction = solve @ left @ inv(kernel) @ right @ solve
     yield solve - (correction if literal_one(weight) else correction * weight)
 

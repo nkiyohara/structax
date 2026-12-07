@@ -20,6 +20,7 @@ from typing import Any
 from .. import kernels
 from ..ir import ask, guard
 from ..operators import Applied, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
+from ..properties import hermitian
 from ..queries import (
     Apply,
     Diag,
@@ -35,7 +36,7 @@ from ..queries import (
     Trace,
 )
 from . import differentials, spectral
-from .core import tangent
+from .core import properties_of, tangent
 from .derivatives import (
     SLQ_QUERIES,
     SLQ_VARIATION_PROOF,
@@ -98,7 +99,7 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
 
 
 @tangent(Quad, proof="Structax.Derivatives.quad")
-def quad_tangent(query: Quad, value: Array, d: Differential) -> Array:
+def quad_tangent(query: Quad, value: Array, d: Differential, *, held) -> Array:
     """d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. For A = K⁻¹, with x = K₀⁻¹ b and
     z = K₀⁻ᴴ b, dq = dbᴴ x − zᴴ dK x + zᴴ db."""
     a = query.operator
@@ -106,8 +107,8 @@ def quad_tangent(query: Quad, value: Array, d: Differential) -> Array:
     if not isinstance(a, Inverse) and not has_nested_action(a):
         return d(lambda q: ask(q, columns=True))
     product = Apply(operator=a, vector=query.vector, method=query.method, key=query.key)
-    x = ask(product, columns=True)
-    z = ask(replace(product, operator=a.H), columns=True)
+    x = held["product"] if "product" in held else ask(product, columns=True)
+    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), columns=True)
 
     def form(q):
         if isinstance(a, Inverse):
@@ -423,7 +424,7 @@ def _truncated_lstsq(query, value, d):
             return kernels.sum(mixed[:, None] * u, axis=0)
 
         rotations = kernels.map(
-            row, (kernels.arange(n=count), sigma, keep, reciprocal), count=count
+            row, (kernels.arange(n=count), sigma, keep, reciprocal), count=count, column_loop=True
         )
         rhs = reciprocal[:, None] * _product(left.H, _columns(q.vector))
         null_change = _product(q.operator.H, dual)

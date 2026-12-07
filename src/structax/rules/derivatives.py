@@ -244,7 +244,7 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
         def diagonal_entry(column):
             return kernels.sum(kernels.conj(column) * _apply(rest, column))
 
-        diagonal = kernels.map(diagonal_entry, columns, count=values.shape[0])
+        diagonal = kernels.map(diagonal_entry, columns, count=values.shape[0], column_loop=True)
     else:
         diagonal = ask(Diag(operator=basis.H @ rest @ basis))
     result = kernels.sum(values * diagonal)
@@ -306,7 +306,7 @@ def projected_variation(
         entries = _frechet_row(base, variable, basis, column, stages, i, differences_of)
         return kernels.sum(entries[:, None] * projected_rhs, axis=0)
 
-    change = kernels.map(row, indices, count=count)
+    change = kernels.map(row, indices, count=count, column_loop=True)
     result = _apply(basis, change, columns=True)
     return result[:, 0] if rhs.ndim == 1 else result
 
@@ -328,7 +328,9 @@ def trace_variation(query, varied):
         image = operator_variation(fixed, varied, column)
         return kernels.gather(image, i)
 
-    return as_original(kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n)), dtype)
+    return as_original(
+        kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)), dtype
+    )
 
 
 def diagonal_variation(query, varied):
@@ -341,7 +343,9 @@ def diagonal_variation(query, varied):
         image = operator_variation(query.operator, varied, column)
         return kernels.gather(image, i + row)
 
-    return as_original(kernels.map(entry, kernels.arange(n=length), count=length), dtype)
+    return as_original(
+        kernels.map(entry, kernels.arange(n=length), count=length, column_loop=True), dtype
+    )
 
 
 def jacobi_variation(query, varied):
@@ -373,7 +377,7 @@ def jacobi_variation(query, varied):
         image = operator_variation(fixed, varied, column)
         return kernels.gather(_apply(inv(fixed), image), i)
 
-    return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n))
+    return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
 
 def _trace_frechet_product(fixed, varied, i):
@@ -394,7 +398,7 @@ def _trace_frechet_product(fixed, varied, i):
             column.conj() * change
         )
 
-    return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n))
+    return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
 
 @derivative(
@@ -427,7 +431,7 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
 
 
 @derivative(Quad, proof="Structax.Derivatives.quad")
-def quad_pullback(query: Quad, value: Array, cotangent: Array) -> Pullback:
+def quad_pullback(query: Quad, value: Array, cotangent: Array, *, held) -> Pullback:
     """For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the
     scalar is Re(conj(q̄) bᴴ A b). For A = K⁻¹ the scalar is −Re(conj(q̄) zᴴ K x).
     A Hermitian A has z = x and a real q, so the quadratic form of a Gaussian needs
@@ -435,8 +439,13 @@ def quad_pullback(query: Quad, value: Array, cotangent: Array) -> Pullback:
     a, b = query.operator, query.vector
     differentials.require_apply(a)
     product = Apply(operator=a, vector=b, method=query.method, key=query.key)
-    x = ask(product, columns=True)
-    z = ask(replace(product, operator=a.H), columns=True)
+    if "product" in held:
+        # An unseeded column may contain NaNs. Mask its retained action before
+        # contractions reduce across columns into a parameter cotangent.
+        x = kernels.where(kernels.ne(cotangent, 0), held["product"], 0)
+    else:
+        x = ask(product, columns=True)
+    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), columns=True)
     weight = kernels.conj(cotangent)
     if isinstance(a, Inverse):
 
@@ -897,7 +906,7 @@ def _column_sum(left, operator, right, weights, *parameters):
         image = differentials.projected_column(left, operator, right, index)
         return _pair(weights(*slices), image)
 
-    terms = kernels.map(column, (kernels.arange(n=n), *parameters), count=n)
+    terms = kernels.map(column, (kernels.arange(n=n), *parameters), count=n, column_loop=True)
     return kernels.sum(terms)
 
 
