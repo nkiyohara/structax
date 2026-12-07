@@ -1,10 +1,11 @@
 """The graph of answer and form goals, and their bindings to symbolic operands."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from ..fields import LiteralFields
+from ..fields import LiteralFields, dataclass_fields
 from ..ir import Instruction, Region, Value
 from ..kernels import Poly, Work
 from ..limits import Limits
@@ -19,6 +20,28 @@ from .structure import Slot, Structure, join, split
 
 if TYPE_CHECKING:
     from .fusion import ColumnAgreement
+
+
+class _CachedGoal:
+    """Dataclass equality with cached keys for repeatedly visited graph goals."""
+
+    @cached_property
+    def _comparison_key(self):
+        return tuple(getattr(self, f.name) for f in dataclass_fields(type(self)) if f.compare)
+
+    @cached_property
+    def _hash(self):
+        return hash(self._comparison_key)
+
+    def __hash__(self):
+        return self._hash
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if type(self) is not type(other):
+            return NotImplemented
+        return self._hash == other._hash and self._comparison_key == other._comparison_key
 
 
 @dataclass(frozen=True, eq=False)
@@ -36,9 +59,16 @@ class Answer(LiteralFields):
     selected: "Candidate | None" = field(default=None, compare=False, repr=False)
     variant: int | None = None
 
+    @cached_property
+    def _hash(self):
+        return self._comparison_hash
 
-@dataclass(frozen=True)
-class Form:
+    __hash__ = _CachedGoal.__hash__
+    __eq__ = _CachedGoal.__eq__
+
+
+@dataclass(frozen=True, eq=False)
+class Form(_CachedGoal):
     """The goal of giving operators in a shape: one operator, or several jointly."""
 
     operators: Any
@@ -183,8 +213,8 @@ class Graph:
     residuals: dict[tuple[int, bool], Answer] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class Operand:
+@dataclass(frozen=True, eq=False)
+class Operand(_CachedGoal):
     """The structure of an operator and its symbolic operands in this graph."""
 
     structure: Structure
@@ -230,7 +260,7 @@ def answer_call(query, backend):
     if method is not None:
         inputs.extend(method.values)
     arguments = []
-    for f in fields(query):
+    for f in dataclass_fields(type(query)):
         if f.name in ("operator", "method"):
             continue
         value = getattr(query, f.name)

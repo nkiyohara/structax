@@ -208,12 +208,13 @@ class _Search:
         self.complete = True
         self.available = by_name(backend).kernels
         inferred = {}
+        inference_memo = {}
 
         @lru_cache(maxsize=None)
         def properties(a):
             structure, _ = split(a, backend=backend)
             if structure not in inferred:
-                inferred[structure] = infer(a, rules)
+                inferred[structure] = infer(a, rules, memo=inference_memo)
             return inferred[structure]
 
         self.properties = properties
@@ -224,7 +225,7 @@ class _Search:
         return Builder(inputs, properties=self.properties, default_dtype=self.default_dtype)
 
     def fuse(self, graph):
-        rules = tuple(rule for rule in self.rules.of_kind("reduction") if rule.groups is not None)
+        rules = self.rules.fusion_rules
         if not rules:
             return graph
 
@@ -490,10 +491,10 @@ class _Search:
                     continue
                 seen.add(key)
             yield current, rewrites, prefix
-            for rule in self.rules.of_kind("rewrite"):
-                targets = [(current, False)]
-                if isinstance(current, Inverse):
-                    targets.append((current.operand, True))
+            targets = [(current, False)]
+            if isinstance(current, Inverse):
+                targets.append((current.operand, True))
+            for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
                     if not self._matches(rule, subject):
                         continue
@@ -690,8 +691,7 @@ class _Search:
 
             routes = (
                 candidate
-                for rule in self.rules.of_kind("factorization")
-                if form in _gives(rule)
+                for rule in self.rules.factorizations_for(form, type(operator))
                 for candidate in candidates(rule)
             )
             yield from self._after_rewrites(goal, rewrites, routes)
@@ -866,9 +866,7 @@ class _Search:
 
         method_kind = type(query.method) if query.method is not None else None
         reductions = []
-        for rule in self.rules.of_kind("reduction"):
-            if not isinstance(query, rule.query):
-                continue
+        for rule in self.rules.reductions_for(type(query)):
             if rule.method is Method and query.method is not None:
                 yield from trials(rule, query)
             elif rule.method in (Method, method_kind):
@@ -911,9 +909,13 @@ class _Search:
         )
         for operator, rewrites, prefix in expressions:
             rewritten = replace(query, operator=operator)
+            # A reduction may take either the operator or the whole query.
+            matching = frozenset(self.rules.reductions_for(type(query), type(operator)))
+            matching |= frozenset(self.rules.reductions_for(type(query), type(query)))
             routes = (
                 candidate
                 for rule in reductions
+                if rule in matching
                 for candidate in trials(
                     rule,
                     rewritten,

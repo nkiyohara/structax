@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cache, cached_property
 from inspect import signature
-from typing import Any, Literal, get_type_hints
+from typing import Any, Literal, get_origin, get_type_hints
 
 from ..errors import Unsupported
 from ..ir.trace import current
@@ -51,54 +51,69 @@ def properties_of(a: Operator) -> frozenset[Property]:
     return current().properties(a)
 
 
-def infer(a: "Operator", rules: "Rules", *, provenance=None) -> frozenset[Property]:
+def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> frozenset[Property]:
     """Every property of `a` that follows from the declared ones by the `fact` rules.
 
     Closed under `Property.implies`. Reads structure only, never values. With a
     `provenance` dictionary, each property a fact establishes is recorded under
     `(operator, property)` as that fact and the premises it used; where the fact needs
-    only some part to hold, the first such part in order is the premise.
+    only some part to hold, the first such part in order is the premise. An optional
+    session-owned `memo` shares completed acyclic inferences, including descendants;
+    provenance requests always recompute their premises.
     """
-    facts = rules.of_kind("fact")
+    # Memo entries hold actual operators, never recyclable object ids. The token
+    # separates distinct rule collections even if a caller reuses its memo mapping.
+    saved = (
+        memo.setdefault(rules._memo_token, {}) if memo is not None and provenance is None else {}
+    )
     known = {}
+    active = set()
+    cyclic = False
 
     def visit(operator):
+        nonlocal cyclic
         if operator in known:
+            cyclic |= operator in active
             return known[operator]
+        if operator in saved:
+            return saved[operator]
+        active.add(operator)
         result = implied(operator.properties)
+        facts = rules.facts_for(type(operator))
         while True:
             known[operator] = result
             for fact in facts:
-                if not isinstance(operator, _subject(fact.body)):
-                    continue
                 if fact.where and not fact.where(operator):
                     continue
-                required = (fact.when,) if isinstance(fact.when, Property) else fact.when
-                some = (fact.some,) if isinstance(fact.some, Property) else fact.some
+                required, some, required_set, some_set, conclusions = fact._fact_properties
                 parts = fact.body(operator)
                 if provenance is not None:
                     parts = tuple(parts)
                 children = tuple(visit(part) for part in parts)
-                if all(set(required) <= child for child in children) and (
-                    not children or not some or any(set(some) <= child for child in children)
+                if all(required_set <= child for child in children) and (
+                    not children or not some or any(some_set <= child for child in children)
                 ):
-                    conclusions = implied(fact.implies)
                     if provenance is not None and not conclusions <= result:
                         premises = [(part, p) for part in parts for p in required]
                         if some and parts:
                             witness = next(
                                 part
                                 for part, child in zip(parts, children, strict=True)
-                                if set(some) <= child
+                                if some_set <= child
                             )
                             premises.extend((witness, p) for p in some)
                         for p in conclusions - result:
                             provenance[operator, p] = fact, tuple(premises)
                     result |= conclusions
             if result == known[operator]:
+                active.remove(operator)
                 return known[operator]
 
-    return visit(a)
+    result = visit(a)
+    # Cyclic premises retain the original root-local fixed point behavior.
+    if not cyclic and provenance is None and memo is not None:
+        saved.update(known)
+    return result
 
 
 @cache
@@ -146,6 +161,12 @@ class Rule:
     batchable: bool = False
     holds_forms: bool = True
     via: Callable[[Query], Query | None] | None = None
+
+    @cached_property
+    def _fact_properties(self):
+        required = (self.when,) if isinstance(self.when, Property) else self.when
+        some = (self.some,) if isinstance(self.some, Property) else self.some
+        return required, some, frozenset(required), frozenset(some), implied(self.implies)
 
     @property
     def query_types(self) -> tuple[type[Query], ...]:
@@ -442,6 +463,96 @@ class Rules:
         """The rules of one kind in their declaration order."""
         return self._by_kind.get(kind, ())
 
+    @cached_property
+    def _dispatch(self):
+        # Caches belong to this immutable collection and die with it. Results are
+        # tuples in registration order, including duplicate rule registrations.
+        return {}
+
+    @cached_property
+    def _memo_token(self):
+        return object()
+
+    def _typed(self, kind, operator_types):
+        key = kind, operator_types
+        if key not in self._dispatch:
+            self._dispatch[key] = tuple(
+                rule
+                for rule in self.of_kind(kind)
+                if any(
+                    issubclass(
+                        t,
+                        tuple if get_origin(_subject(rule.body)) is tuple else _subject(rule.body),
+                    )
+                    for t in operator_types
+                )
+            )
+        return self._dispatch[key]
+
+    def reductions_for(self, query_type, operator_type=None):
+        """Reductions matching a query and, optionally, an operator's MRO.
+
+        A tuple of query types requests their union in declaration order. Omitting
+        the operator lets callers delay that filter until after rewriting.
+        """
+        query_types = query_type if isinstance(query_type, tuple) else (query_type,)
+        key = "reduction", query_types, operator_type
+        if key not in self._dispatch:
+            rules = (
+                self.of_kind("reduction")
+                if operator_type is None
+                else self._typed("reduction", (operator_type,))
+            )
+            self._dispatch[key] = tuple(
+                r for r in rules if any(issubclass(q, r.query) for q in query_types)
+            )
+        return self._dispatch[key]
+
+    def rewrites_for(self, operator_type, *other_types):
+        """Rewrites for any supplied operand type, keeping rule order across targets."""
+        return self._typed("rewrite", (operator_type, *other_types))
+
+    def factorizations_for(self, shape, operator_type):
+        """Form producers matching the outer operand type, including joint tuples.
+
+        Element types of joint operands are checked by the planner's matcher.
+        """
+        key = "factorization", shape, operator_type
+        if key not in self._dispatch:
+            self._dispatch[key] = tuple(
+                r
+                for r in self._typed("factorization", (operator_type,))
+                if shape in (r.gives if isinstance(r.gives, tuple) else (r.gives,))
+            )
+        return self._dispatch[key]
+
+    def facts_for(self, operator_type):
+        """Facts matching an operator's MRO, in declaration order."""
+        return self._typed("fact", (operator_type,))
+
+    @cached_property
+    def fusion_rules(self):
+        """Joint reductions in declaration order."""
+        return tuple(r for r in self.of_kind("reduction") if r.groups is not None)
+
+    def offer_reductions_for(self, query_type):
+        """Method offers matching a query's MRO, in declaration order."""
+        key = "offer", query_type
+        if key not in self._dispatch:
+            self._dispatch[key] = tuple(
+                r for r in self.reductions_for(query_type) if r.offer is not None
+            )
+        return self._dispatch[key]
+
+    def differentials_for(self, kind, query_type):
+        """Differentials match exact query classes, rather than their MRO."""
+        key = kind, query_type
+        if key not in self._dispatch:
+            self._dispatch[key] = tuple(
+                r for r in self.of_kind(kind) if query_type in r.query_types
+            )
+        return self._dispatch[key]
+
     def extend(self, *rules: Rule) -> "Rules":
         """These rules followed by `rules`."""
         return Rules(self.rules + rules)
@@ -456,8 +567,8 @@ class Rules:
             return ()
 
         def visit(q, forwarding):
-            for rule in self.of_kind("reduction"):
-                if rule.offer is None or rule in forwarding or not isinstance(q, rule.query):
+            for rule in self.offer_reductions_for(type(q)):
+                if rule in forwarding:
                     continue
                 proposal = rule.offer(q)
                 if isinstance(proposal, Query):
@@ -475,10 +586,8 @@ class Rules:
         """The differentiation rule for a query, using the selected producer when supplied."""
         matches = [
             r
-            for r in self.of_kind(kind)
-            if (not r.producers or producer in r.producers)
-            and type(query) in r.query_types
-            and (r.where is None or r.where(query))
+            for r in self.differentials_for(kind, type(query))
+            if (not r.producers or producer in r.producers) and (r.where is None or r.where(query))
         ]
         if not matches:
             raise Unsupported(f"no {kind} rule for {type(query).__name__}")

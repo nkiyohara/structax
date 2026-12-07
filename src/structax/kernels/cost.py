@@ -7,11 +7,11 @@ instructions and no rule writes a formula.
 Flops count scalar multiply-adds to leading order. Memory counts stored entries.
 """
 
-from collections import Counter
+from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
-from functools import total_ordering
+from functools import cached_property, lru_cache, total_ordering
 from html import escape
 from math import ceil, log2
 from numbers import Number
@@ -25,22 +25,46 @@ class _Log2:
     measured: float = field(compare=False)
     ceiling: bool = False
 
+    @cached_property
+    def _hash(self):
+        return hash((self.terms, self.ceiling))
+
+    def __hash__(self):
+        return self._hash
+
     @property
     def size(self):
         return Poly(self.terms, self.measured)
 
-    def __str__(self):
+    @cached_property
+    def _text(self):
         text = f"log₂({self.size})"
         return f"⌈{text}⌉" if self.ceiling else text
 
+    def __str__(self):
+        return self._text
 
+
+@lru_cache(maxsize=8192)
 def _atom_order(power):
     atom, exponent = power
     return isinstance(atom, _Log2), str(atom), exponent
 
 
+@lru_cache(maxsize=8192)
 def _powers_order(powers):
     return tuple(map(_atom_order, powers))
+
+
+def _term_order(term):
+    return _powers_order(term[0])
+
+
+def _coefficient(value):
+    """Keep integral coefficients cheap without rounding rational arithmetic."""
+    if isinstance(value, Fraction) and value.denominator == 1:
+        return value.numerator
+    return value
 
 
 def _constant_value(terms):
@@ -72,16 +96,28 @@ class Poly:
     terms: tuple[tuple[tuple[tuple[str | _Log2, int], ...], Any], ...]
     value: float
 
+    @cached_property
+    def _canonical(self):
+        # Direct construction also accepts uncollected terms; only use sorted
+        # insertion when they already have the same form as ordinary collection.
+        return self.terms == self._collect(self.terms, self.value).terms
+
+    @classmethod
+    def _from_sorted(cls, terms, value):
+        result = cls(terms, value)
+        object.__setattr__(result, "_canonical", True)
+        return result
+
     @classmethod
     def constant(cls, value):
         if isinstance(value, cls):
             return value
-        terms = (((), Fraction(value)),) if value else ()
+        terms = (((), _coefficient(Fraction(value))),) if value else ()
         return cls(terms, value)
 
     @classmethod
     def symbol(cls, name, value):
-        return cls(((((name, 1),), Fraction(1)),), value)
+        return cls(((((name, 1),), 1),), value)
 
     @classmethod
     def log2(cls, size: "Poly | int", *, ceiling: bool = False) -> "Poly":
@@ -103,17 +139,54 @@ class Poly:
 
     @classmethod
     def _collect(cls, terms, value):
-        collected = Counter()
+        collected = {}
         for powers, coefficient in terms:
-            collected[powers] += coefficient
-        terms = ((m, c) for m, c in collected.items() if c)
-        return cls(tuple(sorted(terms, key=lambda term: _powers_order(term[0]))), value)
+            collected[powers] = collected.get(powers, 0) + coefficient
+        return cls._from_collected(collected, value)
+
+    @classmethod
+    def _from_collected(cls, collected, value):
+        terms = ((m, _coefficient(c)) for m, c in collected.items() if c)
+        return cls._from_sorted(tuple(sorted(terms, key=_term_order)), value)
+
+    @classmethod
+    def sum(cls, polys):
+        """Collect a sequence once, preserving left-to-right measured addition."""
+        total = _PolySum()
+        for poly in polys:
+            total.add(cls.constant(poly))
+        return total.finish(cls)
 
     def __add__(self, other):
         other = Poly.constant(other)
         value = self.value + other.value
         if not self.terms or not other.terms:
-            return Poly(self.terms or other.terms, value)
+            source = self if self.terms else other
+            if source.__dict__.get("_canonical", False):
+                return Poly._from_sorted(source.terms, value)
+            return Poly(source.terms, value)
+        if len(self.terms) > 8 and len(other.terms) <= 4 and self._canonical:
+            # Instruction costs usually add only one or two monomials to a large
+            # sorted total. Copy its immutable sequence and touch only those terms.
+            terms = list(self.terms)
+            for powers, coefficient in other.terms:
+                if not coefficient:
+                    continue
+                order = _powers_order(powers)
+                position = bisect_left(terms, order, key=_term_order)
+                if position < len(terms) and _term_order(terms[position]) == order:
+                    previous, amount = terms[position]
+                    if previous != powers:
+                        # Distinct logarithms can have the same displayed spelling.
+                        return self._collect((*self.terms, *other.terms), value)
+                    coefficient = _coefficient(amount + coefficient)
+                    if coefficient:
+                        terms[position] = powers, coefficient
+                    else:
+                        terms.pop(position)
+                else:
+                    terms.insert(position, (powers, coefficient))
+            return Poly._from_sorted(tuple(terms), value)
         return self._collect((*self.terms, *other.terms), value)
 
     __radd__ = __add__
@@ -130,7 +203,7 @@ class Poly:
     def _scale(self, coefficient, value):
         terms = self.terms
         if coefficient != 1:
-            terms = tuple((powers, c * coefficient) for powers, c in terms)
+            terms = tuple((powers, _coefficient(c * coefficient)) for powers, c in terms)
         return Poly(terms, value)
 
     def __mul__(self, other):
@@ -145,8 +218,11 @@ class Poly:
         terms = []
         for left, a in self.terms:
             for right, b in other.terms:
-                powers = Counter(dict(left)) + Counter(dict(right))
-                terms.append((tuple(sorted(powers.items(), key=_atom_order)), a * b))
+                powers = dict(left)
+                for atom, exponent in right:
+                    powers[atom] = powers.get(atom, 0) + exponent
+                positive = ((atom, exponent) for atom, exponent in powers.items() if exponent > 0)
+                terms.append((tuple(sorted(positive, key=_atom_order)), a * b))
         return self._collect(terms, value)
 
     __rmul__ = __mul__
@@ -158,11 +234,14 @@ class Poly:
             ((divisor, coefficient),) = other.terms
             terms = []
             for monomial, c in self.terms:
-                powers = Counter(dict(monomial))
-                powers.subtract(dict(divisor))
+                powers = dict(monomial)
+                for atom, exponent in divisor:
+                    powers[atom] = powers.get(atom, 0) - exponent
                 if any(k < 0 for k in powers.values()):
                     break
-                terms.append((tuple((v, k) for v, k in powers.items() if k), c / coefficient))
+                terms.append(
+                    (tuple((v, k) for v, k in powers.items() if k), Fraction(c) / coefficient)
+                )
             else:
                 return self._collect(terms, value)
         return Poly.symbol(f"({self})/({other})", value)
@@ -240,6 +319,22 @@ class Poly:
         return "".join(parts) or "0"
 
 
+class _PolySum:
+    """A local mutable accumulator; only the final canonical polynomial escapes."""
+
+    def __init__(self):
+        self.terms = {}
+        self.value = 0
+
+    def add(self, poly):
+        self.value += poly.value
+        for powers, coefficient in poly.terms:
+            self.terms[powers] = self.terms.get(powers, 0) + coefficient
+
+    def finish(self, cls=Poly):
+        return cls._from_collected(self.terms, self.value)
+
+
 @dataclass(frozen=True)
 class Work:
     """Arithmetic, stored entries and sequential depth of one piece of work.
@@ -259,17 +354,69 @@ class Work:
             object.__setattr__(self, "depth", int(self.flops != 0 or self.memory != 0))
         for name in ("flops", "memory", "depth"):
             object.__setattr__(self, name, Poly.constant(getattr(self, name)))
+        if not self.kernel_flops:
+            classes = {"other": self.flops} if self.flops.terms else {}
+            self._set_classes(classes)
+            return
         classes = {}
+        zero = Poly.constant(0)
         for name, amount in self.kernel_flops:
-            classes[name] = classes.get(name, Poly.constant(0)) + amount
-        remainder = self.flops - sum(classes.values(), Poly.constant(0))
+            classes[name] = classes.get(name, zero) + amount
+        remainder = self.flops - Poly.sum(classes.values())
         if remainder.terms:
             classes["other"] = classes.get("other", Poly.constant(0)) + remainder
+        self._set_classes(classes)
+
+    def _set_classes(self, classes):
+        # A zero measured polynomial can still have symbolic terms. Remember when
+        # filtering one out leaves an incomplete partition, so addition repairs it.
+        object.__setattr__(
+            self,
+            "_partitioned",
+            all(amount != 0 or not amount.terms for amount in classes.values()),
+        )
         object.__setattr__(
             self,
             "kernel_flops",
             tuple(sorted((name, amount) for name, amount in classes.items() if amount != 0)),
         )
+
+    @classmethod
+    def _from_partition(cls, flops, memory, depth, classes):
+        result = object.__new__(cls)
+        for name, amount in (("flops", flops), ("memory", memory), ("depth", depth)):
+            object.__setattr__(result, name, amount)
+        result._set_classes(classes)
+        return result
+
+    @classmethod
+    def sum(cls, works):
+        """Accumulate instructions and kernel classes in one pass."""
+        totals = (_PolySum(), _PolySum(), _PolySum())
+        classes = {}
+
+        def finish():
+            return cls._from_partition(
+                *(total.finish() for total in totals),
+                {name: amount.finish() for name, amount in classes.items()},
+            )
+
+        works = iter(works)
+        for work in works:
+            # Sequential addition discards zero-valued classes at each prefix.
+            # Preserve that unusual cancellation behavior through the ordinary path.
+            if not work._partitioned or any(
+                name in classes and classes[name].value + amount.value == 0
+                for name, amount in work.kernel_flops
+            ):
+                return sum(works, finish() + work)
+            for total, amount in zip(totals, (work.flops, work.memory, work.depth), strict=True):
+                total.add(amount)
+            for name, amount in work.kernel_flops:
+                if name not in classes:
+                    classes[name] = _PolySum()
+                classes[name].add(amount)
+        return finish()
 
     def substitute(self, mapping):
         """Rename all symbolic dimensions, including depth and class arithmetic."""
@@ -281,6 +428,17 @@ class Work:
         )
 
     def __add__(self, other: "Work") -> "Work":
+        if self._partitioned and other._partitioned:
+            classes = {}
+            zero = Poly.constant(0)
+            for name, amount in (*self.kernel_flops, *other.kernel_flops):
+                classes[name] = classes.get(name, zero) + amount
+            return Work._from_partition(
+                self.flops + other.flops,
+                self.memory + other.memory,
+                self.depth + other.depth,
+                classes,
+            )
         return Work(
             self.flops + other.flops,
             self.memory + other.memory,
