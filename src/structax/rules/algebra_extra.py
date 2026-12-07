@@ -28,7 +28,7 @@ from ..operators import (
     same,
     stack,
 )
-from ..operators.builders import _permutation_from_bijection
+from ..operators.builders import permutation_from_bijection
 from ..properties import Property, unitary
 from ..queries import Apply, Diag, SLogDet, apply, slogdet, working_precision
 from . import derivatives, shapes, tangents
@@ -43,7 +43,7 @@ from .core import (
     rewrite,
     tangent,
 )
-from .schur import _axes, _triangular_schur, _upper_core, _without_properties
+from .schur import _triangular_schur, _upper_core, _without_properties, schur_axes
 
 _CANCEL = "Structax.AlgebraExtra.unitary_cancel"
 _SHIFT = "Structax.AlgebraExtra.unitary_shift"
@@ -181,12 +181,12 @@ def factor_shared_unitary_basis(a: Sum | Product, forms):
 
 
 def _independent_exponential(a):
-    axes = _axes(a) if a.function.name == "exp" else None
+    axes = schur_axes(a) if a.function.name == "exp" else None
     return axes is not None and all(int(axis.shape[0]) for axis in axes[0])
 
 
 def _exponential_axis_forms(a):
-    axes, _ = _axes(a)
+    axes, _ = schur_axes(a)
     return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
 
 
@@ -235,7 +235,7 @@ def exponential_kronecker_sum(a: Applied, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
     from ..matrix_functions.schur_parlett import function_result
 
-    axes, weights = _axes(a)
+    axes, weights = schur_axes(a)
     factors = tuple(
         _axis_exp(*parts, name)
         for parts, name in zip(
@@ -253,7 +253,7 @@ def _exponential_linearization(a, held):
     fixed_left, fixed_right = dense(held["left_factor"]), dense(held["right_factor"])
 
     def linear(operator, b):
-        axes, weights = _axes(operator)
+        axes, weights = schur_axes(operator)
         left, right = map(_weighted_axis, axes, weights)
         da = Kronecker((left, fixed_right)).apply_parts(
             b,
@@ -390,7 +390,7 @@ def blockwise_periodic_gram(a: Sum):
     else:
         blocks = stack(block, grouped[:, :, None])
     modes = kernels.reshape(kernels.arange(n=m * d), shape=(d, m)).T
-    permutation = _permutation_from_bijection(kernels.reshape(modes, shape=(m * d,)))
+    permutation = permutation_from_bijection(kernels.reshape(modes, shape=(m * d,)))
     basis = fourier(m * d).H @ permutation.H
     return basis @ blocks @ basis.H
 

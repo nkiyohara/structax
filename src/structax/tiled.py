@@ -32,8 +32,8 @@ from .operators import (
     select,
 )
 from .operators.base import _Entrywise
-from .operators.expressions import _ProductExpression
-from .operators.helpers import _promote, _static_size
+from .operators.expressions import ProductExpression
+from .operators.helpers import promote_dtypes, static_size
 from .properties import Property, assume, hermitian, positive_definite
 from .queries import Diag, LogDet, Trace, apply, diagonal
 from .rules.core import reduction, rewrite
@@ -168,7 +168,7 @@ class TiledKernel(_PointKernel):
 
     def matvec(self, x):
         m, n = map(int, self.shape)
-        dtype = _promote(self.dtype, canonical_dtype(x))
+        dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         if not m or not n or 0 in x.shape[1:]:
             empty = kernels.zeros((m, *x.shape[1:]), dtype=dtype, like=x)
             return (
@@ -255,7 +255,7 @@ def tiled_kernel(
     """
     if not callable(kernel):
         raise TypeError("tiled_kernel needs a callable")
-    width = _static_size(tile_size, "tile_size")
+    width = static_size(tile_size, "tile_size")
     if not width:
         raise ValueError("tile_size must be positive")
     left = left if hasattr(left, "shape") else np.asarray(left)
@@ -277,7 +277,7 @@ def tiled_kernel(
     if any(not hasattr(p, "dtype") and type(p) not in (int, float, complex) for p in params):
         raise TypeError("kernel parameters must be arrays or Python numbers")
     scalar_type = (
-        _promote(*point_types, *parameter_types) if dtype is None else arithmetic_dtype(dtype)
+        promote_dtypes(*point_types, *parameter_types) if dtype is None else arithmetic_dtype(dtype)
     )
     return assume(TiledKernel(left, right, params, kernel, width, scalar_type, bound), *properties)
 
@@ -431,12 +431,12 @@ class _RestrictedKernel(_PointKernel):
 
     def matvec(self, x):
         return self._representation().matvec(
-            kernels.astype(x, dtype=_promote(self.dtype, canonical_dtype(x)))
+            kernels.astype(x, dtype=promote_dtypes(self.dtype, canonical_dtype(x)))
         )
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class _SelectedKernel(_RestrictedKernel, _ProductExpression):
+class _SelectedKernel(_RestrictedKernel, ProductExpression):
     serializable: ClassVar[bool] = False
     source: _PointKernel
     support: Selection
@@ -456,7 +456,7 @@ class _SelectedKernel(_RestrictedKernel, _ProductExpression):
         source = self.source
         middle = (
             source.factors
-            if isinstance(source, _ProductExpression) and not source.properties
+            if isinstance(source, ProductExpression) and not source.properties
             else (source,)
         )
         factors = (self.support, *middle) if self.axis == 0 else (*middle, self.support)
@@ -469,7 +469,7 @@ class _SelectedKernel(_RestrictedKernel, _ProductExpression):
 
     @property
     def dtype(self):
-        return _promote(self.source.dtype, self.support.dtype)
+        return promote_dtypes(self.source.dtype, self.support.dtype)
 
     @property
     def bounded(self):
@@ -504,7 +504,7 @@ class _MaskedKernel(_RestrictedKernel):
 
     @property
     def dtype(self):
-        return _promote(self.source.dtype, self.support.dtype)
+        return promote_dtypes(self.source.dtype, self.support.dtype)
 
     def norm_bound(self):
         return self._representation().norm_bound()
@@ -605,7 +605,7 @@ def convolve(
         raise ValueError("boundary must be 'periodic', 'full', 'same' or 'valid'")
     kernel = kernel if hasattr(kernel, "shape") else np.asarray(kernel)
     dtype = arithmetic_dtype(kernel)
-    shape = tuple(_static_size(n, "input dimension") for n in input_shape)
+    shape = tuple(static_size(n, "input dimension") for n in input_shape)
     taps = tuple(map(int, kernel.shape))
     if not shape or len(shape) != len(taps) or 0 in shape or 0 in taps:
         raise ValueError("input and kernel must have the same positive rank and axis lengths")

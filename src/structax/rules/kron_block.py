@@ -23,7 +23,7 @@ from ..operators import (
     inv,
     kron,
 )
-from ..operators.builders import _permutation_from_bijection
+from ..operators.builders import permutation_from_bijection
 from ..properties import hermitian, positive_definite, positive_semidefinite
 from ..queries import Diag, Query, Sample, SLogDet, apply, diagonal, sample, slogdet
 from . import core, shapes
@@ -134,7 +134,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
         return blocks
     size = a.shape[0]
     indices = _block_entries(kernels.arange(n=size), widths, axis)
-    basis = _permutation_from_bijection(kernels.reshape(indices, shape=(size,))).H
+    basis = permutation_from_bijection(kernels.reshape(indices, shape=(size,))).H
     return basis @ blocks @ basis.H
 
 

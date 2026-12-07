@@ -14,7 +14,7 @@ from ..fields import static
 from ..ir import check, guard
 from ..kernels.declare import inexact
 from ..operators import Array, Factored, Identity, Operator
-from ..operators.helpers import _array
+from ..operators.helpers import array_input
 from ..queries import Query
 from ..rules.core import reduction
 from .analysis import (
@@ -149,11 +149,11 @@ def sparse_cholesky_update(factor: Operator, u, alpha=1.0) -> SparseCholeskyUpda
         u = np.asarray(u) if not hasattr(u, "shape") else u
         if len(u.shape) not in (1, 2):
             raise ValueError("the update must be a vector or a matrix")
-        u = _array(u, len(u.shape))
+        u = array_input(u, len(u.shape))
     if u.shape[0] != factor.shape[0]:
         raise ValueError("the update must have one entry per factor row")
     if type(alpha) not in (int, float):
-        alpha = _array(alpha, 0)
+        alpha = array_input(alpha, 0)
         if canonical_dtype(alpha).kind == "c":
             raise TypeError("the update weight must be real")
     pattern = shape = None

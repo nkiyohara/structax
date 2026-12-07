@@ -27,7 +27,7 @@ from ..operators import (
     diag,
     same,
 )
-from ..operators.builders import _permutation_from_bijection
+from ..operators.builders import permutation_from_bijection
 from ..properties import hermitian, positive_definite
 from ..queries import (
     Apply,
@@ -287,7 +287,7 @@ class _SparsePermutation(Permutation):
 
 
 def _sparse_permutation(order, like):
-    permutation = _permutation_from_bijection(_indices(order, like))
+    permutation = permutation_from_bijection(_indices(order, like))
     return _SparsePermutation(permutation.indices, order, properties=permutation.properties)
 
 

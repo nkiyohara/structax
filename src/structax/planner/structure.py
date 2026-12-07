@@ -19,7 +19,7 @@ from ..fields import array_leaves, is_structure, literal_key, map_leaves
 from ..kernels import Poly
 from ..methods import Method
 from ..operators import Inverse, Operator
-from ..operators.helpers import _coordinate_input
+from ..operators.helpers import coordinate_input
 from ..queries import Query
 
 Array = Any
@@ -133,7 +133,7 @@ def strong_arrays(arrays, backend, structure):
             if dtype != array.dtype and i in structure.coordinate_extents:
                 n = structure.coordinate_extents[i]
                 if n is not None:
-                    return _coordinate_input(array, n)
+                    return coordinate_input(array, n)
                 bounds = np.iinfo(dtype)
                 if np.any(array > bounds.max) or np.any(array < bounds.min):
                     raise ValueError(

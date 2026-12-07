@@ -13,7 +13,7 @@ from .backends import arithmetic_dtype, canonical_dtype, register_kinds, working
 from .errors import Unsupported
 from .ir import ask
 from .operators import Array, Leaf, Product, Sum
-from .operators.helpers import _array, _promote, _static_size
+from .operators.helpers import array_input, promote_dtypes, static_size
 from .properties import Property, assume
 from .queries import Apply, Diag, Query, Trace
 from .rules import shapes
@@ -40,7 +40,7 @@ class TensorTrain(Leaf):
         for i, core in enumerate(self.cores):
             if len(core.shape) != 4:
                 raise ValueError(f"tensor-train core {i} must be 4D, got shape {core.shape}")
-            left, _, _, right = (_static_size(n, f"core {i} dimension") for n in core.shape)
+            left, _, _, right = (static_size(n, f"core {i} dimension") for n in core.shape)
             if left == 0 or right == 0:
                 raise ValueError(f"tensor-train core {i} must have positive bond ranks")
             if left != previous:
@@ -61,7 +61,7 @@ class TensorTrain(Leaf):
 
     @property
     def dtype(self):
-        return _promote(*(canonical_dtype(core) for core in self.cores))
+        return promote_dtypes(*(canonical_dtype(core) for core in self.cores))
 
     def oriented(self, core):
         """Read a core in this orientation, keeping its bonds in place."""
@@ -80,7 +80,7 @@ class TensorTrain(Leaf):
         return reduce(kernels.mul, (_frobenius(_cast(core, dtype)) for core in self.cores))
 
     def matvec(self, x):
-        dtype = _promote(self.dtype, canonical_dtype(x))
+        dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         result_shape = (self.shape[0], *x.shape[1:])
         if 0 in self.shape or 0 in x.shape[1:]:
             return kernels.zeros(result_shape, dtype=dtype, like=x)
@@ -116,13 +116,13 @@ class TensorTrain(Leaf):
 
 def tensor_train(cores: Sequence[Array], *properties: Property) -> TensorTrain:
     """Build an exact tensor-train matrix with row-major row and column modes."""
-    train = TensorTrain(tuple(_array(core, 4, entries=False) for core in cores))
+    train = TensorTrain(tuple(array_input(core, 4, entries=False) for core in cores))
     return assume(train, *properties) if properties else train
 
 
 def tensor_train_vector(cores: Sequence[Array], *properties: Property) -> TensorTrain:
     """Build a column vector from cores of shape `(left, rows, right)`."""
-    arrays = tuple(_array(core, 3, entries=False) for core in cores)
+    arrays = tuple(array_input(core, 3, entries=False) for core in cores)
     return tensor_train(
         tuple(kernels.reshape(core, shape=(*core.shape[:2], 1, core.shape[2])) for core in arrays),
         *properties,
@@ -209,7 +209,7 @@ def tensor_train_add(a: TensorTrain, b: TensorTrain) -> TensorTrain:
         for x, y in zip(a.cores, b.cores, strict=True)
     ):
         raise ValueError("tensor_train_add needs matching row and column sizes at every mode")
-    dtype = _promote(a.dtype, b.dtype)
+    dtype = promote_dtypes(a.dtype, b.dtype)
     cores = []
     last = len(a.cores) - 1
     for i, (x, y) in enumerate(zip(a.cores, b.cores, strict=True)):
@@ -239,7 +239,7 @@ def tensor_train_matmul(a: TensorTrain, b: TensorTrain) -> TensorTrain:
         for x, y in zip(a.cores, b.cores, strict=True)
     ):
         raise ValueError("tensor_train_matmul needs matching contracted sizes at every mode")
-    dtype = _promote(a.dtype, b.dtype)
+    dtype = promote_dtypes(a.dtype, b.dtype)
     cores = []
     for x, y in zip(a.cores, b.cores, strict=True):
         x, y = _cast(a.oriented(x), dtype), _cast(b.oriented(y), dtype)

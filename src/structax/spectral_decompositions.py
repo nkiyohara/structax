@@ -18,21 +18,21 @@ from .operators import Array, Dense, Fourier, Identity, Operator, Orthonormal, T
 from .properties import Property, hermitian, normal, positive_definite
 from .queries import (
     Query,
-    _complex_dtype,
-    _count,
-    _real_dtype,
-    _spectral_count,
-    _square,
-    _vector_shape,
     apply,
+    complex_dtype,
+    count_arg,
     diagonal,
+    is_square,
+    real_dtype,
     solve,
+    spectral_count,
+    vector_shape,
     working_precision,
 )
 from .rules import shapes
 from .rules.closure import as_original
 from .rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
-from .rules.named import _precondition, _ritz_count, _start
+from .rules.named import apply_preconditioner, ritz_count, start_vector
 from .rules.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from .rules.spectral import singular_parts
 
@@ -73,11 +73,11 @@ class Eigenpairs(Query):
         n = self.operator.shape[0]
         count = n if self.k is None else self.k
         if self.metric is not None or hermitian in properties:
-            return ((count,), _real_dtype(self.operator)), (
+            return ((count,), real_dtype(self.operator)), (
                 (n, count),
                 working_precision(self.operator),
             )
-        dtype = _complex_dtype(self.operator)
+        dtype = complex_dtype(self.operator)
         return ((count,), dtype), ((n, count), dtype)
 
 
@@ -91,7 +91,7 @@ class SingularTriplets(Query):
         m, n = self.operator.shape
         count = min((m, n), key=int) if self.k is None else self.k
         dtype = working_precision(self.operator)
-        return ((m, count), dtype), ((count,), _real_dtype(self.operator)), ((n, count), dtype)
+        return ((m, count), dtype), ((count,), real_dtype(self.operator)), ((n, count), dtype)
 
 
 @dataclass(frozen=True)
@@ -143,9 +143,9 @@ def eigenpairs(
     basis. First derivatives are available for full exact ordinary Hermitian
     spectra with separated eigenvalues and a locally fixed column phase.
     """
-    _square(a)
+    is_square(a)
     _end(which)
-    k = _spectral_count(k, a.shape[0], method)
+    k = spectral_count(k, a.shape[0], method)
     return Eigenpairs(operator=a, k=k, which=which, method=method, key=key, metric=metric)
 
 
@@ -162,7 +162,7 @@ def singular_triplets(
     SVD has first derivatives at separated, positive singular values with a
     locally fixed column phase. RandomizedSVD triplets do not have derivative rules.
     """
-    k = _spectral_count(k, min(a.shape, key=int), method)
+    k = spectral_count(k, min(a.shape, key=int), method)
     return SingularTriplets(operator=a, k=k, method=method, key=key)
 
 
@@ -195,7 +195,8 @@ def _normalize(x):
     return kernels.ldexp(x, -exponent) / _nonzero(length)
 
 
-def _matrix_array(a, dtype):
+def matrix_array(a, dtype):
+    """Materialize an operator in the requested dtype, using stored entries when available."""
     if isinstance(a, (Dense, Orthonormal)):
         return as_original(a.oriented(a.matrix), dtype)
     if isinstance(a, Triangular):
@@ -206,13 +207,13 @@ def _matrix_array(a, dtype):
 
 def _hermitian_basis(a, basis):
     dtype = working_precision(a)
-    if dtype != _real_dtype(a) or working_precision(basis) == _real_dtype(basis):
-        return _matrix_array(basis, dtype)
+    if dtype != real_dtype(a) or working_precision(basis) == real_dtype(basis):
+        return matrix_array(basis, dtype)
     if not isinstance(basis, Fourier):
         raise Unsupported("a real Hermitian spectrum needs an eigen form with a real basis")
     # The conjugate Fourier columns of a real Hermitian circulant share an
     # eigenvalue. Take their real cosine and sine combinations.
-    vectors = _matrix_array(basis, _complex_dtype(a))
+    vectors = matrix_array(basis, complex_dtype(a))
     n = basis.shape[1]
     frequency = kernels.arange(vectors, n=n)
     edge = kernels.where(kernels.eq(frequency, 0), True, kernels.eq(2 * frequency, int(n)))
@@ -381,7 +382,7 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     """Use a congruence pencil and back-transform to metric-orthonormal eigenvectors."""
     basis, _, diagonal_form = shapes.separated.parts(forms[0])
     dtype = working_precision(a)
-    values = as_original(ask(diagonal(diagonal_form)), _real_dtype(a))
+    values = as_original(ask(diagonal(diagonal_form)), real_dtype(a))
     vectors = ask(solve(basis.H, kernels.eye(n=a.shape[0], dtype=dtype)))
     if not int(a.shape[0]):
         return values, vectors
@@ -443,9 +444,9 @@ def generalized_lobpcg(
 def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG, key: Array):
     """Find the extreme generalized Ritz pairs using actions of both pencil members."""
     n = int(a.shape[0])
-    start = _start(a, key, (a.shape[0], _ritz_count(k, n)))
+    start = start_vector(a, key, (a.shape[0], ritz_count(k, n)))
     rtol = tolerance(method, start.dtype)
-    precondition = _precondition(method)
+    precondition = apply_preconditioner(method)
     values, vectors, steps = generalized_lobpcg(
         lambda x: _action(a.stiffness, x),
         lambda x: _action(a.metric, x),
@@ -471,7 +472,7 @@ def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG
 def hermitian_eigenpairs(a: Operator, forms, k: int | None, which: End):
     """Read an orthonormal eigenbasis, and check Hermiticity and the eigenpair equations."""
     basis, middle = shapes.eigen.parts(forms[0])
-    values = as_original(ask(diagonal(middle)), _real_dtype(a))
+    values = as_original(ask(diagonal(middle)), real_dtype(a))
     vectors = _hermitian_basis(a, basis)
     if not int(a.shape[0]):
         return values, vectors
@@ -581,11 +582,11 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
         raise Unsupported("Hermitian eigenpairs need an orthonormal eigen form")
     basis, core = shapes.schur.parts(forms[0])
     dtype = working_precision(a)
-    vectors = _matrix_array(basis, dtype)
-    entries = _matrix_array(core, dtype)
+    vectors = matrix_array(basis, dtype)
+    entries = matrix_array(core, dtype)
     if not int(a.shape[0]):
-        return as_original(kernels.diagonal(entries), _complex_dtype(a)), as_original(
-            vectors, _complex_dtype(a)
+        return as_original(kernels.diagonal(entries), complex_dtype(a)), as_original(
+            vectors, complex_dtype(a)
         )
     transposed = core.orientation in ("transpose", "adjoint")
     if transposed != (isinstance(core, Triangular) and core.lower):
@@ -636,7 +637,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
         if int(values.shape[0]) != min(map(int, a.shape)):
             raise Unsupported("thin triplets need a complete basis for the zero singular values")
         dtype = working_precision(a)
-        left, right = _matrix_array(left, dtype), _matrix_array(right, dtype)
+        left, right = matrix_array(left, dtype), matrix_array(right, dtype)
         if int(values.shape[0]):
             order = kernels.argsort(-values)
             left, values, right = (
@@ -684,12 +685,12 @@ def _ritz_pairs(result, count):
 def lanczos_eigenpairs(a: Operator, k: int, which: End, method: Lanczos, key: Array):
     """Read the extreme Ritz pairs from the Hermitian Lanczos iteration."""
     n = int(a.shape[0])
-    start = _start(a, key, a.shape[:1])
+    start = start_vector(a, key, a.shape[:1])
     largest = which == "largest"
     result = kernels.lanczos(
         lambda x: _action(a, x),
         start,
-        k=_ritz_count(k, n),
+        k=ritz_count(k, n),
         largest=largest,
         rtol=tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
@@ -708,12 +709,12 @@ def lanczos_eigenpairs(a: Operator, k: int, which: End, method: Lanczos, key: Ar
 def lobpcg_eigenpairs(a: Operator, k: int, which: End, method: LOBPCG, key: Array):
     """Read the extreme Ritz pairs from a preconditioned Hermitian block iteration."""
     n = int(a.shape[0])
-    start = _start(a, key, (a.shape[0], _ritz_count(k, n)))
+    start = start_vector(a, key, (a.shape[0], ritz_count(k, n)))
     largest = which == "largest"
     result = kernels.lobpcg(
         lambda x: _action(a, x),
         start,
-        precondition=_precondition(method),
+        precondition=apply_preconditioner(method),
         largest=largest,
         rtol=tolerance(method, start.dtype),
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
@@ -731,7 +732,7 @@ def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key
     wide = a.shape[0] < a.shape[1]
     if wide:
         a = a.H
-    omega = _start(a, key, (a.shape[1], width))
+    omega = start_vector(a, key, (a.shape[1], width))
     basis, _ = kernels.qr(_action(a, omega))
     for _ in range(method.power_iterations):
         right, _ = kernels.qr(_action(a.H, basis))
@@ -814,8 +815,8 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
     The start is supplied explicitly. Unused columns and rows are zero after
     breakdown. Restarted Arnoldi returns Ritz pairs rather than this projection.
     """
-    _square(a)
-    _vector_shape(a, b)
+    is_square(a)
+    vector_shape(a, b)
     if len(b.shape) != 1:
         raise ValueError("a Krylov projection needs one starting vector")
     if isinstance(method, Arnoldi):
@@ -829,7 +830,7 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
     width = (int(a.shape[0]) if default is None else default) if steps is None else steps
     if isinstance(width, bool) or not isinstance(width, Integral):
         raise ValueError("steps must be an integer")
-    _count(width, a.shape[0])
+    count_arg(width, a.shape[0])
     return KrylovProjection(operator=a, vector=b, steps=int(width), method=method)
 
 
@@ -912,7 +913,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
     if width <= k:
         raise Unsupported("Arnoldi subspace must be larger than k")
 
-    start = as_original(_start(a, key, a.shape[:1]), _complex_dtype(a))
+    start = as_original(start_vector(a, key, a.shape[:1]), complex_dtype(a))
     retain = min(width - 1, max(k, width // 2))
     values, vectors, iterations = restarted_arnoldi(
         lambda x: _action(a, x),

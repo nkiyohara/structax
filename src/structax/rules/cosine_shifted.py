@@ -27,21 +27,21 @@ from ..operators import (
     diag,
     identity,
 )
-from ..operators.helpers import _action_input, _array, _promote
+from ..operators.helpers import action_input, array_input, promote_dtypes
 from ..properties import Property, assume, hermitian, positive_definite, symmetric, unitary
 from ..queries import (
     Apply,
     LeastSquares,
     Query,
-    _square,
-    _vector_shape,
     apply,
     diagonal,
     eigvals,
+    is_square,
     solve,
+    vector_shape,
     working_precision,
 )
-from ..spectral_decompositions import _matrix_array
+from ..spectral_decompositions import matrix_array
 from . import shapes, spectral
 from .closure import as_original
 from .core import Pullback, derivative, fact, factorization, properties_of, reduction, tangent
@@ -133,13 +133,13 @@ class ReflectiveTridiagonal(Leaf):
 
     @property
     def dtype(self):
-        return _promote(canonical_dtype(self.center), canonical_dtype(self.neighbor))
+        return promote_dtypes(canonical_dtype(self.center), canonical_dtype(self.neighbor))
 
     def norm_bound(self):
         return kernels.abs(self.center + 2 * self.neighbor) + 4 * kernels.abs(self.neighbor)
 
     def matvec(self, x):
-        x = _action_input(self, x)
+        x = action_input(self, x)
         edges = x[1:] - x[:-1]
         zero = kernels.zeros(x[:1].shape, dtype=x.dtype, like=x)
         laplacian = kernels.concatenate((edges, zero)) - kernels.concatenate((zero, edges))
@@ -154,7 +154,7 @@ def reflective_tridiagonal(n: int, center=2.0, neighbor=-1.0, *properties: Prope
     n = index(n)
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")
-    center, neighbor = _array(center, 0), _array(neighbor, 0)
+    center, neighbor = array_input(center, 0), array_input(neighbor, 0)
     if any(canonical_dtype(v).kind == "c" for v in (center, neighbor)):
         raise ValueError("the symmetric reflective stencil needs real coefficients")
     return assume(ReflectiveTridiagonal(center, neighbor, n), *properties)
@@ -243,7 +243,7 @@ class DetPoly(Query):
 
 def det_poly(a: Operator, degree: int) -> DetPoly:
     """Return [e₀, …, e_degree] with zeros beyond the degree of det(I + t A)."""
-    _square(a)
+    is_square(a)
     degree = index(degree)
     if degree < 0:
         raise ValueError("degree must be nonnegative")
@@ -329,7 +329,7 @@ def det_poly_schur(a: Operator, forms, degree: int):
     result = _constant_poly(a, visible)
     if not visible:
         return kernels.pad(result, after=degree)
-    data = _matrix_array(core, result.dtype)
+    data = matrix_array(core, result.dtype)
     diagonal_entries = kernels.diagonal(data)
     zero = kernels.zeros((1,), dtype=result.dtype, like=result)
     if result.dtype.kind == "c" or order < 2:
@@ -419,8 +419,8 @@ def shifted_solves(a: Operator, b: Array, shifts, *, method=None):
     A must be Hermitian. Each shifted coefficient supplied to CG must be positive
     definite. Pass one method or a sequence with one entry per shift.
     """
-    _square(a)
-    _vector_shape(a, b)
+    is_square(a)
+    vector_shape(a, b)
     shifts = tuple(shifts)
     if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
         raise ValueError("shifts must be finite real numbers")

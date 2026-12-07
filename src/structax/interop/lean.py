@@ -25,7 +25,7 @@ from ..operators import (
     same,
 )
 from ..planner.goals import Answer, RewriteStep
-from ..planner.report import _selected
+from ..planner.report import selected_steps
 from ..properties import unitary
 from ..rules import Rule
 
@@ -585,7 +585,7 @@ def proof(plan: Plan, root: Path) -> Proof:
     validations, goals, unvalidated, compositions = [], [], [], []
     rewrite_rules = set()
     index = 0
-    for candidate in _selected(plan.assembled):
+    for candidate in selected_steps(plan.assembled):
         names, chain = {}, []
         if not candidate.rewrites:
             continue

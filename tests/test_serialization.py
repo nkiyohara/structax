@@ -326,7 +326,7 @@ def test_wave5_cross_lane_serialization_and_numpy_execution(tmp_path):
 
 def test_every_public_operator_kind_has_a_checkpoint_policy():
     from structax.operators.base import Leaf, _Entrywise
-    from structax.operators.expressions import _ProductExpression
+    from structax.operators.expressions import ProductExpression
     from structax.serialization import _record_types
 
     def concrete_kinds(base):
@@ -339,7 +339,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
                 yield kind
             yield from concrete_kinds(kind)
 
-    for abstract in (Leaf, _Entrywise, _ProductExpression):
+    for abstract in (Leaf, _Entrywise, ProductExpression):
         assert abstract.__dict__["serializable"] is False
     assert Linear.__dict__["serializable"] is False
     assert TiledKernel.__dict__["serializable"] is False

@@ -45,7 +45,8 @@ def _combine_bounds(parts, combine):
     return None if any(bound is None for bound in bounds) else combine(bounds)
 
 
-def _static_size(n, name):
+def static_size(n, name):
+    """Return a static nonnegative integer, rejecting booleans and array values."""
     if isinstance(n, (bool, np.bool_)) or (hasattr(n, "shape") and not isinstance(n, np.integer)):
         raise TypeError(f"{name} must be a static nonnegative integer")
     try:
@@ -60,7 +61,7 @@ def _static_size(n, name):
 def _index_array(indices, name):
     if isinstance(indices, (list, tuple, range)) and not indices:
         indices = np.empty(0, dtype=np.intp)
-    indices = _array(indices, 1, entries=False)
+    indices = array_input(indices, 1, entries=False)
     dtype = canonical_dtype(indices)
     if not isinstance(dtype, np.dtype) or dtype.kind not in "iu":
         raise TypeError(f"{name} must be a one-dimensional integer array")
@@ -83,7 +84,7 @@ def _selection_source(operator, *keys):
     return None
 
 
-def _coordinate_input(indices, n):
+def coordinate_input(indices, n):
     """Narrow host coordinates without turning an invalid index into a valid one."""
     if not isinstance(indices, np.ndarray):
         return indices
@@ -106,7 +107,7 @@ def _checked_indices(indices, n):
 
 def checked_index_data(indices, n):
     """Safe coordinates and their bounds status, retaining narrow and unsigned ranges."""
-    indices = _coordinate_input(indices, n)
+    indices = coordinate_input(indices, n)
     dtype = canonical_dtype(indices)
     bounds = np.iinfo(dtype)
     signed = np.int64 if dtype.itemsize == 8 else np.int32
@@ -167,9 +168,10 @@ def _put_on_device(value, device):
     return jax.device_put(value, device)
 
 
-def _action_input(operator, x):
+def action_input(operator, x):
+    """Cast an action input to the common dtype of its entries and the operator."""
     source = canonical_dtype(x)
-    dtype = _promote(operator.dtype, source)
+    dtype = promote_dtypes(operator.dtype, source)
     return x if dtype == source else kernels.astype(x, dtype=dtype)
 
 
@@ -189,7 +191,8 @@ def _euclidean_bound(bounds):
     return scale * kernels.sqrt(sum(ratio * ratio for ratio in ratios))
 
 
-_orientations = {
+# Compose an orientation with an adjoint (True) or transpose (False).
+orientations = {
     True: {
         "plain": "adjoint",
         "adjoint": "plain",
@@ -205,7 +208,8 @@ _orientations = {
 }
 
 
-def _in_orientation(operator, orientation):
+def in_orientation(operator, orientation):
+    """Apply a plain, transpose, adjoint or conjugate orientation to an operator."""
     if orientation == "adjoint":
         return operator.H
     if orientation == "transpose":
@@ -215,7 +219,8 @@ def _in_orientation(operator, orientation):
     return operator
 
 
-def _transposed_properties(properties):
+def transposed_properties(properties):
+    """Carry operator promises through transpose or adjoint, swapping row/column rank."""
     swapped = {
         full_column_rank: full_row_rank,
         full_row_rank: full_column_rank,
@@ -229,7 +234,8 @@ def _same_dtype(left, right):
     return type(left) is type(right) and left == right
 
 
-def _promote(*types):
+def promote_dtypes(*types):
+    """Find a common dtype, preserving weak kinds and ignoring unspecified types."""
     typed = tuple(dtype for dtype in types if dtype is not None)
     if any(isinstance(t, str) or np.result_type(t).kind in "fc" for t in typed):
         return working_dtype(*typed)
@@ -250,7 +256,8 @@ def _weight_dtype(weight):
     return canonical_dtype(weight)
 
 
-def _array(value, rank, *, entries=True):
+def array_input(value, rank, *, entries=True):
+    """Validate rank, convert sequences to arrays, and optionally check entry dtypes."""
     if not hasattr(value, "shape"):
         value = np.asarray(value)
     if len(value.shape) != rank:
@@ -285,7 +292,8 @@ def _conjugate(weight):
 _bijective_indices = Property("bijective_indices")
 
 
-def _spectral_rank(a, rtol, rank):
+def spectral_rank(a, rtol, rank):
+    """Validate a spectral tolerance or fixed rank and return the optional rank."""
     if rtol is not None and (not np.isfinite(rtol) or rtol < 0):
         raise ValueError("rtol must be finite and nonnegative")
     if rank is None:
@@ -293,7 +301,7 @@ def _spectral_rank(a, rtol, rank):
     if rtol is not None:
         raise ValueError("rank and rtol are mutually exclusive")
     limit = min(map(int, a.shape))
-    rank = _static_size(rank, "rank")
+    rank = static_size(rank, "rank")
     if rank > limit:
         raise ValueError(f"rank must be between 0 and {limit}")
     return rank
@@ -307,3 +315,13 @@ def checked_psd_diagonal(values, properties):
         (kernels.real(values) >= 0) & kernels.eq(kernels.imag(values), 0) & kernels.isfinite(values)
     )
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_action_input = action_input
+_array = array_input
+_in_orientation = in_orientation
+_orientations = orientations
+_promote = promote_dtypes
+_static_size = static_size
+_transposed_properties = transposed_properties

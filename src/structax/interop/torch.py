@@ -59,7 +59,8 @@ class _Inputs:
         return self.tree.unflatten(leaves)
 
 
-def _split(tree):
+def split_args(tree):
+    """Separate tensor leaves from static arguments and return a restorer and tensors."""
     leaves, definition = tree_flatten(tree)
     arrays, static = [], []
     for index, leaf in enumerate(leaves):
@@ -309,7 +310,7 @@ class Space:
         return dict(zip(self._names, tensors, strict=True))
 
     def _differential(self, derivative, f, args):
-        restore, arrays = _split((self._frozen, args))
+        restore, arrays = split_args((self._frozen, args))
         key = (self._snapshot, f, self._names, self._coordinates, self._frozen_names, restore)
         try:
             hash(key)

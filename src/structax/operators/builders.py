@@ -44,15 +44,15 @@ from .helpers import (
     Array,
     DType,
     _aligned,
-    _array,
     _bijective_indices,
     _index_array,
     _inexact_kind,
-    _promote,
     _same_dtype,
-    _spectral_rank,
     _square,
-    _static_size,
+    array_input,
+    promote_dtypes,
+    spectral_rank,
+    static_size,
 )
 from .leaves import (
     Banded,
@@ -75,18 +75,18 @@ from .leaves import (
 
 def dense(matrix: Array, *properties: Property) -> Operator:
     """A stored matrix."""
-    matrix = _array(matrix, 2)
+    matrix = array_input(matrix, 2)
     return assume(Dense(matrix), *properties)
 
 
 def diag(values: Array, *properties: Property) -> Operator:
     """The diagonal matrix with these entries."""
-    return assume(Diagonal(_array(values, 1)), *properties)
+    return assume(Diagonal(array_input(values, 1)), *properties)
 
 
 def identity(n: int, dtype: DType = None) -> Operator:
     """The identity on 𝔽ⁿ."""
-    size = _static_size(n, "identity order")
+    size = static_size(n, "identity order")
     if dtype is not None and not (isinstance(dtype, str) and dtype in ("real", "complex")):
         dtype = arithmetic_dtype(dtype)
     return Identity(n if isinstance(n, kernels.Poly) else size, dtype)
@@ -103,7 +103,7 @@ def identity_like(a: Operator, *, dtype: DType = None) -> Operator:
 
 def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Operator:
     """The lower or upper triangle of `matrix`, as a triangular operator."""
-    matrix = _array(matrix, 2)
+    matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) != int(matrix.shape[1]):
         raise ValueError("a triangular matrix must be square")
     return Triangular(matrix, lower, unit)
@@ -111,7 +111,7 @@ def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Oper
 
 def orthonormal(matrix: Array) -> Operator:
     """A matrix whose columns you promise are orthonormal."""
-    matrix = _array(matrix, 2)
+    matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) < int(matrix.shape[1]):
         raise ValueError("orthonormal columns require rows >= columns")
     return Orthonormal(matrix)
@@ -126,7 +126,7 @@ def permutation(indices: Array) -> Operator:
     return Permutation(indices)
 
 
-def _permutation_from_bijection(indices: Array) -> Permutation:
+def permutation_from_bijection(indices: Array) -> Permutation:
     """Wrap indices constructed as a bijection by a kernel."""
     return Permutation(indices, properties=frozenset({_bijective_indices}))
 
@@ -142,7 +142,7 @@ def select(indices: Array | slice | range, n: int, *, distinct: bool = False) ->
     A static ``slice(start, stop)`` or ``range(start, stop)`` records contiguity for
     structured principal-submatrix closures, without inspecting array values.
     """
-    n = _static_size(n, "selection size n")
+    n = static_size(n, "selection size n")
     interval = None
     if isinstance(indices, (slice, range)):
         if isinstance(indices, slice):
@@ -174,8 +174,8 @@ def sparse(
         raise TypeError("sparse shape must be a pair of static nonnegative integers")
     if len(shape) != 2:
         raise ValueError("sparse shape must have two dimensions")
-    size = tuple(_static_size(n, "sparse dimension") for n in shape)
-    values = _array(values, 1)
+    size = tuple(static_size(n, "sparse dimension") for n in shape)
+    values = array_input(values, 1)
     rows = _index_array(rows, "sparse rows")
     cols = _index_array(cols, "sparse columns")
     if values.shape != rows.shape or values.shape != cols.shape:
@@ -197,7 +197,7 @@ def linear(
     `adjoint`, the adjoint action comes from the backend's reverse-mode derivative."""
     if len(shape) != 2:
         raise ValueError("linear requires a pair of nonnegative dimensions")
-    size = tuple(_static_size(n, "linear dimension") for n in shape)
+    size = tuple(static_size(n, "linear dimension") for n in shape)
     if not callable(function) or adjoint is not None and not callable(adjoint):
         raise TypeError("linear requires callable actions")
     return assume(
@@ -249,7 +249,7 @@ def product(*factors: Operator) -> Operator:
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
-        suffix.append(_promote(part.dtype, suffix[-1]))
+        suffix.append(promote_dtypes(part.dtype, suffix[-1]))
     dtype = suffix.pop()
     retained_dtype = None
     remaining = []
@@ -260,16 +260,18 @@ def product(*factors: Operator) -> Operator:
             previous = remaining[-1]
             if isinstance(previous, Identity) and not previous.properties:
                 remaining.pop()
-                part = replace(part, scalar_type=_promote(previous.dtype, part.dtype))
+                part = replace(part, scalar_type=promote_dtypes(previous.dtype, part.dtype))
         if isinstance(part, Identity) and not part.properties:
             if remaining and isinstance(remaining[-1], (Selection, Permutation)):
                 previous = remaining[-1]
-                remaining[-1] = replace(previous, scalar_type=_promote(previous.dtype, part.dtype))
-                retained_dtype = _promote(retained_dtype, part.dtype)
+                remaining[-1] = replace(
+                    previous, scalar_type=promote_dtypes(previous.dtype, part.dtype)
+                )
+                retained_dtype = promote_dtypes(retained_dtype, part.dtype)
                 continue
-            if _same_dtype(_promote(retained_dtype, rest_dtype), dtype):
+            if _same_dtype(promote_dtypes(retained_dtype, rest_dtype), dtype):
                 continue
-        retained_dtype = _promote(retained_dtype, part.dtype)
+        retained_dtype = promote_dtypes(retained_dtype, part.dtype)
         if remaining and isinstance(part, (Orthonormal, Fourier, Sine)):
             preceding = remaining[-1]
             if same(preceding, part.H) and (
@@ -280,7 +282,7 @@ def product(*factors: Operator) -> Operator:
         remaining.append(part)
     if not remaining:
         return identity(factors[0].shape[0], dtype)
-    if not _same_dtype(_promote(*(p.dtype for p in remaining)), dtype):
+    if not _same_dtype(promote_dtypes(*(p.dtype for p in remaining)), dtype):
         remaining.insert(0, identity(factors[0].shape[0], dtype))
     return _product_on_support(tuple(remaining))
 
@@ -327,7 +329,7 @@ def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
 
     heights = tuple(extent(row, 0) for row in rows)
     widths = tuple(extent(column, 1) for column in zip(*rows, strict=True))
-    dtype = _promote(*(part.dtype for row in rows for part in row if part is not None))
+    dtype = promote_dtypes(*(part.dtype for row in rows for part in row if part is not None))
     return Block(
         tuple(
             tuple(
@@ -392,7 +394,7 @@ def hadamard(a: Operator, b: Operator) -> Operator:
 
 def circulant(column: Array, *properties: Property) -> Operator:
     """The circulant matrix with this first column."""
-    column = _array(column, 1)
+    column = array_input(column, 1)
     if not int(column.shape[0]):
         raise ValueError("a circulant needs a nonempty column")
     return assume(Circulant(column), *properties)
@@ -405,8 +407,8 @@ def toeplitz(
     first entry is ignored). Without `row`, the entries above the diagonal are the
     conjugates of those below and the diagonal is `column[0]`, so the matrix is
     Hermitian when that entry is real. With `n`, entries beyond those given are zero."""
-    column = _array(column, 1)
-    row = None if row is None else _array(row, 1)
+    column = array_input(column, 1)
+    row = None if row is None else array_input(row, 1)
     n = column.shape[0] if n is None else n
     if (
         not 0 < int(column.shape[0]) <= index(n)
@@ -422,11 +424,13 @@ def hankel(column: Array, row: Array | None = None, *properties: Property) -> Op
 
     The first row entry is ignored; omitted trailing entries are zero.
     """
-    column = _array(column, 1)
+    column = array_input(column, 1)
     n = int(column.shape[0])
     if not n:
         raise ValueError("a Hankel matrix needs a nonempty column")
-    row = kernels.zeros((n,), dtype=column.dtype, like=column) if row is None else _array(row, 1)
+    row = (
+        kernels.zeros((n,), dtype=column.dtype, like=column) if row is None else array_input(row, 1)
+    )
     width = int(row.shape[0])
     if not width:
         raise ValueError("a Hankel matrix needs a nonempty row")
@@ -447,7 +451,7 @@ def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Pr
     if n < 1:
         raise ValueError("a tridiagonal Toeplitz matrix needs positive order")
     coefficients = (diagonal, offdiagonal)
-    arrays = tuple(_array(value, 0) for value in coefficients)
+    arrays = tuple(array_input(value, 0) for value in coefficients)
     native = tuple(value for value in coefficients if hasattr(value, "shape"))
     backend = backend_of(*native)
     # NumPy literals follow JAX's width restriction only on the JAX backend.
@@ -460,7 +464,7 @@ def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Pr
     entries = tuple(
         array
         if hasattr(value, "shape")
-        else kernels.mul(kernels.ones((), dtype=_promote(*dtypes), like=like), value)
+        else kernels.mul(kernels.ones((), dtype=promote_dtypes(*dtypes), like=like), value)
         for value, array in zip(coefficients, arrays, strict=True)
     )
     column = kernels.concatenate(tuple(value[None] for value in entries))
@@ -469,7 +473,7 @@ def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Pr
 
 def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property) -> Operator:
     """The square banded matrix with `bands[i]` on the diagonal at `offsets[i]`."""
-    bands = tuple(_array(band, 1) for band in bands)
+    bands = tuple(array_input(band, 1) for band in bands)
     offsets = tuple(offsets)
     if not bands or len(bands) != len(offsets) or len(set(offsets)) != len(offsets):
         raise ValueError("banded needs one nonempty band per distinct offset")
@@ -520,7 +524,7 @@ def stack(function: Callable[..., Operator], *arrays: Array) -> Operator:
 
 def batched(matrices: Array, *properties: Property) -> Operator:
     """The block diagonal of a (batch, rows, columns) array, promising each block."""
-    matrices = _array(matrices, 3)
+    matrices = array_input(matrices, 3)
     if not int(matrices.shape[0]):
         raise ValueError("batched needs a nonempty batch axis")
     return stack(lambda matrix: dense(matrix, *properties), matrices)
@@ -626,7 +630,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
     be identified to working precision. With neither, only resolved nonzero
     singular values and exact zeros are accepted.
     """
-    rank = _spectral_rank(a, rtol, rank)
+    rank = spectral_rank(a, rtol, rank)
     if rank is None and not a.properties:
         if isinstance(a, Zero):
             return a.T
@@ -659,7 +663,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
 
     With `rtol`, the kernel includes the discarded right singular directions.
     """
-    rank = _spectral_rank(a, rtol, rank)
+    rank = spectral_rank(a, rtol, rank)
     if not a.properties:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
@@ -698,3 +702,7 @@ def low_rank(u: Array, v: Array | None = None) -> Operator:
     left = dense(u)
     right = left if v is None else dense(v)
     return left @ right.H
+
+
+# Temporary alias until Batch B2 updates remaining structure callers
+_permutation_from_bijection = permutation_from_bijection

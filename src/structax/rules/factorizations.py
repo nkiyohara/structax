@@ -40,7 +40,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..operators.builders import _permutation_from_bijection
+from ..operators.builders import permutation_from_bijection
 from ..properties import (
     full_column_rank,
     full_row_rank,
@@ -148,7 +148,7 @@ def lu(a: Operator, stored: Any) -> Operator:
     (matrix,) = shapes.dense.parts(form)
     packed, pivots = kernels.lu(matrix.matrix)
     packed = guard(packed, check(kernels.all(kernels.isfinite(packed))))
-    row_permutation = _permutation_from_bijection(kernels.pivots_to_permutation(pivots))
+    row_permutation = permutation_from_bijection(kernels.pivots_to_permutation(pivots))
     factors = row_permutation.T @ triangular(packed, unit=True) @ triangular(packed, lower=False)
     return matrix.in_orientation(factors)
 
@@ -452,7 +452,7 @@ def separate_one_axis(a: Sum, forms: Any, *, requests: Any) -> Operator:
         indices = kernels.reshape(kernels.arange(n=size), shape=widths)
         indices = kernels.moveaxis(indices, source=axis, destination=0)
         transform = (
-            _permutation_from_bijection(kernels.reshape(indices, shape=(size,))).H @ transform
+            permutation_from_bijection(kernels.reshape(indices, shape=(size,))).H @ transform
         )
     return transform @ blocks @ transform.H
 
