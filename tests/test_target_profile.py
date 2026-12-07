@@ -55,7 +55,7 @@ def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
 class _Events:
     name = "events"
 
-    def estimate(self, flops, operand_bytes, instructions):
+    def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
         return instructions
 
 
@@ -91,7 +91,7 @@ def test_static_numpy_profile_rates_and_estimates():
     class Model:
         name = "custom"
 
-        def estimate(self, flops, operand_bytes, instructions):
+        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
             return np.float32(0.125)
 
     x = Value((), np.dtype("float32"))
@@ -108,7 +108,7 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
         rate: int
         name = "custom"
 
-        def estimate(self, flops, operand_bytes, instructions):
+        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
             return Fraction(instructions, self.rate)
 
     summaries = [
@@ -120,7 +120,7 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
     class PlainModel:
         name = "opaque"
 
-        def estimate(self, flops, operand_bytes, instructions):
+        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
             return instructions
 
     plan = sx.plan(query, limits=sx.Limits(target=PlainModel()))

@@ -762,7 +762,7 @@ class _Search:
                     size=1,
                     seconds=(
                         estimated_seconds(
-                            self.limits.target, 0, sum(map(operand_bytes, outputs)), 1
+                            self.limits.target, 0, sum(map(operand_bytes, outputs)), 1, depth=1
                         )
                         if self.limits.target is not None
                         else 0

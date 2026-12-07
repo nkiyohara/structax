@@ -119,11 +119,11 @@ print("\n".join(sx.explain(queries, names={K: "K"}, brief=True).splitlines()[:2]
 ```
 
 ```text
-stage | flops | stored entries
-factor | 14372 | 4985
-solve(K, y) | 3395 | 1545
-logdet(K) | 844 | 441
-checks | 9453 | 4075
+stage | flops | stored entries | depth
+factor | 14372 | 4985 | 27
+solve(K, y) | 3395 | 1545 | 33
+logdet(K) | 844 | 441 | 30
+checks | 9453 | 4075 | 76
 solve(K, y)
   woodbury  (K)  [update K.terms[1]]
 ```

@@ -173,7 +173,7 @@ class MemoryBound:
     bytes_per_second: float
     name = "memory-bound"
 
-    def estimate(self, flops, operand_bytes, instructions):
+    def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
         return Fraction(operand_bytes) / Fraction(self.bytes_per_second)
 
 

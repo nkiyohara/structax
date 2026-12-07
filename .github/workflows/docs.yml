@@ -3,30 +3,126 @@ name: Docs
 on:
   push:
     branches: [main]
+    tags: [v*]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "main or stable release tag to build (for example v0.1.0)"
+        required: true
+        default: main
+      version:
+        description: "Optional destination validation (dev or X.Y)"
+        required: false
 
 permissions:
   contents: read
 
+# Serialize publishers so each starts from the preceding complete version tree.
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv run --group docs zensical build
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'push'
         with:
+          path: tooling
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ startsWith(inputs.ref, 'v') && format('refs/tags/{0}', inputs.ref) || inputs.ref || github.ref }}
+          path: source
+      - uses: astral-sh/setup-uv@v5
+      # Backfilled tags predate the version switcher. Install only publishing assets
+      # from the workflow revision; the content and dependencies come from the tag.
+      - name: Install publishing assets
+        env:
+          DOCS_REF: ${{ inputs.ref || github.ref }}
+          DOCS_PUBLISH: ${{ github.event_name != 'pull_request' }}
+        run: |
+          mkdir -p source/docs/javascripts source/docs/stylesheets
+          cp tooling/docs/javascripts/versions.js source/docs/javascripts/versions.js
+          cp tooling/docs/stylesheets/versions.css source/docs/stylesheets/versions.css
+          uv run python - <<'PY'
+          import os
+          import re
+          import runpy
+          import tomllib
+          from pathlib import Path
+          p = Path("source/zensical.toml")
+          text = p.read_text()
+          for key, asset in (("extra_javascript", "javascripts/versions.js"),
+                             ("extra_css", "stylesheets/versions.css")):
+              if asset not in text:
+                  text = text.replace(f"{key} = [", f'{key} = [\n  "{asset}",')
+          if os.environ["DOCS_PUBLISH"] == "true":
+              destination = runpy.run_path("tooling/scripts/version_docs.py")["destination"]
+              version, _ = destination(os.environ["DOCS_REF"])
+              base = tomllib.loads(text)["project"]["site_url"].rstrip("/")
+              text = re.sub(r'^site_url = .*$', f'site_url = "{base}/{version}/"', text, flags=re.M)
+          p.write_text(text)
+          PY
+      - run: uv run --group docs zensical build
+        working-directory: source
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: documentation-build
+          path: source/site
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: documentation-build
           path: site
+      - name: Restore published tree
+        working-directory: tooling
+        run: |
+          git ls-remote --heads origin gh-pages > ../published-ref
+          if test -s ../published-ref; then
+            git fetch origin gh-pages
+            git worktree add ../published FETCH_HEAD
+          else
+            git worktree add --detach ../published HEAD
+            git -C ../published rm -rf .
+          fi
+      - name: Assemble versions
+        env:
+          DOCS_REF: ${{ inputs.ref || github.ref }}
+          DOCS_VERSION: ${{ inputs.version }}
+        run: |
+          args=(--site site --output published --ref "$DOCS_REF")
+          if test -n "$DOCS_VERSION"; then args+=(--version "$DOCS_VERSION"); fi
+          uv run python tooling/scripts/version_docs.py "${args[@]}"
+      - name: Preserve tree on gh-pages
+        working-directory: published
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add .
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish versioned documentation"
+            git push origin HEAD:gh-pages
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: published
 
   deploy:
-    if: github.event_name == 'push'
-    needs: build
+    if: github.event_name != 'pull_request'
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -45,6 +45,7 @@ _CHUNKED_SSM = "T. Dao and A. Gu, Transformers are SSMs, ICML 2024, §6, arXiv:2
 @k.kernel(
     result=lambda a, b: (b.shape, b.dtype),
     flops=lambda a, b: prod(a.shape) * b.shape[-1],
+    kernel_class="trsm",
     memory=lambda a, b: prod(a.shape) + 2 * prod(b.shape),
 )
 def _semiseparable_block_solve(a, b):
@@ -145,6 +146,9 @@ def _affine_scan_size(state, arrays):
         + (32 * xs[0].shape[0] * state.shape[0] ** 2 if dense_transfers else 0)
     ),
     regions=_scan_regions,
+    depth=lambda step, state, *xs, **_: (
+        k.Poly.log2(max(1, xs[0].shape[0]), ceiling=True) * sum(ins.work.depth for ins in step.body)
+    ),
 )
 def _semiseparable_associative_scan(
     step, state, *arrays, block_sources=False, dense_transfers=False

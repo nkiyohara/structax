@@ -15,7 +15,7 @@ def test_calibrate_target_returns_usable_rates(backend, dtype):
     if backend == "torch":
         pytest.importorskip("torch")
     profile = sx.calibrate_target(backend=backend, dtype=dtype, size=16, repeats=2)
-    assert profile.name == f"{backend} {np.dtype(dtype).name}"
+    assert profile.name == f"{backend} {profile.device} {np.dtype(dtype).name}"
     assert math.isfinite(profile.flops_per_second) and profile.flops_per_second > 0
     assert math.isfinite(profile.bytes_per_second) and profile.bytes_per_second > 0
     assert math.isfinite(profile.instruction_seconds) and profile.instruction_seconds >= 0
@@ -62,4 +62,4 @@ def test_calibration_rejects_integer_dtype_and_implicit_jax_narrowing():
 def test_calibration_accepts_torch_dtype():
     torch = pytest.importorskip("torch")
     profile = sx.calibrate_target(backend="torch", dtype=torch.float64, size=8, repeats=1)
-    assert profile.name == "torch float64"
+    assert profile.name == "torch cpu float64"

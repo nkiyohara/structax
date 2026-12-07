@@ -54,10 +54,10 @@ print(plan.cost())
 
 ```text
 (1048576, 1048576) formed: {}
-stage | flops | stored entries
-factor | 0 | 0
-apply(K, y) | 150994944 | 19922945
-checks | 0 | 0
+stage | flops | stored entries | depth
+factor | 0 | 0 | 0
+apply(K, y) | 150994944 | 19922945 | 10
+checks | 0 | 0 | 0
 ```
 
 **What Structax did.** It contracted the vector with the ten cores in turn, each

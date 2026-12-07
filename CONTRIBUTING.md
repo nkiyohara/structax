@@ -132,6 +132,15 @@ uv run --extra lineax --extra equinox --extra flax pytest tests/test_docs.py tes
 A block that needs PyTorch, Flax, Equinox, Lineax, Optax or SciPy is skipped when the
 library is missing. Set `STRUCTAX_DOCS_REQUIRE=all` to make a skip fail, as CI does.
 
+Published documentation is assembled by `scripts/version_docs.py`. Main builds update
+`/dev/`; stable `vX.Y.Z` tags update `/X.Y/`. The newest minor release also updates
+`/latest/`, and the site root redirects there. The header reads `versions.json` to
+switch versions, preserving the current page when it exists in the destination.
+The workflow restores `gh-pages` before replacing a version, preserving prior releases.
+Use the Docs workflow's `workflow_dispatch` with `ref=v0.1.0` and optional
+`version=0.1` to backfill a tag. Backfilling an older release does not downgrade latest;
+an older patch cannot overwrite a newer patch in the same minor directory.
+
 Conventions for pages:
 
 - **Tabs.** Show the same example for several libraries with content tabs, labelled from
@@ -159,7 +168,6 @@ Write for people: short sentences, plain names, and no claim that something work
 - Second derivatives of a plan.
 - Nested matrix-function derivatives beyond a saved unitary eigenbasis.
 - The cost of a derivative before it runs.
-- Autotuning by measurement.
 - GPU-native JAX `schur` and `hessenberg`, through platform-dependent kernels with no
   transfer to the host.
 

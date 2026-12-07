@@ -127,11 +127,11 @@ logdet_congruent  log det(X M Xᴴ) = log det M + 2 log |det X| for square inver
 logabsdet_leaf  The log |det| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero.  [Structax.Closure.logabsdet_leaf]
 verified  K positive_definite
 relied on  K hermitian
-stage | flops | stored entries
-factor | 353334 | 20002
-solve(K, y) | 51405 | 21708
-logdet(K) | 508 | 312
-checks | 41942 | 11360
+stage | flops | stored entries | depth
+factor | 353334 | 20002 | 4
+solve(K, y) | 51405 | 21708 | 26
+logdet(K) | 508 | 312 | 14
+checks | 41942 | 11360 | 65
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -165,17 +165,17 @@ print(sx.plan(queries).cost())
 ```
 
 ```text
-stage | flops | stored entries
-factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 2 n + 194 | 2 m^2 + 3 n + 198
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 3 m n + 3 m^2 + 13 m + 4 n + 8 | 7 m n + 2 m^2 + 14 m + 3 n + 14
-logdet(K) | 5 m + 8 n + 25 | 3 m + 6 n + 37
-checks | 2 m n log₂(n) + m^2 n + 19 m n + 3 m^2 + 2 m + 2 n + 44 | 15 m n + m^2 + 2 m + n + 61
+stage | flops | stored entries | depth
+factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 2 n + 194 | 2 m^2 + 3 n + 198 | 15
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 3 m n + 3 m^2 + 13 m + 4 n + 8 | 7 m n + 2 m^2 + 14 m + 3 n + 14 | 37
+logdet(K) | 5 m + 8 n + 25 | 3 m + 6 n + 37 | 42
+checks | 2 m n log₂(n) + m^2 n + 19 m n + 3 m^2 + 2 m + 2 n + 44 | 15 m n + m^2 + 2 m + n + 61 | 73
 m = 40, n = 64
-stage | flops | stored entries
-factor | 25239 | 3590
-solve(K, y) | 248784 | 21886
-logdet(K) | 737 | 541
-checks | 186812 | 40205
+stage | flops | stored entries | depth
+factor | 25239 | 3590 | 15
+solve(K, y) | 248784 | 21886 | 37
+logdet(K) | 737 | 541 | 42
+checks | 186812 | 40205 | 73
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -197,8 +197,19 @@ fewest instructions. Work shared between queries is counted once.
 
 A `TargetProfile` replaces that order with one objective: estimated seconds on a target.
 The estimate adds arithmetic time, the time to read and write each operand, and an
-optional latency per instruction. `sx.calibrate_target()` measures those rates on the
-active backend; or give the rates of the hardware you will run on.
+optional latency per instruction and sequential step. `Work.depth` adds across
+sequential instructions, grows linearly for scans and logarithmically for associative
+scans, and preserves the body depth for independent maps and batches. Empty work and
+views have zero depth. Arithmetic is partitioned into immutable `kernel_flops` pairs;
+`TargetProfile.kernel_rates` supplies rates for GEMM, GEMV, FFT, TRSM and elementwise
+work, falling back to `flops_per_second` for other classes.
+
+`sx.calibrate_target(device="cpu")` measures deterministic GEMM, GEMV, FFT, triangular
+solve, memory-copy and dispatch workloads. It warms up and synchronizes each operation
+and returns immutable device/dtype metadata. An omitted device uses the backend's
+active default. PyTorch also accepts `"cuda:0"` or `torch.device(...)`; JAX accepts a
+device object or platform string. NumPy accepts `"cpu"`. Calibration is explicit and
+never changes the backend, its device, or a global planner setting.
 
 ```python
 import jax.numpy as jnp
@@ -222,6 +233,26 @@ The estimate counts logical reads and writes, so backend fusion and cache hits c
 the real time lower. The limits on formed matrices, flops and stored entries apply as
 before. To rank with a cost model of your own, see
 [a custom target](extending.md#a-custom-target).
+
+### Explicit measurement-based tuning
+
+`sx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+arrays' active backend and device, then selects the smallest synchronized median.
+`tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
+controls repetitions after warmup (default 5). Every candidate must satisfy `Limits`
+before it executes. Candidates returning a failure status are excluded; if none return
+`OK`, tuning raises an error. Tuning with no target first calibrates one on that device.
+
+Tuning reads values and clocks, so use it outside `jax.jit` and differentiation. The
+returned plan can be reused inside JAX transformations. Measurements describe eager
+execution and can rank differently from a fused, compiled application. With
+`tune=False`, planning remains static, deterministic and cached by structure.
+
+`plan.tuning` records immutable candidate times, predictions, the selected index,
+profile, device and dtype. `plan.telemetry` reports work for factorization, each query
+and checking. Tuned plans additionally report planning/tuning wall time and median
+whole-program execution time; individual stage timings are left unspecified rather
+than inferred from the whole-program measurement. Neither record retains input arrays.
 
 ## Limits
 

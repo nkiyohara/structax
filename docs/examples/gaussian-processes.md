@@ -61,11 +61,11 @@ logdet(K)
   through_a_form  (K)
     superfast_toeplitz  (K)  [shared]
     logdet_toeplitz  (the factorization of K)
-stage | flops | stored entries
-factor | 2062265 | 241677
-solve(K, y) | 499713 | 126978
-logdet(K) | 4098 | 2051
-checks | 204835 | 63542
+stage | flops | stored entries | depth
+factor | 2062265 | 241677 | 18
+solve(K, y) | 499713 | 126978 | 35
+logdet(K) | 4098 | 2051 | 4
+checks | 204835 | 63542 | 70
 ```
 
 **What Structax did.** It factored $K$ once with the superfast Schur algorithm,
@@ -290,11 +290,11 @@ print(sx.cost((sx.solve(K, y), sx.logdet(K))))
 ```
 
 ```text
-stage | flops | stored entries
-factor | 6350212 | 172710
-solve(K, y) | 10632023 | 156030
-logdet(K) | 1135 | 706
-checks | 3001701 | 216922
+stage | flops | stored entries | depth
+factor | 6350212 | 172710 | 69
+solve(K, y) | 10632023 | 156030 | 39
+logdet(K) | 1135 | 706 | 49
+checks | 3001701 | 216922 | 97
 ```
 
 **What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the

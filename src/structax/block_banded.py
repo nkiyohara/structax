@@ -588,6 +588,9 @@ def _parallel_memory(step, state, *arrays):
 @k.kernel(
     result=_scan_results,
     flops=_parallel_work,
+    depth=lambda step, state, *xs: (
+        k.Poly.log2(max(1, xs[0].shape[0]), ceiling=True) * sum(ins.work.depth for ins in step.body)
+    ),
     memory=_parallel_memory,
     regions=_scan_regions,
 )

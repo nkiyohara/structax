@@ -116,7 +116,9 @@ def _reduction(name):
         pass
 
     declared.__name__ = name
-    return kernel(result=output, flops=lambda x, **_: entries(x.shape))(declared)
+    return kernel(result=output, flops=lambda x, **_: entries(x.shape), kernel_class="elementwise")(
+        declared
+    )
 
 
 all = _reduction("all")
@@ -203,7 +205,7 @@ def tril(x, *, k=0): ...
 def triu(x, *, k=0): ...
 
 
-@kernel(result=lambda *, value, dtype: ((), dtype), flops=lambda **_: 0)
+@kernel(result=lambda *, value, dtype: ((), dtype), flops=lambda **_: 0, depth=lambda **_: 0)
 def constant(*, value, dtype): ...
 
 

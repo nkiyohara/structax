@@ -316,7 +316,13 @@ def plan_summary(plan) -> dict:
     cost = plan.cost()
 
     def work(value):
-        return {name: str(Poly.constant(getattr(value, name))) for name in ("flops", "memory")}
+        return {
+            **{
+                name: str(Poly.constant(getattr(value, name)))
+                for name in ("flops", "memory", "depth")
+            },
+            "kernel_flops": {name: str(amount) for name, amount in value.kernel_flops},
+        }
 
     limits = {
         f.name: getattr(plan.limits, f.name) for f in fields(plan.limits) if f.name != "target"
