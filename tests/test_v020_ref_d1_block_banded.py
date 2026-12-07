@@ -99,7 +99,6 @@ def test_no_cross_package_private_imports():
 
 def test_exports_and_rule_inventory_are_preserved():
     package = import_module(PACKAGE)
-    legacy = import_module("structax.block_banded")
     exported = (
         BandedQ,
         BlockBanded,
@@ -113,9 +112,8 @@ def test_exports_and_rule_inventory_are_preserved():
     )
     for value in exported:
         assert getattr(package, value.__name__) is value
-        assert getattr(legacy, value.__name__) is value
         assert value.__name__ in package.__all__
-    assert legacy.rules is rules is import_module(f"{PACKAGE}.rules").rules
+    assert rules is import_module(f"{PACKAGE}.rules").rules
     assert tuple(rule.name for rule in rules) == RULE_NAMES
     assert Counter(rule.kind for rule in rules) == {
         "reduction": 16,
@@ -123,22 +121,6 @@ def test_exports_and_rule_inventory_are_preserved():
         "rewrite": 1,
     }
     assert all(rule in sx.default_rules for rule in rules)
-    assert set(package.__all__) <= set(dir(legacy))
-
-
-def test_redirect_covers_existing_api_and_test_imports():
-    legacy = import_module("structax.block_banded")
-    package = import_module(PACKAGE)
-    paths = [ROOT / "src/structax/api.py", ROOT / "src/structax/__init__.py"]
-    paths.extend((ROOT / "tests").glob("test_*.py"))
-    for path in paths:
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom) and node.module in {
-                "structax.block_banded",
-                "block_banded",
-            }:
-                for alias in node.names:
-                    assert getattr(legacy, alias.name) is getattr(package, alias.name)
 
 
 @pytest.mark.parametrize("backend", ("numpy", "jax"))

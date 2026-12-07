@@ -8,7 +8,7 @@ import pytest
 import structax as sx
 from structax import tensor_train, tensor_train_add, tensor_train_matmul
 from structax.ir import Builder, Value
-from structax.tensor_train import TensorTrain
+from structax.structures.tensor_train import TensorTrain
 
 RULES = sx.rules.default_rules
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)

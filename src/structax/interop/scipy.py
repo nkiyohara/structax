@@ -9,7 +9,7 @@ from scipy.sparse import coo_array, issparse, sparray, spmatrix
 
 from ..operators import Operator, Sparse, sparse
 from ..properties import Property
-from ..sparse_direct import StaticSparse, static_sparse
+from ..structures.sparse_direct import StaticSparse, static_sparse
 
 
 def from_scipy(

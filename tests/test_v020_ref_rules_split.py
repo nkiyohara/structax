@@ -190,15 +190,14 @@ def test_weighted_dense_reader_is_shared_and_structural():
 
 
 def test_compatibility_exports_and_registration():
-    from structax.rules import closure, lowrank, norms, selection, selection_lowrank
+    from structax.rules import closure, lowrank, norms, selection
     from structax.rules.closure_parts import determinant_of_part
     from structax.rules.forwarding import as_original
 
     assert closure.as_original is as_original
     assert closure.determinant_of_part is determinant_of_part
-    assert closure._determinant_of_part is determinant_of_part
     assert closure.apply_product is apply_product
-    assert selection_lowrank.rules == selection.rules + lowrank.rules + norms.rules
+    assert all(rule in default_rules for rule in selection.rules + lowrank.rules + norms.rules)
     names = [rule.name for rule in default_rules]
     assert len(names) == len(set(names))
     assert names.count(apply_product_column.name) == 1
@@ -206,7 +205,7 @@ def test_compatibility_exports_and_registration():
 
 @pytest.mark.parametrize(
     "first",
-    ["structax.hierarchical", "structax.rules.closure", "structax.rules.norms"],
+    ["structax.structures.hierarchical", "structax.rules.closure", "structax.rules.norms"],
 )
 def test_fresh_imports_resolve_compatibility_facades(first):
     code = f"""

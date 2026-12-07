@@ -8,17 +8,17 @@ import pytest
 import structax as sx
 from structax import kernels as k
 from structax.backends import backend_of, use_backend
-from structax.block_banded import (
+from structax.ir import Builder
+from structax.structures.block_banded.rules import (
     combine_block_banded_terms,
     combine_block_diagonal_terms,
     combine_stack_diagonal,
     multiply_aligned_block_diagonal,
     multiply_block_banded,
 )
-from structax.hierarchical import sum_hodlr_diagonal, sum_hss_diagonal
-from structax.ir import Builder
-from structax.semiseparable import sum_semiseparable_diagonal
-from structax.tensor_train import combine_tensor_train_terms, multiply_tensor_train_terms
+from structax.structures.hierarchical.rules import sum_hodlr_diagonal, sum_hss_diagonal
+from structax.structures.semiseparable.rules import sum_semiseparable_diagonal
+from structax.structures.tensor_train import combine_tensor_train_terms, multiply_tensor_train_terms
 
 LIMITS = sx.Limits(form=0)
 ORIENTATIONS = (lambda a: a, lambda a: a.T, lambda a: a.H, lambda a: a.conj())

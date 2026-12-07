@@ -1,6 +1,6 @@
 """Semiseparable operator storage, constructors, and orientation helpers."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
 import numpy as np
@@ -8,11 +8,12 @@ import numpy as np
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import static
+from ...ir import guard
 from ...kernels.scans import length
 from ...operators import Array, Leaf
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume
-from .algorithms import _apply, _cast, _side_bound, _transpose, _transposed
+from .algorithms import _apply, _cast, _diagonal_steps, _side_bound, _transpose, _transposed
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -20,6 +21,7 @@ class Semiseparable(Leaf):
     """A diagonal and two strict triangles stored in generator form."""
 
     serializable: ClassVar[bool] = True
+    supports_principal_slice: ClassVar[bool] = True
 
     diagonal: Array
     u: Array
@@ -62,11 +64,31 @@ class Semiseparable(Leaf):
     def matvec(self, x):
         return _apply(self, x)
 
+    def has_specialized_apply(self) -> bool:
+        return _diagonal_steps(self.transitions) or (
+            self.upper_u is not None and _diagonal_steps(self.upper_transitions)
+        )
+
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
         lower = _side_bound(self._lower(), False, dtype)
         upper = lower if self.upper_u is None else _side_bound(self._upper_storage(), True, dtype)
         return length(_cast(self.diagonal, dtype)) + lower + upper
+
+    def slice_principal(self, start: int, stop: int, valid):
+        def sliced(x, lo=start, hi=stop):
+            return None if x is None else guard(x[lo:hi], valid)
+
+        return replace(
+            self,
+            diagonal=sliced(self.diagonal),
+            u=sliced(self.u),
+            v=sliced(self.v),
+            transitions=sliced(self.transitions, start, max(start, stop - 1)),
+            upper_u=sliced(self.upper_u),
+            upper_v=sliced(self.upper_v),
+            upper_transitions=sliced(self.upper_transitions, start, max(start, stop - 1)),
+        )
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -111,6 +133,9 @@ class SemiseparableTriangular(Leaf):
 
     def matvec(self, x):
         return _apply(self, x)
+
+    def has_specialized_apply(self) -> bool:
+        return _diagonal_steps(self.transitions)
 
     def norm_bound(self):
         dtype = working_dtype(self.dtype)

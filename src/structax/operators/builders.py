@@ -24,7 +24,7 @@ from ..properties import (
     symmetric,
     unitary,
 )
-from .base import Operator, _Entrywise, same
+from .base import Entrywise, Operator, same
 from .expressions import (
     Block,
     BlockDiagonal,
@@ -208,11 +208,11 @@ def linear(
 def _product_on_support(factors):
     if len(factors) == 1:
         return factors[0]
-    if any(isinstance(part, _Entrywise) for part in factors):
+    if any(isinstance(part, Entrywise) for part in factors):
         # A kernel need only be defined on the support of these selections.
         kept = []
         for part in factors:
-            if isinstance(part, _Entrywise):
+            if isinstance(part, Entrywise):
                 while (
                     kept
                     and isinstance(kept[-1], Selection)
@@ -223,7 +223,7 @@ def _product_on_support(factors):
                 isinstance(part, Selection)
                 and part.orientation in ("transpose", "adjoint")
                 and kept
-                and isinstance(kept[-1], _Entrywise)
+                and isinstance(kept[-1], Entrywise)
             ):
                 part = kept.pop()._on_support(part)
             kept.append(part)
@@ -359,9 +359,9 @@ def hadamard(a: Operator, b: Operator) -> Operator:
     """The entrywise product of two operators of one shape."""
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
-    if isinstance(a, Sparse) and isinstance(b, _Entrywise):
+    if isinstance(a, Sparse) and isinstance(b, Entrywise):
         return b._on_support(a)
-    if isinstance(b, Sparse) and isinstance(a, _Entrywise):
+    if isinstance(b, Sparse) and isinstance(a, Entrywise):
         return a._on_support(b)
     if (
         isinstance(a, Kronecker)
@@ -702,7 +702,3 @@ def low_rank(u: Array, v: Array | None = None) -> Operator:
     left = dense(u)
     right = left if v is None else dense(v)
     return left @ right.H
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_permutation_from_bijection = permutation_from_bijection

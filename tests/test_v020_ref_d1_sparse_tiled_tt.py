@@ -5,7 +5,6 @@ from graphlib import TopologicalSorter
 from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
-from types import ModuleType
 
 import numpy as np
 import pytest
@@ -27,13 +26,12 @@ MODULES = (
 
 
 def _sources():
-    for prefix in ("structax", "structax.structures"):
-        for suffix in MODULES:
-            name = f"{prefix}.{suffix}"
-            path = ROOT.parent.joinpath(*name.split("."))
-            path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
-            package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-            yield name, package, ast.parse(path.read_text())
+    for suffix in MODULES:
+        name = f"structax.structures.{suffix}"
+        path = ROOT.parent.joinpath(*name.split("."))
+        path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        yield name, package, ast.parse(path.read_text())
 
 
 def test_structure_imports_are_acyclic_and_use_public_dependencies():
@@ -65,22 +63,16 @@ def test_structure_imports_are_acyclic_and_use_public_dependencies():
 
 
 @pytest.mark.parametrize("suffix", MODULES)
-def test_direct_imports_and_compatibility_redirects(suffix):
+def test_direct_structure_imports(suffix):
     relocated = import_module(f"structax.structures.{suffix}")
-    legacy = import_module(f"structax.{suffix}")
-    for name, value in vars(relocated).items():
-        # Importing a legacy submodule installs its redirect on the parent package.
-        if not name.startswith("__") and not isinstance(value, ModuleType):
-            assert getattr(legacy, name) is value
-    with pytest.raises(AttributeError):
-        getattr(legacy, "missing_structure_attribute")
+    assert relocated.__name__ == f"structax.structures.{suffix}"
 
 
-def test_legacy_explicit_imports_preserve_internal_identity():
-    from structax.sparse_direct.analysis import StaticSparse, stored_values
-    from structax.sparse_direct.factor import _SparsePermutation
-    from structax.sparse_direct.kernels import _register_sparse_backend
-    from structax.sparse_direct.selected_inverse import _SelectedSparseTriangular
+def test_sparse_direct_explicit_imports_preserve_internal_identity():
+    from structax.structures.sparse_direct.analysis import StaticSparse, stored_values
+    from structax.structures.sparse_direct.factor import _SparsePermutation
+    from structax.structures.sparse_direct.kernels import _register_sparse_backend
+    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
 
     assert StaticSparse is sparse_direct.StaticSparse
     assert stored_values is sparse_direct.analysis.stored_values

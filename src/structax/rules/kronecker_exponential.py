@@ -2,8 +2,8 @@
 
 from .. import kernels
 from ..fields import literal_one
+from ..functions.matrix_functions import matrix_function_pullback, matrix_function_tangent
 from ..ir import check, guard, hold
-from ..matrix_functions import matrix_function_pullback, matrix_function_tangent
 from ..operators import (
     Applied,
     Kronecker,
@@ -41,7 +41,7 @@ def _weighted_axis(axis, weight):
 
 
 def _axis_exp(axis, weight, form, name):
-    from ..matrix_functions.schur_parlett import (
+    from ..functions.matrix_functions.schur_parlett import (
         atomic_blocks,
         cluster_labels,
         parlett,
@@ -79,7 +79,7 @@ def _axis_exp(axis, weight, form, name):
 )
 def exponential_kronecker_sum(a: Applied, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
-    from ..matrix_functions.schur_parlett import function_result
+    from ..functions.matrix_functions.schur_parlett import function_result
 
     axes, weights = schur_axes(a)
     factors = tuple(
@@ -92,7 +92,7 @@ def exponential_kronecker_sum(a: Applied, forms, vector):
 
 
 def _exponential_linearization(a, held):
-    from ..matrix_functions.schur_parlett import hermite, polynomial_action
+    from ..functions.matrix_functions.schur_parlett import hermite, polynomial_action
 
     first = hermite(a, held["left_nodes"], held["left_values"], held["left_labels"])
     second = hermite(a, held["right_nodes"], held["right_values"], held["right_labels"])

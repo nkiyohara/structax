@@ -6,7 +6,7 @@ from scipy.linalg import block_diag
 
 import structax as sx
 from structax.rules import default_rules
-from structax.tensor_train import TensorTrain
+from structax.structures.tensor_train import TensorTrain
 
 jax.config.update("jax_enable_x64", True)
 

@@ -7,12 +7,12 @@ import pytest
 
 import structax as sx
 from structax import kernels
-from structax.block_banded import BlockBidiagonal, block_banded
-from structax.hierarchical import hodlr
 from structax.ir import Region
 from structax.ir.trace import variation
-from structax.lti_ssm import lti_ssm
-from structax.semiseparable import semiseparable, semiseparable_triangular
+from structax.structures.block_banded import BlockBidiagonal, block_banded
+from structax.structures.hierarchical import hodlr
+from structax.structures.lti_ssm import lti_ssm
+from structax.structures.semiseparable import semiseparable, semiseparable_triangular
 
 KINDS = (
     "diagonal",

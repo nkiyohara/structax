@@ -10,7 +10,7 @@ Use the lowercase builders, such as `sx.dense`, `sx.kron` and `sx.eigenpairs`; t
 examples use `import structax as sx`. Builders, queries, properties, methods and base
 types such as `sx.CG` and `sx.Operator` are top-level names. The concrete operator and
 query classes a builder returns live in their defining modules, such as
-`structax.operators.Dense` and `structax.spectral_decompositions.Eigenpairs`; you need
+`structax.operators.Dense` and `structax.functions.spectral.Eigenpairs`; you need
 them only to match on types, as a [rule](../guide/extending.md) does. Selected classes
 are documented below beside their builders.
 
@@ -106,7 +106,7 @@ to stored entries. Transpose does not generally preserve row dominance.
       heading_level: 3
       members: [hankel]
 
-::: structax.rules.cosine_shifted
+::: structax.rules.shifted_spectral
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -117,56 +117,56 @@ to stored entries. Transpose does not generally preserve row dominance.
 
 Operators with their own factorizations.
 
-::: structax.block_banded
+::: structax.structures.block_banded
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [block_banded, block_tridiagonal, block_bidiagonal, bordered_block_banded, periodic_block_tridiagonal, BlockBanded, BlockBidiagonal]
 
-::: structax.sparse_direct
+::: structax.structures.sparse_direct
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [static_sparse, analyze_sparse, StaticSparse, SparseTriangular, SparseAnalysis, SparseOrdering]
 
-::: structax.semiseparable
+::: structax.structures.semiseparable
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [semiseparable, semiseparable_triangular, causal_ssm, Semiseparable, SemiseparableTriangular]
 
-::: structax.lti_ssm
+::: structax.structures.lti_ssm
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [lti_ssm, bilinear_step, zoh_step, LTIStateSpace]
 
-::: structax.hierarchical
+::: structax.structures.hierarchical
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [hodlr, hss, HODLR, HSS, HODLRFactor, HSSULV]
 
-::: structax.displacement
+::: structax.structures.displacement
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [cauchy_like, loewner, toeplitz_to_cauchy_like, CauchyLike, GKOFactor]
 
-::: structax.tiled
+::: structax.structures.tiled
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [tiled_kernel, convolve, TiledKernel]
 
-::: structax.tensor_train
+::: structax.structures.tensor_train
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -184,7 +184,7 @@ Matrix functions, applied through an eigenbasis, Schur–Parlett or a named meth
       heading_level: 3
       members: [exp, log, power, sqrt]
 
-::: structax.matrix_functions
+::: structax.functions.matrix_functions
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -213,28 +213,28 @@ Quantities of an operator. Nothing is computed until a plan runs.
       heading_level: 3
       members: [Query, norm, root, apply, matrix, solve, lstsq, quad, diagonal, trace, logdet, logabsdet, slogdet, eigvals, svdvals, sample]
 
-::: structax.spectral_decompositions
+::: structax.functions.spectral
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [eigenpairs, Eigenpairs, singular_triplets, SingularTriplets, krylov_projection, KrylovProjection]
 
-::: structax.rules.cosine_shifted
+::: structax.rules.shifted_spectral
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [shifted_solves, ShiftedSolve, det_poly, DetPoly]
 
-::: structax.matrix_functions
+::: structax.functions.matrix_functions
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [chebyshev_poly, chebyshev_polys, ChebyshevPolynomial, phi_action, PhiAction]
 
-::: structax.sparse_direct
+::: structax.structures.sparse_direct
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -253,14 +253,14 @@ Iterative and randomized methods. They run when explicitly selected or permitted
       heading_level: 3
       members: [QRCholesky, Method, Approx, CG, MINRES, GMRES, LSMR, Lanczos, LOBPCG, RandomizedSVD, Hutchinson, HutchPP, XTrace, XDiag, SLQ]
 
-::: structax.matrix_functions
+::: structax.functions.matrix_functions
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
       members: [LanczosFunction, TaylorExp]
 
-::: structax.spectral_decompositions
+::: structax.functions.spectral
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -274,7 +274,7 @@ Iterative and randomized methods. They run when explicitly selected or permitted
       heading_level: 3
       members: [ADI, GraphProbing, color_graph, probe_sparse]
 
-::: structax.block_banded
+::: structax.structures.block_banded
     options:
       show_root_heading: false
       show_root_toc_entry: false

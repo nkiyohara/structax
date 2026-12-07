@@ -19,6 +19,7 @@ from ...queries import (
     Diag,
     action_dtype,
     diagonal,
+    working_precision,
 )
 from ...rules.core import reduction
 from .kernels import _indices
@@ -102,6 +103,7 @@ class StaticSparse(Leaf):
     """A COO matrix with static, sorted, unique coordinates and dynamic values."""
 
     serializable: ClassVar[bool] = True
+    has_stored_frobenius_parts: ClassVar[bool] = True
 
     values: Array
     rows: tuple[int, ...] = static()
@@ -114,6 +116,9 @@ class StaticSparse(Leaf):
     @property
     def shape(self):
         return self._size(self.size)
+
+    def stored_frobenius_parts(self):
+        return (stored_values(self, dtype=working_precision(self)),)
 
     @property
     def dtype(self):

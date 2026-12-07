@@ -5,8 +5,8 @@ from operator import matmul
 from typing import Any
 
 from .. import kernels
+from ..functions.matrix_functions import inv_sqrt
 from ..ir import ask, check, guard, hold, verify
-from ..matrix_functions import inv_sqrt
 from ..operators import (
     Applied,
     Block,

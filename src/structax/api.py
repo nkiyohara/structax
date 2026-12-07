@@ -18,20 +18,18 @@ from weakref import ReferenceType, ref
 
 import numpy as np
 
-from . import kernels, matrix_functions, semiseparable, tiled
+from . import kernels
 from .answers import Diagnostics, Result
 from .backends import backend_of, by_name, canonical_dtype, snapshot, storage_backend
 from .backends.base import Backend
-from .block_banded import rules as block_banded_rules
-from .displacement import rules as displacement_rules
 from .errors import PlanningError, SearchBudgetExceeded
 from .fields import map_container
-from .hierarchical import rules as hierarchical_rules
+from .functions import matrix_functions
+from .functions.spectral import rules as spectral_decomposition_rules
 from .ir import Program, Region, Value, run
 from .ir.trace import project, target_time
 from .kernels.cost import Cost
 from .limits import Limits, TargetProfile
-from .lti_ssm import rules as lti_ssm_rules
 from .methods import Method
 from .operators import Dense, Factored, Operator
 from .planner import report
@@ -57,9 +55,13 @@ from .properties import Property, positive_definite
 from .queries import Query, matrix, sample, solve
 from .rules import Rule, Rules, core_rules, infer, shapes
 from .rules.shapes import dense as dense_form
-from .sparse_direct import rules as sparse_direct_rules
-from .spectral_decompositions import rules as spectral_decomposition_rules
-from .tensor_train import rules as tensor_train_rules
+from .structures import semiseparable, tiled
+from .structures.block_banded import rules as block_banded_rules
+from .structures.displacement import rules as displacement_rules
+from .structures.hierarchical import rules as hierarchical_rules
+from .structures.lti_ssm import rules as lti_ssm_rules
+from .structures.sparse_direct import rules as sparse_direct_rules
+from .structures.tensor_train import rules as tensor_train_rules
 
 # Assemble structure-specific extensions above the rules and structure layers.
 default_rules = core_rules.extend(

@@ -736,7 +736,3 @@ rules = (
     logdet_slq,
 )
 pending = ()
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_product = operator_product

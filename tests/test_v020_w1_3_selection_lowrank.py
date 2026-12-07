@@ -465,10 +465,10 @@ def test_lane_rules_have_declared_proofs():
     from pathlib import Path
 
     from structax.interop.lean import theorems
-    from structax.rules.selection_lowrank import rules
+    from structax.rules import lowrank, norms, selection
 
     declared = theorems(Path(__file__).resolve().parents[1] / "lean")
-    assert all(rule.proof in declared for rule in rules)
+    assert all(rule.proof in declared for rule in selection.rules + lowrank.rules + norms.rules)
 
 
 @pytest.mark.parametrize("identity_base", [False, True])

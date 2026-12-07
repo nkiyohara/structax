@@ -62,27 +62,17 @@ def test_internal_imports_are_acyclic_and_external_imports_are_public():
     assert graph[f"{PACKAGE}.rules"] == {f"{PACKAGE}.operators", f"{PACKAGE}.algorithms"}
 
 
-def test_public_exports_redirect_and_scan_aliases():
+def test_public_exports_and_scan_aliases():
     package = importlib.import_module(PACKAGE)
-    redirect = importlib.import_module("structax.semiseparable")
-    assert redirect.__all__ == package.__all__
     for name in package.__all__:
-        assert getattr(redirect, name) is getattr(package, name)
-        assert name in dir(redirect)
+        assert getattr(package, name) is not None
     assert Semiseparable.__module__ == f"{PACKAGE}.operators"
     assert SemiseparableTriangular.__module__ == f"{PACKAGE}.operators"
     assert sx.semiseparable is semiseparable
     assert sx.semiseparable_triangular is semiseparable_triangular
     assert sx.causal_ssm is causal_ssm
-    assert redirect.semiseparable_scan is package.semiseparable_scan is semiseparable_scan
-    assert (
-        redirect.semiseparable_associative_scan
-        is package.semiseparable_associative_scan
-        is semiseparable_associative_scan
-    )
-    for name in ("_semiseparable_scan", "_semiseparable_associative_scan"):
-        assert getattr(redirect, name) is getattr(package, name)
-        assert getattr(package, name).__name__ == name
+    assert package.semiseparable_scan is semiseparable_scan
+    assert package.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 16
     assert len({rule.name for rule in rules}) == 16
     assert all(rule in sx.rules.default_rules for rule in rules)

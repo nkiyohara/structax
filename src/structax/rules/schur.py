@@ -377,7 +377,3 @@ rules = (
     stein_schur_form,
     solve_stein_schur,
 )
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_axes = schur_axes

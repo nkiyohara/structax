@@ -10,8 +10,8 @@ import pytest
 
 import structax as sx
 from structax import kernels
-from structax.hierarchical import HSSULV, HODLRFactor, hodlr, hss
-from structax.hierarchical import rules as hierarchical_rules
+from structax.structures.hierarchical import HSSULV, HODLRFactor, hodlr, hss
+from structax.structures.hierarchical import rules as hierarchical_rules
 
 LIMITS = sx.Limits(form=0)
 RULES = sx.rules.default_rules.extend(

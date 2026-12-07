@@ -17,8 +17,8 @@ from .base import Operator
 from .builders import linear
 from .helpers import (
     Array,
-    _array,
-    _promote,
+    array_input,
+    promote_dtypes,
 )
 
 
@@ -30,7 +30,7 @@ def _real_action(action, vector, seed_dtype, entry_dtype):
         result = apply_seed(vector.real) + 1j * apply_seed(vector.imag)
     else:
         result = apply_seed(vector)
-    return kernels.astype(result, dtype=_promote(entry_dtype, canonical_dtype(vector)))
+    return kernels.astype(result, dtype=promote_dtypes(entry_dtype, canonical_dtype(vector)))
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,7 @@ class _DerivativeAction:
 
             return _real_action(lambda v: backend.jvp(gradient, x, v), vector, x_dtype, x_dtype)
 
-        entry_dtype = _promote(x_dtype, self.output_dtype)
+        entry_dtype = promote_dtypes(x_dtype, self.output_dtype)
         if self.kind == "jvp":
             return _real_action(lambda v: backend.jvp(evaluate, x, v), vector, x_dtype, entry_dtype)
         return _real_action(
@@ -71,7 +71,7 @@ class _DerivativeAction:
 
 def _differential(f, x, params, *, scalar):
     name = "hessian" if scalar else "jacobian"
-    x = _array(x, 1, entries=False)
+    x = array_input(x, 1, entries=False)
     x_dtype = canonical_dtype(x)
     if x_dtype == "key" or x_dtype.kind != "f":
         raise Unsupported(f"{name} needs a real floating input vector, got {x.dtype}")
@@ -90,7 +90,7 @@ def _differential(f, x, params, *, scalar):
     return linear(
         _DerivativeAction(f, "jvp", dtype),
         (shape[0], n),
-        _promote(x_dtype, dtype),
+        promote_dtypes(x_dtype, dtype),
         adjoint=_DerivativeAction(f, "vjp", dtype),
         inputs=inputs,
     )

@@ -9,7 +9,11 @@ from scipy.sparse.linalg import splu
 import structax as sx
 from structax import kernels as k
 from structax.backends import use_backend
-from structax.block_banded import (
+from structax.ir import Region, ask
+from structax.operators import Dense
+from structax.queries import Trace
+from structax.rules import Rules, closure, reduction
+from structax.structures.block_banded import (
     BandedQ,
     BlockBidiagonal,
     CyclicReduction,
@@ -19,10 +23,6 @@ from structax.block_banded import (
     periodic_block_tridiagonal,
     rules,
 )
-from structax.ir import Region, ask
-from structax.operators import Dense
-from structax.queries import Trace
-from structax.rules import Rules, closure, reduction
 
 RULES = sx.rules.default_rules.extend(
     *(rule for rule in rules if rule not in sx.rules.default_rules)

@@ -809,7 +809,3 @@ def component(a, imaginary):
             )
         return imag if imaginary else real
     return Component(a, imaginary)
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_ProductExpression = ProductExpression

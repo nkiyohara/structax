@@ -1,7 +1,7 @@
 """Block-banded operators, constructors, and operator-local helpers."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import reduce
 from math import prod
 from operator import add, index
@@ -9,9 +9,11 @@ from typing import ClassVar
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
+from ...errors import Unsupported
 from ...fields import static
+from ...ir import guard
 from ...methods import Method
-from ...operators import Array, BlockDiagonal, Leaf, Operator, Stack, block, dense, select
+from ...operators import Array, BlockDiagonal, Leaf, Operator, Stack, block, dense, diag, select
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian
 
@@ -66,6 +68,8 @@ class BlockBanded(Leaf):
     """Block diagonals, with positive offsets above the main block diagonal."""
 
     serializable: ClassVar[bool] = True
+    supports_principal_slice: ClassVar[bool] = True
+    has_stored_frobenius_parts: ClassVar[bool] = True
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
@@ -97,6 +101,25 @@ class BlockBanded(Leaf):
         p, q = self._size(self.bands[0].shape[1:])
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         return _band_action(self._bands(), rows, columns, p, q, x, dtype)
+
+    def slice_principal(self, start: int, stop: int, valid):
+        p, q = map(int, self.bands[0].shape[1:])
+        if p != q or start % p or stop % p:
+            raise Unsupported("block-banded slices must align with square block boundaries")
+        lo, hi = start // p, stop // p
+        size = stop - start
+        pairs = [
+            (offset, guard(band[lo : hi - abs(offset)], valid))
+            for offset, band in zip(self.offsets, self.bands, strict=True)
+            if abs(offset) < hi - lo
+        ]
+        if not pairs:
+            return diag(guard(k.zeros((size,), dtype=self.dtype), valid))
+        offsets, bands = zip(*pairs, strict=True)
+        return replace(self, bands=bands, offsets=offsets, blocks=(hi - lo, hi - lo))
+
+    def stored_frobenius_parts(self):
+        return self.bands
 
 
 def block_banded(

@@ -12,7 +12,7 @@ import pytest
 import structax as sx
 from structax.backends import jax_parallel, use_backend
 
-ss = importlib.import_module("structax.semiseparable")
+ss = importlib.import_module("structax.structures.semiseparable")
 scans_backend = importlib.import_module("structax.backends.scans")
 LIMITS = sx.Limits(form=0)
 

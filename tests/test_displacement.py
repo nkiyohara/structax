@@ -7,10 +7,15 @@ import pytest
 
 import structax as sx
 from structax.backends import use_backend
-from structax.displacement import CauchyLike, GKOFactor, cauchy_like, toeplitz_to_cauchy_like
-from structax.displacement import rules as displacement_rules
 from structax.operators import ToeplitzLevinson
 from structax.rules import default_rules
+from structax.structures.displacement import (
+    CauchyLike,
+    GKOFactor,
+    cauchy_like,
+    toeplitz_to_cauchy_like,
+)
+from structax.structures.displacement import rules as displacement_rules
 
 LIMITS = sx.Limits(form=0)
 RULES = default_rules.extend(

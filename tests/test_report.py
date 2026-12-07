@@ -12,7 +12,7 @@ from structax.operators import Dense, Operator
 from structax.planner import report
 from structax.queries import Apply, Trace
 from structax.rules import Rules, closure, factorizations, reduction, shapes
-from structax.sparse_direct import selected_inverse_entries, static_sparse
+from structax.structures.sparse_direct import selected_inverse_entries, static_sparse
 
 jax.config.update("jax_enable_x64", True)
 

@@ -19,13 +19,13 @@ from .base import Leaf
 from .helpers import (
     Array,
     DType,
-    _action_input,
     _bijective_indices,
     _checked_indices,
     _matrix_bound,
-    _promote,
+    action_input,
     checked_index_data,
     checked_psd_diagonal,
+    promote_dtypes,
 )
 
 
@@ -120,7 +120,7 @@ class Identity(Leaf):
         return kernels.constant(value=1, dtype="real")
 
     def matvec(self, x):
-        dtype = _promote(self.dtype, canonical_dtype(x))
+        dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         return x if x.dtype == dtype else kernels.astype(x, dtype=dtype)
 
     def _transform(self, adjoint):
@@ -147,7 +147,7 @@ class Triangular(Leaf):
         scale = kernels.max(
             kernels.abs(stored), axis=0 if self.orientation in ("adjoint", "transpose") else 1
         )
-        return (kernels.all(kernels.abs(values) > (rtol * max(values.shape)) * scale),)
+        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
 
     def is_scalar_triangular(self) -> bool:
         return True
@@ -249,7 +249,7 @@ class Permutation(Leaf):
         indices = self.checked_indices()
         if self.orientation in ("adjoint", "transpose"):
             indices = kernels.inverse_permutation(indices)
-        return kernels.gather(_action_input(self, x), indices)
+        return kernels.gather(action_input(self, x), indices)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -328,7 +328,7 @@ class Selection(Leaf):
         """The unchecked action substitutes index zero for an out-of-range entry; a planned
         action reports VIOLATED."""
         indices = self.checked_indices()
-        x = _action_input(self, x)
+        x = action_input(self, x)
         if self.orientation in ("adjoint", "transpose"):
             return kernels.scatter_add(x, indices, n=self.n)
         return kernels.gather(x, indices)
@@ -424,7 +424,7 @@ class Linear(Leaf):
             )
         conjugated = self.orientation in ("transpose", "conjugate")
         vector = kernels.conj(x) if conjugated else x
-        result_spec = ((self.shape[0],), _promote(self.dtype, canonical_dtype(x)))
+        result_spec = ((self.shape[0],), promote_dtypes(self.dtype, canonical_dtype(x)))
         if self.orientation in ("transpose", "adjoint"):
             result = kernels.call_adjoint(
                 self.function, vector, *self.inputs, like=result_spec, adjoint=self.adjoint
@@ -457,7 +457,7 @@ class Zero(Leaf):
 
     def matvec(self, x):
         return kernels.zeros(
-            (self.shape[0], *x.shape[1:]), dtype=_promote(self.dtype, canonical_dtype(x))
+            (self.shape[0], *x.shape[1:]), dtype=promote_dtypes(self.dtype, canonical_dtype(x))
         )
 
 
@@ -493,7 +493,9 @@ class Circulant(Leaf):
             values = values[:, None]
         result = kernels.fft(values * kernels.fft(x), inverse=True)
         return (
-            result if _promote(self.dtype, canonical_dtype(x)).kind == "c" else kernels.real(result)
+            result
+            if promote_dtypes(self.dtype, canonical_dtype(x)).kind == "c"
+            else kernels.real(result)
         )
 
 
@@ -520,7 +522,7 @@ class Toeplitz(Leaf):
 
     @property
     def dtype(self):
-        return _promote(
+        return promote_dtypes(
             canonical_dtype(self.column),
             canonical_dtype(self.row) if self.row is not None else None,
         )
@@ -562,7 +564,7 @@ class Banded(Leaf):
         if not int(self.shape[0]):
             return ()
         scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in self.bands))
-        return (kernels.all(kernels.abs(values) > (rtol * max(values.shape)) * scale),)
+        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
 
     @property
     def shape(self):
@@ -571,7 +573,7 @@ class Banded(Leaf):
 
     @property
     def dtype(self):
-        return _promote(*(canonical_dtype(band) for band in self.bands))
+        return promote_dtypes(*(canonical_dtype(band) for band in self.bands))
 
     def diagonal_margins(self):
         n = self.shape[0]
@@ -681,7 +683,7 @@ class Fourier(Leaf):
 
     def matvec(self, x):
         if isinstance(self.scalar_type, np.dtype):
-            x = _action_input(self, x)
+            x = action_input(self, x)
         return kernels.fft(x, inverse=self.orientation in ("adjoint", "conjugate"))
 
     def _transform(self, adjoint):
@@ -712,7 +714,7 @@ class Sine(Leaf):
         return kernels.constant(value=1, dtype="real")
 
     def matvec(self, x):
-        return kernels.dst(_action_input(self, x))
+        return kernels.dst(action_input(self, x))
 
     def _transform(self, adjoint):
         return self

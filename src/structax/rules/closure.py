@@ -15,9 +15,6 @@ from .closure_parts import (
 )
 from .forwarding import as_original as as_original
 
-# Compatibility until block_banded adopts the public helper.
-_determinant_of_part = determinant_of_part
-
 _RULE_MODULES = (
     "closure_apply",
     "closure_det",

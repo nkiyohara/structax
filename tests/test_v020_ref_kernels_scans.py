@@ -145,12 +145,13 @@ def test_where_predicates_never_mutate_backend_tables():
 
 @pytest.mark.parametrize("module", ["block_banded", "lti_ssm"])
 def test_shared_scans_do_not_import_semiseparable(module):
-    tree = ast.parse((ROOT / f"{module}.py").read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            assert "semiseparable" not in (node.module or "").split(".")
-        elif isinstance(node, ast.Import):
-            assert all("semiseparable" not in alias.name.split(".") for alias in node.names)
+    for path in sorted((ROOT / "structures" / module).rglob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert "semiseparable" not in (node.module or "").split(".")
+            elif isinstance(node, ast.Import):
+                assert all("semiseparable" not in alias.name.split(".") for alias in node.names)
 
 
 def test_backend_instances_own_their_kernel_tables():

@@ -10,8 +10,8 @@ import pytest
 from test_layers import _runtime_graph_and_private_imports, _strongly_connected_components
 
 import structax as sx
-from structax import matrix_functions as mf
-from structax.matrix_functions import schur_parlett
+from structax.functions import matrix_functions as mf
+from structax.functions.matrix_functions import schur_parlett
 from structax.operators import same
 from structax.rules import default_rules
 from structax.rules.derivatives import function_chain
@@ -84,7 +84,7 @@ def test_matrix_function_rules_preserved():
 
 @pytest.mark.parametrize("name,module", EXPORT_MODULES.items())
 def test_public_exports_preserved(name, module):
-    defining_module = importlib.import_module(f"structax.matrix_functions.{module}")
+    defining_module = importlib.import_module(f"structax.functions.matrix_functions.{module}")
     assert name in mf.__all__
     assert getattr(mf, name) is getattr(defining_module, name)
     if hasattr(sx, name):
@@ -104,7 +104,7 @@ def test_schur_operations_are_documented_typed_public_apis(name):
 
 def test_no_runtime_import_cycles_in_matrix_functions():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.matrix_functions"
+    package = "structax.functions.matrix_functions"
     members = {name for name in modules if name == package or name.startswith(package + ".")}
     assert len(members) > 1  # A monolith must not make this check vacuous.
     # Check the full graph, including cycles that leave and then re-enter the package.
@@ -117,10 +117,10 @@ def test_no_matrix_function_cross_package_private_imports():
     assert not {
         (source, target, name)
         for source, target, name in private_imports
-        if source.startswith("structax.matrix_functions")
+        if source.startswith("structax.functions.matrix_functions")
         or (
-            source == "structax.rules.algebra_extra"
-            and target.startswith("structax.matrix_functions")
+            source == "structax.rules.kronecker_exponential"
+            and target.startswith("structax.functions.matrix_functions")
         )
     }
 
@@ -129,8 +129,8 @@ def test_no_matrix_function_cross_package_private_imports():
 def test_cold_submodule_import_preserves_registry(module):
     script = f"""
 import importlib
-first = importlib.import_module("structax.matrix_functions.{module}")
-from structax import matrix_functions
+first = importlib.import_module("structax.functions.matrix_functions.{module}")
+from structax.functions import matrix_functions
 from structax.rules import default_rules
 assert len(matrix_functions.rules) == 24
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)

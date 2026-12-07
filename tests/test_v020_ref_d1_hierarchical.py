@@ -61,23 +61,18 @@ def test_no_cross_package_private_imports():
             )
 
 
-def test_public_exports_and_temporary_redirect():
-    old = import_module("structax.hierarchical")
+def test_public_exports():
     operators = import_module(PACKAGE + ".operators")
     rule_module = import_module(PACKAGE + ".rules")
     exports = {"HODLR", "HSS", "HODLRFactor", "HSSULV", "hodlr", "hss", "rules"}
-    assert set(hierarchical.__all__) == set(old.__all__) == exports
+    assert set(hierarchical.__all__) == exports
     for name in exports:
         value = getattr(hierarchical, name)
-        assert getattr(old, name) is value
-        assert name in dir(old)
         assert value is getattr(rule_module if name == "rules" else operators, name)
     assert all(
         cls.__module__ == PACKAGE + ".operators" for cls in (HODLR, HSS, HODLRFactor, HSSULV)
     )
     assert rules == rule_module.rules
-    with pytest.raises(AttributeError):
-        getattr(old, "missing_hierarchical_export")
 
 
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])

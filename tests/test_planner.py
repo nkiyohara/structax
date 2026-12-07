@@ -653,7 +653,7 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
 
 @pytest.mark.parametrize("kind", ["lti", "semiseparable"])
 def test_stack_uses_per_block_shapes_for_validated_operators(kind):
-    from structax.lti_ssm import lti_ssm
+    from structax.structures.lti_ssm import lti_ssm
 
     diagonal = jax.numpy.ones((2, 3))
     generators = jax.numpy.ones((2, 3, 1))

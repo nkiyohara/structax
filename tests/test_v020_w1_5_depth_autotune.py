@@ -15,8 +15,8 @@ import structax as sx
 from structax import kernels as k
 from structax.ir import Builder, Value
 from structax.ir.trace import target_time
+from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
 from structax.planner.autotune import measure
-from structax.semiseparable import _semiseparable_associative_scan, _semiseparable_scan
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "version_docs.py"
 spec = importlib.util.spec_from_file_location("version_docs", SCRIPT)
@@ -29,13 +29,15 @@ def scan_work(operation, count):
     rows = Value((k.Poly.symbol("n", count), 1, 1), state.dtype)
     with Builder((state, rows)) as builder:
         operation(lambda carry, x: (carry + x, carry + x), state, rows)
-    return next(ins.work for ins in builder.body if ins.op == operation.__name__)
+    return next(
+        ins.work for ins in builder.body if ins.op in (operation.__name__, f"_{operation.__name__}")
+    )
 
 
 @pytest.mark.parametrize("n", [1, 3, 8, 63, 64])
 def test_scan_depth_and_parallel_ranking(n):
-    sequential = scan_work(_semiseparable_scan, n)
-    parallel = scan_work(_semiseparable_associative_scan, n)
+    sequential = scan_work(semiseparable_scan, n)
+    parallel = scan_work(semiseparable_associative_scan, n)
     assert sequential.depth == n
     assert parallel.depth == np.ceil(np.log2(n))
     assert "n" in str(sequential.depth)
@@ -345,7 +347,7 @@ check(true).then(() => check(false)).catch(error => {console.error(error); proce
 
 
 def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
-    from structax.block_banded import CyclicReduction, block_tridiagonal
+    from structax.structures.block_banded import CyclicReduction, block_tridiagonal
 
     target = sx.TargetProfile(
         "parallel steps", flops_per_second=1e30, bytes_per_second=1e30, depth_seconds=1

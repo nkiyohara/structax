@@ -27,21 +27,9 @@ from .api import (
     unwrap,
 )
 from .backends import register_kinds, use_backend
-from .block_banded import (
-    CyclicReduction,
-    block_banded,
-    block_bidiagonal,
-    block_tridiagonal,
-    bordered_block_banded,
-    periodic_block_tridiagonal,
-)
 from .diagnostics import StructureReport, diagnose_structure
-from .displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
 from .errors import PlanningError, SearchBudgetExceeded, Unsupported
-from .hierarchical import hodlr, hss
-from .limits import Limits, TargetProfile
-from .lti_ssm import bilinear_step, lti_ssm, zoh_step
-from .matrix_functions import (
+from .functions.matrix_functions import (
     LanczosFunction,
     TaylorExp,
     chebyshev_poly,
@@ -55,6 +43,8 @@ from .matrix_functions import (
     sinh,
     tanh,
 )
+from .functions.spectral import Arnoldi, eigenpairs, krylov_projection, singular_triplets
+from .limits import Limits, TargetProfile
 from .methods import (
     CG,
     GMRES,
@@ -161,10 +151,21 @@ from .queries import (
     trace,
 )
 from .rules import Rules
-from .rules.cosine_shifted import cosine, det_poly, reflective_tridiagonal, shifted_solves
-from .semiseparable import causal_ssm, semiseparable, semiseparable_triangular
+from .rules.shifted_spectral import cosine, det_poly, reflective_tridiagonal, shifted_solves
 from .serialization import load_operator, plan_summary, save_operator, save_plan_metadata
-from .sparse_direct import (
+from .structures.block_banded import (
+    CyclicReduction,
+    block_banded,
+    block_bidiagonal,
+    block_tridiagonal,
+    bordered_block_banded,
+    periodic_block_tridiagonal,
+)
+from .structures.displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
+from .structures.hierarchical import hodlr, hss
+from .structures.lti_ssm import bilinear_step, lti_ssm, zoh_step
+from .structures.semiseparable import causal_ssm, semiseparable, semiseparable_triangular
+from .structures.sparse_direct import (
     SparseAnalysis,
     SparseOrdering,
     analyze_sparse,
@@ -174,15 +175,14 @@ from .sparse_direct import (
     sparse_inverse_block,
     static_sparse,
 )
-from .spectral_decompositions import Arnoldi, eigenpairs, krylov_projection, singular_triplets
-from .tensor_train import (
+from .structures.tensor_train import (
     tensor_train,
     tensor_train_add,
     tensor_train_matmul,
     tensor_train_round,
     tensor_train_vector,
 )
-from .tiled import convolve, tiled_kernel
+from .structures.tiled import convolve, tiled_kernel
 
 # Package initialization also runs for "from structax.rules import default_rules".
 # Bind the public extension collection only after the API has assembled it.

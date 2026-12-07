@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 import structax as sx
-from structax import sparse_direct
-from structax.sparse_direct import (
+from structax.structures import sparse_direct
+from structax.structures.sparse_direct import (
     SparseOrdering,
     SparseTriangular,
     analyze_sparse,

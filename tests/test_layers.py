@@ -20,17 +20,7 @@ LAYERS = (
             "rules",
             "structures",
             "functions",
-            "tensor_train",
-            "spectral_decompositions",
-            "matrix_functions",
             "preconditioning",
-            "semiseparable",
-            "lti_ssm",
-            "block_banded",
-            "sparse_direct",
-            "tiled",
-            "displacement",
-            "hierarchical",
         ),
         ("ir", "checks"),
     ),
@@ -254,4 +244,48 @@ def test_no_new_cross_package_private_imports():
         "Resolved cross-package `_private` import(s) still listed in "
         "ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS (remove them to tighten the ratchet):\n"
         + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in stale_private)
+    )
+
+
+def test_rules_do_not_import_structures():
+    """D4(b): `structax.rules.*` must not import concrete `structax.structures.*` modules."""
+    _, edges, _ = _runtime_graph_and_private_imports()
+    violations = sorted(
+        (src, tgt)
+        for src, targets in edges.items()
+        if src == "structax.rules" or src.startswith("structax.rules.")
+        for tgt in targets
+        if tgt == "structax.structures" or tgt.startswith("structax.structures.")
+    )
+    assert not violations, (
+        "D4(b) violation: core rules must depend on declarative Operator capabilities, "
+        "not concrete structure packages:\n"
+        + "\n".join(f"  {src} -> {tgt}" for src, tgt in violations)
+    )
+
+
+def test_structures_form_an_acyclic_dag():
+    """D4(b): Structure families under `structax.structures.*` must form an acyclic DAG."""
+    modules, edges, _ = _runtime_graph_and_private_imports()
+
+    def family(mod: str) -> str | None:
+        parts = mod.split(".")
+        if len(parts) >= 3 and parts[0] == "structax" and parts[1] == "structures":
+            return parts[2]
+        return None
+
+    families = {fam for mod in modules if (fam := family(mod)) is not None}
+    family_edges: dict[str, set[str]] = defaultdict(set)
+    for src, targets in edges.items():
+        sf = family(src)
+        if sf is None:
+            continue
+        for tgt in targets:
+            tf = family(tgt)
+            if tf is not None and tf != sf:
+                family_edges[sf].add(tf)
+    sccs = _strongly_connected_components(families, family_edges)
+    assert not sccs, (
+        "D4(b) violation: mutual cycle between structure families under structax.structures:\n"
+        + "\n".join(f"  {' <-> '.join(scc)}" for scc in sccs)
     )

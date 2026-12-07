@@ -32,7 +32,7 @@ from ..properties import Property, implied
 from ..queries import Apply, Diag, LeastSquares
 from ..rules import infer
 from ..rules.core import Joint
-from ..sparse_direct import SelectedInverseEntries
+from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
 from .goals import Form, Graph, concrete_method, make_query, operand, uses_approx
 from .structure import Slot

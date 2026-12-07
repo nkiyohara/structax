@@ -26,12 +26,12 @@ from .helpers import (
     DType,
     _aligned,
     _full_slice,
-    _in_orientation,
-    _orientations,
-    _promote,
     _selection_source,
-    _transposed_properties,
     _weight,
+    in_orientation,
+    orientations,
+    promote_dtypes,
+    transposed_properties,
 )
 
 if TYPE_CHECKING:
@@ -70,6 +70,10 @@ class Operator(Structured):
         """Whether block bidiagonal rules should preserve the blocks' structure."""
         return False
 
+    def has_specialized_apply(self) -> bool:
+        """Whether a dedicated structure-specific apply rule replaces `apply_leaf`."""
+        return self.is_structured_block_bidiagonal()
+
     def is_scalar_triangular(self) -> bool:
         """Whether scalar triangular identities apply to this operator."""
         return False
@@ -82,6 +86,18 @@ class Operator(Structured):
         Return an iterable of scalar predicates, computed only with kernels.
         """
         return ()
+
+    supports_principal_slice: ClassVar[bool] = False
+
+    def slice_principal(self, start: int, stop: int, valid) -> "Operator":
+        """Extract the contiguous principal submatrix `[start:stop, start:stop]`."""
+        raise Unsupported(f"{type(self).__name__} does not support contiguous principal slicing")
+
+    has_stored_frobenius_parts: ClassVar[bool] = False
+
+    def stored_frobenius_parts(self) -> tuple[Any, ...]:
+        """Disjoint stored entry arrays whose squared magnitudes sum to ‖A‖_F²."""
+        raise Unsupported(f"{type(self).__name__} does not expose stored Frobenius parts")
 
     bounded: ClassVar[bool] = True
     bound_fields: ClassVar[tuple[str, ...] | None] = None
@@ -183,7 +199,7 @@ class Operator(Structured):
             return NotImplemented
         if not _aligned(self.shape, other.shape):
             raise ValueError(f"incompatible summands {self.shape} and {other.shape}")
-        dtype = _promote(self.dtype, other.dtype)
+        dtype = promote_dtypes(self.dtype, other.dtype)
         if isinstance(self, Zero) and not self.properties and dtype == other.dtype:
             return other
         if isinstance(other, Zero) and not other.properties and dtype == self.dtype:
@@ -328,12 +344,12 @@ class Leaf(Operator):
     def in_orientation(self, operator: Operator) -> Operator:
         """`operator`, standing for the stored matrix, taken in this leaf's orientation:
         as it is, transposed, adjoint or conjugate."""
-        return _in_orientation(operator, self.orientation)
+        return in_orientation(operator, self.orientation)
 
     def _transform(self, adjoint):
-        orientation = _orientations[adjoint][self.orientation]
+        orientation = orientations[adjoint][self.orientation]
         return replace(
-            self, orientation=orientation, properties=_transposed_properties(self.properties)
+            self, orientation=orientation, properties=transposed_properties(self.properties)
         )
 
 
@@ -344,10 +360,6 @@ class Entrywise(Leaf):
 
     def _on_support(self, support):
         raise NotImplementedError
-
-
-# Temporary compatibility alias until tiled migrates in Wave 1.5 Batch B2.
-_Entrywise = Entrywise
 
 
 def bounded(a: Operator) -> bool:

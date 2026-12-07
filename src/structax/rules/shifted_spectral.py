@@ -11,6 +11,7 @@ from ..answers import Status
 from ..backends import canonical_dtype, register_kinds
 from ..errors import Unsupported
 from ..fields import static
+from ..functions.spectral import matrix_array
 from ..ir import ask, check, guard, measure
 from ..kernels.declare import RegionArgument, kernel
 from ..methods import CG, Method, tolerance
@@ -41,7 +42,6 @@ from ..queries import (
     vector_shape,
     working_precision,
 )
-from ..spectral_decompositions import matrix_array
 from . import shapes, spectral
 from .closure import as_original
 from .core import Pullback, derivative, fact, factorization, properties_of, reduction, tangent

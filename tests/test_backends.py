@@ -12,7 +12,7 @@ from structax.backends import backend_of, by_name, canonical_dtype, providing, r
 from structax.operators import Dense
 from structax.planner.structure import split
 from structax.queries import Apply
-from structax.sparse_direct.kernels import _register_sparse_backend
+from structax.structures.sparse_direct.kernels import _register_sparse_backend
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])

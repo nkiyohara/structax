@@ -16,7 +16,7 @@ from structax.distributions import Gaussian, StudentT
 from structax.ir import Builder, Value, run
 from structax.operators import Zero, same
 from structax.rules import default_rules, infer
-from structax.sparse_direct import static_sparse
+from structax.structures.sparse_direct import static_sparse
 
 jax.config.update("jax_enable_x64", True)
 

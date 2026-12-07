@@ -75,14 +75,11 @@ def test_structure_packages_do_not_import_cross_package_private_names():
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-def test_direct_structure_imports_and_temporary_redirects(family):
+def test_direct_structure_imports(family):
     package = import_module(f"structax.structures.{family}")
-    redirect = import_module(f"structax.{family}")
     assert Path(package.__file__).parent == ROOT / family
-    assert package.__all__ == redirect.__all__
     for name in package.__all__:
-        assert getattr(package, name) is getattr(redirect, name)
-        assert name in dir(redirect)
+        assert getattr(package, name) is not None
     assert all(rule.body.__module__.endswith(f".{family}.rules") for rule in package.rules)
 
 

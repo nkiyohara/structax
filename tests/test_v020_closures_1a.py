@@ -8,7 +8,7 @@ import pytest
 import structax as sx
 from structax.operators import Inverse
 from structax.rules.core import infer
-from structax.sparse_direct.analysis import SparseTriangular
+from structax.structures.sparse_direct.analysis import SparseTriangular
 
 
 @pytest.fixture(autouse=True)

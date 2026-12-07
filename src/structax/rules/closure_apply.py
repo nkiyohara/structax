@@ -75,7 +75,7 @@ def original_action(a: Operator, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: not shapes.structured_block_bidiagonal(a),
+    where=lambda a: not a.has_specialized_apply(),
     proof="Structax.Closure.apply_leaf",
 )
 def apply_leaf(a: Leaf, vector: Array) -> Array:

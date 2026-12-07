@@ -7,8 +7,8 @@ import pytest
 
 import structax as sx
 from structax.backends import jax_parallel, use_backend
-from structax.block_banded import BlockBidiagonal
 from structax.implicit import minimize, root
+from structax.structures.block_banded import BlockBidiagonal
 
 NO_FORM = sx.Limits(form=0)
 

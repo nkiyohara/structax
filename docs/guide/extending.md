@@ -264,7 +264,7 @@ record it.
 Some building blocks work on factors directly rather than on operators. When a
 rank-one change arrives at each step, as in a sequential filter, `sx.sparse_cholesky_update`
 updates the lower-triangular factor of a fixed sparsity pattern, given as a
-`structax.sparse_direct.SparseTriangular`, instead of factoring again. Its plan depends
+`structax.structures.sparse_direct.SparseTriangular`, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside `lax.scan`, carrying the factor's values.
 
 ```python
@@ -273,7 +273,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as sx
-from structax.sparse_direct import SparseTriangular
+from structax.structures.sparse_direct import SparseTriangular
 
 jax.config.update("jax_enable_x64", True)
 rows, cols = (0, 1, 1, 2, 2), (0, 0, 1, 1, 2)  # a lower bidiagonal pattern

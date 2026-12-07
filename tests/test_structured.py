@@ -161,7 +161,7 @@ def test_no_structured_matrix_is_formed():
 
 
 def test_a_general_toeplitz_matrix_says_what_would_work():
-    from structax.displacement import rules as displacement_rules
+    from structax.structures.displacement import rules as displacement_rules
 
     matrix = toeplitz(general_column, row=general_column[::-1])
     without_displacement = sx.rules.default_rules.without(*(r.name for r in displacement_rules))

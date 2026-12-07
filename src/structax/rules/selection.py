@@ -4,8 +4,6 @@ from dataclasses import replace
 from typing import Any
 
 from .. import kernels as k
-from ..block_banded import BlockBanded
-from ..errors import Unsupported
 from ..ir import ask, guard
 from ..operators import (
     Banded,
@@ -28,7 +26,6 @@ from ..properties import (
 from ..queries import (
     Query,
 )
-from ..semiseparable import Semiseparable
 from . import shapes
 from .core import factorization, reduction, rewrite
 from .lowrank import PROOF, lowrank, thin_parts, thin_requests
@@ -81,7 +78,7 @@ def _slice(a):
     return (
         _principal(a)
         and a.factors[0].interval is not None
-        and isinstance(a.factors[1], (Banded, Toeplitz, BlockBanded, Semiseparable))
+        and (isinstance(a.factors[1], (Banded, Toeplitz)) or a.factors[1].supports_principal_slice)
     )
 
 
@@ -115,30 +112,7 @@ def select_contiguous(a: Product) -> Operator:
             return diag(guard(k.zeros((size,), dtype=middle.dtype), valid))
         offsets, bands = zip(*pairs, strict=True)
         return replace(middle, offsets=offsets, bands=bands)
-    if isinstance(middle, BlockBanded):
-        p, q = map(int, middle.bands[0].shape[1:])
-        if p != q or start % p or stop % p:
-            raise Unsupported("block-banded slices must align with square block boundaries")
-        lo, hi = start // p, stop // p
-        pairs = [
-            (offset, sliced(band, lo, hi - abs(offset)))
-            for offset, band in zip(middle.offsets, middle.bands, strict=True)
-            if abs(offset) < hi - lo
-        ]
-        if not pairs:
-            return diag(guard(k.zeros((size,), dtype=middle.dtype), valid))
-        offsets, bands = zip(*pairs, strict=True)
-        return replace(middle, bands=bands, offsets=offsets, blocks=(hi - lo, hi - lo))
-    return replace(
-        middle,
-        diagonal=sliced(middle.diagonal),
-        u=sliced(middle.u),
-        v=sliced(middle.v),
-        transitions=sliced(middle.transitions, start, max(start, stop - 1)),
-        upper_u=sliced(middle.upper_u),
-        upper_v=sliced(middle.upper_v),
-        upper_transitions=sliced(middle.upper_transitions, start, max(start, stop - 1)),
-    )
+    return middle.slice_principal(start, stop, valid)
 
 
 @reduction(

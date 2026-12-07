@@ -77,8 +77,8 @@ from .core import Pullback, derivative, properties_of, reduction
 from .factorizations import matrix_action, matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
-    _product,
     diagonal_xdiag,
+    operator_product,
     sign_probes,
     trace_hutchpp,
     trace_xtrace,
@@ -616,7 +616,7 @@ def sketch_pullback(query, cotangent, held):
     pairs = sketch_pairs(query, held, cotangent)
 
     def action(operator, vector):
-        return _product(operator, query.method)(vector)
+        return operator_product(operator, query.method)(vector)
 
     def scalar(operator):
         return sum(
@@ -716,9 +716,11 @@ def slq_variation(query):
     probes = sign_probes(fixed, query.key, method.probes)
 
     def action(operator, vector):
-        return _product(operator, method)(vector)
+        return operator_product(operator, method)(vector)
 
-    left, right = kernels.log_quadrature_factors(_product(fixed, method), probes, steps=steps)
+    left, right = kernels.log_quadrature_factors(
+        operator_product(fixed, method), probes, steps=steps
+    )
 
     def scalar(varied):
         forward = bilinear_variation(fixed, varied, left, right, action)

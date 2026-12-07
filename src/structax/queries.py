@@ -478,7 +478,3 @@ def root(a: Operator, *, method: Method | None = None) -> Root:
     """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
     is_square(a)
     return Root(operator=a, method=method)
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_action_dtype = action_dtype

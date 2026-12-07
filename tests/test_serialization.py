@@ -10,12 +10,12 @@ import pytest
 
 import structax as sx
 from structax.backends import use_backend
-from structax.block_banded import BandedQ
 from structax.operators import Linear
 from structax.planner.structure import split
 from structax.serialization import load_operator, plan_summary, save_operator, save_plan_metadata
-from structax.tensor_train import TensorTrain
-from structax.tiled import TiledKernel
+from structax.structures.block_banded import BandedQ
+from structax.structures.tensor_train import TensorTrain
+from structax.structures.tiled import TiledKernel
 
 
 def _operator_tree():
@@ -325,7 +325,7 @@ def test_wave5_cross_lane_serialization_and_numpy_execution(tmp_path):
 
 
 def test_every_public_operator_kind_has_a_checkpoint_policy():
-    from structax.operators.base import Leaf, _Entrywise
+    from structax.operators.base import Entrywise, Leaf
     from structax.operators.expressions import ProductExpression
     from structax.serialization import _record_types
 
@@ -339,7 +339,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
                 yield kind
             yield from concrete_kinds(kind)
 
-    for abstract in (Leaf, _Entrywise, ProductExpression):
+    for abstract in (Leaf, Entrywise, ProductExpression):
         assert abstract.__dict__["serializable"] is False
     assert Linear.__dict__["serializable"] is False
     assert TiledKernel.__dict__["serializable"] is False

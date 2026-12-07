@@ -17,7 +17,7 @@ from ..fields import literal_key
 from ..operators import Operator, hessian, jacobian, sparse
 from ..operators import linear as _linear
 from ..properties import Property
-from ..sparse_direct import static_sparse
+from ..structures.sparse_direct import static_sparse
 
 _ResourceCopies = Iterable[tuple[object, object]]
 

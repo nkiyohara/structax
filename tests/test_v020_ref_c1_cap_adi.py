@@ -190,7 +190,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
         elif kind == "banded":
             operator = sx.banded((np.array([1e20]), np.ones(2)), (-1, 0))
         else:
-            from structax.sparse_direct.analysis import SparseTriangular
+            from structax.structures.sparse_direct.analysis import SparseTriangular
 
             operator = SparseTriangular(np.array([1.0, 1e20, 1.0]), (0, 1, 1), (0, 0, 1), (2, 2))
         if orientation == "transpose":

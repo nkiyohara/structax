@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import structax as sx
-from structax.semiseparable import (
+from structax.structures.semiseparable import (
     SemiseparableTriangular,
     causal_ssm,
     rules,

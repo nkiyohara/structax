@@ -11,8 +11,8 @@ from scipy import ndimage, signal
 import structax as sx
 from structax import kernels
 from structax.operators import bounded
-from structax.sparse_direct import StaticSparse
-from structax.tiled import TiledKernel, convolve, tiled_kernel
+from structax.structures.sparse_direct import StaticSparse
+from structax.structures.tiled import TiledKernel, convolve, tiled_kernel
 
 NO_FORM = sx.Limits(form=0)
 RULES = sx.rules.default_rules

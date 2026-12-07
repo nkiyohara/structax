@@ -18,7 +18,7 @@ from .ir.program import Region
 from .kernels.cost import Poly
 from .operators import MatrixFunction, Operator
 from .properties import Property
-from .sparse_direct import SparseOrdering
+from .structures.sparse_direct import SparseOrdering
 
 _VERSION = 1
 

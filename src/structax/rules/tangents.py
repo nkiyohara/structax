@@ -65,7 +65,7 @@ from .named import (
     trace_hutchpp,
     trace_xtrace,
 )
-from .named import _product as named_product
+from .named import operator_product as named_product
 
 Array = Any
 Differential = Any  # d(f): the derivative of f along the input tangents

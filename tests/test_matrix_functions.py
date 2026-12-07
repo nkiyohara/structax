@@ -8,8 +8,8 @@ import scipy.linalg as sla
 
 import structax as sx
 from structax import kernels
-from structax import matrix_functions as mf
 from structax.backends import use_backend
+from structax.functions import matrix_functions as mf
 from structax.operators import exp, log, power, sqrt
 
 RULES = sx.rules.default_rules

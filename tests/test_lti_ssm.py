@@ -8,9 +8,9 @@ from scipy.linalg import expm, toeplitz
 
 import structax as sx
 from structax.backends import use_backend
-from structax.lti_ssm import LTIStateSpace, bilinear_step, lti_ssm, zoh_step
 from structax.operators import Diagonal, Sum, bounded, operators_in
-from structax.semiseparable import causal_ssm
+from structax.structures.lti_ssm import LTIStateSpace, bilinear_step, lti_ssm, zoh_step
+from structax.structures.semiseparable import causal_ssm
 
 RULES = sx.rules.default_rules
 FFT_RULES = RULES.without("apply_lti_scan", "lti_impulse_to_toeplitz")

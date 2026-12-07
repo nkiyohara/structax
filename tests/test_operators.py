@@ -7,9 +7,6 @@ import pytest
 
 import structax as sx
 from structax.backends import backend_of
-from structax.block_banded import BlockBidiagonal
-from structax.displacement import GKOFactor
-from structax.hierarchical import HSSULV, HODLRFactor
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
 from structax.planner.structure import join, path, slots, split
@@ -17,7 +14,10 @@ from structax.properties import implied
 from structax.queries import LogAbsDet, SLogDet, logabsdet
 from structax.rules import closure, factorizations, infer, shapes
 from structax.rules.structured import combine_terms, stack_form
-from structax.sparse_direct import SparseTriangular
+from structax.structures.block_banded import BlockBidiagonal
+from structax.structures.displacement import GKOFactor
+from structax.structures.hierarchical import HSSULV, HODLRFactor
+from structax.structures.sparse_direct import SparseTriangular
 
 jax.config.update("jax_enable_x64", True)
 
@@ -1226,7 +1226,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
-    from structax.block_banded import BandedQ
+    from structax.functions.spectral import _Pencil
     from structax.operators import (
         Applied,
         BandedLU,
@@ -1236,10 +1236,10 @@ def test_bound_availability_for_every_operator_kind():
         ToeplitzLevinson,
         bounded,
     )
-    from structax.sparse_direct.factor import _SparsePermutation
-    from structax.sparse_direct.selected_inverse import _SelectedSparseTriangular
-    from structax.spectral_decompositions import _Pencil
-    from structax.tiled import _PeriodicSpectrum
+    from structax.structures.block_banded import BandedQ
+    from structax.structures.sparse_direct.factor import _SparsePermutation
+    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
+    from structax.structures.tiled import _PeriodicSpectrum
 
     matrix = np.eye(3)
     entries = np.ones(3)
@@ -1327,7 +1327,7 @@ def test_bound_availability_for_every_operator_kind():
 
     def concrete_kinds(base):
         for kind in base.__subclasses__():
-            if kind.shape is not Operator.shape:
+            if kind.__module__.startswith("structax.") and kind.shape is not Operator.shape:
                 yield kind
             yield from concrete_kinds(kind)
 

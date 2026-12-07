@@ -20,35 +20,34 @@ OWNED_MODULES = frozenset(
         "operators.builders",
         "operators.expressions",
         "queries",
-        "tensor_train",
-        "tiled",
-        "spectral_decompositions",
-        "rules.cosine_shifted",
+        "structures.tensor_train",
+        "structures.tiled",
+        "functions.spectral",
+        "rules.shifted_spectral",
         "rules.factorizations",
         "rules.facts",
         "rules.kron_block",
-        "rules.algebra_extra",
+        "rules.unitary_algebra",
+        "rules.kronecker_exponential",
+        "rules.periodic_circulant",
+        "rules.lowrank_complement",
         "rules.named",
         "rules.schur",
         "planner.structure",
         "planner.report",
-        "sparse_direct.factor",
-        "sparse_direct.updates",
+        "structures.sparse_direct.factor",
+        "structures.sparse_direct.updates",
         "implicit",
         "interop.torch",
         "interop.lean",
     )
 )
 
-# The coordinator deferred this promotion to Batch B2: operators/base.py belongs
-# to another lane. Remove this exception when Entrywise becomes public.
-DEFERRED_PRIVATE_IMPORTS = frozenset({("structax.tiled", "structax.operators.base", "_Entrywise")})
-
 
 def test_owned_callers_use_public_internal_helpers():
     _, _, private_imports = _runtime_graph_and_private_imports()
     owned_private = {entry for entry in private_imports if entry[0] in OWNED_MODULES}
-    assert not owned_private - DEFERRED_PRIVATE_IMPORTS
+    assert not owned_private
 
 
 def test_no_new_cross_package_private_imports():

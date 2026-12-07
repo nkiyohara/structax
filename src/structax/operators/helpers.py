@@ -315,13 +315,3 @@ def checked_psd_diagonal(values, properties):
         (kernels.real(values) >= 0) & kernels.eq(kernels.imag(values), 0) & kernels.isfinite(values)
     )
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
-
-
-# Temporary alias until Batch B2 updates remaining structure callers
-_action_input = action_input
-_array = array_input
-_in_orientation = in_orientation
-_orientations = orientations
-_promote = promote_dtypes
-_static_size = static_size
-_transposed_properties = transposed_properties

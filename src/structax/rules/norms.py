@@ -7,7 +7,6 @@ from typing import Any
 from .. import checks
 from .. import kernels as k
 from ..answers import Status
-from ..block_banded import BlockBanded
 from ..errors import Unsupported
 from ..ir import ask, check, guard
 from ..operators import (
@@ -33,9 +32,7 @@ from ..queries import (
     norm,
     svdvals,
     trace,
-    working_precision,
 )
-from ..sparse_direct.analysis import StaticSparse, stored_values
 from . import shapes
 from .core import Pullback, derivative, reduction, tangent
 from .lowrank import PROOF, concat_lowrank, thin_parts
@@ -58,11 +55,15 @@ def _lengths(values):
     return _length(k.concatenate(tuple(x[None] for x in values)))
 
 
-@reduction(Norm, proof=PROOF + "frobenius_entries")
-def norm_stored(
-    a: Dense | Diagonal | Triangular | Banded | BlockBanded | StaticSparse | Toeplitz | Circulant,
-    ord: str | int,
-) -> Any:
+_STORED_NORM_TYPES = (Dense, Diagonal, Triangular, Banded, Toeplitz, Circulant)
+
+
+@reduction(
+    Norm,
+    where=lambda a: isinstance(a, _STORED_NORM_TYPES) or a.has_stored_frobenius_parts,
+    proof=PROOF + "frobenius_entries",
+)
+def norm_stored(a: Operator, ord: str | int) -> Any:
     """The Frobenius norm sums the squared magnitudes of actual entries with multiplicity."""
     if ord != "fro":
         raise Unsupported("stored-entry reduction computes the Frobenius norm")
@@ -72,10 +73,11 @@ def norm_stored(
         return _length(a.checked_values())
     if isinstance(a, Triangular):
         return _length(a.entries())
-    if isinstance(a, StaticSparse):
-        return _length(stored_values(a, dtype=working_precision(a)))
-    if isinstance(a, (Banded, BlockBanded)):
+    if isinstance(a, Banded):
         return _lengths(tuple(_length(band) for band in a.bands))
+    if a.has_stored_frobenius_parts:
+        parts = a.stored_frobenius_parts()
+        return _length(parts[0]) if len(parts) == 1 else _lengths(tuple(_length(p) for p in parts))
     if isinstance(a, Circulant):
         return _length(a.column) * int(a.shape[0]) ** 0.5
     n = int(a.n)
@@ -151,14 +153,7 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
         not isinstance(
             a,
             (
-                Dense,
-                Diagonal,
-                Triangular,
-                Banded,
-                BlockBanded,
-                StaticSparse,
-                Toeplitz,
-                Circulant,
+                *_STORED_NORM_TYPES,
                 Permutation,
                 Selection,
                 Identity,
@@ -169,6 +164,7 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
                 Kronecker,
             ),
         )
+        and not a.has_stored_frobenius_parts
         and not (isinstance(a, Sum) and len(a.terms) == 1)
     ),
     proof=PROOF + "frobenius_entries",
