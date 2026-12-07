@@ -10,6 +10,7 @@ import structax as sx
 from structax import kernels
 from structax.backends import backend_of, by_name, canonical_dtype, providing, register_kinds
 from structax.displacement import _register_kernels as register_displacement_kernels
+from structax.lti_ssm import _register_core_solve
 from structax.matrix_functions import taylor_exp_action
 from structax.operators import Dense
 from structax.planner.structure import split
@@ -205,6 +206,9 @@ def test_torch_kernel_table_and_eager_scalar_operands():
     _register_adi_backend("torch")
     _register_sparse_backend("torch")
     _register_krylov_kernel(taylor_exp_action)
+    # This kernel is registered on first use, independently for each backend.
+    _register_core_solve(jnp.asarray(0.0))
+    _register_core_solve(x)
     assert by_name("torch").kernels.keys() == by_name("jax").kernels.keys()
     assert providing("matmul") == (by_name("jax"), by_name("torch"))
     assert providing("directional") == (by_name("jax"), by_name("torch"))

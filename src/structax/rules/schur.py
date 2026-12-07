@@ -38,7 +38,12 @@ def _square(a):
 def _without_properties(a):
     """Read the actual stored orientations without using a symmetry promise."""
     if any(part.properties for part in operators_in(a)):
-        return map_nodes(a, lambda part: replace(part, properties=frozenset()))
+        return map_nodes(
+            a,
+            lambda part: (
+                replace(part, properties=frozenset()) if isinstance(part, Operator) else part
+            ),
+        )
     return a
 
 

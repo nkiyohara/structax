@@ -205,8 +205,8 @@ import jax.numpy as jnp
 
 import structax as sx
 
-K = sx.diag(jnp.arange(1.0, 9.0), sx.positive_definite)
-query = sx.solve(K, jnp.ones(8))
+K = sx.diag(jnp.arange(1.0, 9.0, dtype=jnp.float32), sx.positive_definite)
+query = sx.solve(K, jnp.ones(8, dtype=jnp.float32))
 
 measured = sx.plan(query, limits=sx.Limits(target=sx.calibrate_target()))
 target = sx.TargetProfile("gpu", flops_per_second=1e13, bytes_per_second=1e12)

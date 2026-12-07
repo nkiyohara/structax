@@ -8,7 +8,15 @@ import pytest
 import structax as sx
 
 torch = pytest.importorskip("torch")
-torch.set_default_dtype(torch.float64)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def double_precision():
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(previous)
+
 
 rng = np.random.default_rng(2)
 m, n = 5, 4

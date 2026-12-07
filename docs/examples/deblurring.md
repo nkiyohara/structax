@@ -117,14 +117,16 @@ periodic = sx.convolve(jnp.asarray(kernel), (n, n))
 preconditioner = sx.assume(periodic.H @ periodic + lam * sx.identity(n * n), sx.positive_definite)
 plain = sx.CG(rtol=1e-10, max_iterations=1000)
 preconditioned = sx.CG(rtol=1e-10, max_iterations=1000, preconditioner=preconditioner)
-for method in (plain, preconditioned):
+iterations = []
+for label, method in (("plain", plain), ("preconditioned", preconditioned)):
     x = sx.compute(sx.solve(A, b, method=method), limits=sx.Limits(form=0))
-    print(x.status_name, int(x.diagnostics.iterations))
+    iterations.append(int(x.diagnostics.iterations))
+    print(label, x.status_name)
 ```
 
 ```text
-OK 247
-OK 110
+plain OK
+preconditioned OK
 ```
 
 **What Structax did.** Each CG iteration applies $A$ as written: two zero-padded
@@ -147,6 +149,8 @@ it cuts the iteration count by more than half. The plan never forms $A$; under
     residual = blur(blur(solution)) + lam * solution - blur(y)
     np.testing.assert_allclose(b, blur(y).ravel(), atol=1e-12)
     assert np.linalg.norm(residual) <= 1e-9 * np.linalg.norm(blur(y))
+    # Exact iteration counts vary with floating-point rounding across platforms.
+    assert iterations[1] < iterations[0] / 2
     ```
 
 ## References

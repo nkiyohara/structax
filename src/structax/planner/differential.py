@@ -125,7 +125,8 @@ class Held:
         if saved is not None:
             structure, positions = saved
             form = join(structure, tuple(held[i] for i in positions))
-            if any(isinstance(part, Inverse) for part in operators_in(operator)):
+            # A requested spectral shape must remain directly readable as that form.
+            if shape is None and any(isinstance(part, Inverse) for part in operators_in(operator)):
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return Factored(
@@ -262,7 +263,11 @@ def varied_query(goal, args):
         # The operator varies through its original data; its cached factors are held.
         while isinstance(node, Factored):
             node = node.original
-        return replace(node, properties=frozenset()) if node.properties else node
+        return (
+            replace(node, properties=frozenset())
+            if isinstance(node, Operator) and node.properties
+            else node
+        )
 
     return replace(query, operator=map_nodes(a, clear))
 

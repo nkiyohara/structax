@@ -446,7 +446,11 @@ def quad_pullback(query: Quad, value: Array, cotangent: Array) -> Pullback:
     else:
 
         def scalar(operator):
-            y = operator_variation(a, operator, b)
+            y = (
+                ask(replace(product, operator=operator), columns=True)
+                if not has_nested_action(a)
+                else operator_variation(a, operator, b)
+            )
             return kernels.real(kernels.sum(weight * kernels.conj(b) * y))
 
     return Pullback({"vector": weight * x + cotangent * z}, scalar)

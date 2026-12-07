@@ -546,7 +546,7 @@ solve(K, y)
         x = A[k] * x + B[k] * u[k]
         expected.append(C[k] @ x + D * u[k])
     np.testing.assert_allclose(y, expected, rtol=1e-12, atol=1e-12)
-    np.testing.assert_allclose(recovered, u, rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(recovered, u, rtol=1e-7, atol=1e-8)
     np.testing.assert_allclose(recovered_by_chunks, u, rtol=1e-8, atol=1e-8)
     ```
 

@@ -312,7 +312,8 @@ def test_factor_cost_and_verification_come_from_chosen_instructions():
     assert shared[1] == "cholesky  (K)  [shared]"
     assert tree.count("through_a_form") == 2 and "Golub" not in tree
     (factor_entry,) = (line for line in legend.splitlines() if line.startswith("cholesky "))
-    assert "Golub & Van Loan" in factor_entry and legend.count("through_a_form") == 1
+    assert "Golub & Van Loan" in factor_entry
+    assert sum(line.startswith("through_a_form  ") for line in legend.splitlines()) == 1
 
 
 def test_a_stack_names_its_block_size_and_reports_promises_on_the_sliced_operator():
@@ -439,7 +440,8 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     checked = sx.plan(
         (sx.solve(matrix, np.ones(2), method=sx.CG()), sx.logdet(matrix)), limits=sx.Limits(form=4)
     )
-    assert checked.verified == (("K", sx.positive_definite),)
+    # The automatic Jacobi preconditioner also checks its diagonal is positive.
+    assert checked.verified == (("K", sx.positive_definite), ("M", sx.positive_definite))
     assert checked.relied_on == (("K", sx.hermitian),)
     assert sx.rules.facts.positive_definite_sum not in checked.rules_used
     assert sx.rules.facts.identity_is_positive_definite not in checked.rules_used
