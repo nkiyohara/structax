@@ -127,7 +127,7 @@ def test_export_empty_patterns_and_independent_storage(static_pattern):
 
 def test_export_rejects_nonsparse_and_unknown_format():
     with pytest.raises(TypeError, match="use sx.to_dense"):
-        to_scipy(sx.diag(jnp.ones(2)))
+        to_scipy(sx.dense(jnp.eye(2)))
     operator = from_scipy(sp.eye(2, dtype=np.float32))
     with pytest.raises(ValueError, match="format"):
         to_scipy(operator, format="lil")
