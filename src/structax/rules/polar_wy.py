@@ -22,9 +22,10 @@ from ..operators import (
 from ..properties import positive_definite
 from ..queries import Apply, Trace, apply, svdvals, working_precision
 from . import shapes, spectral
-from .closure import as_original
+from .closure_parts import weighted_dense_parts
 from .core import Pullback, derivative, factorization, reduction, tangent
 from .derivatives import _apply, _columns, _pair, apply_pullback
+from .forwarding import as_original
 from .tangents import apply_tangent
 
 Array = Any
@@ -206,11 +207,10 @@ def _panel_columns(a):
         return None
     columns = []
     for part in a.rows[0]:
-        weight = 1
-        if isinstance(part, Sum) and len(part.terms) == 1:
-            (part,), (weight,) = part.terms, part.weights
-        if not isinstance(part, Dense) or part.shape[1] != 1:
+        stored = weighted_dense_parts(part)
+        if stored is None or stored[0].shape[1] != 1:
             return None
+        part, weight = stored
         columns.append((part, weight))
     return columns
 

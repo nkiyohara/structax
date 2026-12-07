@@ -35,12 +35,14 @@ from . import (
     factorizations,
     facts,
     kron_block,
+    lowrank,
     lsq_sampling,
     named,
+    norms,
     polar_wy,
     rewrites,
     schur,
-    selection_lowrank,
+    selection,
     shapes,
     soundness,
     spectral,
@@ -89,7 +91,9 @@ default_rules = Rules(
     + polar_wy.rules
     + lsq_sampling.rules
     + cosine_shifted.rules
-    + selection_lowrank.rules
+    + selection.rules
+    + lowrank.rules
+    + norms.rules
     + soundness.rules
 )
 
