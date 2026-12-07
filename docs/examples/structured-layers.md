@@ -52,10 +52,10 @@ print(sx.cost(queries, limits=limits))
 ```text
 stage | flops | stored entries | depth
 factor | 470741 | 50168 | 43
-logdet(K[0]) | 256 | 216 | 24
-logdet(K[1]) | 33 | 31 | 15
-diagonal(inv(K[0])) | 77873542 | 26028 | 38
-checks | 0 | 0 | 0
+logdet(K[0]) | 254 | 213 | 22
+logdet(K[1]) | 31 | 29 | 13
+diagonal(inv(K[0])) | 77871541 | 24027 | 36
+checks | 6025 | 4028 | 28
 ```
 
 **What Structax did.** In the cost table, `K[0]` is $I + L$ and `K[1]` is $L_S$. By the
@@ -128,9 +128,9 @@ print(f"dense: {d * d * batch:.2e} flops")
 
 ```text
 LoRA: 6.84e+07 flops
-Monarch: 4.27e+06 flops
+Monarch: 4.20e+06 flops
 Walsh–Hadamard: 1.31e+06 flops
-RoPE: 1.97e+05 flops
+RoPE: 1.32e+05 flops
 dense: 6.71e+07 flops
 ```
 
@@ -139,8 +139,9 @@ Monarch as two batched block products and two index shuffles, Walsh–Hadamard a
 $2 \times 2$ factor per axis of a $2^{10}$ tensor, and RoPE as 512 independent rotations.
 `Limits(form=0)` guarantees that no layer was formed as a $1024 \times 1024$ matrix.
 LoRA costs about as much as its frozen dense weight; its saving is in the $2dr$ trainable
-entries, and it never adds $BA$ into $W_0$. The other three cost 16 to 340 times less
-than a dense layer of the same width.
+entries, and it never adds $BA$ into $W_0$. The other three use about 16 to 510 times
+fewer query flops than a dense layer of the same width. These counts exclude the
+output validation charged to `checks`.
 
 ??? success "Checked against dense matrices"
 
@@ -280,12 +281,12 @@ for gram in (Z.H @ Z, sx.hadamard(A.H @ A, B.H @ B)):
 (60000, 16)
 stage | flops | stored entries | depth
 factor | 0 | 0 | 0
-apply(K, y) | 269890 | 9420 | 29
-checks | 0 | 0 | 0
+apply(K, y) | 269618 | 9147 | 27
+checks | 864 | 626 | 9
 stage | flops | stored entries | depth
 factor | 264256 | 17025 | 8
 apply(K, y) | 4112 | 288 | 3
-checks | 0 | 0 | 0
+checks | 848 | 610 | 8
 ```
 
 **What Structax did.** Both forms give the same $16 \times 16$ Gram matrix without

@@ -83,7 +83,7 @@ print(proof.source.split("open scoped Matrix\n\n")[1].split(" :=")[0])
 ```
 
 ```text
-17 theorems cited
+16 theorems cited
 theorem woodbury_step_1 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 6 → 𝕜) (x1 : Matrix (Fin 6) (Fin 2) 𝕜)
     (hA : IsUnit (Matrix.diagonal x0))
     (hcore : IsUnit (1 + (Matrix.conjTranspose x1) * (Matrix.diagonal x0)⁻¹ * x1 * (1 : Matrix (Fin 2) (Fin 2) 𝕜))) :
@@ -124,7 +124,6 @@ print(proof.missing)
 
 ```text
 woodbury_step_1 ['hA', 'hcore']
-factor_out_product_step_2 []
 ()
 ```
 

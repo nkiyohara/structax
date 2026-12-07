@@ -54,8 +54,8 @@ solve(K, y)
     schur_factorization  (K.terms[0].factors[0])  [shared]
 stage | flops | stored entries | depth
 factor | 120000000 | 240001 | 1
-solve(K, y) | 56684002 | 761604 | 14
-checks | 16840450 | 560468 | 75
+solve(K, y) | 56644001 | 721603 | 12
+checks | 16960457 | 640477 | 85
 ```
 
 **What Structax did.** It recognized the Kronecker sum as a Sylvester operator,

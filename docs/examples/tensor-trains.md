@@ -57,7 +57,7 @@ print(plan.cost())
 stage | flops | stored entries | depth
 factor | 0 | 0 | 0
 apply(K, y) | 150994944 | 19922945 | 10
-checks | 0 | 0 | 0
+checks | 3145734 | 2097161 | 9
 ```
 
 **What Structax did.** It contracted the vector with the ten cores in turn, each

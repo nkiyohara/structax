@@ -146,9 +146,9 @@ verified  K positive_definite
 relied on  K hermitian
 stage | flops | stored entries | depth
 factor | 353334 | 20002 | 4
-solve(K, y) | 51405 | 21708 | 26
-logdet(K) | 508 | 312 | 14
-checks | 41942 | 11360 | 65
+solve(K, y) | 51304 | 21607 | 24
+logdet(K) | 506 | 310 | 12
+checks | 42258 | 11578 | 84
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -184,20 +184,21 @@ print(sx.plan(queries).cost())
 ```text
 stage | flops | stored entries | depth
 factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 2 n + 194 | 2 m^2 + 3 n + 198 | 15
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 3 m n + 3 m^2 + 13 m + 4 n + 8 | 7 m n + 2 m^2 + 14 m + 3 n + 14 | 37
-logdet(K) | 5 m + 8 n + 25 | 3 m + 6 n + 37 | 42
-checks | 2 m n log₂(n) + m^2 n + 19 m n + 3 m^2 + 2 m + 2 n + 44 | 15 m n + m^2 + 2 m + n + 61 | 73
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 13 m + 4 n + 7 | 6 m n + 2 m^2 + 14 m + 3 n + 13 | 35
+logdet(K) | 5 m + 8 n + 23 | 3 m + 6 n + 35 | 40
+checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + 2 n + 60 | 17 m n + m^2 + 2 m + n + 79 | 92
 m = 40, n = 64
 stage | flops | stored entries | depth
 factor | 25239 | 3590 | 15
-solve(K, y) | 248784 | 21886 | 37
-logdet(K) | 737 | 541 | 42
-checks | 186812 | 40205 | 73
+solve(K, y) | 246223 | 19325 | 35
+logdet(K) | 735 | 539 | 40
+checks | 194508 | 45343 | 92
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
-of $C$, and their application along each axis of $y$. The `checks` row is the
-backward-error measurement of the solve. `plan.cost().dominant` returns the `(stage, Work)`
+of $C$, and their application along each axis of $y$. The `checks` row includes the
+backward-error measurement of the solve and finiteness checks on both answers.
+`plan.cost().dominant` returns the `(stage, Work)`
 pair with the highest flop count (breaking ties by stored entries), or `None` for an
 empty plan.
 
@@ -306,8 +307,8 @@ except sx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 15 input[1].shape[0] + 56 = 447189.3333333333, limit 100000
-  options  limits=sx.Limits(flops=447190)
+  missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 17 input[1].shape[0] + 69 = 447402.3333333333, limit 100000
+  options  limits=sx.Limits(flops=447403)
 ```
 
 The `missing` line gives the cost as a formula and its value. `input[i]` is the `i`-th

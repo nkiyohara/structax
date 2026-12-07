@@ -121,14 +121,15 @@ print("\n".join(sx.explain(queries, names={K: "K"}, brief=True).splitlines()[:2]
 ```text
 stage | flops | stored entries | depth
 factor | 14372 | 4985 | 27
-solve(K, y) | 3395 | 1545 | 33
-logdet(K) | 844 | 441 | 30
-checks | 10254 | 4677 | 81
+solve(K, y) | 3194 | 1344 | 31
+logdet(K) | 842 | 439 | 28
+checks | 10870 | 5095 | 100
 solve(K, y)
   woodbury  (K)  [update K.terms[1]]
 ```
 
-The `checks` row is the work of verifying the solve against K as written.
+The `checks` row includes verifying the solve against K as written and checking that
+both answers are finite.
 
 ## Set limits, get options
 
