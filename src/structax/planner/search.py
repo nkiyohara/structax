@@ -41,6 +41,7 @@ from ..queries import (
     LeastSquares,
     Query,
     diagonal,
+    promoted_working_dtype,
     working_precision,
 )
 from ..rules import Rules, infer, shapes
@@ -88,12 +89,29 @@ def search(
     inputs = tuple(
         Value(
             tuple(Poly.symbol(f"${s.index}.{axis}", int(n)) for axis, n in enumerate(s.shape)),
-            s.dtype,
+            promoted_working_dtype(s.dtype, limits.working_dtype)
+            if getattr(s.dtype, "kind", None) in ("f", "c")
+            else s.dtype,
         )
         for s in slots(structure)
     )
     if default_dtype is None:
         default_dtype = by_name(structure.backend).default_dtype
+    if limits.working_dtype is not None:
+        default_dtype = promoted_working_dtype(default_dtype, limits.working_dtype)
+        if structure.backend == "jax":
+            import jax
+
+            dtypes = (default_dtype, *(v.dtype for v in inputs))
+            if not jax.config.x64_enabled and any(
+                str(dtype) in ("float64", "complex128") for dtype in dtypes
+            ):
+                raise PlanningError(
+                    "plan",
+                    "working_dtype",
+                    ("requested working precision requires jax_enable_x64",),
+                    ("enable jax_enable_x64 before planning",),
+                )
     engine = _Search(
         rules, limits, inputs, structure.backend, {inputs[i] for i in varied or ()}, default_dtype
     )

@@ -24,7 +24,7 @@ from ..ir import Builder, Value, guard, run
 from ..ir.trace import current, live, variation
 from ..rules import infer
 from ..rules.closure import as_original
-from .assemble import check_limits, components
+from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
 from .goals import make_query, operand
@@ -43,6 +43,8 @@ class Forward:
     """
 
     def __init__(self, assembled, backend):
+        self.boundary = assembled if assembled.working is not None else None
+        assembled = assembled.working or assembled
         self.assembled = assembled
         self.graph = assembled.graph
         self.saved = Held(assembled)
@@ -176,6 +178,23 @@ class Forward:
         return program
 
     def tangent(self, arguments, tangents, result):
+        if self.boundary is None:
+            return self._tangent(arguments, tangents, result)
+        records, _ = self._tangent(
+            working_arguments(self.boundary, arguments, self.backend),
+            working_arguments(self.boundary, tangents, self.backend),
+            working_results(self.boundary, result),
+        )
+        answers = []
+        for (value, status, diagnostics), root in zip(records, self.boundary.program.results):
+            parts = tuple(
+                cast_precision(v, slot.dtype, self.backend.kernels) if v is not None else None
+                for v, slot in zip(components(value), components(root.value), strict=True)
+            )
+            answers.append((parts if isinstance(value, tuple) else parts[0], status, diagnostics))
+        return tuple(answers), (None,) * len(result[1])
+
+    def _tangent(self, arguments, tangents, result):
         records, held = result
         primals = tuple(v for value, _, _ in records for v in components(value))
         arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))

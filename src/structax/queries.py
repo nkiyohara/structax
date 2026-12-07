@@ -402,6 +402,24 @@ def count_arg(k, size):
         raise ValueError(f"k must be between 1 and {size}")
 
 
+def promoted_working_dtype(base_dtype, target_working_dtype):
+    """Elevate precision, retaining complex components and wider input precision.
+
+    Integer arithmetic may be promoted by callers, but index and key slots must
+    remain untouched. Widthless kinds resolve against the requested precision.
+    """
+    if target_working_dtype is None:
+        return base_dtype
+    target = np.dtype(target_working_dtype)
+    if base_dtype is None or isinstance(base_dtype, str) and base_dtype in ("real", "complex"):
+        return np.result_type(target, np.complex64) if base_dtype == "complex" else target
+    base = np.dtype(base_dtype)
+    # NumPy does not define promotion between ml_dtypes.bfloat16 and all its types.
+    if base.name == "bfloat16":
+        base = np.dtype("float32")
+    return np.result_type(base, target)
+
+
 def working_precision(operator, *arrays):
     """The inexact dtype a computation on `operator` works in, given the other `arrays`
     it meets, such as a right-hand side. `operator.dtype` is the type of its entries;

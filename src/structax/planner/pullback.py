@@ -24,7 +24,7 @@ from ..errors import Unsupported
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.trace import project, variation
 from ..rules import infer
-from .assemble import check_limits, components
+from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
 from .goals import make_query
@@ -46,6 +46,8 @@ class Reverse:
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
     def __init__(self, assembled, backend):
+        self.boundary = assembled if assembled.working is not None else None
+        assembled = assembled.working or assembled
         self.program = assembled.program
         self.graph = assembled.graph
         self.rules = self.graph.rules
@@ -203,6 +205,31 @@ class Reverse:
         return groups
 
     def backward(self, arrays, output, cotangent):
+        if self.boundary is None:
+            return self._backward(arrays, output, cotangent)
+        originals = self.boundary.program.inputs
+        records, held = working_results(self.boundary, output)
+        bars, _ = cotangent
+        weights = []
+        for (bar, status, diagnostics), root in zip(bars, self.program.results):
+            parts = tuple(
+                cast_precision(v, slot.dtype, self.backend.kernels) if v is not None else None
+                for v, slot in zip(components(bar), components(root.value), strict=True)
+            )
+            weights.append((parts if isinstance(bar, tuple) else parts[0], status, diagnostics))
+        gradients = self._backward(
+            working_arguments(self.boundary, arrays, self.backend),
+            (records, held),
+            (tuple(weights), (None,) * len(held)),
+        )
+        return tuple(
+            cast_precision(g, slot.dtype, self.backend.kernels)
+            if g is not None and differentiable(slot)
+            else g
+            for g, slot in zip(gradients, originals, strict=True)
+        )
+
+    def _backward(self, arrays, output, cotangent):
         records, held = output
         bars, _ = cotangent
         table = self.backend.kernels

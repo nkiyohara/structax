@@ -6,6 +6,8 @@ from math import isfinite, prod
 from numbers import Integral, Real
 from typing import Protocol
 
+import numpy as np
+
 
 class CostModel(Protocol):
     """An immutable, hashable target that prices numerical work in seconds."""
@@ -122,6 +124,10 @@ class Limits:
 
     `memory` and `flops` cap the plan's cost formula evaluated at the input sizes.
     `column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
+    `working_dtype` elevates intermediate precision without truncating wider inputs.
+    Query values and input derivatives retain their original dtypes. Supported targets
+    are float16, float32, float64, complex64 and complex128. JAX requires
+    `jax_enable_x64` for float64 or complex128 working precision.
     `target` ranks plans by estimated time for an explicit, immutable cost model.
     `budget` bounds each planning stage: goals, fusion proposals, extraction assignments
     and candidate policies tried against work limits. Exhaustion raises `SearchBudgetExceeded`.
@@ -133,8 +139,21 @@ class Limits:
     column_loops: int | None = None
     budget: int = 10_000
     target: CostModel | None = None
+    working_dtype: str | np.dtype | type | None = None
 
     def __post_init__(self):
+        if self.working_dtype is not None:
+            try:
+                dtype = np.dtype(self.working_dtype)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Limits.working_dtype must be a supported floating or complex dtype"
+                ) from None
+            if dtype.name not in ("float16", "float32", "float64", "complex64", "complex128"):
+                raise ValueError(
+                    "Limits.working_dtype must be a supported floating or complex dtype"
+                )
+            object.__setattr__(self, "working_dtype", dtype.name)
         for name in ("form", "memory", "flops", "column_loops", "budget"):
             value = getattr(self, name)
             if value is None and name != "budget":

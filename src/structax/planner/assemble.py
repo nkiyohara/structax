@@ -1,20 +1,21 @@
 """Joining the chosen candidates into one program."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
 from ..answers import Status
+from ..backends import by_name
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, check, guard
 from ..ir.program import column_loops
 from ..ir.trace import current
 from ..operators import Factored, Stack, coefficient, operators_in
-from ..queries import Apply, LeastSquares
-from ..rules import shapes
+from ..queries import Apply, LeastSquares, promoted_working_dtype
+from ..rules import infer, shapes
 from ..rules.core import Joint, Rule
 from ..rules.spectral import kept_singular_values, singular_parts
-from .goals import Candidate, Form, Goal, Graph, answer_call, make_query, operand
-from .structure import join, split
+from .goals import Candidate, Form, Goal, Graph, answer_call, make_query, operand, query_leaves
+from .structure import join, slots, split
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class Assembled:
     and what `cost` charges to its factor row.
     `held` gives the producer and residual positions for each root and each call to
     which its differential delegates, identified by the path of delegating differential rules.
+    `working` retains the elevated assembly before the public dtype boundary; its
+    unrounded answers follow the other retained arrays in the public program.
     """
 
     graph: Graph
@@ -39,6 +42,24 @@ class Assembled:
     requested_forms: frozenset[Form]
     checks: tuple[Instruction, ...]
     held: tuple[dict[tuple[Rule, ...], tuple[Candidate, dict[str, int]]], ...] = field(default=())
+    working: "Assembled | None" = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self):
+        if self.working is not None:
+            # Feasibility trials replace the graph to restore resource caps.
+            # Keep its public bindings and the derivative graph in sync.
+            if self.graph.inputs != self.program.inputs:
+                object.__setattr__(
+                    self, "graph", bind_graph_inputs(self.graph, self.program.inputs)
+                )
+            if self.working.graph.limits != self.graph.limits:
+                object.__setattr__(
+                    self,
+                    "working",
+                    replace(
+                        self.working, graph=replace(self.working.graph, limits=self.graph.limits)
+                    ),
+                )
 
 
 def assemble(graph: Graph, choice: dict[Goal, Candidate]) -> Assembled:
@@ -53,11 +74,175 @@ def assemble(graph: Graph, choice: dict[Goal, Candidate]) -> Assembled:
     where that is not `OK`. The program is then checked against the limits; a plan
     over a limit is refused, with its cost.
     """
+    if graph.limits.working_dtype is not None:
+        elevated = tuple(
+            Value(v.shape, promoted_working_dtype(v.dtype, graph.limits.working_dtype))
+            if getattr(v.dtype, "kind", None) in ("f", "c")
+            and promoted_working_dtype(v.dtype, graph.limits.working_dtype) != v.dtype
+            else v
+            for v in graph.inputs
+        )
+        graph = bind_graph_inputs(graph, elevated)
     builder = Builder(graph.inputs, default_dtype=graph.default_dtype)
     with builder:
         assembled = Fragments(builder, graph, choice).finish()
+    if graph.limits.working_dtype is not None:
+        assembled = precision_boundary(assembled)
     check_limits(graph, assembled.program)
     return assembled
+
+
+def bind_graph_inputs(graph, inputs):
+    """Bind the same candidate graph to input slots at a precision boundary."""
+    mapping = dict(zip(graph.inputs, inputs, strict=True))
+    return replace(
+        graph,
+        inputs=inputs,
+        roots=tuple((goal, tuple(mapping[v] for v in args)) for goal, args in graph.roots),
+        saved_inputs=frozenset(mapping.get(v, v) for v in graph.saved_inputs),
+    )
+
+
+def cast_precision(value, dtype, table=kernels):
+    """Cast a boundary value, projecting complex cotangents onto real inputs."""
+    astype = table.astype if table is kernels else table["astype"]
+    real = table.real if table is kernels else table["real"]
+    if dtype != "key":
+        if dtype.kind != "c":
+            value = real(value)
+        value = astype(value, dtype=dtype)
+    return value
+
+
+def precision_boundary(assembled):
+    """Wrap an elevated program with input casts and checked output casts.
+
+    Retain the unrounded answers alongside the factors for both AD directions.
+    Search and all residual checks operate exclusively on the working program.
+    """
+    graph = assembled.graph
+    original = tuple(
+        Value(v.shape, slot.dtype)
+        for v, slot in zip(graph.inputs, slots(graph.structure), strict=True)
+    )
+    builder = Builder(
+        original,
+        properties=lambda op: infer(op, graph.rules),
+        default_dtype=by_name(graph.structure.backend).default_dtype,
+    )
+    queries = tuple(query_leaves(join(graph.structure, original)))
+    with builder:
+        bound = {
+            v: kernels.astype(source, dtype=v.dtype) if v.dtype != source.dtype else source
+            for v, source in zip(graph.inputs, original, strict=True)
+        }
+        resolve = Fragments(builder, graph, assembled.choice).resolver(
+            assembled.program.body, bound, ()
+        )
+        records = []
+        for result in assembled.program.results:
+            parts = tuple(resolve(v) for v in components(result.value))
+            records.append(
+                Output(
+                    parts if isinstance(result.value, tuple) else parts[0],
+                    resolve(result.status),
+                    tuple((name, resolve(v)) for name, v in result.diagnostics),
+                )
+            )
+        mapped_checks = {resolve(v) for ins in assembled.checks for v in ins.outputs if v in bound}
+        internal_checks = tuple(
+            ins for ins in builder.body if any(v in mapped_checks for v in ins.outputs)
+        )
+        start_checks = len(builder.body)
+        results = []
+        for query, record in zip(queries, records):
+            descriptions = builder.descriptions(query)
+            parts = tuple(
+                cast_precision(v, dtype)
+                for v, (_, dtype) in zip(components(record.value), descriptions, strict=True)
+            )
+            finite = kernels.constant(value=True, dtype=bool)
+            columns = record.status.shape
+            for value in parts:
+                if value.dtype.kind in "biu":
+                    continue
+                holds = kernels.isfinite(value)
+                trailing = bool(columns) and value.shape[-len(columns) :] == columns
+                axes = tuple(range(value.ndim - len(columns) if trailing else value.ndim))
+                finite = finite & (kernels.all(holds, axis=axes) if axes else holds)
+            valid = check(
+                kernels.where(kernels.eq(record.status, int(Status.OK)), finite, True),
+                per_column=True,
+            )
+            checked = tuple(guard(v, record.status, valid) for v in parts)
+            result = builder.result(
+                checked if isinstance(record.value, tuple) else checked[0],
+                record.diagnostics,
+                columns=columns,
+            )
+            mask = kernels.eq(result.status, int(Status.OK))
+            parts = tuple(
+                kernels.where(mask, v, 0 if v.dtype.kind in "biu" else float("nan"))
+                for v in checked
+            )
+            results.append(
+                replace(result, value=parts if isinstance(record.value, tuple) else parts[0])
+            )
+        results.extend(records[len(queries) :])
+        for record in records[: len(queries)]:
+            results.extend(builder.result(v) for v in components(record.value))
+        program = builder.finish(results)
+    checks = (*internal_checks, *builder.body[start_checks:])
+    originals = dict(zip(graph.inputs, original, strict=True))
+    forms = {
+        form: Form(
+            operand(
+                join(
+                    form.operators.structure,
+                    tuple(originals.get(v, v) for v in form.operators.values),
+                ),
+                graph.structure.backend,
+            ),
+            form.shape,
+        )
+        for form in assembled.forms
+    }
+    return replace(
+        assembled,
+        graph=bind_graph_inputs(graph, original),
+        program=program,
+        forms={forms[form]: value for form, value in assembled.forms.items()},
+        requested_forms=frozenset(forms[form] for form in assembled.requested_forms),
+        checks=tuple(ins for ins in checks if ins in program.body),
+        working=assembled,
+    )
+
+
+def working_arguments(assembled, arrays, backend):
+    """Convert external arrays or their tangents to the working input slots."""
+    return tuple(
+        backend.kernels["astype"](array, dtype=slot.dtype)
+        if array is not None and getattr(slot.dtype, "kind", None) in ("f", "c")
+        else array
+        for array, slot in zip(arrays, assembled.working.program.inputs, strict=True)
+    )
+
+
+def working_results(assembled, output):
+    """Recover unrounded answers from the public program's retained values."""
+    records, held = output
+    count = len(records)
+    kept = len(assembled.working.program.results) - count
+    values = iter(held[kept:])
+    working = []
+    for (_, status, diagnostics), record in zip(
+        records, assembled.working.program.results[:count], strict=True
+    ):
+        parts = tuple(next(values) for _ in components(record.value))
+        working.append(
+            (parts if isinstance(record.value, tuple) else parts[0], status, diagnostics)
+        )
+    return tuple(working), held[:kept]
 
 
 def exceeds_work_limits(limits, work):
