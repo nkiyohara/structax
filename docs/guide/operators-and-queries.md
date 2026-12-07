@@ -99,9 +99,9 @@ print(sx.plan(queries).cost())
 OK OK
 stage | flops | stored entries | depth
 factor | 35672 | 12185 | 27
-solve(K, y) | 8195 | 3645 | 33
-logdet(K) | 2044 | 1041 | 30
-checks | 25554 | 11577 | 81
+solve(K, y) | 7694 | 3144 | 31
+logdet(K) | 2042 | 1039 | 28
+checks | 27070 | 12595 | 100
 ```
 
 The only matrix formed is the $r \times r$ capacitance matrix, and its Cholesky factor

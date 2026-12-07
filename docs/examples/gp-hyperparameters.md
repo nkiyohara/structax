@@ -251,9 +251,9 @@ logdet(K)
         logabsdet_leaf  (within K)
 stage | flops | stored entries | depth
 factor | 82667862 | 1308675 | 11
-solve(K, y) | 1341317 | 59291 | 31
-logdet(K) | 336 | 213 | 23
-checks | 3390112 | 770192 | 73
+solve(K, y) | 1331316 | 49290 | 29
+logdet(K) | 334 | 211 | 21
+checks | 3420128 | 790210 | 92
 ```
 
 Both queries share one Cholesky factorization of the 64 × 64 core: `woodbury` for the
