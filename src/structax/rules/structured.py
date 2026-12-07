@@ -599,7 +599,8 @@ def _toeplitz_sides(part):
     return diagonal, lower, upper
 
 
-def _circulant_column(part):
+def circulant_column(part: Circulant) -> Any:
+    """Return the first column after applying the circulant's orientation."""
     column = part.column
     if part.orientation in ("transpose", "adjoint"):
         column = kernels.concatenate((column[:1], kernels.flip(column[1:])))
@@ -673,7 +674,7 @@ def combine_terms(a: Sum) -> Operator:
             tuple(_add_columns(bands[i]) for i in offsets), offsets, properties=properties
         )
     if isinstance(first, Circulant):
-        columns = map(_circulant_column, terms)
+        columns = map(circulant_column, terms)
         return Circulant(_add_columns(zip(a.weights, columns, strict=True)), properties=properties)
     values = (part.oriented(part.values) for part in terms)
     return Diagonal(_add_columns(zip(a.weights, values, strict=True)), properties=properties)

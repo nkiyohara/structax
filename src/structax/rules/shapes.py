@@ -70,7 +70,7 @@ from ..operators import (
 from ..operators import (
     sqrt as operator_sqrt,
 )
-from ..operators.expressions import _ProductExpression
+from ..operators.expressions import ProductExpression
 from ..properties import (
     Property,
     assume,
@@ -434,7 +434,7 @@ def adjoint_pair(left, right):
 
 def congruent_product(a: Operator) -> tuple[Operator, Operator] | None:
     """The matching outer factors X and the middle M of a product X M Xᴴ."""
-    if not isinstance(a, _ProductExpression):
+    if not isinstance(a, ProductExpression):
         return None
     factors = a.factors
     count = 0

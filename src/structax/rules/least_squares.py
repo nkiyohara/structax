@@ -1,49 +1,15 @@
-"""Sampling through a precision solve and least squares through local blocks."""
+"""Least squares through rectangular direct sums and coupled block elimination."""
 
 from typing import Any
 
-from .. import checks, kernels, methods
-from ..answers import Status
+from .. import checks, kernels
 from ..errors import Unsupported
 from ..ir import ask, check, guard
-from ..methods import Method
-from ..operators import Block, BlockDiagonal, Inverse, Stack
-from ..properties import positive_definite
-from ..queries import LeastSquares, Sample, apply, lstsq, sample, solve, working_precision
+from ..operators import Block, BlockDiagonal, Stack
+from ..queries import LeastSquares, lstsq, working_precision
 from . import shapes
-from .closure import as_original
 from .core import reduction
-
-
-@reduction(
-    Sample,
-    when=positive_definite,
-    method=Method,
-    proof="Structax.SamplingLsq.perturb_and_map",
-    reference="G. Papandreou and A. L. Yuille, Gaussian Sampling by Local Perturbations (2010)",
-)
-def sample_precision(a: Inverse, key: Any, count: int | None, method: Method | None) -> Any:
-    """If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P."""
-    if key is None:
-        raise Unsupported("a sample needs a random key")
-    if method is not None and not (hasattr(method, "rtol") and hasattr(method, "atol")):
-        raise Unsupported("a precision sample needs a solve method with a residual tolerance")
-    precision = a.operand
-    rhs = ask(sample(precision, key, count=count))
-    result = ask(solve(precision, rhs, method=method))
-    try:
-        product = precision.matvec(result)
-    except Unsupported:
-        product = ask(apply(precision, result))
-    if method is None:
-        error = checks.backward_error(product, result, rhs, precision.norm_bound())
-        valid = check(error <= checks.tolerance(precision.shape[0], result.dtype))
-    else:
-        rtol = methods.tolerance(method, result.dtype)
-        valid = check(
-            checks.within_tolerance(product, rhs, rtol, method.atol), Status.NOT_CONVERGED
-        )
-    return guard(as_original(result, working_precision(a)), valid)
+from .forwarding import as_original
 
 
 def _no_truncation(rtol, rank):
@@ -185,4 +151,4 @@ def lstsq_coupled_qr(
     return kernels.concatenate((x, locals_fit))
 
 
-rules = (sample_precision, lstsq_stack, lstsq_coupled_qr)
+rules = (lstsq_stack, lstsq_coupled_qr)
