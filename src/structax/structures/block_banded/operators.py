@@ -16,6 +16,7 @@ from ...methods import Method
 from ...operators import Array, BlockDiagonal, Leaf, Operator, Stack, block, dense, diag, select
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian
+from ...queries import Query, working_precision
 
 
 def _cast(x, dtype):
@@ -465,3 +466,25 @@ def bordered_block_banded(
         lower, boundary_block = lower[:, :n], lower[:, n:]
     upper = lower.H if boundary_columns is None else _as_operator(boundary_columns)
     return assume(block(((core, upper), (lower, _as_operator(boundary_block)))), *properties)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class InverseBlocks(Query):
+    """Inverse blocks on one block diagonal inside the original band envelope."""
+
+    offset: int = static(default=0)
+
+    def result(self, properties):
+        a = self.operator
+        width = a.bands[0].shape[1]
+        return (a.blocks[0] - abs(self.offset), width, width), working_precision(a)
+
+
+def inverse_blocks(a: BlockBanded, offset: int = 0) -> InverseBlocks:
+    """Request selected inverse blocks without forming the complete inverse."""
+    offset = index(offset)
+    if a.blocks[0] != a.blocks[1] or a.bands[0].shape[1] != a.bands[0].shape[2] or not a.blocks[0]:
+        raise ValueError("selected inverse blocks require a nonempty square block grid")
+    if abs(offset) > max(map(abs, a.offsets)) or abs(offset) >= a.blocks[0]:
+        raise ValueError("selected inverse offset is outside the band envelope")
+    return InverseBlocks(operator=a, offset=offset)

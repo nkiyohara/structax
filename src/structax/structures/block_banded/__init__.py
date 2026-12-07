@@ -8,10 +8,12 @@ from .operators import (
     BlockBanded,
     BlockBidiagonal,
     CyclicReduction,
+    InverseBlocks,
     block_banded,
     block_bidiagonal,
     block_tridiagonal,
     bordered_block_banded,
+    inverse_blocks,
     periodic_block_tridiagonal,
 )
 from .rules import (
@@ -51,6 +53,8 @@ __all__ = [
     "BlockBanded",
     "BlockBidiagonal",
     "CyclicReduction",
+    "InverseBlocks",
+    "inverse_blocks",
     "block_banded",
     "block_bidiagonal",
     "block_tridiagonal",
