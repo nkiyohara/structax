@@ -89,6 +89,30 @@ def _off_diagonals(a):
     return lower, upper
 
 
+def toeplitz_circulant_column(a: Toeplitz, *, method: str):
+    """The Chan or Strang approximation column, before orientation and promises.
+
+    Shared by explicit constructors and symbolic automatic preconditioner trials.
+    All arithmetic uses kernels so eager arrays and traced values agree.
+    """
+    n = int(a.n)
+    lower, upper = _off_diagonals(a)
+    if method == "strang":
+        half = (n - 1) // 2
+        middle = kernels.pad(lower[:half], after=int(n % 2 == 0))
+        return kernels.concatenate((a.column[:1], middle, kernels.flip(upper[:half])))
+    if method != "chan":
+        raise ValueError(f"unknown Toeplitz circulant approximation {method!r}")
+    counts = n - kernels.arange(a.column, n=a.n)[1:]
+    fractional = a.dtype.kind in "fc"
+    dtype = np.result_type(a.dtype, np.float32) if fractional else "real"
+    weights = kernels.div(kernels.astype(counts, dtype=dtype), n)
+    sides = kernels.add(kernels.mul(weights, lower), kernels.flip(kernels.mul(weights, upper)))
+    if fractional and dtype != a.dtype:
+        sides = kernels.astype(sides, dtype=a.dtype)
+    return kernels.concatenate((a.column[:1], sides))
+
+
 def strang_preconditioner(a: Operator) -> Circulant:
     """Keep the central Toeplitz diagonals in a circulant (G. Strang, 1986).
 
@@ -96,11 +120,7 @@ def strang_preconditioner(a: Operator) -> Circulant:
     """
     if not isinstance(a, Toeplitz):
         raise TypeError("strang_preconditioner needs a Toeplitz operator")
-    n = int(a.n)
-    lower, upper = _off_diagonals(a)
-    half = (n - 1) // 2
-    middle = kernels.pad(lower[:half], after=int(n % 2 == 0))
-    column = kernels.concatenate((a.column[:1], middle, kernels.flip(upper[:half])))
+    column = toeplitz_circulant_column(a, method="strang")
     properties = implied(a.properties).intersection((hermitian, symmetric))
     return Circulant(column, orientation=a.orientation, properties=properties)
 
@@ -112,16 +132,7 @@ def chan_preconditioner(a: Operator) -> Circulant:
     """
     if not isinstance(a, Toeplitz):
         raise TypeError("chan_preconditioner needs a Toeplitz operator")
-    n = int(a.n)
-    lower, upper = _off_diagonals(a)
-    counts = n - kernels.arange(a.column, n=a.n)[1:]
-    fractional = a.dtype.kind in "fc"
-    dtype = np.result_type(a.dtype, np.float32) if fractional else "real"
-    weights = kernels.div(kernels.astype(counts, dtype=dtype), n)
-    sides = kernels.add(kernels.mul(weights, lower), kernels.flip(kernels.mul(weights, upper)))
-    if fractional and dtype != a.dtype:
-        sides = kernels.astype(sides, dtype=a.dtype)
-    column = kernels.concatenate((a.column[:1], sides))
+    column = toeplitz_circulant_column(a, method="chan")
     properties = implied(a.properties).intersection(
         (hermitian, symmetric, positive_semidefinite, positive_definite)
     )

@@ -41,7 +41,6 @@ from ..queries import (
     LeastSquares,
     Query,
     diagonal,
-    solve,
     working_precision,
 )
 from ..rules import Rules, infer, shapes
@@ -50,6 +49,7 @@ from ..rules.core import Joint
 from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
 from ..rules.soundness import verify_promises
+from .compile import automatic_preconditioner
 from .fusion import ColumnAgreement, bind_projections, delegated_calls
 from .goals import (
     Answer,
@@ -67,8 +67,6 @@ from .goals import (
 )
 from .preconditioners import (
     PreconditionerChoice,
-    choose,
-    leading_terms,
     nystrom,
     pivoted_cholesky,
 )
@@ -944,69 +942,7 @@ class _Search:
         if setting != "auto":
             raise Unsupported(f"unknown preconditioner {setting!r}")
 
-        # Probe only exact queries; the probe therefore cannot request another named iteration.
-        # Import here because extraction and assembly consume the graph defined in this module.
-        from .assemble import Fragments
-        from .extract import assemble_feasible, select
-
-        limits = replace(self.limits, form=self.form_limit)
-        restricted = self.rules.without("diagonal_by_columns")
-        factory = self.builder(builder.inputs)
-        chosen = None
-
-        def plans(matrix):
-            nonlocal chosen
-            rhs = Value((matrix.shape[0],), matrix.dtype or self.default_dtype)
-            needed = tuple(q for q, *_ in factory.holes)
-            structure, leaves = split((*needed, solve(matrix, rhs)), backend=self.backend)
-            rules = restricted if needed else self.rules
-            graph = search(structure, rules, limits, check=False, default_dtype=self.default_dtype)
-            choice = select(graph)
-            if choice is None:
-                return False
-            if limits.memory is not None or limits.flops is not None:
-                try:
-                    choice = assemble_feasible(graph, choice).choice
-                except SearchBudgetExceeded:
-                    raise
-                except PlanningError:
-                    return False
-            chosen = graph, choice, leaves
-            return True
-
-        skipped = []
-        requirement = method.preconditioner_requirement
-
-        def accept(fn, matrix):
-            if requirement not in self.properties(matrix):
-                reason = f"{type(method).__name__} requires {requirement.name}, which is unproven"
-            elif plans(matrix):
-                return True
-            else:
-                reason = "its inverse has no exact plan within the limits"
-            name = fn.__name__
-            if fn is leading_terms and isinstance(matrix, operators.Sum):
-                name += f" (prefix length {len(matrix.terms)})"
-            skipped.append(f"skipped {name}: {reason}")
-            return False
-
-        with factory:
-            result = choose(a, accept, source_properties=self.properties(a))
-        if result is None:
-            return None, PreconditionerChoice(None, tuple(skipped))
-        fn, matrix = result
-        graph, choice, leaves = chosen
-        fragments = Fragments(builder, graph, choice)
-        source = dict(zip(graph.inputs, leaves, strict=True))
-        structure, arrays = split(matrix, backend=self.backend)
-        _, captures = live(factory.body, arrays)
-        bound = {v: v for v in captures}
-        for (goal, inputs), (_, output, _, _) in zip(graph.roots[:-1], factory.holes, strict=True):
-            arguments = tuple(source[v] for v in inputs)
-            bound[output] = fragments.instantiate(choice[goal], arguments).value
-        resolve = fragments.resolver(factory.body, bound, ())
-        matrix = join(structure, tuple(resolve(v) for v in arrays))
-        return matrix, PreconditionerChoice(fn.__name__, tuple(skipped))
+        return automatic_preconditioner(self, a, method, builder, expand=search)
 
     def _named_preconditioner(self, a, setting):
         if isinstance(setting, Nystrom):

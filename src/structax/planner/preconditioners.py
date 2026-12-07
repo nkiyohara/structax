@@ -23,6 +23,7 @@ from ..fields import literal_one, map_nodes
 from ..ir import ask, check, guard
 from ..methods import Nystrom, PivotedCholesky
 from ..operators import Operator, Sum, Toeplitz, circulant, dense, diag, identity, inv
+from ..preconditioning import toeplitz_circulant_column
 from ..properties import Property, assume, positive_definite, positive_semidefinite
 from ..queries import apply, diagonal, working_precision
 from .structure import split
@@ -136,24 +137,12 @@ def pivoted_cholesky(
     return inv(assume(inverse, positive_definite))
 
 
-def _off_diagonals(a):
-    lower = kernels.pad(a.column[1:], after=a.n - a.column.shape[0])
-    if a.row is None:
-        return lower, kernels.conj(lower)
-    return lower, kernels.pad(a.row[1:], after=a.n - a.row.shape[0])
-
-
 def strang(a: Operator) -> Operator | None:
     """For a Toeplitz matrix, the circulant that keeps its central diagonals (G. Strang,
     Stud. Appl. Math. 74, 1986)."""
     if not isinstance(a, Toeplitz):
         return None
-    lower, upper = _off_diagonals(a)
-    n = int(a.n)
-    half = (n - 1) // 2
-    # Leave the tied diagonal at n/2 zero for even order.
-    middle = kernels.pad(lower[:half], after=int(n % 2 == 0))
-    column = kernels.concatenate((a.column[:1], middle, kernels.flip(upper[:half])))
+    column = toeplitz_circulant_column(a, method="strang")
     return a.in_orientation(circulant(column))
 
 
@@ -164,17 +153,7 @@ def chan(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -
     (Structax.Preconditioners.chan_posDef)."""
     if not isinstance(a, Toeplitz):
         return None
-    lower, upper = _off_diagonals(a)
-    n = int(a.n)
-    # Offset k occurs n-k times below the diagonal and k times across the wrap.
-    counts = n - kernels.arange(a.column, n=a.n)[1:]
-    fractional = a.dtype.kind in "fc"
-    dtype = np.result_type(a.dtype, np.float32) if fractional else "real"
-    weights = kernels.astype(counts, dtype=dtype) / n
-    off_diagonals = weights * lower + kernels.flip(weights * upper)
-    if fractional and dtype != a.dtype:
-        off_diagonals = kernels.astype(off_diagonals, dtype=a.dtype)
-    column = kernels.concatenate((a.column[:1], off_diagonals))
+    column = toeplitz_circulant_column(a, method="chan")
     guarantees = source_properties.intersection((positive_definite,))
     return a.in_orientation(circulant(column, *guarantees))
 

@@ -6,13 +6,19 @@ from fractions import Fraction
 from heapq import heappop, heappush
 from math import prod
 
-from ..errors import SearchBudgetExceeded
+from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..kernels import Work
 from ..rules.core import Joint
-from .assemble import assemble, column_loop_error, exceeds_work_limits
-from .diagnose import planning_error
+from .assemble import LimitExceeded, assemble, exceeds_work_limits
 from .goals import Candidate, Form, Goal, Graph, with_selected_methods
+
+
+class NoPlan(PlanningError):
+    """Selection found no policy; the diagnostic layer can explain the refusals."""
+
+    def __init__(self):
+        super().__init__("plan", "goals", ("no candidate policy answers every root",), ())
 
 
 def extract(graph: Graph) -> dict[Goal, Candidate]:
@@ -29,13 +35,13 @@ def extract(graph: Graph) -> dict[Goal, Candidate]:
     Instructions that two different goals happen to share are merged when the program
     is assembled, which selection does not anticipate.
 
-    Ties go to less memory, then to fewer instructions. Raises `PlanningError`, built
-    from the refusals, when a root has no solution, and `SearchBudgetExceeded` when
+    Ties go to less memory, then to fewer instructions. Raises `NoPlan` when a root
+    has no solution, and `SearchBudgetExceeded` when
     either expansion or extraction exhausts the budget before proving optimality.
     """
     choice = select(graph)
     if choice is None:
-        raise planning_error(graph)
+        raise NoPlan()
     return choice
 
 
@@ -47,7 +53,7 @@ def assemble_feasible(graph, choice):
 
     for assembled in feasible_candidates(graph, choice):
         return assembled
-    raise planning_error(graph)
+    raise NoPlan()
 
 
 def feasible_candidates(graph, choice=None):
@@ -96,8 +102,8 @@ def feasible_candidates(graph, choice=None):
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
     if not feasible:
         if limits.column_loops is not None and column_loops(first.program) > limits.column_loops:
-            raise column_loop_error(graph, column_loops(first.program))
-        raise planning_error(graph, work=first.program.work)
+            raise LimitExceeded(graph, column_loops=column_loops(first.program))
+        raise LimitExceeded(graph, work=first.program.work)
 
 
 def total(graph: Graph, choice: dict[Goal, Candidate]) -> Work:
