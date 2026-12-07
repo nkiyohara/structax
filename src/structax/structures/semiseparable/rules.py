@@ -8,6 +8,7 @@ from ...ir import ask, guard, verify
 from ...operators import (
     Array,
     Banded,
+    Dense,
     Diagonal,
     Identity,
     Inverse,
@@ -35,7 +36,7 @@ from .algorithms import (
     cholesky_generators,
     inverse_diagonal,
 )
-from .operators import Semiseparable, SemiseparableTriangular
+from .operators import BlockSemiseparable, Semiseparable, SemiseparableQR, SemiseparableTriangular
 
 _CELERITE = (
     "D. Foreman-Mackey et al., AJ 154 (2017), 220, §5, arXiv:1703.09710; "
@@ -373,3 +374,367 @@ rules = (
     fuse_semiseparable_bands,
     empty_semiseparable,
 )
+
+
+_qr_shape = shapes.Shape(
+    "semiseparable orthogonal factors", lambda a: (a,) if isinstance(a, SemiseparableQR) else None
+)
+
+
+def _qr_request(a):
+    subject = a.operand if isinstance(a, Inverse) else a
+    return (shapes.Request(subject, _qr_shape),) if int(subject.shape[0]) else ()
+
+
+@factorization(
+    (shapes.solvable, _qr_shape),
+    where=lambda a: int(a.shape[0]) > 0,
+    proof="Structax.SemiseparableMIMO.augmented_solve",
+    reference="G. H. Golub and C. F. Van Loan, Matrix Computations, 4th ed., section 5.1",
+)
+def factor_semiseparable_general(a: Semiseparable) -> Operator:
+    """Retain orthogonal factors of the banded generator-state equations."""
+    from ...ir import check
+    from .algorithms import general_qr
+
+    upper, cosine, sine, valid, stride = general_qr(a, working_dtype(a.dtype))
+    status = check(valid)
+    return SemiseparableQR(
+        a, guard(upper, status), guard(cosine, status), guard(sine, status), stride
+    )
+
+
+def _solve_qr(a, vector):
+    from .algorithms import general_substitute
+
+    dtype = working_dtype(a.dtype, canonical_dtype(vector))
+    upper, cosine, sine = (_cast(x, dtype) for x in (a.upper, a.cosine, a.sine))
+    if a.orientation in ("adjoint", "conjugate"):
+        upper, sine = k.conj(upper), k.conj(sine)
+    valid = k.all(k.isfinite(upper)) & k.all(k.ne(upper[:, 0], 0))
+    return general_substitute(
+        (upper, cosine, sine, valid, a.stride), _cast(vector, dtype), transposed=_transposed(a)
+    )
+
+
+@reduction(
+    Apply,
+    where=lambda a: isinstance(a.operand, Semiseparable),
+    forms=_qr_request,
+    batchable=True,
+    proof="Structax.SemiseparableMIMO.augmented_solve",
+)
+def solve_semiseparable_general(a: Inverse, forms: Any, vector: Array) -> Array:
+    """Solve with orthogonal factors without assuming positive leading pivots."""
+    return (
+        _solve_qr(forms[0], vector)
+        if forms
+        else _cast(vector, working_dtype(a.dtype, canonical_dtype(vector)))
+    )
+
+
+@reduction(
+    Apply,
+    where=lambda a: isinstance(a.operand, SemiseparableQR),
+    batchable=True,
+    proof="Structax.SemiseparableMIMO.augmented_solve",
+)
+def solve_semiseparable_qr(a: Inverse, vector: Array) -> Array:
+    """Reuse saved rotations for any transpose or adjoint of the factorization."""
+    return _solve_qr(a.operand, vector)
+
+
+@reduction(SLogDet, proof="Structax.SemiseparableMIMO.orthogonal_determinant")
+def slogdet_semiseparable_qr(a: SemiseparableQR) -> tuple[Array, Array]:
+    """Unit-determinant rotations leave only the upper-band pivots."""
+    from ...ir import check
+
+    pivots = _oriented_entries(a, a.upper[:, 0])
+    absolute = k.abs(pivots)
+    status = check(k.all(k.isfinite(pivots) & k.ne(pivots, 0)))
+    return guard(k.prod(pivots / absolute), status), guard(k.sum(k.log(absolute)), status)
+
+
+@reduction(SLogDet, forms=_qr_request, proof="Structax.SemiseparableMIMO.orthogonal_determinant")
+def slogdet_semiseparable_general(a: Semiseparable, forms: Any) -> tuple[Array, Array]:
+    """The augmented band has the same determinant as its scalar Schur complement."""
+    if forms:
+        return slogdet_semiseparable_qr.body(forms[0])
+    return k.ones((), dtype=working_dtype(a.dtype), like=a.diagonal), k.zeros(
+        (), dtype="real", like=a.diagonal
+    )
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        q.offset == 0
+        and isinstance(q.operator, Inverse)
+        and isinstance(q.operator.operand, (Semiseparable, SemiseparableQR))
+    ),
+    forms=_qr_request,
+    proof="Structax.SemiseparableMIMO.inverse_diagonal",
+)
+def diagonal_inv_semiseparable_general(query: Diag, forms: Any) -> Array:
+    """Stream coordinate solves through one shared orthogonal factorization."""
+    a = query.operator.operand
+    dtype, n = working_dtype(a.dtype), a.shape[0]
+    if not int(n):
+        return k.zeros((0,), dtype=dtype, like=a.diagonal)
+    factor = forms[0]
+
+    def entry(i):
+        return k.gather(_solve_qr(factor, k.one_hot(i, n=n, dtype=dtype)), i)
+
+    return k.map(entry, k.arange(factor.upper, n=n), count=n)
+
+
+def _generator_sum(a):
+    structured = sum(isinstance(t, Semiseparable) for t in a.terms)
+    updates = any(isinstance(t, Product) for t in a.terms)
+    return (
+        structured > 0
+        and (structured > 1 or updates)
+        and all(
+            isinstance(t, (Semiseparable, Diagonal, Identity))
+            or (
+                isinstance(t, Product)
+                and isinstance(t.factors[0], Dense)
+                and isinstance(t.factors[-1], Dense)
+            )
+            for t in a.terms
+        )
+    )
+
+
+def _join_sides(parts, n, dtype):
+    from .algorithms import _full_steps
+
+    us, vs, ts = zip(*parts, strict=True)
+    if all(t is None or _steps(t) for t in ts):
+        transitions = k.concatenate(
+            tuple(
+                k.ones((max(0, n - 1), u.shape[1]), dtype=dtype, like=u) if t is None else t
+                for u, t in zip(us, ts, strict=True)
+            ),
+            axis=1,
+        )
+    else:
+        rank = sum(u.shape[1] for u in us)
+        rows, before = [], 0
+        for u, t in zip(us, ts, strict=True):
+            width = u.shape[1]
+            t = _full_steps(t, n, width, u, dtype)
+            rows.append(
+                k.concatenate(
+                    (
+                        k.zeros((max(0, n - 1), width, before), dtype=dtype, like=u),
+                        t,
+                        k.zeros((max(0, n - 1), width, rank - before - width), dtype=dtype, like=u),
+                    ),
+                    axis=2,
+                )
+            )
+            before += width
+        transitions = k.concatenate(tuple(rows), axis=1)
+    return k.concatenate(us, axis=1), k.concatenate(vs, axis=1), transitions
+
+
+@factorization(shapes.leaf, where=_generator_sum, proof="Structax.SemiseparableMIMO.generator_sum")
+def combine_semiseparable_generators(a: Sum) -> Operator:
+    """Direct-sum weighted generator spaces, absorbing low-rank updates on both sides."""
+    from ...queries import apply
+
+    base = next(t for t in a.terms if isinstance(t, Semiseparable))
+    n, dtype = a.shape[0], a.dtype
+    main = k.zeros((n,), dtype=dtype, like=base.diagonal)
+    lower, upper = [], []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        if isinstance(term, Semiseparable):
+            main = main + weight * _cast(_diagonal(term), dtype)
+            sides = term._sides()[::-1] if _transposed(term) else term._sides()
+            for output, (u, v, t) in zip((lower, upper), sides, strict=True):
+                output.append((weight * _cast(u, dtype), _cast(v, dtype), _cast(t, dtype)))
+        elif isinstance(term, (Diagonal, Identity)):
+            values = (
+                k.ones((n,), dtype=dtype, like=main)
+                if isinstance(term, Identity)
+                else _cast(term.oriented(term.values), dtype)
+            )
+            main = main + weight * values
+        else:
+            left, center, right = shapes._update_parts(term)
+            u = _cast(left.oriented(left.matrix), dtype)
+            v = _cast(right.oriented(right.matrix), dtype)
+            if not isinstance(center, Identity):
+                v = ask(apply(center, v), columns=True)
+            u = weight * u
+            v = k.transpose(v)
+            main = main + k.sum(u * v, axis=1)
+            lower.append((u, v, None))
+            upper.append((u, v, None))
+    return Semiseparable(
+        main,
+        *_join_sides(lower, n, dtype),
+        *_join_sides(upper, n, dtype),
+        properties=properties_of(a),
+    )
+
+
+def _combined_request(a):
+    subject = a.operand if isinstance(a, Inverse) else a
+    return (
+        (shapes.Request(subject, shapes.leaf),)
+        if isinstance(subject, Sum) and _generator_sum(subject)
+        else ()
+    )
+
+
+@reduction(
+    Query,
+    batchable=True,
+    where=lambda q: bool(_combined_request(q.operator)),
+    forms=lambda a: _combined_request(a),
+    proof="Structax.SemiseparableMIMO.through_generators",
+)
+def through_combined_semiseparable(query: Query, forms: Any) -> Any:
+    """Use the same combined generators for actions, inverses and scalar queries."""
+    return forward_query(query, inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0])
+
+
+rules += (
+    solve_semiseparable_general,
+    slogdet_semiseparable_general,
+    diagonal_inv_semiseparable_general,
+    combine_semiseparable_generators,
+    through_combined_semiseparable,
+)
+
+
+@reduction(Apply, batchable=True, proof="Structax.SemiseparableMIMO.affine_prefix")
+def apply_block_semiseparable(a: BlockSemiseparable, vector: Array) -> Array:
+    """Apply the block recurrence using associative matrix prefixes."""
+    return a.matvec(vector)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, BlockSemiseparable) and a.operand.is_directly_solvable(),
+    proof="Structax.SemiseparableMIMO.inverse_recurrence",
+)
+def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
+    """Close the state feedback through D inverse before a parallel prefix."""
+    from .algorithms import block_action
+
+    return block_action(a.operand, vector, inverse=True)
+
+
+@reduction(
+    SLogDet,
+    where=lambda a: a.is_directly_solvable(),
+    proof="Structax.SemiseparableMIMO.block_determinant",
+)
+def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
+    """Multiply determinant phases and sum log magnitudes of the diagonal blocks."""
+    from ...ir import check
+    from ...kernels.semisep_mimo import mimo_block_slogdet
+    from .algorithms import block_data
+
+    *_, d = block_data(a, working_dtype(a.dtype))
+    sign, log, valid = mimo_block_slogdet(d)
+    return guard(k.prod(sign), check(valid)), guard(k.sum(log), check(valid))
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        q.offset == 0
+        and isinstance(q.operator, BlockSemiseparable)
+        and q.operator.is_directly_solvable()
+    ),
+    proof="Structax.SemiseparableMIMO.block_diagonal",
+)
+def diagonal_block_semiseparable(query: Diag) -> Array:
+    """Flatten the scalar diagonals of the diagonal blocks in time order."""
+    a = query.operator
+    d = _oriented_entries(a, _cast(a.d, a.dtype))
+    return k.reshape(k.map(lambda x: k.diagonal(x), d, count=d.shape[0]), shape=(a.shape[0],))
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        q.offset == 0
+        and isinstance(q.operator, Inverse)
+        and isinstance(q.operator.operand, BlockSemiseparable)
+        and q.operator.operand.is_directly_solvable()
+    ),
+    proof="Structax.SemiseparableMIMO.block_inverse_diagonal",
+)
+def diagonal_inv_block_semiseparable(query: Diag) -> Array:
+    """Only inverses of diagonal blocks contribute to the main inverse diagonal."""
+    from ...ir import check
+    from ...kernels.semisep_mimo import mimo_block_solve
+
+    a = query.operator.operand
+    dtype = working_dtype(a.dtype)
+    n, p, _ = a.d.shape
+    unit = k.one_hot(k.arange(a.d, n=p), n=p, dtype=dtype)
+    rhs = k.broadcast_to(unit, shape=(n, p, p))
+    solved, valid = mimo_block_solve(_cast(a.d, dtype), rhs)
+    values = _oriented_entries(
+        a, k.reshape(k.map(lambda x: k.diagonal(x), solved, count=n), shape=(a.shape[0],))
+    )
+    return guard(values, check(valid))
+
+
+rules += (
+    apply_block_semiseparable,
+    solve_block_semiseparable,
+    slogdet_block_semiseparable,
+    diagonal_block_semiseparable,
+    diagonal_inv_block_semiseparable,
+)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _is_triangle_inverse(a) and not _has_chunks(a.operand),
+    proof="Structax.SemiseparableMIMO.inverse_recurrence",
+)
+def solve_semiseparable_parallel(a: Inverse, vector: Array) -> Array:
+    """Use associative feedback transitions for a logarithmic-depth triangular solve."""
+    from .algorithms import parallel_triangle
+
+    return parallel_triangle(a.operand, vector)
+
+
+rules += (solve_semiseparable_parallel,)
+
+
+@reduction(
+    LogDet,
+    when=(hermitian, positive_definite),
+    where=lambda a: a.is_directly_solvable(),
+    proof="Structax.SemiseparableMIMO.block_logdet",
+)
+def logdet_block_semiseparable(a: BlockSemiseparable) -> Array:
+    """A positive block triangle has positive diagonal blocks."""
+    d = _cast(a.d, working_dtype(a.dtype))
+
+    def block_log(block):
+        root = k.cholesky(block)
+        pivots = k.real(k.diagonal(root))
+        valid = k.all(k.isfinite(root)) & k.all(pivots > 0)
+        return 2 * k.sum(k.log(pivots)), valid
+
+    values, valid = k.map(block_log, d, count=d.shape[0])
+    return guard(k.sum(values), verify(positive_definite, a, k.all(valid)))
+
+
+rules += (logdet_block_semiseparable,)
+
+
+rules += (factor_semiseparable_general, solve_semiseparable_qr, slogdet_semiseparable_qr)

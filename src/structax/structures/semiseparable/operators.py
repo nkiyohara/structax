@@ -6,11 +6,11 @@ from typing import ClassVar
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype, register_kinds, working_dtype
+from ...backends import canonical_dtype, register_kinds, snapshot, working_dtype
 from ...fields import static
 from ...ir import guard
 from ...kernels.scans import length
-from ...operators import Array, Leaf
+from ...operators import Array, Leaf, Operator
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume
 from .algorithms import _apply, _cast, _diagonal_steps, _side_bound, _transpose, _transposed
@@ -180,12 +180,19 @@ def semiseparable_triangular(
     )
 
 
-def causal_ssm(a, b, c, d=None, *, chunk_size=None) -> SemiseparableTriangular:
+def causal_ssm(
+    a, b, c, d=None, *, chunk_size=None
+) -> "SemiseparableTriangular | BlockSemiseparable":
     """Build the causal state-space map with input b, output c and direct term d.
 
     The state starts at zero. The transition can include the unused step into
     the first row, or start with the step from row zero to row one.
+    Matrix generators B:(T,r,p) and C:(T,q,r) select the pre-update
+    vector recurrence documented by `BlockSemiseparable`, with D as the
+    entire diagonal block. Scalar generators retain their updated-state convention.
     """
+    if len(np.shape(b)) == 3:
+        return block_causal_ssm(a, b, c, d)
     c, b, a = _inputs(c, b, a)
     n = b.shape[0]
     if a is not None and a.shape[0] == n:
@@ -235,6 +242,135 @@ def _orient(generators, orientation):
     if orientation in ("conjugate", "adjoint"):
         return tuple(k.conj(x) if x is not None else None for x in (u, v, transitions))
     return u, v, transitions
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class BlockSemiseparable(Leaf):
+    """Causal block map y[t] = C[t] s[t] + D[t] x[t].
+
+    s[0] = 0 and s[t+1] = A[t] s[t] + B[t] x[t]. Coordinates are
+    time-major: reshape (T*p, k) to (T, p, k), including for a single RHS.
+    Unlike the historical scalar constructor, D is the entire diagonal block.
+    """
+
+    transitions: Array
+    b: Array
+    c: Array
+    d: Array
+    serializable: ClassVar[bool] = True
+
+    def __post_init__(self):
+        if any(len(x.shape) != 3 for x in (self.transitions, self.b, self.c, self.d)):
+            raise ValueError("block state parameters must have a leading time dimension")
+        n, r, p = self.b.shape
+        q = self.c.shape[1]
+        if (
+            self.transitions.shape != (n, r, r)
+            or self.c.shape != (n, q, r)
+            or self.d.shape != (n, q, p)
+        ):
+            raise ValueError("expected A:(T,r,r), B:(T,r,p), C:(T,q,r), D:(T,q,p)")
+
+    @property
+    def shape(self):
+        n, _, p = self.b.shape
+        q = self.c.shape[1]
+        return (n * p, n * q) if _transposed(self) else (n * q, n * p)
+
+    @property
+    def dtype(self):
+        return _dtype(self.transitions, self.b, self.c, self.d)
+
+    def is_directly_solvable(self):
+        return self.b.shape[2] == self.c.shape[1]
+
+    def matvec(self, x):
+        from .algorithms import block_action
+
+        return block_action(self, x)
+
+    def norm_bound(self):
+        # Absolute action on ones bounds every row sum; the row-sum vector's
+        # Euclidean norm bounds the Frobenius and hence spectral norm.
+        dtype = working_dtype(self.dtype)
+        absolute = replace(
+            self,
+            transitions=k.abs(self.transitions),
+            b=k.abs(self.b),
+            c=k.abs(self.c),
+            d=k.abs(self.d),
+        )
+        ones = k.ones((self.shape[1],), dtype=dtype, like=self.b)
+        return length(absolute.matvec(ones))
+
+
+def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
+    """Build the pre-update vector state recurrence with time-major coordinates.
+
+    A has T transitions (the final outgoing transition is unused by outputs).
+    A may also have T-1 transitions, in which case the final step is zero.
+    Missing D means zero; a scalar D means a scaled rectangular identity.
+    """
+    b, c = array_input(b, 3), array_input(c, 3)
+    n, r, p = b.shape
+    q = c.shape[1]
+    dtype = _dtype(b, c)
+    if a is None:
+        unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
+        a = k.broadcast_to(unit, shape=(n, r, r))
+    else:
+        a = array_input(a, len(np.shape(a)))
+        dtype = _dtype(a, b, c)
+        if len(a.shape) == 2:
+            unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
+            a = a[:, :, None] * unit
+        if a.shape[0] == max(0, n - 1) and n:
+            a = k.pad(a, after=1)
+    if isinstance(d, Operator):
+        unit = k.one_hot(k.arange(b, n=p), n=p, dtype=working_dtype(d.dtype, dtype))
+        d = d.matvec(unit)
+    if d is not None and type(d) not in (int, float, complex) and len(np.shape(d)) == 0:
+        scalar = array_input(d, 0)
+        dtype = _dtype(b, c, a, scalar)
+        unit = k.one_hot(k.arange(b, n=q), n=p, dtype=dtype)
+        d = unit * scalar
+    if d is None or type(d) in (int, float, complex):
+        if type(d) is complex:
+            dtype = promote_dtypes(dtype, np.dtype("complex128"))
+        unit = k.one_hot(k.arange(b, n=q), n=p, dtype=dtype)
+        d = k.broadcast_to(unit * (0 if d is None else d), shape=(n, q, p))
+    else:
+        d = array_input(d, len(np.shape(d)))
+        if len(d.shape) == 2:
+            d = k.broadcast_to(d, shape=(n, q, p))
+    return BlockSemiseparable(*(snapshot(x) for x in (a, b, c, d)))
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SemiseparableQR(Leaf):
+    """Orthogonal band factors and the source used for independent residual checks."""
+
+    source: Semiseparable
+    upper: Array
+    cosine: Array
+    sine: Array
+    stride: int = static()
+    directly_solvable: ClassVar[bool] = True
+    serializable: ClassVar[bool] = True
+
+    @property
+    def shape(self):
+        return self.source.shape
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.upper)
+
+    def matvec(self, x):
+        return self.in_orientation(self.source).matvec(x)
+
+    def norm_bound(self):
+        return self.source.norm_bound()
 
 
 register_kinds()

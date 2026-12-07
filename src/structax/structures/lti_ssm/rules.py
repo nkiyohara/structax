@@ -192,3 +192,17 @@ rules = (
     logabsdet_lti,
     query_lti_toeplitz,
 )
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=_standard_inverse,
+    proof="Structax.SemiseparableMIMO.inverse_recurrence",
+)
+def solve_lti_parallel(a: Inverse, vector: Array) -> Array:
+    """Represent the inverse transition explicitly and compose it in logarithmic depth."""
+    return _scan_action(a.operand, vector, _planned, inverse=True, parallel_inverse=True)
+
+
+rules += (solve_lti_parallel,)

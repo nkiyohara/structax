@@ -7,6 +7,8 @@ need them without depending on planning rules or discretization algorithms.
 from dataclasses import dataclass, replace
 from math import pi, prod, sqrt
 
+import numpy as np
+
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...checks import backward_error, tolerance
@@ -142,15 +144,21 @@ class LTIStateSpace(Operator):
         ) + k.abs(_feedthrough(self, dtype))
 
 
-def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None) -> LTIStateSpace:
+def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None) -> Operator:
     """Build a length-L causal map with a zero initial state.
 
     The output vector c gives the finite state recurrence. The alternative
     c_tilde gives the output vector in the resolvent sampled on the Fourier grid.
-    Both conventions use a bilinear output pairing.
+    Both conventions use a bilinear output pairing. Matrix B and C select
+    the pre-update MIMO convention y[t] = C s[t] + D x[t], with
+    s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.
     """
     if (c is None) == (c_tilde is None):
         raise ValueError("supply exactly one of c and c_tilde")
+    if len(np.shape(b)) == 2:
+        if c_tilde is not None:
+            raise ValueError("MIMO output parameters use c, not c_tilde")
+        return _mimo_lti(transition, b, c, length=length, d=d)
     b = array_input(b, 1)
     return LTIStateSpace(
         transition,
@@ -222,7 +230,7 @@ def _affine_action(transition, b, c, d, rhs, dtype):
     return values[:, 0] if vector else values
 
 
-def _scan_action(a, rhs, action, *, inverse=False):
+def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
     dtype = working_precision(a, rhs) if inverse else promote_dtypes(a.dtype, canonical_dtype(rhs))
     if not a.length or 0 in rhs.shape[1:]:
         return k.zeros(rhs.shape, dtype=dtype, like=rhs)
@@ -237,6 +245,23 @@ def _scan_action(a, rhs, action, *, inverse=False):
     )
     if not inverse and parallel and b.shape[0] and a.length > 1:
         values = _affine_action(transition, b, c, d, rhs, dtype)
+        return k.flip(values) if reverse else values
+    if inverse and parallel_inverse:
+        from ...kernels.semisep_mimo import matrix_affine_prefix
+
+        pivot = k.sum(c * b) + d
+        valid = k.isfinite(pivot) & k.ne(pivot, 0)
+        divisor = k.where(valid, pivot, 1)
+        inputs = rhs[:, None] if len(rhs.shape) == 1 else rhs
+        matrix = action(transition, _eye(b.shape[0], b))
+        row = k.matmul(c, matrix) / divisor
+        closed = matrix - b[:, None] * row[None, :]
+        transfers = k.broadcast_to(closed, shape=(a.length, *closed.shape))
+        sources = b[None, :, None] * (inputs / divisor)[:, None, :]
+        starts = matrix_affine_prefix(transfers, sources)
+        values = inputs / divisor - k.sum(row[None, :, None] * starts, axis=1)
+        values = values[:, 0] if len(rhs.shape) == 1 else values
+        values = guard(values, check(valid))
         return k.flip(values) if reverse else values
     if inverse:
         pivot = k.sum(c * b) + d
@@ -511,3 +536,24 @@ def _oriented_toeplitz(a, form):
 
 
 register_kinds()
+
+
+def _mimo_lti(transition, b, c, *, length, d):
+    from ..semiseparable import block_causal_ssm
+
+    length = static_size(length, "length")
+    if not isinstance(transition, Operator):
+        raise TypeError("transition must be a Structax operator")
+    b, c = array_input(b, 2), array_input(c, 2)
+    r = b.shape[0]
+    if transition.shape != (r, r) or c.shape[1] != r:
+        raise ValueError("transition, input and output state dimensions must match")
+    dtype = working_dtype(transition.dtype, canonical_dtype(b), canonical_dtype(c))
+    unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
+    matrix = transition.matvec(unit)
+    return block_causal_ssm(
+        k.broadcast_to(matrix, shape=(length, r, r)),
+        k.broadcast_to(b, shape=(length, *b.shape)),
+        k.broadcast_to(c, shape=(length, *c.shape)),
+        d,
+    )
