@@ -390,10 +390,23 @@ class Solvers(Recurrence):
         valid = active & (curvature > 0) & xp.isfinite(curvature)
         return xp.where(valid, rho / xp.where(valid, curvature, 1), 0), valid
 
-    def minres(self, action, b, precondition=None, *, rtol, atol, max_iterations):
+    def minres(self, action, b, precondition=None, *, rtol, atol, max_iterations, x0=None):
         """Lanczos with plane rotations and three solution directions (Paige–Saunders)."""
+        if x0 is not None:
+            return self.iterative_solve(
+                action,
+                b,
+                x0,
+                1.0,
+                1.0,
+                precondition,
+                solver="minres",
+                rtol=rtol,
+                atol=atol,
+                max_iterations=max_iterations,
+            )
         xp = self.xp
-        if min(rtol, atol, max_iterations) < 0:
+        if max_iterations < 0 or any(isinstance(t, (int, float)) and t < 0 for t in (rtol, atol)):
             raise ValueError("MINRES needs nonnegative tolerances and iteration limit")
 
         def solve(rhs):
@@ -525,9 +538,27 @@ class Solvers(Recurrence):
 
         return self.columns(solve, b, b.shape[0])
 
-    def gmres(self, action, b, precondition=None, *, rtol, atol, max_iterations, restart):
+    def gmres(self, action, b, precondition=None, *, rtol, atol, max_iterations, restart, x0=None):
+        if x0 is not None:
+            return self.iterative_solve(
+                action,
+                b,
+                x0,
+                1.0,
+                1.0,
+                precondition,
+                solver="gmres",
+                rtol=rtol,
+                atol=atol,
+                max_iterations=max_iterations,
+                restart=restart,
+            )
         xp = self.xp
-        if min(rtol, atol, max_iterations) < 0 or restart < 1:
+        if (
+            max_iterations < 0
+            or restart < 1
+            or any(isinstance(t, (int, float)) and t < 0 for t in (rtol, atol))
+        ):
             raise ValueError("GMRES needs nonnegative tolerances and limit and a positive restart")
         width = min(restart, max_iterations, b.shape[0])
 
@@ -627,7 +658,18 @@ class Solvers(Recurrence):
 
         return self.columns(solve, b, b.shape[0])
 
-    def lsmr(self, action, adjoint, b, *, columns, rtol, atol, max_iterations):
+    def lsmr(self, action, adjoint, b, *, columns, rtol, atol, max_iterations, x0=None):
+        if x0 is not None:
+            return self.warm_lsmr(
+                action,
+                adjoint,
+                b,
+                x0,
+                columns=columns,
+                rtol=rtol,
+                atol=atol,
+                max_iterations=max_iterations,
+            )
         xp = self.xp
         if min(rtol, atol, max_iterations, columns) < 0:
             raise ValueError("LSMR needs nonnegative tolerances, domain size and iteration limit")
@@ -872,3 +914,505 @@ class Solvers(Recurrence):
 
         state, counts = self.while_loop(lambda pair: active(pair[0]), counted_step, (state, counts))
         return state[8], counts, state[11], state[-1]
+
+    def iterative_solve(
+        self,
+        action,
+        b,
+        x0,
+        low,
+        high,
+        precondition=None,
+        *,
+        solver,
+        rtol,
+        atol,
+        max_iterations,
+        restart=30,
+        m_max=30,
+    ):
+        """Residual shift with the tolerance measured against the original RHS."""
+        xp = self.xp
+        b = self.asarray(b)
+        x0 = self.asarray(x0)
+        low, high = self.asarray(low), self.asarray(high)
+        if xp.isdtype(low.dtype, "complex floating"):
+            low = xp.where(xp.imag(low) == 0, xp.real(low), float("nan"))
+        if xp.isdtype(high.dtype, "complex floating"):
+            high = xp.where(xp.imag(high) == 0, xp.real(high), float("nan"))
+        if solver in ("block_cg", "block_gmres") and b.ndim == 2:
+            return self.block_solve(
+                action,
+                b,
+                x0,
+                precondition,
+                solver=solver,
+                rtol=rtol,
+                atol=atol,
+                max_iterations=max_iterations,
+                restart=restart,
+            )
+
+        def column(rhs, initial):
+            image, status = action(initial)
+            residual = rhs - image
+            threshold = rtol * self.norm(rhs) + atol
+            options = dict(rtol=0.0, atol=threshold, max_iterations=max_iterations)
+            if solver in ("gmres", "flexible_gmres", "block_gmres"):
+                result = self.gmres(action, residual, precondition, restart=restart, **options)
+            elif solver == "minres":
+                result = self.minres(action, residual, precondition, **options)
+            elif solver in ("cg", "flexible_cg", "block_cg"):
+                result = self.flexible_cg(
+                    action,
+                    residual,
+                    precondition,
+                    m_max=m_max if solver == "flexible_cg" else 1,
+                    **options,
+                )
+            elif solver == "bicgstab":
+                result = self.bicgstab(action, residual, precondition, **options)
+            elif solver == "chebyshev":
+                result = self.chebyshev(
+                    action, residual, precondition, low=low, high=high, **options
+                )
+            else:
+                raise ValueError(f"Unknown iterative solver {solver}")
+            delta, _, steps, failure = result
+            x = initial + delta
+            image, last = action(x)
+            error = self.norm(rhs - image)
+            status = xp.maximum(status, xp.maximum(failure, last))
+            status = xp.maximum(status, xp.where(xp.isfinite(error), 0, 2))
+            done = xp.isfinite(error) & (error <= threshold) & (status == 0)
+            status = xp.maximum(status, xp.astype(~done, xp.int32))
+            return xp.where(done, x, float("nan")), done, steps, status
+
+        if b.ndim == 1:
+            return column(b, x0)
+        if b.shape[1] == 0:
+            return self.columns(lambda rhs: column(rhs, rhs), b, b.shape[0])
+        mapper = self.sequential_map or self.map
+        values, *info = mapper(column, b.T, x0.T, count=b.shape[1])
+        return values.T, *info
+
+    def bicgstab(self, action, b, precondition=None, *, rtol, atol, max_iterations):
+        """Van der Vorst's right-preconditioned recurrence with true residual checks."""
+        xp = self.xp
+
+        def column(rhs):
+            zero = self.zeros((), rhs, xp.int32)
+            threshold = rtol * self.norm(rhs) + atol
+            shadow = rhs
+            one = xp.ones_like(xp.sum(rhs))
+
+            def dot(u, v):
+                return xp.sum(xp.conj(u) * v)
+
+            def step(s):
+                k, x, r, p, v, rho_old, alpha, omega, _, status = s
+                rho = dot(shadow, r)
+                beta = (rho / self.unit(rho_old)) * (alpha / self.unit(omega))
+                p = r + beta * (p - omega * v)
+                z, ms = precondition(p) if precondition else (p, zero)
+                v, vs = action(z)
+                denominator = dot(shadow, v)
+                alpha = rho / self.unit(denominator)
+                small = r - alpha * v
+                half = x + alpha * z
+                half_image, hs = action(half)
+                half_done = self.norm(rhs - half_image) <= threshold
+
+                def finish():
+                    return half, rhs - half_image, one, zero
+
+                def stabilize():
+                    q, qs = precondition(small) if precondition else (small, zero)
+                    t, ts = action(q)
+                    omega = dot(t, small) / self.unit(dot(t, t))
+                    x = half + omega * q
+                    ax, xs = action(x)
+                    failure = xp.where((xp.abs(omega) > 0) & xp.isfinite(xp.abs(omega)), 0, 2)
+                    return (
+                        x,
+                        rhs - ax,
+                        omega,
+                        xp.maximum(failure, xp.maximum(qs, xp.maximum(ts, xs))),
+                    )
+
+                x, r, omega, extra = self.cond(half_done, finish, stabilize)
+                usable = (xp.abs(rho) > 0) & (xp.abs(denominator) > 0)
+                usable = usable & xp.isfinite(xp.abs(rho)) & xp.isfinite(xp.abs(denominator))
+                status = xp.maximum(status, xp.maximum(ms, xp.maximum(vs, hs)))
+                status = xp.maximum(status, xp.maximum(extra, xp.where(usable, 0, 2)))
+                error = self.norm(r)
+                return k + 1, x, r, p, v, rho, alpha, omega, error, status
+
+            initial = (
+                zero,
+                xp.zeros_like(rhs),
+                rhs,
+                xp.zeros_like(rhs),
+                xp.zeros_like(rhs),
+                one,
+                one,
+                one,
+                self.norm(rhs),
+                zero,
+            )
+            s = self.while_loop(
+                lambda s: (s[0] < max_iterations) & (s[-2] > threshold) & (s[-1] == 0),
+                step,
+                initial,
+            )
+            done = (s[-2] <= threshold) & xp.isfinite(s[-2]) & (s[-1] == 0)
+            return s[1], done, s[0], s[-1]
+
+        return self.columns(column, b, b.shape[0])
+
+    def chebyshev(self, action, b, precondition=None, *, low, high, rtol, atol, max_iterations):
+        xp = self.xp
+
+        def column(rhs):
+            zero = self.zeros((), rhs, xp.int32)
+            valid = (low > 0) & (high >= low) & xp.isfinite(low) & xp.isfinite(high)
+            status = xp.astype(xp.where(valid, 0, 3), xp.int32)
+            center, radius = (high + low) / 2, (high - low) / 2
+            center = xp.where(valid, center, 1)
+            threshold = rtol * self.norm(rhs) + atol
+
+            def step(s):
+                k, x, r, p, alpha, _, status = s
+                z, ms = precondition(r) if precondition else (r, zero)
+                beta = xp.where(k == 1, 0.5, 0.25) * (radius * alpha) ** 2
+                beta = xp.where(k == 0, 0, beta)
+                previous_alpha = alpha
+                alpha = 1 / (center - beta / self.unit(previous_alpha))
+                p = alpha * z + (alpha * beta / self.unit(previous_alpha)) * p
+                x = x + p
+                image, astatus = action(x)
+                r = rhs - image
+                return (
+                    k + 1,
+                    x,
+                    r,
+                    p,
+                    alpha,
+                    self.norm(r),
+                    xp.maximum(status, xp.maximum(ms, astatus)),
+                )
+
+            initial = (
+                zero,
+                xp.zeros_like(rhs),
+                rhs,
+                xp.zeros_like(rhs),
+                xp.ones_like(self.norm(rhs)) / center,
+                self.norm(rhs),
+                status,
+            )
+            s = self.while_loop(
+                lambda s: (
+                    (s[0] < max_iterations)
+                    & (s[-2] > threshold)
+                    & xp.isfinite(s[-2])
+                    & (s[-1] == 0)
+                ),
+                step,
+                initial,
+            )
+            return s[1], (s[-2] <= threshold) & (s[-1] == 0), s[0], s[-1]
+
+        return self.columns(column, b, b.shape[0])
+
+    def flexible_cg(self, action, b, precondition=None, *, rtol, atol, max_iterations, m_max):
+        """Truncated flexible conjugate directions; saved directions have unit A norm."""
+        xp = self.xp
+        width = min(m_max, max(1, max_iterations), max(1, b.shape[0]))
+
+        def column(rhs):
+            zero = self.zeros((), rhs, xp.int32)
+            threshold = rtol * self.norm(rhs) + atol
+            storage = self.zeros((width, rhs.shape[0]), rhs)
+
+            def step(s):
+                k, x, r, directions, images, _, status = s
+                z, ms = precondition(r) if precondition else (r, zero)
+                p = z
+                for _ in range(2):
+                    p = p - (xp.conj(images) @ p) @ directions
+                ap, ast = action(p)
+                curvature = xp.real(xp.sum(xp.conj(p) * ap))
+                valid = (curvature > 0) & xp.isfinite(curvature)
+                divisor = xp.sqrt(xp.where(valid, curvature, 1))
+                p, ap = p / divisor, ap / divisor
+                alpha = xp.sum(xp.conj(p) * r)
+                x = x + alpha * p
+                ax, xs = action(x)
+                r = rhs - ax
+                directions = self.set_at(directions, k % width, p)
+                images = self.set_at(images, k % width, ap)
+                status = xp.maximum(status, xp.maximum(ms, xp.maximum(ast, xs)))
+                status = xp.maximum(status, xp.where(valid, 0, 2))
+                return k + 1, x, r, directions, images, self.norm(r), status
+
+            initial = (
+                zero,
+                xp.zeros_like(rhs),
+                rhs,
+                storage,
+                xp.zeros_like(storage),
+                self.norm(rhs),
+                zero,
+            )
+            s = self.while_loop(
+                lambda s: (s[0] < max_iterations) & (s[-2] > threshold) & (s[-1] == 0),
+                step,
+                initial,
+            )
+            return s[1], (s[-2] <= threshold) & (s[-1] == 0), s[0], s[-1]
+
+        return self.columns(column, b, b.shape[0])
+
+    def warm_lsmr(self, action, adjoint, b, x0, *, columns, rtol, atol, max_iterations):
+        xp = self.xp
+
+        def column(rhs, initial):
+            image, status = action(initial)
+            zero = self.zeros((), rhs, xp.int32)
+            early = self.norm(rhs - image) <= atol + rtol * self.norm(rhs)
+
+            def already_done():
+                witness, failure = adjoint(rhs)
+                return xp.zeros_like(initial), witness, early, zero, failure
+
+            def iterate():
+                return self.lsmr(
+                    action,
+                    adjoint,
+                    rhs - image,
+                    columns=columns,
+                    rtol=rtol,
+                    atol=atol,
+                    max_iterations=max_iterations,
+                )
+
+            delta, witness, _, steps, failure = self.cond(early, already_done, iterate)
+            x = initial + delta
+            image, last = action(x)
+            residual = rhs - image
+            normal, ns = adjoint(residual)
+            aw, ws = action(witness)
+            bound = self.norm(aw) / self.unit(self.norm(witness))
+            error = self.norm(residual)
+            done = (error <= atol + rtol * self.norm(rhs)) | (
+                self.norm(normal) <= atol + rtol * bound * error
+            )
+            status = xp.maximum(status, xp.maximum(failure, xp.maximum(last, xp.maximum(ns, ws))))
+            done = done & xp.isfinite(error) & (status == 0)
+            status = xp.maximum(status, xp.astype(~done, xp.int32))
+            return xp.where(done, x, float("nan")), witness, done, steps, status
+
+        if b.ndim == 1:
+            return column(b, x0)
+        if b.shape[1] == 0:
+            return self.columns(lambda rhs: column(rhs, x0[:, 0]), b, columns, vector_outputs=2)
+        mapper = self.sequential_map or self.map
+        x, witness, *info = mapper(column, b.T, x0.T, count=b.shape[1])
+        return x.T, witness.T, *info
+
+    def block_solve(
+        self, action, b, x0, precondition=None, *, solver, rtol, atol, max_iterations, restart
+    ):
+        """Block conjugate directions / block GCR, with dependent directions deflated.
+
+        Orthogonalized images realize the GMRES minimum-residual projection. For CG
+        the A inner product realizes its Galerkin projection. Both retain the joint
+        space generated by all RHS columns, including linearly dependent blocks.
+        """
+        xp = self.xp
+        n, count = b.shape
+        if not count:
+            return self.columns(lambda rhs: (rhs, True, 0, 0), b, n)
+        width = min(n, max(1, restart * count)) if solver == "block_gmres" else n
+        zero = self.zeros((), b, xp.int32)
+        threshold = rtol * self.lengths(b) + atol
+        storage = self.zeros((width, n), b)
+        original_b = b
+        valid_columns = xp.all(xp.isfinite(b) & xp.isfinite(x0), axis=0)
+        b = xp.where(valid_columns[None, :], b, 0)
+        x0 = xp.where(valid_columns[None, :], x0, 0)
+        ax, status = self.block_action(action, x0)
+        residual = b - ax
+        errors = self.lengths(residual)
+        steps = self.zeros((count,), b, xp.int32)
+        done = (errors <= threshold) | ~valid_columns
+        eps = xp.finfo(xp.real(b).dtype).eps
+
+        def outer(s):
+            k, x, r, directions, images, used, done, steps, status, frontier = s
+            if solver == "block_gmres":
+                reset = used == width
+                directions = xp.where(reset, 0, directions)
+                images = xp.where(reset, 0, images)
+                used = xp.where(reset, zero, used)
+                frontier = xp.where(reset, r, frontier)
+            seeds = frontier if solver == "block_gmres" else r
+
+            def extend(inner):
+                j, x, r, directions, images, used, status, next_frontier = inner
+                seed = self.row(seeds.T, j)
+                z, ms = precondition(seed) if precondition else (seed, zero)
+                az, ast = action(z)
+                p, ap = z, az
+                if solver == "block_cg":
+                    for _ in range(2):
+                        coefficients = xp.conj(directions) @ ap
+                        p, ap = p - coefficients @ directions, ap - coefficients @ images
+                    curvature = xp.real(xp.sum(xp.conj(p) * ap))
+                    length = xp.sqrt(xp.maximum(curvature, 0))
+                    resolved = (length > n * eps * self.norm(z)) & (curvature > 0)
+                    overlaps = xp.conj(p) @ r
+                else:
+                    for _ in range(2):
+                        coefficients = xp.conj(images) @ ap
+                        p, ap = p - coefficients @ directions, ap - coefficients @ images
+                    length = self.norm(ap)
+                    resolved = length > n * eps * self.norm(az)
+                    overlaps = xp.conj(ap) @ r
+                resolved = resolved & (used < width) & xp.isfinite(length)
+                factor = xp.where(resolved, 1 / self.unit(length), 0)
+                p, ap = p * factor, ap * factor
+                coefficients = overlaps * factor
+                coefficients = xp.where(done, 0, coefficients)
+                x = x + p[:, None] * coefficients
+                r = r - ap[:, None] * coefficients
+
+                def store():
+                    return (
+                        self.set_at(directions, used, p),
+                        self.set_at(images, used, ap),
+                        used + 1,
+                    )
+
+                directions, images, used = self.cond(
+                    resolved, store, lambda: (directions, images, used)
+                )
+                status = xp.maximum(status, xp.maximum(ms, ast))
+                next_frontier = self.set_at(next_frontier.T, j, ap).T
+                return j + 1, x, r, directions, images, used, status, next_frontier
+
+            before = used
+            _, x, r, directions, images, used, status, next_frontier = self.while_loop(
+                lambda s: s[0] < count,
+                extend,
+                (zero, x, r, directions, images, used, status, xp.zeros_like(r)),
+            )
+            ax, ast = self.block_action(action, x)
+            r = b - ax
+            errors = self.lengths(r)
+            steps = steps + xp.astype(~done, xp.int32)
+            done = done | (errors <= threshold)
+            status = xp.maximum(status, ast)
+            status = xp.maximum(status, xp.where((used == before) & ~xp.all(done), 2, 0))
+            return k + 1, x, r, directions, images, used, done, steps, status, next_frontier
+
+        initial = (
+            zero,
+            x0,
+            residual,
+            storage,
+            xp.zeros_like(storage),
+            zero,
+            done,
+            steps,
+            status,
+            residual,
+        )
+        s = self.while_loop(
+            lambda s: (s[0] < max_iterations) & ~xp.all(s[6]) & (s[8] == 0), outer, initial
+        )
+        # Finished columns remain independent even if a later block breaks down.
+        mapper = self.sequential_map or self.map
+        final_images, final_status = mapper(action, s[1].T, count=count)
+        error = self.lengths(original_b - final_images.T)
+        done = (error <= threshold) & xp.isfinite(error) & (final_status == 0)
+        statuses = xp.maximum(final_status, xp.where(done, 0, xp.maximum(s[8], 1)))
+        statuses = xp.maximum(statuses, xp.where(valid_columns, 0, 2))
+        return xp.where(done[None, :], s[1], float("nan")), done, s[7], statuses
+
+    def shifted_gmres(self, action, b, shifts, *, limits, tolerances, absolute, max_iterations):
+        xp = self.xp
+        b, shifts = self.asarray(b), self.asarray(shifts)
+        n, count = b.shape[0], shifts.shape[0]
+        width = min(n, max_iterations)
+        zero = self.zeros((), b, xp.int32)
+        beta = self.norm(b)
+        basis = self.zeros((width + 1, n), b)
+        basis = self.set_at(basis, 0, b / self.unit(beta))
+        hessenberg = self.zeros((width + 1, width), b)
+        images = self.zeros((width, n), b)
+        x = self.zeros((n, count), b)
+        steps = self.zeros((count,), b, xp.int32)
+        statuses = self.zeros((count,), b, xp.int32)
+        thresholds = xp.stack(
+            tuple(r * beta + a for r, a in zip(tolerances, absolute, strict=True))
+        )
+        done = beta <= thresholds
+        eps = xp.finfo(xp.real(b).dtype).eps
+        diagonal = xp.eye(width + 1, width, dtype=b.dtype, device=getattr(b, "device", None))
+
+        def step(s):
+            k, basis, h, images, x, steps, done, statuses, status, _ = s
+            image, ast = action(self.row(basis, k))
+            images = self.set_at(images, k, image)
+            overlaps = xp.conj(basis) @ image
+            w = image - overlaps @ basis
+            correction = xp.conj(basis) @ w
+            w = w - correction @ basis
+            length = self.norm(w)
+            overlaps = self.set_at(overlaps + correction, k + 1, length)
+            h = self.set_at(h.T, k, overlaps).T
+            basis = self.set_at(basis, k + 1, w / self.unit(length))
+            active_columns = xp.arange(width, device=getattr(b, "device", None)) <= k
+            targets = self.set_at(self.zeros((width + 1,), b), zero, xp.astype(beta, b.dtype))
+            new_x, new_steps, new_done, failures = [], [], [], []
+            for j in range(count):
+                projected = (h + shifts[j] * diagonal) * active_columns[None, :]
+                u, singular, vh = xp.linalg.svd(projected, full_matrices=False)
+                usable = singular > eps * (width + 1) * xp.max(singular)
+                inv_s = xp.where(usable, 1 / self.unit(singular), 0)
+                coords = xp.conj(vh.T) @ (inv_s * (xp.conj(u.T) @ targets))
+                candidate = basis[:width].T @ coords
+                ax, cs = images.T @ coords, zero
+                error = self.norm(b - ax - shifts[j] * candidate)
+                eligible = ~done[j] & (k < limits[j])
+                passed = (error <= thresholds[j]) & xp.isfinite(error) & (cs == 0)
+                new_x.append(xp.where(eligible, candidate, x[:, j]))
+                new_steps.append(xp.where(eligible, k + 1, steps[j]))
+                new_done.append(done[j] | (eligible & passed))
+                failures.append(xp.maximum(statuses[j], xp.where(eligible, cs, 0)))
+            return (
+                k + 1,
+                basis,
+                h,
+                images,
+                xp.stack(new_x, axis=1),
+                xp.stack(new_steps),
+                xp.stack(new_done),
+                xp.stack(failures),
+                xp.maximum(status, ast),
+                length > eps * n * self.norm(image),
+            )
+
+        initial = (zero, basis, hessenberg, images, x, steps, done, statuses, zero, beta > 0)
+        s = self.while_loop(
+            lambda s: (s[0] < width) & ~xp.all(s[6]) & (s[8] == 0) & s[9], step, initial
+        )
+        final_statuses = []
+        for j in range(count):
+            ax, status = action(s[4][:, j])
+            error = self.norm(b - ax - shifts[j] * s[4][:, j])
+            done = (error <= thresholds[j]) & xp.isfinite(error)
+            final_statuses.append(xp.maximum(s[7][j], xp.maximum(status, xp.where(done, 0, 1))))
+        return s[4], s[5], xp.stack(final_statuses), s[8]

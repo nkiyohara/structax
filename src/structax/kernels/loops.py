@@ -147,6 +147,19 @@ def _returns(record):
     def decorate(operation):
         @wraps(operation)
         def run(*args, **options):
+            x0 = options.pop("x0", None)
+            if x0 is not None:
+                name = operation.__name__
+                if name == "lsmr":
+                    return warm_lsmr(*args, x0, **options)
+                solvers = {"conjugate_gradient": "cg", "minres": "minres", "gmres": "gmres"}
+                if name not in solvers:
+                    raise TypeError(f"{name} does not accept x0")
+                action, rhs, *precondition = args
+                pre = options.pop("precondition", precondition[0] if precondition else None)
+                return iterative_solve(
+                    action, rhs, x0, 1.0, 1.0, pre, solver=solvers[name], **options
+                )
             if "precondition" in options:
                 if len(args) > 2:
                     raise TypeError("The preconditioner was specified twice")
@@ -843,3 +856,117 @@ def directional(function: Callable[..., Any], points: Any, tangents: Any) -> Any
     backend's forward mode. The region holds no factorization or iteration on its
     parameters, which the planner checks, so this differentiates only products,
     sums and other operations that are exact."""
+
+
+def _iterative_regions(action, b, x0, low, high, precondition=None, *, max_iterations, **options):
+    steps = Poly.symbol("k", int(max_iterations))
+    count = prod(b.shape[1:])
+    # Includes true residual checks and two actions per BiCGSTAB step.
+    calls = (4 * steps + 3) * count
+    parameters = ((b, b.shape[:1]),)
+    return (
+        RegionArgument(0, "action", parameters, calls, depth_times=4 * steps + 3),
+        RegionArgument(5, "precondition", parameters, calls, depth_times=4 * steps + 3),
+    )
+
+
+def _iterative_types(action, b, x0, low, high, precondition=None, **options):
+    if any(getattr(bound, "shape", ()) != () for bound in (low, high)):
+        raise ValueError("Chebyshev bounds must be scalars")
+    if x0.shape != b.shape or x0.dtype != b.dtype:
+        raise ValueError("x0 must have the solution's shape and working dtype")
+    return _cg_types(action, b, precondition)
+
+
+def _iterative_flops(action, b, x0, low, high, precondition=None, **options):
+    regions = _iterative_regions(action, b, x0, low, high, precondition, **options)
+    work = regions[0].times * _body_work(action).flops
+    if precondition is not None:
+        work += regions[1].times * _body_work(precondition).flops
+    width = min(b.shape[0], options.get("restart", 30) * prod(b.shape[1:]))
+    return work + regions[0].times * (30 + 16 * width) * b.shape[0]
+
+
+def _iterative_memory(action, b, x0, low, high, precondition=None, **options):
+    width = min(
+        b.shape[0], max(options.get("restart", 30), options.get("m_max", 30)) * prod(b.shape[1:])
+    )
+    if options.get("solver") == "block_cg":
+        width = b.shape[0]
+    return _cg_memory(action, b, precondition) + (4 * width + 20) * prod(b.shape)
+
+
+@_returns(Iterate)
+@kernel(
+    result=_iterative_types,
+    flops=_iterative_flops,
+    memory=_iterative_memory,
+    regions=_iterative_regions,
+    kind="iteration",
+    per_column_status=True,
+)
+def iterative_solve(
+    action,
+    b,
+    x0,
+    low,
+    high,
+    precondition=None,
+    *,
+    solver,
+    rtol,
+    atol,
+    max_iterations,
+    restart=30,
+    m_max=30,
+):
+    """Warm-start Krylov iteration; x0 and polynomial bounds are runtime operands."""
+
+
+def _warm_lsmr_regions(action, adjoint, b, x0, *, columns, max_iterations, **options):
+    return _lsmr_regions(action, adjoint, b, columns=columns, max_iterations=max_iterations + 3)
+
+
+def _warm_lsmr_types(action, adjoint, b, x0, *, columns, **options):
+    if x0.shape != (columns, *b.shape[1:]) or x0.dtype != b.dtype:
+        raise ValueError("x0 must have the least-squares solution's shape and dtype")
+    return _lsmr_types(action, adjoint, b, columns=columns)
+
+
+@_returns(LeastSquaresIterate)
+@kernel(
+    result=_warm_lsmr_types,
+    regions=_warm_lsmr_regions,
+    flops=lambda action, adjoint, b, x0, **kw: _lsmr_flops(
+        action, adjoint, b, **dict(kw, max_iterations=kw["max_iterations"] + 3)
+    ),
+    memory=lambda action, adjoint, b, x0, **kw: _lsmr_memory(action, adjoint, b, **kw),
+    kind="iteration",
+    per_column_status=True,
+)
+def warm_lsmr(action, adjoint, b, x0, *, columns, rtol, atol, max_iterations):
+    """Residual-shifted LSMR with an original-operator optimality check."""
+
+
+def _shifted_gmres_regions(action, b, shifts, *, max_iterations, **options):
+    calls = min(b.shape[0], max_iterations) + shifts.shape[0]
+    return (RegionArgument(0, "action", ((b, b.shape),), calls),)
+
+
+@kernel(
+    result=lambda action, b, shifts, **kw: (
+        ((b.shape[0], shifts.shape[0]), b.dtype),
+        ((shifts.shape[0],), "index"),
+        ((shifts.shape[0],), "index"),
+        ((), "index"),
+    ),
+    regions=_shifted_gmres_regions,
+    flops=lambda action, b, shifts, **kw: (
+        _shifted_gmres_regions(action, b, shifts, **kw)[0].times
+        * (_body_work(action).flops + 30 * b.shape[0] ** 3)
+    ),
+    memory=lambda action, b, shifts, **kw: 8 * b.shape[0] ** 2 + 4 * b.shape[0] * shifts.shape[0],
+    kind="iteration",
+)
+def shifted_gmres(action, b, shifts, *, limits, tolerances, absolute, max_iterations):
+    """One Arnoldi basis for unpreconditioned shifted minimum-residual solves."""

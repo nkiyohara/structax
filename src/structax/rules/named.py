@@ -19,13 +19,14 @@ from math import prod
 from operator import add
 from typing import Any
 
-from .. import kernels
+from .. import checks, kernels
 from ..answers import Status
 from ..backends import working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import Builder, ask, check, guard, hold, measure, norm_witness
 from ..ir.trace import current
+from ..kernels.loops import iterative_solve, shifted_gmres, warm_lsmr
 from ..methods import (
     CG,
     GMRES,
@@ -33,6 +34,12 @@ from ..methods import (
     LSMR,
     MINRES,
     SLQ,
+    BiCGSTAB,
+    BlockCG,
+    BlockGMRES,
+    Chebyshev,
+    FlexibleCG,
+    FlexibleGMRES,
     Hutchinson,
     HutchPP,
     Lanczos,
@@ -117,6 +124,7 @@ def _solution(result):
     Apply,
     when=positive_definite,
     method=CG,
+    batchable=True,
     offer=lambda q: CG(**_solve_settings(q)),
     reference="M. R. Hestenes and E. Stiefel, J. Res. NBS 49 (1952)",
     proof="Structax.Krylov.conjugate_gradients",
@@ -126,6 +134,8 @@ def conjugate_gradients(a: Operator, vector: Array, method: CG) -> Array:
     is `NOT_CONVERGED`. It applies to any product with an inverse; the system solved
     is the one whose inverse that is."""
     limit = 10 * int(a.shape[0]) if method.max_iterations is None else method.max_iterations
+    if method.x0 is not None:
+        return _iterative(a, vector, method, "cg")
     rhs = _guard_preconditioner(_rhs(a, vector), method)
     result = kernels.conjugate_gradient(
         lambda v: ask(apply(a, v)),
@@ -149,6 +159,8 @@ def conjugate_gradients(a: Operator, vector: Array, method: CG) -> Array:
 )
 def solve_minres(a: Operator, vector: Array, method: MINRES) -> Array:
     """A⁻¹ b by MINRES with a positive definite preconditioner and a true residual check."""
+    if method.x0 is not None:
+        return _iterative(a, vector, method, "minres")
     rhs = _guard_preconditioner(_rhs(a, vector), method)
     result = kernels.minres(
         lambda v: ask(apply(a, v)),
@@ -166,6 +178,7 @@ def solve_minres(a: Operator, vector: Array, method: MINRES) -> Array:
 @reduction(
     Apply,
     method=GMRES,
+    batchable=True,
     offer=lambda q: GMRES(**_solve_settings(q), restart=q.method.restart),
     reference="Y. Saad and M. H. Schultz, SIAM J. Sci. Stat. Comput. 7 (1986)",
     proof="Structax.Krylov.generalized_minimal_residual",
@@ -175,6 +188,8 @@ def generalized_minimal_residual(a: Operator, vector: Array, method: GMRES) -> A
     tolerance is `NOT_CONVERGED`. It applies to any product with an inverse; the
     system solved is the one whose inverse that is."""
     n = int(a.shape[0])
+    if method.x0 is not None:
+        return _iterative(a, vector, method, "gmres")
     rhs = _rhs(a, vector)
     result = kernels.gmres(
         lambda v: ask(apply(a, v)),
@@ -191,9 +206,10 @@ def generalized_minimal_residual(a: Operator, vector: Array, method: GMRES) -> A
 @reduction(
     LeastSquares,
     method=LSMR,
+    batchable=True,
     offer=lambda q: LSMR(q.method.rtol, q.method.atol, q.method.max_iterations),
     reference="D. C.-L. Fong and M. Saunders, SIAM J. Sci. Comput. 33 (2011)",
-    proof="Structax.Krylov.least_squares_minimal_residual",
+    proof="Structax.KrylovSolvers.right_preconditioned_lsmr_normal",
 )
 def least_squares_minimal_residual(
     a: Operator, vector: Array, rtol: float | None, rank: int | None, method: LSMR
@@ -205,10 +221,23 @@ def least_squares_minimal_residual(
     if rank is not None:
         raise Unsupported("LSMR cannot verify the query's rank promise")
     rhs = _rhs(a, vector)
-    result = kernels.lsmr(
-        lambda v: ask(apply(a, v)),
-        lambda u: ask(apply(a.H, u)),
-        rhs,
+    precondition = apply_preconditioner(method)
+    if precondition is not None:
+
+        def forward(v):
+            return ask(apply(a, precondition(v)))
+
+        def reverse(u):
+            return ask(solve(method.preconditioner.H, ask(apply(a.H, u))))
+    else:
+
+        def forward(v):
+            return ask(apply(a, v))
+
+        def reverse(u):
+            return ask(apply(a.H, u))
+
+    options = dict(
         columns=a.shape[1],
         rtol=tolerance(method, rhs.dtype),
         atol=method.atol,
@@ -216,8 +245,141 @@ def least_squares_minimal_residual(
         if method.max_iterations is None
         else method.max_iterations,
     )
-    norm_witness(result.norm_direction)
+    if method.x0 is None:
+        result = kernels.lsmr(forward, reverse, rhs, **options)
+    else:
+        initial = _rhs(a, method.x0)
+        if precondition is not None:
+            initial = ask(apply(method.preconditioner, initial))
+        result = warm_lsmr(forward, reverse, rhs, initial, **options)
+    value = _solution(result)
+    witness = result.norm_direction
+    if precondition is not None:
+        value = precondition(value)
+        witness = precondition(witness)
+    norm_witness(witness)
+    if precondition is not None:
+        residual = rhs - ask(apply(a, value))
+        normal = ask(apply(a.H, residual))
+        length = checks.column_norm(witness)
+        bound = checks.column_norm(ask(apply(a, witness))) / kernels.where(length > 0, length, 1)
+        error = checks.column_norm(residual)
+        relative = tolerance(method, rhs.dtype)
+        primal = error <= method.atol + relative * checks.column_norm(rhs)
+        optimal = checks.column_norm(normal) <= method.atol + relative * bound * error
+        value = guard(
+            value,
+            check(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),
+        )
+    return value
+
+
+def _iterative(a, vector, method, solver):
+    rhs = _guard_preconditioner(_rhs(a, vector), method)
+    initial = (
+        kernels.zeros(shape=rhs.shape, dtype=rhs.dtype) if method.x0 is None else _rhs(a, method.x0)
+    )
+    low = getattr(method, "low", 1.0)
+    high = getattr(method, "high", 1.0)
+    result = iterative_solve(
+        lambda v: ask(apply(a, v)),
+        rhs,
+        initial,
+        low,
+        high,
+        apply_preconditioner(method),
+        solver=solver,
+        rtol=tolerance(method, rhs.dtype),
+        atol=method.atol,
+        max_iterations=10 * int(a.shape[0])
+        if method.max_iterations is None
+        else method.max_iterations,
+        restart=getattr(method, "restart", 30),
+        m_max=getattr(method, "m_max", 30),
+    )
     return _solution(result)
+
+
+@reduction(
+    Apply,
+    method=BiCGSTAB,
+    batchable=True,
+    proof="Structax.KrylovSolvers.bicgstab_exact_solution",
+    reference="H. A. van der Vorst, SIAM J. Sci. Stat. Comput. 13 (1992), doi:10.1137/0913035",
+)
+def solve_bicgstab(a: Operator, vector: Array, method: BiCGSTAB) -> Array:
+    return _iterative(a, vector, method, "bicgstab")
+
+
+@reduction(
+    Apply,
+    method=Chebyshev,
+    when=positive_definite,
+    batchable=True,
+    proof="Structax.KrylovSolvers.chebyshev_residual_identity",
+    reference=(
+        "R. Barrett et al., Templates for the Solution of Linear Systems, "
+        "SIAM (1994), doi:10.1137/1.9781611971538"
+    ),
+)
+def solve_chebyshev(a: Operator, vector: Array, method: Chebyshev) -> Array:
+    return _iterative(a, vector, method, "chebyshev")
+
+
+@reduction(
+    Apply,
+    method=FlexibleCG,
+    when=positive_definite,
+    batchable=True,
+    proof="Structax.KrylovSolvers.flexible_cg_residual",
+    reference=(
+        "Y. Notay, Flexible Conjugate Gradients, SIAM J. Sci. Comput. 22 (2000), "
+        "doi:10.1137/S1064827599362314"
+    ),
+)
+def solve_flexible_cg(a: Operator, vector: Array, method: FlexibleCG) -> Array:
+    return _iterative(a, vector, method, "flexible_cg")
+
+
+@reduction(
+    Apply,
+    method=FlexibleGMRES,
+    batchable=True,
+    proof="Structax.KrylovSolvers.flexible_gmres_residual",
+    reference=(
+        "Y. Saad, A Flexible Inner-Outer Preconditioned GMRES Algorithm, "
+        "SIAM J. Sci. Comput. 14 (1993), doi:10.1137/0914028"
+    ),
+)
+def solve_flexible_gmres(a: Operator, vector: Array, method: FlexibleGMRES) -> Array:
+    return _iterative(a, vector, method, "flexible_gmres")
+
+
+@reduction(
+    Apply,
+    method=BlockCG,
+    when=positive_definite,
+    proof="Structax.KrylovSolvers.block_cg_residual",
+    reference=(
+        "D. P. O'Leary, The Block Conjugate Gradient Algorithm, "
+        "Linear Algebra Appl. 29 (1980), doi:10.1016/0024-3795(80)90247-5"
+    ),
+)
+def solve_block_cg(a: Operator, vector: Array, method: BlockCG) -> Array:
+    return _iterative(a, vector, method, "block_cg")
+
+
+@reduction(
+    Apply,
+    method=BlockGMRES,
+    proof="Structax.KrylovSolvers.block_gmres_residual",
+    reference=(
+        "A. A. Nikishin and A. Yu. Yeremin, SIAM J. Matrix Anal. Appl. 16 (1995), "
+        "doi:10.1137/S0895479892230478"
+    ),
+)
+def solve_block_gmres(a: Operator, vector: Array, method: BlockGMRES) -> Array:
+    return _iterative(a, vector, method, "block_gmres")
 
 
 def start_vector(a, key, shape):
@@ -626,7 +788,7 @@ def _krylov_groups(queries, identify):
     for q in queries:
         if isinstance(q, LogDet) and q.key is not None:
             estimates.setdefault(identify(q.operator), []).append(q)
-        if not isinstance(q, Apply):
+        if not isinstance(q, Apply) or getattr(q.method, "x0", None) is not None:
             continue
         a, stored = _stored_coefficient(q.operator)
         if not stored or a is None or not int(a.shape[0]) or not prod(q.vector.shape[1:]):
@@ -718,7 +880,88 @@ def shared_krylov(a: Operator, queries, *, precondition):
         yield guard(_log_quadrature(result, n), result.probe_status)
 
 
+def _shifted_gmres_groups(queries, identify):
+    groups = {}
+    for q in queries:
+        if not isinstance(q, Apply) or type(q.method) is not GMRES:
+            continue
+        method = q.method
+        if method.preconditioner is not None or method.x0 is not None or len(q.vector.shape) != 1:
+            continue
+        a, stored = _stored_coefficient(q.operator)
+        if not stored or a is None:
+            continue
+        base, shift = a, 0.0
+        if isinstance(a, Sum) and len(a.terms) == 2:
+            for i, term in enumerate(a.terms):
+                if isinstance(term, Identity) and not hasattr(a.weights[i], "dtype"):
+                    j = 1 - i
+                    if a.weights[j] == 1:
+                        base, shift = a.terms[j], a.weights[i]
+                        break
+        key = identify(base), q.vector, current().dtype(working_precision(a, q.vector))
+        groups.setdefault(key, (base, []))[1].append((q, shift))
+    for base, members in groups.values():
+        if len(members) > 1:
+            yield base, tuple(q for q, _ in members)
+
+
+@fusion(
+    _shifted_gmres_groups,
+    producers=(generalized_minimal_residual,),
+    proof="Structax.KrylovSolvers.shifted_operator_identity",
+    reference=(
+        "A. Frommer and U. Glässner, Restarted GMRES for Shifted Linear Systems, "
+        "SIAM J. Sci. Comput. 19 (1998), doi:10.1137/S1064827596304563"
+    ),
+)
+def shared_shifted_gmres(a: Operator, queries, *, precondition):
+    """Share an unrestarted Arnoldi basis when every requested budget fits the restart."""
+    shifts, limits, tolerances, absolute = [], [], [], []
+    rhs = _rhs(a, queries[0].vector)
+    n = int(a.shape[0])
+    for q in queries:
+        coefficient, _ = _stored_coefficient(q.operator)
+        shift = 0.0
+        if isinstance(coefficient, Sum):
+            shift = next(
+                w
+                for w, term in zip(coefficient.weights, coefficient.terms, strict=True)
+                if isinstance(term, Identity)
+            )
+        method = q.method
+        limit = min(n, 10 * n if method.max_iterations is None else method.max_iterations)
+        if limit > method.restart:
+            raise Unsupported("shared shifted GMRES requires budgets within one restart")
+        shifts.append(shift)
+        limits.append(limit)
+        tolerances.append(tolerance(method, rhs.dtype))
+        absolute.append(method.atol)
+    shift_array = kernels.concatenate(
+        tuple(kernels.constant(value=s, dtype=rhs.dtype)[None] for s in shifts)
+    )
+    values, steps, statuses = shifted_gmres(
+        lambda v: ask(apply(a, v)),
+        rhs,
+        shift_array,
+        limits=tuple(limits),
+        tolerances=tuple(tolerances),
+        absolute=tuple(absolute),
+        max_iterations=max(limits),
+    )
+    for j in range(len(queries)):
+        measure("iterations", steps[j])
+        yield guard(values[:, j], statuses[j])
+
+
 rules = (
+    shared_shifted_gmres,
+    solve_bicgstab,
+    solve_chebyshev,
+    solve_flexible_cg,
+    solve_flexible_gmres,
+    solve_block_cg,
+    solve_block_gmres,
     shared_krylov,
     conjugate_gradients,
     solve_minres,

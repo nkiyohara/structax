@@ -12,6 +12,7 @@ the default is 10⁻⁸ in double precision and attainable in single precision t
 
 from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
+from dataclasses import field as dataclass_field
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from inspect import isroutine
 from math import isfinite
@@ -74,6 +75,8 @@ class Method(Structured):
             elif callable(value):
                 name = getattr(value, "__qualname__", None) if isroutine(value) else None
                 settings.append(f"{field.name}={name or '<factory>'}")
+            elif hasattr(value, "shape"):
+                settings.append(f"{field.name}=<array>")
             elif value != field.default:
                 settings.append(f"{field.name}={value!r}")
         kind = type(self)
@@ -210,12 +213,14 @@ class CG(_Iteration):
     """Conjugate gradients for `inv(K) @ b` with positive definite K.
 
     Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
+    `x0` is an optional runtime array with the solution shape.
     """
 
     preconditioner_requirement: ClassVar[Property] = positive_definite
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
+    x0: Any = dataclass_field(default=None, kw_only=True)
     preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
 
     def __post_init__(self):
@@ -276,6 +281,7 @@ class MINRES(_Iteration):
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
+    x0: Any = dataclass_field(default=None, kw_only=True)
     preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
 
     def __post_init__(self):
@@ -288,24 +294,31 @@ class GMRES(_Iteration):
     """Restarted GMRES for `inv(K) @ b` with invertible K, preconditioned on the right.
 
     Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
+    `x0` is an optional runtime array with the solution shape.
     Y. Saad and M. H. Schultz, SIAM J. Sci. Stat. Comput. 7 (1986).
     """
 
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
+    x0: Any = dataclass_field(default=None, kw_only=True)
     restart: int = static(default=30)
-    preconditioner: Preconditioner = "auto"
+    preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
 
     def __post_init__(self):
         super().__post_init__()
         self._count("restart")
-        _check_preconditioner(self, Callable)
+        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
 
 
 @dataclass(frozen=True)
 class LSMR(_Iteration):
-    """LSMR for the minimum-norm least-squares solution, from products with A and Aᴴ.
+    """LSMR for least squares, from products with A and Aᴴ.
+
+    With no initial guess or preconditioner, returns the minimum-norm solution.
+    `x0` starts from its residual; a right `preconditioner` solves in transformed
+    coordinates. For a rank-deficient operator these choices can select a different
+    least-squares minimizer: a warm start retains its null-space component.
 
     Stops when, per column, ‖r‖ ≤ atol + rtol (‖b‖ + ‖A‖ ‖x‖), as for a compatible system,
     or ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖; both are recomputed from the actions at the end, with
@@ -316,6 +329,60 @@ class LSMR(_Iteration):
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
+    x0: Any = dataclass_field(default=None, kw_only=True)
+
+    preconditioner: Preconditioner = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        _check_preconditioner(self, Callable)
+
+
+@dataclass(frozen=True)
+class BiCGSTAB(GMRES):
+    """Stabilized biconjugate gradients with right preconditioning.
+
+    Van der Vorst, SIAM J. Sci. Stat. Comput. 13 (1992).
+    Breakdown is reported as UNRESOLVED.
+    """
+
+
+@dataclass(frozen=True)
+class Chebyshev(CG):
+    """Chebyshev semi-iteration with spectral bounds on the preconditioned operator.
+
+    Bounds are checked at execution: 0 < low <= high. The polynomial recurrence
+    uses no inner products; true residual norms still govern stopping.
+    """
+
+    low: Any = 1.0
+    high: Any = 1.0
+
+
+@dataclass(frozen=True)
+class FlexibleCG(CG):
+    """Flexible conjugate directions with a rolling A-orthogonalization window."""
+
+    m_max: int = static(default=30)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("m_max")
+
+
+@dataclass(frozen=True)
+class FlexibleGMRES(GMRES):
+    """Flexible right-preconditioned GMRES storing each preconditioned direction."""
+
+
+@dataclass(frozen=True)
+class BlockCG(CG):
+    """Block conjugate gradients using the shared multi-column Krylov space."""
+
+
+@dataclass(frozen=True)
+class BlockGMRES(GMRES):
+    """Restarted block GMRES with rank-revealing deflation."""
 
 
 @dataclass(frozen=True)
