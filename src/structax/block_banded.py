@@ -1,7 +1,7 @@
 """Block-banded operators and direct factorizations."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import reduce
 from math import prod
 from operator import add, index
@@ -43,9 +43,11 @@ from .queries import (
     Diag,
     LeastSquares,
     LogDet,
+    Query,
     SLogDet,
     Trace,
     apply,
+    diagonal,
     logdet,
     slogdet,
     solve,
@@ -1272,7 +1274,339 @@ def projected_inverse_qr(a: Sum) -> Operator:
     return q @ banded(bands, tuple(range(width)))
 
 
+def _bidiagonal_pivots(a, dtype):
+    values = _cast(_block_diagonal(a.diagonal), dtype)
+    return k.conj(values) if a.orientation in ("conjugate", "adjoint") else values
+
+
+@reduction(Diag, proof="Structax.BlockBanded.bidiagonal_diagonal")
+def diagonal_block_bidiagonal(a: BlockBidiagonal, offset: int) -> Array:
+    """The main diagonal of a block triangle concatenates its block diagonals."""
+    if offset:
+        raise Unsupported("block bidiagonal diagonal requires offset zero")
+    if a.structured:
+        return _cast(
+            k.concatenate(tuple(ask(diagonal(part)) for part in a._operators()[0])), a.dtype
+        )
+    return k.reshape(_bidiagonal_pivots(a, a.dtype), shape=(a.shape[0],))
+
+
+@reduction(Trace, proof="Structax.BlockBanded.bidiagonal_trace")
+def trace_block_bidiagonal(a: BlockBidiagonal) -> Array:
+    """The trace of a block triangle sums the traces of its diagonal blocks."""
+    if a.structured:
+        return _cast(sum(ask(trace(part)) for part in a._operators()[0]), a.dtype)
+    return k.sum(_bidiagonal_pivots(a, a.dtype))
+
+
+@reduction(
+    Diag,
+    where=lambda a: isinstance(a.operand, BlockBidiagonal),
+    proof="Structax.BlockBanded.bidiagonal_inverse_diagonal",
+)
+def diagonal_inv_block_bidiagonal(a: Inverse, offset: int) -> Array:
+    """The diagonal blocks of an inverse block triangle are the inverse diagonal blocks."""
+    if offset:
+        raise Unsupported("inverse block bidiagonal diagonal requires offset zero")
+    base = a.operand
+    if base.structured:
+        return _cast(
+            k.concatenate(tuple(ask(diagonal(inv(part))) for part in base._operators()[0])),
+            working_precision(a),
+        )
+    # Array-backed diagonal blocks are themselves triangular, so only their pivots matter.
+    pivots = _bidiagonal_pivots(base, working_precision(a))
+    valid = check(k.all(k.isfinite(pivots) & (k.abs(pivots) > 0)))
+    return guard(k.reshape(1 / pivots, shape=(base.shape[0],)), valid)
+
+
+def _packed_layout(a, hint=None):
+    """(block rows, block columns, row width, column width), without reading values."""
+    if isinstance(a, BlockBanded):
+        return (*a._size(a.blocks), *a._size(a.bands[0].shape[1:]))
+    if isinstance(a, BlockBidiagonal) and not a.structured:
+        count, width = a._grid()
+        return count, count, width, width
+    if isinstance(a, BlockDiagonal) and a.blocks:
+        m, n = a.blocks[0].shape
+        if all(part.shape == (m, n) for part in a.blocks):
+            return len(a.blocks), len(a.blocks), m, n
+    if isinstance(a, (Diagonal, Identity)) and hint is not None:
+        rows, cols, p, q = hint
+        if rows == cols and p == q and a.shape == (rows * p, cols * q):
+            return hint
+    if isinstance(a, Sum):
+        layout = next((s for t in a.terms if (s := _packed_layout(t)) is not None), hint)
+        if layout is not None and all(_packed_layout(t, layout) == layout for t in a.terms):
+            return layout
+    if isinstance(a, Product):
+        layouts = _product_layouts(a)
+        if layouts is not None:
+            return layouts[0][0], layouts[-1][1], layouts[0][2], layouts[-1][3]
+    return None
+
+
+def _product_layouts(a):
+    layouts = [_packed_layout(t) for t in a.factors]
+    if not any(s is not None for s in layouts):
+        return None
+    for i, term in enumerate(a.factors):
+        if layouts[i] is None:
+            previous = next((s for s in reversed(layouts[:i]) if s is not None), None)
+            following = next((s for s in layouts[i + 1 :] if s is not None), None)
+            n, width = (previous[1], previous[3]) if previous else (following[0], following[2])
+            layouts[i] = _packed_layout(term, (n, n, width, width))
+            if layouts[i] is None:
+                return None
+    if any(x[1] != y[0] or x[3] != y[2] for x, y in zip(layouts, layouts[1:])):
+        return None
+    return layouts
+
+
+def _packed_bands(a, layout, dtype, like):
+    rows, cols, p, q = layout
+    if isinstance(a, BlockBanded):
+        return {d: _cast(x, dtype) for d, x in a._bands()}
+    if isinstance(a, BlockBidiagonal):
+        main, off, lower = a._entries()
+        return {
+            0: _cast(main, dtype),
+            **({-1 if lower else 1: _cast(off, dtype)} if rows > 1 else {}),
+        }
+    if isinstance(a, (Diagonal, Identity)):
+        values = k.reshape(_diagonal_entries(a, dtype, like), shape=(rows, p))
+        unit = k.one_hot(k.arange(like, n=p), n=p, dtype=dtype)
+        return {0: values[:, :, None] * unit}
+    if isinstance(a, BlockDiagonal):
+        unit = k.one_hot(k.arange(like, n=q), n=q, dtype=dtype)
+        return {0: _stack(tuple(ask(apply(part, unit)) for part in a.blocks))}
+    if isinstance(a, Sum):
+        result = {}
+        for weight, term in zip(a.weights, a.terms, strict=True):
+            for d, values in _packed_bands(term, layout, dtype, like).items():
+                values = values * weight
+                result[d] = result[d] + values if d in result else values
+        return result
+    layouts = _product_layouts(a)
+    result = _packed_bands(a.factors[0], layouts[0], dtype, like)
+    current = layouts[0]
+    for term, right_layout in zip(a.factors[1:], layouts[1:], strict=True):
+        right = _packed_bands(term, right_layout, dtype, like)
+        out = (current[0], right_layout[1], current[2], right_layout[3])
+        merged = {}
+        for i, left_values in result.items():
+            for j, right_values in right.items():
+                offset = i + j
+                start = max(0, -i, -offset)
+                stop = min(current[0], current[1] - i, out[1] - offset)
+                if stop <= start:
+                    continue
+                left_start = start - max(-i, 0)
+                r = start + i - max(-j, 0)
+                values = k.matmul(
+                    left_values[left_start : left_start + stop - start],
+                    right_values[r : r + stop - start],
+                )
+                before = start - max(-offset, 0)
+                length = _band_length(out[:2], offset)
+                values = k.pad(values, before=before, after=length - before - (stop - start))
+                merged[offset] = merged[offset] + values if offset in merged else values
+        result, current = merged, out
+    if not result:
+        result[0] = k.zeros((_band_length(layout[:2], 0), p, q), dtype=dtype, like=like)
+    return result
+
+
+def _pack_expression(a):
+    layout = _packed_layout(a)
+    leaves = array_leaves(a)
+    bands = _packed_bands(a, layout, a.dtype, leaves[0])
+    offsets = tuple(sorted(bands))
+    return BlockBanded(
+        tuple(bands[d] for d in offsets), offsets, layout[:2], properties=properties_of(a)
+    )
+
+
+@factorization(
+    shapes.leaf,
+    where=lambda a: _packed_layout(a) is not None,
+    proof="Structax.BlockBanded.combine_bands",
+)
+def combine_block_banded_terms(a: Sum) -> Operator:
+    """Add compatible block bands and diagonal shifts on their union of offsets."""
+    return _pack_expression(a)
+
+
+@factorization(
+    shapes.leaf,
+    where=lambda a: _packed_layout(a) is not None,
+    proof="Structax.BlockBanded.multiply_bands",
+)
+def multiply_block_banded(a: Product) -> Operator:
+    """Multiply packed block bands by convolving offsets over valid inner block indices."""
+    return _pack_expression(a)
+
+
+def _direct_sum_parts(a):
+    if isinstance(a, BlockDiagonal):
+        return a.blocks
+    if isinstance(a, Stack):
+        return tuple(a.block(tuple(x[i] for x in a.arrays())) for i in range(a.count))
+    return None
+
+
+def _aligned_sum(a, kind):
+    bases = [t for t in a.terms if isinstance(t, kind)]
+    if not bases or not all(isinstance(t, (kind, Diagonal, Identity)) for t in a.terms):
+        return False
+
+    def partition(t):
+        return (
+            (t.block().shape,) * t.count
+            if isinstance(t, Stack)
+            else tuple(p.shape for p in t.blocks)
+        )
+
+    shapes_ = partition(bases[0])
+    return (
+        bool(shapes_)
+        and all(m == n for m, n in shapes_)
+        and all(tuple(p.shape for p in _direct_sum_parts(t)) == shapes_ for t in bases)
+    )
+
+
+def _combine_direct_sum(a, kind):
+    base = next(t for t in a.terms if isinstance(t, kind))
+    blocks = _direct_sum_parts(base)
+    result, start = [], 0
+    for i, part in enumerate(blocks):
+        end = start + part.shape[0]
+        terms = []
+        for weight, term in zip(a.weights, a.terms, strict=True):
+            if isinstance(term, kind):
+                value = _direct_sum_parts(term)[i]
+            elif isinstance(term, Identity):
+                value = identity(part.shape[0], dtype=a.dtype)
+            else:
+                value = diag(_diagonal_entries(term, a.dtype, term.values)[start:end])
+            terms.append(weight * value)
+        combined = reduce(add, terms)
+        if isinstance(combined, Sum) and all(
+            isinstance(t, (Dense, Diagonal, Identity)) for t in combined.terms
+        ):
+            like = array_leaves(combined)[0]
+            n = part.shape[0]
+            unit = k.one_hot(k.arange(like, n=n), n=n, dtype=a.dtype)
+            entries = []
+            for w, t in zip(combined.weights, combined.terms, strict=True):
+                matrix = (
+                    _cast(t.oriented(t.matrix), a.dtype)
+                    if isinstance(t, Dense)
+                    else _diagonal_entries(t, a.dtype, like)[:, None] * unit
+                )
+                entries.append(w * matrix)
+            combined = Dense(reduce(add, entries), properties=properties_of(combined))
+        inherited = properties_of(a) & {hermitian, positive_definite}
+        result.append(assume(combined, *inherited))
+        start = end
+    return BlockDiagonal(tuple(result), properties=properties_of(a))
+
+
+_block_combination = shapes.Shape(
+    "block_combination", lambda a: (a,) if isinstance(a, (BlockDiagonal, Stack)) else None
+)
+
+
+@factorization(
+    _block_combination,
+    where=lambda a: _aligned_sum(a, BlockDiagonal),
+    proof="Structax.Sparse.assemble_sum",
+)
+def combine_block_diagonal_terms(a: Sum) -> Operator:
+    """An aligned sum of direct sums adds its blocks independently."""
+    return _combine_direct_sum(a, BlockDiagonal)
+
+
+@factorization(
+    _block_combination,
+    where=lambda a: _aligned_sum(a, Stack),
+    proof="Structax.BlockBanded.combine_direct_sum",
+)
+def combine_stack_diagonal(a: Sum) -> Operator:
+    """A scalar diagonal shift splits over the blocks of a stack."""
+    return _combine_direct_sum(a, Stack)
+
+
+def _aligned_product(a):
+    return all(isinstance(t, BlockDiagonal) for t in a.factors) and all(
+        len(x.blocks) == len(y.blocks)
+        and all(p.shape[1] == q.shape[0] for p, q in zip(x.blocks, y.blocks, strict=True))
+        for x, y in zip(a.factors, a.factors[1:])
+    )
+
+
+@factorization(
+    _block_combination, where=_aligned_product, proof="Structax.BlockBanded.multiply_direct_sum"
+)
+def multiply_aligned_block_diagonal(a: Product) -> Operator:
+    """Products of aligned direct sums multiply their corresponding blocks."""
+    from operator import matmul
+
+    return BlockDiagonal(
+        tuple(reduce(matmul, parts) for parts in zip(*(t.blocks for t in a.factors), strict=True)),
+        properties=properties_of(a),
+    )
+
+
+def _block_closure_requests(a):
+    subject = a.operand if isinstance(a, Inverse) else a
+    options = []
+    if isinstance(subject, (Sum, Product)) and _packed_layout(subject) is not None:
+        options.append((shapes.Request(subject, shapes.leaf),))
+    if (
+        isinstance(subject, Sum)
+        and (_aligned_sum(subject, BlockDiagonal) or _aligned_sum(subject, Stack))
+    ) or (isinstance(subject, Product) and _aligned_product(subject)):
+        options.append((shapes.Request(subject, _block_combination),))
+    return tuple(options)
+
+
+@reduction(
+    Query,
+    forms=_block_closure_requests,
+    where=lambda q: bool(_block_closure_requests(q.operator)),
+    proof="Structax.Closure.through_a_form",
+)
+def through_block_closure(query: Query, forms: Any) -> Any:
+    """Evaluate a query on an equal packed band or aligned direct sum."""
+    form = inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0]
+    return ask(replace(query, operator=form))
+
+
+@factorization(
+    (shapes.solvable, shapes.root, shapes.congruence),
+    where=lambda a: bool(_block_closure_requests(a)),
+    forms=lambda a, *, shape: tuple(
+        (shapes.Request(option[0], shape),) for option in _block_closure_requests(a)
+    ),
+    proof="Structax.Structured.through_combined_leaf",
+)
+def block_closure_form(a: Sum | Product, forms: Any) -> Operator:
+    """An exact block closure inherits every factorization of the resulting operator."""
+    return forms[0]
+
+
 rules = (
+    diagonal_block_bidiagonal,
+    trace_block_bidiagonal,
+    diagonal_inv_block_bidiagonal,
+    combine_block_banded_terms,
+    multiply_block_banded,
+    combine_block_diagonal_terms,
+    combine_stack_diagonal,
+    multiply_aligned_block_diagonal,
+    through_block_closure,
+    block_closure_form,
     apply_structured_block_bidiagonal,
     empty_block_banded,
     block_tridiagonal_cholesky,

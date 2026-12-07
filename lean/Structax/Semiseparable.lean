@@ -133,3 +133,13 @@ theorem Structax.Semiseparable.empty_eq_identity {R : Type*} [Semiring R]
     (A : Matrix (Fin 0) (Fin 0) R) : A = 1 := by
   ext i
   exact i.elim0
+
+/-- A diagonal-plus-generators representation absorbs a weighted diagonal shift
+without modifying either strict-triangle state space. -/
+theorem Structax.Semiseparable.absorb_diagonal {R n : Type*} [Field R] [DecidableEq n]
+    (d e : n → R) (L U : Matrix n n R) (w : R) :
+    w • (Matrix.diagonal d + L + U) + Matrix.diagonal e =
+      Matrix.diagonal (fun i ↦ w * d i + e i) + w • L + w • U := by
+  rw [smul_add, smul_add, ← Matrix.diagonal_smul, ← Matrix.diagonal_add]
+  change Matrix.diagonal (fun i ↦ w * d i) + w • L + w • U + Matrix.diagonal e = _
+  abel

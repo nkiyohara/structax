@@ -167,7 +167,13 @@ from .sparse_direct import (
     static_sparse,
 )
 from .spectral_decompositions import Arnoldi, eigenpairs, krylov_projection, singular_triplets
-from .tensor_train import tensor_train, tensor_train_add, tensor_train_matmul, tensor_train_vector
+from .tensor_train import (
+    tensor_train,
+    tensor_train_add,
+    tensor_train_matmul,
+    tensor_train_round,
+    tensor_train_vector,
+)
 from .tiled import convolve, tiled_kernel
 
 __version__ = "0.1.0"
@@ -249,6 +255,7 @@ __all__ = [
     "tensor_train_vector",
     "tensor_train_add",
     "tensor_train_matmul",
+    "tensor_train_round",
     # Properties
     "Property",
     "assume",

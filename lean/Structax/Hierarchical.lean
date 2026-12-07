@@ -160,3 +160,15 @@ theorem Structax.Hierarchical.hss_ulv_det
       hdet
     _ = (Q.det * star Q.det) * (D11.det * (D22 - D21 * D11⁻¹ * D12).det) := by ring
     _ = D11.det * (D22 - D21 * D11⁻¹ * D12).det := by rw [hQdet, one_mul]
+
+omit [StarRing R] [Fintype m] [Fintype n] [Fintype r] [DecidableEq r] in
+/-- At every level a weighted diagonal shift changes the two diagonal children
+and scales the sibling interactions. Recursing reaches precisely the leaf blocks. -/
+theorem Structax.Hierarchical.absorb_diagonal
+    (A : Matrix m m R) (B : Matrix m n R) (C : Matrix n m R) (D : Matrix n n R)
+    (d : m → R) (e : n → R) (w : R) :
+    w • Matrix.fromBlocks A B C D + Matrix.diagonal (Sum.elim d e) =
+      Matrix.fromBlocks (w • A + Matrix.diagonal d) (w • B) (w • C)
+        (w • D + Matrix.diagonal e) := by
+  ext i j
+  cases i <;> cases j <;> simp [Matrix.fromBlocks, Matrix.diagonal]

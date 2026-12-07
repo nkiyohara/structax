@@ -216,3 +216,17 @@ theorem Structax.Sparse.inverse_contraction_derivative
   have hz : dZ = -(A⁻¹ * dA * A⁻¹) :=
     Matrix.ext fun i j ↦ Structax.Sparse.selected_inverse_derivative A dA dZ hA h i j
   rw [hz, Matrix.mul_neg, Matrix.neg_mul, sub_eq_add_neg]
+
+omit [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n] in
+/-- Static assembly respects both entrywise sums and coordinate-shifted block
+placement; recursively applying these identities assembles nested sparse blocks. -/
+theorem Structax.Sparse.assemble_structures
+    (A E : Matrix m m R) (B F : Matrix m n R) (C G : Matrix n m R)
+    (D H : Matrix n n R) :
+    (Matrix.fromBlocks A B C D + Matrix.fromBlocks E F G H =
+      Matrix.fromBlocks (A + E) (B + F) (C + G) (D + H)) ∧
+    (A.IsHermitian → Bᴴ = C → D.IsHermitian → (Matrix.fromBlocks A B C D).IsHermitian) := by
+  constructor
+  · exact Matrix.fromBlocks_add _ _ _ _ _ _ _ _
+  · intro hA hBC hD
+    exact hA.fromBlocks hBC hD

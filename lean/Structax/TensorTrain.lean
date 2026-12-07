@@ -27,3 +27,30 @@ theorem Structax.TensorTrain.trace [Fintype m] [Fintype n]
   dsimp only [Matrix.trace, Matrix.diag, Matrix.of_apply]
   rw [Fintype.sum_prod_type]
   simp_rw [Matrix.sum_mul, Matrix.mul_sum, Matrix.sum_apply]
+
+/-- Direct-sum bond spaces add the two independent contractions exactly. -/
+theorem Structax.TensorTrain.add {p : Type*} [Fintype p]
+    (x : b → R) (y : p → R) (u : b → R) (v : p → R) :
+    (∑ k : b ⊕ p, Sum.elim x y k * Sum.elim u v k) =
+      (∑ k, x k * u k) + ∑ k, y k * v k := by
+  simp [Fintype.sum_sum_type]
+
+/-- Paired bonds distribute the product of the independent finite contractions. -/
+theorem Structax.TensorTrain.matmul {R : Type*} [CommSemiring R]
+    {a b : Type*} [Fintype a] [Fintype b] (x u : a → R) (y v : b → R) :
+    (∑ i, x i * u i) * (∑ j, y j * v j) =
+      ∑ k : a × b, (x k.1 * y k.2) * (u k.1 * v k.2) := by
+  rw [Fintype.sum_prod_type, Finset.sum_mul]
+  simp_rw [Finset.mul_sum]
+  congr 1
+  funext i
+  congr 1
+  funext j
+  ac_rfl
+
+/-- Trace of a product contracts the physical indices in opposite order;
+associativity permits carrying only the two incoming bond indices at each mode. -/
+theorem Structax.TensorTrain.trace_product [Fintype m]
+    (X : Matrix m b R) (Y : Matrix b m R) :
+    (X * Y).trace = ∑ i, ∑ j, X i j * Y j i := by
+  rfl

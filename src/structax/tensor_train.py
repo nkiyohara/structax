@@ -6,16 +6,18 @@ from functools import reduce
 from itertools import accumulate
 from math import prod
 from operator import mul
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from . import kernels
 from .backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from .errors import Unsupported
-from .operators import Array, Leaf
+from .ir import ask
+from .operators import Array, Leaf, Product, Sum
 from .operators.helpers import _array, _orientations, _promote, _static_size
 from .properties import Property, assume
-from .queries import Diag, Trace
-from .rules.core import reduction
+from .queries import Apply, Diag, Query, Trace
+from .rules import shapes
+from .rules.core import factorization, properties_of, reduction
 
 _REFERENCE = (
     "I. V. Oseledets, Tensor-Train Decomposition, SIAM J. Sci. Comput. 33 (2011), §4; "
@@ -261,7 +263,164 @@ def tensor_train_matmul(a: TensorTrain, b: TensorTrain) -> TensorTrain:
     return TensorTrain(tuple(cores))
 
 
-rules = (trace_tensor_train, diagonal_tensor_train)
+def _matching_trains(a):
+    parts = a.terms if isinstance(a, Sum) else a.factors
+    if not all(isinstance(t, TensorTrain) for t in parts):
+        return False
+    if len({len(t.cores) for t in parts}) != 1:
+        return False
+    modes = [tuple(t._size(c.shape[1:3]) for c in t.cores) for t in parts]
+    if isinstance(a, Sum):
+        return all(m == modes[0] for m in modes)
+    return all(
+        all(x[1] == y[0] for x, y in zip(xs, ys, strict=True)) for xs, ys in zip(modes, modes[1:])
+    )
+
+
+@factorization(shapes.leaf, where=_matching_trains, proof="Structax.TensorTrain.add")
+def combine_tensor_train_terms(a: Sum) -> TensorTrain:
+    """A weighted tensor-train sum is an exact direct sum of its bond spaces."""
+    terms = []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        cores = tuple(_cast(term.oriented(c), a.dtype) for c in term.cores)
+        terms.append(TensorTrain((weight * cores[0], *cores[1:])))
+    return replace(reduce(tensor_train_add, terms), properties=properties_of(a))
+
+
+@factorization(shapes.leaf, where=_matching_trains, proof="Structax.TensorTrain.matmul")
+def multiply_tensor_train_terms(a: Product) -> TensorTrain:
+    """Multiply matching tensor-train modes exactly, pairing their bond spaces."""
+    return replace(reduce(tensor_train_matmul, a.factors), properties=properties_of(a))
+
+
+def _tt_closure_requests(a):
+    if isinstance(a, (Sum, Product)) and _matching_trains(a):
+        return (shapes.Request(a, shapes.leaf),)
+    return ()
+
+
+@reduction(
+    (Apply, Diag, Trace),
+    forms=_tt_closure_requests,
+    where=lambda q: bool(_tt_closure_requests(q.operator)),
+    proof="Structax.Closure.through_a_form",
+)
+def through_tensor_train_closure(query: Query, forms: Any) -> Array:
+    """Contract an exact tensor-train closure when cheaper than its separate actions."""
+    return ask(replace(query, operator=forms[0]))
+
+
+def _trace_pair(a):
+    return (
+        len(a.factors) == 2
+        and _matching_trains(a)
+        and all(
+            x._size(cx.shape[1:3])[0] == y._size(cy.shape[1:3])[1]
+            for x, y in (a.factors,)
+            for cx, cy in zip(x.cores, y.cores, strict=True)
+        )
+    )
+
+
+@reduction(Trace, where=_trace_pair, proof="Structax.TensorTrain.trace_product")
+def trace_tensor_train_product(a: Product) -> Array:
+    """Contract a two-train trace through a two-bond environment without forming product cores."""
+    x, y = a.factors
+    environment = kernels.ones((1, 1), dtype=a.dtype, like=x.cores[0])
+    for cx, cy in zip(x.cores, y.cores, strict=True):
+        cx, cy = _cast(x.oriented(cx), a.dtype), _cast(y.oriented(cy), a.dtype)
+        xl, m, n, xr = cx.shape
+        yl, _, _, yr = cy.shape
+        # E[a,b] X[a,i,j,c] Y[b,j,i,d] -> E'[c,d], in two matrix products.
+        first = kernels.matmul(
+            kernels.transpose(environment), kernels.reshape(cx, shape=(xl, m * n * xr))
+        )
+        first = kernels.reshape(first, shape=(yl, m, n, xr))
+        first = kernels.reshape(
+            kernels.moveaxis(first, source=3, destination=0), shape=(xr, yl * m * n)
+        )
+        second = kernels.reshape(
+            kernels.moveaxis(cy, source=1, destination=2), shape=(yl * m * n, yr)
+        )
+        environment = kernels.matmul(first, second)
+    return kernels.reshape(environment, shape=())
+
+
+def tensor_train_round(
+    a: TensorTrain, *, max_rank: int | None = None, rtol: float | None = None
+) -> TensorTrain:
+    """Explicit TT-SVD compression; never an equality rewrite.
+
+    Right orthogonalization followed by left SVD truncation bounds the relative
+    Frobenius error by ``rtol`` unless ``max_rank`` forces additional truncation.
+    Tolerance-based ranks depend on values and require eager arrays; fixed ranks
+    can be used under AD/JIT. Truncation clears promises about the original map.
+    """
+    import math
+    from operator import index
+
+    import numpy as np
+
+    if not isinstance(a, TensorTrain):
+        raise TypeError("tensor_train_round expects a TensorTrain")
+    if max_rank is not None:
+        max_rank = index(max_rank)
+        if max_rank < 1:
+            raise ValueError("max_rank must be positive")
+    if rtol is not None and (not math.isfinite(rtol) or rtol < 0):
+        raise ValueError("rtol must be finite and nonnegative")
+    cores = [_cast(a.oriented(c), working_dtype(a.dtype)) for c in a.cores]
+    if 0 in a.shape:
+        return TensorTrain(
+            tuple(
+                kernels.zeros((1, c.shape[1], c.shape[2], 1), dtype=working_dtype(a.dtype), like=c)
+                for c in cores
+            )
+        )
+    for i in range(len(cores) - 1, 0, -1):
+        left_rank, m, n, r = cores[i].shape
+        matrix = kernels.reshape(cores[i], shape=(left_rank, m * n * r))
+        q, upper = kernels.qr(kernels.conj(kernels.transpose(matrix)))
+        rank = q.shape[1]
+        cores[i] = kernels.reshape(kernels.conj(kernels.transpose(q)), shape=(rank, m, n, r))
+        previous = cores[i - 1]
+        joined = kernels.matmul(
+            kernels.reshape(previous, shape=(-1, left_rank)), kernels.conj(kernels.transpose(upper))
+        )
+        cores[i - 1] = kernels.reshape(joined, shape=(*previous.shape[:3], rank))
+    budget = None
+    if rtol is not None and len(cores) > 1:
+        norm = kernels.sum(kernels.abs(cores[0]) ** 2)
+        if hasattr(norm, "detach"):
+            norm = norm.detach().cpu()
+        budget = float(np.asarray(norm)) * rtol**2 / (len(cores) - 1)
+    for i in range(len(cores) - 1):
+        left_rank, m, n, r = cores[i].shape
+        u, s, vh = kernels.svd(kernels.reshape(cores[i], shape=(left_rank * m * n, r)))
+        rank = min(s.shape[0], max_rank) if max_rank is not None else s.shape[0]
+        if budget is not None:
+            values = s.detach().cpu().numpy() if hasattr(s, "detach") else np.asarray(s)
+            tail = np.cumsum((values**2)[::-1])[::-1]
+            required = next((j for j in range(1, len(values)) if tail[j] <= budget), len(values))
+            rank = min(rank, required)
+        cores[i] = kernels.reshape(u[:, :rank], shape=(left_rank, m, n, rank))
+        transfer = s[:rank, None] * vh[:rank]
+        following = cores[i + 1]
+        cores[i + 1] = kernels.reshape(
+            kernels.matmul(transfer, kernels.reshape(following, shape=(r, -1))),
+            shape=(rank, *following.shape[1:]),
+        )
+    return TensorTrain(tuple(cores))
+
+
+rules = (
+    trace_tensor_train,
+    diagonal_tensor_train,
+    combine_tensor_train_terms,
+    multiply_tensor_train_terms,
+    trace_tensor_train_product,
+    through_tensor_train_closure,
+)
 
 # Also register the leaf when this module is loaded after the package's initial registration.
 register_kinds()
