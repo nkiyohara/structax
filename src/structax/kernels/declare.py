@@ -203,6 +203,11 @@ def kernel(
 
         @wraps(function)
         def call(*inputs, **static):
+            # Numerical promises unwrap here, before symbolic dispatch, so their
+            # checks remain ordinary kernel instructions without upward imports.
+            inputs = tuple(
+                x.__structax_value__() if hasattr(x, "__structax_value__") else x for x in inputs
+            )
             _validate_keys(op, inputs, key_positions)
             specs = regions(*inputs, **static) if regions is not None else ()
             positions = {spec.position: spec.name for spec in specs}

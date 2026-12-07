@@ -27,6 +27,7 @@ from ..properties import (
     isometry,
     positive_semidefinite,
 )
+from .positive import PositiveScalar
 
 Array = Any
 
@@ -247,6 +248,8 @@ def _inexact_kind(dtype):
 
 
 def _weight_dtype(weight):
+    if isinstance(weight, PositiveScalar):
+        return _weight_dtype(weight.value)
     if type(weight) is int:
         return None
     if type(weight) is float:
@@ -284,6 +287,8 @@ def _weight(weight, value):
 
 
 def _conjugate(weight):
+    if isinstance(weight, PositiveScalar):
+        return weight
     if isinstance(weight, _Slice):
         return weight  # Conjugation preserves the slice's shape and dtype.
     return weight.conjugate() if type(weight) in (int, float, complex) else kernels.conj(weight)
