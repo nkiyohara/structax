@@ -78,7 +78,6 @@ SHARED_OPERATIONS = (
 def test_matrix_function_rules_preserved():
     assert isinstance(mf.rules, tuple)
     assert tuple((rule.name, rule.proof) for rule in mf.rules) == EXPECTED_RULES
-    assert len(default_rules.rules) == 503
     for rule in mf.rules:
         assert sum(candidate is rule for candidate in default_rules) == 1
 
@@ -134,7 +133,7 @@ first = importlib.import_module("structax.matrix_functions.{module}")
 from structax import matrix_functions
 from structax.rules import default_rules
 assert len(matrix_functions.rules) == 24
-assert len(default_rules.rules) == 503
+assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)

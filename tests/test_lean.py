@@ -371,7 +371,7 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 503
+    assert len(rules) == 504
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [

@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 503 default rules, each one fact of numerical linear algebra,
+Structax has 504 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 491 cite one of the
+row of this page. Each rule cites a Lean 4 theorem: 492 cite one of the
 359 theorems in the Structax library under `lean/`, and 12 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
@@ -13,7 +13,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|
 | `rewrite` | 20 | Offers an equal expression to choose from |
 | `factorization` | 97 | Computes an equal operator of a named form |
-| `reduction` | 249 | Answers a query from smaller queries |
+| `reduction` | 250 | Answers a query from smaller queries |
 | `fact` | 62 | Infers a property |
 | `derivative` | 38 | Gives the cotangent of a query |
 | `tangent` | 37 | Gives the tangent of a query |
@@ -132,34 +132,54 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_lti_scan` | reduction | Solve the triangular recurrence by dividing by its constant pivot. | `Structax.LTI.recurrence_toeplitz` |
 | `trace_lti` | reduction | The trace is the main diagonal entry times the sequence length. | `Structax.LTI.trace_constant` |
 
-## `structax.matrix_functions`
+## `structax.matrix_functions.chebyshev`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `chebyshev_pullback` | derivative | Transpose the variation of the fixed Chebyshev polynomial action. | `Structax.SpectralExtra.chebyshev` |
+| `read_chebyshev` | reduction | Read this polynomial from the shared Chebyshev recurrence. | `Structax.SpectralExtra.chebyshev` |
+| `shared_chebyshev` | reduction | Stream all series through one Chebyshev three-term recurrence. | `Structax.SpectralExtra.chebyshev` |
+| `chebyshev_tangent` | tangent | Differentiate the fixed Chebyshev polynomial action. | `Structax.SpectralExtra.chebyshev` |
+
+## `structax.matrix_functions.derivatives`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
 | `matrix_function_diagonal_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_pullback` | derivative | Transpose the Fréchet action with the spectral data held fixed. | `Structax.Derivatives.function` |
 | `matrix_function_quad_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_trace_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
-| `lanczos_hermitian_domain` | fact | Lanczos builds a Hermitian compression of its operand. | `Structax.Functions.lanczos_hermitian_domain` |
-| `lanczos_nonnegative_domain` | fact | A compression of a positive semidefinite operand has nonnegative eigenvalues. | `Structax.Functions.lanczos_nonnegative_domain` |
-| `lanczos_nonzero_domain` | fact | The spectrum of a Hermitian invertible operand is real and nonzero. | `Structax.Functions.lanczos_nonzero_domain` |
-| `lanczos_positive_domain` | fact | A compression of a positive definite operand has positive eigenvalues. | `Structax.Functions.lanczos_positive_domain` |
-| `normal_schur_eigen` | factorization | A triangular normal matrix is diagonal, so a complex Schur form is an eigenform. | `Structax.Functions.normal_schur` |
-| `scalar_function_of_eigen` | factorization | Apply the scalar function in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
-| `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
-| `apply_taylor_exp` | reduction | Apply exp(A) with scaled Taylor steps and only actions of A. | `Structax.SpectralExtra.exp_action` |
-| `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
-| `matrix_function_eigen` | reduction | Answer in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
-| `matrix_function_schur` | reduction | Evaluate f(A) in complex triangular Schur form. | `Structax.Functions.schur_parlett` |
-| `read_chebyshev` | reduction | Read this polynomial from the shared Chebyshev recurrence. | `Structax.SpectralExtra.chebyshev` |
-| `shared_chebyshev` | reduction | Stream all series through one Chebyshev three-term recurrence. | `Structax.SpectralExtra.chebyshev` |
-| `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
-| `chebyshev_tangent` | tangent | Differentiate the fixed Chebyshev polynomial action. | `Structax.SpectralExtra.chebyshev` |
 | `matrix_function_diagonal_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_quad_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_tangent` | tangent | Apply the Fréchet derivative, with the spectral data held fixed. | `Structax.Derivatives.function` |
 | `matrix_function_trace_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
+
+## `structax.matrix_functions.exact`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `normal_schur_eigen` | factorization | A triangular normal matrix is diagonal, so a complex Schur form is an eigenform. | `Structax.Functions.normal_schur` |
+| `scalar_function_of_eigen` | factorization | Apply the scalar function in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
+| `matrix_function_eigen` | reduction | Answer in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
+| `matrix_function_schur` | reduction | Evaluate f(A) in complex triangular Schur form. | `Structax.Functions.schur_parlett` |
+
+## `structax.matrix_functions.krylov`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `lanczos_hermitian_domain` | fact | Lanczos builds a Hermitian compression of its operand. | `Structax.Functions.lanczos_hermitian_domain` |
+| `lanczos_nonnegative_domain` | fact | A compression of a positive semidefinite operand has nonnegative eigenvalues. | `Structax.Functions.lanczos_nonnegative_domain` |
+| `lanczos_nonzero_domain` | fact | The spectrum of a Hermitian invertible operand is real and nonzero. | `Structax.Functions.lanczos_nonzero_domain` |
+| `lanczos_positive_domain` | fact | A compression of a positive definite operand has positive eigenvalues. | `Structax.Functions.lanczos_positive_domain` |
+| `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
+| `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
+
+## `structax.matrix_functions.taylor`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `apply_taylor_exp` | reduction | Apply exp(A) with scaled Taylor steps and only actions of A. | `Structax.SpectralExtra.exp_action` |
+| `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
 
 ## `structax.preconditioning`
 
@@ -194,11 +214,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `lowrank_complement_diagonal_tangent` | tangent | The identity contributes zero to the diagonal tangent. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 | `lowrank_complement_tangent` | tangent | d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 
-## `structax.rules.closure`
+## `structax.rules.closure_apply`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `inverse_diagonal_form` | factorization | A reciprocal diagonal form lets diagonal algebra compose through Schur complements. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `apply_block_diagonal` | reduction | (A ⊕ B) [x; y] = [A x; B y]. | `Structax.Closure.blockDiag_mulVec` |
 | `apply_hadamard` | reduction | (A ∘ B) x through the stored matrix of the entrywise product, which is formed from stored A and B. | `Structax.Closure.hadamard_mulVec` |
 | `apply_hadamard_diagonal` | reduction | A diagonal Hadamard operand annihilates all off-diagonal entries. | `Structax.Closure.apply_hadamard_diagonal` |
@@ -206,9 +225,51 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `apply_kron` | reduction | (A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid. | `Structax.Closure.kron_mulVec` |
 | `apply_leaf` | reduction | A x by the definition of the leaf, in its orientation. | `Structax.Closure.apply_leaf` |
 | `apply_product` | reduction | (A B) x = A (B x). | `Structax.Closure.mul_mulVec` |
+| `apply_product_column` | reduction | (A u) x = (A u) · x for a stored column u: compute its image once for all RHS. | `Structax.Closure.mul_mulVec` |
 | `apply_selected_kronecker` | reduction | Gather one row of R (⊗ Aᵢ) Sᴴ at a time using (⊗ Aᵢ)[r, s] = Πᵢ Aᵢ[rᵢ, sᵢ]. | `Structax.Closure.selected_kron_mulVec` |
 | `apply_sum` | reduction | (Σ wₜ Aₜ) x = Σ wₜ (Aₜ x). | `Structax.Closure.add_mulVec` |
-| `determinant_lemma` | reduction | det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update. | `Structax.Updates.matrix_determinant_lemma` |
+| `quad_from_apply` | reduction | bᴴ A b = bᴴ (A b). | `Matrix.dotProduct_mulVec` |
+| `solve_diagonal` | reduction | diag(d)⁻¹ x = x / d. | `Structax.Closure.inv_diagonal` |
+| `solve_permutation` | reduction | P⁻¹ x scatters x back: the inverse permutation. | `Structax.Closure.solve_permutation` |
+| `solve_triangular` | reduction | T⁻¹ x by substitution, in the orientation of T. | `Structax.Closure.solve_triangular` |
+| `solve_weighted` | reduction | A scalar multiple shares its operand's solve and factorization. | `Structax.Closure.solve_weighted` |
+
+## `structax.rules.closure_det`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logabsdet_congruent` | reduction | log \|det(X M Xᴴ)\| = 2 log \|det X\| + log \|det M\|. | `Structax.Closure.det_congr` |
+| `logabsdet_from_slogdet` | reduction | log \|det A\| is the magnitude part of slogdet A. | `Structax.Closure.logabsdet_slogdet` |
+| `logabsdet_inverse` | reduction | log \|det A⁻¹\| = −log \|det A\|. | `Structax.Closure.det_inv` |
+| `logabsdet_kron` | reduction | log \|det(A ⊗ B)\| = n log \|det A\| + m log \|det B\| for A of order m and B of order n, and log \|det(A ⊕ B)\| = log \|det A\| + log \|det B\|. | `Structax.Closure.det_kron` |
+| `logabsdet_leaf` | reduction | The log \|det\| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero. | `Structax.Closure.logabsdet_leaf` |
+| `logabsdet_product` | reduction | log \|det(A B)\| = log \|det A\| + log \|det B\| for square factors. | `Structax.Closure.det_mul` |
+| `logabsdet_unitary` | reduction | \|det Q\| = 1 for a unitary Q. | `Structax.Closure.logabsdet_unitary` |
+| `logdet_block_diagonal` | reduction | The log determinant of a direct sum is the sum of the blocks' log determinants. | `Structax.Closure.logdet_blockDiag` |
+| `logdet_congruent` | reduction | log det(X M Xᴴ) = log det M + 2 log \|det X\| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia. | `Structax.Closure.inertia` |
+| `logdet_congruent_product` | reduction | A square congruence needs only a planned finite log magnitude for its basis. | `Structax.Closure.inertia` |
+| `logdet_exp` | reduction | The log determinant of a Hermitian exponential is its operand's real trace. | `Structax.Closure.logdet_exp` |
+| `logdet_inverse` | reduction | log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A. | `Structax.Closure.logdet_inverse` |
+| `logdet_kron` | reduction | log det(A₁ ⊗ … ⊗ A_k) = Σᵢ (N / nᵢ) log \|det Aᵢ\| when the product, of side N, is positive definite; nᵢ is the side of Aᵢ, and no factor need be positive definite. | `Structax.Closure.logdet_kron` |
+| `logdet_power` | reduction | A real power of a positive matrix scales its log determinant. | `Structax.Closure.logdet_power` |
+| `logdet_sum_of_inverses` | reduction | The positive inverse sum has determinant det(w₁ B + w₂ A)/(det A det B). | `Structax.Closure.logdet_sum_of_inverses` |
+| `logdet_weighted` | reduction | Positive real scaling adds n log(w) to the positive log determinant. | `Structax.Closure.logdet_weighted` |
+| `slogdet_congruent` | reduction | det(X M Xᴴ) = \|det X\|² det M: the phase is that of det M, and the log magnitude is that of M plus twice that of X. | `Structax.Closure.det_congr` |
+| `slogdet_from_logdet` | reduction | For a positive definite A, det A > 0, so slogdet A = (1, log det A). | `Structax.Closure.slogdet_of_posdef` |
+| `slogdet_inverse` | reduction | det(A⁻¹) = (det A)⁻¹. | `Structax.Closure.det_inv` |
+| `slogdet_kron` | reduction | det(A ⊗ B) = (det A)ⁿ (det B)ᵐ for A of order m and B of order n, and det(A ⊕ B) = det A · det B. | `Structax.Closure.det_kron` |
+| `slogdet_leaf` | reduction | The determinant of a diagonal or triangular matrix is the product of its diagonal, and that of a permutation is its sign. | `Structax.Closure.slogdet_leaf` |
+| `slogdet_orthonormal` | reduction | A square matrix with orthonormal columns has \|det\| = 1 exactly; its phase is that of the determinant of the stored matrix. | `Structax.Closure.logabsdet_unitary` |
+| `slogdet_power` | reduction | Integer powers raise the phase and multiply the log magnitude. | `Structax.Closure.slogdet_power` |
+| `slogdet_product` | reduction | det(A B) = det A · det B for square factors. | `Structax.Closure.det_mul` |
+| `slogdet_unit_block` | reduction | det [[I, 0], [C, I]] = det [[I, B], [0, I]] = 1. | `Structax.Closure.det_unit_block` |
+| `slogdet_weighted` | reduction | det(c A) = cⁿ det A, for a sum of one term. | `Structax.Closure.det_smul` |
+
+## `structax.rules.closure_diag`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `inverse_diagonal_form` | factorization | A reciprocal diagonal form lets diagonal algebra compose through Schur complements. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_blocks` | reduction | Read each intersected diagonal block and fill gaps with zeros. | `Matrix.blockDiagonal'_apply` |
 | `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. | `Matrix.mulVec_single_one` |
 | `diagonal_hadamard` | reduction | An entrywise product is the product of the two diagonals at the same offset. | `Matrix.hadamard_apply` |
@@ -226,48 +287,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_stored` | reduction | The diagonal of a stored matrix is read off. | `Matrix.diag_apply` |
 | `diagonal_sum` | reduction | A diagonal of a weighted sum is the weighted sum of those diagonals. | `Structax.Closure.diag_add` |
 | `diagonal_thin_product` | reduction | Contract at the narrowest cut using thin r-row factors within Limits.form. | `Structax.Closure.diagonal_thin_product` |
-| `eigvals_from_eigen` | reduction | The eigenvalues of A = X Λ X⁻¹ are the entries of Λ. | `Structax.Spectral.eigvals_from_eigen` |
-| `logabsdet_congruent` | reduction | log \|det(X M Xᴴ)\| = 2 log \|det X\| + log \|det M\|. | `Structax.Closure.det_congr` |
-| `logabsdet_from_slogdet` | reduction | log \|det A\| is the magnitude part of slogdet A. | `Structax.Closure.logabsdet_slogdet` |
-| `logabsdet_inverse` | reduction | log \|det A⁻¹\| = −log \|det A\|. | `Structax.Closure.det_inv` |
-| `logabsdet_kron` | reduction | log \|det(A ⊗ B)\| = n log \|det A\| + m log \|det B\| for A of order m and B of order n, and log \|det(A ⊕ B)\| = log \|det A\| + log \|det B\|. | `Structax.Closure.det_kron` |
-| `logabsdet_leaf` | reduction | The log \|det\| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero. | `Structax.Closure.logabsdet_leaf` |
-| `logabsdet_product` | reduction | log \|det(A B)\| = log \|det A\| + log \|det B\| for square factors. | `Structax.Closure.det_mul` |
-| `logabsdet_unitary` | reduction | \|det Q\| = 1 for a unitary Q. | `Structax.Closure.logabsdet_unitary` |
-| `logdet_block_diagonal` | reduction | The log determinant of a direct sum is the sum of the blocks' log determinants. | `Structax.Closure.logdet_blockDiag` |
-| `logdet_congruent` | reduction | log det(X M Xᴴ) = log det M + 2 log \|det X\| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia. | `Structax.Closure.inertia` |
-| `logdet_congruent_product` | reduction | A square congruence needs only a planned finite log magnitude for its basis. | `Structax.Closure.inertia` |
-| `logdet_exp` | reduction | The log determinant of a Hermitian exponential is its operand's real trace. | `Structax.Closure.logdet_exp` |
-| `logdet_inverse` | reduction | log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A. | `Structax.Closure.logdet_inverse` |
-| `logdet_kron` | reduction | log det(A₁ ⊗ … ⊗ A_k) = Σᵢ (N / nᵢ) log \|det Aᵢ\| when the product, of side N, is positive definite; nᵢ is the side of Aᵢ, and no factor need be positive definite. | `Structax.Closure.logdet_kron` |
-| `logdet_lowrank_update` | reduction | For positive definite A, put G = Uᴴ A⁻¹ U. | `Structax.Updates.logdet_update` |
-| `logdet_power` | reduction | A real power of a positive matrix scales its log determinant. | `Structax.Closure.logdet_power` |
-| `logdet_sum_of_inverses` | reduction | The positive inverse sum has determinant det(w₁ B + w₂ A)/(det A det B). | `Structax.Closure.logdet_sum_of_inverses` |
-| `logdet_weighted` | reduction | Positive real scaling adds n log(w) to the positive log determinant. | `Structax.Closure.logdet_weighted` |
-| `matrix_from_dense` | reduction | A stored matrix gives all entries in its declared orientation. | `Matrix.ext_iff` |
-| `quad_from_apply` | reduction | bᴴ A b = bᴴ (A b). | `Matrix.dotProduct_mulVec` |
-| `sample_congruent` | reduction | X y is a draw from N(0, X M Xᴴ) when y is a draw from N(0, M). | `Structax.Closure.sample_congruent` |
-| `sample_diagonal_congruence` | reduction | X √D z samples X D Xᴴ when D is positive diagonal and z is standard normal. | `Structax.Separable.root_congruence` |
-| `sample_from_root` | reduction | S z is a draw from N(0, A) when A = S Sᴴ and z is standard normal. | `Structax.SamplingLsq.sample_from_root` |
-| `sample_inverse_whitened_update` | reduction | Replace the sampled inverse-base coordinates along the whitened update by an independent draw from the inverse of the small core. | `Structax.Updates.sample_whitened_inverse` |
-| `sample_sum` | reduction | Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from N(0, Aᵢ) and the weights are positive. | `Structax.Closure.sample_sum` |
-| `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
-| `slogdet_congruent` | reduction | det(X M Xᴴ) = \|det X\|² det M: the phase is that of det M, and the log magnitude is that of M plus twice that of X. | `Structax.Closure.det_congr` |
-| `slogdet_from_logdet` | reduction | For a positive definite A, det A > 0, so slogdet A = (1, log det A). | `Structax.Closure.slogdet_of_posdef` |
-| `slogdet_inverse` | reduction | det(A⁻¹) = (det A)⁻¹. | `Structax.Closure.det_inv` |
-| `slogdet_kron` | reduction | det(A ⊗ B) = (det A)ⁿ (det B)ᵐ for A of order m and B of order n, and det(A ⊕ B) = det A · det B. | `Structax.Closure.det_kron` |
-| `slogdet_leaf` | reduction | The determinant of a diagonal or triangular matrix is the product of its diagonal, and that of a permutation is its sign. | `Structax.Closure.slogdet_leaf` |
-| `slogdet_orthonormal` | reduction | A square matrix with orthonormal columns has \|det\| = 1 exactly; its phase is that of the determinant of the stored matrix. | `Structax.Closure.logabsdet_unitary` |
-| `slogdet_power` | reduction | Integer powers raise the phase and multiply the log magnitude. | `Structax.Closure.slogdet_power` |
-| `slogdet_product` | reduction | det(A B) = det A · det B for square factors. | `Structax.Closure.det_mul` |
-| `slogdet_unit_block` | reduction | det [[I, 0], [C, I]] = det [[I, B], [0, I]] = 1. | `Structax.Closure.det_unit_block` |
-| `slogdet_weighted` | reduction | det(c A) = cⁿ det A, for a sum of one term. | `Structax.Closure.det_smul` |
-| `solve_diagonal` | reduction | diag(d)⁻¹ x = x / d. | `Structax.Closure.inv_diagonal` |
-| `solve_permutation` | reduction | P⁻¹ x scatters x back: the inverse permutation. | `Structax.Closure.solve_permutation` |
-| `solve_triangular` | reduction | T⁻¹ x by substitution, in the orientation of T. | `Structax.Closure.solve_triangular` |
-| `solve_weighted` | reduction | A scalar multiple shares its operand's solve and factorization. | `Structax.Closure.solve_weighted` |
-| `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Updates.woodbury` |
-| `through_a_form` | reduction | A query on A is the same query on any operator equal to A. | `Structax.Closure.through_a_form` |
 | `trace_at_narrowest` | reduction | tr(A B) = tr(B A): rotate the product so that it is cut where it is narrowest. | `Structax.Closure.trace_mul_comm` |
 | `trace_distribute` | reduction | tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors. | `Structax.Closure.trace_mul_add` |
 | `trace_from_diagonal` | reduction | tr A = Σ diag A. | `Structax.Closure.trace_from_diagonal` |
@@ -276,6 +295,33 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_of_stored_product` | reduction | tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product. | `Structax.Closure.trace_mul` |
 | `trace_sum` | reduction | tr(Σ wₜ Aₜ) = Σ wₜ tr Aₜ. | `Structax.Closure.trace_add` |
 | `trace_with_diagonal` | reduction | tr(diag(d) M) = Σ d · diag M, after rotating a diagonal factor to the front. | `Structax.Closure.trace_diagonal_mul` |
+
+## `structax.rules.closure_forms`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `eigvals_from_eigen` | reduction | The eigenvalues of A = X Λ X⁻¹ are the entries of Λ. | `Structax.Spectral.eigvals_from_eigen` |
+| `matrix_from_dense` | reduction | A stored matrix gives all entries in its declared orientation. | `Matrix.ext_iff` |
+| `through_a_form` | reduction | A query on A is the same query on any operator equal to A. | `Structax.Closure.through_a_form` |
+
+## `structax.rules.closure_sample`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sample_congruent` | reduction | X y is a draw from N(0, X M Xᴴ) when y is a draw from N(0, M). | `Structax.Closure.sample_congruent` |
+| `sample_diagonal_congruence` | reduction | X √D z samples X D Xᴴ when D is positive diagonal and z is standard normal. | `Structax.Separable.root_congruence` |
+| `sample_from_root` | reduction | S z is a draw from N(0, A) when A = S Sᴴ and z is standard normal. | `Structax.SamplingLsq.sample_from_root` |
+| `sample_sum` | reduction | Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from N(0, Aᵢ) and the weights are positive. | `Structax.Closure.sample_sum` |
+
+## `structax.rules.closure_updates`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `determinant_lemma` | reduction | det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update. | `Structax.Updates.matrix_determinant_lemma` |
+| `logdet_lowrank_update` | reduction | For positive definite A, put G = Uᴴ A⁻¹ U. | `Structax.Updates.logdet_update` |
+| `sample_inverse_whitened_update` | reduction | Replace the sampled inverse-base coordinates along the whitened update by an independent draw from the inverse of the small core. | `Structax.Updates.sample_whitened_inverse` |
+| `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
+| `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Updates.woodbury` |
 
 ## `structax.rules.cosine_shifted`
 
@@ -404,6 +450,26 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `query_kron_blocks` | reduction | A permutation preserves determinants and moves the samples and diagonal entries of the direct sum back to the original order. | `Structax.KronBlock.permute_kron_diagonal_blockwise` |
 | `distribute_kron_lowrank_over_diagonal` | rewrite | Distribute one axis into a diagonal Kronecker term and explicit low-rank products. | `Structax.KronBlock.split_axis_lowrank` |
 
+## `structax.rules.lowrank`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `qr_root_pullback` | derivative | Differentiate S Sᴴ = A in its triangular gauge, using the original covariance. | `Structax.SelectionLowRank.root_differential` |
+| `root_pullback` | derivative | Differentiate the explicitly chosen covariance factor, keeping its gauge. | `Structax.SelectionLowRank.root_differential` |
+| `concat_lowrank` | factorization | Concatenate low-rank factors and place their weighted cores on a block diagonal. | `Structax.SelectionLowRank.concat_lowrank` |
+| `contract_psd_diagonal` | factorization | B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros. | `Structax.SelectionLowRank.psd_diagonal` |
+| `qr_lowrank_root` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
+| `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
+| `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
+| `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
+| `lstsq_right_diagonal` | reduction | For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b. | `Structax.SelectionLowRank.scaled_lstsq` |
+| `root_from_form` | reduction | Read the square factor of A = S Sᴴ. | `Structax.SelectionLowRank.root_read` |
+| `root_qr` | reduction | Explicit QRCholesky selects the stacked-root QR factorization. | `Structax.SelectionLowRank.root_read` |
+| `sample_psd_contraction` | reduction | A checked PSD diagonal contraction samples through its safely scaled thin factor. | `Structax.SelectionLowRank.psd_diagonal` |
+| `sample_psd_diagonal` | reduction | A PSD diagonal samples with a safe square root, including exact zero variances. | `Structax.SelectionLowRank.psd_diagonal` |
+| `qr_root_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |
+| `root_tangent` | tangent | Differentiate the chosen square-root factorization in forward mode. | `Structax.SelectionLowRank.root_differential` |
+
 ## `structax.rules.lsq_sampling`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -431,6 +497,23 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_hutchinson` | reduction | tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over the probes. | `Structax.Estimators.trace_hutchinson` |
 | `trace_hutchpp` | reduction | tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the range of A S, with S a third of the probes; the first term is exact and the second is Hutchinson's estimate from another third. | `Structax.Estimators.control_variate` |
 | `trace_xtrace` | reduction | Estimate tr A from exchangeable leave-one-out range projectors. | `Structax.Estimators.control_variate` |
+
+## `structax.rules.norms`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `norm_pullback` | derivative | d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization. | `Structax.SelectionLowRank.frobenius_differential` |
+| `spectral_norm_pullback` | derivative | Use the analytic derivative of the leading, separated singular value. | `Structax.Derivatives.svals` |
+| `norm_blocks` | reduction | Disjoint blocks contribute disjoint entries to the Frobenius sum of squares. | `Structax.SelectionLowRank.frobenius_blocks` |
+| `norm_fallback` | reduction | Form a matrix within Limits.form, then compute its norm with safe scaling. | `Structax.SelectionLowRank.frobenius_entries` |
+| `norm_isometry` | reduction | The Frobenius norm of a selection is √k and that of a unitary is √n. | `Structax.SelectionLowRank.frobenius_isometry` |
+| `norm_kronecker` | reduction | Frobenius norms multiply over a Kronecker product, with binary rescaling. | `Structax.SelectionLowRank.frobenius_kron` |
+| `norm_scaled` | reduction | The norm of w A is \|w\| times the norm of A. | `Structax.SelectionLowRank.frobenius_scale` |
+| `norm_singular` | reduction | Isometric factors preserve the Frobenius norm; the largest singular value is the 2-norm. | `Structax.SelectionLowRank.frobenius_singular` |
+| `norm_spectral` | reduction | The spectral norm is the largest singular value, zero for an empty operator. | `Structax.SelectionLowRank.frobenius_singular` |
+| `norm_stored` | reduction | The Frobenius norm sums the squared magnitudes of actual entries with multiplicity. | `Structax.SelectionLowRank.frobenius_entries` |
+| `norm_tangent` | tangent | The Frobenius tangent pairs the normalized original operator with its variation. | `Structax.SelectionLowRank.frobenius_differential` |
+| `spectral_norm_tangent` | tangent | The spectral tangent uses only the leading singular direction and its gap. | `Structax.Derivatives.svals` |
 
 ## `structax.rules.polar_wy`
 
@@ -470,42 +553,15 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_sylvester_hessenberg_schur` | reduction | Hessenberg–Schur on either choice of Hessenberg axis of a Kronecker sum. | `Structax.Schur.solve_sylvester_hessenberg_schur` |
 | `solve_sylvester_schur` | reduction | Bartels–Stewart on the Schur forms of both axes of a Kronecker sum. | `Structax.Schur.solve_sylvester_schur` |
 
-## `structax.rules.selection_lowrank`
+## `structax.rules.selection`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `norm_pullback` | derivative | d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization. | `Structax.SelectionLowRank.frobenius_differential` |
-| `qr_root_pullback` | derivative | Differentiate S Sᴴ = A in its triangular gauge, using the original covariance. | `Structax.SelectionLowRank.root_differential` |
-| `root_pullback` | derivative | Differentiate the explicitly chosen covariance factor, keeping its gauge. | `Structax.SelectionLowRank.root_differential` |
-| `spectral_norm_pullback` | derivative | Use the analytic derivative of the leading, separated singular value. | `Structax.Derivatives.svals` |
-| `concat_lowrank` | factorization | Concatenate low-rank factors and place their weighted cores on a block diagonal. | `Structax.SelectionLowRank.concat_lowrank` |
-| `contract_psd_diagonal` | factorization | B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros. | `Structax.SelectionLowRank.psd_diagonal` |
-| `qr_lowrank_root` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
 | `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
 | `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
 | `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
-| `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
-| `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
-| `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
-| `lstsq_right_diagonal` | reduction | For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b. | `Structax.SelectionLowRank.scaled_lstsq` |
-| `norm_blocks` | reduction | Disjoint blocks contribute disjoint entries to the Frobenius sum of squares. | `Structax.SelectionLowRank.frobenius_blocks` |
-| `norm_fallback` | reduction | Form a matrix within Limits.form, then compute its norm with safe scaling. | `Structax.SelectionLowRank.frobenius_entries` |
-| `norm_isometry` | reduction | The Frobenius norm of a selection is √k and that of a unitary is √n. | `Structax.SelectionLowRank.frobenius_isometry` |
-| `norm_kronecker` | reduction | Frobenius norms multiply over a Kronecker product, with binary rescaling. | `Structax.SelectionLowRank.frobenius_kron` |
-| `norm_scaled` | reduction | The norm of w A is \|w\| times the norm of A. | `Structax.SelectionLowRank.frobenius_scale` |
-| `norm_singular` | reduction | Isometric factors preserve the Frobenius norm; the largest singular value is the 2-norm. | `Structax.SelectionLowRank.frobenius_singular` |
-| `norm_spectral` | reduction | The spectral norm is the largest singular value, zero for an empty operator. | `Structax.SelectionLowRank.frobenius_singular` |
-| `norm_stored` | reduction | The Frobenius norm sums the squared magnitudes of actual entries with multiplicity. | `Structax.SelectionLowRank.frobenius_entries` |
 | `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
-| `root_from_form` | reduction | Read the square factor of A = S Sᴴ. | `Structax.SelectionLowRank.root_read` |
-| `root_qr` | reduction | Explicit QRCholesky selects the stacked-root QR factorization. | `Structax.SelectionLowRank.root_read` |
-| `sample_psd_contraction` | reduction | A checked PSD diagonal contraction samples through its safely scaled thin factor. | `Structax.SelectionLowRank.psd_diagonal` |
-| `sample_psd_diagonal` | reduction | A PSD diagonal samples with a safe square root, including exact zero variances. | `Structax.SelectionLowRank.psd_diagonal` |
 | `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
-| `norm_tangent` | tangent | The Frobenius tangent pairs the normalized original operator with its variation. | `Structax.SelectionLowRank.frobenius_differential` |
-| `qr_root_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |
-| `root_tangent` | tangent | Differentiate the chosen square-root factorization in forward mode. | `Structax.SelectionLowRank.root_differential` |
-| `spectral_norm_tangent` | tangent | The spectral tangent uses only the leading singular direction and its gap. | `Structax.Derivatives.svals` |
 
 ## `structax.rules.soundness`
 
