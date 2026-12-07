@@ -17,6 +17,7 @@ from ..operators import Applied, Inverse, Operator, Product, coefficient, invers
 from ..properties import assume
 from ..queries import Apply, LogDet, Query
 from . import report
+from .compile import failed_trial
 from .goals import Answer, Form, operand
 from .search import search
 from .structure import join, split
@@ -222,7 +223,7 @@ def _remedies(graph, index, paths, operators, question):
         if method is not unchanged or changes:
             tree = map_nodes(tree, update)
         structure, _ = split(tree, backend=backend)
-        return _failed_trial(graph, structure, limits)
+        return failed_trial(graph, structure, limits, expand=search)
 
     failures = [
         refusal
@@ -255,7 +256,9 @@ def _remedies(graph, index, paths, operators, question):
     for name, candidate in sorted(providers.items()):
         alternate = replace(graph.structure, backend=name)
         if (
-            _failed_trial(graph, alternate, graph.limits, default_dtype=candidate.default_dtype)
+            failed_trial(
+                graph, alternate, graph.limits, expand=search, default_dtype=candidate.default_dtype
+            )
             is None
         ):
             yield (
@@ -323,33 +326,13 @@ def trial_program(graph, compile_program):
     def works(queries):
         structure, _ = split(queries, backend=graph.structure.backend)
         return (
-            _failed_trial(graph, structure, graph.limits, compile_program=compile_program) is None
+            failed_trial(
+                graph, structure, graph.limits, expand=search, compile_program=compile_program
+            )
+            is None
         )
 
     return works
-
-
-def _failed_trial(graph, structure, limits, *, default_dtype=None, compile_program=None):
-    # Selection and assembly can themselves report errors through this module.
-    from .extract import assemble_feasible, select
-
-    trial = search(
-        structure,
-        graph.rules,
-        limits,
-        check=graph.check,
-        default_dtype=graph.default_dtype if default_dtype is None else default_dtype,
-    )
-    try:
-        choice = select(trial)
-        if choice is not None:
-            assembled = assemble_feasible(trial, choice)
-            if compile_program is not None:
-                compile_program(assembled)
-            return None
-    except (PlanningError, Unsupported):
-        pass
-    return trial
 
 
 def planning_error(graph, *, work=None):

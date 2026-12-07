@@ -66,26 +66,41 @@ def exceeds_work_limits(limits, work):
     )
 
 
+class LimitExceeded(PlanningError):
+    """An assembled program exceeds a resource cap.
+
+    Keep the measured work and column count for the diagnostic layer. This is a
+    PlanningError also for internal consumers that compile derivative programs.
+    """
+
+    def __init__(self, graph, *, work=None, column_loops=None):
+        self.work = work
+        self.column_loops = column_loops
+        if column_loops is not None:
+            where = "column maps"
+            reasons = (f"column_loops requires {column_loops}, limit {graph.limits.column_loops}",)
+            options = (
+                f"increase Limits.column_loops to {column_loops} or supply a structured reduction",
+            )
+        else:
+            where = "program"
+            reasons = tuple(
+                f"{name} requires {getattr(work, name)}, limit {getattr(graph.limits, name)}"
+                for name in ("flops", "memory")
+                if getattr(graph.limits, name) is not None
+                and getattr(work, name) > getattr(graph.limits, name)
+            )
+            options = ("increase the exceeded Limits",)
+        super().__init__("plan", where, reasons, options)
+
+
 def check_limits(graph, program):
-    """Enforce the resource limits on the instructions of the finished program."""
+    """Enforce resource caps without invoking search or diagnostic trials."""
     count = column_loops(program)
     if graph.limits.column_loops is not None and count > graph.limits.column_loops:
-        raise column_loop_error(graph, count)
-    if graph.limits.flops is None and graph.limits.memory is None:
-        return
+        raise LimitExceeded(graph, column_loops=count)
     if exceeds_work_limits(graph.limits, program.work):
-        from .diagnose import planning_error
-
-        raise planning_error(graph, work=program.work)
-
-
-def column_loop_error(graph, count):
-    return PlanningError(
-        "plan",
-        "column maps",
-        (f"column_loops requires {count}, limit {graph.limits.column_loops}",),
-        (f"increase Limits.column_loops to {count} or supply a structured reduction",),
-    )
+        raise LimitExceeded(graph, work=program.work)
 
 
 def components(value):

@@ -31,7 +31,7 @@ from .limits import Limits, TargetProfile
 from .methods import Method
 from .operators import Dense, Factored, Operator
 from .planner import report
-from .planner.assemble import Assembled
+from .planner.assemble import Assembled, LimitExceeded
 from .planner.autotune import (
     CandidateTiming,
     StageTelemetry,
@@ -41,7 +41,8 @@ from .planner.autotune import (
     require_concrete,
     validate_count,
 )
-from .planner.extract import assemble_feasible, extract, feasible_candidates
+from .planner.diagnose import planning_error
+from .planner.extract import NoPlan, assemble_feasible, extract, feasible_candidates
 from .planner.forward import Forward
 from .planner.goals import Candidate, Goal, Graph, RewriteStep, operand, require_query
 from .planner.pullback import Reverse
@@ -388,12 +389,25 @@ def _compile(structure, rules, limits, check, default_dtype):
     except SearchBudgetExceeded:
         raise
     except PlanningError as error:
+        if isinstance(error, NoPlan):
+            error = planning_error(graph)
+        elif isinstance(error, LimitExceeded) and error.work is not None:
+            error = planning_error(graph, work=error.work)
         explained = report.with_key_options(graph, error)
         explained._graph = graph
-        if explained is error:
-            raise
         raise explained from None
     return Plan(structure, assembled, rules, limits)
+
+
+@contextmanager
+def _diagnose_limits(graph):
+    """Translate measured resource failures at the public derivative boundary."""
+    try:
+        yield
+    except LimitExceeded as error:
+        if error.work is not None:
+            raise planning_error(graph, work=error.work) from None
+        raise
 
 
 def _pack(template, leaves):
@@ -440,8 +454,16 @@ class Plan:
         object.__setattr__(self, "_rules_used", report.rules_used(self.assembled))
         object.__setattr__(self, "_methods", report.methods_used(self.assembled))
         object.__setattr__(
-            self, "call", backend.implicit(self._primal, vjp=reverse.backward, jvp=forward.tangent)
+            self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
         )
+
+    def _backward(self, *args):
+        with _diagnose_limits(self.graph):
+            return self.reverse.backward(*args)
+
+    def _tangent(self, *args):
+        with _diagnose_limits(self.graph):
+            return self.forward.tangent(*args)
 
     @cached_property
     def telemetry(self) -> tuple[StageTelemetry, ...]:
@@ -582,10 +604,11 @@ class Plan:
     def _derivative_program(self, derivative):
         if derivative not in (None, "reverse", "forward"):
             raise ValueError('derivative must be "reverse", "forward", or None')
-        if derivative == "reverse":
-            return self.reverse.scalar_program
-        if derivative == "forward":
-            return self.forward.program
+        with _diagnose_limits(self.graph):
+            if derivative == "reverse":
+                return self.reverse.scalar_program
+            if derivative == "forward":
+                return self.forward.program
         return None
 
     def _explain(self, names=None, *, brief=False, derivative=None):
