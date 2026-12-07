@@ -82,6 +82,13 @@ Expressions for linear maps. A factorization is an operator too.
       heading_level: 3
       members: [Operator, Factored, Pseudoinverse, NullSpace, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, stack, batched, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
 
+::: structax.operators.builders
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: [hankel]
+
 ::: structax.rules.cosine_shifted
     options:
       show_root_heading: false
@@ -133,7 +140,7 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [cauchy_like, toeplitz_to_cauchy_like, CauchyLike, GKOFactor]
+      members: [cauchy_like, loewner, toeplitz_to_cauchy_like, CauchyLike, GKOFactor]
 
 ::: structax.tiled
     options:
@@ -147,7 +154,7 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [tensor_train, tensor_train_vector, tensor_train_add, tensor_train_matmul, TensorTrain]
+      members: [tensor_train, tensor_train_vector, tensor_train_add, tensor_train_matmul, tensor_train_round, TensorTrain]
 
 ## Functions of operators
 

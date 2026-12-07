@@ -35,7 +35,7 @@ def _dst_flops(a, *, axis=0):
     return entries * Poly.log2(length)
 
 
-@kernel(result=lambda a, **_: (a.shape, _fourier_dtype(a)), flops=_fft_flops)
+@kernel(result=lambda a, **_: (a.shape, _fourier_dtype(a)), flops=_fft_flops, kernel_class="fft")
 def fft(a: Array, *, axis: int = 0, inverse: bool = False) -> Array:
     """The unitary discrete Fourier transform along `axis`, or its inverse."""
 
@@ -43,6 +43,7 @@ def fft(a: Array, *, axis: int = 0, inverse: bool = False) -> Array:
 @kernel(
     result=lambda a, **_: (a.shape, inexact(a)),
     flops=_dst_flops,
+    kernel_class="fft",
     memory=lambda a, **kwargs: prod(a.shape) + _odd_extension(a, **kwargs)[0],
 )
 def dst(a: Array, *, axis: int = 0) -> Array:
@@ -56,6 +57,7 @@ def dst(a: Array, *, axis: int = 0) -> Array:
         ((bands.shape[1],), "index"),
     ),
     flops=lambda bands, *, lower, upper: bands.shape[1] * (lower + 1) * (lower + upper + 1),
+    depth=lambda a, **_: a.shape[-1],
     kind="factorization",
 )
 def banded_lu(bands: Array, *, lower: int, upper: int) -> tuple[Array, Array]:
@@ -69,6 +71,8 @@ def banded_lu(bands: Array, *, lower: int, upper: int) -> tuple[Array, Array]:
 
 @kernel(
     result=lambda factors, pivots, b, **_: (b.shape, inexact(factors, b)),
+    depth=lambda factors, pivots, b, **_: factors.shape[1],
+    kernel_class="trsm",
     flops=lambda factors, pivots, b, *, lower, upper, **_: (
         factors.shape[1] * (2 * lower + upper + 1) * (b.shape[1] if len(b.shape) > 1 else 1)
     ),
@@ -88,6 +92,7 @@ def banded_lu_solve(
 @kernel(
     result=lambda bands, *, width: (bands.shape, inexact(bands)),
     flops=lambda bands, *, width: bands.shape[1] * (width + 1) ** 2,
+    depth=lambda a, **_: a.shape[-1],
     kind="factorization",
 )
 def banded_cholesky(bands: Array, *, width: int) -> Array:
@@ -98,6 +103,8 @@ def banded_cholesky(bands: Array, *, width: int) -> Array:
 
 @kernel(
     result=lambda factor, b, **_: (b.shape, inexact(factor, b)),
+    depth=lambda factor, b, **_: factor.shape[1],
+    kernel_class="trsm",
     flops=lambda factor, b, *, width, **_: (
         factor.shape[1] * (width + 1) * (b.shape[1] if len(b.shape) > 1 else 1)
     ),
@@ -129,6 +136,7 @@ def banded_inverse_diagonal(factor: Array, *, width: int) -> Array:
     ),
     flops=lambda column: 2 * column.shape[0] ** 2,
     memory=lambda column: 3 * column.shape[0],
+    depth=lambda a, **_: a.shape[-1],
     kind="factorization",
 )
 def levinson(column: Array) -> tuple[Array, Array]:

@@ -19,8 +19,8 @@ def test_cost_table_shows_escaped_symbolic_work_and_sizes():
     factor, queries, checks, sizes = Work(2 * n, n), {label: Work(n**2)}, Work(1), {size: 3}
     cost = Cost(factor, queries, checks, sizes)
     plain = (
-        f"stage | flops | stored entries\nfactor | 2 {size} | {size}\n"
-        f"{label} | {size}^2 | 0\nchecks | 1 | 0\n{size} = 3"
+        f"stage | flops | stored entries | depth\nfactor | 2 {size} | {size} | 1\n"
+        f"{label} | {size}^2 | 0 | 1\nchecks | 1 | 0 | 1\n{size} = 3"
     )
     representation = (
         f"Cost(factor={factor!r}, queries={queries!r}, checks={checks!r}, sizes={sizes!r})"
@@ -32,9 +32,14 @@ def test_cost_table_shows_escaped_symbolic_work_and_sizes():
         "Stage",
         "Flops",
         "Stored entries",
+        "Depth",
     ]
     rows = [["".join(cell.itertext()) for cell in row] for row in view.findall("table/tbody/tr")]
-    assert rows == [["factor", f"2 {size}", size], [label, f"{size}^2", "0"], ["checks", "1", "0"]]
+    assert rows == [
+        ["factor", f"2 {size}", size, "1"],
+        [label, f"{size}^2", "0", "1"],
+        ["checks", "1", "0", "1"],
+    ]
     assert view.findtext("p/code") == f"{size} = 3"
     assert escape(label) in html and escape(size) in html
     assert str(cost) == plain and repr(cost) == representation

@@ -14,7 +14,13 @@ class CostModel(Protocol):
     def name(self) -> str: ...
 
     def estimate(
-        self, flops: int | float, operand_bytes: int, instructions: int
+        self,
+        flops: int | float,
+        operand_bytes: int,
+        instructions: int,
+        *,
+        depth: float = 0,
+        kernel_flops: tuple[tuple[str, float], ...] = (),
     ) -> float | Fraction:
         """A finite, nonnegative estimate for a fragment's work."""
         ...
@@ -33,29 +39,76 @@ class TargetProfile:
     flops_per_second: float
     bytes_per_second: float
     instruction_seconds: float = 0.0
+    depth_seconds: float = 0.0
+    kernel_rates: tuple[tuple[str, float], ...] = ()
+    device: str | None = None
+    dtype: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("Give the target profile a name")
-        for field in ("flops_per_second", "bytes_per_second", "instruction_seconds"):
+        for field in (
+            "flops_per_second",
+            "bytes_per_second",
+            "instruction_seconds",
+            "depth_seconds",
+        ):
             rate = getattr(self, field)
             if isinstance(rate, bool) or not isinstance(rate, Real):
                 raise ValueError(f"Target {field} must be a finite real number")
             rate = float(rate)
             if not isfinite(rate):
                 raise ValueError(f"Target {field} must be a finite real number")
-            if field == "instruction_seconds" and rate < 0:
+            if field.endswith("seconds") and rate < 0:
                 raise ValueError("Target instruction latency must be nonnegative")
-            if field != "instruction_seconds" and rate <= 0:
+            if not field.endswith("seconds") and rate <= 0:
                 raise ValueError("Target throughput and bandwidth must be finite and positive")
             object.__setattr__(self, field, rate)
 
-    def estimate(self, flops: int | float, operand_bytes: int, instructions: int) -> Fraction:
-        """Seconds for arithmetic, logical array traffic and instruction latency."""
+        rates = {}
+        for category, rate in self.kernel_rates:
+            if not isinstance(category, str) or not category or category in rates:
+                raise ValueError("Kernel classes must have distinct nonempty names")
+            if (
+                isinstance(rate, bool)
+                or not isinstance(rate, Real)
+                or not isfinite(rate)
+                or rate <= 0
+            ):
+                raise ValueError("Kernel throughput must be finite and positive")
+            rates[category] = float(rate)
+        object.__setattr__(self, "kernel_rates", tuple(sorted(rates.items())))
+        for field in ("device", "dtype"):
+            value = getattr(self, field)
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"Target {field} must be a string")
+
+    def estimate(
+        self,
+        flops: int | float,
+        operand_bytes: int,
+        instructions: int,
+        *,
+        depth: float = 0,
+        kernel_flops: tuple[tuple[str, float], ...] = (),
+    ) -> Fraction:
+        """Add class arithmetic, logical traffic, dispatch and sequential-step latency.
+
+        Missing classes use ``flops_per_second``. Rates use the same scalar
+        multiply-add convention as kernel declarations, not hardware peak FLOP/s.
+        """
+        rates = dict(self.kernel_rates)
+        classified = sum(amount for _, amount in kernel_flops)
+        arithmetic = Fraction(flops - classified) / Fraction(self.flops_per_second)
+        arithmetic += sum(
+            Fraction(amount) / Fraction(rates.get(category, self.flops_per_second))
+            for category, amount in kernel_flops
+        )
         return (
-            Fraction(flops) / Fraction(self.flops_per_second)
+            arithmetic
             + Fraction(operand_bytes) / Fraction(self.bytes_per_second)
             + instructions * Fraction(self.instruction_seconds)
+            + Fraction(depth) * Fraction(self.depth_seconds)
         )
 
 

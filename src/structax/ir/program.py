@@ -181,5 +181,5 @@ class Program:
     @property
     def work(self) -> Work:
         """The total work, with an instruction inside a region counted once for each
-        time the region runs."""
+        time the region runs; depth follows the region's sequential steps."""
         return sum((instruction.work for instruction in self.body), Work())

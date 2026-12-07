@@ -92,8 +92,22 @@ def _cg_regions(action, b, precondition=None, *, max_iterations, **options):
     steps = Poly.symbol("k", int(max_iterations))
     parameters = ((b, shape[:1]),)
     return (
-        RegionArgument(0, "action", parameters, (steps + 1) * columns, independent_columns=True),
-        RegionArgument(2, "precondition", parameters, steps * columns, independent_columns=True),
+        RegionArgument(
+            0,
+            "action",
+            parameters,
+            (steps + 1) * columns,
+            independent_columns=True,
+            depth_times=steps + 1,
+        ),
+        RegionArgument(
+            2,
+            "precondition",
+            parameters,
+            steps * columns,
+            independent_columns=True,
+            depth_times=steps,
+        ),
     )
 
 
@@ -348,7 +362,7 @@ def pivoted_cholesky(action: Action, diagonal: Array, *, rank: int) -> Any:
 
 def _map_regions(function, *arrays, count):
     parameters = tuple((array, array.shape[1:]) for array in arrays)
-    return (RegionArgument(0, "function", parameters, count),)
+    return (RegionArgument(0, "function", parameters, count, depth_times=int(count != 0)),)
 
 
 def _mapped_types(function, *arrays, count):
@@ -390,9 +404,21 @@ def _minres_regions(action, b, precondition=None, *, max_iterations, **options):
     steps = Poly.symbol("k", int(max_iterations))
     parameters = ((b, b.shape[:1]),)
     return (
-        RegionArgument(0, "action", parameters, (steps + 1) * columns, independent_columns=True),
         RegionArgument(
-            2, "precondition", parameters, (steps + 1) * columns, independent_columns=True
+            0,
+            "action",
+            parameters,
+            (steps + 1) * columns,
+            independent_columns=True,
+            depth_times=steps + 1,
+        ),
+        RegionArgument(
+            2,
+            "precondition",
+            parameters,
+            (steps + 1) * columns,
+            independent_columns=True,
+            depth_times=steps + 1,
         ),
     )
 
@@ -469,8 +495,10 @@ def _lsmr_regions(action, adjoint, b, *, columns, max_iterations, **options):
     count = prod(b.shape[1:])
     steps = Poly.symbol("k", int(max_iterations))
     return (
-        RegionArgument(0, "action", ((b, (columns,)),), (steps + 1) * count),
-        RegionArgument(1, "adjoint", ((b, b.shape[:1]),), (steps + 2) * count),
+        RegionArgument(0, "action", ((b, (columns,)),), (steps + 1) * count, depth_times=steps + 1),
+        RegionArgument(
+            1, "adjoint", ((b, b.shape[:1]),), (steps + 2) * count, depth_times=steps + 2
+        ),
     )
 
 
@@ -608,8 +636,10 @@ def _lobpcg_regions(action, start, precondition=None, *, max_iterations, **optio
     steps = Poly.symbol("k", int(max_iterations))
     parameters = ((start, (n,)),)
     return (
-        RegionArgument(0, "action", parameters, 2 * count + min(n, 2 * count) * steps),
-        RegionArgument(2, "precondition", parameters, count * steps),
+        RegionArgument(
+            0, "action", parameters, 2 * count + min(n, 2 * count) * steps, depth_times=2 + steps
+        ),
+        RegionArgument(2, "precondition", parameters, count * steps, depth_times=steps),
     )
 
 
@@ -680,7 +710,11 @@ def _tridiagonal_regions(action, starts, *, steps):
         raise ValueError("Lanczos steps must be an integer") from None
     if isinstance(steps, (bool, np.bool_)) or not 1 <= count <= int(n):
         raise ValueError("Lanczos needs an integer number of steps between one and n")
-    return (RegionArgument(0, "action", ((starts, (n,)),), steps * m, independent_columns=True),)
+    return (
+        RegionArgument(
+            0, "action", ((starts, (n,)),), steps * m, independent_columns=True, depth_times=steps
+        ),
+    )
 
 
 def _tridiagonal_flops(action, starts, *, steps):

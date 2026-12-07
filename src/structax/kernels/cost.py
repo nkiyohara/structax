@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import total_ordering
 from html import escape
-from math import log2
+from math import ceil, log2
 from numbers import Number
 from operator import index
 from typing import Any
@@ -23,13 +23,15 @@ from typing import Any
 class _Log2:
     terms: tuple
     measured: float = field(compare=False)
+    ceiling: bool = False
 
     @property
     def size(self):
         return Poly(self.terms, self.measured)
 
     def __str__(self):
-        return f"log₂({self.size})"
+        text = f"log₂({self.size})"
+        return f"⌈{text}⌉" if self.ceiling else text
 
 
 def _atom_order(power):
@@ -50,7 +52,8 @@ def _constant_value(terms):
             size = _constant_value(atom.terms)
             if size is None:
                 return None
-            coefficient *= log2(size) ** exponent
+            logarithm = log2(size)
+            coefficient *= (ceil(logarithm) if atom.ceiling else logarithm) ** exponent
         total += coefficient
     return total
 
@@ -81,17 +84,22 @@ class Poly:
         return cls(((((name, 1),), Fraction(1)),), value)
 
     @classmethod
-    def log2(cls, size: "Poly | int") -> "Poly":
+    def log2(cls, size: "Poly | int", *, ceiling: bool = False) -> "Poly":
         """The factor log₂ of a size, kept as one atom that remembers the size inside
         it, so that naming the size's atoms renames them inside the logarithm too:
-        `n log₂(n)`, not `n log₂($0)`."""
+        `n log₂(n)`, not `n log₂($0)`. With ``ceiling=True``, count whole
+        parallel levels using ⌈log₂(n)⌉, including non-power-of-two sizes."""
         size = cls.constant(size)
         measured = log2(size.value)
+        if ceiling:
+            measured = ceil(measured)
         if len(size.terms) == 1 and not size.terms[0][0]:
             number = log2(size.terms[0][1])
+            if ceiling:
+                number = float(ceil(number))
             if number.is_integer():
                 return cls(cls.constant(int(number)).terms, measured)
-        return cls.symbol(_Log2(size.terms, size.value), measured)
+        return cls.symbol(_Log2(size.terms, size.value, ceiling), measured)
 
     @classmethod
     def _collect(cls, terms, value):
@@ -169,7 +177,7 @@ class Poly:
             term = Poly.constant(coefficient)
             for atom, exponent in monomial:
                 if isinstance(atom, _Log2):
-                    factor = Poly.log2(atom.size.substitute(mapping))
+                    factor = Poly.log2(atom.size.substitute(mapping), ceiling=atom.ceiling)
                 else:
                     value = mapping.get(atom, atom)
                     factor = (
@@ -234,13 +242,51 @@ class Poly:
 
 @dataclass(frozen=True)
 class Work:
-    """Flops spent and entries held by one piece of work."""
+    """Arithmetic, stored entries and sequential depth of one piece of work.
+
+    Empty work has zero depth. Numerical kernels normally cost one step; sequential
+    composition adds steps, while independent batches share their body's depth.
+    ``kernel_flops`` partitions arithmetic by throughput class, as immutable pairs.
+    """
 
     flops: Poly | int = 0
     memory: Poly | int = 0
+    depth: Poly | int | None = None
+    kernel_flops: tuple[tuple[str, Poly], ...] = ()
+
+    def __post_init__(self):
+        if self.depth is None:
+            object.__setattr__(self, "depth", int(self.flops != 0 or self.memory != 0))
+        for name in ("flops", "memory", "depth"):
+            object.__setattr__(self, name, Poly.constant(getattr(self, name)))
+        classes = {}
+        for name, amount in self.kernel_flops:
+            classes[name] = classes.get(name, Poly.constant(0)) + amount
+        remainder = self.flops - sum(classes.values(), Poly.constant(0))
+        if remainder.terms:
+            classes["other"] = classes.get("other", Poly.constant(0)) + remainder
+        object.__setattr__(
+            self,
+            "kernel_flops",
+            tuple(sorted((name, amount) for name, amount in classes.items() if amount != 0)),
+        )
+
+    def substitute(self, mapping):
+        """Rename all symbolic dimensions, including depth and class arithmetic."""
+        return Work(
+            self.flops.substitute(mapping),
+            self.memory.substitute(mapping),
+            self.depth.substitute(mapping),
+            tuple((name, amount.substitute(mapping)) for name, amount in self.kernel_flops),
+        )
 
     def __add__(self, other: "Work") -> "Work":
-        return Work(self.flops + other.flops, self.memory + other.memory)
+        return Work(
+            self.flops + other.flops,
+            self.memory + other.memory,
+            self.depth + other.depth,
+            self.kernel_flops + other.kernel_flops,
+        )
 
 
 @dataclass(frozen=True)
@@ -275,14 +321,16 @@ class Cost:
             return str(poly)
 
         for name, work in (("factor", self.factor), *self.queries.items(), ("checks", self.checks)):
-            yield name, total(work.flops), total(work.memory)
+            yield name, total(work.flops), total(work.memory), total(work.depth)
 
     def _size_bindings(self) -> str:
         return ", ".join(f"{name} = {n}" for name, n in sorted(self.sizes.items()))
 
     def __str__(self) -> str:
-        table = ["stage | flops | stored entries"]
-        table.extend(f"{name} | {flops} | {memory}" for name, flops, memory in self._rows())
+        table = ["stage | flops | stored entries | depth"]
+        table.extend(
+            f"{name} | {flops} | {memory} | {depth}" for name, flops, memory, depth in self._rows()
+        )
         if self.sizes:
             table.append(self._size_bindings())
         return "\n".join(table)
@@ -291,8 +339,9 @@ class Cost:
         """Show the cost by stage in a notebook."""
         rows = "".join(
             f'<tr><th scope="row" style="text-align:left;font-weight:normal">{escape(name)}</th>'
-            f"<td><code>{escape(flops)}</code></td><td><code>{escape(memory)}</code></td></tr>"
-            for name, flops, memory in self._rows()
+            f"<td><code>{escape(flops)}</code></td><td><code>{escape(memory)}</code></td>"
+            f"<td><code>{escape(depth)}</code></td></tr>"
+            for name, flops, memory, depth in self._rows()
         )
         sizes = f"<p>Sizes <code>{escape(self._size_bindings())}</code></p>" if self.sizes else ""
         return (
@@ -300,5 +349,6 @@ class Cost:
             '<thead style="border-bottom:1px solid currentColor"><tr>'
             '<th scope="col" style="text-align:left">Stage</th>'
             '<th scope="col">Flops</th><th scope="col">Stored entries</th>'
+            '<th scope="col">Depth</th>'
             f"</tr></thead><tbody>{rows}</tbody></table>{sizes}</div>"
         )

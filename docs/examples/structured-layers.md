@@ -50,12 +50,12 @@ print(sx.cost(queries, limits=limits))
 ```
 
 ```text
-stage | flops | stored entries
-factor | 470741 | 50168
-logdet(K[0]) | 256 | 216
-logdet(K[1]) | 33 | 31
-diagonal(inv(K[0])) | 77873542 | 26028
-checks | 0 | 0
+stage | flops | stored entries | depth
+factor | 470741 | 50168 | 43
+logdet(K[0]) | 256 | 216 | 24
+logdet(K[1]) | 33 | 31 | 15
+diagonal(inv(K[0])) | 77873542 | 26028 | 38
+checks | 0 | 0 | 0
 ```
 
 **What Structax did.** In the cost table, `K[0]` is $I + L$ and `K[1]` is $L_S$. By the
@@ -278,14 +278,14 @@ for gram in (Z.H @ Z, sx.hadamard(A.H @ A, B.H @ B)):
 
 ```text
 (60000, 16)
-stage | flops | stored entries
-factor | 0 | 0
-apply(K, y) | 269890 | 9420
-checks | 0 | 0
-stage | flops | stored entries
-factor | 264256 | 17025
-apply(K, y) | 4112 | 288
-checks | 0 | 0
+stage | flops | stored entries | depth
+factor | 0 | 0 | 0
+apply(K, y) | 269890 | 9420 | 29
+checks | 0 | 0 | 0
+stage | flops | stored entries | depth
+factor | 264256 | 17025 | 8
+apply(K, y) | 4112 | 288 | 3
+checks | 0 | 0 | 0
 ```
 
 **What Structax did.** Both forms give the same $16 \times 16$ Gram matrix without

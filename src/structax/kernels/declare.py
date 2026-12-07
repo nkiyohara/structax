@@ -21,13 +21,16 @@ _emit = None
 class RegionArgument(NamedTuple):
     """A function a kernel takes, as a region: where it is in the arguments,
     what its parameters look like, and how many times the kernel runs it.
-    `independent_columns` marks actions a fusion may pack across queries."""
+    `independent_columns` marks actions a fusion may pack across queries.
+    `depth_times` is the sequential invocation count, defaulting to `times`;
+    independent maps set it to one while their arithmetic repeats `times` times."""
 
     position: int
     name: str
     parameters: tuple[tuple[Any, tuple[int | Poly, ...]], ...]
     times: int | Poly
     independent_columns: bool = False
+    depth_times: int | Poly | None = None
 
 
 def _no_regions(*inputs, **static):
@@ -119,7 +122,37 @@ def describe(op: str, *inputs, default_dtype=None, **static):
         memory = sum(prod(shape) for shape, _ in types)
     else:
         memory = declared.memory(*inputs, **static)
-    return types, Work(Poly.constant(flops), Poly.constant(memory))
+    nested = Work()
+    region_depth = Poly.constant(0)
+    region_steps = Poly.constant(0)
+    for spec in declared.regions(*inputs, **static):
+        if spec.position >= len(inputs) or inputs[spec.position] is None:
+            continue
+        region = inputs[spec.position]
+        body = sum((ins.work for ins in region.body), Work())
+        nested += Work(
+            body.flops * spec.times,
+            0,
+            0,
+            tuple((name, amount * spec.times) for name, amount in body.kernel_flops),
+        )
+        times = spec.times if spec.depth_times is None else spec.depth_times
+        region_depth += body.depth * times
+        region_steps = max(region_steps, Poly.constant(times))
+    own_flops = flops - nested.flops
+    if own_flops != 0:
+        region_depth += region_steps
+    depth = (
+        declared.depth(*inputs, **static)
+        if declared.depth is not None
+        else region_depth
+        if declared.regions is not _no_regions
+        else int(flops != 0 or memory != 0)
+    )
+    category = declared.kernel_class
+    category = category(*inputs, **static) if callable(category) else category
+    classes = (*nested.kernel_flops, (category, Poly.constant(own_flops)))
+    return types, Work(flops, memory, depth, classes)
 
 
 def _validate_keys(name, inputs, positions):
@@ -137,13 +170,18 @@ def kernel(
     flops: Callable[..., Any],
     memory: Callable[..., Any] | None = None,
     kind: Literal["factorization", "iteration"] | None = None,
+    depth: Callable[..., Any] | None = None,
+    kernel_class: str | Callable[..., str] = "other",
     regions: Callable[..., tuple[RegionArgument, ...]] | None = None,
     per_column_status: bool = False,
 ) -> Callable[[Callable], Callable]:
     """Declare the function below as a kernel, using its function name by default.
 
     `result` gives the shapes and dtypes of the outputs from those of the arguments;
-    `flops` and `memory` give the cost from the same. The body of the decorated
+    `flops`, `memory` and optional `depth` give the cost from the same.
+    Default depth is one for work, zero for views, and the sequential region depth
+    for kernels with regions. `kernel_class` names a throughput class (or computes
+    one from shapes); nested region arithmetic keeps its original classes. The body of the decorated
     function is never run: on arrays the call goes to the backend's routine of the
     same name, and on `ir.Value`s it emits an instruction into the current builder.
     `kind` marks a kernel as a factorization or an iteration; a pullback may not
@@ -202,6 +240,7 @@ def kernel(
             return routine(*inputs, **static)
 
         call.result, call.flops, call.memory, call.kind = result, flops, memory, kind
+        call.depth, call.kernel_class = depth, kernel_class
         call.key_positions = key_positions
         call.regions = _no_regions if regions is None else regions
         call.per_column_status = per_column_status
@@ -254,7 +293,9 @@ def elementwise(name: str, arity: int) -> Callable[..., Any]:
         pass
 
     declared.__name__ = name
-    return kernel(result=output, flops=lambda *args: prod(output(*args)[0]))(declared)
+    return kernel(
+        result=output, flops=lambda *args: prod(output(*args)[0]), kernel_class="elementwise"
+    )(declared)
 
 
 def broadcast(*shapes):

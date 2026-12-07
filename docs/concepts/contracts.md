@@ -93,7 +93,10 @@ for examples.
 
         Plans are cached by structure, so a plan is built once and reused for new values,
         under `jax.jit` and in loops. Every randomized method and `sample` takes an
-        explicit key, and the same key gives the same draws.
+        explicit key, and the same key gives the same draws. This is the default
+        `tune=False` contract. Explicit `plan(..., tune=True)` benchmarks concrete
+        inputs and records its measurements; it does not change static planning or
+        its cache. Tune outside compiled or differentiated functions.
 
 Every rule behind these contracts states an identity, and each one cites a Lean 4
 theorem: see [Lean proofs](lean-proofs.md) and the full

@@ -409,7 +409,11 @@ def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_
     # leading entry. The flip also stores n-1 entries. The result gates a real spectrum.
     hermitian_check = kernels.Work(3 * (n - 1) + 4, 3 * (n - 1) + 5)
     real_spectrum = kernels.Work(n, n)
-    assert verified.work == plain.work + hermitian_check + real_spectrum
+    expected = plain.work + hermitian_check + real_spectrum
+    assert verified.work.flops == expected.flops
+    assert verified.work.memory == expected.memory
+    assert verified.work.depth > plain.work.depth
+    assert dict(verified.work.kernel_flops)["fft"] == dict(plain.work.kernel_flops)["fft"]
     assert ("M", sx.hermitian) in cg.verified
     assert cg.cost().factor == preparation + verified.work
     assert "diagonalize_circulant  (M)" in cg.explain()

@@ -784,10 +784,7 @@ def cost(
 
     def work(instructions):
         amount = sum((ins.work for ins in program.body if ins in instructions), Work())
-        return Work(
-            Poly.constant(amount.flops).substitute(axes),
-            Poly.constant(amount.memory).substitute(axes),
-        )
+        return amount.substitute(axes)
 
     checks = set(assembled.checks)
     factor = instructions(factor_results) - checks

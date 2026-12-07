@@ -45,22 +45,33 @@ def assemble_feasible(graph, choice):
     if limits.flops is None and limits.memory is None:
         return assemble(with_selected_methods(graph, choice), choice)
 
-    # Work limits apply to the final instructions, including independent checks and
-    # shared calls. Enumerate candidate policies in the same order as extraction.
+    for assembled in feasible_candidates(graph, choice):
+        return assembled
+    raise planning_error(graph)
+
+
+def feasible_candidates(graph, choice=None):
+    """Yield policies in static cost order, enforcing limits before exposing a program.
+
+    Prefix partitions are disjoint. Enumeration is bounded by the same search budget
+    as extraction; callers can stop after their desired number of feasible policies.
+    """
+    limits = graph.limits
+    choice = extract(graph) if choice is None else choice
     uncapped = replace(graph, limits=replace(limits, flops=None, memory=None))
     pending = [((), 0, uncapped, choice)]
     partitions = 1
     first = None
+    feasible = False
     while pending:
         _, _, region, choice = heappop(pending)
         assembled = assemble(with_selected_methods(uncapped, choice), choice)
         if first is None:
             first = assembled
         if not exceeds_work_limits(limits, assembled.program.work):
-            return replace(assembled, graph=with_selected_methods(graph, choice))
+            feasible = True
+            yield replace(assembled, graph=with_selected_methods(graph, choice))
 
-        # Each remaining policy first differs from this one at some selected goal.
-        # Fix earlier choices in the prefix; the partitions are disjoint.
         prefix = dict(region.candidates)
         for goal, step in choice.items():
             group = prefix[goal]
@@ -73,13 +84,15 @@ def assemble_feasible(graph, choice):
             if partitions > limits.budget:
                 raise SearchBudgetExceeded(
                     "plan",
-                    "checking work limits",
-                    (f"search budget {limits.budget} exhausted before proving optimality",),
-                    ("increase Limits.budget",),
+                    "enumerating feasible policies",
+                    (f"search budget {limits.budget} exhausted",),
+                    ("increase Limits.budget or reduce tune_candidates",),
                 )
             if (alternate := select(branch)) is not None:
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
-    raise planning_error(graph, work=first.program.work)
+
+    if not feasible:
+        raise planning_error(graph, work=first.program.work)
 
 
 def total(graph: Graph, choice: dict[Goal, Candidate]) -> Work:

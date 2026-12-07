@@ -97,11 +97,11 @@ print(sx.plan(queries).cost())
 
 ```text
 OK OK
-stage | flops | stored entries
-factor | 35672 | 12185
-solve(K, y) | 8195 | 3645
-logdet(K) | 2044 | 1041
-checks | 23553 | 10075
+stage | flops | stored entries | depth
+factor | 35672 | 12185 | 27
+solve(K, y) | 8195 | 3645 | 33
+logdet(K) | 2044 | 1041 | 30
+checks | 23553 | 10075 | 76
 ```
 
 The only matrix formed is the $r \times r$ capacitance matrix, and its Cholesky factor

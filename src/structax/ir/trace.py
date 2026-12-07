@@ -305,11 +305,19 @@ def operand_bytes(value):
     return 0 if value.dtype == "key" else prod(map(int, value.shape)) * value.dtype.itemsize
 
 
-def estimated_seconds(target, flops, operand_bytes, instructions):
+def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
     """An exact nonnegative score, so rounding in the search cannot invalidate pruning."""
     if target is None:
         return 0
-    value = target.estimate(getattr(flops, "value", flops), operand_bytes, instructions)
+    value = target.estimate(
+        getattr(flops, "value", flops),
+        operand_bytes,
+        instructions,
+        depth=getattr(depth, "value", depth),
+        kernel_flops=tuple(
+            (name, getattr(amount, "value", amount)) for name, amount in kernel_flops
+        ),
+    )
     try:
         if isinstance(value, (bool, np.bool_)):
             raise TypeError("Expected seconds")
@@ -343,7 +351,9 @@ def target_time(target, body, work):
                     events += int(spec.times) * nested_events
         return traffic, events
 
-    return estimated_seconds(target, work.flops, *counts(body))
+    return estimated_seconds(
+        target, work.flops, *counts(body), depth=work.depth, kernel_flops=work.kernel_flops
+    )
 
 
 def fragment(body, values, arguments, checks, default_dtype, target=None):

@@ -59,10 +59,12 @@ nav = [
   ] },
 ]
 extra_css = [
+  "stylesheets/versions.css",
   "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css",
   "stylesheets/extra.css",
 ]
 extra_javascript = [
+  "javascripts/versions.js",
   "javascripts/katex.js",
   "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js",
   "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js",

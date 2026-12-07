@@ -23,6 +23,7 @@ def _product_shape(a, b):
 @kernel(
     result=lambda a, b: (_product_shape(a, b), None),
     flops=lambda a, b: prod(_product_shape(a, b)) * a.shape[-1],
+    kernel_class=lambda a, b: "gemv" if len(b.shape) == 1 else "gemm",
 )
 def matmul(a: Array, b: Array) -> Array:
     """`a @ b`."""
@@ -57,6 +58,7 @@ def pivots_to_permutation(pivots: Array) -> Array:
 @kernel(
     result=lambda a, b, **_: (b.shape, inexact(a, b)),
     flops=lambda a, b, **_: a.shape[0] ** 2 * _columns(b),
+    kernel_class="trsm",
 )
 def solve_triangular(
     a: Array, b: Array, *, lower: bool, unit: bool = False, orientation: str = "plain"

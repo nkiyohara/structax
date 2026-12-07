@@ -11,8 +11,6 @@ from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, lru_cache
 from html import escape
 from inspect import signature
-from numbers import Integral
-from statistics import median
 from sys import _getframe
 from time import perf_counter
 from typing import Any, TypeAlias, TypeVar, overload
@@ -27,14 +25,23 @@ from .backends.base import Backend
 from .errors import PlanningError, SearchBudgetExceeded
 from .fields import map_container
 from .ir import Program, Region, Value, run
-from .ir.trace import project
+from .ir.trace import project, target_time
 from .kernels.cost import Cost
 from .limits import Limits, TargetProfile
 from .methods import Method
 from .operators import Dense, Factored, Operator
 from .planner import report
 from .planner.assemble import Assembled
-from .planner.extract import assemble_feasible, extract
+from .planner.autotune import (
+    CandidateTiming,
+    StageTelemetry,
+    TuningResult,
+    array_device,
+    measure,
+    require_concrete,
+    validate_count,
+)
+from .planner.extract import assemble_feasible, extract, feasible_candidates
 from .planner.forward import Forward
 from .planner.goals import Candidate, Goal, Graph, RewriteStep, operand, require_query
 from .planner.pullback import Reverse
@@ -58,80 +65,112 @@ _inspection: ContextVar["InspectionReport | None"] = ContextVar("structax_inspec
 def calibrate_target(
     *,
     backend: str | None = None,
+    device: Any = None,
     dtype: Any = None,
     name: str | None = None,
     size: int = 256,
     repeats: int = 5,
 ) -> TargetProfile:
-    """Measure arithmetic, array traffic and dispatch rates on the active backend.
+    """Measure kernel classes, traffic and sequential dispatch on a selected device.
 
-    Uses deterministic square arrays, one warmup and median synchronized timings.
-    Rates describe these small operations on the backend's default device; they
-    vary with hardware load. Pass the result to `Limits(target=profile)` explicitly.
+    Arrays are deterministic; each operation is warmed up and synchronized. With no
+    device, respect the backend's active default device. Rates describe eager kernels
+    at this size, including their launch overhead, and vary with hardware load.
+    No global backend, device or planning settings are changed.
     """
-    for setting, value, minimum in (("size", size, 8), ("repeats", repeats, 1)):
-        if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-            raise ValueError(f"{setting} must be an integer >= {minimum}")
-    size, repeats = int(size), int(repeats)
+    size = validate_count("size", size, minimum=8)
+    repeats = validate_count("repeats", repeats)
     if backend is not None and backend not in ("jax", "numpy", "torch"):
         raise ValueError('backend must be "jax", "numpy" or "torch"')
     selected = backend_of() if backend is None else by_name(backend)
-    dtype = selected.default_dtype if dtype is None else canonical_dtype(dtype)
-    dtype = np.dtype(dtype)
+    dtype = np.dtype(selected.default_dtype if dtype is None else canonical_dtype(dtype))
     if dtype.kind not in "fc":
         raise TypeError("calibrate_target needs a floating or complex dtype")
     if name is not None and (not isinstance(name, str) or not name.strip()):
         raise ValueError("Give the target profile a name")
+    host = np.arange(size * size, dtype=np.float64).reshape(size, size)
+    host = ((host % 17 - 8) / (32 * size) + np.eye(size)).astype(dtype)
     if selected.name == "torch":
         import torch
 
-        array = torch.ones((size, size), dtype=getattr(torch, dtype.name))
+        selected_device = torch.get_default_device() if device is None else torch.device(device)
+        array = torch.as_tensor(host, dtype=getattr(torch, dtype.name), device=selected_device)
         tiny = torch.ones((1,), dtype=array.dtype, device=array.device)
+        vector = torch.ones(size, dtype=array.dtype, device=array.device)
+        triangle = torch.tril(array)
         copy = array.clone
 
-        def synchronize(value):
-            if value.is_cuda:
-                torch.cuda.synchronize(value.device)
+        def fft():
+            return torch.fft.fft(vector)
 
+        def trsm():
+            return torch.linalg.solve_triangular(triangle, array, upper=False)
+
+        device_name = str(array.device)
     elif selected.name == "jax":
         import jax
         import jax.numpy as jnp
+        import jax.scipy.linalg as jsl
 
         if jax.dtypes.canonicalize_dtype(dtype) != dtype:
             raise ValueError("Enable JAX x64 or choose a dtype supported by the active JAX mode")
-        array = jnp.ones((size, size), dtype=dtype)
-        tiny = jnp.ones((1,), dtype=dtype)
+        if isinstance(device, str):
+            platform, _, ordinal = device.partition(":")
+            device = jax.devices(platform)[int(ordinal or 0)]
+        array = jax.device_put(host, device=device) if device is not None else jnp.asarray(host)
+        tiny = jnp.ones((1,), dtype=dtype, device=array.device)
+        vector = jnp.ones(size, dtype=dtype, device=array.device)
+        triangle = jnp.tril(array)
         copy = array.copy
 
-        def synchronize(value):
-            value.block_until_ready()
+        def fft():
+            return jnp.fft.fft(vector)
 
+        def trsm():
+            return jsl.solve_triangular(triangle, array, lower=True)
+
+        device_name = str(array.device)
     else:
-        array = np.ones((size, size), dtype=dtype)
-        tiny = np.ones((1,), dtype=dtype)
+        if device not in (None, "cpu"):
+            raise ValueError('NumPy supports device="cpu" only')
+        from scipy.linalg import solve_triangular
+
+        array, tiny, vector = host, np.ones(1, dtype=dtype), np.ones(size, dtype=dtype)
+        triangle = np.tril(array)
         copy = array.copy
 
-        def synchronize(value):
-            pass
+        def fft():
+            return np.fft.fft(vector)
 
-    def measure(operation, count=1):
-        synchronize(operation())
-        times = []
-        for _ in range(repeats):
-            start = perf_counter()
-            for _ in range(count):
-                synchronize(operation())
-            times.append((perf_counter() - start) / count)
-        return max(median(times), np.finfo(float).tiny)
+        def trsm():
+            return solve_triangular(triangle, array, lower=True, check_finite=False)
 
-    arithmetic = measure(lambda: array @ array)
-    traffic = measure(copy)
-    latency = measure(lambda: tiny + 1, count=16)
+        device_name = "cpu"
+
+    latency = measure(lambda: tiny + 1, repeats=repeats, count=16)
+    traffic = measure(copy, repeats=repeats)
+
+    # Subtract the separately priced dispatch floor; bound by measured time to
+    # avoid infinite rates when tiny operations are dominated by measurement noise.
+    def throughput(amount, operation):
+        seconds = measure(operation, repeats=repeats)
+        return amount / max(seconds - latency, seconds * 0.1)
+
+    rates = (
+        ("gemm", throughput(size**3, lambda: array @ array)),
+        ("gemv", throughput(size**2, lambda: array @ vector)),
+        ("fft", throughput(size * np.log2(size), fft)),
+        ("trsm", throughput(size**3, trsm)),
+        ("elementwise", throughput(size**2, lambda: array + array)),
+    )
     return TargetProfile(
-        name=name if name is not None else f"{selected.name} {dtype.name}",
-        flops_per_second=2 * size**3 / arithmetic,
+        name=name if name is not None else f"{selected.name} {device_name} {dtype.name}",
+        flops_per_second=dict(rates)["elementwise"],
         bytes_per_second=2 * size**2 * dtype.itemsize / traffic,
-        instruction_seconds=max(0.0, latency),
+        depth_seconds=latency,
+        kernel_rates=rates,
+        device=device_name,
+        dtype=dtype.name,
     )
 
 
@@ -251,13 +290,90 @@ def plan(
     limits: Limits = Limits(),
     check: bool = True,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
+    tune: bool = False,
+    tune_candidates: int = 5,
+    tune_repeats: int = 5,
 ) -> "Plan":
-    """The plan for queries of this structure. Use `names` to label operands in errors."""
+    """Plan statically, or explicitly measure feasible policies with ``tune=True``.
+
+    Tuning uses concrete arrays on their current backend/device, excludes warmup,
+    and chooses the smallest synchronized median execution time. It never changes
+    global settings or the static plan cache. Tune outside JAX transformations;
+    the returned plan can subsequently be closed over by ``jax.jit``.
+    """
+    if not isinstance(tune, bool):
+        raise TypeError("tune must be a bool")
     if not isinstance(queries, (Mapping, tuple, list)):
         require_query(queries)
     structure, arrays = split(queries)
     try:
-        return _compile(structure, rules, limits, check, by_name(structure.backend).default_dtype)
+        if not tune:
+            return _compile(
+                structure, rules, limits, check, by_name(structure.backend).default_dtype
+            )
+        tune_candidates = validate_count("tune_candidates", tune_candidates)
+        tune_repeats = validate_count("tune_repeats", tune_repeats)
+        require_concrete(arrays)
+        start = perf_counter()
+        # Prove there is a feasible static plan before doing any calibration work.
+        base = _compile.__wrapped__(
+            structure, rules, limits, check, by_name(structure.backend).default_dtype
+        )
+        numeric = next(
+            (a for a in arrays if canonical_dtype(a) != "key" and canonical_dtype(a).kind in "fc"),
+            None,
+        )
+        device = array_device(numeric) if numeric is not None else None
+        dtype = canonical_dtype(numeric) if numeric is not None else base.backend.default_dtype
+        target = (
+            limits.target
+            if limits.target is not None
+            else calibrate_target(
+                backend=structure.backend, device=device, dtype=dtype, size=64, repeats=tune_repeats
+            )
+        )
+        if limits.target is None:
+            limits = replace(limits, target=target)
+            base = _compile.__wrapped__(structure, rules, limits, check, base.backend.default_dtype)
+        inputs = strong_arrays(arrays, base.backend, structure)
+        timings, best, best_time = [], None, float("inf")
+        policies = feasible_candidates(base.graph)
+        for index in range(tune_candidates):
+            assembled = next(policies, None)
+            if assembled is None:
+                break
+            candidate = Plan(structure, assembled, rules, limits)
+            # Reject numerical failures on the supplied values before ranking time.
+            records, _ = candidate.call(*inputs)
+            valid = all(bool((status == 0).all()) for _, status, _ in records)
+            if not valid:
+                continue
+            seconds = measure(lambda: candidate.call(*inputs), repeats=tune_repeats)
+            work = candidate.program.work
+            timings.append(
+                CandidateTiming(
+                    index,
+                    tuple(r.name for r in candidate.rules_used),
+                    seconds,
+                    float(target_time(target, candidate.program.body, work)),
+                    work,
+                )
+            )
+            if seconds < best_time:
+                best, best_time = candidate, seconds
+        if best is None:
+            raise ValueError("No tuned candidate returned OK on the supplied values")
+        selected = min(timings, key=lambda entry: entry.seconds).index
+        tuning = TuningResult(
+            target,
+            tuple(timings),
+            selected,
+            tune_repeats,
+            perf_counter() - start,
+            str(device) if device is not None else getattr(target, "device", None) or "default",
+            str(dtype),
+        )
+        return replace(best, tuning=tuning)
     except PlanningError as error:
         if names and (graph := getattr(error, "_graph", None)) is not None:
             raise report.named_error(graph, error, _named_paths(graph, arrays, names)) from None
@@ -307,6 +423,7 @@ class Plan:
     assembled: Assembled
     rules: Rules
     limits: Limits
+    tuning: TuningResult | None = None
     backend: Backend = field(init=False)
     reverse: Reverse = field(init=False)
     forward: Forward = field(init=False)
@@ -325,6 +442,25 @@ class Plan:
         object.__setattr__(
             self, "call", backend.implicit(self._primal, vjp=reverse.backward, jvp=forward.tangent)
         )
+
+    @cached_property
+    def telemetry(self) -> tuple[StageTelemetry, ...]:
+        """Immutable stage work; tuning additionally reports planning and execution time.
+
+        Static planning never reads a clock. Stage work is available during tracing;
+        measured execution is the whole program, so stage times remain unspecified.
+        """
+        cost = self.cost()
+        stages = [
+            StageTelemetry("factor", cost.factor),
+            *(StageTelemetry(name, work) for name, work in cost.queries.items()),
+            StageTelemetry("check", cost.checks),
+        ]
+        if self.tuning is not None:
+            stages.insert(0, StageTelemetry("plan", seconds=self.tuning.plan_seconds))
+            selected = next(t for t in self.tuning.candidates if t.index == self.tuning.selected)
+            stages.append(StageTelemetry("execute", self.program.work, selected.seconds))
+        return tuple(stages)
 
     @property
     def program(self) -> Program:

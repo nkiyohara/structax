@@ -249,11 +249,11 @@ logdet(K)
       cholesky  (within K)  [shared]
       logdet_congruent  (within K)
         logabsdet_leaf  (within K)
-stage | flops | stored entries
-factor | 82667862 | 1308675
-solve(K, y) | 1341317 | 59291
-logdet(K) | 336 | 213
-checks | 3390112 | 770192
+stage | flops | stored entries | depth
+factor | 82667862 | 1308675 | 11
+solve(K, y) | 1341317 | 59291 | 31
+logdet(K) | 336 | 213 | 23
+checks | 3390112 | 770192 | 73
 ```
 
 Both queries share one Cholesky factorization of the 64 × 64 core: `woodbury` for the

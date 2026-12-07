@@ -45,6 +45,8 @@ def _call_memory(x, *inputs, function, shape, **options):
 @kernel(
     result=lambda x, *inputs, shape, dtype, **_: (shape, dtype),
     flops=_call_work,
+    depth=lambda *args, **kwargs: 1,
+    kernel_class="other",
     memory=_call_memory,
 )
 def call(x, *inputs, function, shape, dtype): ...
