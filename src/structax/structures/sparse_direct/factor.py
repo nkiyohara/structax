@@ -6,7 +6,9 @@ from functools import lru_cache
 from typing import Any, ClassVar
 
 from ... import kernels as k
+from ...backends import canonical_dtype
 from ...checks import tolerance
+from ...errors import Unsupported
 from ...fields import static
 from ...ir import ask, check, guard, verify
 from ...kernels.declare import inexact
@@ -18,9 +20,11 @@ from ...operators import (
     Diagonal,
     Identity,
     Inverse,
+    Leaf,
     Operator,
     Permutation,
     Product,
+    Pseudoinverse,
     Selection,
     Sum,
     Zero,
@@ -31,23 +35,32 @@ from ...operators.builders import permutation_from_bijection
 from ...properties import hermitian, positive_definite
 from ...queries import (
     Apply,
+    LeastSquares,
     Query,
     SLogDet,
     diagonal,
     logabsdet,
+    lstsq,
+    solve,
     working_precision,
 )
 from ...rules import shapes
 from ...rules.core import (
+    Pullback,
+    derivative,
     factorization,
     properties_of,
     reduction,
     rewrite,
+    tangent,
 )
+from ...rules.derivatives import pseudoinverse_pullback
+from ...rules.tangents import pseudoinverse_tangent
 from .analysis import (
     _AMD,
     _ND,
     SparseOrdering,
+    SparseQRAnalysis,
     SparseTriangular,
     StaticSparse,
     _analyze,
@@ -56,10 +69,17 @@ from .analysis import (
     _pattern,
     _stack,
     analyze_sparse,
+    analyze_sparse_qr,
     static_sparse,
     stored_values,
 )
-from .kernels import _indices, _sparse_eliminate, _sparse_substitute
+from .kernels import (
+    _indices,
+    _sparse_eliminate,
+    _sparse_qr_apply,
+    _sparse_qr_factor,
+    _sparse_substitute,
+)
 
 _CHOL = "Golub & Van Loan, Matrix Computations, 4th ed., §4.2"
 
@@ -634,3 +654,167 @@ def inertia_from_congruence(a: Operator, forms: Any) -> Array:
     counts = [k.sum(k.astype(mask, dtype="index")) for mask in (real > 0, real < 0, k.eq(real, 0))]
     status = check(k.all(k.isfinite(values) & k.eq(k.imag(values), 0)))
     return guard(_stack(counts, values), status, basis_status)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SparseQR(Leaf):
+    """A full-rank sparse QR, retaining R and rotations rather than a dense Q.
+
+    ``analysis.permutation`` lists the original columns in factor order, so
+    A[:, permutation] = Q R. Orientations retain the same numeric factors.
+    """
+
+    upper: Array
+    cosine: Array
+    sine: Array
+    analysis: SparseQRAnalysis = static()
+
+    @property
+    def shape(self):
+        return self._size(self.analysis.size)
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.upper)
+
+    def triangle(self):
+        n = self.analysis.size[1]
+        return SparseTriangular(
+            self.upper, self.analysis.rows, self.analysis.cols, (n, n), lower=False
+        )
+
+    def basis(self, vector, *, adjoint):
+        dtype = inexact(self.upper, vector)
+        return _sparse_qr_apply(
+            k.astype(self.cosine, dtype=dtype),
+            k.astype(self.sine, dtype=dtype),
+            k.astype(vector, dtype=dtype),
+            analysis=self.analysis,
+            adjoint=adjoint,
+        )
+
+    def permute(self, vector, *, inverse=False):
+        order = self.analysis.permutation
+        if inverse:
+            order = tuple(_inverse_order(order))
+        return k.gather(vector, _indices(order, vector))
+
+    def matvec(self, vector):
+        conjugate = self.orientation in ("conjugate", "transpose")
+        vector = k.conj(vector) if conjugate else vector
+        if self.orientation in ("transpose", "adjoint"):
+            value = self.triangle().H.matvec(self.basis(vector, adjoint=True))
+            value = self.permute(value, inverse=True)
+        else:
+            value = self.basis(self.triangle().matvec(self.permute(vector)), adjoint=False)
+        return k.conj(value) if conjugate else value
+
+
+_sparse_qr_form = shapes.Shape(
+    "sparse QR", lambda a: (a,) if isinstance(a, SparseQR) else None, part_names=("factor",)
+)
+
+
+@factorization(
+    _sparse_qr_form,
+    proof="Structax.SparseQR.factorization",
+    reference="Golub & Van Loan, Matrix Computations, 4th ed., §5.1 and §6.5",
+)
+def sparse_qr(a: StaticSparse) -> Operator:
+    """Factor a tall pattern or the adjoint of a wide one by sparse unitary rotations."""
+    wide = a.shape[0] < a.shape[1]
+    design = a.H if wide else a
+    analysis = analyze_sparse_qr(design)
+    dtype = working_precision(design)
+    values = k.astype(stored_values(design, dtype=dtype), dtype=dtype)
+    # Ensure lazy NumPy and Torch registrations precede this private kernel.
+    _indices((), values)
+    upper, cosine, sine, valid = _sparse_qr_factor(values, analysis=analysis)
+    status = check(valid)
+    form = SparseQR(guard(upper, status), guard(cosine, status), guard(sine, status), analysis)
+    return form.H if wide else form
+
+
+def _qr_request(a):
+    return (shapes.Request(a, _sparse_qr_form),)
+
+
+@reduction(
+    LeastSquares,
+    batchable=True,
+    forms=_qr_request,
+    proof="Structax.SparseQR.least_squares",
+)
+def lstsq_sparse_qr(
+    a: StaticSparse | SparseQR, forms: Any, vector: Array, rtol: float | None, rank: int | None
+) -> Array:
+    """Solve with R and apply Q directly, retaining the same QR for adjoint queries."""
+    if rtol is not None or (rank is not None and rank != min(a.shape)):
+        raise Unsupported("sparse QR supports full rank without a singular-value cutoff")
+    dtype = working_precision(a, vector)
+    factor_dtype = working_precision(a)
+
+    def width(d):
+        return d.itemsize // (2 if d.kind == "c" else 1)
+
+    if isinstance(a, StaticSparse) and width(dtype) > width(factor_dtype):
+        # A wider RHS requires wider factor arithmetic too: otherwise the
+        # optimality check is evaluated more accurately than the saved QR.
+        promoted = replace(a, values=k.astype(a.values, dtype=dtype))
+        return ask(lstsq(promoted, vector, rank=rank), columns=True)
+    (form,) = forms
+    conjugate = form.orientation in ("conjugate", "transpose")
+    vector = k.conj(vector) if conjugate else vector
+    if form.orientation in ("transpose", "adjoint"):
+        coordinates = ask(solve(form.triangle().H, form.permute(vector)), columns=True)
+        value = form.basis(coordinates, adjoint=False)
+    else:
+        projected = form.basis(vector, adjoint=True)
+        coordinates = ask(solve(form.triangle(), projected), columns=True)
+        value = form.permute(coordinates, inverse=True)
+    value = k.conj(value) if conjugate else value
+    return guard(value, check(k.all(k.isfinite(value))))
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, SparseQR),
+    proof="Structax.SparseQR.least_squares",
+)
+def solve_sparse_qr(a: Inverse, vector: Array) -> Array:
+    """A square QR solves through the same checked least-squares route."""
+    return ask(lstsq(a.operand, vector), columns=True)
+
+
+def _sparse_pinv_query(query):
+    a = query.operator
+    if isinstance(a, Pseudoinverse) and isinstance(a.operand, (StaticSparse, SparseQR)):
+        return lstsq(a.operand, query.vector, rtol=a.rtol, rank=a.rank)
+    return None
+
+
+@derivative(
+    Apply,
+    where=lambda q: _sparse_pinv_query(q) is not None,
+    specializes=pseudoinverse_pullback,
+    via=_sparse_pinv_query,
+    proof="Structax.SparseQR.optimality_variation",
+)
+def sparse_pinv_pullback(query: Apply, value: Array, cotangent: Array, *, delegate) -> Pullback:
+    """Use the optimality derivative of the checked full-rank least-squares solve."""
+    back = delegate(value, cotangent)
+    scalar = None if back.scalar is None else lambda op: back.scalar(op.operand)
+    return Pullback(back.arguments, scalar)
+
+
+@tangent(
+    Apply,
+    where=lambda q: _sparse_pinv_query(q) is not None,
+    specializes=pseudoinverse_tangent,
+    via=_sparse_pinv_query,
+    proof="Structax.SparseQR.optimality_variation",
+)
+def sparse_pinv_tangent(query: Apply, value: Array, d: Any, *, delegate) -> Array:
+    """Differentiate the least-squares equation with the sparse QR held fixed."""
+    return delegate(value, lambda f: d(lambda q: f(_sparse_pinv_query(q))))

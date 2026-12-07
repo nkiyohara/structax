@@ -5,24 +5,32 @@ from ...errors import Unsupported
 from .analysis import (
     SparseAnalysis,
     SparseOrdering,
+    SparseQRAnalysis,
     SparseTriangular,
     StaticSparse,
     analyze_sparse,
+    analyze_sparse_qr,
     diagonal_static_sparse,
     static_sparse,
 )
 from .factor import (
     Inertia,
+    SparseQR,
     assemble_sparse_product,
     assemble_sparse_sum,
     inertia,
     inertia_from_congruence,
+    lstsq_sparse_qr,
     slogdet_sparse_triangular,
+    solve_sparse_qr,
     solve_sparse_triangular,
     sparse_cholesky,
     sparse_ldlt,
     sparse_ldlt_root,
     sparse_lu,
+    sparse_pinv_pullback,
+    sparse_pinv_tangent,
+    sparse_qr,
 )
 from .kernels import _register_sparse_backend
 from .selected_inverse import (
@@ -49,6 +57,11 @@ from .updates import (
 )
 
 rules = (
+    sparse_qr,
+    lstsq_sparse_qr,
+    solve_sparse_qr,
+    sparse_pinv_pullback,
+    sparse_pinv_tangent,
     assemble_sparse_sum,
     assemble_sparse_product,
     sparse_cholesky,
@@ -74,6 +87,14 @@ rules = (
 )
 
 __all__ = [
+    "SparseQR",
+    "SparseQRAnalysis",
+    "analyze_sparse_qr",
+    "sparse_qr",
+    "lstsq_sparse_qr",
+    "solve_sparse_qr",
+    "sparse_pinv_pullback",
+    "sparse_pinv_tangent",
     "SparseOrdering",
     "StaticSparse",
     "static_sparse",
