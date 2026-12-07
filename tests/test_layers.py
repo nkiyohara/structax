@@ -77,12 +77,7 @@ ALLOWED_CYCLE_EDGES = frozenset(
 
 # Ratchet allowlist of existing cross-package `_private` imports (excluding TYPE_CHECKING).
 # Promote shared helpers to public internal APIs instead of adding new entries here.
-ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
-    {
-        ("structax.hierarchical", "structax.operators.helpers", "_array"),
-        ("structax.hierarchical", "structax.operators.helpers", "_promote"),
-    }
-)
+ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _is_type_checking_guard(node: ast.AST) -> bool:
