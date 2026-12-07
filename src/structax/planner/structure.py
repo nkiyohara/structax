@@ -7,7 +7,7 @@ one matrix. The structure includes the backend, so a plan is never reused across
 backends.
 """
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any
 
@@ -15,7 +15,7 @@ import numpy as np
 
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
-from ..fields import array_leaves, is_structure, literal_key, map_leaves
+from ..fields import array_leaves, dataclass_fields, is_structure, literal_key, map_leaves
 from ..kernels import Poly
 from ..methods import Method
 from ..operators import Inverse, Operator
@@ -74,8 +74,12 @@ class Structure:
         return self._hash
 
     def __eq__(self, other):
+        if self is other:
+            return True
         if not isinstance(other, Structure):
             return NotImplemented
+        if self._hash != other._hash:
+            return False
         return self.backend == other.backend and self._tree_key == other._tree_key
 
 
@@ -195,7 +199,7 @@ def path(structure: Structure, operator: Any) -> str:
         elif isinstance(tree, (Operator, Method)):
             if _key(tree) == key:
                 yield name
-            for item in fields(tree):
+            for item in dataclass_fields(type(tree)):
                 if not item.metadata.get("static"):
                     yield from walk(getattr(tree, item.name), f"{name}.{item.name}")
         elif isinstance(tree, (tuple, list)):
@@ -217,7 +221,7 @@ def _key(tree):
     if isinstance(tree, (Operator, Query, Method)):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else _key)(getattr(tree, f.name))
-            for f in fields(tree)
+            for f in dataclass_fields(type(tree))
         )
     if isinstance(tree, (tuple, list)):
         return type(tree), tuple(map(_key, tree))

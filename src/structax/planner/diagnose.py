@@ -140,11 +140,7 @@ class _RequiredMethod:
 def method_probes(rules, *query_kinds):
     """Representative admissibility probes, or descriptions of required arguments."""
     kinds = dict.fromkeys(
-        r.method
-        for r in rules.of_kind("reduction")
-        if r.method not in (None, Method)
-        and r.query
-        and any(issubclass(q, r.query) for q in query_kinds)
+        r.method for r in rules.reductions_for(query_kinds) if r.method not in (None, Method)
     )
     for kind in kinds:
         required = tuple(

@@ -3,11 +3,17 @@
 from collections.abc import Mapping
 from copy import copy
 from dataclasses import field, fields, replace
-from functools import cached_property
+from functools import cache, cached_property
 from struct import pack
 from typing import Any
 
 import numpy as np
+
+
+@cache
+def dataclass_fields(cls):
+    """The immutable field descriptors of a dataclass, shared by traversals."""
+    return fields(cls)
 
 
 def static(**options: Any) -> Any:
@@ -58,7 +64,9 @@ class LiteralFields:
 
     @cached_property
     def _comparison_key(self):
-        return tuple(literal_key(getattr(self, f.name)) for f in fields(self) if f.compare)
+        return tuple(
+            literal_key(getattr(self, f.name)) for f in dataclass_fields(type(self)) if f.compare
+        )
 
     def __eq__(self, other):
         if type(self) is not type(other):
@@ -97,7 +105,7 @@ def map_nodes(tree, update):
             node,
             **{
                 f.name: map_nodes(getattr(node, f.name), update)
-                for f in fields(node)
+                for f in dataclass_fields(type(node))
                 if not f.metadata.get("static")
             },
         )
@@ -112,7 +120,7 @@ def map_leaves(tree, function, *, key_function=None, coordinate_function=None):
     def walk(node, path):
         if isinstance(node, Structured):
             changes = {}
-            for item in fields(node):
+            for item in dataclass_fields(type(node)):
                 if not item.metadata.get("static"):
                     child = getattr(node, item.name)
                     child_path = f"{path}.{item.name}"
