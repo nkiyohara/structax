@@ -12,7 +12,7 @@ import numpy as np
 
 from . import kernels
 from .answers import Status
-from .backends import canonical_dtype, register_kinds
+from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import within_tolerance
 from .errors import Unsupported
 from .fields import array_leaves, static
@@ -61,6 +61,9 @@ __all__ = [
     "GraphProbing",
     "adaptive_nystrom",
     "block_schur_preconditioner",
+    "block_jacobi_preconditioner",
+    "kronecker_nearest_preconditioner",
+    "ic0_preconditioner",
     "chan_preconditioner",
     "color_graph",
     "lazy_nystrom",
@@ -865,3 +868,175 @@ rules = (
 )
 
 register_kinds()
+
+
+def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
+    """Diagonal-block approximation M; solvers apply M⁻¹ blockwise.
+
+    Only thin coordinate products are used for unpartitioned operators.
+    Algebra: Structax.RandNLA.block_jacobi_inverse_diagonal.
+    """
+    from .operators import BlockDiagonal
+    from .structures.block_banded.operators import BlockBanded
+
+    if a.shape[0] != a.shape[1]:
+        raise ValueError("block Jacobi needs a square operator")
+    properties = implied(a.properties).intersection((positive_definite, hermitian, symmetric))
+    if block_size is not None and not _positive_integer(block_size):
+        raise ValueError("block_size must be a positive integer")
+    if a.shape[0] == 0 or (block_size is not None and block_size >= a.shape[0]):
+        return a
+    if block_size is None and isinstance(a, BlockDiagonal):
+        parts = a.blocks
+    elif block_size is None and isinstance(a, Block):
+        if len(a.rows) != len(a.rows[0]):
+            raise ValueError("block Jacobi needs a square block partition")
+        parts = tuple(row[i] for i, row in enumerate(a.rows))
+    elif block_size is None and isinstance(a, BlockBanded):
+        if a.blocks[0] != a.blocks[1] or a.bands[0].shape[1] != a.bands[0].shape[2]:
+            raise ValueError("block Jacobi needs square diagonal blocks")
+        if 0 not in a.offsets:
+            raise ValueError("block Jacobi requires a stored diagonal band")
+        band = a.bands[a.offsets.index(0)]
+        parts = tuple(a.in_orientation(dense(band[i])) for i in range(a.blocks[0]))
+    else:
+        if block_size is None:
+            raise ValueError("provide block_size for an unpartitioned operator")
+        n = int(a.shape[0])
+        indices = kernels.arange(_source(a), n=n)
+        parts = []
+        for start in range(0, n, block_size):
+            stop = min(n, start + block_size)
+            if a.supports_principal_slice and _builder() is not None:
+                part = a.slice_principal(start, stop, kernels.constant(value=0, dtype="index"))
+            else:
+                units = kernels.transpose(
+                    kernels.one_hot(indices[start:stop], n=n, dtype=working_precision(a))
+                )
+                part = dense(_action(a, units)[start:stop])
+            parts.append(part)
+    if any(part.shape[0] != part.shape[1] for part in parts):
+        raise ValueError("block Jacobi needs square diagonal blocks")
+    return assume(block_diag(*(assume(part, *properties) for part in parts)), *properties)
+
+
+def kronecker_nearest_preconditioner(a: Operator) -> Operator:
+    """Nearest two-factor Kronecker product via a thin rearrangement SVD.
+
+    Van Loan and Pitsianis (1993). The core order is the number of summands;
+    the full Kronecker matrix is never formed. Fix the common phase of PD
+    factors using their traces. Algebra: Structax.SelectionLowRank.thin_svd.
+    """
+    from .operators import Kronecker, Sum, kron
+
+    if isinstance(a, Kronecker):
+        return a
+    if not isinstance(a, Sum) or any(
+        not isinstance(term, Kronecker) or len(term.factors) != 2 for term in a.terms
+    ):
+        raise TypeError("nearest Kronecker needs a sum of two-factor Kronecker products")
+    shapes = tuple(f.shape for f in a.terms[0].factors)
+    if any(tuple(f.shape for f in term.factors) != shapes for term in a.terms):
+        raise ValueError("Kronecker factors must have matching shapes")
+    columns = [[], []]
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        for side, factor in enumerate(term.factors):
+            indices = kernels.arange(_source(a), n=factor.shape[1])
+            units = kernels.one_hot(indices, n=factor.shape[1], dtype=working_precision(a))
+            value = _action(factor, units)
+            value = kernels.reshape(value, shape=(prod(factor.shape), 1))
+            columns[side].append(weight * value if side == 0 else kernels.conj(value))
+    left, lr = kernels.qr(kernels.concatenate(tuple(columns[0]), axis=1))
+    right, rr = kernels.qr(kernels.concatenate(tuple(columns[1]), axis=1))
+    u, s, vh = kernels.svd(lr @ _adjoint(rr))
+    x = kernels.reshape((left @ u[:, :1]) * kernels.sqrt(s[0]), shape=shapes[0])
+    y = kernels.reshape((vh[:1] @ _adjoint(right)) * kernels.sqrt(s[0]), shape=shapes[1])
+    pd = all(positive_definite in implied(f.properties) for t in a.terms for f in t.factors)
+    pd = pd and all(isinstance(w, Real) and w > 0 for w in a.weights)
+    if pd:
+        trace = kernels.sum(kernels.diagonal(x))
+        phase = trace / kernels.where(kernels.abs(trace) > 0, kernels.abs(trace), 1)
+        x, y = x * kernels.conj(phase), y * phase
+        x, y = (x + _adjoint(x)) / 2, (y + _adjoint(y)) / 2
+    properties = (positive_definite,) if pd else ()
+    return kron(dense(x, *properties), dense(y, *properties))
+
+
+def ic0_preconditioner(a: Operator) -> Operator:
+    """Return L Lᴴ with zero-fill incomplete Cholesky in the input lower pattern.
+
+    Nonpositive or nonfinite pivots are guarded UNRESOLVED; no unrequested
+    shift is introduced. Dynamic COO coordinates are frozen on eager calls;
+    use static_sparse for a traced factory. Algebra: Structax.RandNLA.ic0_entry.
+    """
+    from .operators import Sparse
+    from .structures.sparse_direct.analysis import (
+        SparseTriangular,
+        StaticSparse,
+        static_sparse,
+        stored_values,
+    )
+
+    if isinstance(a, Sparse):
+        if _builder() is not None or not all(
+            backend_of(x).is_concrete(x) for x in (a.rows, a.cols)
+        ):
+            raise Unsupported("IC(0) needs static coordinates while tracing; use static_sparse")
+        rows, cols = (tuple(map(int, x.tolist())) for x in (a.rows, a.cols))
+        a = replace(
+            static_sparse(a.values, rows, cols, a.size, *a.properties), orientation=a.orientation
+        )
+
+    if a.shape[0] != a.shape[1]:
+        raise ValueError("IC(0) needs a square operator")
+    n = int(a.shape[0])
+    entries = {}
+    if isinstance(a, Banded):
+        for offset, band in zip(a.offsets, a.bands, strict=True):
+            offset = -offset if a.orientation in ("transpose", "adjoint") else offset
+            band = kernels.conj(band) if a.orientation in ("conjugate", "adjoint") else band
+            for p in range(int(band.shape[0])):
+                i, j = (p - offset, p) if offset < 0 else (p, p + offset)
+                if i >= j:
+                    entries[i, j] = band[p]
+    elif isinstance(a, StaticSparse):
+        values = stored_values(a)
+        rows, cols = (
+            (a.cols, a.rows) if a.orientation in ("transpose", "adjoint") else (a.rows, a.cols)
+        )
+        for p, (i, j) in enumerate(zip(rows, cols, strict=True)):
+            if i >= j:
+                entries[i, j] = entries.get((i, j), 0) + values[p]
+    else:
+        raise TypeError("IC(0) needs Banded, Sparse or StaticSparse storage")
+    if not n or any((i, i) not in entries for i in range(n)):
+        raise ValueError("IC(0) requires a nonempty stored diagonal")
+    factor = {}
+    valid = kernels.ones((), dtype="bool", like=_source(a))
+    for i in range(n):
+        columns = sorted(j for row, j in entries if row == i)
+        for j in columns:
+            common = (p for p in range(j) if (i, p) in factor and (j, p) in factor)
+            residual = entries[i, j] - sum(
+                factor[i, p] * kernels.conj(factor[j, p]) for p in common
+            )
+            if i == j:
+                real = kernels.real(residual)
+                valid = valid & (real > 0) & kernels.isfinite(residual)
+                valid = valid & (
+                    kernels.abs(kernels.imag(residual))
+                    <= 8 * np.finfo(a.dtype).eps * kernels.abs(real)
+                )
+                factor[i, j] = kernels.sqrt(kernels.where(real > 0, real, 1))
+            else:
+                factor[i, j] = residual / factor[j, j]
+    pattern = sorted(factor)
+    values = kernels.concatenate(tuple(kernels.reshape(factor[p], shape=(1,)) for p in pattern))
+    values = (
+        kernels.where(valid, values, float("nan"))
+        if _builder() is None
+        else guard(values, check(valid, Status.UNRESOLVED))
+    )
+    rows, cols = zip(*pattern, strict=True)
+    lower = SparseTriangular(values, tuple(rows), tuple(cols), (n, n))
+    return assume(lower @ lower.H, positive_definite)

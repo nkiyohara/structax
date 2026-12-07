@@ -1,0 +1,617 @@
+"""Three-backend checks for matrix-free builders, preconditioners and probe fusion."""
+
+from dataclasses import dataclass
+from itertools import permutations
+from typing import Any, ClassVar
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as sx
+from structax import kernels as k
+from structax import preconditioning as pc
+from structax.backends import canonical_dtype
+from structax.ir import Builder, Value
+from structax.methods import Method
+from structax.operators import BlockDiagonal, Leaf, Orthonormal, Product
+from structax.planner import preconditioners as planned
+from structax.rules import randnla
+
+
+@dataclass(frozen=True)
+class LowRankFactory(Method):
+    settings: Method
+
+    def __call__(self, a):
+        factory = (
+            planned.nystrom if isinstance(self.settings, sx.Nystrom) else planned.pivoted_cholesky
+        )
+        return factory(a, self.settings, source_properties=frozenset((sx.positive_semidefinite,)))
+
+
+def flops(plan):
+    cost = plan.cost()
+    return int(cost.factor.flops + cost.checks.flops + sum(w.flops for w in cost.queries.values()))
+
+
+@pytest.fixture(params=["numpy", "jax", "torch"])
+def backend(request):
+    with jax.enable_x64(), sx.use_backend(request.param):
+        if request.param == "numpy":
+            yield np.asarray, lambda seed: np.asarray(seed, dtype=np.int64)
+        elif request.param == "jax":
+            yield jnp.asarray, jax.random.key
+        else:
+            import torch
+
+            yield torch.as_tensor, lambda seed: torch.tensor(seed, dtype=torch.int64)
+
+
+def host(value):
+    return value.detach().numpy() if hasattr(value, "detach") else np.asarray(value)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class NarrowAction(Leaf):
+    """Check the block width before any backend can map it into vector calls."""
+
+    matrix: Any
+    bounded: ClassVar[bool] = False
+
+    @property
+    def shape(self):
+        return self._size(self.matrix.shape)
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.matrix)
+
+    def matvec(self, x):
+        if len(x.shape) == 2 and x.shape[1] == self.shape[1]:
+            pytest.fail("formed a full dense matrix through a coordinate/sketch block")
+        return k.matmul(self.oriented(self.matrix), x)
+
+
+def matrix_free(matrix, *, positive=False):
+    properties = frozenset((sx.positive_definite,)) if positive else frozenset()
+    return NarrowAction(matrix, properties=properties)
+
+
+def test_block_jacobi_partitions(backend):
+    array, _ = backend
+    first = np.array([[4.0, 1.0], [1.0, 3.0]])
+    second = np.array([[2.0, 0.1], [0.1, 5.0]])
+    a, b = (sx.dense(array(x), sx.positive_definite) for x in (first, second))
+    for operator in (sx.block_diag(a, b), sx.block(((a, sx.identity(2)), (sx.identity(2), b)))):
+        pre = pc.block_jacobi_preconditioner(sx.assume(operator, sx.positive_definite))
+        assert isinstance(pre, BlockDiagonal)
+        rhs = array(np.arange(1.0, 5.0))
+        answer = sx.compute(sx.solve(pre, rhs), limits=sx.Limits(form=0))
+        np.testing.assert_allclose(
+            host(answer.value),
+            np.r_[np.linalg.solve(first, [1.0, 2.0]), np.linalg.solve(second, [3.0, 4.0])],
+        )
+        assert answer.ok
+
+
+def test_block_jacobi_matrix_free_and_block_banded(backend):
+    array, _ = backend
+    dense = np.diag(np.arange(2.0, 9.0)) + 0.1 * np.ones((7, 7))
+    pre = pc.block_jacobi_preconditioner(matrix_free(array(dense)), block_size=3)
+    expected = np.zeros_like(dense)
+    for start in range(0, 7, 3):
+        expected[start : start + 3, start : start + 3] = dense[start : start + 3, start : start + 3]
+    np.testing.assert_allclose(host(pre.matvec(array(np.eye(7)))), expected)
+    band = array(np.stack((np.eye(2) * 2, np.eye(2) * 3, np.eye(2) * 4)))
+    operator = sx.block_banded((band,), (0,), sx.positive_definite)
+    block_pre = pc.block_jacobi_preconditioner(operator.H)
+    np.testing.assert_allclose(
+        host(block_pre.matvec(array(np.eye(6)))), np.diag([2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
+    )
+
+
+def test_nearest_kronecker_matches_rearrangement_svd(backend):
+    array, _ = backend
+    rng = np.random.default_rng(4)
+    terms = []
+    full = np.zeros((12, 12))
+    for weight in (1.0, 0.5, 0.2):
+        x, y = rng.normal(size=(3, 3)), rng.normal(size=(4, 4))
+        x, y = x @ x.T + np.eye(3), y @ y.T + np.eye(4)
+        terms.append(
+            weight
+            * sx.kron(
+                sx.dense(array(x), sx.positive_definite), sx.dense(array(y), sx.positive_definite)
+            )
+        )
+        full += weight * np.kron(x, y)
+    pre = pc.kronecker_nearest_preconditioner(sum(terms[1:], terms[0]))
+    rearranged = full.reshape(3, 4, 3, 4).transpose(0, 2, 1, 3).reshape(9, 16)
+    u, s, vh = np.linalg.svd(rearranged, full_matrices=False)
+    expected = s[0] * np.kron(u[:, 0].reshape(3, 3), vh[0].reshape(4, 4))
+    actual = host(pre.matvec(array(np.eye(12))))
+    np.testing.assert_allclose(actual, expected, rtol=2e-10, atol=2e-10)
+    assert np.linalg.eigvalsh(actual).min() > 0
+    assert all(sx.positive_definite in f.properties for f in pre.factors)
+
+
+@pytest.mark.parametrize("storage", ["banded", "sparse"])
+def test_ic0_exact_tridiagonal_without_fill(backend, storage):
+    array, _ = backend
+    n = 7
+    matrix = np.diag(np.arange(3.0, n + 3)) - np.eye(n, k=1) - np.eye(n, k=-1)
+    if storage == "banded":
+        a = sx.banded(
+            (array(-np.ones(n - 1)), array(np.diag(matrix).copy()), array(-np.ones(n - 1))),
+            (-1, 0, 1),
+            sx.positive_definite,
+        )
+    else:
+        rows, cols = np.nonzero(matrix)
+        a = sx.static_sparse(
+            array(matrix[rows, cols]), tuple(rows), tuple(cols), (n, n), sx.positive_definite
+        )
+    pre = pc.ic0_preconditioner(a)
+    lower = pre.factors[0]
+    assert all(i - j in (0, 1) for i, j in zip(lower.rows, lower.cols))
+    np.testing.assert_allclose(host(pre.matvec(array(np.eye(n)))), matrix, atol=1e-12)
+    result = sx.compute(sx.solve(pre, array(np.ones(n))), limits=sx.Limits(form=0))
+    assert result.ok
+    np.testing.assert_allclose(host(result.value), np.linalg.solve(matrix, np.ones(n)), rtol=1e-10)
+
+
+def test_ic0_nonpositive_pivot_is_unresolved(backend):
+    array, _ = backend
+    a = sx.banded((array(np.array([1.0, -1.0, 2.0])),), (0,))
+    query = sx.solve(a, array(np.ones(3)), method=sx.GMRES(preconditioner=pc.ic0_preconditioner))
+    result = sx.compute(query, limits=sx.Limits(form=0))
+    assert int(result.status) == sx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("factory", [planned.nystrom, planned.pivoted_cholesky])
+def test_gmres_lowrank_preconditioner_resolution(backend, factory):
+    array, key = backend
+    rng = np.random.default_rng(8)
+    u = array(rng.normal(size=(10, 2)))
+    basis = sx.dense(u)
+    a = sx.assume(basis @ basis.H + 0.5 * sx.identity(10), sx.positive_definite)
+    settings = (
+        sx.Nystrom(3, key=key(7), shift=0.5)
+        if factory is planned.nystrom
+        else sx.PivotedCholesky(3, shift=0.5)
+    )
+
+    # Lane 5 and coordinator own the two named-dispatch gates. Exercise the
+    # identical resolution helper through the already supported callable route.
+    preconditioner = LowRankFactory(settings)
+
+    query = sx.solve(
+        a,
+        array(np.ones(10)),
+        method=sx.GMRES(preconditioner=preconditioner, rtol=1e-9, max_iterations=30, restart=10),
+    )
+    result = sx.compute(query, limits=sx.Limits(form=0))
+    assert result.ok
+    reference = np.linalg.solve(host(u) @ host(u).T + 0.5 * np.eye(10), np.ones(10))
+    np.testing.assert_allclose(host(result.value), reference, rtol=2e-8, atol=2e-8)
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        randnla.randomized_svd_operator,
+        randnla.nystrom_operator,
+        randnla.interpolative_decomposition,
+        randnla.cur_decomposition,
+    ],
+)
+def test_randomized_builders_exact_lowrank(backend, builder):
+    array, key = backend
+    rng = np.random.default_rng(12)
+    u = rng.normal(size=(18, 3)) + 1j * rng.normal(size=(18, 3))
+    full = u @ u.conj().T
+    a = matrix_free(array(full))
+    approximate = builder(a, 3, key=key(3), oversampling=2)
+    rhs = rng.normal(size=(18, 2))
+    np.testing.assert_allclose(
+        host(approximate.matvec(array(rhs))), full @ rhs, rtol=2e-9, atol=2e-9
+    )
+    if builder is randnla.randomized_svd_operator:
+        assert isinstance(approximate, Product)
+        assert any(isinstance(f, Orthonormal) for f in approximate.factors)
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        randnla.randomized_svd_operator,
+        randnla.nystrom_operator,
+        randnla.interpolative_decomposition,
+        randnla.cur_decomposition,
+    ],
+)
+def test_randomized_builders_decaying_spectrum(backend, builder):
+    array, key = backend
+    q, _ = np.linalg.qr(np.random.default_rng(14).normal(size=(24, 24)))
+    full = (q * 0.3 ** np.arange(24)) @ q.T
+    approximate = builder(matrix_free(array(full)), 5, key=key(9), oversampling=4)
+    # Evaluate in narrow batches, preserving the no-full-basis promise.
+    actual = np.column_stack([host(approximate.matvec(array(np.eye(24)[:, i]))) for i in range(24)])
+    assert np.linalg.norm(actual - full) / np.linalg.norm(full) < 0.025
+
+
+def test_cost_aware_selection_and_term_order(backend):
+    _, _ = backend
+    value = Value((8,), np.dtype("float64"))
+    with Builder((value,)):
+        a = sx.toeplitz(value, sx.positive_definite)
+        factory, _ = planned.choose(a, lambda f, m: True, limits=sx.Limits(form=0), iterations=20)
+        assert factory is planned.jacobi
+        terms = (sx.diag(value, sx.positive_definite), a, sx.identity(8))
+        choices = []
+        for order in permutations(terms):
+            op = sum(order[1:], order[0])
+            factory, _ = planned.choose(
+                op, lambda f, m: True, limits=sx.Limits(form=0), iterations=20
+            )
+            choices.append(factory)
+        assert len(set(choices)) == 1
+    target = sx.TargetProfile("test", flops_per_second=100.0, bytes_per_second=1000.0)
+    score = planned.estimated_work(a, planned.jacobi, 20, sx.Limits(target=target))
+    assert score[0] > 0
+
+
+@pytest.mark.parametrize("exchangeable", [False, True])
+def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable):
+    array, key = backend
+    rng = np.random.default_rng(4)
+    data = rng.normal(size=(12, 12))
+    data = data @ data.T + np.eye(12)
+    a = matrix_free(array(data), positive=True)
+    methods = (sx.XTrace(8), sx.XDiag(8)) if exchangeable else (sx.Hutchinson(8),) * 2
+    seed = key(8)
+    queries = (
+        sx.trace(a, method=methods[0], key=seed),
+        sx.diagonal(a, method=methods[1], key=seed),
+    )
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
+    answers = plan(queries)
+    separate = [sx.plan(q, limits=sx.Limits(form=0)) for q in queries]
+    assert flops(plan) < sum(flops(p) for p in separate)
+    for answer, q, p in zip(answers, queries, separate, strict=True):
+        expected = p(q)
+        np.testing.assert_allclose(host(answer.value), host(expected.value), rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(
+            host(answer.diagnostics.standard_error),
+            host(expected.diagnostics.standard_error),
+            rtol=1e-10,
+            atol=1e-10,
+        )
+
+
+def test_slq_variants_share_krylov(backend):
+    array, key = backend
+    a = matrix_free(array(np.diag(np.arange(1.0, 10.0))), positive=True)
+    method = sx.SLQ(4, steps=5)
+    seed = key(10)
+    queries = (sx.logdet(a, method=method, key=seed), sx.slogdet(a, method=method, key=seed))
+    plan = sx.plan(
+        queries, rules=sx.rules.default_rules.extend(*randnla.rules), limits=sx.Limits(form=0)
+    )
+    answers = plan(queries)
+    np.testing.assert_allclose(host(answers[0].value), host(answers[1].value[1]))
+    assert flops(plan) < sum(flops(sx.plan(q, limits=sx.Limits(form=0))) for q in queries)
+
+
+@pytest.mark.parametrize("mode", ["reverse", "forward"])
+def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
+    with jax.enable_x64():
+        seed = jax.random.key(32)
+        fixed = jnp.asarray(np.random.default_rng(3).normal(size=(7, 7)))
+        fixed = fixed @ fixed.T + 3 * jnp.eye(7)
+        direction = jnp.diag(jnp.arange(1.0, 8.0))
+
+        def loss(t):
+            a = sx.dense(fixed + t * direction, sx.positive_definite)
+            return sx.compute(
+                sx.logdet(a, method=sx.SLQ(5, steps=4), key=seed), limits=sx.Limits(form=0)
+            ).value
+
+        actual = jax.grad(loss)(0.2) if mode == "reverse" else jax.jvp(loss, (0.2,), (1.0,))[1]
+        finite = (loss(0.20001) - loss(0.19999)) / 0.00002
+        np.testing.assert_allclose(actual, finite, rtol=3e-5, atol=3e-5)
+
+
+def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
+    import torch
+
+    fixed = torch.diag(torch.arange(2.0, 9.0, dtype=torch.float64))
+    direction = torch.diag(torch.arange(1.0, 8.0, dtype=torch.float64))
+
+    def loss(t):
+        a = sx.dense(fixed + t * direction, sx.positive_definite)
+        return sx.compute(
+            sx.logdet(a, method=sx.SLQ(5, steps=4), key=torch.tensor(3)), limits=sx.Limits(form=0)
+        ).value
+
+    t = torch.tensor(0.2, dtype=torch.float64, requires_grad=True)
+    value = loss(t)
+    (actual,) = torch.autograd.grad(value, (t,))
+    finite = (loss(0.20001) - loss(0.19999)) / 0.00002
+    np.testing.assert_allclose(host(actual), host(finite), rtol=3e-5, atol=3e-5)
+    _, forward = torch.func.jvp(loss, (t.detach(),), (torch.ones_like(t),))
+    np.testing.assert_allclose(host(forward), host(finite), rtol=3e-5, atol=3e-5)
+
+
+def test_trace_log_and_logdet_share_projection(backend):
+    array, key = backend
+    a = matrix_free(array(np.diag(np.linspace(1.0, 4.0, 11))), positive=True)
+    settings, seed = sx.SLQ(5, steps=4), key(17)
+    queries = (
+        sx.trace(sx.log(a), method=settings, key=seed),
+        sx.logdet(a, method=settings, key=seed),
+    )
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
+    trace, determinant = plan(queries)
+    np.testing.assert_allclose(host(trace.value), host(determinant.value))
+    assert flops(plan) < sum(
+        flops(sx.plan(q, rules=rules, limits=sx.Limits(form=0))) for q in queries
+    )
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        randnla.randomized_svd_operator,
+        randnla.nystrom_operator,
+        randnla.interpolative_decomposition,
+        randnla.cur_decomposition,
+    ],
+)
+def test_zero_sketches_and_invalid_settings(backend, builder):
+    array, key = backend
+    a = matrix_free(array(np.zeros((9, 9))))
+    approximation = builder(a, 2, key=key(0), oversampling=1)
+    np.testing.assert_allclose(host(approximation.matvec(array(np.ones(9)))), 0, atol=1e-14)
+    for rank in (0, -1, 10, True):
+        with pytest.raises(ValueError):
+            builder(a, rank, key=key(0))
+    with pytest.raises(ValueError, match="key"):
+        builder(a, 2, key=None)
+
+
+def test_ic0_dynamic_sparse_and_nonzero_incomplete_residual(backend):
+    array, _ = backend
+    matrix = np.array(
+        [[4.0, 1.0, 0.0, 1.0], [1.0, 4.0, 1.0, 0.0], [0.0, 1.0, 4.0, 1.0], [1.0, 0.0, 1.0, 4.0]]
+    )
+    rows, cols = np.nonzero(matrix)
+    a = sx.sparse(array(matrix[rows, cols]), array(rows), array(cols), (4, 4), sx.positive_definite)
+    pre = pc.ic0_preconditioner(a)
+    lower = pre.factors[0]
+    assert set(zip(lower.rows, lower.cols)) == {(i, j) for i, j in zip(rows, cols) if i >= j}
+    approximation = host(pre.matvec(array(np.eye(4))))
+    assert np.linalg.norm(approximation - matrix) > 0.01
+    assert np.linalg.eigvalsh(approximation).min() > 0
+
+
+def test_trace_log_slq_jax_derivative():
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    with jax.enable_x64():
+
+        def loss(t):
+            a = sx.dense(jnp.diag(jnp.arange(1.0, 7.0)) + t * jnp.eye(6), sx.positive_definite)
+            return sx.compute(
+                sx.trace(sx.log(a), method=sx.SLQ(4, steps=3), key=jax.random.key(4)), rules=rules
+            ).value
+
+        finite = (loss(0.10001) - loss(0.09999)) / 0.00002
+        np.testing.assert_allclose(jax.grad(loss)(0.1), finite, rtol=2e-5)
+        np.testing.assert_allclose(jax.jvp(loss, (0.1,), (1.0,))[1], finite, rtol=2e-5)
+
+
+@pytest.mark.parametrize("shape", [(15, 21), (21, 15)])
+@pytest.mark.parametrize(
+    "builder",
+    [
+        randnla.randomized_svd_operator,
+        randnla.interpolative_decomposition,
+        randnla.cur_decomposition,
+    ],
+)
+def test_rectangular_lowrank_builders(backend, shape, builder):
+    array, key = backend
+    rng = np.random.default_rng(17)
+    left, right = rng.normal(size=(shape[0], 3)), rng.normal(size=(shape[1], 3))
+    full = left @ right.T
+    approximation = builder(matrix_free(array(full)), 3, key=key(2), oversampling=2)
+    rhs = rng.normal(size=(shape[1], 2))
+    np.testing.assert_allclose(
+        host(approximation.matvec(array(rhs))), full @ rhs, atol=2e-9, rtol=2e-9
+    )
+
+
+def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
+    array, key = backend
+    a = matrix_free(array(np.diag(np.arange(1.0, 10.0))), positive=True)
+    queries = (
+        sx.trace(a, method=sx.Hutchinson(4), key=key(1)),
+        sx.diagonal(a, method=sx.Hutchinson(5), key=key(2)),
+    )
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0))
+    assert "shared_probes" not in plan.explain()
+    for q, result in zip(queries, plan(queries), strict=True):
+        np.testing.assert_allclose(host(result.value), host(sx.compute(q).value))
+
+
+def test_cost_ranks_all_prefix_candidates_and_forwards_target():
+    value = Value((8,), np.dtype("float64"))
+    with Builder((value,)):
+        a = (
+            sx.diag(value, sx.positive_definite)
+            + sx.toeplitz(value, sx.positive_definite)
+            + sx.identity(8)
+        )
+        tried = []
+
+        def accept(factory, candidate):
+            tried.append((factory.__name__, candidate))
+            return factory is planned.leading_terms
+
+        factory, chosen = planned.choose(a, accept, limits=sx.Limits(form=0), iterations=20)
+        assert factory is planned.leading_terms
+        prefixes = tuple(planned._prefixes(a))
+        expected = min(
+            prefixes,
+            key=lambda p: planned._price_work(planned._inverse_work(p), a, 20, sx.Limits()),
+        )
+        assert type(chosen) is type(expected)
+        target = sx.TargetProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
+        for f in (planned.jacobi, planned.leading_terms):
+            assert planned.estimated_work(a, f, 20, sx.Limits(target=target))[0] > 0
+
+
+def test_joint_slq_logdet_derivatives_match_separate():
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    with jax.enable_x64():
+
+        def loss(t, joint):
+            a = sx.dense(jnp.diag(jnp.arange(1.0, 8.0)) + t * jnp.eye(7), sx.positive_definite)
+            seed, method = jax.random.key(4), sx.SLQ(4, steps=4)
+            queries = (
+                sx.logdet(a, method=method, key=seed),
+                sx.slogdet(a, method=method, key=seed),
+            )
+            values = (
+                sx.compute(queries, rules=rules) if joint else tuple(sx.compute(q) for q in queries)
+            )
+            return values[0].value + values[1].value[1]
+
+        np.testing.assert_allclose(
+            jax.grad(lambda t: loss(t, True))(0.2),
+            jax.grad(lambda t: loss(t, False))(0.2),
+            rtol=2e-9,
+        )
+
+
+def test_shared_hutchinson_reduces_actual_numpy_actions():
+    with sx.use_backend("numpy"):
+        calls = []
+
+        def action(x, matrix):
+            calls.append(1)
+            return matrix @ x
+
+        data = np.diag(np.arange(1.0, 13.0))
+        a = sx.linear(action, data.shape, data.dtype, inputs=(data,))
+        seed = np.asarray(3, dtype=np.int64)
+        queries = (
+            sx.trace(a, method=sx.Hutchinson(6), key=seed),
+            sx.diagonal(a, method=sx.Hutchinson(6), key=seed),
+        )
+        joint = sx.plan(queries, rules=sx.rules.default_rules.extend(*randnla.rules))
+        separate = tuple(sx.plan(q) for q in queries)
+        calls.clear()
+        joint(queries)
+        shared_count = len(calls)
+        calls.clear()
+        for plan, q in zip(separate, queries, strict=True):
+            plan(q)
+        assert shared_count == 6 and len(calls) == 12
+
+
+@pytest.mark.parametrize("exchangeable", [False, True])
+def test_joint_probe_gradients_match_separate(exchangeable):
+    rules = sx.rules.default_rules.extend(*randnla.rules)
+    with jax.enable_x64():
+        fixed = jnp.asarray(np.random.default_rng(6).normal(size=(9, 9)))
+        fixed = fixed @ fixed.T + jnp.eye(9)
+
+        def loss(t, joint):
+            a = sx.dense(fixed + t * jnp.eye(9), sx.positive_definite)
+            seed = jax.random.key(2)
+            methods = (sx.XTrace(6), sx.XDiag(6)) if exchangeable else (sx.Hutchinson(6),) * 2
+            queries = (
+                sx.trace(a, method=methods[0], key=seed),
+                sx.diagonal(a, method=methods[1], key=seed),
+            )
+            results = (
+                sx.compute(queries, rules=rules) if joint else tuple(sx.compute(q) for q in queries)
+            )
+            return results[0].value + jnp.sum(results[1].value)
+
+        np.testing.assert_allclose(
+            jax.grad(lambda t: loss(t, True))(0.1),
+            jax.grad(lambda t: loss(t, False))(0.1),
+            rtol=2e-8,
+        )
+
+
+def test_id_interpolates_selected_columns_even_when_rank_deficient(backend):
+    array, key = backend
+    full = np.outer(np.arange(1.0, 13.0), np.arange(1.0, 15.0))
+    approximation = randnla.interpolative_decomposition(
+        matrix_free(array(full)), 3, key=key(0), oversampling=2
+    )
+    selection = approximation.factors[1]
+    coefficients = approximation.factors[-1].matrix
+    indices = host(selection.indices)
+    np.testing.assert_allclose(host(coefficients)[:, indices], np.eye(3), atol=2e-12)
+    np.testing.assert_allclose(
+        host(approximation.matvec(array(np.ones(14)))), full @ np.ones(14), rtol=1e-10
+    )
+
+
+def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
+    from functools import partial
+
+    from structax.planner import compile as compilation
+
+    array, _ = backend
+    target = sx.TargetProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)
+    limits = sx.Limits(form=0, target=target)
+    # Supply the coordinator-owned compile hook on the isolated lane branch.
+    monkeypatch.setattr(
+        compilation, "choose", partial(planned.choose, limits=limits, iterations=20)
+    )
+    a = sx.toeplitz(array(np.exp(-np.arange(9.0))), sx.positive_definite)
+    query = sx.solve(a, array(np.ones(9)), method=sx.CG(rtol=1e-9, max_iterations=20))
+    plan = sx.plan(query, limits=limits)
+    assert "jacobi" in plan.explain()
+    assert plan(query).ok
+    with pytest.raises(sx.PlanningError):
+        sx.plan(query, limits=sx.Limits(form=0, memory=0, target=target))
+
+
+def test_torch_factories_infer_backend_without_context():
+    import torch
+
+    data = torch.diag(torch.arange(1.0, 13.0, dtype=torch.float64))
+    a = sx.dense(data, sx.positive_definite)
+    for builder in (
+        randnla.randomized_svd_operator,
+        randnla.nystrom_operator,
+        randnla.interpolative_decomposition,
+        randnla.cur_decomposition,
+    ):
+        result = builder(a, 3, key=torch.tensor(2), oversampling=2)
+        assert isinstance(result.matvec(torch.ones(12, dtype=torch.float64)), torch.Tensor)
+    f = sx.dense(data[:3, :3], sx.positive_definite)
+    g = sx.dense(data[:4, :4], sx.positive_definite)
+    result = pc.kronecker_nearest_preconditioner(sx.kron(f, g) + sx.kron(f * 2, g * 3))
+    assert isinstance(result.matvec(torch.ones(12, dtype=torch.float64)), torch.Tensor)
+
+
+def test_eager_block_banded_explicit_partition(backend):
+    array, _ = backend
+    bands = array(np.stack([np.eye(2) * i for i in (2.0, 3.0, 4.0)]))
+    a = sx.block_banded((bands,), (0,), sx.positive_definite)
+    result = pc.block_jacobi_preconditioner(a, block_size=2)
+    np.testing.assert_allclose(
+        host(result.matvec(array(np.ones(6)))), [2.0, 2.0, 3.0, 3.0, 4.0, 4.0]
+    )
