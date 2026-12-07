@@ -1,16 +1,22 @@
 """Semiseparable matrices stored as generators of state recurrences."""
 
 from dataclasses import dataclass, replace
-from functools import partial
-from math import prod
 from typing import Any, ClassVar
 
 import numpy as np
 
 from . import kernels as k
-from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
+from .backends import canonical_dtype, register_kinds, working_dtype
 from .fields import static
 from .ir import ask, check, guard, verify
+from .kernels.scans import (
+    length,
+    semiseparable_associative_scan,
+    semiseparable_block_solve,
+    semiseparable_chunk_trial,
+    semiseparable_factor_scan,
+    semiseparable_scan,
+)
 from .operators import (
     Array,
     Banded,
@@ -40,291 +46,6 @@ _PARALLEL_SSM = (
     "J. T. H. Smith et al., Simplified State Space Layers for Sequence Modeling, ICLR 2023"
 )
 _CHUNKED_SSM = "T. Dao and A. Gu, Transformers are SSMs, ICML 2024, §6, arXiv:2405.21060"
-
-
-@k.kernel(
-    result=lambda a, b: (b.shape, b.dtype),
-    flops=lambda a, b: prod(a.shape) * b.shape[-1],
-    kernel_class="trsm",
-    memory=lambda a, b: prod(a.shape) + 2 * prod(b.shape),
-)
-def _semiseparable_block_solve(a, b):
-    """Solve independent lower triangular blocks along the leading axis."""
-
-
-def _trial_regions(trial, fallback, *arrays):
-    parameters = tuple((x, x.shape) for x in arrays)
-    return tuple(
-        k.RegionArgument(i, name, parameters, 2 if i == 0 else 1)
-        for i, name in enumerate(("trial", "fallback"))
-    )
-
-
-@k.kernel(
-    result=lambda trial, fallback, *xs: (
-        (fallback.results[0].shape, fallback.results[0].dtype),
-        ((), "index"),
-    ),
-    flops=lambda trial, fallback, *xs: sum(
-        ins.work.flops for region in (trial, trial, fallback) for ins in region.body
-    ),
-    memory=lambda trial, fallback, *xs: sum(
-        ins.work.memory for region in (trial, trial, fallback) for ins in region.body
-    ),
-    regions=_trial_regions,
-)
-def _semiseparable_chunk_trial(trial, fallback, *arrays):
-    """Use chunk arithmetic when its checks pass, otherwise sweep row by row."""
-
-
-def _scan_regions(step, state, *arrays, **_):
-    parameters = ((state, state.shape), *((x, x.shape[1:]) for x in arrays))
-    return (k.RegionArgument(0, "step", parameters, arrays[0].shape[0]),)
-
-
-def _scan_results(step, state, *arrays, **_):
-    count = arrays[0].shape[0]
-    if any(x.shape[0] != count for x in arrays):
-        raise ValueError("recurrence inputs must have the same leading size")
-    carry, *rows = step.results
-    if carry.shape != state.shape or carry.dtype != state.dtype:
-        raise ValueError("the recurrence must preserve the state shape and dtype")
-    return (
-        (state.shape, state.dtype),
-        *(((count, *v.shape), v.dtype) for v in rows),
-        ((count,), "index"),
-    )
-
-
-def _scan_work(step, state, *arrays):
-    return arrays[0].shape[0] * sum(ins.work.flops for ins in step.body)
-
-
-def _scan_memory(step, state, *arrays):
-    return sum(ins.work.memory for ins in step.body) + sum(
-        prod(shape) for shape, _ in _scan_results(step, state, *arrays)
-    )
-
-
-@k.kernel(result=_scan_results, flops=_scan_work, memory=_scan_memory, regions=_scan_regions)
-def _semiseparable_scan(step, state, *arrays):
-    """Run one state recurrence, stacking the outputs of its steps."""
-
-
-@k.kernel(
-    result=_scan_results,
-    flops=_scan_work,
-    memory=_scan_memory,
-    kind="factorization",
-    regions=_scan_regions,
-)
-def _semiseparable_factor_scan(step, state, *arrays):
-    """Run the Cholesky state recurrence as a factorization kernel."""
-
-
-def _affine_scan_size(state, arrays):
-    # Budget both parallel passes and the range check in addition to substitution.
-    return arrays[0].shape[0] * prod(state.shape)
-
-
-@k.kernel(
-    result=_scan_results,
-    flops=lambda step, state, *xs, dense_transfers=False, **_: (
-        _scan_work(step, state, *xs)
-        + 32 * _affine_scan_size(state, xs)
-        + (
-            xs[0].shape[0]
-            * (8 * state.shape[0] ** 2 + 96 * state.shape[0])
-            * (state.shape[0] + state.shape[1])
-            if dense_transfers
-            else 0
-        )
-    ),
-    memory=lambda step, state, *xs, dense_transfers=False, **_: (
-        _scan_memory(step, state, *xs)
-        + 32 * _affine_scan_size(state, xs)
-        + (32 * xs[0].shape[0] * state.shape[0] ** 2 if dense_transfers else 0)
-    ),
-    regions=_scan_regions,
-    depth=lambda step, state, *xs, **_: (
-        k.Poly.log2(max(1, xs[0].shape[0]), ceiling=True) * sum(ins.work.depth for ins in step.body)
-    ),
-)
-def _semiseparable_associative_scan(
-    step, state, *arrays, block_sources=False, dense_transfers=False
-):
-    """Scan affine steps from zero state, with diagonal or dense transfers."""
-
-
-def _use_parallel_scan(n, array):
-    from .backends.jax_parallel import _MIN_PARALLEL_SIZE, _on_cpu
-
-    return n >= _MIN_PARALLEL_SIZE and not _on_cpu(array)
-
-
-def _jax_affine_scan(sequential, step, state, *arrays, block_sources=False, dense_transfers=False):
-    if canonical_dtype(state).kind not in "fc" or not _use_parallel_scan(
-        arrays[0].shape[0], arrays[0]
-    ):
-        return sequential(step, state, *arrays)
-
-    from jax import lax
-    from jax import numpy as jnp
-
-    from .backends.jax_parallel import _magnitude
-
-    def transport(a, b):
-        return a @ b if dense_transfers else a * b
-
-    def compose(left, right):
-        p, q = left
-        a, b = right
-        return transport(a, p), transport(a, q) + b
-
-    def in_range(value):
-        precision = jnp.finfo(value.dtype)
-        magnitude = _magnitude(value)
-        # Conservatively leave room for every product and rank-sized sum. This
-        # also rejects subnormal products before a zero can hide underflow.
-        low = jnp.sqrt(4 * precision.tiny)
-        high = jnp.sqrt(precision.max) / (4 * max(state.shape[0], 1))
-        return jnp.all(
-            jnp.isfinite(value) & ((value == 0) | ((magnitude >= low) & (magnitude <= high))),
-            axis=(-2, -1),
-        )
-
-    def checked_compose(left, right):
-        p, q, good_left = left
-        a, b, good_right = right
-        product, source = a @ p, a @ q + b
-        good = good_left & good_right & in_range(product) & in_range(source)
-        return product, source, good
-
-    def prefix(*arrays):
-        if block_sources:
-            source, *transfers = arrays
-        else:
-            _, v, rhs, *transfers = arrays
-            source = v[:, :, None] * rhs[:, None, :]
-        if not transfers:
-            ends = lax.associative_scan(jnp.add, source)
-            return ends, source, source, None, True
-        transfer = transfers[0] if dense_transfers else transfers[0][:, :, None]
-        injection = source if block_sources else transfer * source
-        if dense_transfers:
-            safe = in_range(transfer) & in_range(injection)
-            _, ends, safe = lax.associative_scan(checked_compose, (transfer, injection, safe))
-            return ends, source, injection, transfer, jnp.all(safe)
-        _, ends = lax.associative_scan(compose, (transfer, injection))
-        return ends, source, injection, transfer, True
-
-    def starts(ends, state):
-        return jnp.concatenate((state[None], ends[:-1]))
-
-    def valid(state, *arrays):
-        ends, source, injection, transfer, safe = prefix(*arrays)
-        incoming = starts(ends, state)
-        transported = incoming if transfer is None else transport(transfer, incoming)
-        expected = (
-            transfer * (incoming + source)
-            if transfer is not None and not block_sources
-            else transported + injection
-        )
-        scale = jnp.maximum(_magnitude(transported), _magnitude(injection))
-        scale = jnp.maximum(scale, _magnitude(expected))
-        return safe & jnp.all(
-            jnp.isfinite(ends)
-            & jnp.isfinite(scale)
-            & (_magnitude(ends - expected) <= (32 * jnp.finfo(ends.dtype).eps) * scale)
-        )
-
-    def parallel():
-        ends, *_ = prefix(*arrays)
-        incoming = starts(ends, state)
-        outputs = incoming if block_sources else (arrays[0][:, None, :] @ incoming)[:, 0, :]
-        return ends[-1], outputs, jnp.zeros((ends.shape[0],), dtype=jnp.int32)
-
-    arrays = tuple(map(jnp.asarray, arrays))
-    # Reassociation can exceed the working range even when the original sweep succeeds.
-    # Keep the trial out of autodiff so a discarded infinity cannot corrupt cotangents.
-    safe = valid(*map(lax.stop_gradient, (state, *arrays)))
-    return lax.cond(safe, parallel, lambda: sequential(step, state, *arrays))
-
-
-def _register_sequential_scans(backend):
-    if backend.name == "torch":
-        from .backends.torch_loops import scan
-    elif backend.name == "numpy":
-
-        def scan(advance, init, xs):
-            count = len(xs[0]) if xs else 0
-            carry = init
-            collected = []
-            for i in range(count):
-                carry, out = advance(carry, tuple(arr[i] for arr in xs))
-                collected.append(out)
-            if not collected:
-                return carry, ()
-            return carry, tuple(
-                np.stack([row[j] for row in collected], axis=0) for j in range(len(collected[0]))
-            )
-    else:
-        from jax.lax import scan
-
-    def run(step, state, *arrays):
-        def advance(carry, rows):
-            (next_state, *outputs), status = step(carry, *rows)
-            return next_state, (*outputs, status)
-
-        final, outputs = scan(advance, state, arrays)
-        return final, *outputs
-
-    backend.kernels.setdefault(_semiseparable_factor_scan.__name__, run)
-    backend.kernels.setdefault(_semiseparable_scan.__name__, run)
-
-
-def _register_scans(like=None):
-    # Keep the declarations local until kernels exposes a scan with a carried state.
-    backend = backend_of() if like is None else backend_of(like)
-
-    def block_solve(a, b):
-        solve = backend.kernels["solve_triangular"]
-        if backend.name == "numpy":
-            return np.stack([solve(x, y, lower=True) for x, y in zip(a, b, strict=True)])
-        return solve(a, b, lower=True)
-
-    def solve_trial(trial, fallback, *arrays):
-        if backend.name == "jax":
-            from jax import core, lax
-
-            if any(isinstance(x, core.Tracer) for x in arrays):
-                # A rejected trial can contain infinities. Keep it outside AD,
-                # including for the operator action in the equation derivative.
-                (_, valid), _ = trial(*map(lax.stop_gradient, arrays))
-
-                def accepted():
-                    (value, _), status = trial(*arrays)
-                    return value, status
-
-                return lax.cond(valid, accepted, lambda: fallback(*arrays))
-        (value, valid), status = trial(*arrays)
-        return (value, status) if valid else fallback(*arrays)
-
-    backend.kernels.setdefault(_semiseparable_block_solve.__name__, block_solve)
-    backend.kernels.setdefault(_semiseparable_chunk_trial.__name__, solve_trial)
-    name = _semiseparable_associative_scan.__name__
-    if name in backend.kernels:
-        return
-    if _semiseparable_scan.__name__ not in backend.kernels:
-        _register_sequential_scans(backend)
-    sequential = backend.kernels[_semiseparable_scan.__name__]
-
-    def affine_scan(step, state, *arrays, block_sources=False, dense_transfers=False):
-        return sequential(step, state, *arrays)
-
-    backend.kernels.setdefault(
-        name, partial(_jax_affine_scan, sequential) if backend.name == "jax" else affine_scan
-    )
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -375,7 +96,7 @@ class Semiseparable(Leaf):
         dtype = working_dtype(self.dtype)
         lower = _side_bound(self._lower(), False, dtype)
         upper = lower if self.upper_u is None else _side_bound(self._upper_storage(), True, dtype)
-        return _length(_cast(self.diagonal, dtype)) + lower + upper
+        return length(_cast(self.diagonal, dtype)) + lower + upper
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -415,7 +136,7 @@ class SemiseparableTriangular(Leaf):
 
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
-        return _length(_cast(self.diagonal, dtype)) + _side_bound(
+        return length(_cast(self.diagonal, dtype)) + _side_bound(
             self._stored(), not self.lower, dtype
         )
 
@@ -496,7 +217,6 @@ def _validate(diagonal, u, v, transitions, chunk_size):
         raise ValueError("transitions must have shape (n - 1, rank) or (n - 1, rank, rank)")
     if chunk_size is not None and not _static_size(chunk_size, "chunk_size"):
         raise ValueError("chunk_size must be positive")
-    _register_scans(u)
 
 
 def _dtype(*arrays):
@@ -603,9 +323,9 @@ def _substitute(generators, rhs, pivots=None, *, parallel=True):
 
     values = (u, v, rhs) if pivots is None else (u, v, rhs, pivots)
     scan = (
-        _semiseparable_associative_scan
+        semiseparable_associative_scan
         if parallel and pivots is None and _diagonal_steps(transitions)
-        else _semiseparable_scan
+        else semiseparable_scan
     )
     _, result = scan(step, state, *values, *_outgoing_steps(transitions))
     return result
@@ -657,7 +377,7 @@ def _checked_chunked(generators, rhs, block, pivots=None):
         steps = extra[1:] if diagonal else extra
         return _substitute((u, v, steps[0] if steps else None), rhs, *diagonal, parallel=False)
 
-    return _semiseparable_chunk_trial(trial, fallback, u, v, rhs, *diagonal, *steps)
+    return semiseparable_chunk_trial(trial, fallback, u, v, rhs, *diagonal, *steps)
 
 
 def _chunked(generators, rhs, block, pivots=None):
@@ -700,7 +420,7 @@ def _chunked(generators, rhs, block, pivots=None):
         padded = k.concatenate((pivots, k.ones((pad,), dtype=rhs.dtype, like=rhs)))
         d = k.reshape(padded, shape=(count, block))
         local = local + d[:, :, None] * unit
-        solved = _semiseparable_block_solve(local, k.concatenate((x, incoming), axis=2))
+        solved = semiseparable_block_solve(local, k.concatenate((x, incoming), axis=2))
         y, response = solved[:, :, : rhs.shape[1]], solved[:, :, rhs.shape[1] :]
         unit = k.one_hot(k.arange(u, n=rank), n=rank, dtype=rhs.dtype)
         if transfer is None:
@@ -714,7 +434,7 @@ def _chunked(generators, rhs, block, pivots=None):
         def inter_block(state, source, transfer):
             return k.matmul(transfer, state) + source, state
 
-        _, starts = _semiseparable_associative_scan(
+        _, starts = semiseparable_associative_scan(
             inter_block, state, source, transfer, block_sources=True, dense_transfers=True
         )
         out = y - k.matmul(response, starts)
@@ -741,11 +461,11 @@ def _chunked(generators, rhs, block, pivots=None):
 
     transfers = () if transfer is None else (transfer,)
     if _diagonal_steps(transitions):
-        _, starts = _semiseparable_associative_scan(
+        _, starts = semiseparable_associative_scan(
             inter_block, state, source, *transfers, block_sources=True
         )
     else:
-        _, starts = _semiseparable_scan(inter_block, state, source, *transfers)
+        _, starts = semiseparable_scan(inter_block, state, source, *transfers)
     out = local + k.matmul(incoming, starts)
     return k.reshape(out, shape=(count * block, rhs.shape[1]))[:n], k.logical_and(
         safe, k.all(k.isfinite(out))
@@ -788,13 +508,6 @@ def _chunk_coefficients(u, v, steps, transitions):
     )
 
 
-def _length(x):
-    magnitude = k.abs(x)
-    scale = k.max(magnitude) if int(x.shape[0]) else k.sum(magnitude)
-    unit = magnitude / k.where(k.eq(scale, 0), 1, scale)
-    return k.where(k.isfinite(scale), scale * k.sqrt(k.sum(unit * unit)), scale)
-
-
 def _side_bound(generators, reverse, dtype):
     u, v, transitions = (
         k.abs(x) if x is not None else None for x in _ordered(generators, reverse, dtype)
@@ -810,9 +523,9 @@ def _side_bound(generators, reverse, dtype):
         return updated, k.matmul(u, updated)
 
     steps = () if transitions is None else (transitions,)
-    _, rows = _semiseparable_scan(step, state, u[1:], v[:-1], *steps)
+    _, rows = semiseparable_scan(step, state, u[1:], v[:-1], *steps)
     # An absolute row sum bounds the row's Euclidean length.
-    return _length(rows)
+    return length(rows)
 
 
 def _is_triangle_inverse(a):
@@ -936,7 +649,7 @@ def cholesky_semiseparable(a: Semiseparable) -> Operator:
         return updated, pivot, column
 
     if n:
-        _, root, columns = _semiseparable_factor_scan(
+        _, root, columns = semiseparable_factor_scan(
             step, state, u, v, diagonal, *_outgoing_steps(transitions)
         )
     else:
@@ -1036,7 +749,7 @@ def diagonal_inv_semiseparable(query: Diag) -> Array:
         if transitions is not None:
             adjoint = k.conj(transitions if _steps(transitions) else _transpose(transitions))
             steps = _outgoing_steps(k.flip(adjoint))
-        _, diagonal = _semiseparable_scan(step, gram, k.flip(u), k.flip(v), k.flip(pivots), *steps)
+        _, diagonal = semiseparable_scan(step, gram, k.flip(u), k.flip(v), k.flip(pivots), *steps)
         if not reverse:
             diagonal = k.flip(diagonal)
     else:
@@ -1228,4 +941,3 @@ rules = (
 )
 
 register_kinds()
-_register_scans()

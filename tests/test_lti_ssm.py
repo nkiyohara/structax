@@ -502,7 +502,7 @@ def test_cpu_backends(backend):
 
 @pytest.mark.parametrize("kind", ("diagonal", "dense", "scalar"))
 def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
-    ss = importlib.import_module("structax.semiseparable")
+    scans_backend = importlib.import_module("structax.backends.scans")
     lengths = []
     original = jax.lax.associative_scan
 
@@ -529,10 +529,10 @@ def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
             for x in (rhs[:, 0], rhs)
         )
 
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = jax.jit(lambda a, x: actions(a, x))(operator, rhs)
     assert not lengths
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     parallel = jax.jit(lambda a, x: actions(a, x))(operator, rhs)
     expected = tuple(
         a @ x for a in (matrix, matrix.T, matrix.conj().T, matrix.conj()) for x in (rhs[:, 0], rhs)
@@ -548,7 +548,7 @@ def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
 
 @pytest.mark.parametrize("dense", (False, True))
 def test_parallel_scan_transformations(dense, monkeypatch):
-    ss = importlib.import_module("structax.semiseparable")
+    scans_backend = importlib.import_module("structax.backends.scans")
     lam, b, c, _, _ = map(jnp.asarray, data(np.float64))
     transition = jnp.diag(lam) + 0.02 if dense else lam
     rhs = jnp.cos(jnp.arange(9.0))
@@ -562,11 +562,11 @@ def test_parallel_scan_transformations(dense, monkeypatch):
 
     points = (transition, rhs)
     directions = tuple(jnp.ones_like(x) / 5 for x in points)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = jax.jit(lambda *xs: actual(*xs))(*points)
     tangent = jax.jvp(actual, points, directions)[1]
     grad = jax.grad(lambda *xs: jnp.sum(actual(*xs) ** 2), argnums=(0, 1))(*points)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     close(jax.jit(lambda *xs: actual(*xs))(*points), sequential)
     close(jax.jvp(actual, points, directions)[1], tangent)
     for result, expected in zip(

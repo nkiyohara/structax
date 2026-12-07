@@ -13,6 +13,7 @@ import structax as sx
 from structax.backends import jax_parallel, use_backend
 
 ss = importlib.import_module("structax.semiseparable")
+scans_backend = importlib.import_module("structax.backends.scans")
 LIMITS = sx.Limits(form=0)
 
 
@@ -125,10 +126,10 @@ def test_actions_match_sequential_and_dense(kind, dtype, diagonal, chunk_size, m
             leaf.matvec(x) for leaf in (op, op.T, op.H, op.conj()) for x in (rhs[:, 0], rhs)
         )
 
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = jax.jit(lambda a, b: actions(a, b))(op, rhs)
     assert not scans
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     parallel = jax.jit(lambda a, b: actions(a, b))(op, rhs)
     expected = (
         a @ x
@@ -159,9 +160,9 @@ def test_edge_sizes(n, rank, chunk_size, diagonal, monkeypatch, scans):
     entries = _entries(n, rank, np.float64, diagonal)
     op, matrix = _operator("causal", entries, chunk_size)
     rhs = jnp.asarray(entries[-1])
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = op.matvec(rhs)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     parallel = op.matvec(rhs)
     _close(parallel, matrix @ entries[-1])
     _close(parallel, sequential)
@@ -190,9 +191,9 @@ def test_reassociated_products_outside_working_range(step, state, monkeypatch, s
     v = jnp.zeros_like(u).at[1, 0].set(state)
     op = sx.semiseparable_triangular(jnp.zeros(8), u, v, a)
     rhs = jnp.ones(8)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = op.matvec(rhs)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     result = jax.jit(lambda vector: op.matvec(vector))(rhs)
     assert scans
     assert np.all(np.isfinite(result))
@@ -219,7 +220,7 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
         return sx.compute(sx.apply(op, x), limits=LIMITS).value
 
     if parallel:
-        monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+        monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     else:
         monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)
     direction = tuple(jnp.full_like(x, 0.03) for x in args)
@@ -247,7 +248,7 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
     entries = _entries(17, 3, np.complex128)
     op, matrix = _operator("causal", entries, chunk_size)
     y = entries[-1][:, 0]
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
 
     solved = sx.compute(sx.solve(op, jnp.asarray(y)), limits=LIMITS)
     assert solved.ok and scans
@@ -287,7 +288,7 @@ def test_other_cpu_backends(backend, chunk_size, diagonal, monkeypatch):
     def unavailable(*_):
         pytest.fail("non-JAX backend consulted the JAX device gate")
 
-    monkeypatch.setattr(ss, "_use_parallel_scan", unavailable)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", unavailable)
     if backend == "torch":
         array = pytest.importorskip("torch").from_numpy
     else:

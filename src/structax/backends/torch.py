@@ -25,6 +25,7 @@ from ..fields import is_structure, shared_leaves
 from . import torch_lapack
 from .base import Backend, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
+from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .torch_loops import conditional, conjugate_gradient, scan, set_at, while_loop
@@ -681,6 +682,10 @@ _krylov = Krylov(
 class Torch(Backend):
     """`Backend` on `torch` and `torch.linalg`, with SciPy Schur kernels on eager CPU."""
 
+    def __init__(self):
+        self.kernels = dict(type(self).kernels)
+        initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
+
     name = "torch"
 
     @property
@@ -688,6 +693,7 @@ class Torch(Backend):
         return numpy_dtype(torch.get_default_dtype())
 
     kernels = {
+        "_lti_expm1": torch.expm1,
         "conjugate_gradient": conjugate_gradient,
         "batched_conjugate_gradient": _krylov.batched_conjugate_gradient,
         "cg_lanczos": _krylov.cg_lanczos,

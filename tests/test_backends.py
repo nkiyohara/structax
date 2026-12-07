@@ -9,16 +9,11 @@ import pytest
 import structax as sx
 from structax import kernels
 from structax.backends import backend_of, by_name, canonical_dtype, providing, register_kinds
-from structax.displacement import _register_kernels as register_displacement_kernels
-from structax.lti_ssm import _register_core_solve
-from structax.matrix_functions import taylor_exp_action
 from structax.operators import Dense
 from structax.planner.structure import split
 from structax.preconditioning import _register_adi_backend
 from structax.queries import Apply
-from structax.semiseparable import _register_scans
 from structax.sparse_direct.kernels import _register_sparse_backend
-from structax.spectral_decompositions import _register_krylov_kernel
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -201,14 +196,8 @@ def test_torch_dtype_dispatch_and_hilbert_pullback():
 def test_torch_kernel_table_and_eager_scalar_operands():
     torch = pytest.importorskip("torch")
     x = torch.tensor([-1.0, 2.0], dtype=torch.float32)
-    _register_scans(x)
-    register_displacement_kernels("torch")
     _register_adi_backend("torch")
     _register_sparse_backend("torch")
-    _register_krylov_kernel(taylor_exp_action)
-    # This kernel is registered on first use, independently for each backend.
-    _register_core_solve(jnp.asarray(0.0))
-    _register_core_solve(x)
     assert by_name("torch").kernels.keys() == by_name("jax").kernels.keys()
     assert providing("matmul") == (by_name("jax"), by_name("torch"))
     assert providing("directional") == (by_name("jax"), by_name("torch"))

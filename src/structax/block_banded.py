@@ -8,11 +8,16 @@ from operator import add, index
 from typing import Any, ClassVar
 
 from . import kernels as k
-from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
+from .backends import canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error, resolved, tolerance
 from .errors import Unsupported
 from .fields import array_leaves, static
 from .ir import ask, check, guard, verify
+from .kernels.scans import (
+    semiseparable_factor_scan,
+    semiseparable_scan,
+    structured_bidiagonal_scan,
+)
 from .methods import Method
 from .operators import (
     Array,
@@ -58,15 +63,6 @@ from .rules import shapes
 from .rules.closure import _determinant_of_part, as_original
 from .rules.core import factorization, properties_of, reduction, rewrite
 from .rules.structured import banded_lu
-from .semiseparable import (
-    _register_scans,
-    _scan_memory,
-    _scan_regions,
-    _scan_results,
-    _scan_work,
-    _semiseparable_factor_scan,
-    _semiseparable_scan,
-)
 
 _BANDED = "Golub & Van Loan, Matrix Computations, 4th ed., §4.3"
 _CYCLIC = "B. L. Buzbee, G. H. Golub and C. W. Nielson, SIAM J. Numer. Anal. 7 (1970)"
@@ -127,9 +123,6 @@ class BlockBanded(Leaf):
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
     blocks: tuple[int, int] = static()
-
-    def __post_init__(self):
-        _register_scans(self.bands[0])
 
     @property
     def shape(self):
@@ -249,8 +242,6 @@ class BlockBidiagonal(Leaf):
                     for part in blocks
                 ):
                     raise ValueError("expected N square diagonal and N - 1 off-diagonal blocks")
-            leaves = array_leaves(self)
-            _register_structured_scan(leaves[0] if leaves else None)
             return
         if len(self.diagonal.shape) != 3:
             raise ValueError("expected diagonal blocks of shape (N, b, b)")
@@ -259,7 +250,6 @@ class BlockBidiagonal(Leaf):
             raise ValueError("diagonal blocks must be square with positive width")
         if self.off_diagonal.shape != (max(0, count - 1), rows, columns):
             raise ValueError("expected N - 1 off-diagonal blocks of the same size")
-        _register_scans(self.diagonal)
 
     @property
     def structured(self):
@@ -443,7 +433,7 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
         off = _adjoint(k.solve_triangular(factor, _adjoint(below), lower=True))
         return k.matmul(off, _adjoint(off)), factor, off
 
-    _, factors, off = _semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
+    _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
     is_hermitian = _adjoints_agree(diagonal, diagonal) & _adjoints_agree(upper, lower)
     status = verify(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
     root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
@@ -490,7 +480,7 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
         )
 
     _, left_diagonal, right_diagonal, left_off, right_off, orders, valid = (
-        _semiseparable_factor_scan(
+        semiseparable_factor_scan(
             step, state, diagonal, k.pad(lower, after=1), k.pad(upper, after=1)
         )
     )
@@ -528,7 +518,7 @@ def solve_block_bidiagonal(a: Inverse, vector: Array) -> Array:
 
     if not lower:
         diagonal, off, rhs = k.flip(diagonal), k.flip(off), k.flip(rhs)
-    _, result = _semiseparable_scan(step, state, diagonal, k.pad(off, before=1), rhs)
+    _, result = semiseparable_scan(step, state, diagonal, k.pad(off, before=1), rhs)
     if not lower:
         result = k.flip(result)
     pivots = _block_diagonal(diagonal)
@@ -553,58 +543,6 @@ def _dplr_parts(part):
         else:
             return None
     return diagonal, updates
-
-
-def _parallel_work(step, state, *arrays):
-    # Exact composition retains the sum of the ranks; it never compresses or
-    # forms a block. Budget all levels and the sequential fallback.
-    n, b, r = map(int, arrays[2].shape)
-    columns = state.shape[1]
-    work = _scan_work(step, state, *arrays)
-    while n > 1:
-        pairs = n // 2
-        work += pairs * (4 * b * r * r + 12 * b * r + 8 * b * (r + 1) * columns)
-        n, r = pairs, 2 * r
-    return work + 64 * prod(arrays[-1].shape) + 16 * prod(arrays[2].shape)
-
-
-def _parallel_memory(step, state, *arrays):
-    n, b, r = map(int, arrays[2].shape)
-    memory = _scan_memory(step, state, *arrays)
-    while n > 1:
-        memory += 16 * n * b * (r + state.shape[1] + 1) + 4 * n * r * r
-        n, r = n // 2, 2 * r
-    return memory
-
-
-@k.kernel(
-    result=_scan_results,
-    flops=_parallel_work,
-    depth=lambda step, state, *xs: (
-        k.Poly.log2(max(1, xs[0].shape[0]), ceiling=True) * sum(ins.work.depth for ins in step.body)
-    ),
-    memory=_parallel_memory,
-    regions=_scan_regions,
-)
-def _structured_bidiagonal_scan(step, state, *arrays):
-    """Exact DPLR affine reduction, retaining every generated rank."""
-
-
-def _register_structured_scan(like=None):
-    _register_scans(like)
-    backend = backend_of() if like is None else backend_of(like)
-    name = _structured_bidiagonal_scan.__name__
-    if name in backend.kernels:
-        return
-    sequential = backend.kernels[_semiseparable_scan.__name__]
-    if backend.name == "jax":
-        from functools import partial
-
-        from .backends.jax_parallel import structured_bidiagonal_scan
-
-        backend.kernels[name] = partial(structured_bidiagonal_scan, sequential)
-    else:
-        backend.kernels[name] = sequential
 
 
 def _diagonal_entries(part, dtype, like):
@@ -657,7 +595,7 @@ def _solve_dplr(diagonal, off, rhs, lower):
         value = (load - incoming) / pivot[:, None]
         return value, value
 
-    _, result = _structured_bidiagonal_scan(
+    _, result = structured_bidiagonal_scan(
         step, state, d, k.pad(a, before=1), k.pad(u, before=1), k.pad(v, before=1), rhs
     )
     status = check(k.all(k.isfinite(d) & (k.abs(d) > 0)))
@@ -819,7 +757,7 @@ def _selected_diagonal(form):
         return inverse, k.diagonal(selected)
 
     arrays = (left_diagonal, right_diagonal, k.pad(left_off, after=1), k.pad(right_off, after=1))
-    _, blocks = _semiseparable_scan(step, state, *(k.flip(x) for x in (*arrays, *orders)))
+    _, blocks = semiseparable_scan(step, state, *(k.flip(x) for x in (*arrays, *orders)))
     return k.reshape(k.flip(blocks), shape=(count * width,))
 
 

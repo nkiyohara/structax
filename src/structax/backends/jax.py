@@ -26,6 +26,7 @@ from .jax_linear import linear
 from .jax_loops import conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .krylov import Krylov
+from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 
@@ -361,6 +362,10 @@ def _map_field(function, value):
 class JAX(Backend):
     """`Backend` on `jax.numpy`, `jax.scipy.linalg` and `jax.lax`."""
 
+    def __init__(self):
+        self.kernels = dict(type(self).kernels)
+        initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
+
     name = "jax"
 
     @property
@@ -368,6 +373,7 @@ class JAX(Backend):
         return jnp.result_type(float)
 
     kernels = {
+        "_lti_expm1": jnp.expm1,
         "levinson": _floating(_bands.levinson),
         "banded_cholesky": _floating(_bands.banded_cholesky),
         "banded_substitution": _floating(partial(banded_substitution, _bands.banded_substitution)),

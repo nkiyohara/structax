@@ -13,6 +13,7 @@ from structax.backends import by_name, use_backend
 from structax.ir import Region
 
 ss = importlib.import_module("structax.semiseparable")
+scans_backend = importlib.import_module("structax.backends.scans")
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 
 
@@ -124,9 +125,9 @@ def test_jax_parallel_and_sequential(dtype, transition, monkeypatch):
     op = sx.semiseparable_triangular(d, u, v, a, chunk_size=3)
     query = sx.solve(op.H, jnp.asarray(rhs))
     plan = sx.plan(query)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: False)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     serial = plan(query)
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     result = jax.jit(plan)(query)
     assert result.ok and serial.ok
     close(result.value, np.linalg.solve(dense(d, u, v, a).conj().T, rhs))
@@ -135,7 +136,7 @@ def test_jax_parallel_and_sequential(dtype, transition, monkeypatch):
 
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_jax_equation_derivatives(transition, monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     d, u, v, a, b = entries(n=5, dtype=np.complex128, transition=transition)
     args = tuple(jnp.asarray(x) for x in (d, u, v, b, a) if x is not None)
 
@@ -225,8 +226,7 @@ def test_block_cost_and_memory_limit():
 
 @pytest.mark.parametrize("scale", [1e200, 1e-200])
 def test_affine_range_failure_uses_sequential(scale, monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
-    ss._register_scans(jnp.ones(1))
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     sequential = by_name("jax").kernels["_semiseparable_scan"]
     calls = []
 
@@ -240,7 +240,7 @@ def test_affine_range_failure_uses_sequential(scale, monkeypatch):
     state = jnp.zeros((1, 1))
     transfers = jnp.array([1, scale, scale, 0, 1], dtype=jnp.float64)[:, None, None]
     source = jnp.zeros((5, 1, 1))
-    result = ss._jax_affine_scan(
+    result = scans_backend.jax_affine_scan(
         fallback, step, state, source, transfers, block_sources=True, dense_transfers=True
     )
     jax.block_until_ready(result)
@@ -252,8 +252,7 @@ def test_affine_range_failure_uses_sequential(scale, monkeypatch):
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
-    ss._register_scans(jnp.ones(1))
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     sequential = by_name("jax").kernels["_semiseparable_scan"]
     calls = []
 
@@ -267,7 +266,7 @@ def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypa
     transfers = jnp.array([[[0.5, 0.1], [0.2, 0.4]], [[0.2, -0.3], [0.1, 0.6]]] * 4, dtype=dtype)
     source = jnp.arange(32, dtype=jnp.float64).reshape(8, 2, 2).astype(dtype) / 10
     state = jnp.zeros((2, 2), dtype=dtype)
-    result = ss._jax_affine_scan(
+    result = scans_backend.jax_affine_scan(
         fallback, step, state, source, transfers, block_sources=True, dense_transfers=True
     )
     jax.block_until_ready(result)
@@ -278,7 +277,7 @@ def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypa
 
 
 def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.full(n, 1e-200)
     u = jnp.full((n, 1), 1e200)
@@ -292,7 +291,7 @@ def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
 
 
 def test_chunk_product_underflow_preserves_the_original_equation(monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.ones(n)
     u = jnp.zeros((n, 1)).at[4, 0].set(1e200)
@@ -310,7 +309,7 @@ def test_chunk_product_underflow_preserves_the_original_equation(monkeypatch):
 
 
 def test_cancellation_in_boundary_states(monkeypatch):
-    monkeypatch.setattr(ss, "_use_parallel_scan", lambda *_: True)
+    monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 19
     # A rank-one representation of the lower triangular matrix of ones.
     op = sx.semiseparable_triangular(jnp.ones(n), jnp.ones((n, 1)), jnp.ones((n, 1)), chunk_size=3)
