@@ -11,6 +11,7 @@ from ..backends import arithmetic_dtype
 from ..errors import Unsupported
 from ..fields import (
     Structured,
+    literal_one,
     static,
 )
 from ..properties import (
@@ -26,8 +27,10 @@ from .helpers import (
     DType,
     _aligned,
     _full_slice,
+    _same_dtype,
     _selection_source,
     _weight,
+    coalesce_terms,
     in_orientation,
     orientations,
     promote_dtypes,
@@ -192,7 +195,7 @@ class Operator(Structured):
         return component(self, True)
 
     def __add__(self, other: "Operator") -> "Operator":
-        from .expressions import Sum, _summands
+        from .expressions import _summands
         from .leaves import Zero
 
         if not isinstance(other, Operator):
@@ -206,7 +209,9 @@ class Operator(Structured):
             return self
         left_weights, left_terms = _summands(self)
         right_weights, right_terms = _summands(other)
-        return Sum(left_weights + right_weights, left_terms + right_terms)
+        return canonical_sum(
+            left_weights + right_weights, left_terms + right_terms, shape=self.shape, dtype=dtype
+        )
 
     def __sub__(self, other: "Operator") -> "Operator":
         return self + (-other)
@@ -399,3 +404,22 @@ def same(a: Operator, b: Operator) -> bool:
         return left == right
 
     return equal(a, b)
+
+
+def canonical_sum(weights, terms, *, shape, dtype):
+    """Construct a sum in first-seen order without reading array values."""
+    from .expressions import Sum
+    from .leaves import Zero
+
+    weights, terms = coalesce_terms(weights, terms, same)
+    if not terms:
+        return Zero(shape, dtype)
+    result = Sum(weights, terms)
+    # A cancelled term may have contributed a wider entry dtype.
+    if not _same_dtype(result.dtype, dtype):
+        result = Sum((*weights, 1), (*terms, Zero(shape, dtype)))
+    if len(result.terms) == 1 and literal_one(result.weights[0]):
+        term = result.terms[0]
+        if _same_dtype(term.dtype, dtype):
+            return term
+    return result

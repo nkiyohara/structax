@@ -646,3 +646,115 @@ def test_torch_root_forward_mode_jvp_and_transpose(torch):
         primal_out, tangent_out = torch.autograd.forward_ad.unpack_dual(dual_out)
     torch.testing.assert_close(primal_out, target, atol=1e-12, rtol=0)
     torch.testing.assert_close(tangent_out, dx, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_default_vector_root_jax(n, complex_values):
+    target = jnp.linspace(1.0, 2.0, n)
+    if complex_values:
+        target = target + 0.2j
+    theta = target**2
+
+    def solve(t):
+        return root(lambda x, p: x**2 - p, jnp.ones_like(t) * 0.5, t)
+
+    answer = jax.jit(solve)(theta)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, target, atol=1e-10)
+    seed = jnp.ones_like(theta)
+    _, dx = jax.jvp(lambda t: solve(t).value, (theta,), (seed,))
+    gradient = jax.grad(lambda t: jnp.real(solve(t).value).sum())(theta)
+    np.testing.assert_allclose(dx, 1 / (2 * target), atol=1e-10)
+    np.testing.assert_allclose(gradient, 1 / (2 * target), atol=1e-10)
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_default_vector_root_torch(torch, n, complex_values):
+    target = torch.linspace(1.0, 2.0, n, dtype=torch.float64)
+    if complex_values:
+        target = target + 0.2j
+    theta = target.square().requires_grad_()
+
+    def solve(t):
+        return root(lambda x, p: x.square() - p, torch.ones_like(t) * 0.5, t)
+
+    answer = solve(theta)
+    assert answer.ok
+    torch.testing.assert_close(answer.value, target, atol=1e-10, rtol=1e-10)
+    seed = torch.ones_like(theta)
+    _, dx = torch.func.jvp(lambda t: solve(t).value, (theta.detach(),), (seed,))
+    (gradient,) = torch.autograd.grad(answer.value, theta, seed)
+    torch.testing.assert_close(dx, 1 / (2 * target), atol=1e-10, rtol=1e-10)
+    torch.testing.assert_close(gradient, 1 / (2 * target.conj()), atol=1e-10, rtol=1e-10)
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
+def test_default_vector_minimize_jax(n):
+    target = jnp.linspace(-1.0, 2.0, n)
+
+    def solve(t):
+        return minimize(lambda x, p: jnp.sum((x - p) ** 2), jnp.zeros_like(t), t)
+
+    answer = jax.jit(solve)(target)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, target, atol=1e-10)
+    _, dx = jax.jvp(lambda t: solve(t).value, (target,), (jnp.ones_like(target),))
+    np.testing.assert_allclose(dx, jnp.ones_like(target))
+    np.testing.assert_allclose(
+        jax.grad(lambda t: solve(t).value.sum())(target), jnp.ones_like(target)
+    )
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
+def test_default_vector_minimize_torch(torch, n):
+    target = torch.linspace(-1.0, 2.0, n, dtype=torch.float64).requires_grad_()
+
+    def solve(t):
+        return minimize(lambda x, p: (x - p).square().sum(), torch.zeros_like(t), t)
+
+    answer = solve(target)
+    assert answer.ok
+    torch.testing.assert_close(answer.value, target)
+    _, dx = torch.func.jvp(lambda t: solve(t).value, (target.detach(),), (torch.ones_like(target),))
+    torch.testing.assert_close(dx, torch.ones_like(target))
+    (gradient,) = torch.autograd.grad(answer.value.sum(), target)
+    torch.testing.assert_close(gradient, torch.ones_like(target))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("kind", ["root", "minimize"])
+def test_implicit_default_budget_respects_explicit_controls(backend, kind):
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        x = torch.ones(3, dtype=torch.float64)
+
+        def sum_squares(x):
+            return x.square().sum()
+    else:
+        x = jnp.ones(3)
+
+        def sum_squares(x):
+            return jnp.sum(x**2)
+
+    solve, function, derivative_name = (
+        (root, lambda x: x**2 - 4, "jacobian")
+        if kind == "root"
+        else (minimize, sum_squares, "hessian")
+    )
+    with pytest.raises(sx.PlanningError):
+        solve(function, x, limits=sx.Limits(form=0))
+    with pytest.raises(sx.PlanningError):
+        solve(function, x, limits=sx.Limits())
+    derivative = sx.jacobian if kind == "root" else sx.hessian
+    with pytest.raises(sx.PlanningError):
+        solve(function, x, **{derivative_name: lambda point: derivative(function, point)})
+    assert solve(function, x, method=sx.GMRES(preconditioner=None), limits=sx.Limits(form=0)).ok
+
+
+def test_implicit_default_dense_cap_is_explicit():
+    with pytest.raises(sx.PlanningError, match="default dense cap of 256"):
+        root(lambda x: x, jnp.ones(257))
+    with pytest.raises(sx.PlanningError, match="hessian="):
+        minimize(lambda x: jnp.sum(x * x), jnp.ones(257))

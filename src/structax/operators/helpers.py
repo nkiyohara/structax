@@ -320,3 +320,22 @@ def checked_psd_diagonal(values, properties):
         (kernels.real(values) >= 0) & kernels.eq(kernels.imag(values), 0) & kernels.isfinite(values)
     )
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
+
+
+def coalesce_terms(weights, terms, equal):
+    """Combine structurally equal terms, dropping only literal scalar zeros."""
+    combined, unique = [], []
+    for weight, term in zip(weights, terms, strict=True):
+        for i, previous in enumerate(unique):
+            if equal(previous, term):
+                combined[i] = combined[i] + weight
+                break
+        else:
+            unique.append(term)
+            combined.append(weight)
+    retained = [
+        (weight, term)
+        for weight, term in zip(combined, unique, strict=True)
+        if not (type(weight) in (int, float, complex) and weight == 0)
+    ]
+    return tuple(zip(*retained, strict=True)) if retained else ((), ())
