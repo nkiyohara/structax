@@ -21,7 +21,7 @@ from functools import cached_property, lru_cache
 
 from .. import kernels
 from ..errors import Unsupported
-from ..ir import Builder, Value, run
+from ..ir import Builder, Output, Program, Value, run
 from ..ir.trace import project, variation
 from ..rules import infer
 from .assemble import check_limits, components
@@ -52,6 +52,7 @@ class Reverse:
         self.backend = backend
         self.count = len(self.graph.roots)
         self.saved = Held(assembled)
+        self._partition = lru_cache(maxsize=16)(self._split_fixed)
         self._project = lru_cache(maxsize=16)(self._build_contributions)
 
     def _checked(self, program, varied, permissions):
@@ -141,18 +142,58 @@ class Reverse:
             return self._checked(finish_derivatives(output, results, primals), varied, permissions)
 
     @property
+    def work(self):
+        """Symbolic VJP estimate: fixed work once and differentiated regions at 3x.
+
+        This uses the same arithmetic/storage convention as the directional
+        kernel; backend AD fusion can reduce the actual work.
+        """
+        prelude, _, _ = self._partition((True,) * self.count)
+        amount = sum((part.work for part, *_ in self._contributions), kernels.Work())
+        return prelude.work + kernels.Work(3 * amount.flops, 2 * amount.memory, 2 * amount.depth)
+
+    @property
     def _contributions(self):
         return self._project((True,) * self.count)
 
-    def _build_contributions(self, seeded):
+    def _split_fixed(self, seeded):
+        """Execute fixed contractions once, shared by every root's pullback."""
         program = self.scalar_program if all(seeded) else self._program_for(seeded)
-        positions = {v: i for i, v in enumerate(program.inputs)}
         start = len(program.inputs) - len(self.program.inputs)
+        moving, _ = variation(program.body, program.inputs[start:])
+        fixed = tuple(ins for ins in program.body if moving.isdisjoint(ins.outputs))
+        values = tuple(v for ins in fixed for v in ins.outputs)
+        # Projecting the residual program drops unused fixed outputs and guards.
+        residual = Program(
+            (*program.inputs, *values),
+            tuple(ins for ins in program.body if not moving.isdisjoint(ins.outputs)),
+            program.results,
+        )
+        needed = set()
+        for result in residual.results:
+            needed.update(project(residual, (result,)).inputs)
+        kept = tuple(value for value in values if value in needed)
+        # Status of a scalar may itself depend on varied data. Prelude outputs are
+        # raw retained values; attach a constant OK status instead.
+        builder = Builder(program.inputs[:start], default_dtype=self.graph.default_dtype)
+        with builder:
+            status = kernels.constant(value=0, dtype="int32")
+        prelude = Program(
+            program.inputs[:start],
+            (*builder.body, *fixed),
+            tuple(Output(value, status) for value in kept),
+        )
+        residual = replace(residual, inputs=(*program.inputs, *kept))
+        return prelude, residual, start
+
+    def _build_contributions(self, seeded):
+        _, program, start = self._partition(seeded)
+        positions = {v: i for i, v in enumerate(program.inputs)}
         groups = []
         for (goal, actuals), scalar in zip(self.graph.roots, program.results, strict=True):
             part = project(program, (scalar,))
             indices = tuple(positions[v] for v in part.inputs)
-            varied = {i - start for i in indices if i >= start}
+            varied = {i - start for i in indices if start <= i < start + len(self.program.inputs)}
             query = make_query(goal, actuals)
             vector = getattr(query, "vector", None)
             rhs = None
@@ -200,13 +241,16 @@ class Reverse:
             )
         fixed = (*arrays, *held, *primals, *weights, *masks)
         totals = [None] * len(arrays)
-        groups = self._project(tuple(mask is not None for mask in active))
+        seeded = tuple(mask is not None for mask in active)
+        prelude, _, _ = self._partition(seeded)
+        shared = tuple(r.value for r in run(prelude, fixed, self.backend))
+        groups = self._project(seeded)
         for i, (program, positions, depends, rhs) in enumerate(groups):
             if active[i] is None:
                 continue
 
             def scalar(varied):
-                inputs = (*fixed, *varied)
+                inputs = (*fixed, *varied, *shared)
                 (result,) = run(program, tuple(inputs[p] for p in positions), self.backend)
                 return result.value, result.status
 

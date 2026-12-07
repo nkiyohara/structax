@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 
 
-def map_slices(function, *arrays, count):
+def map_slices(function, *arrays, count, column_loop=False):
     if not arrays or any(x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
     return jax.lax.map(lambda slices: function(*slices), arrays)

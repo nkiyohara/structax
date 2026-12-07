@@ -249,7 +249,7 @@ def _store(output, i, value):
         output[i] = value
 
 
-def _map(function, *arrays, count):
+def _map(function, *arrays, count, column_loop=False):
     if not arrays or any(not x.ndim or x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
     if not count:

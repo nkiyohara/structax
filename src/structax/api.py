@@ -13,7 +13,7 @@ from html import escape
 from inspect import signature
 from sys import _getframe
 from time import perf_counter
-from typing import Any, TypeAlias, TypeVar, overload
+from typing import Any, Literal, TypeAlias, TypeVar, overload
 from weakref import ReferenceType, ref
 
 import numpy as np
@@ -569,11 +569,69 @@ class Plan:
             )
         return _pack(queries, iter(answers))
 
-    def explain(self, *, brief: bool = False) -> str:
+    def explain(
+        self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
+    ) -> str:
         """The rules chosen, as an indented tree, with what the queries share, each
         rule's statement and source, the promises relied on, and the cost.
-        With `brief=True`, show only the tree."""
-        return report.explain(self.assembled, brief=brief)
+        With `brief=True`, show only the tree. `derivative` compiles a reverse or
+        forward derivative IR without executing arrays; its factors are retained
+        from the primal plan."""
+        return self._explain(brief=brief, derivative=derivative)
+
+    def _derivative_program(self, derivative):
+        if derivative not in (None, "reverse", "forward"):
+            raise ValueError('derivative must be "reverse", "forward", or None')
+        if derivative == "reverse":
+            return self.reverse.scalar_program
+        if derivative == "forward":
+            return self.forward.program
+        return None
+
+    def _explain(self, names=None, *, brief=False, derivative=None):
+        program = self._derivative_program(derivative)
+        primal = report.explain(self.assembled, names, brief=brief)
+        if program is None:
+            return primal
+        lines = [
+            "Primal",
+            primal,
+            "",
+            f"Derivative ({derivative})",
+        ]
+        forms = sorted({form.shape.name for form in self.assembled.requested_forms})
+        residuals = sorted(
+            {
+                name
+                for group in self.assembled.held
+                for _, retained in group.values()
+                for name in retained
+            }
+        )
+        if forms:
+            lines.append("Retained primal factors [shared]: " + ", ".join(forms))
+        if residuals:
+            lines.append("Retained primal contractions [shared]: " + ", ".join(residuals))
+        if derivative == "reverse":
+            lines.append(
+                "Scalar contraction IR; cost includes a 3x VJP estimate for differentiated work."
+            )
+
+        def describe(body, depth=1):
+            for ins in body:
+                lines.append("  " * depth + ins.op)
+                for value in ins.inputs:
+                    if isinstance(value, Region):
+                        describe(value.body, depth + 1)
+
+        describe(program.body)
+        from .ir.program import column_loops
+
+        if count := column_loops(program):
+            lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
+        if not brief:
+            lines.append(str(self.cost(names, derivative=derivative)))
+        return "\n".join(lines)
 
     def _repr_html_(self) -> str:
         """Show the rule tree, rule sources and promises in a notebook."""
@@ -598,11 +656,18 @@ class Plan:
             f"{_promises_html(verified, relied_on)}</div>"
         )
 
-    def cost(self, names: Mapping[str, str] | None = None) -> Cost:
+    def cost(
+        self,
+        names: Mapping[str, str] | None = None,
+        *,
+        derivative: Literal["reverse", "forward"] | None = None,
+    ) -> Cost:
         """The cost as a formula in the input sizes. `names` gives a letter to the size
         of the operator at a path, as in `{"K.terms[0].factors[0]": "m"}`. A composite's
         size is a formula in its stored leaves. Name right-hand sides by `y` or
-        `y[i]`. To use the objects themselves, pass them to `sx.cost(queries, names=…)`."""
+        `y[i]`. To use the objects themselves, pass them to `sx.cost(queries, names=…)`.
+        `derivative` includes the primal and derivative stages. Reverse cost estimates
+        backend VJP work at three times the differentiated scalar regions."""
         if names is not None and (
             not isinstance(names, Mapping) or any(not isinstance(path, str) for path in names)
         ):
@@ -610,7 +675,14 @@ class Plan:
                 "Plan.cost names sizes by path, such as names={'K': 'n'}. "
                 "To name an operator, use sx.cost(queries, names={A: 'm'})."
             )
-        return report.cost(self.assembled, names)
+        program = self._derivative_program(derivative)
+        return report.cost(
+            self.assembled,
+            names,
+            derivative=program,
+            mode=derivative,
+            derivative_work=self.reverse.work if derivative == "reverse" else None,
+        )
 
     @property
     def relied_on(self) -> tuple[tuple[str, Property], ...]:
@@ -851,29 +923,36 @@ def explain(
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
+    derivative: Literal["reverse", "forward"] | None = None,
     **options: Any,
 ) -> str:
-    """Explain the plan with optional names for operators and right-hand sides."""
+    """Explain the plan with optional names for operators and right-hand sides.
+
+    `derivative` compiles reverse or forward derivative IR without numerical execution.
+    """
     planned = plan(queries, names=names, **options)
     if not names:
-        return planned.explain(brief=brief)
+        return planned.explain(brief=brief, derivative=derivative)
     paths = _named_paths(planned.graph, split(queries)[1], names)
-    return report.explain(planned.assembled, paths, brief=brief)
+    return planned._explain(paths, brief=brief, derivative=derivative)
 
 
 def cost(
     queries: _QueryRoot[_Tree],
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
+    derivative: Literal["reverse", "forward"] | None = None,
     **options: Any,
 ) -> Cost:
     """Report cost with named operator sizes and optional right-hand-side labels.
 
     Pass pairs, as in `[(A, "m"), (b, "b")]`, when a right-hand side is unhashable.
+    `derivative` includes primal and derivative stages, compiled without execution.
+    Reverse work uses the same three-times AD estimate as forward directional regions.
     """
     planned = plan(queries, names=names, **options)
     paths = _named_paths(planned.graph, split(queries)[1], names) if names else None
-    return planned.cost(paths)
+    return planned.cost(paths, derivative=derivative)
 
 
 def _named_paths(graph, arrays, names):
@@ -1016,6 +1095,19 @@ class InspectionReport:
         return any(rule.name == "form_matrix" for plan in self.plans for rule in plan.rules_used)
 
     @property
+    def warnings(self) -> tuple[str, ...]:
+        """Column loops and duplicate factorizations in observed plans."""
+        return tuple(
+            dict.fromkeys(
+                [message for plan in self.plans for message in report.warnings(plan.assembled)]
+                + [
+                    f"Duplicate {item.form} factorization. {item.remedy}"
+                    for item in self.duplicate_factorizations
+                ]
+            )
+        )
+
+    @property
     def duplicate_factorizations(self) -> tuple[DuplicateFactorization, ...]:
         """Repeated forms whose operands share the same input array objects and structure."""
         locations = {}
@@ -1054,6 +1146,12 @@ class InspectionReport:
         for repeat in self.duplicate_factorizations:
             sites = ", ".join(repeat.locations)
             lines.append(f"Duplicate {repeat.form} factorization at {sites}. {repeat.remedy}")
+        lines.extend(
+            f"Warning: {message}"
+            for message in dict.fromkeys(
+                message for plan in self.plans for message in report.warnings(plan.assembled)
+            )
+        )
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -1070,9 +1168,16 @@ class InspectionReport:
             for repeat in self.duplicate_factorizations
         )
         duplicates = f"<ul>{repeats}</ul>" if repeats else "<p>None</p>"
+        warnings = "".join(
+            f"<li>{escape(message)}</li>"
+            for message in dict.fromkeys(
+                message for plan in self.plans for message in report.warnings(plan.assembled)
+            )
+        )
+        warnings = f"<p>Warnings</p><ul>{warnings}</ul>" if warnings else ""
         return (
             f"<div><strong>Structax inspection ({len(calls)} calls)</strong>{runs}"
-            f"<p>Duplicate factorizations</p>{duplicates}</div>"
+            f"<p>Duplicate factorizations</p>{duplicates}{warnings}</div>"
         )
 
 

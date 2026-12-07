@@ -1,9 +1,11 @@
 """Explaining why there is no plan."""
 
 from collections import deque
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from inspect import signature
 from math import ceil
+
+import numpy as np
 
 from .. import backends, properties
 from ..errors import PlanningError, Unsupported
@@ -126,7 +128,18 @@ def _describe(declarations):
     )
 
 
-def _methods(rules, *query_kinds):
+@dataclass(frozen=True)
+class _RequiredMethod:
+    kind: type[Method]
+    parameters: tuple[str, ...]
+
+    def describe(self):
+        args = ", ".join(f"{name}=..." for name in self.parameters)
+        return f"sx.{self.kind.__name__}({args})"
+
+
+def method_probes(rules, *query_kinds):
+    """Representative admissibility probes, or descriptions of required arguments."""
     kinds = dict.fromkeys(
         r.method
         for r in rules.of_kind("reduction")
@@ -135,8 +148,20 @@ def _methods(rules, *query_kinds):
         and any(issubclass(q, r.query) for q in query_kinds)
     )
     for kind in kinds:
-        if all(p.default is not p.empty for p in signature(kind).parameters.values()):
-            yield kind()
+        required = tuple(
+            name
+            for name, parameter in signature(kind).parameters.items()
+            if parameter.default is parameter.empty
+        )
+        if any(name not in ("probes", "k", "key") for name in required):
+            yield _RequiredMethod(kind, required)
+        else:
+            values = {"probes": 4, "k": 1, "key": np.zeros(2, dtype=np.uint32)}
+            try:
+                yield kind(**{name: values[name] for name in required})
+            except (TypeError, ValueError):
+                # Extension methods may impose stronger constraints on a probe.
+                yield _RequiredMethod(kind, required)
 
 
 def _nested_solve(rules, estimator, works):
@@ -144,7 +169,8 @@ def _nested_solve(rules, estimator, works):
         return None
     if estimator.solve is None:
         priority = {CG: 0, MINRES: 1, GMRES: 2}
-        for solve in sorted(_methods(rules, Apply), key=lambda m: priority.get(type(m), 2)):
+        candidates = (m for m in method_probes(rules, Apply) if isinstance(m, Method))
+        for solve in sorted(candidates, key=lambda m: priority.get(type(m), 2)):
             method = replace(estimator, solve=solve)
             if works(method):
                 return f"method={method.describe()}"
@@ -157,6 +183,25 @@ def _remedies(graph, index, paths, operators, question):
     original = operand(query, backend)
     unchanged = object()
 
+    def query_options(node, method):
+        options = dict(method=method)
+        name = type(method).__name__
+        if name in (
+            "Lanczos",
+            "LOBPCG",
+            "RandomizedSVD",
+            "SLQ",
+            "Hutchinson",
+            "HutchPP",
+            "XTrace",
+            "XDiag",
+        ):
+            if node.key is None:
+                options["key"] = np.zeros(2, dtype=np.uint32)
+            if hasattr(node, "k") and node.k is None:
+                options["k"] = 1
+        return options
+
     def try_plan(limits, declarations=(), method=unchanged):
         changes = {operand(operators[path], backend): props for path, props in declarations}
 
@@ -166,7 +211,7 @@ def _remedies(graph, index, paths, operators, question):
                 and method is not unchanged
                 and operand(node, backend) == original
             ):
-                return replace(node, method=method)
+                return replace(node, **query_options(node, method))
             if isinstance(node, Operator) and changes:
                 props = changes.get(operand(node, backend))
                 if props:
@@ -229,15 +274,32 @@ def _remedies(graph, index, paths, operators, question):
     if option:
         yield option, ()
     _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
-    for method in _methods(graph.rules, *(goal.query for goal in delegated)):
+    for method in method_probes(graph.rules, *(goal.query for goal in delegated)):
+        if isinstance(method, _RequiredMethod):
+            yield f"consider method={method.describe()} with the required structural arguments", ()
+            continue
         if method == query.method:
             continue
         name = method.describe()
+        required = query_options(query, method)
+        arguments = ", ".join(
+            f"{key}=..." if key == "key" else f"{key}={value}"
+            for key, value in required.items()
+            if key != "method"
+        )
+        suffix = f", {arguments}" if arguments else ""
         failed = try_plan(graph.limits, method=method)
         if failed is None:
             prefix = label.rpartition(")")[0].split(", method=")[0]
-            yield f"sx.{prefix}, method={name})", ()
+            yield f"sx.{prefix}, method={name}{suffix})", ()
             continue
+        nested = _nested_solve(
+            graph.rules,
+            method,
+            lambda candidate: try_plan(graph.limits, method=candidate) is None,
+        )
+        if nested:
+            yield f"{nested}{suffix}", ()
         root, _ = failed.roots[index]
         if failed.candidates.get(root):
             continue
@@ -250,7 +312,7 @@ def _remedies(graph, index, paths, operators, question):
         for group in groups:
             if group and all(path in operators for path, _ in group):
                 if try_plan(graph.limits, group, method) is None:
-                    yield f"{_describe(group)} with method={name}", ()
+                    yield f"{_describe(group)} with method={name}{suffix}", ()
 
 
 def trial_program(graph, compile_program):

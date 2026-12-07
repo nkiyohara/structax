@@ -183,3 +183,17 @@ class Program:
         """The total work, with an instruction inside a region counted once for each
         time the region runs; depth follows the region's sequential steps."""
         return sum((instruction.work for instruction in self.body), Work())
+
+
+def column_loops(program: Program | Region) -> int:
+    """Count column maps, including those nested in derivative regions.
+
+    A one-hot basis action inside a map traverses matrix columns with quadratic
+    work for a dense action. Ordinary batch and block maps are not column loops.
+    """
+
+    return sum(
+        int(ins.op == "map" and dict(ins.static).get("column_loop", False))
+        + sum(column_loops(v) for v in ins.inputs if isinstance(v, Region))
+        for ins in program.body
+    )

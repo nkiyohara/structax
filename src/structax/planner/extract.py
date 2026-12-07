@@ -7,10 +7,10 @@ from heapq import heappop, heappush
 from math import prod
 
 from ..errors import SearchBudgetExceeded
-from ..ir.program import deepest_repeats
+from ..ir.program import column_loops, deepest_repeats
 from ..kernels import Work
 from ..rules.core import Joint
-from .assemble import assemble, exceeds_work_limits
+from .assemble import assemble, column_loop_error, exceeds_work_limits
 from .diagnose import planning_error
 from .goals import Candidate, Form, Goal, Graph, with_selected_methods
 
@@ -42,7 +42,7 @@ def extract(graph: Graph) -> dict[Goal, Candidate]:
 def assemble_feasible(graph, choice):
     """Assemble the highest-ranked policy satisfying the finished program's work limits."""
     limits = graph.limits
-    if limits.flops is None and limits.memory is None:
+    if limits.flops is None and limits.memory is None and limits.column_loops is None:
         return assemble(with_selected_methods(graph, choice), choice)
 
     for assembled in feasible_candidates(graph, choice):
@@ -58,7 +58,9 @@ def feasible_candidates(graph, choice=None):
     """
     limits = graph.limits
     choice = extract(graph) if choice is None else choice
-    uncapped = replace(graph, limits=replace(limits, flops=None, memory=None))
+    # Work limits apply to the final instructions, including independent checks and
+    # shared calls. Enumerate candidate policies in the same order as extraction.
+    uncapped = replace(graph, limits=replace(limits, flops=None, memory=None, column_loops=None))
     pending = [((), 0, uncapped, choice)]
     partitions = 1
     first = None
@@ -68,7 +70,9 @@ def feasible_candidates(graph, choice=None):
         assembled = assemble(with_selected_methods(uncapped, choice), choice)
         if first is None:
             first = assembled
-        if not exceeds_work_limits(limits, assembled.program.work):
+        if not exceeds_work_limits(limits, assembled.program.work) and (
+            limits.column_loops is None or column_loops(assembled.program) <= limits.column_loops
+        ):
             feasible = True
             yield replace(assembled, graph=with_selected_methods(graph, choice))
 
@@ -90,8 +94,9 @@ def feasible_candidates(graph, choice=None):
                 )
             if (alternate := select(branch)) is not None:
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
-
     if not feasible:
+        if limits.column_loops is not None and column_loops(first.program) > limits.column_loops:
+            raise column_loop_error(graph, column_loops(first.program))
         raise planning_error(graph, work=first.program.work)
 
 

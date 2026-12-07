@@ -6,6 +6,7 @@ from .. import checks, kernels, methods
 from ..answers import Status
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, check, guard
+from ..ir.program import column_loops
 from ..ir.trace import current
 from ..operators import Factored, Stack, coefficient, operators_in
 from ..queries import Apply, LeastSquares
@@ -67,12 +68,24 @@ def exceeds_work_limits(limits, work):
 
 def check_limits(graph, program):
     """Enforce the resource limits on the instructions of the finished program."""
+    count = column_loops(program)
+    if graph.limits.column_loops is not None and count > graph.limits.column_loops:
+        raise column_loop_error(graph, count)
     if graph.limits.flops is None and graph.limits.memory is None:
         return
     if exceeds_work_limits(graph.limits, program.work):
         from .diagnose import planning_error
 
         raise planning_error(graph, work=program.work)
+
+
+def column_loop_error(graph, count):
+    return PlanningError(
+        "plan",
+        "column maps",
+        (f"column_loops requires {count}, limit {graph.limits.column_loops}",),
+        (f"increase Limits.column_loops to {count} or supply a structured reduction",),
+    )
 
 
 def components(value):

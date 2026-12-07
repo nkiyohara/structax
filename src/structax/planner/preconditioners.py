@@ -10,7 +10,8 @@ factory chosen and why each one before it was skipped.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
+from itertools import groupby
 
 import numpy as np
 
@@ -24,6 +25,7 @@ from ..methods import Nystrom, PivotedCholesky
 from ..operators import Operator, Sum, Toeplitz, circulant, dense, diag, identity, inv
 from ..properties import Property, assume, positive_definite, positive_semidefinite
 from ..queries import apply, diagonal, working_precision
+from .structure import split
 
 Factory = Callable[[Operator], Operator | None]
 """A function from a coefficient to an approximation of it, or `None` when it does not
@@ -177,6 +179,55 @@ def chan(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -
     return a.in_orientation(circulant(column, *guarantees))
 
 
+def _structural_order(value):
+    """A deterministic order without object addresses or unordered-set reprs."""
+    kind = type(value)
+    tag = (kind.__module__, kind.__qualname__)
+    if is_dataclass(value) and not isinstance(value, type):
+        content = tuple((f.name, _structural_order(getattr(value, f.name))) for f in fields(value))
+    elif isinstance(value, (tuple, list)):
+        content = tuple(map(_structural_order, value))
+    elif isinstance(value, (set, frozenset)):
+        content = tuple(sorted(map(_structural_order, value)))
+    elif isinstance(value, dict):
+        content = tuple(
+            sorted((_structural_order(k), _structural_order(v)) for k, v in value.items())
+        )
+    elif isinstance(value, type) or callable(value):
+        content = (getattr(value, "__module__", ""), getattr(value, "__qualname__", ""))
+    elif value is None or isinstance(value, (str, bool, int, float, complex, np.dtype)):
+        content = (str(value),)
+    else:
+        # Unknown static descriptors tie rather than acquire an address-based order.
+        content = ()
+    return tag, content
+
+
+def _ordered_terms(a):
+    """Order by structure only, never by values or input-slot discovery order."""
+
+    def key(pair):
+        weight, term = pair
+        structure, _ = split(term, backend="numpy")
+        # Equal structures remain a group: a prefix must never arbitrarily pick
+        # one of several indistinguishable operands.
+        return _structural_order(structure.tree)
+
+    return tuple(
+        tuple(group)
+        for _, group in groupby(sorted(zip(a.weights, a.terms, strict=True), key=key), key=key)
+    )
+
+
+def _prefixes(a):
+    groups = _ordered_terms(a)
+    for count in range(len(groups) - 1, 0, -1):
+        pairs = tuple(pair for group in groups[:count] for pair in group)
+        weights, terms = zip(*pairs, strict=True)
+        ordered = Sum(weights, terms)
+        yield _prefix(ordered, len(terms))
+
+
 def _prefix(a, count):
     if count == 1:
         term, weight = a.terms[0], a.weights[0]
@@ -185,9 +236,9 @@ def _prefix(a, count):
 
 
 def leading_terms(a: Operator) -> Operator | None:
-    """The longest proper prefix of a sum, preserving its terms and weights."""
+    """The longest proper structural prefix, preserving weights and tied groups."""
     if isinstance(a, Sum) and len(a.terms) > 1:
-        return _prefix(a, len(a.terms) - 1)
+        return next(_prefixes(a), None)
     return None
 
 
@@ -209,7 +260,7 @@ def choose(
 ) -> tuple[Factory, Operator] | None:
     """The first factory and approximation that `accept` admits, or `None`.
 
-    Leading terms are tried from the longest proper prefix down to the first term.
+    Structural prefixes are tried longest first, keeping equal structures together.
     """
     if a.shape[0] != a.shape[1]:
         return None
@@ -217,7 +268,7 @@ def choose(
         if factory is leading_terms:
             if not isinstance(a, Sum):
                 continue
-            candidates = (_prefix(a, count) for count in range(len(a.terms) - 1, 0, -1))
+            candidates = _prefixes(a)
         else:
             candidates = (factory(a, source_properties=source_properties),)
         for candidate in candidates:

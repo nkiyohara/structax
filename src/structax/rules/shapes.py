@@ -34,6 +34,7 @@ from math import prod, sqrt
 from operator import matmul
 from typing import Literal
 
+from ..backends import canonical_dtype
 from ..fields import literal_one
 from ..operators import (
     Banded,
@@ -375,6 +376,39 @@ def lowrank_core(base, left, right, weight, dtype):
     ):
         return assume(core, positive_definite)
     return core
+
+
+def lowrank_gram_root(base, basis):
+    """The positive semidefinite square root of Uᴴ A⁻¹ U."""
+    gram = basis.H @ lowrank_base_inverse(base) @ basis
+    return operator_sqrt(assume(gram, positive_semidefinite))
+
+
+def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
+    """A shared core I + G¹ᐟ² C G¹ᐟ², valid even for singular G and C."""
+    if (
+        isinstance(middle, Identity)
+        and canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
+    ):
+        left, right = lowrank_factors(basis, middle, basis.H)
+        small = lowrank_core(base, left, right, weight, dtype)
+    else:
+        root = lowrank_gram_root(base, basis)
+        small = identity(root.shape[0], dtype) + (root @ middle @ root) * weight
+    return assume(small, positive_definite if definite else hermitian)
+
+
+def positive_capacitance(base, basis, middle, right, weight):
+    """One Hermitian capacitance expression for a positive definite middle factor."""
+    if (
+        not isinstance(middle, Identity)
+        and literal_one(weight)
+        and adjoint_update_bases(basis, right)
+        and positive_definite in properties_of(base)
+        and positive_definite in properties_of(middle)
+    ):
+        return assume(inv(middle) + right @ lowrank_base_inverse(base) @ basis, positive_definite)
+    return None
 
 
 def lowrank_base_inverse(base):

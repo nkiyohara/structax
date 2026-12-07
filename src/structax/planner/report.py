@@ -459,6 +459,24 @@ def rules_used(assembled):
     return _legend(assembled, facts)
 
 
+def warnings(assembled):
+    """Performance hazards in the executed IR, after common subexpression sharing."""
+    from ..ir.program import column_loops
+
+    count = column_loops(assembled.program)
+    messages = []
+    if count:
+        messages.append(f"{count} column loop(s): basis-column actions can require O(n^2) work")
+    factors = {}
+    for ins in assembled.program.body:
+        if ins.op in ("cholesky", "lu", "eigh", "qr", "svd"):
+            factors.setdefault(ins.inputs[0], []).append(ins.op)
+    for operations in factors.values():
+        if len(operations) > 1:
+            messages.append("duplicate factorization of the same core: " + ", ".join(operations))
+    return tuple(messages)
+
+
 def explain(
     assembled: Assembled, names: Mapping[str, str] | None = None, *, brief: bool = False
 ) -> str:
@@ -534,6 +552,16 @@ def explain(
                     for _, detail in _preconditioners(step, graph.default_dtype)
                 )
             stack.extend((need, depth, here or parent) for need in reversed(step.needs))
+    retained_positions = Counter(
+        frozenset(positions)
+        for form, (_, positions) in assembled.forms.items()
+        if form in assembled.requested_forms
+    )
+    if any(count > 1 for count in retained_positions.values()) and not any(
+        "[shared" in line for line in lines
+    ):
+        lines.append("  factor arrays reused by distinct form requests [shared]")
+    lines.extend(f"Warning: {message}" for message in warnings(assembled))
     if brief:
         return "\n".join(lines)
     verified, relied, derivations, facts = _promise_report(assembled)
@@ -754,6 +782,9 @@ def cost(
     names: Mapping[str, str] | None,
     *,
     labels: Mapping[str, str] | None = None,
+    derivative=None,
+    mode=None,
+    derivative_work=None,
 ) -> Cost:
     """The plan's cost in the named sizes: the work shared by the queries once, then
     each query's own. `names` gives operator sizes and right-hand-side labels."""
@@ -780,13 +811,15 @@ def cost(
             intermediates[form] = positions
 
     def instructions(positions):
-        return set(project(program, [program.results[i] for i in sorted(positions)]).body)
+        # Literal backend arrays (such as fixed random keys) need not be hashable.
+        fragment = project(program, [program.results[i] for i in sorted(positions)])
+        return {id(ins) for ins in fragment.body}
 
     def work(instructions):
-        amount = sum((ins.work for ins in program.body if ins in instructions), Work())
+        amount = sum((ins.work for ins in program.body if id(ins) in instructions), Work())
         return amount.substitute(axes)
 
-    checks = set(assembled.checks)
+    checks = {id(ins) for ins in assembled.checks}
     factor = instructions(factor_results) - checks
     paid = factor | checks
     quantities = {}
@@ -800,4 +833,12 @@ def cost(
         needed = instructions(positions)
         quantities[label] = work(needed - paid)
         paid.update(needed)
+    retained = {id(ins) for ins in program.body} - paid - checks
+    if retained:
+        quantities["retained intermediates"] = work(retained)
+    if derivative is not None:
+        amount = derivative.work if derivative_work is None else derivative_work
+        label = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"
+        quantities = {f"primal: {label}": value for label, value in quantities.items()}
+        quantities[label] = amount.substitute(axes)
     return Cost(work(factor), quantities, work(checks), sizes)
