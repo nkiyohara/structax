@@ -5,11 +5,12 @@ from typing import Any
 from .. import checks, kernels
 from ..errors import Unsupported
 from ..ir import ask, check, guard
-from ..operators import Block, BlockDiagonal, Stack
+from ..operators import Block, BlockDiagonal, Kronecker, Operator, Stack, block_diag, diag
 from ..queries import LeastSquares, lstsq, working_precision
 from . import shapes
-from .core import reduction
+from .core import factorization, reduction
 from .forwarding import as_original
+from .spectral import _rank_mask, singular_parts
 
 
 def _no_truncation(rtol, rank):
@@ -17,15 +18,64 @@ def _no_truncation(rtol, rank):
         raise Unsupported("a global cutoff or rank promise needs the singular values of the design")
 
 
+def _global_fit(a, form, vector, rtol, rank):
+    left, values, right = singular_parts(form)
+    keep, statuses = _rank_mask(a, values, rtol, rank)
+    reciprocal = guard(kernels.where(keep, 1 / kernels.where(keep, values, 1), 0), *statuses)
+    result = right.matvec(diag(reciprocal).matvec(left.H.matvec(vector)))
+    return as_original(result, working_precision(a, vector))
+
+
 @reduction(
     LeastSquares,
-    # The stack map reduces child statuses across RHS columns.
+    batchable=True,
+    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    proof="Structax.KronMulti.global_cutoff",
+)
+def lstsq_global_tensor(
+    a: Kronecker | BlockDiagonal,
+    forms: Any,
+    vector: Any,
+    rtol: float | None,
+    rank: int | None,
+) -> Any:
+    """Apply one cutoff to the complete product or union of singular values."""
+    return _global_fit(a, forms[0], vector, rtol, rank)
+
+
+@factorization(
+    shapes.isometric,
+    forms=lambda a: (shapes.Request(a, shapes.each(shapes.isometric)),),
+    proof="Structax.KronMulti.isometric_stack",
+)
+def isometric_stack_global(a: Stack, forms: Any) -> Operator:
+    """Expose each mapped singular basis to global cutoffs and their residual check."""
+    (stack,) = forms
+    arrays = stack.arrays()
+    return block_diag(*(stack.block(tuple(x[i] for x in arrays)) for i in range(stack.count)))
+
+
+@reduction(
+    LeastSquares,
+    batchable=True,
+    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    proof="Structax.KronMulti.global_cutoff",
+)
+def lstsq_stack_global(
+    a: Stack, forms: Any, vector: Any, rtol: float | None, rank: int | None
+) -> Any:
+    """Use one global singular-value threshold across every block of a stack."""
+    return _global_fit(a, forms[0], vector, rtol, rank)
+
+
+@reduction(
+    LeastSquares,
     batchable=False,
     where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
     proof="Structax.SamplingLsq.lstsq_stack",
 )
 def lstsq_stack(a: Stack, vector: Any, rtol: float | None, rank: int | None) -> Any:
-    """Fit each block of the rectangular direct sum to its rows of the right-hand side."""
+    """Keep the mapped full-rank solve when no truncation or global rank is requested."""
     _no_truncation(rtol, rank)
     value = a.H.apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), columns=True))
     value = as_original(value, working_precision(a, vector))
@@ -154,4 +204,10 @@ def lstsq_coupled_qr(
     return kernels.concatenate((x, locals_fit))
 
 
-rules = (lstsq_stack, lstsq_coupled_qr)
+rules = (
+    isometric_stack_global,
+    lstsq_global_tensor,
+    lstsq_stack_global,
+    lstsq_stack,
+    lstsq_coupled_qr,
+)

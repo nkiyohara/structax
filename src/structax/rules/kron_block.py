@@ -5,10 +5,13 @@ from functools import reduce
 from operator import add, matmul
 from typing import Any
 
+import numpy as np
+
 from .. import kernels
 from ..errors import Unsupported
 from ..fields import map_leaves
-from ..ir import ask
+from ..ir import ask, check, guard, verify
+from ..kernels.kron_multi import kron_multi_triangular
 from ..operators import (
     Diagonal,
     Identity,
@@ -25,10 +28,26 @@ from ..operators import (
 )
 from ..operators.builders import permutation_from_bijection
 from ..properties import hermitian, positive_definite, positive_semidefinite
-from ..queries import Diag, Query, Sample, SLogDet, apply, diagonal, sample, slogdet
+from ..queries import (
+    Apply,
+    Diag,
+    Eigvals,
+    LogDet,
+    Query,
+    Sample,
+    SLogDet,
+    apply,
+    diagonal,
+    sample,
+    slogdet,
+    working_precision,
+)
 from . import core, shapes
 from .core import factorization, reduction, rewrite
 from .factorizations import _diagonal_values
+from .forwarding import as_original
+from .schur import _triangular_schur, _upper_core
+from .schur_values import magnitude_order
 
 _DIAGONAL = (Diagonal, Identity)
 
@@ -227,7 +246,187 @@ def distribute_kron_lowrank_over_diagonal(
     yield Sum(tuple(weights), tuple(terms), properties=a.properties)
 
 
+def kron_axes(coefficient):
+    """Read independent square tensor axes, weights and a scalar identity shift.
+
+    Return ``(axes, weights, shift, product)``; no factor properties are assumed.
+    """
+    if not isinstance(coefficient, Sum):
+        return None
+    products = [t for t in coefficient.terms if isinstance(t, Kronecker)]
+    if not products or any(not isinstance(t, (Identity, Kronecker)) for t in coefficient.terms):
+        return None
+    sizes = tuple(t.shape for t in products[0].factors)
+    if len(sizes) < 2 or any(m != n or not int(m) for m, n in sizes):
+        return None
+    if any(tuple(t.shape for t in p.factors) != sizes for p in products):
+        return None
+    shift = 0
+    entries = []
+    for w, term in zip(coefficient.weights, coefficient.terms, strict=True):
+        if isinstance(term, Identity):
+            shift = shift + w
+        else:
+            entries.append((w, term))
+    if len(entries) == 1:
+        w, term = entries[0]
+        active = [j for j, t in enumerate(term.factors) if not isinstance(t, Identity)]
+        if len(active) > 1:
+            return term.factors, (w, *((1,) * (len(sizes) - 1))), shift, True
+    axes, weights = [None] * len(sizes), [0] * len(sizes)
+    for w, term in entries:
+        active = [j for j, t in enumerate(term.factors) if not isinstance(t, Identity)]
+        if len(active) != 1 or axes[active[0]] is not None:
+            return None
+        j = active[0]
+        axes[j], weights[j] = term.factors[j], w
+    for j, axis in enumerate(axes):
+        if axis is None:
+            axes[j] = identity(sizes[j][0], coefficient.dtype)
+    return tuple(axes), tuple(weights), shift, False
+
+
+def _multi_forms(a):
+    coefficient = a.operand if isinstance(a, Inverse) else a
+    axes, _, _, _ = kron_axes(coefficient)
+    return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
+
+
+def _multi_parts(coefficient, forms):
+    _, weights, shift, product = kron_axes(coefficient)
+    bases, cores = [], []
+    for weight, form in zip(weights, forms, strict=True):
+        basis, core = _triangular_schur.parts(form)
+        entries, reverse = _upper_core(core)
+        if reverse:
+            from ..operators import dense
+
+            basis = basis @ dense(
+                kernels.flip(kernels.eye(n=core.shape[0], dtype=core.dtype), axis=0)
+            )
+        bases.append(basis)
+        cores.append(weight * entries)
+    return kron(*bases), tuple(cores), shift, product
+
+
+def _multi_spectrum(coefficient, forms):
+    _, cores, shift, product = _multi_parts(coefficient, forms)
+    values = kernels.diagonal(cores[0])
+    for triangular_core in cores[1:]:
+        other = kernels.diagonal(triangular_core)
+        values = values[:, None] * other if product else values[:, None] + other
+        values = kernels.reshape(values, shape=(-1,))
+    scale = 1 if product else 0
+    for triangular_core in cores:
+        bound = kernels.max(kernels.abs(triangular_core))
+        scale = scale * bound if product else scale + bound
+    shift = shift + kernels.constant(value=0, dtype=values.dtype)
+    return values + shift, scale + kernels.abs(shift)
+
+
+def _solve_multi(a, forms, vector):
+    basis, cores, shift, product = _multi_parts(a.operand, forms)
+    dtype = working_precision(a, vector)
+
+    def substitute(rhs):
+        reduced = basis.H.matvec(rhs)
+        value, valid = kron_multi_triangular(reduced, shift, *cores, product=product)
+        result = basis.matvec(guard(value, check(valid, per_column=vector.ndim == 2)))
+        return as_original(result, dtype)
+
+    result = substitute(vector)
+    if max(np.finfo(t.dtype).eps for t in cores) > np.finfo(dtype).eps:
+        result += substitute(vector - a.operand.matvec(result))
+    return result
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: kron_axes(a.operand) is not None,
+    forms=_multi_forms,
+    proof="Structax.KronMulti.solve",
+    reference="R. H. Bartels and G. W. Stewart, CACM 15 (1972), doi:10.1145/361573.361582",
+)
+def solve_kron_multi(a: Inverse, forms: Any, vector):
+    """Schur reduction and tensor back substitution for shifted sums and products."""
+    return _solve_multi(a, forms, vector)
+
+
+@reduction(
+    SLogDet,
+    where=lambda a: kron_axes(a) is not None,
+    forms=_multi_forms,
+    proof="Structax.KronMulti.spectrum",
+)
+def slogdet_kron_multi(a: Sum, forms: Any):
+    """Multiply phases and add log magnitudes of the tensor Schur pivots."""
+    from ..checks import resolved
+
+    values, scale = _multi_spectrum(a, forms)
+    magnitude = kernels.abs(values)
+    valid = check(resolved(values, scale))
+    phase = kernels.prod(values / kernels.where(magnitude > 0, magnitude, 1))
+    return as_original(guard(phase, valid), working_precision(a)), guard(
+        kernels.sum(kernels.log(magnitude)), valid
+    )
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    where=lambda a: kron_axes(a) is not None,
+    forms=_multi_forms,
+    proof="Structax.KronMulti.spectrum",
+)
+def logdet_kron_multi(a: Sum, forms: Any):
+    """Read a positive-definite tensor determinant from the Schur diagonal."""
+    from ..checks import resolved
+
+    values, scale = _multi_spectrum(a, forms)
+    valid = check(resolved(values, scale))
+    positive = verify(positive_definite, a, kernels.all(kernels.real(values) > 0))
+    return guard(kernels.sum(kernels.log(kernels.abs(values))), valid, positive)
+
+
+@reduction(
+    Eigvals,
+    where=lambda a: kron_axes(a) is not None,
+    forms=_multi_forms,
+    proof="Structax.KronMulti.spectrum",
+)
+def eigvals_kron_multi(a: Sum, forms: Any, k: int | None, which: str):
+    """The outer sum or product of the scalar Schur diagonals is the spectrum."""
+    values, _ = _multi_spectrum(a, forms)
+    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    return kernels.gather(values, magnitude_order(values, "largest" if k is None else which)[:k])
+
+
+@reduction(
+    Diag,
+    where=lambda a: kron_axes(a.operand) is not None,
+    forms=_multi_forms,
+    proof="Structax.KronMulti.inverse_diagonal",
+)
+def diagonal_inverse_kron_multi(a: Inverse, forms: Any, offset: int):
+    """Extract inverse entries one column at a time with linear workspace."""
+    if offset:
+        raise Unsupported("tensor inverse diagonal requires offset zero")
+    n = a.shape[0]
+    indices = kernels.arange(n=n)
+    entries = []
+    for i in range(int(n)):
+        rhs = kernels.astype(kernels.eq(indices, i), dtype=a.dtype)
+        entries.append(_solve_multi(a, forms, rhs)[i][None])
+    return kernels.concatenate(tuple(entries))
+
+
 rules = (
+    solve_kron_multi,
+    slogdet_kron_multi,
+    logdet_kron_multi,
+    eigvals_kron_multi,
+    diagonal_inverse_kron_multi,
     kron_diagonal_to_stack,
     query_kron_blocks,
     distribute_kron_lowrank_over_diagonal,
