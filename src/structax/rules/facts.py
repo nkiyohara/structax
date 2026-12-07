@@ -268,7 +268,51 @@ def normal_function(a: Applied) -> tuple[Operator, ...]:
     return (a.operand,)
 
 
+def _positive_function_kind(a, domain):
+    from ..matrix_functions import cosh, inv_sqrt
+
+    if domain == "hermitian":
+        return a.function.name == "exp" or a.function is cosh
+    return a.function.name in ("power", "sqrt") or a.function is inv_sqrt
+
+
+@fact(
+    positive_definite,
+    when=hermitian,
+    where=lambda a: _positive_function_kind(a, "hermitian"),
+    proof="Structax.Algebra.positive_function",
+)
+def positive_hermitian_function(a: Applied) -> tuple[Operator, ...]:
+    """Exponential and hyperbolic cosine are strictly positive on the real spectrum."""
+    return (a.operand,)
+
+
+@fact(
+    positive_definite,
+    when=positive_definite,
+    where=lambda a: _positive_function_kind(a, "positive"),
+    proof="Structax.Algebra.positive_function",
+)
+def positive_definite_function(a: Applied) -> tuple[Operator, ...]:
+    """Real powers and square roots preserve a strictly positive spectrum."""
+    return (a.operand,)
+
+
+@fact(
+    positive_semidefinite,
+    when=positive_semidefinite,
+    where=lambda a: a.function.name == "sqrt",
+    proof="Structax.Algebra.nonnegative_function",
+)
+def positive_semidefinite_sqrt(a: Applied) -> tuple[Operator, ...]:
+    """Square roots preserve a nonnegative spectrum."""
+    return (a.operand,)
+
+
 rules = (
+    positive_hermitian_function,
+    positive_definite_function,
+    positive_semidefinite_sqrt,
     diagonal_normal,
     real_diagonal_hermitian,
     normal_function,

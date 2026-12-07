@@ -111,6 +111,7 @@ from .operators import (
     triangular,
     tridiagonal_toeplitz,
 )
+from .operators.builders import hankel, loewner
 from .preconditioning import (
     ADI,
     GraphProbing,
@@ -177,6 +178,8 @@ __version__ = "0.1.0"
 register_kinds(Operator, Query, Method, Result, Diagnostics)
 
 __all__ = [
+    "hankel",
+    "loewner",
     # Operators
     "Operator",
     "Factored",

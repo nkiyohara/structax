@@ -568,6 +568,7 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     def is_basis(p):
         return (
             isinstance(p, Identity)
+            or unitary in properties_of(p)
             or isinstance(p, Orthonormal)
             and (p.orientation in ("plain", "conjugate") or _square(p))
         )

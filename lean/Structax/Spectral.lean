@@ -306,3 +306,12 @@ theorem Structax.Spectral.logdet_slq {n : Type*} [Fintype n] [DecidableEq n]
     rw [Matrix.mul_apply]
     simp only [Matrix.mul_diagonal, Matrix.transpose_apply, Function.comp_apply]
     exact Finset.sum_congr rfl fun _ _ ↦ by ring
+
+/-- A unitary eigen form has squared singular spectrum given by absolute eigenvalues squared. -/
+theorem Structax.Spectral.svdvals_from_unitary_eigen {𝕜 n : Type*} [RCLike 𝕜]
+    [Fintype n] [DecidableEq n] (U : Matrix n n 𝕜) (d : n → 𝕜)
+    (hU : Uᴴ * U = 1) :
+    ((U * Matrix.diagonal d * Uᴴ)ᴴ * (U * Matrix.diagonal d * Uᴴ)).charpoly =
+      (Matrix.diagonal (fun i ↦ star (d i) * d i)).charpoly := by
+  have h := Structax.Spectral.svals_isometric U (Matrix.diagonal d) U hU hU (le_refl _)
+  simpa [Matrix.diagonal_conjTranspose, Matrix.diagonal_mul_diagonal] using h

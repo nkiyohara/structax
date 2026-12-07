@@ -19,14 +19,16 @@ import numpy as np
 
 from .. import kernels
 from ..backends import canonical_dtype
-from ..checks import resolved
+from ..checks import resolved, tolerance
 from ..ir import ask, check, guard, verify
 from ..kernels import structured as structured_kernels
 from ..operators import (
     Banded,
     BandedLU,
     Circulant,
+    Dense,
     Diagonal,
+    Hadamard,
     Identity,
     Inverse,
     Operator,
@@ -627,13 +629,18 @@ def combine_terms(a: Sum) -> Operator:
     weighted sums of their columns and rows; the same holds for circulant, diagonal and
     banded matrices of one shape, including diagonal and scalar identity shifts. The `leaf` form is
     a choice for solves and determinants, never part of the normal form."""
-    first = next(part for part in a.terms if not isinstance(part, Identity))
+    first = next((part for part in a.terms if not isinstance(part, Identity)), None)
+    if first is None:
+        return Diagonal(
+            reduce(add, (w * ask(diagonal(p)) for w, p in zip(a.weights, a.terms, strict=True))),
+            properties=properties_of(a),
+        )
     first = next((part for part in a.terms if isinstance(part, Banded)), first)
     terms = tuple(_identity_as_leaf(part, first, a.dtype) for part in a.terms)
     properties = properties_of(a)
     if isinstance(first, Toeplitz):
-        diagonal, lower, upper = zip(*map(_toeplitz_sides, terms), strict=True)
-        main = _add_columns(zip(a.weights, diagonal, strict=True))
+        main_entries, lower, upper = zip(*map(_toeplitz_sides, terms), strict=True)
+        main = _add_columns(zip(a.weights, main_entries, strict=True))
         below = _add_columns(zip(a.weights, lower, strict=True))
         column = kernels.concatenate((main, below))
         implicit = all(
@@ -755,7 +762,200 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     return ask(apply(reduce(matmul, factors[:end]), vector), columns=True) if end else vector
 
 
+def _scalar_triangle(a):
+    from ..lti_ssm import LTIStateSpace
+    from ..operators import Triangular
+    from ..semiseparable import SemiseparableTriangular
+    from ..sparse_direct.analysis import SparseTriangular
+
+    return (
+        isinstance(a, (Triangular, SemiseparableTriangular, SparseTriangular))
+        or (isinstance(a, Banded) and _one_sided(a))
+        or isinstance(a, LTIStateSpace)
+        and not a.truncated
+    )
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Inverse) and not q.offset and _scalar_triangle(q.operator.operand)
+    ),
+    proof="Structax.Closure.diagonal_inverse_triangular",
+)
+def diagonal_inverse_triangular(query: Diag) -> Array:
+    """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
+    from ..operators import Triangular
+    from ..sparse_direct.analysis import SparseTriangular, _indices, _pattern, _values
+    from .closure import _checked_reciprocal
+
+    a = query.operator.operand
+    values = ask(diagonal(a))
+    result = _checked_reciprocal(a, values)
+    if isinstance(a, SparseTriangular):
+        entries = _values(a)
+        result = guard(result, check(kernels.all(kernels.isfinite(entries))))
+        if not a.unit:
+            rows, _ = _pattern(a)
+            pivots = kernels.gather(values, _indices(rows, entries))
+            result = guard(
+                result,
+                check(
+                    kernels.all(
+                        kernels.abs(pivots) > tolerance(1, values.dtype) * kernels.abs(entries)
+                    )
+                ),
+            )
+    if getattr(a, "unit", False) or not int(a.shape[0]):
+        return result
+    if isinstance(a, Triangular):
+        stored = kernels.tril(a.matrix) if a.lower else kernels.triu(a.matrix)
+        scale = kernels.max(
+            kernels.abs(stored), axis=0 if a.orientation in ("adjoint", "transpose") else 1
+        )
+        result = guard(result, check(resolved(values, scale)))
+    elif isinstance(a, Banded):
+        scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in a.bands))
+        result = guard(result, check(resolved(values, scale)))
+    return result
+
+
+@reduction(
+    Query,
+    where=lambda q: (
+        isinstance(q.operator, Inverse)
+        and not q.offset
+        and isinstance(q.operator.operand, Circulant)
+    ),
+    proof="Structax.Structured.diagonal_inv_circulant",
+)
+def diagonal_inv_circulant(query: Diag) -> Array:
+    """Every inverse circulant diagonal entry is the mean reciprocal spectrum."""
+    from .closure import _checked_reciprocal, as_original
+
+    a = query.operator.operand
+    spectrum = _circulant_values(a)
+    values = _checked_reciprocal(a, spectrum)
+    value = kernels.sum(values) / int(a.shape[0])
+    return as_original(
+        kernels.broadcast_to(value, shape=(a.shape[0],)), query.result(frozenset())[1]
+    )
+
+
+def _banded_expression(a):
+    if isinstance(a, (Banded, Diagonal, Identity)):
+        return True
+    if isinstance(a, Product):
+        return all(_banded_expression(p) for p in a.factors)
+    if isinstance(a, Sum):
+        return all(_banded_expression(p) for p in a.terms)
+    return False
+
+
+def _bands(a):
+    if isinstance(a, Banded):
+        return {
+            (-k if a.orientation in ("transpose", "adjoint") else k): kernels.conj(b)
+            if a.orientation in ("adjoint", "conjugate")
+            else b
+            for k, b in zip(a.offsets, a.bands, strict=True)
+        }
+    return {0: ask(diagonal(a))}
+
+
+@factorization(
+    shapes.leaf,
+    where=_banded_expression,
+    forms=lambda a: tuple(shapes.Request(p, shapes.leaf) for p in a.factors),
+    proof="Structax.Structured.multiply_banded",
+)
+def multiply_banded(a: Product, forms: Any) -> Operator:
+    """Convolve the stored diagonals, clipping intermediate coordinates at boundaries."""
+    n = int(a.shape[0])
+    bands = _bands(forms[0])
+    for part in forms[1:]:
+        result = {}
+        for i, x in bands.items():
+            for j, y in _bands(part).items():
+                k = i + j
+                start, stop = max(0, -i, -k), min(n, n - i, n - k)
+                if start >= stop:
+                    continue
+                values = (
+                    x[start - max(0, -i) : stop - max(0, -i)]
+                    * y[start + i - max(0, -j) : stop + i - max(0, -j)]
+                )
+                values = kernels.pad(values, before=start - max(0, -k), after=min(n, n - k) - stop)
+                result[k] = result[k] + values if k in result else values
+        bands = result
+    if not bands:
+        return Diagonal(kernels.zeros((a.shape[0],), dtype=a.dtype), properties=properties_of(a))
+    offsets = tuple(sorted(bands))
+    return Banded(tuple(bands[k] for k in offsets), offsets, properties=properties_of(a))
+
+
+@factorization(
+    shapes.leaf,
+    where=lambda a: _banded_expression(a) and not shapes.homogeneous_leaf_sum(a),
+    forms=lambda a: tuple(shapes.Request(p, shapes.leaf) for p in a.terms),
+    proof="Structax.Structured.combine_terms",
+)
+def combine_banded_expressions(a: Sum, forms: Any) -> Operator:
+    """Combine banded products and shifts after their costed leaf forms are chosen."""
+    return combine_terms.body(Sum(a.weights, tuple(forms), properties=a.properties))
+
+
+@factorization(
+    (shapes.solvable, shapes.congruence, shapes.root),
+    where=_banded_expression,
+    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    proof="Structax.Structured.through_combined_leaf",
+)
+def through_banded_expression(a: Product | Sum, forms: Any) -> Operator:
+    """Use a combined band only when its requested factorization is cheaper."""
+    return forms[0]
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _stored_lowrank(a.left) and _stored_lowrank(a.right),
+    proof="Structax.Closure.hadamard_lowrank",
+)
+def hadamard_lowrank(a: Hadamard, vector: Array) -> Array:
+    """Row-wise tensor products of the two bases give rank r times s generators."""
+
+    def factors(part):
+        left, right = part.factors
+        return left.oriented(left.matrix), right.T.oriented(right.matrix)
+
+    u, v = factors(a.left)
+    p, q = factors(a.right)
+    left = kernels.reshape(
+        u[:, :, None] * p[:, None, :], shape=(a.shape[0], u.shape[1] * p.shape[1])
+    )
+    right = kernels.reshape(
+        v[:, :, None] * q[:, None, :], shape=(a.shape[1], v.shape[1] * q.shape[1])
+    )
+    return ask(apply(Dense(left) @ Dense(right).T, vector), columns=True)
+
+
+def _stored_lowrank(a):
+    return (
+        isinstance(a, Product)
+        and len(a.factors) == 2
+        and all(isinstance(p, Dense) for p in a.factors)
+        and int(a.factors[0].shape[1]) < min(map(int, a.shape))
+    )
+
+
 rules = (
+    hadamard_lowrank,
+    diagonal_inverse_triangular,
+    diagonal_inv_circulant,
+    multiply_banded,
+    combine_banded_expressions,
+    through_banded_expression,
     diagonalize_circulant,
     diagonalize_circulants,
     diagonalize_tridiagonal_toeplitz,
