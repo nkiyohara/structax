@@ -130,6 +130,7 @@ __all__ = [
     "Operator",
     "Orientation",
     "Leaf",
+    "Entrywise",
     "Dense",
     "Diagonal",
     "Identity",
