@@ -137,7 +137,6 @@ ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
         ("structax.block_banded", "structax.semiseparable", "_semiseparable_scan"),
         ("structax.displacement", "structax.operators.helpers", "_array"),
         ("structax.hierarchical", "structax.operators.helpers", "_array"),
-        ("structax.hierarchical", "structax.operators.helpers", "_orientations"),
         ("structax.hierarchical", "structax.operators.helpers", "_promote"),
         ("structax.implicit", "structax.backends.jax_loops", "_norm"),
         ("structax.implicit", "structax.backends.torch_loops", "_norm"),
@@ -200,16 +199,13 @@ ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
         ("structax.rules.shapes", "structax.operators.expressions", "_ProductExpression"),
         ("structax.rules.structured", "structax.sparse_direct.analysis", "_indices"),
         ("structax.rules.structured", "structax.sparse_direct.analysis", "_pattern"),
-        ("structax.rules.structured", "structax.sparse_direct.analysis", "_values"),
         ("structax.semiseparable", "structax.backends.jax_parallel", "_MIN_PARALLEL_SIZE"),
         ("structax.semiseparable", "structax.backends.jax_parallel", "_magnitude"),
         ("structax.semiseparable", "structax.backends.jax_parallel", "_on_cpu"),
         ("structax.semiseparable", "structax.operators.helpers", "_array"),
-        ("structax.semiseparable", "structax.operators.helpers", "_orientations"),
         ("structax.semiseparable", "structax.operators.helpers", "_promote"),
         ("structax.semiseparable", "structax.operators.helpers", "_static_size"),
         ("structax.sparse_direct.analysis", "structax.operators.helpers", "_array"),
-        ("structax.sparse_direct.analysis", "structax.operators.helpers", "_orientations"),
         ("structax.sparse_direct.analysis", "structax.operators.helpers", "_static_size"),
         ("structax.sparse_direct.analysis", "structax.queries", "_action_dtype"),
         (
@@ -228,7 +224,6 @@ ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS = frozenset(
         ("structax.spectral_decompositions", "structax.rules.named", "_ritz_count"),
         ("structax.spectral_decompositions", "structax.rules.named", "_start"),
         ("structax.tensor_train", "structax.operators.helpers", "_array"),
-        ("structax.tensor_train", "structax.operators.helpers", "_orientations"),
         ("structax.tensor_train", "structax.operators.helpers", "_promote"),
         ("structax.tensor_train", "structax.operators.helpers", "_static_size"),
         ("structax.tiled", "structax.operators.base", "_Entrywise"),
@@ -393,6 +388,11 @@ def test_no_new_intra_layer_import_cycles():
         "New intra-layer import cycle edge(s) introduced (break the cycle instead of expanding "
         "ALLOWED_CYCLE_EDGES):\n" + "\n".join(f"  {u} -> {v}" for u, v in new_edges)
     )
+    stale_edges = sorted(ALLOWED_CYCLE_EDGES - cycle_edges)
+    assert not stale_edges, (
+        "Resolved intra-layer cycle edge(s) still listed in ALLOWED_CYCLE_EDGES (remove them to "
+        "tighten the ratchet):\n" + "\n".join(f"  {u} -> {v}" for u, v in stale_edges)
+    )
 
 
 def test_no_new_cross_package_private_imports():
@@ -402,4 +402,10 @@ def test_no_new_cross_package_private_imports():
         "New cross-package `_private` import(s) introduced (promote shared helpers to public "
         "internal names instead):\n"
         + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in new_private)
+    )
+    stale_private = sorted(ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS - cross_pkg_private)
+    assert not stale_private, (
+        "Resolved cross-package `_private` import(s) still listed in "
+        "ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS (remove them to tighten the ratchet):\n"
+        + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in stale_private)
     )
