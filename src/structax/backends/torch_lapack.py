@@ -1,4 +1,11 @@
-"""Optional SciPy LAPACK routines for eager PyTorch band kernels."""
+"""Optional SciPy LAPACK routines for eager PyTorch band kernels.
+
+SciPy is an eager CPU optimization, never part of an autograd or compiled
+region. The dispatcher selects native tensor recurrences before inspecting
+values under compile, vmap, reverse AD or forward AD. Do not mark these host
+routines allow_in_graph: NumPy conversion would discard derivatives and device
+placement. Schur/Hessenberg/Sylvester have explicit eager-only guards in torch.py.
+"""
 
 from functools import wraps
 
@@ -22,6 +29,10 @@ def _eager_cpu(x):
 def with_lapack(routine, fallback):
     @wraps(fallback)
     def run(*args, **options):
+        # Diagonal bands already have a vectorized native path. Avoid NumPy
+        # conversion and finite-value host checks for this common case.
+        if options.get("width") == 0:
+            return fallback(*args, **options)
         # Guard the transform as well as the input tensors. A transformed
         # function may close over an ordinary tensor.
         if (
