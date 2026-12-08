@@ -8,7 +8,7 @@ earlier values. Everything else about a plan is read from it:
 - work shared by several queries appears once, because equal instructions are one
   instruction;
 - its cost is the sum of the costs of its instructions;
-- `explain`, `sx.factor` and Lean proofs walk the same list.
+- `explain`, `stx.factor` and Lean proofs walk the same list.
 
 A rule body is ordinary code written with kernels. The planner calls it once, on
 symbolic values, and what it does is recorded as instructions. It is never called

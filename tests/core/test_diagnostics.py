@@ -12,13 +12,13 @@ import pytest
 from jax.experimental import checkify
 from scipy.linalg import circulant, toeplitz
 
-import structax as sx
+import structax as stx
 from structax import checks
 from structax.answers import Diagnostics, Result, Status, ok, status
 from structax.backends import register_kinds, use_backend
 from structax.fields import Structured, static
-from structax.rules.condition import cond, rcond
-from structax.serialization import (
+from structax.queries import cond, rcond
+from structax.serialization.plans import (
     load_or_save_plan,
     load_plan,
     plan_cache_key,
@@ -27,107 +27,107 @@ from structax.serialization import (
 
 
 def test_diagonal_properties_suggestions_and_display():
-    report = sx.diagnose_structure(np.diag([2.0, 3.0, 5.0]))
+    report = stx.diagnose_structure(np.diag([2.0, 3.0, 5.0]))
     assert report.shape == (3, 3) and report.dtype == np.dtype("float64")
     assert report.symmetric and report.hermitian and report.positive_definite
     assert report.is_diagonal and report.is_triangular == "lower"
     assert not report.is_toeplitz and not report.is_circulant and not report.unitary
     assert (report.lower_bandwidth, report.upper_bandwidth) == (0, 0)
     assert report.density == 1 / 3
-    assert report.suggestions[0] == "sx.diag(..., sx.positive_definite)"
+    assert report.suggestions[0] == "stx.diag(..., stx.positive_definite)"
     assert "density=33.3%" in repr(report)
     assert "check before promising" in str(report)
-    assert "sx.dense(..., sx.positive_definite)" in str(report)
+    assert "stx.dense(..., stx.positive_definite)" in str(report)
 
 
 def test_tridiagonal_toeplitz_and_banded_spd():
     matrix = toeplitz([3.0, -1.0, 0.0, 0.0, 0.0])
-    report = sx.diagnose_structure(matrix)
+    report = stx.diagnose_structure(matrix)
     assert report.is_toeplitz and not report.is_circulant
     assert report.positive_definite and report.is_triangular is None
     assert (report.lower_bandwidth, report.upper_bandwidth) == (1, 1)
-    assert "sx.toeplitz(..., sx.positive_definite)" in report.suggestions
-    assert "sx.banded(..., ..., sx.positive_definite)" in report.suggestions
+    assert "stx.toeplitz(..., stx.positive_definite)" in report.suggestions
+    assert "stx.banded(..., ..., stx.positive_definite)" in report.suggestions
     matrix[2, 2] = 4
-    banded = sx.diagnose_structure(matrix)
+    banded = stx.diagnose_structure(matrix)
     assert banded.positive_definite and not banded.is_toeplitz
 
 
 @pytest.mark.parametrize("column", [[1.0, 2.0, 3.0], [1j, 2.0, 3 - 1j]])
 def test_circulant_real_and_complex(column):
-    report = sx.diagnose_structure(circulant(column))
+    report = stx.diagnose_structure(circulant(column))
     assert report.is_circulant and report.is_toeplitz
-    assert report.suggestions[0] == "sx.circulant(...)"
+    assert report.suggestions[0] == "stx.circulant(...)"
 
 
 def test_triangular_sparse_and_general_dense():
     lower = np.tril(np.arange(1.0, 17.0).reshape(4, 4))
     for matrix, side in ((lower, "lower"), (lower.T, "upper")):
-        report = sx.diagnose_structure(matrix)
+        report = stx.diagnose_structure(matrix)
         assert report.is_triangular == side and report.positive_definite is None
-        assert f"sx.triangular(..., lower={side == 'lower'})" in report.suggestions
+        assert f"stx.triangular(..., lower={side == 'lower'})" in report.suggestions
     sparse = np.zeros((10, 10))
     sparse[2, 8], sparse[9, 1] = 2, -3
-    report = sx.diagnose_structure(sparse)
+    report = stx.diagnose_structure(sparse)
     assert report.density == 0.02
-    assert any("sx.static_sparse(" in snippet for snippet in report.suggestions)
+    assert any("stx.static_sparse(" in snippet for snippet in report.suggestions)
     assert (report.lower_bandwidth, report.upper_bandwidth) == (8, 6)
-    general = sx.diagnose_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
+    general = stx.diagnose_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
     assert not general.symmetric and not general.hermitian and not general.unitary
     assert general.positive_definite is None and not general.is_toeplitz
-    assert general.suggestions == ("sx.dense(...)",)
+    assert general.suggestions == ("stx.dense(...)",)
 
 
 def test_unitary_and_complex_hermitian_indefinite():
     matrix = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
-    report = sx.diagnose_structure(matrix)
+    report = stx.diagnose_structure(matrix)
     assert report.unitary and report.symmetric and not report.hermitian
     assert report.positive_definite is None
-    assert "sx.dense(..., sx.unitary)" in report.suggestions
-    report = sx.diagnose_structure(np.array([[1, 2j], [-2j, -1]]))
+    assert "stx.dense(..., stx.unitary)" in report.suggestions
+    report = stx.diagnose_structure(np.array([[1, 2j], [-2j, -1]]))
     assert report.hermitian and not report.symmetric
     assert report.positive_definite is False
-    assert "sx.dense(..., sx.hermitian)" in report.suggestions
+    assert "stx.dense(..., stx.hermitian)" in report.suggestions
 
 
 def test_tolerance_scale_empty_and_large_matrices():
     matrix = np.array([[2.0, 1e-10], [0, 3.0]])
-    assert sx.diagnose_structure(matrix).is_diagonal
-    assert not sx.diagnose_structure(matrix, rtol=0).is_diagonal
-    assert sx.diagnose_structure(matrix * 1e-100).is_diagonal
-    empty = sx.diagnose_structure(np.zeros((0, 3)))
+    assert stx.diagnose_structure(matrix).is_diagonal
+    assert not stx.diagnose_structure(matrix, rtol=0).is_diagonal
+    assert stx.diagnose_structure(matrix * 1e-100).is_diagonal
+    empty = stx.diagnose_structure(np.zeros((0, 3)))
     assert empty.density == 0 and empty.positive_definite is None
-    assert sx.diagnose_structure(np.eye(513)).positive_definite is None
+    assert stx.diagnose_structure(np.eye(513)).positive_definite is None
 
 
 def test_jax_and_torch_arrays_are_concrete_and_not_modified():
     array = jnp.diag(jnp.array([2.0, 3.0]))
-    assert sx.diagnose_structure(array).positive_definite
+    assert stx.diagnose_structure(array).positive_definite
     torch = pytest.importorskip("torch")
     array = torch.tensor([[2.0, 1j], [-1j, 3.0]], requires_grad=True)
     before = array.detach().clone()
-    assert sx.diagnose_structure(array.conj()).positive_definite
+    assert stx.diagnose_structure(array.conj()).positive_definite
     torch.testing.assert_close(array, before)
 
 
 def test_invalid_inputs_and_tracers_fail_clearly():
     with pytest.raises(TypeError, match="concrete array"):
-        jax.jit(lambda x: sx.diagnose_structure(x).density)(jnp.eye(2))
+        jax.jit(lambda x: stx.diagnose_structure(x).density)(jnp.eye(2))
     for matrix in (np.ones(3), np.ones((2, 2, 2))):
         with pytest.raises(ValueError, match="two-dimensional"):
-            sx.diagnose_structure(matrix)
+            stx.diagnose_structure(matrix)
     with pytest.raises(TypeError, match="numeric"):
-        sx.diagnose_structure(np.array([["x"]]))
+        stx.diagnose_structure(np.array([["x"]]))
     with pytest.raises(ValueError, match="finite entries"):
-        sx.diagnose_structure(np.array([[np.nan]]))
+        stx.diagnose_structure(np.array([[np.nan]]))
     for tolerance in (-1, np.nan, np.inf, True):
         with pytest.raises(ValueError, match="rtol"):
-            sx.diagnose_structure(np.eye(2), rtol=tolerance)
+            stx.diagnose_structure(np.eye(2), rtol=tolerance)
 
 
 jax.config.update("jax_enable_x64", True)
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])
@@ -208,26 +208,28 @@ def test_residual_metrics_scaled(scale):
 def operator_case(name, array):
     matrix = np.array([[4.0, 0.2, 0.0], [0.2, 3.0, 0.1], [0.0, 0.1, 2.0]])
     if name == "diagonal":
-        return sx.diag(array(np.diag(matrix))), np.diag(np.diag(matrix))
+        return stx.diag(array(np.diag(matrix))), np.diag(np.diag(matrix))
     if name == "identity":
-        return sx.identity(3), np.eye(3)
+        return stx.identity(3), np.eye(3)
     if name == "orthonormal":
         q = np.array([[1.0, 1.0], [-1.0, 1.0]]) / np.sqrt(2)
-        return sx.orthonormal(array(q)), q
+        return stx.orthonormal(array(q)), q
     if name == "kronecker":
-        a, b = sx.diag(array(np.array([2.0, 5.0]))), sx.diag(array(np.array([1.0, 3.0])))
-        return sx.kron(a, b), np.kron(np.diag([2.0, 5.0]), np.diag([1.0, 3.0]))
+        a, b = stx.diag(array(np.array([2.0, 5.0]))), stx.diag(array(np.array([1.0, 3.0])))
+        return stx.kron(a, b), np.kron(np.diag([2.0, 5.0]), np.diag([1.0, 3.0]))
     if name == "triangular":
-        return sx.triangular(array(np.tril(matrix)), lower=True), np.tril(matrix)
+        return stx.triangular(array(np.tril(matrix)), lower=True), np.tril(matrix)
     if name == "banded":
-        return sx.banded(
+        return stx.banded(
             tuple(array(np.diag(matrix, i)) for i in (-1, 0, 1)), offsets=(-1, 0, 1)
         ), matrix
     if name == "lowrank":
         u = np.array([[0.1], [0.2], [0.3]])
-        basis = sx.dense(array(u))
-        return sx.diag(array(np.diag(matrix))) + basis @ basis.H, np.diag(np.diag(matrix)) + u @ u.T
-    return sx.dense(array(matrix)), matrix
+        basis = stx.dense(array(u))
+        return stx.diag(array(np.diag(matrix))) + basis @ basis.H, np.diag(
+            np.diag(matrix)
+        ) + u @ u.T
+    return stx.dense(array(matrix)), matrix
 
 
 @pytest.mark.parametrize(
@@ -246,8 +248,8 @@ def operator_case(name, array):
 def test_condition_queries(backend, kind):
     _, array = backend
     a, dense = operator_case(kind, array)
-    query = (cond(a, method=sx.HagerHigham()), rcond(a, method=sx.HagerHigham()))
-    plan = sx.plan(query, rules=RULES)
+    query = (cond(a, method=stx.HagerHigham()), rcond(a, method=stx.HagerHigham()))
+    plan = stx.plan(query, rules=RULES)
     result, reciprocal = plan(query)
     assert result.ok and reciprocal.ok
     expected = np.linalg.cond(dense, 1)
@@ -263,31 +265,31 @@ def test_condition_queries(backend, kind):
 def test_unitary_norm_distinction(backend):
     _, array = backend
     a, _ = operator_case("orthonormal", array)
-    one, two = sx.compute((cond(a, method=sx.HagerHigham()), cond(a, ord=2)), rules=RULES)
+    one, two = stx.compute((cond(a, method=stx.HagerHigham()), cond(a, ord=2)), rules=RULES)
     assert host(one.value) == pytest.approx(2)
     assert host(two.value) == pytest.approx(1)
 
 
 def test_condition_saved_factors_and_jit():
-    a = sx.dense(jnp.array([[4.0, 1.0], [0.2, 3.0]]))
-    saved = sx.factor(a)
-    query = cond(saved, method=sx.HagerHigham())
-    plan = sx.plan(query, rules=RULES)
+    a = stx.dense(jnp.array([[4.0, 1.0], [0.2, 3.0]]))
+    saved = stx.factor(a)
+    query = cond(saved, method=stx.HagerHigham())
+    plan = stx.plan(query, rules=RULES)
     assert not any(ins.op in ("lu", "cholesky") for ins in plan.program.body)
-    result = jax.jit(lambda op: plan(cond(op, method=sx.HagerHigham())))(saved)
+    result = jax.jit(lambda op: plan(cond(op, method=stx.HagerHigham())))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
 
 
 def test_condition_validation_and_singular_reciprocal(backend):
     _, array = backend
-    a = sx.diag(array(np.array([0.0, 2.0])))
-    result = sx.compute(rcond(a), rules=RULES)
+    a = stx.diag(array(np.array([0.0, 2.0])))
+    result = stx.compute(rcond(a), rules=RULES)
     assert result.ok and float(result.value) == 0
     with pytest.raises(ValueError, match="ord="):
         cond(a, ord=3)
     with pytest.raises(ValueError, match="nonempty"):
-        cond(sx.identity(0))
+        cond(stx.identity(0))
 
 
 def test_unwrap_modes_and_provenance(backend):
@@ -388,8 +390,8 @@ def test_status_jit():
 @pytest.mark.parametrize("kind", ["solve", "logdet", "multi"])
 def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
     _, array = backend
-    a = sx.assume(sx.dense(array(np.array([[3.0, 0.2], [0.2, 2.0]]))), sx.positive_definite)
-    solve, logdet = sx.solve(a, array(np.ones(2))), sx.logdet(a)
+    a = stx.assume(stx.dense(array(np.array([[3.0, 0.2], [0.2, 2.0]]))), stx.positive_definite)
+    solve, logdet = stx.solve(a, array(np.ones(2))), stx.logdet(a)
     query = (
         solve
         if kind == "solve"
@@ -397,7 +399,7 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
         if kind == "logdet"
         else {"x": solve, "d": [logdet, solve]}
     )
-    plan = sx.plan(query, check=False)
+    plan = stx.plan(query, check=False)
     expected = plan(query)
     path = tmp_path / "plan.json"
     save_plan(plan, path)
@@ -405,7 +407,9 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
     def forbidden(*args, **kwargs):
         raise AssertionError("planner search must not run on load")
 
-    monkeypatch.setattr("structax.api.search", forbidden)
+    from importlib import import_module
+
+    monkeypatch.setattr(import_module("structax.api.plan"), "search", forbidden)
     loaded = load_plan(path)
     assert loaded.structure == plan.structure
     assert loaded.graph.check is False
@@ -420,8 +424,8 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
 
 def test_plan_rejects_tampering_and_mismatches(tmp_path):
     with use_backend("numpy"):
-        query = sx.solve(sx.diag(np.array([2.0, 3.0])), np.ones(2))
-        plan = sx.plan(query)
+        query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
+        plan = stx.plan(query)
         path = tmp_path / "plan.json"
         save_plan(plan, path)
         original = json.loads(path.read_text())
@@ -435,18 +439,18 @@ def test_plan_rejects_tampering_and_mismatches(tmp_path):
                 load_plan(path)
         save_plan(plan, path)
         with pytest.raises(ValueError, match="fingerprint"):
-            load_plan(path, rules=sx.rules.default_rules.without("cond_diagonal"))
+            load_plan(path, rules=stx.rules.default_rules.without("cond_diagonal"))
 
 
 def test_rule_fingerprint_ignores_runtime_constant_references():
     from dataclasses import replace
 
-    from structax.serialization import _rules_fingerprint
+    from structax.serialization.plans import _rules_fingerprint
 
     def body():
         return ("a retained code constant", 3.141592653589793)
 
-    rule = replace(next(iter(sx.rules.default_rules)), body=body)
+    rule = replace(next(iter(stx.rules.default_rules)), body=body)
     before = _rules_fingerprint((rule,))
     retained = body()
     assert _rules_fingerprint((rule,)) == before
@@ -462,8 +466,8 @@ def test_rule_fingerprint_ignores_runtime_constant_references():
 
 def test_disk_cache_and_atomic_readers(tmp_path):
     with use_backend("numpy"):
-        query = sx.solve(sx.diag(np.array([2.0, 3.0])), np.ones(2))
-        plan = sx.plan(query)
+        query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
+        plan = stx.plan(query)
         key = plan_cache_key(plan.structure, plan.limits, True, plan.rules)
         assert key != plan_cache_key(plan.structure, plan.limits, False, plan.rules)
         calls = []
@@ -523,9 +527,9 @@ def test_condition_complex_scale_and_determinism(backend):
     matrix = np.array([[4.0, 0.2j], [0.1 + 0.1j, 2.0]])
     results = []
     for scale in (1.0, -2.0, 3j):
-        operator = sx.dense(array(matrix * scale))
-        query = cond(operator, method=sx.HagerHigham())
-        plan = sx.plan(query, rules=RULES)
+        operator = stx.dense(array(matrix * scale))
+        query = cond(operator, method=stx.HagerHigham())
+        plan = stx.plan(query, rules=RULES)
         first, second = plan(query), plan(query)
         assert first.ok
         np.testing.assert_array_equal(host(first.value), host(second.value))
@@ -536,8 +540,8 @@ def test_condition_complex_scale_and_determinism(backend):
 def test_lowrank_condition_respects_formation_limit():
     with use_backend("numpy"):
         operator, matrix = operator_case("lowrank", np.asarray)
-        result = sx.compute(
-            cond(operator, method=sx.HagerHigham()), rules=RULES, limits=sx.Limits(form=1)
+        result = stx.compute(
+            cond(operator, method=stx.HagerHigham()), rules=RULES, limits=stx.Limits(form=1)
         )
         assert result.ok
         assert float(result.value) == pytest.approx(np.linalg.cond(matrix, 1), rel=0.15)
@@ -545,8 +549,8 @@ def test_lowrank_condition_respects_formation_limit():
 
 def test_general_singular_condition_retains_solve_failure():
     with use_backend("numpy"):
-        operator = sx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
-        result = sx.compute(rcond(operator, method=sx.HagerHigham()), rules=RULES)
+        operator = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
+        result = stx.compute(rcond(operator, method=stx.HagerHigham()), rules=RULES)
         assert result.status == Status.UNRESOLVED
         assert np.isnan(result.value)
 
@@ -574,24 +578,24 @@ def test_status_custom_pytree():
 @pytest.mark.parametrize("invalid", [float("nan"), float("inf")])
 def test_nonfinite_reciprocal_is_not_success(backend, invalid):
     _, array = backend
-    query = rcond(sx.diag(array(np.array([invalid, 2.0]))))
-    result = sx.compute(query, rules=RULES)
+    query = rcond(stx.diag(array(np.array([invalid, 2.0]))))
+    result = stx.compute(query, rules=RULES)
     assert not result.ok
     assert np.isnan(host(result.value))
 
 
 def test_condition_integer_magnitudes(backend):
     _, array = backend
-    operator = sx.diag(array(np.array([-(2**63), 2], dtype=np.int64)))
-    result = sx.compute(cond(operator), rules=RULES)
+    operator = stx.diag(array(np.array([-(2**63), 2], dtype=np.int64)))
+    result = stx.compute(cond(operator), rules=RULES)
     assert result.ok
     assert float(result.value) == pytest.approx(2**62)
 
 
 def test_unsigned_singular_reciprocal():
     with use_backend("numpy"):
-        operator = sx.diag(np.array([0, 2, 8], dtype=np.uint32))
-        result = sx.compute(rcond(operator), rules=RULES)
+        operator = stx.diag(np.array([0, 2, 8], dtype=np.uint32))
+        result = stx.compute(rcond(operator), rules=RULES)
         assert result.ok and result.value == 0
 
 
@@ -599,7 +603,7 @@ def test_solve_exposes_residual_norm_and_rhs_norm_diagnostics():
     a = np.array([[5.0, 1.0], [1.0, 4.0]])
     b = np.array([3.0, -2.0])
     with use_backend("numpy"):
-        res = sx.compute(sx.solve(sx.dense(a, sx.positive_definite), b))
+        res = stx.compute(stx.solve(stx.dense(a, stx.positive_definite), b))
     assert res.ok
     assert np.isfinite(res.diagnostics.backward_error)
     assert np.isfinite(res.diagnostics.residual_norm)

@@ -3,11 +3,11 @@
 from ...backends import (
     register_kinds,
 )
+from ...methods import CyclicReduction
 from .operators import (
     BandedQ,
     BlockBanded,
     BlockBidiagonal,
-    CyclicReduction,
     InverseBlocks,
     block_banded,
     block_bidiagonal,

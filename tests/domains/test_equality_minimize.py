@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.implicit import minimize
 
 jax.config.update("jax_enable_x64", True)
@@ -62,23 +62,23 @@ def test_kkt_primal_dual_derivatives(backend, representation):
 
     def solve(d, c, a, b):
         if representation == "operator":
-            a = sx.dense(a)
+            a = stx.dense(a)
         elif representation == "static_sparse":
-            a = sx.static_sparse(a.reshape(-1), (0, 0, 0), (0, 1, 2), (1, 3))
+            a = stx.static_sparse(a.reshape(-1), (0, 0, 0), (0, 1, 2), (1, 3))
         return minimize(
             lambda x, d, c: (d * x**2 / 2 - c * x).sum(),
             d * 0,
             d,
             c,
             constraints=(a, b),
-            hessian=lambda x, d, c: sx.diag(d, sx.positive_definite),
-            limits=sx.Limits(form=0 if representation == "static_sparse" else 16),
+            hessian=lambda x, d, c: stx.diag(d, stx.positive_definite),
+            limits=stx.Limits(form=0 if representation == "static_sparse" else 16),
             atol=1e-12,
         )
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         inputs = tuple(map(convert, parameters))
-        with sx.inspect() as report:
+        with stx.inspect() as report:
             answer = jax.jit(solve)(*inputs) if backend == "jax" else solve(*inputs)
         assert answer.ok
         if representation == "static_sparse":
@@ -112,7 +112,7 @@ def test_kkt_primal_dual_derivatives(backend, representation):
 
 @pytest.mark.parametrize(
     "method",
-    [None, sx.MINRES(rtol=1e-12, preconditioner=None), sx.GMRES(rtol=1e-12, preconditioner=None)],
+    [None, stx.MINRES(rtol=1e-12, preconditioner=None), stx.GMRES(rtol=1e-12, preconditioner=None)],
     ids=["direct", "minres", "gmres"],
 )
 def test_default_hessian_kkt_solvers(method):
@@ -126,7 +126,7 @@ def test_default_hessian_kkt_solvers(method):
             c,
             constraints=(a, b),
             linear_method=method,
-            limits=sx.Limits(form=16),
+            limits=stx.Limits(form=16),
             atol=1e-12,
         )
 
@@ -166,10 +166,10 @@ def test_failed_kkt_values_derivatives(backend, kind):
     if backend == "torch":
         p.requires_grad_()
     expected = {
-        "singular": sx.Status.UNRESOLVED,
-        "nonconvex": sx.Status.VIOLATED,
-        "exhausted": sx.Status.NOT_CONVERGED,
-        "nonfinite": sx.Status.UNRESOLVED,
+        "singular": stx.Status.UNRESOLVED,
+        "nonconvex": stx.Status.VIOLATED,
+        "exhausted": stx.Status.NOT_CONVERGED,
+        "nonfinite": stx.Status.UNRESOLVED,
     }[kind]
 
     def solve(p):
@@ -181,7 +181,7 @@ def test_failed_kkt_values_derivatives(backend, kind):
             max_iterations=0,
         )
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         answer = solve(p)
         assert answer.status == expected
         assert all(np.isnan(extract(v)).all() for v in answer.value)
@@ -211,9 +211,9 @@ def test_constraints_validation():
 
     with pytest.raises(ValueError, match="constraints require"):
         minimize(f, jnp.ones(3), constraints=(jnp.ones((2, 4)), jnp.ones(2)))
-    with pytest.raises(sx.PlanningError):
+    with pytest.raises(stx.PlanningError):
         minimize(
-            f, jnp.zeros(3), constraints=(jnp.ones((1, 3)), jnp.zeros(1)), limits=sx.Limits(form=0)
+            f, jnp.zeros(3), constraints=(jnp.ones((1, 3)), jnp.zeros(1)), limits=stx.Limits(form=0)
         )
 
 
@@ -226,18 +226,18 @@ def test_redundant_constraints_at_stationary_initial_point(backend, sparse):
         a = torch.ones((2, 2), dtype=x.dtype, requires_grad=True)
     else:
         x, a = jnp.zeros(2), jnp.ones((2, 2))
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         operator = (
-            sx.static_sparse(a.reshape(-1), (0, 0, 1, 1), (0, 1, 0, 1), (2, 2)) if sparse else a
+            stx.static_sparse(a.reshape(-1), (0, 0, 1, 1), (0, 1, 0, 1), (2, 2)) if sparse else a
         )
         answer = minimize(
             lambda x: (x**2).sum(),
             x,
             constraints=(operator, x),
-            hessian=lambda x: sx.diag(x * 0 + 2),
-            limits=sx.Limits(form=0 if sparse else 16),
+            hessian=lambda x: stx.diag(x * 0 + 2),
+            limits=stx.Limits(form=0 if sparse else 16),
         )
-        assert answer.status == sx.Status.UNRESOLVED
+        assert answer.status == stx.Status.UNRESOLVED
         assert all(
             np.isnan(v.detach().numpy() if backend == "torch" else v).all() for v in answer.value
         )
@@ -273,12 +273,12 @@ def test_nonlinear_constrained_solution_uses_exact_hessian():
 
 
 def test_constraint_operator_can_contain_an_inverse():
-    a = sx.inv(sx.dense(jnp.array([[2.0, 0.1], [0.1, 1.0]]), sx.positive_definite))
+    a = stx.inv(stx.dense(jnp.array([[2.0, 0.1], [0.1, 1.0]]), stx.positive_definite))
     result = minimize(
         lambda x: (x**2).sum(),
         jnp.zeros(2),
         constraints=(a, jnp.array([1.0, 2.0])),
-        limits=sx.Limits(form=16),
+        limits=stx.Limits(form=16),
     )
     assert result.ok
     np.testing.assert_allclose(result.value[0], [2.2, 2.1], atol=1e-12)
@@ -286,7 +286,7 @@ def test_constraint_operator_can_contain_an_inverse():
 
 def test_constraint_identity_without_declared_dtype():
     target = jnp.array([1.0, 2.0])
-    answer = minimize(lambda x: (x * x).sum(), jnp.zeros(2), constraints=(sx.identity(2), target))
+    answer = minimize(lambda x: (x * x).sum(), jnp.zeros(2), constraints=(stx.identity(2), target))
     assert answer.ok
     np.testing.assert_allclose(answer.value[0], target, atol=1e-12)
     np.testing.assert_allclose(answer.value[1], -2 * target, atol=1e-12)
@@ -311,7 +311,7 @@ def test_constraint_coordinates_restore_tree_and_dual(backend):
             constraints=(array([[1.0, 1.0]]), target),
         )
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         answer = solve(target)
         assert answer.ok
         if backend == "jax":

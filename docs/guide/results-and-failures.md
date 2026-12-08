@@ -7,7 +7,7 @@ NaN, and its status says what went wrong.
 
 ## Status
 
-`sx.Status` has four values, ordered by severity. An answer built from several parts
+`stx.Status` has four values, ordered by severity. An answer built from several parts
 takes the worst status of its parts.
 
 | Status | Meaning | What to do |
@@ -24,7 +24,7 @@ integers and false for booleans. The same holds for its derivatives.
 
 `result.ok` is true when every entry of the status is `OK`, and `result.status_name`
 gives the name of a scalar status. `result.unwrap()` returns the value, or raises with
-the status, the diagnostics and a remedy. `sx.unwrap` does the same for a tuple, list or
+the status, the diagnostics and a remedy. `stx.unwrap` does the same for a tuple, list or
 mapping of results.
 
 ```python
@@ -32,17 +32,17 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
 y = jnp.asarray(rng.standard_normal(200))
 
-x, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
 print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-15))
-x_value, logdet_value = sx.unwrap((x, logdet))
+x_value, logdet_value = stx.unwrap((x, logdet))
 print(x_value.shape, float(logdet_value) == float(logdet.value))
 ```
 
@@ -53,8 +53,8 @@ OK True True
 
 By default a direct solve checks that its backward error
 $\lVert b - K x \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)$ is at the
-level of rounding, with $K$ applied as you wrote it. Pass `check=False` to `sx.compute`
-or `sx.plan` to skip that independent check; the status then reports the checks the
+level of rounding, with $K$ applied as you wrote it. Pass `check=False` to `stx.compute`
+or `stx.plan` to skip that independent check; the status then reports the checks the
 kernels make anyway, such as a Cholesky breakdown.
 
 ## Inside `jit`, `vmap` and `grad`
@@ -70,17 +70,17 @@ status.
 import jax
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
 
 @jax.jit
 def solve(d, b):
-    x = sx.compute(sx.solve(sx.diag(d), b))
+    x = stx.compute(stx.solve(stx.diag(d), b))
     return x.value, x.status
 
 
 value, status = solve(jnp.array([1.0, 0.0, 2.0]), jnp.ones(3))
-print(int(status) == sx.Status.UNRESOLVED, bool(jnp.isnan(value).all()))
+print(int(status) == stx.Status.UNRESOLVED, bool(jnp.isnan(value).all()))
 ```
 
 ```text
@@ -98,10 +98,10 @@ Cholesky factorization the plan chose breaks down, so the answer is `VIOLATED` a
 ```python
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
-K = sx.dense(jnp.array([[1.0, 2.0], [2.0, 1.0]]), sx.positive_definite)
-x = sx.compute(sx.solve(K, jnp.ones(2)))
+K = stx.dense(jnp.array([[1.0, 2.0], [2.0, 1.0]]), stx.positive_definite)
+x = stx.compute(stx.solve(K, jnp.ones(2)))
 print(x.status_name, x.value)
 ```
 
@@ -118,10 +118,10 @@ confirmed.
 ```python
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
-D = sx.diag(jnp.array([1.0, 0.0, 2.0]))
-x = sx.compute(sx.solve(D, jnp.ones(3)))
+D = stx.diag(jnp.array([1.0, 0.0, 2.0]))
+x = stx.compute(stx.solve(D, jnp.ones(3)))
 print(x.status_name, x.value)
 ```
 
@@ -139,14 +139,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 a = rng.standard_normal((20, 20))
-A = sx.dense(jnp.asarray(a @ a.T + np.eye(20)), sx.positive_definite)
+A = stx.dense(jnp.asarray(a @ a.T + np.eye(20)), stx.positive_definite)
 
-x = sx.compute(sx.solve(A, jnp.ones(20), method=sx.CG(max_iterations=1)))
+x = stx.compute(stx.solve(A, jnp.ones(20), method=stx.CG(max_iterations=1)))
 print(x.status_name, int(x.diagnostics.iterations))
 ```
 
@@ -156,9 +156,9 @@ NOT_CONVERGED 1
 
 ## Promises
 
-A property such as `sx.positive_definite` is a promise about values the planner never
-reads. Pass it when you build a leaf, as in `sx.dense(M, sx.positive_definite)`, or add
-it to any expression with `sx.assume(K, ...)`. A plan reports which promises it checks
+A property such as `stx.positive_definite` is a promise about values the planner never
+reads. Pass it when you build a leaf, as in `stx.dense(M, stx.positive_definite)`, or add
+it to any expression with `stx.assume(K, ...)`. A plan reports which promises it checks
 and which it uses unchecked: `plan.verified` and `plan.relied_on` are tuples of
 `(path, property)` pairs.
 
@@ -167,14 +167,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
 a = rng.standard_normal((5, 5))
-K = sx.assume(sx.dense(jnp.asarray(a @ a.T + np.eye(5))), sx.positive_definite)
+K = stx.assume(stx.dense(jnp.asarray(a @ a.T + np.eye(5))), stx.positive_definite)
 
-plan = sx.plan(sx.solve(K, jnp.ones(5)))
+plan = stx.plan(stx.solve(K, jnp.ones(5)))
 print(plan.explain(brief=True))
 print("verified ", plan.verified)
 print("relied on", plan.relied_on)
@@ -192,8 +192,8 @@ relied on (('K', hermitian),)
 ```
 
 The Cholesky factorization confirms definiteness given that the matrix is Hermitian, so
-`positive_definite` is verified and `hermitian` stays relied on. `sx.explain` prints the
-same two lists below the rule tree, and `sx.inspect()` collects `relied_on` across every
+`positive_definite` is verified and `hermitian` stays relied on. `stx.explain` prints the
+same two lists below the rule tree, and `stx.inspect()` collects `relied_on` across every
 plan run inside its block.
 
 The properties are `hermitian`, `symmetric`, `normal`, `invertible`,
@@ -201,14 +201,14 @@ The properties are `hermitian`, `symmetric`, `normal`, `invertible`,
 and `positive_definite`.
 
 A promise belongs to the operator it is attached to. A weight that is a traced array,
-as in `s * sx.identity(n)` inside `jax.grad`, carries no sign, so the sum it sits in is
+as in `s * stx.identity(n)` inside `jax.grad`, carries no sign, so the sum it sits in is
 not known to be positive definite. Write such a term as
-`sx.diag(jnp.full(n, s), sx.positive_definite)` to promise it.
+`stx.diag(jnp.full(n, s), stx.positive_definite)` to promise it.
 [Damping you differentiate](curvature.md#damping-you-differentiate) shows the refusal
 this avoids.
 
 If you start from a concrete dense array and want to know which structure and promises
-fit it, `sx.diagnose_structure(array)` inspects its entries and suggests builders for you
+fit it, `stx.diagnose_structure(array)` inspects its entries and suggests builders for you
 to check; see [starting from an array](planning-and-limits.md#starting-from-an-array).
 The planner itself never inspects entries.
 
@@ -216,7 +216,7 @@ The planner itself never inspects entries.
 
 ### Static result types
 
-`sx.compute` and `Plan.__call__` are typed by the shape of the queries, so a type
+`stx.compute` and `Plan.__call__` are typed by the shape of the queries, so a type
 checker knows how many results come back and in what container:
 
 | Queries | Result type |
@@ -235,16 +235,16 @@ from typing import Any, assert_type
 
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
-K = sx.diag(jnp.array([2.0, 3.0]), sx.positive_definite)
+K = stx.diag(jnp.array([2.0, 3.0]), stx.positive_definite)
 b = jnp.ones(2)
-x, logdet = sx.compute((sx.solve(K, b), sx.logdet(K)))
-assert_type(x, sx.Result[Any])
-named = sx.compute({"x": sx.solve(K, b), "logdet": sx.logdet(K)})
-assert_type(named, dict[str, sx.Result[Any]])
-plan = sx.plan(sx.solve(K, b))
-assert_type(plan(sx.solve(K, b)), sx.Result[Any])
+x, logdet = stx.compute((stx.solve(K, b), stx.logdet(K)))
+assert_type(x, stx.Result[Any])
+named = stx.compute({"x": stx.solve(K, b), "logdet": stx.logdet(K)})
+assert_type(named, dict[str, stx.Result[Any]])
+plan = stx.plan(stx.solve(K, b))
+assert_type(plan(stx.solve(K, b)), stx.Result[Any])
 ```
 
 `assert_type` does nothing at run time; mypy and pyright check it. A misspelled
@@ -253,7 +253,7 @@ attribute such as `x.stauts` is reported by the checker before the code runs.
 ### Shapes at run time
 
 An operator has a `shape` and a `dtype`, so `jaxtyping` annotations such as
-`Shaped[sx.Operator, "n n"]` describe it as they describe an array. Inside a function
+`Shaped[stx.Operator, "n n"]` describe it as they describe an array. Inside a function
 decorated with `jaxtyped`, dimension names are bound once per call, and `isinstance`
 tests check them. See the
 [jaxtyping documentation](https://docs.kidger.site/jaxtyping/api/runtime-type-checking/).
@@ -263,21 +263,21 @@ import jax.numpy as jnp
 from jax import Array
 from jaxtyping import Float, Shaped, jaxtyped
 
-import structax as sx
+import structax as stx
 
 
 @jaxtyped(typechecker=None)
-def posterior_mean(K: Shaped[sx.Operator, "n n"], y: Float[Array, "n"]) -> Float[Array, "n"]:
-    if not isinstance(K, Shaped[sx.Operator, "n n"]):
+def posterior_mean(K: Shaped[stx.Operator, "n n"], y: Float[Array, "n"]) -> Float[Array, "n"]:
+    if not isinstance(K, Shaped[stx.Operator, "n n"]):
         raise TypeError("K must be square")
     if not isinstance(y, Float[Array, "n"]):
         raise TypeError("y must be a float vector as long as K")
-    return sx.compute(sx.solve(K, y)).unwrap()
+    return stx.compute(stx.solve(K, y)).unwrap()
 
 
-A = sx.dense(2 * jnp.eye(3), sx.positive_definite)
-print(posterior_mean(sx.kron(A, A), jnp.ones(9)).shape)
-for K, y in ((sx.dense(jnp.ones((9, 4))), jnp.ones(9)), (sx.kron(A, A), jnp.ones(8))):
+A = stx.dense(2 * jnp.eye(3), stx.positive_definite)
+print(posterior_mean(stx.kron(A, A), jnp.ones(9)).shape)
+for K, y in ((stx.dense(jnp.ones((9, 4))), jnp.ones(9)), (stx.kron(A, A), jnp.ones(8))):
     try:
         posterior_mean(K, y)
     except TypeError as error:

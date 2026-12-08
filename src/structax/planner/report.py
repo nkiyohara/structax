@@ -29,9 +29,8 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import Property, implied
-from ..queries import Apply, Diag, LeastSquares
+from ..queries import Apply, Diag, Joint, LeastSquares
 from ..rules import infer
-from ..rules.core import Joint
 from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
 from .goals import Form, Graph, concrete_method, make_query, operand, uses_approx
@@ -421,7 +420,7 @@ def named_error(graph, error, names):
     if not changed:
         return error
     alternatives = "|".join(map(re.escape, sorted(changed, key=len, reverse=True)))
-    pattern = re.compile(rf"(?:(?<![\w.])|(?<=\bsx\.))(?:{alternatives})(?!\w)")
+    pattern = re.compile(rf"(?:(?<![\w.])|(?<=\bstx\.))(?:{alternatives})(?!\w)")
 
     def rename(value):
         if isinstance(value, str):

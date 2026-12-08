@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 
 pytestmark = pytest.mark.slow
 
@@ -39,7 +39,7 @@ def test_circulant_banded_benchmark_solves_and_takes_the_logdet_on_shared_inputs
         column, _, diagonal, *_, rhs = built.arrays
         assert column.size * diagonal.size == rhs.size == 30
         assert diagonal.size**2 > rhs.size
-        plan = sx.plan(built.queries)
+        plan = stx.plan(built.queries)
         factorizations = [
             int(dict(step.static)["count"])
             for step in plan.program.body
@@ -73,7 +73,7 @@ def test_sparse_laplacian_benchmark_solves_the_shifted_dirichlet_stencil(benchma
         vertical = np.kron(dirichlet(height), np.eye(width))
         matrix = vertical + np.kron(np.eye(height), dirichlet(width))
         expected = np.linalg.solve(matrix + np.eye(n), rhs)
-        (answer,) = sx.compute(built.queries, limits=built.limits)
+        (answer,) = stx.compute(built.queries, limits=built.limits)
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, rtol=1e-8, atol=1e-8)
         (dense_solution,) = built.dense(*built.arrays)
@@ -109,7 +109,7 @@ def test_check_share_times_both_public_compute_calls(benchmarks, monkeypatch):
     checks = []
     calls = []
     times = iter((50, 60, 12, 10, 10, 8, 9, 8))
-    compute = sx.compute
+    compute = stx.compute
 
     def record(queries, *, check, limits):
         checks.append(check)
@@ -119,7 +119,7 @@ def test_check_share_times_both_public_compute_calls(benchmarks, monkeypatch):
         calls.append(function)
         return next(times), jax.block_until_ready(function(*args))
 
-    monkeypatch.setattr(sx, "compute", record)
+    monkeypatch.setattr(stx, "compute", record)
     monkeypatch.setattr(timing, "_timed", sample)
     row = timing.measure(
         cases.Case("circulant_solve", cases.circulant_solve), 5, repeat=3, dense_mib=0
@@ -175,7 +175,7 @@ def test_gauss_newton_benchmark_solves_the_damped_step_and_reports_iterations(be
         expected = np.linalg.solve(
             jacobian.T @ jacobian + 0.5 * np.eye(8), jacobian.T @ (targets - fitted)
         )
-        (answer,) = sx.compute(built.queries, limits=built.limits)
+        (answer,) = stx.compute(built.queries, limits=built.limits)
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, rtol=1e-11, atol=1e-12)
         row = timing.measure(case, 8, repeat=1)

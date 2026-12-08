@@ -16,7 +16,7 @@ import jax.scipy.linalg as jsl
 import numpy as np
 from array_api_compat import array_namespace
 
-import structax as sx
+import structax as stx
 
 Array = Any
 GAUSS_NEWTON_SIZES = (500, 1000, 2000)
@@ -36,7 +36,7 @@ class Built:
     structured: Callable[..., tuple[Array, ...]]
     dense: Callable[..., tuple[Array, ...]] | None
     queries: Any
-    limits: sx.Limits = sx.Limits()
+    limits: stx.Limits = stx.Limits()
 
 
 @dataclass(frozen=True)
@@ -57,22 +57,22 @@ def _spd(rng, n, count=()):
     return np.eye(n) + (x @ x.swapaxes(-1, -2)) / n
 
 
-def _built(arrays, queries, dense, *, limits=sx.Limits()):
+def _built(arrays, queries, dense, *, limits=stx.Limits()):
     arrays = tuple(jnp.asarray(x) for x in arrays)
 
     def structured(*values, check=True):
-        answers = sx.compute(queries(*values), check=check, limits=limits)
+        answers = stx.compute(queries(*values), check=check, limits=limits)
         return tuple(answer.value for answer in answers)
 
     return Built(arrays, structured, dense, queries(*arrays), limits)
 
 
 def _positive(matrix):
-    return sx.dense(matrix, sx.positive_definite)
+    return stx.dense(matrix, stx.positive_definite)
 
 
 def _term(a, b):
-    return sx.kron(_positive(a), _positive(b))
+    return stx.kron(_positive(a), _positive(b))
 
 
 def _solve_logdet(matrix, rhs):
@@ -87,7 +87,7 @@ def kronecker_sum(n: int, rng: np.random.Generator) -> Built:
 
     def queries(a, b, c, d, rhs):
         operator = _term(a, b) + _term(c, d)
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(a, b, c, d, rhs):
         return _solve_logdet(jnp.kron(a, b) + jnp.kron(c, d), rhs)
@@ -116,12 +116,12 @@ def circulant_banded(n: int, rng: np.random.Generator) -> Built:
     def queries(c1, c2, d1, o1, d2, o2, rhs):
         def band(d, o):
             bands = tuple(d if k == 0 else o for k in offsets)
-            return sx.banded(bands, offsets, sx.positive_definite)
+            return stx.banded(bands, offsets, stx.positive_definite)
 
-        operator = sx.kron(sx.circulant(c1, sx.positive_definite), band(d1, o1)) + sx.kron(
-            sx.circulant(c2, sx.positive_semidefinite), band(d2, o2)
+        operator = stx.kron(stx.circulant(c1, stx.positive_definite), band(d1, o1)) + stx.kron(
+            stx.circulant(c2, stx.positive_semidefinite), band(d2, o2)
         )
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(c1, c2, d1, o1, d2, o2, rhs):
         i = jnp.arange(modes)
@@ -140,7 +140,7 @@ def three_kronecker_terms(n: int, rng: np.random.Generator) -> Built:
 
     def queries(a, b, c, d, e, f, rhs):
         operator = _term(a, b) + _term(c, d) + _term(e, f)
-        return (sx.solve(operator, rhs, method=sx.CG(rtol=1e-10, max_iterations=40)),)
+        return (stx.solve(operator, rhs, method=stx.CG(rtol=1e-10, max_iterations=40)),)
 
     def dense(a, b, c, d, e, f, rhs):
         matrix = jnp.kron(a, b) + jnp.kron(c, d) + jnp.kron(e, f)
@@ -153,8 +153,8 @@ def toeplitz_solve(n: int, rng: np.random.Generator) -> Built:
     """solve and logdet of a positive definite Toeplitz matrix."""
 
     def queries(col, rhs):
-        operator = sx.toeplitz(col, sx.positive_definite)
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        operator = stx.toeplitz(col, stx.positive_definite)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(col, rhs):
         i = jnp.arange(n)
@@ -168,7 +168,7 @@ def circulant_solve(n: int, rng: np.random.Generator) -> Built:
     of its backward-error check is the largest."""
 
     def queries(col, rhs):
-        return (sx.solve(sx.circulant(col, sx.positive_definite), rhs),)
+        return (stx.solve(stx.circulant(col, stx.positive_definite), rhs),)
 
     def dense(col, rhs):
         i = jnp.arange(n)
@@ -192,7 +192,7 @@ def banded_solve(n: int, rng: np.random.Generator) -> Built:
 
     def queries(*values):
         bands = [values[abs(k)] for k in offsets]
-        return (sx.solve(sx.banded(bands, offsets, sx.positive_definite), values[-1]),)
+        return (stx.solve(stx.banded(bands, offsets, stx.positive_definite), values[-1]),)
 
     def dense(*values):
         matrix = sum(jnp.diag(values[abs(k)], k=k) for k in offsets)
@@ -216,11 +216,11 @@ def sparse_laplacian(n: int, rng: np.random.Generator) -> Built:
     cols = np.concatenate((diagonal, right, left, bottom, top))
     values = np.full(rows.shape, -1.0)
     values[:n] = 4.0
-    method = sx.CG(rtol=1e-8, max_iterations=100)
+    method = stx.CG(rtol=1e-8, max_iterations=100)
 
     def queries(values, rows, cols, rhs):
-        laplacian = sx.sparse(values, rows, cols, (n, n), sx.positive_semidefinite)
-        return (sx.solve(laplacian + sx.identity(n), rhs, method=method),)
+        laplacian = stx.sparse(values, rows, cols, (n, n), stx.positive_semidefinite)
+        return (stx.solve(laplacian + stx.identity(n), rhs, method=method),)
 
     def dense(values, rows, cols, rhs):
         matrix = jnp.zeros((n, n), dtype=values.dtype).at[rows, cols].add(values)
@@ -228,15 +228,15 @@ def sparse_laplacian(n: int, rng: np.random.Generator) -> Built:
         return (jsl.solve(matrix, rhs, assume_a="pos"),)
 
     arrays = (values, rows, cols, rng.standard_normal(n))
-    return _built(arrays, queries, dense, limits=sx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
 
 
 def lowrank_update(n: int, rng: np.random.Generator) -> Built:
     """solve and logdet of a diagonal plus a rank-twenty update, by Woodbury."""
 
     def queries(d, u, rhs):
-        operator = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        operator = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(d, u, rhs):
         return _solve_logdet(jnp.diag(d) + u @ u.T, rhs)
@@ -263,16 +263,16 @@ def selection_gram(n: int, rng: np.random.Generator) -> Built:
     )
 
     def queries(indices, weights, u, rhs):
-        selection = sx.select(indices, n)
-        gram = selection.H @ sx.diag(weights, sx.positive_definite) @ selection
-        operator = gram + damping * sx.identity(n) + sx.low_rank(u)
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        selection = stx.select(indices, n)
+        gram = selection.H @ stx.diag(weights, stx.positive_definite) @ selection
+        operator = gram + damping * stx.identity(n) + stx.low_rank(u)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(indices, weights, u, rhs):
         matrix = (u @ u.T).at[indices, indices].add(weights)
         return _solve_logdet(matrix.at[jnp.diag_indices(n)].add(damping), rhs)
 
-    return _built(arrays, queries, dense, limits=sx.Limits(form=rank**2))
+    return _built(arrays, queries, dense, limits=stx.Limits(form=rank**2))
 
 
 def block_stack(n: int, rng: np.random.Generator) -> Built:
@@ -281,8 +281,8 @@ def block_stack(n: int, rng: np.random.Generator) -> Built:
     blocks = _spd(rng, side, (n // side,))
 
     def queries(values, rhs):
-        operator = sx.direct_sum(_positive, values)
-        return sx.solve(operator, rhs), sx.logdet(operator)
+        operator = stx.direct_sum(_positive, values)
+        return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(values, rhs):
         i = jnp.arange(n)
@@ -306,12 +306,12 @@ def estimators(n: int, rng: np.random.Generator) -> Built:
     """Hutchinson trace and SLQ log determinant of a map known by its action."""
 
     def queries(d, u, key):
-        operator = sx.linear(
-            _diagonal_rank_one, (n, n), np.float64, sx.positive_definite, inputs=(d, u)
+        operator = stx.linear(
+            _diagonal_rank_one, (n, n), np.float64, stx.positive_definite, inputs=(d, u)
         )
         return (
-            sx.trace(operator, method=sx.Hutchinson(probes=16), key=key),
-            sx.logdet(operator, method=sx.SLQ(probes=16, steps=min(n, 12)), key=key),
+            stx.trace(operator, method=stx.Hutchinson(probes=16), key=key),
+            stx.logdet(operator, method=stx.SLQ(probes=16, steps=min(n, 12)), key=key),
         )
 
     def dense(d, u, key):
@@ -329,7 +329,7 @@ def kronecker_sample(n: int, rng: np.random.Generator) -> Built:
     m, p = _sides(n)
 
     def queries(a, b, key):
-        return (sx.sample(_term(a, b), key, count=1000),)
+        return (stx.sample(_term(a, b), key, count=1000),)
 
     def dense(a, b, key):
         draws = jax.random.normal(key, (n, 1000), dtype=a.dtype)
@@ -342,15 +342,15 @@ def diagonal_low_rank_sample(n: int, rng: np.random.Generator) -> Built:
     """One Gaussian draw from a positive diagonal plus a rank-eight update."""
 
     def queries(d, u, key):
-        covariance = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-        return (sx.sample(covariance, key),)
+        covariance = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+        return (stx.sample(covariance, key),)
 
     def dense(d, u, key):
         lower = jnp.linalg.cholesky(jnp.diag(d) + u @ u.T)
         return (lower @ jax.random.normal(key, (n,), dtype=d.dtype),)
 
     arrays = (1 + rng.random(n), rng.standard_normal((n, min(n, 8))) / np.sqrt(n), _key(rng))
-    return _built(arrays, queries, dense, limits=sx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
 
 
 def _residual(theta, design, targets):
@@ -367,13 +367,13 @@ def gauss_newton(n: int, rng: np.random.Generator) -> Built:
     design /= np.sqrt(n)
     arrays = (0.1 * rng.standard_normal(n), design, rng.standard_normal(m))
     damping = 0.5
-    method = sx.CG(rtol=1e-12, max_iterations=100, preconditioner=None)
+    method = stx.CG(rtol=1e-12, max_iterations=100, preconditioner=None)
 
     def queries(theta, design, targets):
-        jacobian = sx.jacobian(_residual, theta, design, targets)
-        gram = sx.assume(jacobian.H @ jacobian + damping * sx.identity(n), sx.positive_definite)
+        jacobian = stx.jacobian(_residual, theta, design, targets)
+        gram = stx.assume(jacobian.H @ jacobian + damping * stx.identity(n), stx.positive_definite)
         rhs = jacobian.H.matvec(-_residual(theta, design, targets))
-        return (sx.solve(gram, rhs, method=method),)
+        return (stx.solve(gram, rhs, method=method),)
 
     def dense(theta, design, targets):
         jacobian = jax.jacfwd(_residual)(theta, design, targets)
@@ -381,7 +381,7 @@ def gauss_newton(n: int, rng: np.random.Generator) -> Built:
         rhs = jacobian.T @ -_residual(theta, design, targets)
         return (jsl.solve(gram, rhs, assume_a="pos"),)
 
-    return _built(arrays, queries, dense, limits=sx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
 
 
 def gradient(n: int, rng: np.random.Generator) -> Built:
@@ -392,7 +392,7 @@ def gradient(n: int, rng: np.random.Generator) -> Built:
 
     def queries(t, a, b, c, d, rhs):
         operator = _term(a, b) + _term(t * c, d)
-        return sx.quad(sx.inv(operator), rhs), sx.logdet(operator)
+        return stx.quad(stx.inv(operator), rhs), stx.logdet(operator)
 
     def dense_loss(t, a, b, c, d, rhs):
         matrix = jnp.kron(a, b) + t * jnp.kron(c, d)
@@ -421,9 +421,9 @@ def woodbury_nll_grad(n: int, rng: np.random.Generator) -> Built:
     arrays = (1 + rng.random(n), rng.normal(size=(n, rank)) / n**0.5, rng.normal(size=n))
 
     def queries(d, u, y):
-        basis = sx.dense(u)
-        operator = sx.diag(d, sx.positive_definite) + basis @ basis.H
-        return sx.quad(sx.inv(operator), y), sx.logdet(operator)
+        basis = stx.dense(u)
+        operator = stx.diag(d, stx.positive_definite) + basis @ basis.H
+        return stx.quad(stx.inv(operator), y), stx.logdet(operator)
 
     def dense_loss(d, u, y):
         matrix = jnp.diag(d) + u @ u.T

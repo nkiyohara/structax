@@ -8,7 +8,7 @@ from pathlib import Path
 import jax
 import pytest
 
-from structax.api import _compile
+from structax.api.plan import _compile
 
 # Linux CI workers share a small memory budget. Returning unused allocator pages
 # makes resident memory reflect live executable caches, rather than past peaks.

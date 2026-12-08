@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from support.boundary import convolution_matrix
 
-import structax as sx
+import structax as stx
 
 Array = Any
 
@@ -97,24 +97,24 @@ class _Generator:
             if kind == "spd":
                 matrix = data @ data.conj().T + n * np.eye(n)
                 args = (matrix,)
-                code = f"sx.dense({self.store(matrix)}, sx.positive_definite)"
+                code = f"stx.dense({self.store(matrix)}, stx.positive_definite)"
             else:
                 u = data[:, : max(1, n // 2)]
                 if kind == "psd":
                     matrix = u @ u.conj().T
                     args = (matrix,)
-                    code = f"sx.dense({self.store(matrix)}, sx.positive_semidefinite)"
+                    code = f"stx.dense({self.store(matrix)}, stx.positive_semidefinite)"
                 else:
                     args = (u,)
-                    code = f"sx.low_rank({self.store(u)})"
+                    code = f"stx.low_rank({self.store(u)})"
         elif kind in ("dense", "linear", "triangular"):
             matrix = data + np.diag(1 + np.sum(np.abs(data), axis=1))
             args = (matrix,)
             stored = self.store(matrix)
             if kind == "linear":
-                code = f"sx.linear(_matvec, ({n}, {n}), {stored}.dtype, inputs=({stored},))"
+                code = f"stx.linear(_matvec, ({n}, {n}), {stored}.dtype, inputs=({stored},))"
             else:
-                code = f"sx.{kind}({stored})"
+                code = f"stx.{kind}({stored})"
         elif kind in ("diagonal", "banded"):
             diagonal = 1 + np.abs(data[0])
             args = (diagonal,)
@@ -122,40 +122,40 @@ class _Generator:
             if kind == "banded":
                 upper = data[1, 1:]
                 args = (diagonal, upper)
-                code = f"sx.banded(({main}, {self.store(upper)}), (0, 1))"
+                code = f"stx.banded(({main}, {self.store(upper)}), (0, 1))"
             else:
-                code = f"sx.diag({main}, sx.positive_definite)"
+                code = f"stx.diag({main}, stx.positive_definite)"
         elif kind in ("toeplitz", "circulant"):
             column = data[0].copy()
             column[0] = 1 + 2 * np.sum(np.abs(column[1:]))
             args = (column,)
-            promise = ", sx.positive_definite" if kind == "toeplitz" else ""
-            code = f"sx.{kind}({self.store(column)}{promise})"
+            promise = ", stx.positive_definite" if kind == "toeplitz" else ""
+            code = f"stx.{kind}({self.store(column)}{promise})"
         elif kind in ("reflect", "dirichlet"):
             side = data[0, 0] / 4
             taps = np.array([side, 1 + 2 * abs(side), side])
             hermitian = not self.complex
             args = (taps, (n,))
-            promise = ", sx.positive_definite" if hermitian else ""
-            code = f"sx.convolve({self.store(taps)}, ({n},){promise}, boundary={str(kind)!r})"
+            promise = ", stx.positive_definite" if hermitian else ""
+            code = f"stx.convolve({self.store(taps)}, ({n},){promise}, boundary={str(kind)!r})"
         elif kind == "orthonormal":
             q, _ = np.linalg.qr(data)
             args = (q,)
-            code = f"sx.orthonormal({self.store(q)})"
+            code = f"stx.orthonormal({self.store(q)})"
         elif kind == "permutation":
             dtypes = (np.uint8, np.int16, np.uint32, np.int64)
             args = (self.rng.permutation(n).astype(dtypes[(self.seed + len(self.arrays)) % 4]),)
-            code = f"sx.permutation({self.store(args[0])})"
+            code = f"stx.permutation({self.store(args[0])})"
         elif kind == "sparse":
             values = data[:2].ravel()
             coordinates = self.rng.integers(n, size=(2, values.size), dtype=np.int32)
             coordinates[:, -1] = coordinates[:, 0]
             args = (values, *coordinates, (n, n))
             v, r, c = map(self.store, args[:3])
-            code = f"sx.sparse({v}, {r}, {c}, ({n}, {n}))"
+            code = f"stx.sparse({v}, {r}, {c}, ({n}, {n}))"
         else:
             args = (n,)
-            code = f"sx.identity({n})"
+            code = f"stx.identity({n})"
         return _Expression(code, leaf_matrix(kind, *args), invertible, hermitian, hermitian)
 
     def tree(self, n, depth):
@@ -169,7 +169,7 @@ class _Generator:
         a = self.tree(size, depth - 1)
         if kind == "inverse" and a.invertible:
             return _Expression(
-                f"sx.inv({a.code})", np.linalg.inv(a.matrix), True, a.hermitian, a.psd
+                f"stx.inv({a.code})", np.linalg.inv(a.matrix), True, a.hermitian, a.psd
             )
         if kind in ("adjoint", "inverse", "transpose"):
             transpose = kind == "transpose"
@@ -199,7 +199,7 @@ class _Generator:
             )
         if kind == "kron":
             return _Expression(
-                f"sx.kron({a.code}, {b.code})",
+                f"stx.kron({a.code}, {b.code})",
                 np.kron(a.matrix, b.matrix),
                 nonsingular,
                 hermitian,
@@ -208,10 +208,10 @@ class _Generator:
         zero = np.zeros_like(a.matrix)
         if kind == "block":
             upper = self.tree(size, depth - 1)
-            code = f"sx.block([[{a.code}, {upper.code}], [None, {b.code}]])"
+            code = f"stx.block([[{a.code}, {upper.code}], [None, {b.code}]])"
             matrix = np.block([[a.matrix, upper.matrix], [zero, b.matrix]])
             return _Expression(code, matrix, nonsingular, False, False)
-        code = f"sx.block_diag({a.code}, {b.code})"
+        code = f"stx.block_diag({a.code}, {b.code})"
         return _Expression(
             code, np.block([[a.matrix, zero], [zero, b.matrix]]), nonsingular, hermitian, psd
         )
@@ -222,7 +222,7 @@ class _Generator:
             f"# seed {self.seed}",
             "import jax",
             "import numpy as np",
-            "import structax as sx",
+            "import structax as stx",
             "jax.config.update('jax_enable_x64', True)",
         ]
         if "_matvec" in expr.code:
@@ -231,7 +231,7 @@ class _Generator:
             lines.append(f"{name} = np.array({value.tolist()!r}, dtype={value.dtype.name!r})")
         lines += [f"K = {expr.code}", f"rhs = np.array({rhs.tolist()!r})"]
         # The exact expression printed on failure is also the one evaluated here.
-        op = eval(expr.code, {"sx": sx, "_matvec": _matvec, **self.arrays})
+        op = eval(expr.code, {"stx": stx, "_matvec": _matvec, **self.arrays})
         queries = query_pairs(
             rhs,
             invertible=expr.invertible,
@@ -271,7 +271,7 @@ def wide_sum(seed: int, terms: int) -> Sample:
     for i in range(terms):
         kind = "spd" if i == 0 else "psd"
         left, right = generator.leaf(2, kind), generator.leaf(3, kind)
-        products.append(f"sx.kron({left.code}, {right.code})")
+        products.append(f"stx.kron({left.code}, {right.code})")
         matrices.append(np.kron(left.matrix, right.matrix))
     return generator.sample(_Expression(" + ".join(products), sum(matrices), True, True, True))
 
@@ -286,20 +286,20 @@ def deep_sample(seed: int, *, complex_: bool = False) -> Sample:
         return generator.leaf(n, generator.rng.choice(("spd", "diagonal", "toeplitz")))
 
     def inverse(a):
-        return _Expression(f"sx.inv({a.code})", np.linalg.inv(a.matrix), True, a.hermitian, a.psd)
+        return _Expression(f"stx.inv({a.code})", np.linalg.inv(a.matrix), True, a.hermitian, a.psd)
 
     def kron(invert_axis=False):
         a, b = axis(side), axis(min(side, 4) if block else side)
         if invert_axis:
             a = inverse(a)
         return _Expression(
-            f"sx.kron({a.code}, {b.code})", np.kron(a.matrix, b.matrix), True, True, True
+            f"stx.kron({a.code}, {b.code})", np.kron(a.matrix, b.matrix), True, True, True
         )
 
     left, right = kron(nested), kron()
     if block:
         upper = kron(True)
-        code = f"sx.block([[{left.code}, {upper.code}], [None, {right.code}]])"
+        code = f"stx.block([[{left.code}, {upper.code}], [None, {right.code}]])"
         matrix = np.block([[left.matrix, upper.matrix], [np.zeros_like(left.matrix), right.matrix]])
         expr = _Expression(code, matrix, True, False, False)
         if nested:
@@ -347,24 +347,24 @@ def leaf_matrix(kind, *arrays):
 
 def query_pairs(rhs, *, invertible, positive, hermitian, square=True, offsets=()):
     b = np.asarray(rhs)
-    pairs = {"apply": (lambda a: sx.apply(a, rhs), lambda a: a @ b)}
+    pairs = {"apply": (lambda a: stx.apply(a, rhs), lambda a: a @ b)}
     if square:
-        pairs["quad"] = (lambda a: sx.quad(a, rhs), lambda a: np.sum(b.conj() * (a @ b), axis=0))
-    pairs["diagonal"] = (sx.diagonal, np.diagonal)
+        pairs["quad"] = (lambda a: stx.quad(a, rhs), lambda a: np.sum(b.conj() * (a @ b), axis=0))
+    pairs["diagonal"] = (stx.diagonal, np.diagonal)
     if square:
-        pairs["trace"] = (sx.trace, np.trace)
+        pairs["trace"] = (stx.trace, np.trace)
     for k in offsets:
         pairs[f"diagonal offset {k}"] = (
-            lambda a, k=k: sx.diagonal(a, offset=k),
+            lambda a, k=k: stx.diagonal(a, offset=k),
             lambda a, k=k: np.diagonal(a, offset=k),
         )
     if invertible:
-        pairs["solve"] = (lambda a: sx.solve(a, rhs), lambda a: np.linalg.solve(a, b))
-        pairs["slogdet"] = (sx.slogdet, np.linalg.slogdet)
+        pairs["solve"] = (lambda a: stx.solve(a, rhs), lambda a: np.linalg.solve(a, b))
+        pairs["slogdet"] = (stx.slogdet, np.linalg.slogdet)
     if positive:
-        pairs["logdet"] = (sx.logdet, lambda a: np.linalg.slogdet(a)[1])
+        pairs["logdet"] = (stx.logdet, lambda a: np.linalg.slogdet(a)[1])
     if hermitian:
-        pairs["eigvals"] = (sx.eigvals, np.linalg.eigvalsh)
+        pairs["eigvals"] = (stx.eigvals, np.linalg.eigvalsh)
     return pairs
 
 
@@ -380,7 +380,7 @@ def structured_sample(seed):
         rank = int(rng.integers(1, 4))
         first, second = gen.draw(2, 3, rank), gen.draw(rank, n, 2)
         names = gen.store(first[None]), gen.store(second[..., None])
-        source = f"sx.tensor_train(({names[0]}, {names[1]}))"
+        source = f"stx.tensor_train(({names[0]}, {names[1]}))"
         matrix = sum(np.kron(first[..., k], second[k]) for k in range(rank))
     elif family == 1:
         rank = 1 + variant % 3
@@ -397,7 +397,7 @@ def structured_sample(seed):
         u /= scale
         matrix = np.diag(d) + off_diagonal / scale
         arrays = ", ".join(map(gen.store, (d, u, v, transitions)))
-        source = f"sx.semiseparable({arrays}, sx.positive_definite, chunk_size={2 + variant % n})"
+        source = f"stx.semiseparable({arrays}, stx.positive_definite, chunk_size={2 + variant % n})"
         invertible = hermitian = positive = True
     elif family == 2:
         width = 1 + variant % 3
@@ -410,7 +410,7 @@ def structured_sample(seed):
         matrix[blocks[:-1], :, blocks[1:], :] = upper
         matrix = matrix.reshape(n * width, n * width)
         diag_code, lower_code, upper_code = map(gen.store, (diagonal, lower, upper))
-        source = f"sx.block_tridiagonal({diag_code}, {lower_code}, upper={upper_code})"
+        source = f"stx.block_tridiagonal({diag_code}, {lower_code}, upper={upper_code})"
         invertible = True
     elif family == 3:
         rows = np.r_[np.arange(n), np.arange(n - 1), 0]
@@ -418,7 +418,7 @@ def structured_sample(seed):
         values = np.r_[3 + rng.random(n), gen.draw(n) / 8]
         matrix = leaf_matrix("sparse", values, rows, cols, (n, n))
         source = (
-            f"sx.static_sparse({gen.store(values)}, {tuple(rows.tolist())}, "
+            f"stx.static_sparse({gen.store(values)}, {tuple(rows.tolist())}, "
             f"{tuple(cols.tolist())}, ({n}, {n}))"
         )
         invertible = True
@@ -430,11 +430,11 @@ def structured_sample(seed):
         singular = 1 + rng.random(rank)
         entries = (left * singular) @ right.conj().T
         inverse = (right / singular) @ left.conj().T
-        stored = f"sx.dense({gen.store(entries)})"
+        stored = f"stx.dense({gen.store(entries)})"
         if family == 4:
-            source, matrix = f"sx.pinv({stored}, rank={rank})", inverse
+            source, matrix = f"stx.pinv({stored}, rank={rank})", inverse
         else:
-            source = f"sx.null_space({stored}, rank={rank})"
+            source = f"stx.null_space({stored}, rank={rank})"
             matrix = np.eye(n) - inverse @ entries
 
     if variant % 3 == 1:
@@ -477,7 +477,7 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
             rhs = rng.integers(1, 10, rhs.shape, dtype=np.int64)
 
         def build(indices):
-            r = sx.select(indices, n)
+            r = stx.select(indices, n)
             return r.H if adjoint else r
 
         def dense(indices):
@@ -491,14 +491,14 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
 
         queries = {
             "apply": (apply, apply),
-            "trace of Gram": (lambda r: sx.trace(r.H @ r), lambda r: np.trace(r.T @ r)),
-            "diagonal of Gram": (lambda r: sx.diagonal(r.H @ r), lambda r: np.diag(r.T @ r)),
+            "trace of Gram": (lambda r: stx.trace(r.H @ r), lambda r: np.trace(r.T @ r)),
+            "diagonal of Gram": (lambda r: stx.diagonal(r.H @ r), lambda r: np.diag(r.T @ r)),
         }
         if not adjoint:
 
             def damped_cg(r):
-                gram = sx.assume(r.H @ r + 0.5 * sx.identity(n), sx.positive_definite)
-                return sx.solve(gram, rhs, method=sx.CG())
+                gram = stx.assume(r.H @ r + 0.5 * stx.identity(n), stx.positive_definite)
+                return stx.solve(gram, rhs, method=stx.CG())
 
             queries["damped Gram solve"] = (
                 damped_cg,
@@ -517,7 +517,7 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
         rhs = generator.draw(n, *columns)
 
         def build(coordinates):
-            return sx.sparse(values, *coordinates, (n, n))
+            return stx.sparse(values, *coordinates, (n, n))
 
         def dense(coordinates):
             safe = np.where((0 <= coordinates) & (coordinates < n), coordinates, 0)
@@ -525,8 +525,8 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
 
         queries = {
             "apply": (lambda a: a @ rhs, lambda a: a @ rhs),
-            "diagonal": (sx.diagonal, np.diagonal),
-            "trace": (sx.trace, np.trace),
+            "diagonal": (stx.diagonal, np.diagonal),
+            "trace": (stx.trace, np.trace),
         }
         dimension = ("row", "column")[axis]
         description = f"sparse {dimension} {entry} set to {broken[axis, entry]} outside [0, {n})"
@@ -539,34 +539,34 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
             broken[row, row] = -1
 
             def build(a):
-                return sx.dense(a, sx.positive_definite)
+                return stx.dense(a, stx.positive_definite)
 
             if variant % 2:
                 queries = {
                     "logdet of Kronecker product": (
-                        lambda a: sx.logdet(sx.kron(sx.identity(2), a)),
+                        lambda a: stx.logdet(stx.kron(stx.identity(2), a)),
                         lambda a: 2 * np.linalg.slogdet(a)[1],
                     )
                 }
                 promise_path = "K.factors[1]"
             else:
-                queries = {"logdet": (sx.logdet, lambda a: np.linalg.slogdet(a)[1])}
+                queries = {"logdet": (stx.logdet, lambda a: np.linalg.slogdet(a)[1])}
                 promise_path = "K"
             description = f"positive_definite leaf made indefinite at diagonal entry {row}"
         else:
             rhs = generator.draw(n, *columns)
             if kind == "triangular":
                 valid = np.tril(valid, -1) + np.diag(1 + np.abs(valid).sum(axis=1))
-                build = sx.triangular
+                build = stx.triangular
             else:
                 valid = 1 + np.abs(valid.diagonal())
-                build = sx.diag
+                build = stx.diag
             broken = valid.copy()
             broken[(row, row) if kind == "triangular" else row] = 0
             queries = {
-                "solve": (lambda a: sx.solve(a, rhs), lambda a: np.linalg.solve(a, rhs)),
+                "solve": (lambda a: stx.solve(a, rhs), lambda a: np.linalg.solve(a, rhs)),
                 "diagonal of inverse": (
-                    lambda a: sx.diagonal(sx.inv(a)),
+                    lambda a: stx.diagonal(stx.inv(a)),
                     lambda a: np.diag(np.linalg.inv(a)),
                 ),
             }
@@ -576,14 +576,14 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
     original = build(valid)
     for name, (ask, expected) in queries.items():
         query = ask(original)
-        plan = sx.plan(query, limits=sx.Limits(form=0))
+        plan = stx.plan(query, limits=stx.Limits(form=0))
         if kind == "positive_definite":
-            assert (promise_path, sx.positive_definite) in plan.verified, where
+            assert (promise_path, stx.positive_definite) in plan.verified, where
         answer = plan(query)
         assert answer.ok, (where, name)
         np.testing.assert_allclose(answer.value, expected(dense(valid)), err_msg=where)
     source = (
-        "import jax\nimport structax as sx\nfrom structures import corrupted_sample\n"
+        "import jax\nimport structax as stx\nfrom structures import corrupted_sample\n"
         "jax.config.update('jax_enable_x64', True)\n"
         f"sample, _ = corrupted_sample({seed})\n"
         "K = sample.operator"

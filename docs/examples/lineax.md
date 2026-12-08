@@ -14,7 +14,7 @@ a Lineax one, so a Lineax solver multiplies by K through the Kronecker form.
 `from_lineax` goes the other way: it keeps the structure of a Lineax operator, so you
 can ask for what Lineax does not compute, such as a log determinant.
 
-**You will use:** `sx.kron`, [`to_lineax` and `from_lineax`](../reference/interop.md),
+**You will use:** `stx.kron`, [`to_lineax` and `from_lineax`](../reference/interop.md),
 `lx.linear_solve` and `jax.grad` through either solve.
 
 Both tabs compute the posterior mean on the grid, y − σ²K⁻¹y, and the derivative of the
@@ -26,7 +26,7 @@ data fit ½ yᵀK⁻¹y in σ².
     import jax
     import numpy as np
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
@@ -37,13 +37,13 @@ data fit ½ yᵀK⁻¹y in σ².
 
 
     def covariance(noise):
-        psd = sx.positive_semidefinite
-        prior = sx.kron(sx.dense(Ks, psd), sx.dense(Kt, psd))
-        return sx.assume(prior + noise * sx.identity(y.size), sx.positive_definite)
+        psd = stx.positive_semidefinite
+        prior = stx.kron(stx.dense(Ks, psd), stx.dense(Kt, psd))
+        return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
 
 
     def data_fit(noise):
-        alpha = sx.compute(sx.solve(covariance(noise), y), limits=sx.Limits(form=0)).value
+        alpha = stx.compute(stx.solve(covariance(noise), y), limits=stx.Limits(form=0)).value
         return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
 
 
@@ -73,7 +73,7 @@ data fit ½ yᵀK⁻¹y in σ².
     import lineax as lx
     import numpy as np
 
-    import structax as sx
+    import structax as stx
     from structax.interop.lineax import to_lineax
 
     jax.config.update("jax_enable_x64", True)
@@ -85,13 +85,13 @@ data fit ½ yᵀK⁻¹y in σ².
 
 
     def covariance(noise):
-        psd = sx.positive_semidefinite
-        prior = sx.kron(sx.dense(Ks, psd), sx.dense(Kt, psd))
-        return sx.assume(prior + noise * sx.identity(y.size), sx.positive_definite)
+        psd = stx.positive_semidefinite
+        prior = stx.kron(stx.dense(Ks, psd), stx.dense(Kt, psd))
+        return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
 
 
     def data_fit(noise):
-        operator = to_lineax(covariance(noise), limits=sx.Limits(form=0))
+        operator = to_lineax(covariance(noise), limits=stx.Limits(form=0))
         solution = lx.linear_solve(operator, y, lx.CG(rtol=1e-10, atol=1e-10, max_steps=1000))
         alpha = solution.value
         return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
@@ -128,15 +128,15 @@ Structax raises a `PlanningError` instead of forming 2,000 × 2,000 entries.
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
 rbf = lambda x, lengthscale: np.exp(-0.5 * np.subtract.outer(x, x) ** 2 / lengthscale**2)
-psd = sx.positive_semidefinite
-prior = sx.kron(sx.dense(rbf(s, 0.2), psd), sx.dense(rbf(t, 0.3), psd))
-K = sx.assume(prior + 0.1 * sx.identity(2000), sx.positive_definite)
-query = sx.solve(K, np.ones(2000))
-print(sx.explain(query, limits=sx.Limits(form=0), names={K: "K"}, brief=True))
+psd = stx.positive_semidefinite
+prior = stx.kron(stx.dense(rbf(s, 0.2), psd), stx.dense(rbf(t, 0.3), psd))
+K = stx.assume(prior + 0.1 * stx.identity(2000), stx.positive_definite)
+query = stx.solve(K, np.ones(2000))
+print(stx.explain(query, limits=stx.Limits(form=0), names={K: "K"}, brief=True))
 ```
 
 ```text
@@ -175,7 +175,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-import structax as sx
+import structax as stx
 from structax.interop.lineax import from_lineax
 
 jax.config.update("jax_enable_x64", True)
@@ -184,11 +184,11 @@ diagonal = jnp.full(n, 1 + rho**2).at[0].set(1.0).at[-1].set(1.0)
 off_diagonal = jnp.full(n - 1, -rho)
 band = lx.TridiagonalLinearOperator(diagonal, off_diagonal, off_diagonal)
 
-Q = sx.assume(from_lineax(band), sx.positive_definite)
-queries = (sx.logdet(Q), sx.diagonal(sx.inv(Q)))
-logdet, variances = sx.unwrap(sx.compute(queries, limits=sx.Limits(form=0)))
+Q = stx.assume(from_lineax(band), stx.positive_definite)
+queries = (stx.logdet(Q), stx.diagonal(stx.inv(Q)))
+logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
 print(f"log det {logdet:.4f}, variances from {variances.min():.4f} to {variances.max():.4f}")
-print(sx.explain(queries, limits=sx.Limits(form=0), names={Q: "Q"}, brief=True))
+print(stx.explain(queries, limits=stx.Limits(form=0), names={Q: "Q"}, brief=True))
 ```
 
 ```text

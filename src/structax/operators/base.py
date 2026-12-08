@@ -134,7 +134,7 @@ class Operator(Structured):
         """The map applied to `x` of shape `(n,)` or `(n, k)`, straight from the definition.
 
         This is what the operator *means*. It is unplanned and unchecked; use
-        `sx.apply` for a planned product. Kinds without a direct action, such as
+        `stx.apply` for a planned product. Kinds without a direct action, such as
         `Inverse`, raise `Unsupported`.
         """
         return self.apply_parts(x, lambda part, value: part.matvec(value))
@@ -247,7 +247,7 @@ class Operator(Structured):
 
     def __matmul__(self, other: "Operator | Array") -> "Operator | Apply":
         """The product with another operator, or, with an array b, the query `A b`, to be
-        answered by `sx.compute`. `matvec` is the product computed right away."""
+        answered by `stx.compute`. `matvec` is the product computed right away."""
         from .builders import product
 
         if not isinstance(other, Operator):
@@ -264,7 +264,7 @@ class Operator(Structured):
         if not hasattr(other, "shape") or not hasattr(other, "dtype"):
             return NotImplemented
         if len(other.shape) == 2:
-            raise ValueError("For a matrix B on the left of A, use sx.compute(A.T @ B.T).value.T")
+            raise ValueError("For a matrix B on the left of A, use stx.compute(A.T @ B.T).value.T")
         if len(other.shape) != 1:
             raise ValueError("left multiplication of an operator needs a one-dimensional vector")
         return self.T @ other

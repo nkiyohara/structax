@@ -29,6 +29,7 @@ from ..properties import positive_definite
 from ..queries import (
     Apply,
     Quad,
+    ResidualAction,
     apply,
     diagonal,
     solve,
@@ -39,10 +40,6 @@ from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
 from .forwarding import as_original
 from .lowrank import thin_parts
-
-
-class ResidualAction(Apply):
-    """The original coefficient action used to check a solve."""
 
 
 @reduction(ResidualAction, proof="Matrix.mulVec")

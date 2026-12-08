@@ -2,7 +2,7 @@
 
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name
 
 torch = pytest.importorskip("torch")
@@ -88,7 +88,7 @@ def _checked(result):
 
 
 def _planned(query, inputs, *, form):
-    plan = sx.plan(query(*inputs), limits=sx.Limits(form=form))
+    plan = stx.plan(query(*inputs), limits=stx.Limits(form=form))
 
     def run(*arrays):
         return _checked(plan(query(*arrays)))
@@ -101,23 +101,23 @@ def _solve_case(case, dtype):
     diagonal = torch.arange(4, 8, dtype=raw.real.dtype).to(dtype)
     general = raw + torch.diag(diagonal)
     hermitian = _spd(general)
-    spd = sx.positive_definite
+    spd = stx.positive_definite
     form = 0
     if case == "dense_cholesky":
-        data, operator, dense, prepare = hermitian, lambda x: sx.dense(x, spd), lambda x: x, _spd
+        data, operator, dense, prepare = hermitian, lambda x: stx.dense(x, spd), lambda x: x, _spd
     elif case == "dense_lu":
-        data, operator, dense, prepare = general, sx.dense, lambda x: x, None
+        data, operator, dense, prepare = general, stx.dense, lambda x: x, None
     elif case == "diagonal":
-        data, operator, dense, prepare = diagonal, sx.diag, torch.diag, None
+        data, operator, dense, prepare = diagonal, stx.diag, torch.diag, None
     elif case == "triangular":
-        data, operator, dense, prepare = general, sx.triangular, torch.tril, None
+        data, operator, dense, prepare = general, stx.triangular, torch.tril, None
     elif case in ("banded_cholesky", "banded_lu"):
         positive = case == "banded_cholesky"
         data = hermitian if positive else general
         prepare = _spd if positive else None
 
         def operator(x):
-            return sx.banded(
+            return stx.banded(
                 (x.diagonal(-1), x.diagonal(), x.diagonal(1)),
                 (-1, 0, 1),
                 *((spd,) if positive else ()),
@@ -131,7 +131,7 @@ def _solve_case(case, dtype):
         offsets = torch.arange(4)[:, None] - torch.arange(4)
 
         def operator(x):
-            return sx.toeplitz(x, spd)
+            return stx.toeplitz(x, spd)
 
         def dense(x):
             return torch.where(offsets < 0, x[offsets.abs()].conj(), x[offsets])
@@ -143,14 +143,14 @@ def _solve_case(case, dtype):
         data, prepare = general[:, 0], None
         offsets = (torch.arange(4)[:, None] - torch.arange(4)) % 4
         if case == "circulant":
-            operator, dense = sx.circulant, lambda x: x[offsets]
+            operator, dense = stx.circulant, lambda x: x[offsets]
         else:
             # Two commuting factors have the Fourier basis in common.
             fixed = diagonal
 
             def operator(x):
-                return sx.kron(sx.circulant(x), sx.identity(4)) + sx.kron(
-                    sx.identity(4), sx.diag(fixed)
+                return stx.kron(stx.circulant(x), stx.identity(4)) + stx.kron(
+                    stx.identity(4), stx.diag(fixed)
                 )
 
             def dense(x):
@@ -163,7 +163,7 @@ def _solve_case(case, dtype):
         data, prepare = raw[:, :1], None
 
         def operator(x):
-            return sx.diag(diagonal, spd) + sx.low_rank(x)
+            return stx.diag(diagonal, spd) + stx.low_rank(x)
 
         def dense(x):
             return torch.diag(diagonal.to(x)) + x @ x.mH
@@ -173,7 +173,7 @@ def _solve_case(case, dtype):
         data, prepare = general, None
 
         def operator(x):
-            return sx.block_diag(sx.diag(x.diagonal()), sx.triangular(x))
+            return stx.block_diag(stx.diag(x.diagonal()), stx.triangular(x))
 
         def dense(x):
             return torch.block_diag(torch.diag(x.diagonal()), torch.tril(x))
@@ -182,7 +182,7 @@ def _solve_case(case, dtype):
         data, prepare = torch.stack((general, 2 * general.mT)), None
 
         def operator(x):
-            return sx.direct_sum(sx.dense, x)
+            return stx.direct_sum(stx.dense, x)
 
         def dense(x):
             return torch.block_diag(*x.unbind())
@@ -213,7 +213,7 @@ def test_direct_solves(mode, dtype, case, rule):
     size = len(dense(data))
     b = _random((size, 2), dtype, 3)
     db = _random(b.shape, dtype, 4)
-    plan, run = _planned(lambda a, b: sx.solve(operator(a), b), (data, b), form=form)
+    plan, run = _planned(lambda a, b: stx.solve(operator(a), b), (data, b), form=form)
     assert rule in {r.name for r in plan.rules_used}
     _check(run, lambda a, b: torch.linalg.solve(dense(a), b), (data, b), (direction, db), mode)
 
@@ -241,36 +241,36 @@ def test_queries(mode, dtype, quantity):
     b, db = (_random((4,), dtype, i) for i in (7, 8))
 
     def spd(x):
-        return sx.dense(x, sx.positive_definite)
+        return stx.dense(x, stx.positive_definite)
 
-    dense = sx.dense
+    dense = stx.dense
     key = torch.tensor(23)
     noise = _random((4, 2), dtype, 23)
     queries = {
         "apply": (lambda a, b: dense(a) @ b, torch.matmul, True),
-        "logdet": (lambda a: sx.logdet(spd(a)), lambda a: torch.linalg.slogdet(a)[1], False),
-        "slogdet": (lambda a: sx.slogdet(dense(a)), torch.linalg.slogdet, False),
-        "diagonal": (lambda a: sx.diagonal(dense(a)), torch.diagonal, False),
+        "logdet": (lambda a: stx.logdet(spd(a)), lambda a: torch.linalg.slogdet(a)[1], False),
+        "slogdet": (lambda a: stx.slogdet(dense(a)), torch.linalg.slogdet, False),
+        "diagonal": (lambda a: stx.diagonal(dense(a)), torch.diagonal, False),
         "inverse_diagonal": (
-            lambda a: sx.diagonal(sx.inv(spd(a))),
+            lambda a: stx.diagonal(stx.inv(spd(a))),
             lambda a: torch.linalg.inv(a).diagonal(),
             False,
         ),
-        "trace": (lambda a: sx.trace(dense(a)), torch.trace, False),
+        "trace": (lambda a: stx.trace(dense(a)), torch.trace, False),
         "quad": (
-            lambda a, b: sx.quad(sx.inv(spd(a)), b),
+            lambda a, b: stx.quad(stx.inv(spd(a)), b),
             lambda a, b: torch.vdot(b, torch.linalg.solve(a, b)),
             True,
         ),
-        "eigvals": (lambda a: sx.eigvals(spd(a)), torch.linalg.eigvalsh, False),
-        "svdvals": (lambda a: sx.svdvals(dense(a)), torch.linalg.svdvals, False),
+        "eigvals": (lambda a: stx.eigvals(spd(a)), torch.linalg.eigvalsh, False),
+        "svdvals": (lambda a: stx.svdvals(dense(a)), torch.linalg.svdvals, False),
         "least_squares": (
-            lambda a, b: sx.lstsq(dense(a), b),
+            lambda a, b: stx.lstsq(dense(a), b),
             lambda a, b: torch.linalg.lstsq(a, b).solution,
             True,
         ),
         "sample": (
-            lambda a: sx.sample(spd(a), key, count=2),
+            lambda a: stx.sample(spd(a), key, count=2),
             lambda a: torch.linalg.cholesky(a) @ noise.to(a),
             False,
         ),
@@ -285,7 +285,7 @@ def test_queries(mode, dtype, quantity):
         a = a.clone()
         a[0, 0] *= (-1 + 0.25j) if a.is_complex() else -1
     inputs, tangents = ((a, b), (da, db)) if has_rhs else ((a,), (da,))
-    plan = sx.plan(query(*inputs))
+    plan = stx.plan(query(*inputs))
     if quantity == "sample":
         assert "cholesky" in {r.name for r in plan.rules_used}
     _check(lambda *x: _checked(plan(query(*x))), reference, inputs, tangents, mode)
@@ -304,18 +304,18 @@ def test_krylov_jvp(mode, dtype, method, monkeypatch):
     rtol = 16 * torch.finfo(a.real.dtype).eps
     if method == "cg":
         a, da = _spd(a), _spd(da)
-        options, kernel = sx.CG(rtol=rtol, max_iterations=30), "conjugate_gradient"
+        options, kernel = stx.CG(rtol=rtol, max_iterations=30), "conjugate_gradient"
     elif method == "gmres":
-        options = sx.GMRES(rtol=rtol, max_iterations=30, restart=5, preconditioner=None)
+        options = stx.GMRES(rtol=rtol, max_iterations=30, restart=5, preconditioner=None)
         kernel = "gmres"
     else:
         a, da = a[:, :3], da[:, :3]
-        options, kernel = sx.LSMR(rtol=rtol, max_iterations=30), "lsmr"
+        options, kernel = stx.LSMR(rtol=rtol, max_iterations=30), "lsmr"
 
     def query(a, b):
-        properties = (sx.positive_definite,) if method == "cg" else ()
-        operator = sx.linear(_action, a.shape, a.dtype, *properties, inputs=(a,))
-        request = sx.lstsq if method == "lsmr" else sx.solve
+        properties = (stx.positive_definite,) if method == "cg" else ()
+        operator = stx.linear(_action, a.shape, a.dtype, *properties, inputs=(a,))
+        request = stx.lstsq if method == "lsmr" else stx.solve
         return request(operator, b, method=options)
 
     plan, run = _planned(query, (a, b), form=0)
@@ -354,14 +354,14 @@ def test_sample_differentiates_its_factor_and_solve_and_logdet_hold_theirs(mode,
     monkeypatch.setitem(table, "cholesky", observed)
 
     def queries(a):
-        op = sx.dense(a, sx.positive_definite)
-        return sx.solve(op, b), sx.logdet(op)
+        op = stx.dense(a, stx.positive_definite)
+        return stx.solve(op, b), stx.logdet(op)
 
     def sample(a):
-        return _checked(sx.compute(sx.sample(sx.dense(a, sx.positive_definite), key)))
+        return _checked(stx.compute(stx.sample(stx.dense(a, stx.positive_definite), key)))
 
     def value(a):
-        return tuple(map(_checked, sx.compute(queries(a))))
+        return tuple(map(_checked, stx.compute(queries(a))))
 
     _jvp(value, (a,), (da,), mode)
     assert calls == [False]
@@ -375,7 +375,7 @@ def test_partial_tangents(mode, dtype, active):
     a = _random((3, 3), dtype, 31) / 4 + 3 * torch.eye(3, dtype=dtype)
     b = _random((3,), dtype, 32)
     dx = _random((b if active == "rhs" else a).shape, dtype, 33)
-    _, run = _planned(lambda a, b: sx.solve(sx.dense(a), b), (a, b), form=0)
+    _, run = _planned(lambda a, b: stx.solve(stx.dense(a), b), (a, b), form=0)
 
     if mode == "func":
         function = (lambda x: run(a, x)) if active == "rhs" else (lambda x: run(x, b))
@@ -389,7 +389,7 @@ def test_partial_tangents(mode, dtype, active):
 
 def test_joint_exact_results_and_diagnostics(mode):
     def values(x):
-        floating, exact = sx.compute((sx.identity(2) @ x, sx.identity(2) @ x.to(torch.int32)))
+        floating, exact = stx.compute((stx.identity(2) @ x, stx.identity(2) @ x.to(torch.int32)))
         return floating.value, exact.value, floating.status
 
     b = torch.tensor([1.5, -2.5])
@@ -398,7 +398,7 @@ def test_joint_exact_results_and_diagnostics(mode):
     torch.testing.assert_close(y, b)
     torch.testing.assert_close(dy, db)
     torch.testing.assert_close(exact, b.to(torch.int32))
-    assert status == sx.Status.OK
+    assert status == stx.Status.OK
     if mode == "dual":
         assert de is None and ds is None
     else:
@@ -406,7 +406,7 @@ def test_joint_exact_results_and_diagnostics(mode):
         torch.testing.assert_close(ds, torch.zeros_like(status))
 
     def solve(b):
-        result = sx.compute(sx.solve(sx.diag(torch.tensor([2.0, 3.0])), b))
+        result = stx.compute(stx.solve(stx.diag(torch.tensor([2.0, 3.0])), b))
         return result.value, result.diagnostics.backward_error
 
     _, (_, error_tangent) = _jvp(solve, (b,), (db,), mode)
@@ -416,10 +416,10 @@ def test_joint_exact_results_and_diagnostics(mode):
 @pytest.mark.parametrize(
     ("failure", "status"),
     [
-        ("singular", sx.Status.UNRESOLVED),
-        ("not_positive", sx.Status.VIOLATED),
-        ("no_iterations", sx.Status.NOT_CONVERGED),
-        ("repeated_eigenvalues", sx.Status.OK),
+        ("singular", stx.Status.UNRESOLVED),
+        ("not_positive", stx.Status.VIOLATED),
+        ("no_iterations", stx.Status.NOT_CONVERGED),
+        ("repeated_eigenvalues", stx.Status.OK),
     ],
 )
 def test_failure_masks_tangents(mode, dtype, failure, status):
@@ -432,20 +432,20 @@ def test_failure_masks_tangents(mode, dtype, failure, status):
 
     def result(a):
         props = (
-            (sx.positive_definite,) if failure in ("not_positive", "repeated_eigenvalues") else ()
+            (stx.positive_definite,) if failure in ("not_positive", "repeated_eigenvalues") else ()
         )
-        op = sx.dense(a, *props)
+        op = stx.dense(a, *props)
         if failure == "repeated_eigenvalues":
-            return sx.compute(sx.eigvals(op))
+            return stx.compute(stx.eigvals(op))
         method = (
-            sx.GMRES(max_iterations=0, preconditioner=None) if failure == "no_iterations" else None
+            stx.GMRES(max_iterations=0, preconditioner=None) if failure == "no_iterations" else None
         )
-        return sx.compute(sx.solve(op, b, method=method))
+        return stx.compute(stx.solve(op, b, method=method))
 
     plain = result(a)
     assert (plain.status == status).all()
     value, tangent = _jvp(lambda x: result(x).value, (a,), (torch.ones_like(a),), mode)
-    if status == sx.Status.OK:
+    if status == stx.Status.OK:
         # The eigenvalues exist, but the tangent rule cannot separate them.
         torch.testing.assert_close(value, torch.ones_like(value))
     else:
@@ -460,9 +460,9 @@ def test_transpose_along_directions_outside_the_promise(mode, dtype):
     b = _random((3,), dtype, 47)
 
     def run(a):
-        op = sx.dense(a, sx.positive_definite)
-        queries = sx.solve(op, b), sx.logdet(op), sx.quad(sx.inv(op), b)
-        return tuple(map(_checked, sx.compute(queries)))
+        op = stx.dense(a, stx.positive_definite)
+        queries = stx.solve(op, b), stx.logdet(op), stx.quad(stx.inv(op), b)
+        return tuple(map(_checked, stx.compute(queries)))
 
     _, tangent = _jvp(run, (a,), (da,), mode)
     _transpose(run, (a,), (da,), tangent, 3e-6 if a.real.dtype == torch.float32 else 1e-12)
@@ -509,7 +509,7 @@ def test_forward_holds_the_hutchpp_sketch_basis(mode):
     a = _random((6, 6), torch.float64, 48)
 
     def run(a):
-        return sx.compute(sx.trace(sx.dense(a), method=sx.HutchPP(9), key=key)).value
+        return stx.compute(stx.trace(stx.dense(a), method=stx.HutchPP(9), key=key)).value
 
     direction = torch.ones_like(a)
     value, tangent = _jvp(run, (a,), (direction,), mode)
@@ -524,12 +524,12 @@ def test_second_order_transforms_are_refused(transform):
     b = torch.tensor([1.0, -1.0])
 
     def run(d):
-        return sx.compute(sx.solve(sx.diag(d), b)).value
+        return stx.compute(stx.solve(stx.diag(d), b)).value
 
     def tangent(d):
         return torch.func.jvp(run, (d,), (dd,))[1]
 
-    with pytest.raises(sx.Unsupported, match="second derivatives of a Structax plan"):
+    with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
         if transform == "jvp_of_jvp":
             torch.func.jvp(tangent, (d,), (dd,))
         elif transform == "vjp_of_jvp":

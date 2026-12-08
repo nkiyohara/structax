@@ -13,8 +13,8 @@ so the solve costs a few FFTs. With zero-padded boundaries it is not, and conjug
 gradients with the periodic problem as a preconditioner takes over. In both cases you
 write the normal operator as it appears above.
 
-**You'll use:** `sx.convolve` with periodic and `"same"` boundaries, operator algebra
-(`H.H @ H + lam * sx.identity(...)`), and `sx.CG` with a structured preconditioner
+**You'll use:** `stx.convolve` with periodic and `"same"` boundaries, operator algebra
+(`H.H @ H + lam * stx.identity(...)`), and `stx.CG` with a structured preconditioner
 ([Operators and queries](../guide/operators-and-queries.md)).
 
 ## Periodic boundaries: one division in the Fourier basis
@@ -28,7 +28,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import ndimage
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n, lam = 256, 1e-3
@@ -41,12 +41,12 @@ kernel = np.outer(g, g) / np.outer(g, g).sum()
 noise = 1e-3 * np.random.default_rng(0).standard_normal((n, n))
 y = ndimage.convolve(image, kernel, mode="wrap") + noise
 
-H = sx.convolve(jnp.asarray(kernel), (n, n))
-A = H.H @ H + lam * sx.identity(n * n)
-b = sx.compute(H.H @ jnp.asarray(y.ravel())).unwrap()
-query = sx.solve(A, b)
-x = sx.compute(query, limits=sx.Limits(form=0))
-print(sx.explain(query, limits=sx.Limits(form=0), brief=True))
+H = stx.convolve(jnp.asarray(kernel), (n, n))
+A = H.H @ H + lam * stx.identity(n * n)
+b = stx.compute(H.H @ jnp.asarray(y.ravel())).unwrap()
+query = stx.solve(A, b)
+x = stx.compute(query, limits=stx.Limits(form=0))
+print(stx.explain(query, limits=stx.Limits(form=0), brief=True))
 ```
 
 ```text
@@ -96,7 +96,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import signal
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n, lam = 256, 1e-3
@@ -109,17 +109,19 @@ kernel = np.outer(g, g) / np.outer(g, g).sum()
 noise = 1e-3 * np.random.default_rng(0).standard_normal((n, n))
 y = signal.convolve(image, kernel, mode="same") + noise
 
-H = sx.convolve(jnp.asarray(kernel), (n, n), boundary="same")
-A = H.H @ H + lam * sx.identity(n * n)
-b = sx.compute(H.H @ jnp.asarray(y.ravel())).unwrap()
+H = stx.convolve(jnp.asarray(kernel), (n, n), boundary="same")
+A = H.H @ H + lam * stx.identity(n * n)
+b = stx.compute(H.H @ jnp.asarray(y.ravel())).unwrap()
 
-periodic = sx.convolve(jnp.asarray(kernel), (n, n))
-preconditioner = sx.assume(periodic.H @ periodic + lam * sx.identity(n * n), sx.positive_definite)
-plain = sx.CG(rtol=1e-10, max_iterations=1000)
-preconditioned = sx.CG(rtol=1e-10, max_iterations=1000, preconditioner=preconditioner)
+periodic = stx.convolve(jnp.asarray(kernel), (n, n))
+preconditioner = stx.assume(
+    periodic.H @ periodic + lam * stx.identity(n * n), stx.positive_definite
+)
+plain = stx.CG(rtol=1e-10, max_iterations=1000)
+preconditioned = stx.CG(rtol=1e-10, max_iterations=1000, preconditioner=preconditioner)
 iterations = []
 for label, method in (("plain", plain), ("preconditioned", preconditioned)):
-    x = sx.compute(sx.solve(A, b, method=method), limits=sx.Limits(form=0))
+    x = stx.compute(stx.solve(A, b, method=method), limits=stx.Limits(form=0))
     iterations.append(int(x.diagnostics.iterations))
     print(label, x.status_name)
 ```
@@ -165,5 +167,5 @@ it cuts the iteration count by more than half. The plan never forms $A$; under
 
 - [Signals](signals.md): Toeplitz and Hankel operators from Fourier sums.
 - [Poisson equation](poisson.md): another operator diagonalized by a fast transform.
-- [Planning and limits](../guide/planning-and-limits.md): named methods such as `sx.CG`,
+- [Planning and limits](../guide/planning-and-limits.md): named methods such as `stx.CG`,
   and what `Limits(form=0)` forbids.

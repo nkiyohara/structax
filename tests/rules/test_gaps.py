@@ -2,7 +2,7 @@ import jax
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 
@@ -12,9 +12,9 @@ def test_gram_spectrum_from_singular_values(adjoint_first):
     """The eigenvalues of X Xᴴ and Xᴴ X are the squared singular values, padded with zeros."""
     # Seed 31.
     column = np.array([[1.0], [2.0]])
-    x = sx.dense(column.T if adjoint_first else column)
+    x = stx.dense(column.T if adjoint_first else column)
     gram = x.H @ x if adjoint_first else x @ x.H
-    answer = sx.compute(sx.eigvals(gram), limits=sx.Limits(form=2))
+    answer = stx.compute(stx.eigvals(gram), limits=stx.Limits(form=2))
     assert answer.ok
     np.testing.assert_allclose(answer.value, [0.0, 5.0])
 
@@ -22,8 +22,8 @@ def test_gram_spectrum_from_singular_values(adjoint_first):
 def test_logdet_of_an_inverse():
     """For positive definite A, log det(A⁻¹) = −log det A."""
     # Seed 39.
-    d = sx.diag(np.array([2.0, 3.0]), sx.positive_definite)
-    answer = sx.compute(sx.logdet(sx.inv(d)))
+    d = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
+    answer = stx.compute(stx.logdet(stx.inv(d)))
     assert answer.ok
     np.testing.assert_allclose(answer.value, -np.log(6.0))
 
@@ -31,8 +31,8 @@ def test_logdet_of_an_inverse():
 def test_spectrum_of_an_inverse():
     """The eigenvalues of A⁻¹ are the reciprocals of the eigenvalues of invertible A."""
     # Seed 39.
-    d = sx.diag(np.array([2.0, 3.0]), sx.positive_definite)
-    answer = sx.compute(sx.eigvals(sx.inv(d)))
+    d = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
+    answer = stx.compute(stx.eigvals(stx.inv(d)))
     assert answer.ok
     np.testing.assert_allclose(answer.value, [1.0 / 3.0, 0.5])
 
@@ -40,8 +40,8 @@ def test_spectrum_of_an_inverse():
 def test_spectrum_of_a_direct_sum():
     """The spectrum of a direct sum of square blocks is the multiset union of their spectra."""
     # Seed 91.
-    blocks = sx.block_diag(sx.diag(np.array([2.0]), sx.positive_definite), sx.identity(1))
-    answer = sx.compute(sx.eigvals(blocks))
+    blocks = stx.block_diag(stx.diag(np.array([2.0]), stx.positive_definite), stx.identity(1))
+    answer = stx.compute(stx.eigvals(blocks))
     assert answer.ok
     np.testing.assert_allclose(answer.value, [1.0, 2.0])
 
@@ -51,11 +51,11 @@ def test_logdet_of_a_positive_definite_kronecker_product(sign):
     """For positive definite A ⊗ B, log det(A ⊗ B) = n log|det A| + m log|det B|."""
     # Seed 143. Only the product needs to be positive definite.
     column = np.array([3.0, 0.25, 0.125])
-    a = sx.toeplitz(column, sx.positive_definite)
-    b = sx.diag(sign * np.array([2.0, 4.0]))
+    a = stx.toeplitz(column, stx.positive_definite)
+    b = stx.diag(sign * np.array([2.0, 4.0]))
     matrix = column[np.abs(np.arange(3)[:, None] - np.arange(3))]
-    product = sx.assume(sx.kron(a if sign == 1 else -a, b), sx.positive_definite)
-    answer = sx.compute(sx.logdet(product))
+    product = stx.assume(stx.kron(a if sign == 1 else -a, b), stx.positive_definite)
+    answer = stx.compute(stx.logdet(product))
     assert answer.ok
     np.testing.assert_allclose(answer.value, 2 * np.linalg.slogdet(matrix)[1] + 3 * np.log(8.0))
 
@@ -69,15 +69,15 @@ def test_weighted_sum_preserves_its_matrix_structure(kind):
     second = np.array([3.0, -0.125 + 0.25j])
     column = first + 1.5 * second
     if kind == "toeplitz":
-        a = sx.toeplitz(first, sx.positive_definite)
-        b = sx.toeplitz(second, sx.positive_definite)
-        operator = sx.assume(a + 1.5 * b, sx.positive_definite)
+        a = stx.toeplitz(first, stx.positive_definite)
+        b = stx.toeplitz(second, stx.positive_definite)
+        operator = stx.assume(a + 1.5 * b, stx.positive_definite)
         upper = column[1].conj()
     else:
-        operator = sx.circulant(first) + 1.5 * sx.circulant(second)
+        operator = stx.circulant(first) + 1.5 * stx.circulant(second)
         upper = column[1]
     matrix = np.array([[column[0], upper], [column[1], column[0]]])
     rhs = np.array([1.0 + 1.0j, -2.0 + 0.25j])
-    answer = sx.compute(sx.solve(operator, rhs))
+    answer = stx.compute(stx.solve(operator, rhs))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, rhs))

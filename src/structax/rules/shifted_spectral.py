@@ -1,45 +1,42 @@
 """Cosine bases, shifted Krylov families and determinant polynomials."""
 
-from dataclasses import dataclass
-from math import isfinite, pi, sqrt
-from numbers import Real
-from operator import index
-from typing import ClassVar
+from math import pi
 
 from .. import checks, kernels
 from ..answers import Status
-from ..backends import canonical_dtype, register_kinds
+from ..backends import register_kinds
 from ..errors import Unsupported
-from ..fields import static
 from ..functions.spectral import matrix_array
 from ..ir import ask, check, guard, measure
 from ..kernels.declare import RegionArgument, kernel
-from ..methods import CG, Method, tolerance
+from ..methods import tolerance
 from ..operators import (
     Array,
     BlockDiagonal,
+    Cosine,
     Diagonal,
     Identity,
     Inverse,
-    Leaf,
     Operator,
     Product,
+    ReflectiveTridiagonal,
     Stack,
+    cosine,
     diag,
-    identity,
 )
-from ..operators.helpers import action_input, array_input, promote_dtypes
-from ..properties import Property, assume, hermitian, positive_definite, symmetric, unitary
+from ..properties import hermitian, symmetric, unitary
 from ..queries import (
     Apply,
+    DetPoly,
     LeastSquares,
-    Query,
+    ShiftedBatch,
+    ShiftedSolve,
     apply,
+    det_poly,
     diagonal,
     eigvals,
-    is_square,
+    shifted_operator,
     solve,
-    vector_shape,
     working_precision,
 )
 from . import shapes, spectral
@@ -52,112 +49,10 @@ _STRANG = "G. Strang, The discrete cosine transform, SIAM Review 41 (1999), 135�
 _JEGERLEHNER = "B. Jegerlehner, Krylov space solvers for shifted linear systems, hep-lat/9612014"
 
 
-@dataclass(frozen=True, repr=False, eq=False)
-class Cosine(Leaf):
-    """The orthonormal DCT-II on a cell-centered grid."""
-
-    serializable: ClassVar[bool] = True
-
-    n: int = static()
-    properties: frozenset[Property] = static(default=frozenset((unitary,)), kw_only=True)
-
-    @property
-    def shape(self):
-        return self.n, self.n
-
-    @property
-    def dtype(self):
-        return "real"
-
-    def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
-
-    def matvec(self, x):
-        x = kernels.astype(x, dtype=working_precision(self, x))
-        inverse = self.orientation in ("adjoint", "transpose")
-        n = self.n
-        k = kernels.arange(n=n)
-        angle = kernels.astype(k, dtype=x.real.dtype) * (pi / (2 * n))
-        phase = kernels.exp(1j * angle)
-        weight = kernels.where(kernels.eq(k, 0), sqrt(2), 1)
-        if x.ndim == 2:
-            phase, weight = phase[:, None], weight[:, None]
-
-        def transform(value):
-            if inverse:
-                spectrum = value * phase * weight
-                spectrum = kernels.concatenate(
-                    (
-                        spectrum,
-                        kernels.zeros(spectrum[:1].shape, dtype=spectrum.dtype, like=spectrum),
-                        spectrum[1:][::-1].conj(),
-                    )
-                )
-                return kernels.fft(spectrum, inverse=True)[:n].real
-            extended = kernels.concatenate((value, value[::-1]))
-            return (kernels.fft(extended)[:n] * phase.conj()).real / weight
-
-        result = transform(x.real)
-        if canonical_dtype(x).kind == "c":
-            result = result + 1j * transform(x.imag)
-        return as_original(result, x.dtype)
-
-
-def cosine(n: int) -> Cosine:
-    """The normalized DCT-II with rows ordered from constant to highest frequency."""
-    n = index(n)
-    if n < 1:
-        raise ValueError("a cosine transform needs positive order")
-    return Cosine(n)
-
-
 @fact(unitary, proof="Structax.SpectralExtra.cosine_isometry")
 def cosine_isometry(a: Cosine):
     """The normalized cosine transform preserves the inner product."""
     return ()
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class ReflectiveTridiagonal(Leaf):
-    """A real symmetric tridiagonal stencil with cell-centered reflection."""
-
-    serializable: ClassVar[bool] = True
-
-    center: Array
-    neighbor: Array
-    n: int = static()
-
-    @property
-    def shape(self):
-        return self.n, self.n
-
-    @property
-    def dtype(self):
-        return promote_dtypes(canonical_dtype(self.center), canonical_dtype(self.neighbor))
-
-    def norm_bound(self):
-        return kernels.abs(self.center + 2 * self.neighbor) + 4 * kernels.abs(self.neighbor)
-
-    def matvec(self, x):
-        x = action_input(self, x)
-        edges = x[1:] - x[:-1]
-        zero = kernels.zeros(x[:1].shape, dtype=x.dtype, like=x)
-        laplacian = kernels.concatenate((edges, zero)) - kernels.concatenate((zero, edges))
-        return (self.center + 2 * self.neighbor) * x + self.neighbor * laplacian
-
-    def _transform(self, adjoint):
-        return self
-
-
-def reflective_tridiagonal(n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property):
-    """Build the stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁."""
-    n = index(n)
-    if n < 1:
-        raise ValueError("a reflective stencil needs positive order")
-    diagonal, off_diagonal = array_input(diagonal, 0), array_input(off_diagonal, 0)
-    if any(canonical_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
-        raise ValueError("the symmetric reflective stencil needs real coefficients")
-    return assume(ReflectiveTridiagonal(diagonal, off_diagonal, n), *properties)
 
 
 @fact(hermitian, symmetric, proof="Structax.SpectralExtra.reflective_diagonalization")
@@ -231,25 +126,6 @@ def least_squares_in_eigenbasis(a: Operator, forms, vector: Array, rtol, rank):
     scaled = (inverse if coordinates.ndim == 1 else inverse[:, None]) * coordinates
     value = ask(apply(basis, scaled), columns=True)
     return guard(as_original(value, working_precision(a, vector)), *statuses)
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class DetPoly(Query):
-    """The ascending coefficients of det(I + t A), through a specified degree."""
-
-    degree: int = static()
-
-    def result(self, properties):
-        return (self.degree + 1,), working_precision(self.operator)
-
-
-def det_poly(a: Operator, degree: int) -> DetPoly:
-    """Return [e₀, …, e_degree] with zeros beyond the degree of det(I + t A)."""
-    is_square(a)
-    degree = index(degree)
-    if degree < 0:
-        raise ValueError("degree must be nonnegative")
-    return DetPoly(operator=a, degree=degree)
 
 
 def _constant_poly(a, degree):
@@ -382,83 +258,6 @@ def det_poly_stack(a: Stack, degree: int):
     return guard(result, check(kernels.all(kernels.isfinite(result))))
 
 
-@dataclass(frozen=True, repr=False, kw_only=True)
-class ShiftedSolve(Query):
-    """One member of a shifted positive definite family with the same right-hand side."""
-
-    vector: Array
-    shifts: tuple[float, ...] = static()
-    methods: tuple[CG, ...] = static()
-    index: int = static()
-
-    def result(self, properties):
-        return self.vector.shape, working_precision(self.operator, self.vector)
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class _ShiftedBatch(Query):
-    vector: Array
-    shifts: tuple[float, ...] = static()
-    methods: tuple[CG, ...] = static()
-
-    def result(self, properties):
-        n, count = self.operator.shape[0], len(self.shifts)
-        return (
-            ((n, count), working_precision(self.operator, self.vector)),
-            ((count,), "index"),
-            ((count,), bool),
-        )
-
-
-def _shifted(a, shift, method):
-    coefficient = a + shift * identity(a.shape[0])
-    return assume(coefficient, positive_definite) if type(method) is CG else coefficient
-
-
-def shifted_solves(a: Operator, b: Array, shifts, *, method=None):
-    """Build solves of (A + σI)x = b, sharing unpreconditioned CG for one vector.
-
-    A must be Hermitian. Each shifted coefficient supplied to CG must be positive
-    definite. Pass one method or a sequence with one entry per shift.
-    """
-    is_square(a)
-    vector_shape(a, b)
-    shifts = tuple(shifts)
-    if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
-        raise ValueError("shifts must be finite real numbers")
-    shifts = tuple(map(float, shifts))
-    if method is None:
-        method = CG(preconditioner=None)
-    methods = (method,) * len(shifts) if isinstance(method, Method) else tuple(method)
-    if len(shifts) != len(methods) or any(
-        m is not None and not isinstance(m, Method) for m in methods
-    ):
-        raise ValueError("specify one method for every shift")
-    group = tuple(
-        i
-        for i, m in enumerate(methods)
-        if type(m) is CG and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
-    )
-
-    family = {}
-    if len(group) > 1:
-        shared_shifts = tuple(shifts[i] for i in group)
-        shared_methods = tuple(methods[i] for i in group)
-        family = {
-            i: ShiftedSolve(
-                operator=a, vector=b, shifts=shared_shifts, methods=shared_methods, index=j
-            )
-            for j, i in enumerate(group)
-        }
-    result = []
-    for i, (shift, m) in enumerate(zip(shifts, methods, strict=True)):
-        if i in family:
-            result.append(family[i])
-            continue
-        result.append(solve(_shifted(a, shift, m), b, method=m))
-    return tuple(result)
-
-
 def _shifted_regions(action, b, *, max_iterations, **options):
     return (RegionArgument(0, "action", ((b, b.shape),), max_iterations),)
 
@@ -481,7 +280,7 @@ def shifted_lanczos(action, b, *, shifts, limits, tolerances, absolute, max_iter
 
 
 @reduction(
-    _ShiftedBatch,
+    ShiftedBatch,
     when=hermitian,
     proof="Structax.SpectralExtra.shifted_projection",
     reference=_JEGERLEHNER,
@@ -513,7 +312,7 @@ def shared_shifted_lanczos(a: Operator, vector: Array, shifts, methods):
 def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     """Verify each shifted residual against its own operator and tolerance."""
     x, steps, positive = ask(
-        _ShiftedBatch(operator=a, vector=vector, shifts=shifts, methods=methods)
+        ShiftedBatch(operator=a, vector=vector, shifts=shifts, methods=methods)
     )
     value, method = x[:, index], methods[index]
     b = as_original(vector, value.dtype)
@@ -533,14 +332,16 @@ def shifted_solve_tangent(query, value, d):
     """Solve the shifted system against db − dA x."""
     shift, method = query.shifts[query.index], query.methods[query.index]
     residual = d(lambda q: q.vector - ask(apply(q.operator, value)))
-    return ask(solve(_shifted(query.operator, shift, method), residual, method=method))
+    return ask(solve(shifted_operator(query.operator, shift, method), residual, method=method))
 
 
 @derivative(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
 def shifted_solve_pullback(query, value, cotangent):
     """Solve the adjoint shifted system and transpose the residual variation."""
     shift, method = query.shifts[query.index], query.methods[query.index]
-    adjoint = ask(solve(_shifted(query.operator.H, shift, method), cotangent, method=method))
+    adjoint = ask(
+        solve(shifted_operator(query.operator.H, shift, method), cotangent, method=method)
+    )
 
     def scalar(a):
         return -kernels.real(kernels.sum(adjoint.conj() * ask(apply(a, value))))

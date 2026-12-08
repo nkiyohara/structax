@@ -14,8 +14,8 @@ effective resistances need entries of an inverse, which a sparse Cholesky factor
 by selected inversion. Counting eigenvalues below $\sigma$ needs only the signs of a
 sparse $LDL^\top$ factor of $L - \sigma I$.
 
-**You'll use:** `sx.sparse` and `sx.static_sparse`, `sx.exp` with
-`sx.LanczosFunction`, `sx.selected_inverse_entries` and `sx.inertia`
+**You'll use:** `stx.sparse` and `stx.static_sparse`, `stx.exp` with
+`stx.LanczosFunction`, `stx.selected_inverse_entries` and `stx.inertia`
 ([Operators and queries](../guide/operators-and-queries.md)); `jax.jit` over sparse values
 ([Results and failures](../guide/results-and-failures.md)).
 
@@ -32,7 +32,7 @@ import jax.numpy as jnp
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -46,18 +46,18 @@ adjacency = sp.coo_array((np.ones(edges.nnz), (edges.row, edges.col)), (n, n))
 adjacency = adjacency + adjacency.T
 laplacian = (sp.diags_array(adjacency.sum(axis=1)) - adjacency).tocoo()
 
-L = sx.sparse(laplacian.data, laplacian.row, laplacian.col, (n, n), sx.positive_semidefinite)
+L = stx.sparse(laplacian.data, laplacian.row, laplacian.col, (n, n), stx.positive_semidefinite)
 b = np.zeros(n)
 b[n // 2 + w // 2] = 1.0
 t = 2.0
-query = sx.apply(sx.exp(-t * L), jnp.asarray(b), method=sx.LanczosFunction(steps=60, rtol=1e-10))
-u = sx.compute(query, limits=sx.Limits(form=0))
-print(sx.explain(query, limits=sx.Limits(form=0), brief=True))
+query = stx.apply(stx.exp(-t * L), jnp.asarray(b), method=stx.LanczosFunction(steps=60, rtol=1e-10))
+u = stx.compute(query, limits=stx.Limits(form=0))
+print(stx.explain(query, limits=stx.Limits(form=0), brief=True))
 ```
 
 ```text
 K.operand = -2.0 * A
-apply(K, y, method=sx.LanczosFunction(steps=60, rtol=1e-10))
+apply(K, y, method=stx.LanczosFunction(steps=60, rtol=1e-10))
   apply_function_lanczos  (K)
     apply_sum  (K.operand)
       apply_leaf  (K.operand.terms[0])
@@ -91,7 +91,7 @@ import jax.numpy as jnp
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -110,8 +110,8 @@ rows, cols = np.concatenate([i, j, i]), np.concatenate([i, j, j])
 
 @jax.jit
 def resistances(values):
-    Q = sx.static_sparse(values, precision.row, precision.col, (n, n), sx.positive_definite)
-    entries = sx.compute(sx.selected_inverse_entries(Q, rows, cols), limits=sx.Limits(form=0))
+    Q = stx.static_sparse(values, precision.row, precision.col, (n, n), stx.positive_definite)
+    entries = stx.compute(stx.selected_inverse_entries(Q, rows, cols), limits=stx.Limits(form=0))
     ii, jj, ij = jnp.split(entries.value, 3)
     return ii + jj - 2 * ij, entries.status
 
@@ -137,14 +137,14 @@ The status is returned as an array, so it can leave `jax.jit`.
 
     ```python
     covariance = np.linalg.inv(precision.toarray())
-    assert int(status) == sx.Status.OK
+    assert int(status) == stx.Status.OK
     expected = covariance[i, i] + covariance[j, j] - 2 * covariance[i, j]
     np.testing.assert_allclose(r, expected, rtol=1e-10)
     ```
 
 ## Counting eigenvalues with the inertia
 
-`sx.inertia` returns the numbers of positive, negative and zero eigenvalues of a
+`stx.inertia` returns the numbers of positive, negative and zero eigenvalues of a
 Hermitian operator from the signs of the diagonal factor of a sparse $LDL^\top$
 factorization; by Sylvester's law of inertia these are the signs of the eigenvalues.
 For $L - \sigma I$, the negative count is the number of eigenvalues of $L$ below
@@ -156,7 +156,7 @@ import jax.numpy as jnp
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -174,8 +174,8 @@ shifted = (laplacian - sigma * sp.eye(n)).tocoo()
 
 @jax.jit
 def inertia(values):
-    K = sx.static_sparse(values, shifted.row, shifted.col, (n, n), sx.hermitian)
-    counts = sx.compute(sx.inertia(K), limits=sx.Limits(form=0))
+    K = stx.static_sparse(values, shifted.row, shifted.col, (n, n), stx.hermitian)
+    counts = stx.compute(stx.inertia(K), limits=stx.Limits(form=0))
     return counts.value, counts.status
 
 
@@ -196,7 +196,7 @@ eigenvalues in an interval without computing them.
 
     ```python
     eigenvalues = np.linalg.eigvalsh(laplacian.toarray())
-    assert int(status) == sx.Status.OK
+    assert int(status) == stx.Status.OK
     assert int(counts[1]) == np.sum(eigenvalues < sigma)
     ```
 
@@ -225,4 +225,4 @@ eigenvalues in an interval without computing them.
 - [Poisson equation](poisson.md): the grid Laplacian with fast transforms instead of a
   sparse factor.
 - [Operators and queries](../guide/operators-and-queries.md): matrix functions such as
-  `sx.exp` and the methods that evaluate them.
+  `stx.exp` and the methods that evaluate them.

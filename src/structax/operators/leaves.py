@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import reduce
+from math import pi, sqrt
 from operator import add
 from typing import ClassVar
 
@@ -15,6 +16,7 @@ from ..answers import Status
 from ..backends import canonical_dtype, working_dtype
 from ..fields import static
 from ..kernels.array import check, guard
+from ..properties import Property, unitary
 from .base import Leaf
 from .helpers import (
     Array,
@@ -722,6 +724,89 @@ class Sine(Leaf):
 
     def matvec(self, x):
         return kernels.dst(action_input(self, x))
+
+    def _transform(self, adjoint):
+        return self
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class Cosine(Leaf):
+    """The orthonormal DCT-II on a cell-centered grid."""
+
+    serializable: ClassVar[bool] = True
+
+    n: int = static()
+    properties: frozenset[Property] = static(default=frozenset((unitary,)), kw_only=True)
+
+    @property
+    def shape(self):
+        return self.n, self.n
+
+    @property
+    def dtype(self):
+        return "real"
+
+    def norm_bound(self):
+        return kernels.constant(value=1, dtype="real")
+
+    def matvec(self, x):
+        x = kernels.astype(x, dtype=working_dtype(self.dtype, canonical_dtype(x)))
+        inverse = self.orientation in ("adjoint", "transpose")
+        n = self.n
+        k = kernels.arange(n=n)
+        angle = kernels.astype(k, dtype=x.real.dtype) * (pi / (2 * n))
+        phase = kernels.exp(1j * angle)
+        weight = kernels.where(kernels.eq(k, 0), sqrt(2), 1)
+        if x.ndim == 2:
+            phase, weight = phase[:, None], weight[:, None]
+
+        def transform(value):
+            if inverse:
+                spectrum = value * phase * weight
+                spectrum = kernels.concatenate(
+                    (
+                        spectrum,
+                        kernels.zeros(spectrum[:1].shape, dtype=spectrum.dtype, like=spectrum),
+                        spectrum[1:][::-1].conj(),
+                    )
+                )
+                return kernels.fft(spectrum, inverse=True)[:n].real
+            extended = kernels.concatenate((value, value[::-1]))
+            return (kernels.fft(extended)[:n] * phase.conj()).real / weight
+
+        result = transform(x.real)
+        if canonical_dtype(x).kind == "c":
+            result = result + 1j * transform(x.imag)
+        return kernels.astype(result, dtype=x.dtype)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class ReflectiveTridiagonal(Leaf):
+    """A real symmetric tridiagonal stencil with cell-centered reflection."""
+
+    serializable: ClassVar[bool] = True
+
+    center: Array
+    neighbor: Array
+    n: int = static()
+
+    @property
+    def shape(self):
+        return self.n, self.n
+
+    @property
+    def dtype(self):
+        return promote_dtypes(canonical_dtype(self.center), canonical_dtype(self.neighbor))
+
+    def norm_bound(self):
+        return kernels.abs(self.center + 2 * self.neighbor) + 4 * kernels.abs(self.neighbor)
+
+    def matvec(self, x):
+        x = action_input(self, x)
+        edges = x[1:] - x[:-1]
+        zero = kernels.zeros(x[:1].shape, dtype=x.dtype, like=x)
+        laplacian = kernels.concatenate((edges, zero)) - kernels.concatenate((zero, edges))
+        return (self.center + 2 * self.neighbor) * x + self.neighbor * laplacian
 
     def _transform(self, adjoint):
         return self

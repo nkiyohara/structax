@@ -13,7 +13,7 @@ import jax
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.backends import use_backend
 from structax.structures.block_banded import block_tridiagonal
@@ -87,40 +87,40 @@ def _operator(family, array):
     rng = np.random.default_rng(417)
     raw = rng.normal(size=(4, 4)) / 10
     matrix = raw @ raw.T + 3 * np.eye(4)
-    dense = sx.dense(array(matrix), sx.positive_definite)
-    diagonal = sx.diag(array(np.arange(3.0, 7)), sx.positive_definite)
-    small = sx.dense(array(matrix[:2, :2]), sx.positive_definite)
+    dense = stx.dense(array(matrix), stx.positive_definite)
+    diagonal = stx.diag(array(np.arange(3.0, 7)), stx.positive_definite)
+    small = stx.dense(array(matrix[:2, :2]), stx.positive_definite)
     if family == "dense":
         return dense
     if family == "diag":
         return diagonal
     if family == "triangular":
-        return sx.triangular(array(np.tril(matrix)), lower=True)
+        return stx.triangular(array(np.tril(matrix)), lower=True)
     if family == "banded":
-        return sx.banded((array(np.full(3, 0.1)), array(np.full(4, 3.0))), (-1, 0))
+        return stx.banded((array(np.full(3, 0.1)), array(np.full(4, 3.0))), (-1, 0))
     if family == "circulant":
-        return sx.circulant(array([3.0, 0.1, 0.2, 0.1]), sx.positive_definite)
+        return stx.circulant(array([3.0, 0.1, 0.2, 0.1]), stx.positive_definite)
     if family == "toeplitz":
-        return sx.toeplitz(array([3.0, 0.1, 0.2, 0.1]), sx.positive_definite)
+        return stx.toeplitz(array([3.0, 0.1, 0.2, 0.1]), stx.positive_definite)
     if family == "kron":
-        return sx.kron(small, small)
+        return stx.kron(small, small)
     if family == "block":
-        zero = sx.dense(array(np.zeros((2, 2))))
-        return sx.block([[small, zero], [zero, small]])
+        zero = stx.dense(array(np.zeros((2, 2))))
+        return stx.block([[small, zero], [zero, small]])
     if family == "block_diag":
-        return sx.block_diag(small, small)
+        return stx.block_diag(small, small)
     if family == "stack":
-        return sx.direct_sum(
-            lambda matrix: sx.dense(matrix, sx.positive_definite),
+        return stx.direct_sum(
+            lambda matrix: stx.dense(matrix, stx.positive_definite),
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
         )
     if family == "low_rank":
-        return sx.low_rank(array(np.eye(4) + raw))
+        return stx.low_rank(array(np.eye(4) + raw))
     if family == "block_banded":
         return block_tridiagonal(
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
             array(np.ones((1, 2, 2)) / 20),
-            sx.positive_definite,
+            stx.positive_definite,
             upper=None,
         )
     if family.startswith("semiseparable"):
@@ -132,11 +132,11 @@ def _operator(family, array):
         )
         if family.endswith("triangle"):
             return semiseparable_triangular(*args, chunk_size=2)
-        return semiseparable(*args, sx.positive_definite)
+        return semiseparable(*args, stx.positive_definite)
     blocks = (array(matrix[:2, :2]), array(matrix[:2, :2]))
     bases = (array(np.ones((2, 1)) / 10), array(np.ones((2, 1)) / 10))
     if family == "hodlr":
-        return hodlr(blocks, ((bases,),), sx.positive_definite)
+        return hodlr(blocks, ((bases,),), stx.positive_definite)
     if family == "hss":
         return hss(blocks, bases, b_generators=((array([[0.1]]),),))
     if family == "cauchy":
@@ -149,32 +149,32 @@ def _operator(family, array):
         )
     if family == "lti":
         return lti_ssm(
-            sx.diag(array([0.2, 0.3])), array([0.2, 0.1]), array([0.3, 0.2]), length=4, d=3.0
+            stx.diag(array([0.2, 0.3])), array([0.2, 0.1]), array([0.3, 0.2]), length=4, d=3.0
         )
     if family == "sparse":
         rows, cols = np.nonzero(matrix)
-        return static_sparse(array(matrix[rows, cols]), rows, cols, (4, 4), sx.positive_definite)
+        return static_sparse(array(matrix[rows, cols]), rows, cols, (4, 4), stx.positive_definite)
     if family == "tiled":
         return tiled_kernel(_kernel, array(np.arange(4.0)), tile_size=2)
     if family == "tensor_train":
-        return sx.tensor_train((array(matrix[:2, :2].reshape(1, 2, 2, 1)),) * 2)
+        return stx.tensor_train((array(matrix[:2, :2].reshape(1, 2, 2, 1)),) * 2)
     if family == "polar":
-        x = sx.dense(array(np.eye(4) + raw))
-        return x @ sx.inv_sqrt(x.H @ x)
+        x = stx.dense(array(np.eye(4) + raw))
+        return x @ stx.inv_sqrt(x.H @ x)
     if family == "wy":
         return reduce(
-            matmul, (sx.identity(4) - sx.low_rank(array(raw[:, j : j + 1])) for j in range(3))
+            matmul, (stx.identity(4) - stx.low_rank(array(raw[:, j : j + 1])) for j in range(3))
         )
     if family == "exp":
-        return sx.exp(dense)
+        return stx.exp(dense)
     if family == "shifted":
-        return dense + 0.25 * sx.identity(4)
+        return dense + 0.25 * stx.identity(4)
     if family == "sum":
         return dense + diagonal
     if family == "product":
         return dense @ diagonal
     if family == "hadamard":
-        return sx.hadamard(dense, diagonal)
+        return stx.hadamard(dense, diagonal)
     raise AssertionError(family)
 
 
@@ -197,18 +197,18 @@ def _query(kind, op, rhs):
     if kind == "apply":
         return op @ rhs
     if kind == "quad":
-        return sx.quad(op, rhs)
+        return stx.quad(op, rhs)
     if kind == "solve":
-        return sx.solve(op, rhs)
-    return sx.lstsq(op, rhs)
+        return stx.solve(op, rhs)
+    return stx.lstsq(op, rhs)
 
 
 def test_batchable_rule_inventory():
-    assert len(sx.default_rules.rules) >= 504
-    assert sum(rule.batchable for rule in sx.default_rules) >= 45
-    assert len({rule.name for rule in sx.default_rules}) == len(sx.default_rules.rules)
-    assert all(rule.proof for rule in sx.default_rules if rule.batchable)
-    rules = {rule.name: rule for rule in sx.default_rules}
+    assert len(stx.default_rules.rules) >= 504
+    assert sum(rule.batchable for rule in stx.default_rules) >= 45
+    assert len({rule.name for rule in stx.default_rules}) == len(stx.default_rules.rules)
+    assert all(rule.proof for rule in stx.default_rules if rule.batchable)
+    rules = {rule.name: rule for rule in stx.default_rules}
     for name in (
         "apply_taylor_exp",
         "augmented_phi_action",
@@ -225,15 +225,15 @@ def _check_packed_equals_independent(
 ):
     op = _operator(family, backend)
     limits = (
-        sx.Limits(form=64)
+        stx.Limits(form=64)
         if kind == "lstsq" or family in ("tiled", "tensor_train")
-        else sx.Limits()
+        else stx.Limits()
     )
     for width in widths:
         rng = np.random.default_rng(71 + width)
         rhs = rng.normal(size=(op.shape[0] if kind in ("solve", "lstsq") else op.shape[1], width))
         query = _query(kind, op, backend(rhs))
-        plan = sx.plan(query, limits=limits)
+        plan = stx.plan(query, limits=limits)
         result = plan(query)
         assert np.asarray(result.value).shape[-1:] == (width,)
         assert np.asarray(result.status).shape == (width,)
@@ -246,8 +246,8 @@ def _check_packed_equals_independent(
                 data[0, -1] = invalid
             packed = plan(_query(kind, op, backend(data)))
             queries = tuple(_query(kind, op, backend(data[:, j])) for j in range(width))
-            independent = tuple(sx.compute(q, limits=limits) for q in queries)
-            joint = sx.plan(queries, limits=limits)(queries)
+            independent = tuple(stx.compute(q, limits=limits) for q in queries)
+            joint = stx.plan(queries, limits=limits)(queries)
             for j, (single, together) in enumerate(zip(independent, joint, strict=True)):
                 _compare(together, single)
                 np.testing.assert_allclose(
@@ -276,7 +276,7 @@ def _check_packed_equals_independent(
                         equal_nan=True,
                     )
             if invalid is not None and width > 1:
-                assert np.all(np.asarray(packed.status)[:-1] == sx.Status.OK)
+                assert np.all(np.asarray(packed.status)[:-1] == stx.Status.OK)
 
 
 @pytest.mark.slow
@@ -313,19 +313,19 @@ def test_packed_equals_independent_smoke(backend, family, kind):
 
 @pytest.mark.parametrize("kind", ("solve", "quad"))
 def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
-    op = sx.diag(backend([2.0, 3.0, 5.0]), sx.positive_definite)
-    method = sx.CG(max_iterations=1, preconditioner=None)
+    op = stx.diag(backend([2.0, 3.0, 5.0]), stx.positive_definite)
+    method = stx.CG(max_iterations=1, preconditioner=None)
     rhs = np.array(
         [[0.0, 1.0, 1.0, np.nan, np.inf], [0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
     )
     queries = tuple(
-        sx.solve(op, backend(b), method=method)
+        stx.solve(op, backend(b), method=method)
         if kind == "solve"
-        else sx.quad(sx.inv(op), backend(b), method=method)
+        else stx.quad(stx.inv(op), backend(b), method=method)
         for b in rhs.T
     )
-    plan = sx.plan(queries)
-    independent = tuple(sx.plan(q) for q in queries)
+    plan = stx.plan(queries)
+    independent = tuple(stx.plan(q) for q in queries)
 
     def count(p):
         return sum("conjugate_gradient" in i.op for i in p.program.body)
@@ -335,10 +335,10 @@ def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
     results = plan(queries)
     for result, single, query in zip(results, independent, queries, strict=True):
         _compare(result, single(query))
-    assert int(results[0].status) == int(results[1].status) == sx.Status.OK
-    assert int(results[2].status) == sx.Status.NOT_CONVERGED
-    assert int(results[3].status) != sx.Status.OK
-    assert int(results[4].status) != sx.Status.OK
+    assert int(results[0].status) == int(results[1].status) == stx.Status.OK
+    assert int(results[2].status) == stx.Status.NOT_CONVERGED
+    assert int(results[3].status) != stx.Status.OK
+    assert int(results[4].status) != stx.Status.OK
 
 
 SPECIALIZATIONS = (
@@ -372,42 +372,42 @@ SPECIALIZATIONS = (
 def _specialization(name, array):
     from structax.structures.block_banded import CyclicReduction
 
-    rules = sx.default_rules
+    rules = stx.default_rules
     kind, method, limit = "apply", None, 0
     dense = _operator("dense", array)
     if name == "solve_permutation":
         from structax.operators import Inverse
 
-        op = Inverse(sx.permutation(kernels.astype(array([2, 0, 3, 1]), dtype=np.int64)))
+        op = Inverse(stx.permutation(kernels.astype(array([2, 0, 3, 1]), dtype=np.int64)))
     elif name in ("apply_pseudoinverse", "apply_null_space"):
-        unpromised = sx.dense(array(np.eye(4)[:, :3]))
-        op = sx.pinv(unpromised) if name == "apply_pseudoinverse" else sx.null_space(dense)
+        unpromised = stx.dense(array(np.eye(4)[:, :3]))
+        op = stx.pinv(unpromised) if name == "apply_pseudoinverse" else stx.null_space(dense)
     elif name.startswith("apply_unitary") or name == "apply_product_with_unitary_pair":
         q, _ = np.linalg.qr(np.random.default_rng(42).normal(size=(4, 4)))
-        u = sx.dense(array(q), sx.unitary)
+        u = stx.dense(array(q), stx.unitary)
         op = u @ u.H
         if name == "apply_product_with_unitary_pair":
             op = dense @ u @ u.H @ dense
     elif name == "apply_hadamard":
-        op = sx.hadamard(dense, dense)
+        op = stx.hadamard(dense, dense)
         limit = 16
     elif name == "hadamard_lowrank":
         u = array(np.arange(8.0).reshape(4, 2) / 8)
-        op = sx.hadamard(sx.low_rank(u), sx.low_rank(u))
+        op = stx.hadamard(stx.low_rank(u), stx.low_rank(u))
     elif name in (
         "solve_sylvester_schur",
         "solve_sylvester_hessenberg_schur",
         "solve_stein_schur",
         "exponential_kronecker_sum",
     ):
-        a = sx.dense(array([[0.2, 0.1], [-0.1, 0.3]]))
-        b = sx.dense(array([[0.4, 0.2], [0.1, 0.5]]))
-        op = sx.kron(a, sx.identity(2)) + sx.kron(sx.identity(2), b)
+        a = stx.dense(array([[0.2, 0.1], [-0.1, 0.3]]))
+        b = stx.dense(array([[0.4, 0.2], [0.1, 0.5]]))
+        op = stx.kron(a, stx.identity(2)) + stx.kron(stx.identity(2), b)
         kind = "solve"
         if name == "solve_stein_schur":
-            op = sx.identity(4) - sx.kron(a, a.H.T)
+            op = stx.identity(4) - stx.kron(a, a.H.T)
         elif name == "exponential_kronecker_sum":
-            op, kind = sx.exp(op), "apply"
+            op, kind = stx.exp(op), "apply"
         else:
             other = (
                 "solve_sylvester_hessenberg_schur"
@@ -416,9 +416,9 @@ def _specialization(name, array):
             )
             rules = rules.without(other, "solve_kron_multi")
     elif name == "matrix_function_schur":
-        op = sx.exp(sx.dense(array([[0.2, 0.1], [0.0, 0.3]])))
+        op = stx.exp(stx.dense(array([[0.2, 0.1], [0.0, 0.3]])))
     elif name == "solve_reflective":
-        op, kind = sx.reflective_tridiagonal(4, array(3.0), array(-0.2)), "solve"
+        op, kind = stx.reflective_tridiagonal(4, array(3.0), array(-0.2)), "solve"
         rules = rules.without("through_a_form")
     elif name in ("solve_gko", "solve_hss_ulv", "solve_sparse_triangular", "solve_toeplitz"):
         family = {
@@ -433,37 +433,37 @@ def _specialization(name, array):
     elif name == "solve_cyclic_reduction":
         op, kind, method = _operator("block_banded", array), "solve", CyclicReduction()
     elif name == "solve_banded_lu":
-        op = sx.banded(
+        op = stx.banded(
             (array(np.full(3, -0.1)), array(np.full(4, 3.0)), array(np.full(3, 0.2))), (-1, 0, 1)
         )
         kind = "solve"
     elif name == "lstsq_coupled_qr":
         rng = np.random.default_rng(7)
-        shared = sx.dense(array(rng.normal(size=(8, 1))))
-        local = sx.block_diag(*(sx.dense(array(rng.normal(size=(4, 1)))) for _ in range(2)))
-        op, kind = sx.block([[shared, local]]), "lstsq"
+        shared = stx.dense(array(rng.normal(size=(8, 1))))
+        local = stx.block_diag(*(stx.dense(array(rng.normal(size=(4, 1)))) for _ in range(2)))
+        op, kind = stx.block([[shared, local]]), "lstsq"
         limit = 8
     elif name == "apply_product_column":
         limit = 16
-        op = sx.inv(dense + sx.diag(array(np.ones(4)))) @ sx.dense(
+        op = stx.inv(dense + stx.diag(array(np.ones(4)))) @ stx.dense(
             array(np.arange(1.0, 5)[:, None])
         )
     elif name == "apply_selected_kronecker":
-        a = sx.dense(array(np.arange(9.0).reshape(3, 3) / 9))
-        selection = sx.select(kernels.astype(array([1, 4, 7, 2]), dtype=np.int64), 9)
-        op = selection @ sx.kron(a, a) @ selection.H
+        a = stx.dense(array(np.arange(9.0).reshape(3, 3) / 9))
+        selection = stx.select(kernels.astype(array([1, 4, 7, 2]), dtype=np.int64), 9)
+        op = selection @ stx.kron(a, a) @ selection.H
     elif name == "apply_structured_block_bidiagonal":
         from structax.structures.block_banded import block_bidiagonal
 
-        block = sx.diag(array([3.0, 4.0]))
+        block = stx.diag(array([3.0, 4.0]))
         op = block_bidiagonal((block, block), (block,))
     elif name == "apply_component":
         from structax.operators.expressions import Component
 
-        op = Component(sx.exp(dense))
+        op = Component(stx.exp(dense))
     else:
         raise AssertionError(name)
-    return op, kind, method, rules, sx.Limits(form=limit)
+    return op, kind, method, rules, stx.Limits(form=limit)
 
 
 def _check_specialized_rule_columns(
@@ -483,7 +483,7 @@ def _check_specialized_rule_columns(
     n = op.shape[0] if kind in ("solve", "lstsq") else op.shape[1]
     for width in widths:
         rhs = np.random.default_rng(112 + width).normal(size=(n, width))
-        plan = sx.plan(query(rhs), rules=rules, limits=limits)
+        plan = stx.plan(query(rhs), rules=rules, limits=limits)
         selected.update(r.name for r in plan.rules_used)
         for invalid in invalid_values if width == max(widths) else (None,):
             data = rhs.copy()
@@ -492,7 +492,7 @@ def _check_specialized_rule_columns(
             packed = plan(query(data))
             assert np.asarray(packed.status).shape == (width,)
             for j in range(width):
-                independent = sx.compute(query(data[:, j]), rules=rules, limits=limits)
+                independent = stx.compute(query(data[:, j]), rules=rules, limits=limits)
                 np.testing.assert_allclose(
                     np.asarray(packed.value)[..., j],
                     independent.value,
@@ -545,16 +545,16 @@ def test_at_least_45_batchable_rules_are_exercised_by_the_fuzzer():
                     continue
                 n = op.shape[0] if kind in ("solve", "lstsq") else op.shape[1]
                 limits = (
-                    sx.Limits(form=64)
+                    stx.Limits(form=64)
                     if kind == "lstsq" or family in ("tiled", "tensor_train")
-                    else sx.Limits()
+                    else stx.Limits()
                 )
-                plan = sx.plan(_query(kind, op, np.ones((n, 4))), limits=limits)
+                plan = stx.plan(_query(kind, op, np.ones((n, 4))), limits=limits)
                 covered.update(rule.name for rule in plan.rules_used if rule.batchable)
         for name in SPECIALIZATIONS:
             op, kind, method, rules, limits = _specialization(name, np.asarray)
             n = op.shape[0] if kind in ("solve", "lstsq") else op.shape[1]
             query = replace(_query(kind, op, np.ones((n, 4))), method=method)
-            plan = sx.plan(query, rules=rules, limits=limits)
+            plan = stx.plan(query, rules=rules, limits=limits)
             covered.update(rule.name for rule in plan.rules_used if rule.batchable)
     assert len(covered) >= 45, sorted(covered)

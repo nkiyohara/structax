@@ -17,9 +17,8 @@ from ..operators import (
     exp,
     kron,
 )
-from ..queries import Apply, Diag, Query, Trace, apply, working_precision
+from ..queries import Apply, Diag, Query, ResidualAction, Trace, apply, working_precision
 from . import shapes
-from .closure_apply import ResidualAction
 from .core import (
     Pullback,
     derivative,

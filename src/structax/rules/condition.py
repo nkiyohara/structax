@@ -1,17 +1,15 @@
 """Condition queries with deterministic, matrix-free 1-norm estimation."""
 
-from dataclasses import dataclass
 from typing import Any
 
 from .. import kernels as k
 from ..backends import register_kinds
 from ..errors import Unsupported
-from ..fields import static
 from ..ir import ask, measure
 from ..methods import HagerHigham
 from ..operators import Diagonal, Identity, Kronecker, Operator
 from ..properties import hermitian, unitary
-from ..queries import Query, apply, is_square, real_dtype, solve, svdvals, working_precision
+from ..queries import Cond, apply, cond, rcond, real_dtype, solve, svdvals, working_precision
 from .core import reduction
 
 PROOF = "Structax.ConditionNumber."
@@ -20,49 +18,6 @@ REFERENCE = (
     "with applications to condition estimation, ACM TOMS 1988, "
     "https://doi.org/10.1145/50063.214386"
 )
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class Cond(Query):
-    """A condition number, or its reciprocal, with an optional explicit estimator."""
-
-    ord: int = static(default=1)
-    reciprocal: bool = static(default=False)
-
-    def result(self, properties):
-        return (), real_dtype(self.operator)
-
-
-def cond(a, *, ord=1, method=None):
-    """Compute a condition number; ord=2 uses singular values.
-
-    Use method=HagerHigham() for matrix-free 1-norm estimation.
-
-    The deterministic Hager–Higham estimate is a lower estimate, not a certified
-    bound on forward error. Unitary matrices have κ₂=1, but generally κ₁>1.
-    """
-    if not isinstance(a, Operator):
-        raise TypeError("cond expects a Structax operator")
-    is_square(a)
-    if not int(a.shape[0]):
-        raise ValueError("cond requires a nonempty operator")
-    if ord not in (1, 2):
-        raise ValueError("cond supports ord=1 or ord=2")
-    if method is not None and type(method) is not HagerHigham:
-        raise TypeError("cond method must be HagerHigham() or None")
-    if method is not None and ord != 1:
-        raise ValueError("HagerHigham requires ord=1")
-    return Cond(operator=a, ord=ord, method=method)
-
-
-def rcond(a, *, ord=1, method=None):
-    """Reciprocal condition estimate, zero when an exact reduction detects singularity.
-
-    Matrix-free estimates retain failed solve statuses: a singular or unresolved
-    factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.
-    """
-    query = cond(a, ord=ord, method=method)
-    return Cond(operator=query.operator, ord=query.ord, reciprocal=True, method=method)
 
 
 def _answer(value, reciprocal):
@@ -162,7 +117,7 @@ def cond_spectral(a: Operator, ord: int, reciprocal: bool) -> Any:
     """The spectral condition number is the ratio of extreme singular values."""
     if ord != 2:
         raise Unsupported(
-            "exact general condition numbers require ord=2; use method=sx.HagerHigham() for ord=1"
+            "exact general condition numbers require ord=2; use method=stx.HagerHigham() for ord=1"
         )
     values = ask(svdvals(a))
     ratio = k.where(
@@ -182,4 +137,4 @@ rules = (
 )
 register_kinds()
 
-__all__ = ["Cond", "cond", "rcond", "rules"]
+__all__ = ["rules"]

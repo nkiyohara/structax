@@ -36,7 +36,7 @@ from ..ir.trace import current
 from ..methods import Approx, Method
 from ..operators import Operator
 from ..properties import Property, implied
-from ..queries import Query
+from ..queries import Joint, Query
 
 RuleKind = Literal["rewrite", "factorization", "reduction", "fact", "derivative", "tangent"]
 Properties = Property | tuple[Property, ...]
@@ -301,10 +301,6 @@ def reduction(
         proof=proof,
         reference=reference,
     )
-
-
-class Joint(Query):
-    """Answers computed together by a fusion rule."""
 
 
 def fusion(

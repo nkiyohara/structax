@@ -21,6 +21,9 @@
 
 </div>
 
+Structax is in active pre-1.0 development. APIs may change cleanly between minor versions.
+
+
 Write a matrix the way you think of it, as a diagonal plus a low-rank term, a Kronecker
 product, a sparse pattern or a state-space layer, and ask for what you need: solves, log
 determinants, variances, samples. Structax chooses the algorithm from the structure,
@@ -38,7 +41,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -50,8 +53,8 @@ y = jnp.asarray(rng.standard_normal(n))
 
 @jax.jit
 def solve_and_logdet(d, U, y):
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)  # diag(d) + U Uᵀ
-    return sx.compute((sx.solve(K, y), sx.logdet(K)))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+    return stx.compute((stx.solve(K, y), stx.logdet(K)))
 
 
 x, logdet = solve_and_logdet(d, U, y)
@@ -79,7 +82,7 @@ K is 100,000 × 100,000 and would take 80 GB stored densely. Structax plans once
 `jax.jit` traces `solve_and_logdet`, applies the Woodbury identity and the matrix
 determinant lemma, factors one 50 × 50 matrix that both answers share, and checks the
 solve against K as written. Change the expression for K, and Structax chooses different
-rules while the `sx.compute` call stays the same.
+rules while the `stx.compute` call stays the same.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
@@ -90,13 +93,13 @@ rules while the `sx.compute` call stays the same.
 
 - **Plans from structure.** A plan is assembled from 642 small rules, such as
   `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity and a Cholesky
-  factorization. `sx.explain` prints the plan and `sx.cost` its work before anything runs.
+  factorization. `stx.explain` prints the plan and `stx.cost` its work before anything runs.
 - **Shared work.** Quantities asked for together share their factorizations.
 - **Checked answers.** Every result has a status. A failure is NaN with a reason, never a
   plausible wrong number.
 - **Bounded memory.** No matrix is formed beyond your limits. A plan over a limit is
   refused before it runs, with the options that would work.
-- **Real derivatives.** `sx.compute` works inside `jax.jit`, `jax.grad`, `jax.jvp` and
+- **Real derivatives.** `stx.compute` works inside `jax.jit`, `jax.grad`, `jax.jvp` and
   `jax.vmap`, and the derivative of a solve is another solve with the same factors.
 - **Proved identities.** All 642 default rules cite a Lean 4 theorem: 629 cite one of
   the 462 theorems in `lean/`, and 13 cite Mathlib directly.
@@ -164,7 +167,7 @@ Planning and compiling happen on the first call and take from a second to a few 
 ## What a plan guarantees
 
 - It solves the problem you wrote: no jitter, truncation or silent approximation.
-- Properties such as `sx.positive_definite` are your promises; a false one is reported
+- Properties such as `stx.positive_definite` are your promises; a false one is reported
   when the plan's work checks it.
 - Every answer has a status, and a direct solve is checked against K as written.
 - No matrix is formed beyond your limits, and the cost is known before the plan runs.
@@ -192,7 +195,7 @@ precisely.
   Bientinesi, *Linnea: Automatic Generation of Efficient Linear Algebra Programs*, ACM
   TOMS 2021. [doi:10.1145/3446632](https://doi.org/10.1145/3446632)
 
-Each rule that implements a published method cites it, and `sx.explain` prints the
+Each rule that implements a published method cites it, and `stx.explain` prints the
 sources of the rules in a plan.
 
 ## Contributing

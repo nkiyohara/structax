@@ -208,7 +208,7 @@ class Result(Structured, Generic[T]):
 
     `status` has one entry per column for a query with several right-hand sides, and is
     a scalar otherwise. `status_name` displays the name of a concrete scalar status.
-    Independent ``sx.batch`` axes prefix values, statuses and measured diagnostics;
+    Independent ``stx.batch`` axes prefix values, statuses and measured diagnostics;
     a multi-RHS solve therefore has status shape ``(*batch_shape, k)``.
     A `Result` is a pytree of arrays, so it passes through `jit` and `vmap`.
     """

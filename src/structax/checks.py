@@ -46,10 +46,10 @@ def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
     residual, rhs_norm, exponent = _scaled_residual(a_x, b)
     residual_norm, original_rhs_norm = k.ldexp(residual, exponent), k.ldexp(rhs_norm, exponent)
     if norm is None:
-        power, length = _length(a_x)
+        power, length = scaled_length(a_x)
         bound = k.ldexp(length, power - exponent)
     else:
-        power, length = _length(x)
+        power, length = scaled_length(x)
         if np.isscalar(norm):
             norm = _scalar_like(norm, length)
         fraction, norm_power = k.frexp(norm)
@@ -89,8 +89,8 @@ def _scaled_residual(a_x, b):
     _, exponent = k.frexp(k.maximum(b_max, _column_max(a_x)))
     # A common binary scale keeps adjacent inputs distinct and opposite extremes finite.
     difference = k.sub(k.ldexp(b, -exponent), k.ldexp(a_x, -exponent))
-    r_power, r_length = _length(difference)
-    b_power, b_length = _length(b, b_max)
+    r_power, r_length = scaled_length(difference)
+    b_power, b_length = scaled_length(b, b_max)
     return k.ldexp(r_length, r_power), k.ldexp(b_length, b_power - exponent), exponent
 
 
@@ -103,7 +103,7 @@ def _nonzero(x):
     return k.where(k.eq(x, 0), 1, x)
 
 
-def _length(x, largest=None):
+def scaled_length(x, largest=None):
     """The binary exponent and the Euclidean length in units of that power, per column."""
     # Safe scaling before summing squares: Blue (1978), Anderson (2017, Algorithm 978).
     if largest is None:
@@ -115,7 +115,7 @@ def _length(x, largest=None):
 
 def column_norm(x):
     """The Euclidean norm of each column."""
-    exponent, length = _length(x)
+    exponent, length = scaled_length(x)
     return k.ldexp(length, exponent)
 
 
@@ -175,7 +175,7 @@ def projected_error(projected_residual: Array, x: Array, b: Array, sigma_max: Ar
 
 
 def _log_length(vector):
-    exponent, length = _length(vector)
+    exponent, length = scaled_length(vector)
     return k.astype(exponent, dtype=canonical_dtype(length)) * np.log(2.0).item() + k.log(length)
 
 

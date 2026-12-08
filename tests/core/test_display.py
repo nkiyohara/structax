@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.kernels import Cost, Poly, Work
 from structax.rules import Rules, factorizations
 
@@ -49,7 +49,7 @@ def test_cost_table_shows_escaped_symbolic_work_and_sizes():
 
 def _query():
     matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
-    return sx.solve(sx.dense(matrix, sx.positive_definite), np.ones(2))
+    return stx.solve(stx.dense(matrix, stx.positive_definite), np.ones(2))
 
 
 def test_plan_shows_escaped_tree_rule_sources_and_promises():
@@ -61,9 +61,9 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
         reference="<reference>",
     )
     rules = Rules(
-        tuple(rule if r is factorizations.cholesky else r for r in sx.rules.default_rules)
+        tuple(rule if r is factorizations.cholesky else r for r in stx.rules.default_rules)
     )
-    plan = sx.plan(_query(), rules=rules)
+    plan = stx.plan(_query(), rules=rules)
     plain = plan.explain()
     html = plan._repr_html_()
     view = ET.fromstring(html)
@@ -87,15 +87,15 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
     assert plan.explain() == plain
     assert str(plan) == repr(plan) == f"Plan(1 query, {len(plan.rules_used)} rules, exact)"
     with pytest.raises(FrozenInstanceError):
-        plan.limits = sx.Limits(form=0)
+        plan.limits = stx.Limits(form=0)
 
 
 def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     filename = "<cell&\"'>"
     query = _query()
-    with sx.inspect() as report:
-        code = compile("sx.compute(query)\nsx.compute(query)", filename, "exec")
-        exec(code, {"sx": sx, "query": query})
+    with stx.inspect() as report:
+        code = compile("stx.compute(query)\nstx.compute(query)", filename, "exec")
+        exec(code, {"stx": stx, "query": query})
 
     call_cost = "\n".join(f"  {line}" for line in str(report.calls[0].cost).splitlines())
     (repeat,) = report.duplicate_factorizations
@@ -124,27 +124,27 @@ def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
 
 
 def test_empty_plan_shows_empty_tree_legend_and_promises():
-    plan = sx.plan(())
+    plan = stx.plan(())
     view = ET.fromstring(plan._repr_html_())
     assert view.findtext("pre") == "No queries"
     assert view.findtext("details/p") == "None"
     assert [entry.text for entry in view.findall("section/dl/dd")] == ["None", "None"]
     assert repr(plan) == "Plan(0 queries, 0 rules, exact)"
-    assert repr(sx.InspectionReport()) == "InspectionReport(0 calls)"
+    assert repr(stx.InspectionReport()) == "InspectionReport(0 calls)"
 
 
 def test_plan_repr_names_approximate_methods():
-    a = sx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), sx.positive_definite)
+    a = stx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
     queries = (
-        sx.solve(a, np.ones(2), method=sx.CG(preconditioner=None)),
-        sx.logdet(a, method=sx.SLQ(4), key=np.array(3)),
+        stx.solve(a, np.ones(2), method=stx.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.SLQ(4), key=np.array(3)),
     )
-    with sx.use_backend("numpy"):
-        plan = sx.plan(queries)
+    with stx.use_backend("numpy"):
+        plan = stx.plan(queries)
     assert repr(plan) == f"Plan(2 queries, {len(plan.rules_used)} rules, methods=(CG, SLQ))"
 
 
 def test_inspection_repr_counts_one_call_without_duplicates():
-    with sx.inspect() as report:
-        sx.compute(_query())
+    with stx.inspect() as report:
+        stx.compute(_query())
     assert repr(report) == "InspectionReport(1 call)"

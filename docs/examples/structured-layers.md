@@ -7,9 +7,9 @@ factors it or takes its determinant without forming the dense matrix. This page 
 determinantal point processes, structured linear layers, the log determinants of
 normalizing flows, and the Gram matrix of a Khatri–Rao product.
 
-**You'll use:** `sx.low_rank`, `sx.kron`, `sx.direct_sum`, `sx.permutation`, `sx.select`
-and `sx.hadamard` ([Operators and queries](../guide/operators-and-queries.md)); `sx.logdet`
-and `sx.logabsdet`; `sx.cost` and `Limits`
+**You'll use:** `stx.low_rank`, `stx.kron`, `stx.direct_sum`, `stx.permutation`, `stx.select`
+and `stx.hadamard` ([Operators and queries](../guide/operators-and-queries.md)); `stx.logdet`
+and `stx.logabsdet`; `stx.cost` and `Limits`
 ([Planning and limits](../guide/planning-and-limits.md)).
 
 ## Determinantal point processes
@@ -29,24 +29,24 @@ styles and one of 40 colors, with rank $6 \times 8 = 48$.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(99)
 a, b = rng.normal(size=(50, 6)) / 3, rng.normal(size=(40, 8)) / 3
-U = sx.kron(sx.dense(a), sx.dense(b))
+U = stx.kron(stx.dense(a), stx.dense(b))
 n, rank = U.shape
 L = U @ U.H
-normalizer = sx.assume(sx.identity(n) + L, sx.positive_definite)
+normalizer = stx.assume(stx.identity(n) + L, stx.positive_definite)
 subset = np.array([3, 141, 572, 1009, 1650])
-select = sx.select(subset, n)
-L_S = sx.assume(select @ L @ select.H, sx.positive_definite)
+select = stx.select(subset, n)
+L_S = stx.assume(select @ L @ select.H, stx.positive_definite)
 
-queries = sx.logdet(normalizer), sx.logdet(L_S), sx.diagonal(sx.inv(normalizer))
-limits = sx.Limits(form=rank**2)  # room for the 48 × 48 core, nothing larger
-log_z, log_det_s, inverse_diagonal = (r.unwrap() for r in sx.compute(queries, limits=limits))
+queries = stx.logdet(normalizer), stx.logdet(L_S), stx.diagonal(stx.inv(normalizer))
+limits = stx.Limits(form=rank**2)  # room for the 48 × 48 core, nothing larger
+log_z, log_det_s, inverse_diagonal = (r.unwrap() for r in stx.compute(queries, limits=limits))
 log_probability, inclusion = log_det_s - log_z, 1 - inverse_diagonal
-print(sx.cost(queries, limits=limits))
+print(stx.cost(queries, limits=limits))
 ```
 
 ```text
@@ -96,7 +96,7 @@ Four layers of width $d = 1024$, applied to a batch of 64 inputs:
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(16)
@@ -104,24 +104,26 @@ d, batch, r, k = 1024, 64, 8, 32
 X = rng.normal(size=(d, batch))
 
 w0, B, A = rng.normal(size=(d, d)), rng.normal(size=(d, r)), rng.normal(size=(r, d))
-lora = sx.dense(w0) + sx.low_rank(B, A.T)
+lora = stx.dense(w0) + stx.low_rank(B, A.T)
 
 left, right = rng.normal(size=(2, k, k, k))
-P = sx.permutation(np.arange(d).reshape(k, k).T.ravel())
-monarch = P.H @ sx.direct_sum(sx.dense, left) @ P @ sx.direct_sum(sx.dense, right)
+P = stx.permutation(np.arange(d).reshape(k, k).T.ravel())
+monarch = P.H @ stx.direct_sum(stx.dense, left) @ P @ stx.direct_sum(stx.dense, right)
 
-h2 = sx.dense(np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2))
-walsh = sx.kron(*[h2] * 10)
+h2 = stx.dense(np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2))
+walsh = stx.kron(*[h2] * 10)
 
 angles = rng.uniform(0, 2 * np.pi, d // 2)
 cos, sin = np.cos(angles), np.sin(angles)
-rope = sx.direct_sum(sx.dense, np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2))
+rope = stx.direct_sum(
+    stx.dense, np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2)
+)
 
 layers = {"LoRA": lora, "Monarch": monarch, "Walsh–Hadamard": walsh, "RoPE": rope}
-limits = sx.Limits(form=0)
-outputs = {name: sx.compute(op @ X, limits=limits).unwrap() for name, op in layers.items()}
+limits = stx.Limits(form=0)
+outputs = {name: stx.compute(op @ X, limits=limits).unwrap() for name, op in layers.items()}
 for name, op in layers.items():
-    cost = sx.cost(op @ X, limits=limits)
+    cost = stx.cost(op @ X, limits=limits)
     print(f"{name}: {sum(q.flops.value for q in cost.queries.values()):.2e} flops")
 print(f"dense: {d * d * batch:.2e} flops")
 ```
@@ -180,30 +182,30 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(7)
 d, M = 4096, 16
 x = jnp.asarray(rng.normal(size=d))
-I = sx.identity(d)
+I = stx.identity(d)
 
 u, w, bias = rng.normal(size=d) / 64, rng.normal(size=d) / 64, 0.2
 slope = 1 - jnp.tanh(w @ x + bias) ** 2
-planar = I + sx.low_rank(u[:, None], (slope * w)[:, None])
+planar = I + stx.low_rank(u[:, None], (slope * w)[:, None])
 
 Q1 = np.linalg.qr(rng.normal(size=(d, M)))[0]
 R1, R2 = np.triu(rng.normal(size=(2, M, M)) / 8)
 c = rng.normal(size=M)
 slopes = 1 - jnp.tanh(R2 @ Q1.T @ x + c) ** 2
-sylvester = I + sx.dense(Q1 @ R1) @ sx.diag(slopes) @ sx.dense(R2 @ Q1.T)
+sylvester = I + stx.dense(Q1 @ R1) @ stx.diag(slopes) @ stx.dense(R2 @ Q1.T)
 
 pixels, W = 64 * 64, rng.normal(size=(3, 3))
-conv = sx.kron(sx.identity(pixels), sx.dense(W))
+conv = stx.kron(stx.identity(pixels), stx.dense(W))
 
-queries = tuple(sx.logabsdet(J) for J in (planar, sylvester, conv))
-log_dets = [result.unwrap() for result in sx.compute(queries, limits=sx.Limits(form=M * M))]
-print(sx.explain(queries[1], limits=sx.Limits(form=M * M), brief=True))
+queries = tuple(stx.logabsdet(J) for J in (planar, sylvester, conv))
+log_dets = [result.unwrap() for result in stx.compute(queries, limits=stx.Limits(form=M * M))]
+print(stx.explain(queries[1], limits=stx.Limits(form=M * M), brief=True))
 ```
 
 ```text
@@ -259,22 +261,22 @@ small Gram matrices. Selecting columns $r(R + 1)$ of $A \otimes B$ gives $Z$.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(14)
 I_, J_, R = 300, 200, 16
 a = rng.normal(size=(I_, R)) + 1j * rng.normal(size=(I_, R))
 b = rng.normal(size=(J_, R)) + 1j * rng.normal(size=(J_, R))
-A, B = sx.dense(a), sx.dense(b)
-Z = sx.kron(A, B) @ sx.select((R + 1) * np.arange(R), R * R).H
+A, B = stx.dense(a), stx.dense(b)
+Z = stx.kron(A, B) @ stx.select((R + 1) * np.arange(R), R * R).H
 print(Z.shape)
 
 identity = np.eye(R)
-for gram in (Z.H @ Z, sx.hadamard(A.H @ A, B.H @ B)):
+for gram in (Z.H @ Z, stx.hadamard(A.H @ A, B.H @ B)):
     query = gram @ identity
-    gram_matrix = sx.compute(query, limits=sx.Limits(form=R * R)).unwrap()
-    print(sx.cost(query, limits=sx.Limits(form=R * R)))
+    gram_matrix = stx.compute(query, limits=stx.Limits(form=R * R)).unwrap()
+    print(stx.cost(query, limits=stx.Limits(form=R * R)))
 ```
 
 ```text
@@ -333,4 +335,4 @@ condition number.
   structured operator.
 - [Signals](signals.md): Fourier, Toeplitz and Hankel actions without dense matrices.
 - [Planning and limits](../guide/planning-and-limits.md): what `Limits(form=...)`
-  allows, and reading `sx.cost`.
+  allows, and reading `stx.cost`.

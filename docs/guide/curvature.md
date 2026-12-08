@@ -3,9 +3,9 @@
 `structax.curvature` builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: `sx.solve` for a natural-gradient
-step, `sx.logdet` for a Laplace evidence, `sx.diagonal(sx.inv(H))` for marginal
-variances and `sx.sample` for a posterior draw. Core Structax never imports this module.
+returns an ordinary operator, so any query applies: `stx.solve` for a natural-gradient
+step, `stx.logdet` for a Laplace evidence, `stx.diagonal(stx.inv(H))` for marginal
+variances and `stx.sample` for a posterior draw. Core Structax never imports this module.
 
 The builders add no damping unless you pass `damping`. Factors given as arrays are
 promised positive semidefinite, and a positive Python number `damping` makes the damped
@@ -27,7 +27,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -38,8 +38,8 @@ damping = 0.1
 H = curvature.kfac(jnp.asarray(A), jnp.asarray(G), damping=damping)
 rhs = jnp.asarray(rng.standard_normal((600, 3)))
 
-queries = sx.solve(H, rhs), sx.logdet(H)
-plan = sx.plan(queries, limits=sx.Limits(form=30 * 30))
+queries = stx.solve(H, rhs), stx.logdet(H)
+plan = stx.plan(queries, limits=stx.Limits(form=30 * 30))
 step, logdet = plan(queries)
 
 dense = np.kron(A, G) + damping * np.eye(600)
@@ -79,7 +79,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -90,8 +90,8 @@ s = rng.uniform(0.0, 2.0, (8, 5))  # corrected eigenvalues, row-major over (A, G
 H = curvature.ekfac(jnp.asarray(QA), jnp.asarray(QG), jnp.asarray(s), damping=0.1)
 rhs = jnp.asarray(rng.standard_normal(40))
 
-queries = sx.solve(H, rhs), sx.logdet(H), sx.diagonal(H)
-step, logdet, diagonal = sx.compute(queries, limits=sx.Limits(form=0))
+queries = stx.solve(H, rhs), stx.logdet(H), stx.diagonal(H)
+step, logdet, diagonal = stx.compute(queries, limits=stx.Limits(form=0))
 
 Q = np.kron(QA, QG)
 dense = Q @ np.diag(s.ravel() + 0.1) @ Q.T
@@ -110,7 +110,7 @@ OK OK OK
 `gauss_newton(J, weights=W, damping=λ)` is $J^\mathsf{H} W J + \lambda I$ ([Schraudolph,
 *Fast Curvature Matrix-Vector Products for Second-Order Gradient Descent*, Neural
 Computation 2002](https://doi.org/10.1162/08997660260028683)). `J` can be
-`sx.jacobian(f, x)`, known only by its products, and `W` the Fisher metric of the
+`stx.jacobian(f, x)`, known only by its products, and `W` the Fisher metric of the
 output distribution. For softmax outputs with probabilities $p$ that metric is
 `softmax_fisher(p)` $= \operatorname{diag}(p) - p p^\mathsf{T}$. With no matrix stored,
 the solve is a named CG.
@@ -120,7 +120,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -135,10 +135,10 @@ def logits(theta):
 
 p = jax.nn.softmax(logits(theta))
 H = curvature.gauss_newton(
-    sx.jacobian(logits, theta), weights=curvature.softmax_fisher(p), damping=0.1
+    stx.jacobian(logits, theta), weights=curvature.softmax_fisher(p), damping=0.1
 )
 g = jnp.asarray(rng.standard_normal(30))
-step = sx.compute(sx.solve(H, g, method=sx.CG(rtol=1e-12)), limits=sx.Limits(form=0))
+step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-12)), limits=stx.Limits(form=0))
 
 J = np.asarray(jax.jacfwd(logits)(theta))
 dense = J.T @ (np.diag(p) - np.outer(p, p)) @ J + 0.1 * np.eye(30)
@@ -163,7 +163,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -173,8 +173,8 @@ U = rng.standard_normal((p, m))  # per-example gradients
 H = curvature.empirical_fisher(jnp.asarray(U), damping=0.1)
 tests = jnp.asarray(rng.standard_normal((p, 8)))  # eight test gradients
 
-query = sx.solve(H, tests)
-plan = sx.plan(query, limits=sx.Limits(form=m * m))
+query = stx.solve(H, tests)
+plan = stx.plan(query, limits=stx.Limits(form=m * m))
 solved = plan(query)
 influence = np.asarray(solved.value).T @ U  # (8, m) scores
 
@@ -200,7 +200,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -211,12 +211,12 @@ G = jnp.asarray(rng.standard_normal((p, m)))  # per-example gradients in the col
 
 def log_evidence_term(lam):
     H = curvature.empirical_fisher(G, damping=lam)
-    return sx.compute(sx.logdet(H)).value
+    return stx.compute(stx.logdet(H)).value
 
 
 try:
     jax.grad(log_evidence_term)(0.1)
-except sx.PlanningError as error:
+except stx.PlanningError as error:
     print(error)
 ```
 
@@ -225,23 +225,23 @@ cannot answer  logdet(K)
   at       K
   missing  eigh: forming the matrix needs 90000 entries; the limit is 4800
            logdet_lowrank_update [update within K]: the update needs a positive definite base
-  options  wrap positive scalar weights with sx.positive(s)
-           limits=sx.Limits(form=90000)
-           sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...
+  options  wrap positive scalar weights with stx.positive(s)
+           limits=stx.Limits(form=90000)
+           stx.assume(K, stx.positive_definite) with method=stx.SLQ(probes=4), key=...
 ```
 
-For the exact determinant lemma, `sx.assume(H, sx.positive_definite)` on the sum does
+For the exact determinant lemma, `stx.assume(H, stx.positive_definite)` on the sum does
 not help, because the rule needs
 the damping term itself to be positive definite. Write the damping as a diagonal that
 carries the promise, plus the low-rank term. $G G^{\mathsf H} / m$ is
-`sx.low_rank(G / sqrt(m))`:
+`stx.low_rank(G / sqrt(m))`:
 
 ```python
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(10)
@@ -250,8 +250,8 @@ G = jnp.asarray(rng.standard_normal((p, m)))
 
 
 def log_evidence_term(lam):
-    H = sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(G / np.sqrt(m))
-    return sx.compute(sx.logdet(H)).value
+    H = stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(G / np.sqrt(m))
+    return stx.compute(stx.logdet(H)).value
 
 
 value, gradient = jax.value_and_grad(log_evidence_term)(0.1)
@@ -286,7 +286,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import curvature
 
 jax.config.update("jax_enable_x64", True)
@@ -302,7 +302,7 @@ def layernorm(x):
 
 
 J = curvature.layernorm_jacobian(x, eps=1e-5, weight=w)
-answer = sx.compute(J @ v, limits=sx.Limits(form=0))
+answer = stx.compute(J @ v, limits=stx.Limits(form=0))
 np.testing.assert_allclose(answer.value, jax.jacfwd(layernorm)(x) @ v, rtol=1e-10)
 print(answer.status_name)
 ```
@@ -321,7 +321,7 @@ OK
 | `dirichlet_fisher(α)` | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}$, positive definite for two or more concentrations |
 
 `softmax_fisher(p)` is singular. Solve with it after damping, as
-`H + 0.1 * sx.identity_like(H)`, or apply `sx.pinv(H, rank=len(p) - 1)`.
+`H + 0.1 * stx.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.
 
 The [second-order training example](../examples/second-order-training.md) uses these
 builders with JAX, Flax, Equinox and PyTorch models, and the

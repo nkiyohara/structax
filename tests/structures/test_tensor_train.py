@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import tensor_train, tensor_train_add, tensor_train_matmul
 from structax.ir import Builder, Value
 from structax.structures.tensor_train import TensorTrain
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 
@@ -77,8 +77,8 @@ def test_apply_in_every_orientation(shapes, dtype):
         assert a.cores is operator.cores
         assert a.dtype == dtype
         rhs = random_array(rng, (a.shape[1], 3), dtype)
-        queries = sx.apply(a, rhs[:, 0]), sx.apply(a, rhs)
-        plan = sx.plan(queries, rules=RULES, limits=sx.Limits(form=0))
+        queries = stx.apply(a, rhs[:, 0]), stx.apply(a, rhs)
+        plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
         assert not plan.forms
         for query, result in zip(queries, plan(queries), strict=True):
             expected = matrix @ query.vector
@@ -95,8 +95,8 @@ def test_apply_chooses_the_cheaper_sweep():
     cores = (np.ones((1, 2, 6, 2)), np.ones((2, 7, 2, 1)))
     operator = tensor_train(cores)
     for a in (operator, operator.T):
-        query = sx.apply(a, np.ones(a.shape[1]))
-        plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))
+        query = stx.apply(a, np.ones(a.shape[1]))
+        plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
         (work,) = plan.cost().queries.values()
         assert work.flops == 2 * 2 * 6 * 2 + 2 * 2 * 7 * 2
 
@@ -106,10 +106,10 @@ def test_rank_one_matches_kronecker_product():
     rng = np.random.default_rng(39)
     matrices = [rng.normal(size=shape) for shape in ((2, 3), (4, 2), (2, 3), (2, 2))]
     a = tensor_train([matrix[None, :, :, None] for matrix in matrices])
-    b = sx.kron(*(sx.dense(matrix) for matrix in matrices))
+    b = stx.kron(*(stx.dense(matrix) for matrix in matrices))
     rhs = rng.normal(size=(a.shape[1], 2))
-    answers = sx.compute(
-        (sx.apply(a, rhs), sx.apply(b, rhs)), rules=RULES, limits=sx.Limits(form=0)
+    answers = stx.compute(
+        (stx.apply(a, rhs), stx.apply(b, rhs)), rules=RULES, limits=stx.Limits(form=0)
     )
     assert all(answer.ok for answer in answers)
     assert_close(answers[0].value, answers[1].value)
@@ -127,11 +127,11 @@ def test_trace_and_diagonal_in_every_orientation(dtype):
     for orient, orient_dense in ORIENTATIONS:
         a, matrix = orient(operator), orient_dense(dense)
         cases = (
-            (sx.trace(a), np.trace(matrix), "trace_tensor_train"),
-            (sx.diagonal(a), np.diag(matrix), "diagonal_tensor_train"),
+            (stx.trace(a), np.trace(matrix), "trace_tensor_train"),
+            (stx.diagonal(a), np.diag(matrix), "diagonal_tensor_train"),
         )
         for query, expected, rule in cases:
-            plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))
+            plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
             assert not plan.forms and plan.exact
             assert rule in {r.name for r in plan.rules_used}
             answer = plan(query)
@@ -147,8 +147,8 @@ def test_diagonal_fallback(modes, offset):
     rng = np.random.default_rng(65)
     cores = (rng.normal(size=(1, m, n, 2)), rng.normal(size=(2, n, m, 1)))
     a = tensor_train(cores)
-    query = sx.diagonal(a, offset)
-    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))
+    query = stx.diagonal(a, offset)
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
     answer = plan(query)
     assert answer.ok
     assert_close(answer.value, np.diag(dense_reference(cores), k=offset))
@@ -161,15 +161,15 @@ def test_empty_physical_modes_and_rhs():
     a = tensor_train([np.empty((1, 0, 2, 1))])
     b = tensor_train([np.empty((1, 0, 0, 1))])
     queries = (
-        sx.apply(a, np.ones(2)),
-        sx.apply(a.H, np.empty((0, 3))),
-        sx.apply(a.H, np.empty((0, 0))),
-        sx.apply(a, np.empty((2, 0))),
-        sx.trace(b),
-        sx.diagonal(b),
+        stx.apply(a, np.ones(2)),
+        stx.apply(a.H, np.empty((0, 3))),
+        stx.apply(a.H, np.empty((0, 0))),
+        stx.apply(a, np.empty((2, 0))),
+        stx.trace(b),
+        stx.diagonal(b),
     )
     expected = (np.empty(0), np.zeros((2, 3)), np.empty((2, 0)), np.empty((0, 0)), 0, np.empty(0))
-    for answer, value in zip(sx.compute(queries, rules=RULES), expected, strict=True):
+    for answer, value in zip(stx.compute(queries, rules=RULES), expected, strict=True):
         assert answer.ok
         np.testing.assert_array_equal(answer.value, value)
     assert a.norm_bound() == 0
@@ -183,7 +183,7 @@ def test_large_train_stays_matrix_free():
         tensor_train((matrix[None, :, :, None],) + (identity,) * 5),
         tensor_train((0.25 * identity,) + (identity,) * 5),
     )
-    a = sx.assume(a, sx.positive_definite)
+    a = stx.assume(a, stx.positive_definite)
     matrix = matrix + 0.25 * np.eye(4)
     assert a.shape == (4096, 4096)
     assert tuple(core.shape[3] for core in a.cores) == (2, 2, 2, 2, 2, 1)
@@ -191,26 +191,26 @@ def test_large_train_stays_matrix_free():
     expected = (matrix @ rhs.reshape(4, -1)).reshape(rhs.shape)
     solution = np.linalg.solve(matrix, rhs.reshape(4, -1)).reshape(rhs.shape)
     cases = (
-        (sx.apply(a, rhs), expected, "apply_leaf"),
-        (sx.trace(a), np.trace(matrix) * 4**5, "trace_tensor_train"),
-        (sx.diagonal(a), np.repeat(np.diag(matrix), 4**5), "diagonal_tensor_train"),
+        (stx.apply(a, rhs), expected, "apply_leaf"),
+        (stx.trace(a), np.trace(matrix) * 4**5, "trace_tensor_train"),
+        (stx.diagonal(a), np.repeat(np.diag(matrix), 4**5), "diagonal_tensor_train"),
         (
-            sx.solve(a, rhs, method=sx.CG(rtol=1e-13, max_iterations=5, preconditioner=None)),
+            stx.solve(a, rhs, method=stx.CG(rtol=1e-13, max_iterations=5, preconditioner=None)),
             solution,
             "conjugate_gradients",
         ),
         (
-            sx.solve(
+            stx.solve(
                 a,
                 rhs,
-                method=sx.GMRES(rtol=1e-13, max_iterations=5, restart=4, preconditioner=None),
+                method=stx.GMRES(rtol=1e-13, max_iterations=5, restart=4, preconditioner=None),
             ),
             solution,
             "generalized_minimal_residual",
         ),
     )
     for query, value, rule in cases:
-        plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=1000))
+        plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=1000))
         assert not plan.forms
         assert plan.program.work.memory < prod(a.shape)
         assert rule in {r.name for r in plan.rules_used}
@@ -224,7 +224,7 @@ def test_direct_solve_checks_the_original_train():
     matrix = np.array([[3.0, 0.25], [0.25, 4.0]])
     a = tensor_train((np.eye(2)[None, :, :, None], matrix[None, :, :, None]))
     rhs = np.arange(1.0, 5.0)
-    answer = sx.compute(sx.solve(a, rhs), rules=RULES, limits=sx.Limits(form=16))
+    answer = stx.compute(stx.solve(a, rhs), rules=RULES, limits=stx.Limits(form=16))
     assert answer.ok
     assert answer.diagnostics.backward_error < 1e-14
     assert_close(answer.value, np.linalg.solve(np.kron(np.eye(2), matrix), rhs))
@@ -252,8 +252,8 @@ def test_exact_sum_and_product_and_rank_growth(d):
         assert operator.shape == dense.shape
         assert tuple(core.shape[3] for core in operator.cores) == (rank,) * (d - 1) + (1,)
         rhs = random_array(rng, (operator.shape[1], 2), np.complex128)
-        query = sx.apply(operator, rhs)
-        answer = sx.compute(query, rules=RULES, limits=sx.Limits(form=0))
+        query = stx.apply(operator, rhs)
+        answer = stx.compute(query, rules=RULES, limits=stx.Limits(form=0))
         assert answer.ok
         assert_close(answer.value, dense @ rhs)
 
@@ -281,9 +281,9 @@ def test_integral_and_mixed_core_dtypes():
         assert a.dtype == dtype
         matrix = dense_reference(cores)
         vector = np.arange(4, dtype=dtype)
-        queries = sx.apply(a, vector), sx.diagonal(a), sx.trace(a)
+        queries = stx.apply(a, vector), stx.diagonal(a), stx.trace(a)
         expected = (matrix @ vector, np.diag(matrix), np.trace(matrix, dtype=dtype))
-        for answer, value in zip(sx.compute(queries, rules=RULES), expected, strict=True):
+        for answer, value in zip(stx.compute(queries, rules=RULES), expected, strict=True):
             assert answer.ok
             assert_close(answer.value, value)
 
@@ -300,9 +300,9 @@ def test_jax_grad_jvp_and_transpose_consistency():
 
     def observed(cores, rhs):
         a = tensor_train(cores)
-        queries = sx.apply(a.H, rhs), sx.diagonal(a.conj()), sx.trace(a.T)
+        queries = stx.apply(a.H, rhs), stx.diagonal(a.conj()), stx.trace(a.T)
         return tuple(
-            answer.value for answer in sx.compute(queries, rules=RULES, limits=sx.Limits(form=0))
+            answer.value for answer in stx.compute(queries, rules=RULES, limits=stx.Limits(form=0))
         )
 
     def expected(cores, rhs):
@@ -345,7 +345,7 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
 
     @jax.jit
     def action(operator, rhs):
-        return jax.vmap(lambda b: sx.compute(sx.apply(operator, b), rules=RULES).value)(rhs)
+        return jax.vmap(lambda b: stx.compute(stx.apply(operator, b), rules=RULES).value)(rhs)
 
     assert_close(action(a, rhs), rhs @ dense_reference(cores).T)
 
@@ -362,8 +362,8 @@ def test_torch_execution_and_autograd():
     rhs = torch.tensor(random_array(rng, (6, 2), np.complex128), requires_grad=True)
     a = tensor_train(cores)
     dense = torch.einsum("aijb,bklc->ikjl", *cores).reshape(6, 6)
-    queries = sx.apply(a.H, rhs), sx.trace(a), sx.diagonal(a.conj())
-    answers = sx.compute(queries, rules=RULES, limits=sx.Limits(form=0))
+    queries = stx.apply(a.H, rhs), stx.trace(a), stx.diagonal(a.conj())
+    answers = stx.compute(queries, rules=RULES, limits=stx.Limits(form=0))
     expected = dense.mH @ rhs, torch.trace(dense), dense.conj().diagonal()
     for answer, value in zip(answers, expected, strict=True):
         assert answer.ok
@@ -426,39 +426,39 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
         jnp.asarray(random_array(rng, (1, 4, 4, 2), np.float64)),
         jnp.asarray(random_array(rng, (2, 4, 4, 1), np.float64)),
     )
-    a = sx.tensor_train(cores)
+    a = stx.tensor_train(cores)
     dense = dense_reference(tuple(map(np.asarray, cores)))
 
     # Structure-preserving cast, identity_like, indexing, and left vector matmul (#41)
     cast = a.astype(np.float32)
     assert isinstance(cast, TensorTrain) and cast.dtype == np.float32
-    assert sx.identity_like(a).shape == (16, 16) and sx.identity_like(a).dtype == np.float64
+    assert stx.identity_like(a).shape == (16, 16) and stx.identity_like(a).dtype == np.float64
 
     rows, cols = [0, 3, 7, 15], [1, 4, 9]
     x = jnp.asarray(rng.standard_normal(3))
-    sub = sx.compute(a[rows, cols] @ x, limits=sx.Limits(form=0))
+    sub = stx.compute(a[rows, cols] @ x, limits=stx.Limits(form=0))
     assert sub.ok
     np.testing.assert_allclose(sub.value, dense[np.ix_(rows, cols)] @ np.asarray(x), atol=1e-12)
 
     v = jnp.asarray(rng.standard_normal(16))
-    left = sx.compute(v @ a, limits=sx.Limits(form=0))
+    left = stx.compute(v @ a, limits=stx.Limits(form=0))
     assert left.ok
     np.testing.assert_allclose(left.value, np.asarray(v) @ dense, atol=1e-12)
 
     # Randomized SVD and Nystrom-preconditioned CG (#21) without forming the 16x16 matrix
     key = jax.random.key(3)
-    s = sx.compute(
-        sx.svdvals(a, k=3, method=sx.RandomizedSVD(oversampling=4), key=key),
-        limits=sx.Limits(form=0),
+    s = stx.compute(
+        stx.svdvals(a, k=3, method=stx.RandomizedSVD(oversampling=4), key=key),
+        limits=stx.Limits(form=0),
     )
     assert s.ok
     expected_s = np.linalg.svd(dense, compute_uv=False)[:3]
     np.testing.assert_allclose(s.value, expected_s, rtol=1e-2)
 
-    spd = sx.assume(a.H @ a + sx.identity_like(a), sx.positive_definite)
-    sol = sx.compute(
-        sx.solve(spd, v, method=sx.CG(rtol=1e-10, preconditioner=sx.Nystrom(6, key=key))),
-        limits=sx.Limits(form=0),
+    spd = stx.assume(a.H @ a + stx.identity_like(a), stx.positive_definite)
+    sol = stx.compute(
+        stx.solve(spd, v, method=stx.CG(rtol=1e-10, preconditioner=stx.Nystrom(6, key=key))),
+        limits=stx.Limits(form=0),
     )
     assert sol.ok
     np.testing.assert_allclose(
@@ -473,7 +473,7 @@ def test_tensor_train_apply_and_trace():
     assert type(operator).__module__ == "structax.structures.tensor_train"
     matrix = np.kron(left, right)
     rhs = np.arange(4, dtype=np.float64)
-    answers = sx.compute((operator @ rhs, sx.trace(operator)), limits=sx.Limits(form=0))
+    answers = stx.compute((operator @ rhs, stx.trace(operator)), limits=stx.Limits(form=0))
     assert all(answer.ok for answer in answers)
     np.testing.assert_allclose(answers[0].value, matrix @ rhs)
     np.testing.assert_allclose(answers[1].value, np.trace(matrix))

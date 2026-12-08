@@ -111,7 +111,7 @@ def _settings(limits, **changes):
         for f in fields(limits)
         if getattr(limits, f.name) != f.default
     )
-    return f"limits=sx.Limits({text})", limits
+    return f"limits=stx.Limits({text})", limits
 
 
 def _public_property(prop):
@@ -132,7 +132,7 @@ def _at_paths(missing, paths):
 
 def _describe(declarations):
     return " and ".join(
-        f"sx.assume({path}, {', '.join('sx.' + p.name for p in props)})"
+        f"stx.assume({path}, {', '.join('stx.' + p.name for p in props)})"
         for path, props in declarations
     )
 
@@ -144,7 +144,7 @@ class _RequiredMethod:
 
     def describe(self):
         args = ", ".join(f"{name}=..." for name in self.parameters)
-        return f"sx.{self.kind.__name__}({args})"
+        return f"stx.{self.kind.__name__}({args})"
 
 
 def method_probes(rules, *query_kinds):
@@ -263,14 +263,14 @@ def _remedies(graph, index, paths, operators, question):
     if any(
         isinstance(a, Sum) and any(map(unknown_real_weight, a.weights)) for a in operators.values()
     ):
-        guidance = "wrap positive scalar weights with sx.positive(s)"
+        guidance = "wrap positive scalar weights with stx.positive(s)"
         if try_plan(graph.limits, positive_weights=True) is None:
             yield guidance, ()
         elif (
             isinstance(query, Apply)
             and try_plan(graph.limits, method=CG(), positive_weights=True) is None
         ):
-            yield f"{guidance} and use method=sx.CG()", ()
+            yield f"{guidance} and use method=stx.CG()", ()
     for entries in sorted({r.entries for r in failures if r.entries is not None}):
         text, limits = _settings(graph.limits, form=entries)
         if try_plan(limits) is None:
@@ -323,7 +323,7 @@ def _remedies(graph, index, paths, operators, question):
         failed = try_plan(graph.limits, method=method)
         if failed is None:
             prefix = label.rpartition(")")[0].split(", method=")[0]
-            yield f"sx.{prefix}, method={name}{suffix})", ()
+            yield f"stx.{prefix}, method={name}{suffix})", ()
             if type(method) is CG:
                 for path, operator in operators.items():
                     if isinstance(
@@ -331,8 +331,8 @@ def _remedies(graph, index, paths, operators, question):
                     ) and properties.positive_definite in properties.implied(operator.properties):
                         yield (
                             "consider Chan circulant preconditioning with "
-                            f"sx.CG(preconditioner=sx.chan_preconditioner({path})); "
-                            f"sx.strang_preconditioner({path}) is also an option when "
+                            f"stx.CG(preconditioner=stx.chan_preconditioner({path})); "
+                            f"stx.strang_preconditioner({path}) is also an option when "
                             "its positive definiteness is established",
                             (),
                         )

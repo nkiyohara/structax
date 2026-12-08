@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 
@@ -45,11 +45,11 @@ y = jnp.asarray(rng.standard_normal(m * n))
 
 
 def operator(c1, c2, o1, d1, o2, d2):
-    C1 = sx.circulant(c1, sx.positive_definite)
-    C2 = sx.circulant(c2, sx.positive_semidefinite)
-    B1 = sx.banded((o1, d1, o1), (-1, 0, 1), sx.positive_definite)
-    B2 = sx.banded((o2, d2, o2), (-1, 0, 1), sx.positive_definite)
-    return sx.kron(C1, B1) + sx.kron(C2, B2)
+    C1 = stx.circulant(c1, stx.positive_definite)
+    C2 = stx.circulant(c2, stx.positive_semidefinite)
+    B1 = stx.banded((o1, d1, o1), (-1, 0, 1), stx.positive_definite)
+    B2 = stx.banded((o2, d2, o2), (-1, 0, 1), stx.positive_definite)
+    return stx.kron(C1, B1) + stx.kron(C2, B2)
 
 
 def dense(c1, c2, o1, d1, o2, d2):
@@ -67,17 +67,17 @@ arrays = (c1, c2, o1, d1, o2, d2)
 
 def test_solve_and_logdet_without_forming():
     K = operator(*arrays)
-    x, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+    x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
     assert x.ok and logdet.ok
     k = dense(*arrays)
     np.testing.assert_allclose(x.value, jnp.linalg.solve(k, y), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(logdet.value, jnp.linalg.slogdet(k)[1], rtol=1e-12)
-    assert "separate_one_axis" in sx.explain(sx.solve(K, y))
+    assert "separate_one_axis" in stx.explain(stx.solve(K, y))
 
 
 def test_explain_marks_the_banded_cholesky_shared_by_solve_and_logdet():
     K = operator(*arrays)
-    tree = sx.explain((sx.solve(K, y), sx.logdet(K))).split("\nRules\n", 1)[0]
+    tree = stx.explain((stx.solve(K, y), stx.logdet(K))).split("\nRules\n", 1)[0]
     steps = [
         line.strip() for line in tree.splitlines() if line.lstrip().startswith("banded_cholesky ")
     ]
@@ -89,8 +89,8 @@ def test_cost_is_known_and_small():
     """m banded solves of side n, two Fourier transforms of the right-hand side: far
     below one dense factorization of side m n."""
     K = operator(*arrays)
-    (row,) = sx.cost(sx.solve(K, y)).queries.values()
-    factor = sx.cost(sx.solve(K, y)).factor
+    (row,) = stx.cost(stx.solve(K, y)).queries.values()
+    factor = stx.cost(stx.solve(K, y)).factor
     assert (factor.flops.value + row.flops.value) < (m * n) ** 3 / 3
 
 
@@ -99,17 +99,17 @@ def test_full_separation_is_still_chosen_when_both_axes_reduce():
     fallback where full separation cannot apply."""
     p, q = 12, 9
     a, b, c, d = (rng.standard_normal((k, k)) for k in (p, q, p, q))
-    A = sx.dense(a @ a.T + p * np.eye(p), sx.positive_definite)
-    B = sx.dense(b @ b.T + q * np.eye(q), sx.positive_definite)
-    C = sx.dense(c @ c.T, sx.positive_semidefinite)
-    D = sx.dense(d @ d.T, sx.positive_semidefinite)
-    text = sx.explain(sx.solve(sx.kron(A, B) + sx.kron(C, D), jnp.ones(p * q)))
+    A = stx.dense(a @ a.T + p * np.eye(p), stx.positive_definite)
+    B = stx.dense(b @ b.T + q * np.eye(q), stx.positive_definite)
+    C = stx.dense(c @ c.T, stx.positive_semidefinite)
+    D = stx.dense(d @ d.T, stx.positive_semidefinite)
+    text = stx.explain(stx.solve(stx.kron(A, B) + stx.kron(C, D), jnp.ones(p * q)))
     assert "separate_axes" in text and "separate_one_axis" not in text
 
 
 def test_derivatives_in_both_modes():
     def logdet(*arrays):
-        return sx.compute(sx.logdet(operator(*arrays))).value
+        return stx.compute(stx.logdet(operator(*arrays))).value
 
     def reference(*arrays):
         return jnp.linalg.slogdet(dense(*arrays))[1]
@@ -128,7 +128,7 @@ def test_derivatives_in_both_modes():
 def test_torch_reverse_mode():
     torch = pytest.importorskip("torch")
     tensors = tuple(torch.tensor(np.asarray(a), requires_grad=True) for a in arrays)
-    value = sx.compute(sx.logdet(operator(*tensors))).value
+    value = stx.compute(stx.logdet(operator(*tensors))).value
     value.backward()
     expected = jax.grad(lambda d1: jnp.linalg.slogdet(dense(c1, c2, o1, d1, o2, d2))[1])(d1)
     np.testing.assert_allclose(tensors[3].grad.numpy(), expected, rtol=1e-10)
@@ -136,21 +136,21 @@ def test_torch_reverse_mode():
 
 def test_three_term_partial_separation_with_identity_shift():
     size, blocks = 4, 5
-    first = sx.circulant(jnp.array([3.0, -0.2, 0.0, -0.2]), sx.hermitian)
-    second = sx.circulant(jnp.array([4.0, -0.1, -0.2, -0.1]), sx.hermitian)
+    first = stx.circulant(jnp.array([3.0, -0.2, 0.0, -0.2]), stx.hermitian)
+    second = stx.circulant(jnp.array([4.0, -0.1, -0.2, -0.1]), stx.hermitian)
 
     def band(shift):
         off = jnp.linspace(-0.2, -0.1, blocks - 1)
-        return sx.banded(
-            (off, jnp.arange(blocks) / 5 + shift, off), (-1, 0, 1), sx.positive_definite
+        return stx.banded(
+            (off, jnp.arange(blocks) / 5 + shift, off), (-1, 0, 1), stx.positive_definite
         )
 
     coefficient = (
-        sx.kron(first, band(2.0)) + sx.kron(second, band(3.0)) + 0.5 * sx.identity(size * blocks)
+        stx.kron(first, band(2.0)) + stx.kron(second, band(3.0)) + 0.5 * stx.identity(size * blocks)
     )
     rhs = jnp.cos(jnp.arange(size * blocks, dtype=float))
-    query = sx.solve(coefficient, rhs)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    query = stx.solve(coefficient, rhs)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "separate_one_axis" in plan.explain()
     answer = plan(query)
     assert answer.ok

@@ -1,5 +1,7 @@
 """A structural promise that a real scalar is finite and strictly positive."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from math import isfinite
 from numbers import Real
@@ -159,7 +161,7 @@ class PositiveScalar(Structured):
         return positive(k.where(k.isfinite(value), powered, float("nan")))
 
 
-def positive(value):
+def positive(value: Any) -> PositiveScalar:
     """Promise that a scalar is real, finite and strictly positive."""
     return value if isinstance(value, PositiveScalar) else PositiveScalar(value)
 

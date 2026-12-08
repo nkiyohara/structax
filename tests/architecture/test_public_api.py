@@ -6,19 +6,19 @@ from collections import Counter
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.interop import lean
 
 
 def test_every_public_name_exists():
-    assert [name for name in sx.__all__ if not hasattr(sx, name)] == []
+    assert [name for name in stx.__all__ if not hasattr(stx, name)] == []
 
 
 def test_concrete_operators_and_queries_live_in_their_own_modules():
-    bases = {sx.Operator, sx.Factored, sx.Query}
-    for name in sx.__all__:
-        value = getattr(sx, name)
-        if inspect.isclass(value) and issubclass(value, (sx.Operator, sx.Query)):
+    bases = {stx.Operator, stx.Factored, stx.Query}
+    for name in stx.__all__:
+        value = getattr(stx, name)
+        if inspect.isclass(value) and issubclass(value, (stx.Operator, stx.Query)):
             assert value in bases, name
 
 
@@ -33,33 +33,33 @@ def test_public_methods_describe_their_exported_constructors():
         "SLQ": (6,),
         "GraphProbing": ((0, 1), (0, 1)),
     }
-    for name in sx.__all__:
-        kind = getattr(sx, name)
-        if inspect.isclass(kind) and issubclass(kind, sx.Method):
+    for name in stx.__all__:
+        kind = getattr(stx, name)
+        if inspect.isclass(kind) and issubclass(kind, stx.Method):
             method = kind(*required.get(name, ()))
             description = method.describe()
-            assert description.startswith(f"sx.{name}("), description
-            assert eval(description, {"sx": sx}) == method
+            assert description.startswith(f"stx.{name}("), description
+            assert eval(description, {"stx": stx}) == method
 
-    class Custom(sx.Method):
+    class Custom(stx.Method):
         pass
 
     assert Custom().describe() == "Custom()"
 
 
 def test_spectral_queries_share_the_same_default_end():
-    for query in (sx.eigvals, sx.eigenpairs):
+    for query in (stx.eigvals, stx.eigenpairs):
         assert inspect.signature(query).parameters["which"].default == "largest"
-    assert set(inspect.signature(sx.Arnoldi).parameters) == {"subspace", "restarts", "rtol"}
+    assert set(inspect.signature(stx.Arnoldi).parameters) == {"subspace", "restarts", "rtol"}
 
 
 def test_every_rule_states_its_mathematics():
-    for rule in sx.rules.default_rules:
+    for rule in stx.rules.default_rules:
         assert rule.statement, rule.name
 
 
 def test_rule_names_are_unique():
-    names = Counter(rule.name for rule in sx.rules.default_rules)
+    names = Counter(rule.name for rule in stx.rules.default_rules)
     assert [name for name, count in names.items() if count > 1] == []
 
 
@@ -68,26 +68,26 @@ def test_exact_rules_name_a_proof():
     identity: a plan's correctness rests on them."""
     unproved = [
         rule.name
-        for rule in sx.rules.default_rules
-        if (rule.kind in ("rewrite", "factorization") or rule.method is sx.Method)
+        for rule in stx.rules.default_rules
+        if (rule.kind in ("rewrite", "factorization") or rule.method is stx.Method)
         and rule.proof is None
     ]
     assert unproved == []
 
 
 def test_published_methods_are_credited():
-    for rule in sx.rules.default_rules:
-        if rule.method not in (None, sx.Method):
+    for rule in stx.rules.default_rules:
+        if rule.method not in (None, stx.Method):
             assert rule.reference, rule.name
 
 
 def test_rules_and_signatures_have_readable_repr():
-    rule = next(iter(sx.rules.default_rules))
+    rule = next(iter(stx.rules.default_rules))
     assert repr(rule) == f"Rule({rule.kind!r}, {rule.name!r})"
-    assert repr(sx.rules.Rules((rule,))) == "Rules(1 rule)"
-    expected = f"Rules({len(sx.rules.default_rules.rules)} rules)"
-    assert repr(sx.rules.default_rules) == expected
-    assert str(inspect.signature(sx.compute).parameters["rules"]).endswith(f"= {expected}")
+    assert repr(stx.rules.Rules((rule,))) == "Rules(1 rule)"
+    expected = f"Rules({len(stx.rules.default_rules.rules)} rules)"
+    assert repr(stx.rules.default_rules) == expected
+    assert str(inspect.signature(stx.compute).parameters["rules"]).endswith(f"= {expected}")
 
 
 def test_lean_interop_declares_all():
@@ -103,14 +103,14 @@ def test_lean_interop_declares_all():
     assert all(hasattr(lean, name) for name in lean.__all__)
 
 
-@pytest.mark.parametrize("query_fn", [sx.apply, sx.solve, sx.quad, sx.lstsq])
+@pytest.mark.parametrize("query_fn", [stx.apply, stx.solve, stx.quad, stx.lstsq])
 def test_vector_queries_reject_non_arrays_cleanly(query_fn):
-    a = sx.diag(np.array([1.0, 2.0]))
+    a = stx.diag(np.array([1.0, 2.0]))
     with pytest.raises(TypeError, match="expected an array vector or matrix, got list"):
         query_fn(a, [1.0, 2.0])
 
 
-def test_top_level_wave2_batch_a_exports():
+def test_selected_public_names_are_exported():
     for name in (
         "positive",
         "PositiveScalar",
@@ -134,5 +134,5 @@ def test_top_level_wave2_batch_a_exports():
         "interpolative_decomposition",
         "cur_decomposition",
     ):
-        assert hasattr(sx, name), name
-        assert name in sx.__all__, name
+        assert hasattr(stx, name), name
+        assert name in stx.__all__, name

@@ -15,7 +15,7 @@ own model and parameter structure.
 
 **You will use:** `space(model).jacobian` from `structax.interop`,
 [`curvature.gauss_newton`](../reference/curvature.md), a named
-[`sx.CG`](../guide/operators-and-queries.md), and `sx.Limits(form=0)`, which forbids
+[`stx.CG`](../guide/operators-and-queries.md), and `stx.Limits(form=0)`, which forbids
 forming any matrix.
 
 === "JAX"
@@ -25,7 +25,7 @@ forming any matrix.
     import jax.numpy as jnp
     import numpy as np
 
-    import structax as sx
+    import structax as stx
     from structax import curvature
     from structax.interop import jax as sxj
 
@@ -54,7 +54,7 @@ forming any matrix.
         return residual(params) @ residual(params) / 2
 
 
-    cg = sx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
     @jax.jit
@@ -62,7 +62,7 @@ forming any matrix.
         coords = sxj.space(params)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(jax.grad(loss)(params))
-        delta = sx.compute(sx.solve(H, -g, method=cg), limits=sx.Limits(form=0))
+        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
         return coords.unravel(coords.vector + delta.value), delta
 
 
@@ -102,7 +102,7 @@ forming any matrix.
     import numpy as np
     from flax import nnx
 
-    import structax as sx
+    import structax as stx
     from structax import curvature
     from structax.interop import flax as sxf
 
@@ -134,7 +134,7 @@ forming any matrix.
         return residual(model) @ residual(model) / 2
 
 
-    cg = sx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
     @nnx.jit
@@ -142,7 +142,7 @@ forming any matrix.
         coords = sxf.space(model)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(nnx.grad(loss)(model))
-        delta = sx.compute(sx.solve(H, -g, method=cg), limits=sx.Limits(form=0))
+        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
         nnx.update(model, coords.state(coords.vector + delta.value))
         return delta
 
@@ -182,7 +182,7 @@ forming any matrix.
     import jax.numpy as jnp
     import numpy as np
 
-    import structax as sx
+    import structax as stx
     from structax import curvature
     from structax.interop import jax as sxj
 
@@ -211,7 +211,7 @@ forming any matrix.
         return residual(params) @ residual(params) / 2
 
 
-    cg = sx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
     @jax.jit
@@ -219,7 +219,7 @@ forming any matrix.
         coords = sxj.space(params)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(jax.grad(loss)(params))
-        delta = sx.compute(sx.solve(H, -g, method=cg), limits=sx.Limits(form=0))
+        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
         return coords.unravel(coords.vector + delta.value), delta
 
 
@@ -258,7 +258,7 @@ forming any matrix.
     import jax.numpy as jnp
     import numpy as np
 
-    import structax as sx
+    import structax as stx
     from structax import curvature
     from structax.interop import equinox as sxe
 
@@ -276,7 +276,7 @@ forming any matrix.
         return residual(model) @ residual(model) / 2
 
 
-    cg = sx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
     @eqx.filter_jit
@@ -284,7 +284,7 @@ forming any matrix.
         coords = sxe.space(model)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(eqx.filter_grad(loss)(model))
-        delta = sx.compute(sx.solve(H, -g, method=cg), limits=sx.Limits(form=0))
+        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
         return eqx.apply_updates(model, coords.unravel(delta.value)), delta
 
 
@@ -324,7 +324,7 @@ forming any matrix.
     import numpy as np
     import torch
 
-    import structax as sx
+    import structax as stx
     from structax import curvature
     from structax.interop import torch as sxt
 
@@ -349,7 +349,7 @@ forming any matrix.
         return residual(model, x) @ residual(model, x) / 2
 
 
-    cg = sx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
     def gauss_newton_step(model):
@@ -357,7 +357,7 @@ forming any matrix.
         H = curvature.gauss_newton(coords.jacobian(residual, x), damping=1.0)
         names, params = zip(*model.named_parameters())
         g = coords.ravel(dict(zip(names, torch.autograd.grad(loss(model), params))))
-        delta = sx.compute(sx.solve(H, -g, method=cg), limits=sx.Limits(form=0))
+        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
         with torch.no_grad():
             for name, update in coords.unravel(delta.value).items():
                 model.get_parameter(name).add_(update)
@@ -397,20 +397,20 @@ the whole step with `jax.jit`, `nnx.jit` or `eqx.filter_jit`.
 
 ## What Structax did
 
-Each step is one call to `sx.compute`. `space(model)` gives the parameters flat
+Each step is one call to `stx.compute`. `space(model)` gives the parameters flat
 coordinates, and `jacobian` wraps the residual function as an operator that can only be
 applied: a product J v is a Jacobian-vector product of the model and Jᵀ u a
 vector-Jacobian product. `curvature.gauss_newton(J, damping=1.0)` is the operator
 JᵀJ + λI, with the damping written by you; Structax never adds any of its own.
 
-Under `sx.Limits(form=0)` no plan may form a matrix, so the solve has to be an
+Under `stx.Limits(form=0)` no plan may form a matrix, so the solve has to be an
 iteration, and an iteration runs only when you name it. Without `method=cg`, the
 planner refuses before running anything and lists what would work:
 
 ```python
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax import curvature
 from structax.interop import jax as sxj
 
@@ -418,8 +418,8 @@ params = {"w": jnp.ones((8, 16))}
 J = sxj.space(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
 H = curvature.gauss_newton(J, damping=1.0)
 try:
-    sx.plan(sx.solve(H, jnp.ones(128)), limits=sx.Limits(form=0), names={H: "H"})
-except sx.PlanningError as error:
+    stx.plan(stx.solve(H, jnp.ones(128)), limits=stx.Limits(form=0), names={H: "H"})
+except stx.PlanningError as error:
     print(error)
 ```
 
@@ -428,17 +428,17 @@ cannot answer  solve(H, y)
   at       H
   missing  lu: forming the matrix needs 64 entries; the limit is 0
            woodbury [update H.terms[0]]: unmet Apply
-  options  limits=sx.Limits(form=64)
-           limits=sx.Limits(form=16384)
-           sx.solve(H, y, method=sx.BiCGSTAB())
-           sx.solve(H, y, method=sx.Chebyshev())
-           sx.solve(H, y, method=sx.FlexibleCG())
-           sx.solve(H, y, method=sx.FlexibleGMRES())
-           sx.solve(H, y, method=sx.BlockCG())
-           sx.solve(H, y, method=sx.BlockGMRES())
-           sx.solve(H, y, method=sx.CG())
-           sx.solve(H, y, method=sx.MINRES())
-           sx.solve(H, y, method=sx.GMRES())
+  options  limits=stx.Limits(form=64)
+           limits=stx.Limits(form=16384)
+           stx.solve(H, y, method=stx.BiCGSTAB())
+           stx.solve(H, y, method=stx.Chebyshev())
+           stx.solve(H, y, method=stx.FlexibleCG())
+           stx.solve(H, y, method=stx.FlexibleGMRES())
+           stx.solve(H, y, method=stx.BlockCG())
+           stx.solve(H, y, method=stx.BlockGMRES())
+           stx.solve(H, y, method=stx.CG())
+           stx.solve(H, y, method=stx.MINRES())
+           stx.solve(H, y, method=stx.GMRES())
 ```
 
 The step from CG is checked against the system as written: its status is `OK` only when

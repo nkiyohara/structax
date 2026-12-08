@@ -26,6 +26,7 @@ from ..fields import is_structure, shared_leaves
 from . import torch_lapack
 from .base import Backend, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
+from .lapack import shifted_solve
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -236,32 +237,6 @@ def _similarity(a, *, schur):
     return invalid, invalid, a.new_full((), 2, dtype=torch.int32)
 
 
-def _shifted_hessenberg(linalg, left, shift, rhs, tolerance, triangular):
-    dtype = np.result_type(left, shift, rhs)
-    size = len(left)
-    if triangular:
-        matrix = left.astype(dtype, copy=True)
-        matrix.flat[:: size + 1] += shift
-        if not np.all(np.abs(matrix.diagonal()) > tolerance):
-            return None
-        return linalg.solve_triangular(matrix, rhs, check_finite=False)
-
-    # LAPACK band storage includes one extra row for fill from adjacent row pivots.
-    lower, upper = min(1, size - 1), size - 1
-    main = lower + upper
-    bands = np.zeros((main + lower + 1, size), dtype=dtype, order="F")
-    for offset in range(-lower, size):
-        start = max(0, offset)
-        bands[main - offset, start : start + size - abs(offset)] = left.diagonal(offset)
-    bands[main] += shift
-    factor, solve = linalg.get_lapack_funcs(("gbtrf", "gbtrs"), (bands,))
-    lu, pivots, info = factor(bands, lower, upper, overwrite_ab=True)
-    if info or not np.all(np.abs(lu[main]) > tolerance):
-        return None
-    value, info = solve(lu, lower, upper, rhs.astype(dtype, copy=False), pivots)
-    return None if info else value
-
-
 def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
     linalg = _scipy_linalg(left, right, rhs)
     left, right, values = (x.numpy(force=True) for x in (left, right, rhs))
@@ -274,7 +249,7 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
     relative = 8 * max(m, n) * max(np.finfo(values.dtype).eps, factor_roundoff)
 
     def solve(shift, columns):
-        return _shifted_hessenberg(
+        return shifted_solve(
             linalg, left, shift, columns, relative * max(scale, abs(shift)), left_triangular
         )
 

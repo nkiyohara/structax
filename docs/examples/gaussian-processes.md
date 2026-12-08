@@ -12,17 +12,17 @@ entries. The inputs and the kernel usually give $K$ a structure with a cheaper r
 exact or iterative. Write that structure down, ask for the solve and the log determinant
 together, and Structax picks the route and shares the work between the two.
 
-**You'll use:** `sx.toeplitz`, `sx.tiled_kernel`, `sx.hodlr`, `sx.kron` and
-`sx.low_rank` ([Operators and queries](../guide/operators-and-queries.md)); joint queries
-that share one factor and `sx.cost` ([Planning and limits](../guide/planning-and-limits.md));
+**You'll use:** `stx.toeplitz`, `stx.tiled_kernel`, `stx.hodlr`, `stx.kron` and
+`stx.low_rank` ([Operators and queries](../guide/operators-and-queries.md)); joint queries
+that share one factor and `stx.cost` ([Planning and limits](../guide/planning-and-limits.md));
 `jax.grad` through a plan ([Derivatives](../guide/derivatives.md)).
 
 | Inputs and kernel | Structure of $K$ | Builder | Route |
 |---|---|---|---|
-| Regular 1-D grid, stationary kernel | Toeplitz | `sx.toeplitz` | superfast Schur factor, exact |
-| Scattered points, any kernel | none; entries on demand | `sx.tiled_kernel` | CG and stochastic Lanczos quadrature |
-| Sorted 1-D points, exponential kernel | HODLR with rank-one blocks | `sx.hodlr` | hierarchical Cholesky, exact |
-| Product grid, separable kernel, plus a low-rank term | Kronecker plus low rank | `sx.kron`, `sx.low_rank` | Cholesky per axis and Woodbury, exact |
+| Regular 1-D grid, stationary kernel | Toeplitz | `stx.toeplitz` | superfast Schur factor, exact |
+| Scattered points, any kernel | none; entries on demand | `stx.tiled_kernel` | CG and stochastic Lanczos quadrature |
+| Sorted 1-D points, exponential kernel | HODLR with rank-one blocks | `stx.hodlr` | hierarchical Cholesky, exact |
+| Product grid, separable kernel, plus a low-rank term | Kronecker plus low rank | `stx.kron`, `stx.low_rank` | Cholesky per axis and Woodbury, exact |
 
 ## A regular grid: Toeplitz
 
@@ -33,7 +33,7 @@ depends only on $i - j$, so the first column describes the whole matrix. Here $n
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -43,9 +43,9 @@ column = np.exp(-0.5 * ((t - t[0]) / lengthscale) ** 2)
 column[0] += noise
 y = rng.normal(size=n)
 
-K = sx.toeplitz(column, sx.positive_definite)
-queries = sx.solve(K, y), sx.logdet(K)
-plan = sx.plan(queries, limits=sx.Limits(form=0))
+K = stx.toeplitz(column, stx.positive_definite)
+queries = stx.solve(K, y), stx.logdet(K)
+plan = stx.plan(queries, limits=stx.Limits(form=0))
 alpha, logdet = plan(queries)
 nll = (y @ alpha.value + logdet.value + n * np.log(2 * np.pi)) / 2
 print(plan.explain(brief=True))
@@ -98,7 +98,7 @@ dense.
 
 ## Scattered points: the exact kernel, never stored
 
-Scattered inputs in two dimensions give $K$ no structure. `sx.tiled_kernel` evaluates
+Scattered inputs in two dimensions give $K$ no structure. `stx.tiled_kernel` evaluates
 the kernel tile by tile inside each product, so $K$ is used exactly but never stored.
 Conjugate gradients (CG) answers the solve, and stochastic Lanczos quadrature (SLQ)
 estimates the log determinant from random probes.
@@ -108,7 +108,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
@@ -122,14 +122,14 @@ def rbf(p, q, lengthscale):
     return jnp.exp(-0.5 * squared / lengthscale**2)
 
 
-kernel = sx.tiled_kernel(
-    rbf, x, None, sx.positive_semidefinite, parameters=(lengthscale,), tile_size=256
+kernel = stx.tiled_kernel(
+    rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale,), tile_size=256
 )
-K = sx.diag(jnp.full(n, noise), sx.positive_definite) + kernel
-cg = sx.CG(rtol=1e-10, preconditioner=None)
-slq = sx.SLQ(32, steps=30, solve=cg, derivative="logdet")
-queries = sx.solve(K, y, method=cg), sx.logdet(K, method=slq, key=jax.random.key(0))
-alpha, logdet = sx.compute(queries, limits=sx.Limits(form=0))
+K = stx.diag(jnp.full(n, noise), stx.positive_definite) + kernel
+cg = stx.CG(rtol=1e-10, preconditioner=None)
+slq = stx.SLQ(32, steps=30, solve=cg, derivative="logdet")
+queries = stx.solve(K, y, method=cg), stx.logdet(K, method=slq, key=jax.random.key(0))
+alpha, logdet = stx.compute(queries, limits=stx.Limits(form=0))
 print(alpha.status_name, logdet.status_name, int(alpha.diagnostics.iterations))
 print(f"log det K ≈ {logdet.value:.0f} ± {logdet.diagnostics.standard_error:.0f}")
 ```
@@ -179,7 +179,7 @@ itself, not a compression of it, and the plan factors it by a hierarchical Chole
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
@@ -204,9 +204,9 @@ for level in range(levels):
             for left, right in zip(nodes[::2], nodes[1::2])
         ]
     )
-K = sx.hodlr(blocks, off_diagonal, sx.positive_definite)
-queries = sx.solve(K, y), sx.logdet(K)
-plan = sx.plan(queries, limits=sx.Limits(form=0))
+K = stx.hodlr(blocks, off_diagonal, stx.positive_definite)
+queries = stx.solve(K, y), stx.logdet(K)
+plan = stx.plan(queries, limits=stx.Limits(form=0))
 alpha, logdet = plan(queries)
 print(plan.explain(brief=True))
 ```
@@ -265,7 +265,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
@@ -275,18 +275,18 @@ Ks = np.exp(-0.5 * (s[:, None] - s) ** 2 / 0.1**2) + 0.1 * np.eye(p)
 Kt = np.exp(-np.abs(t[:, None] - t) / 0.3) + 0.1 * np.eye(q)
 y = jnp.asarray(rng.normal(size=p * q) + 1.0)
 ones = jnp.ones((p * q, 1))
-grid = sx.kron(sx.dense(Ks, sx.positive_definite), sx.dense(Kt, sx.positive_definite))
+grid = stx.kron(stx.dense(Ks, stx.positive_definite), stx.dense(Kt, stx.positive_definite))
 
 
 def nll(log_c):
-    K = grid + sx.low_rank(jnp.exp(log_c / 2) * ones)
-    alpha, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+    K = grid + stx.low_rank(jnp.exp(log_c / 2) * ones)
+    alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
     return (y @ alpha.value + logdet.value + y.size * jnp.log(2 * jnp.pi)) / 2
 
 
 value, gradient = jax.jit(jax.value_and_grad(nll))(0.0)
-K = grid + sx.low_rank(ones)
-print(sx.cost((sx.solve(K, y), sx.logdet(K))))
+K = grid + stx.low_rank(ones)
+print(stx.cost((stx.solve(K, y), stx.logdet(K))))
 ```
 
 ```text

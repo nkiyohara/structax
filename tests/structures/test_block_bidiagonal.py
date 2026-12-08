@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import jax_parallel, use_backend
 from structax.implicit import find_root, minimize
 from structax.structures.block_banded import BlockBidiagonal
 
-NO_FORM = sx.Limits(form=0)
+NO_FORM = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=True)
@@ -21,29 +21,29 @@ def precision():
 
 
 def compute(query):
-    result = sx.compute(query, limits=NO_FORM)
+    result = stx.compute(query, limits=NO_FORM)
     assert np.all(result.ok), result
     return result.value
 
 
 def make_blocks(kind, t=0.0, n=4, width=4):
-    d = tuple(sx.diag(jnp.arange(width, dtype=float) / 8 + 2 + t / 10) for _ in range(n))
+    d = tuple(stx.diag(jnp.arange(width, dtype=float) / 8 + 2 + t / 10) for _ in range(n))
     off = []
     for i in range(n - 1):
         a = jnp.full(width, 0.1 + i / 100 + t / 20)
         u = jnp.arange(width, dtype=float)[:, None] / 20 + t / 30
         if kind == "dplr":
-            block = sx.diag(a) + sx.low_rank(u, u + 0.02)
+            block = stx.diag(a) + stx.low_rank(u, u + 0.02)
         elif kind == "kronecker":
-            block = sx.kron(sx.diag(a[:2]), sx.dense(jnp.array([[1.0, 0.2], [0.1, 1.0]])))
+            block = stx.kron(stx.diag(a[:2]), stx.dense(jnp.array([[1.0, 0.2], [0.1, 1.0]])))
         elif kind == "banded":
-            block = sx.banded((a, a[:-1] / 10), (0, 1))
+            block = stx.banded((a, a[:-1] / 10), (0, 1))
         elif kind == "dense":
-            block = sx.dense(jnp.diag(a) + u @ u.T)
+            block = stx.dense(jnp.diag(a) + u @ u.T)
         elif kind == "identity":
-            block = sx.identity(width)
+            block = stx.identity(width)
         else:
-            block = sx.diag(a)
+            block = stx.diag(a)
         off.append(block)
     return d, tuple(off)
 
@@ -70,22 +70,22 @@ def matrix(operator):
 def test_actions_solve_and_determinant(kind, lower, orientation):
     d, off = make_blocks(kind)
     # Complex weights exercise conjugation independently of transposition.
-    d = tuple(sx.diag(p.values * (1 + 0.1j)) for p in d)
+    d = tuple(stx.diag(p.values * (1 + 0.1j)) for p in d)
     off = tuple((1 - 0.2j) * part for part in off)
     a = BlockBidiagonal(d, off, lower, orientation=orientation)
     dense = np.asarray(matrix(a))
     for rhs in (jnp.arange(16.0) / 10, jnp.arange(32.0).reshape(16, 2) / 10):
         np.testing.assert_allclose(compute(a @ rhs), dense @ rhs, rtol=1e-12, atol=1e-12)
-        answer = sx.compute(sx.solve(a, rhs), limits=NO_FORM)
+        answer = stx.compute(stx.solve(a, rhs), limits=NO_FORM)
         assert np.all(answer.ok)
         assert np.all(answer.diagnostics.backward_error < 1e-13)
         np.testing.assert_allclose(
             answer.value, np.linalg.solve(dense, rhs), rtol=1e-12, atol=1e-12
         )
-    actual = compute(sx.slogdet(a))
+    actual = compute(stx.slogdet(a))
     expected = np.linalg.slogdet(dense)
     np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
-    np.testing.assert_allclose(compute(sx.logabsdet(a)), expected[1], atol=1e-12)
+    np.testing.assert_allclose(compute(stx.logabsdet(a)), expected[1], atol=1e-12)
 
 
 @pytest.mark.slow
@@ -97,9 +97,9 @@ def test_jax_transforms(kind, parallel, monkeypatch):
     rhs = jnp.linspace(-1.0, 1.0, 16)
 
     def query(t):
-        return sx.solve(BlockBidiagonal(*make_blocks(kind, t)), rhs)
+        return stx.solve(BlockBidiagonal(*make_blocks(kind, t)), rhs)
 
-    plan = sx.plan(query(jnp.array(0.0)), limits=NO_FORM)
+    plan = stx.plan(query(jnp.array(0.0)), limits=NO_FORM)
 
     def value(t):
         return plan(query(t)).value
@@ -127,12 +127,12 @@ def test_jax_transforms(kind, parallel, monkeypatch):
 
 @pytest.mark.parametrize("batched", [False, True])
 def test_stacked_blocks(batched):
-    d = sx.direct_sum(sx.diag, jnp.full((5, 3), 2.0))
+    d = stx.direct_sum(stx.diag, jnp.full((5, 3), 2.0))
     off = (
-        sx.direct_sum(sx.dense, jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
+        stx.direct_sum(stx.dense, jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
         if batched
-        else sx.direct_sum(
-            lambda a, u: sx.diag(a) + sx.low_rank(u),
+        else stx.direct_sum(
+            lambda a, u: stx.diag(a) + stx.low_rank(u),
             jnp.full((4, 3), 0.1),
             jnp.full((4, 3, 1), 0.02),
         )
@@ -140,7 +140,7 @@ def test_stacked_blocks(batched):
     a = BlockBidiagonal(d, off)
     rhs = jnp.ones(15)
     np.testing.assert_allclose(
-        compute(sx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+        compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
     )
 
 
@@ -152,12 +152,12 @@ def test_parallel_and_fallback(monkeypatch, kind, lower, orientation):
     monkeypatch.setattr(jax_parallel, "_MIN_PARALLEL_SIZE", 2)
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: False)
     diagonal, off = make_blocks(kind, n=9)
-    diagonal = tuple(sx.diag(p.values * (1 + 0.1j)) for p in diagonal)
+    diagonal = tuple(stx.diag(p.values * (1 + 0.1j)) for p in diagonal)
     off = tuple((1 - 0.2j) * p for p in off)
     a = BlockBidiagonal(diagonal, off, lower, orientation=orientation)
     rhs = jnp.linspace(-0.4, 0.8, 36)
-    query = sx.solve(a, rhs)
-    plan = sx.plan(query, limits=NO_FORM)
+    query = stx.solve(a, rhs)
+    plan = stx.plan(query, limits=NO_FORM)
     assert "_structured_bidiagonal_scan" in {ins.op for ins in plan.program.body}
     parallel = jax.jit(plan)(query)
     assert parallel.ok
@@ -176,29 +176,29 @@ def test_range_fallback(monkeypatch):
     # The reduction overflows while the original equation has a finite constant solution.
     _, valid = jax_parallel._structured_candidate(d, off, u, v, rhs)
     assert not valid
-    a = BlockBidiagonal(sx.direct_sum(sx.diag, d), sx.direct_sum(sx.diag, off[1:]))
-    result = sx.compute(sx.solve(a, rhs.reshape(-1)), limits=NO_FORM)
+    a = BlockBidiagonal(stx.direct_sum(stx.diag, d), stx.direct_sum(stx.diag, off[1:]))
+    result = stx.compute(stx.solve(a, rhs.reshape(-1)), limits=NO_FORM)
     assert result.ok
     np.testing.assert_array_equal(result.value, 2.0**600)
 
 
 def test_singular_diagonal_and_cost():
-    a = BlockBidiagonal((sx.identity(2), sx.diag(jnp.array([0.0, 1.0]))), (sx.identity(2),))
-    answer = sx.compute(sx.solve(a, jnp.ones(4)), limits=NO_FORM)
-    assert answer.status == sx.Status.UNRESOLVED
+    a = BlockBidiagonal((stx.identity(2), stx.diag(jnp.array([0.0, 1.0]))), (stx.identity(2),))
+    answer = stx.compute(stx.solve(a, jnp.ones(4)), limits=NO_FORM)
+    assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value).all()
-    assert "stored entries" in str(sx.cost(sx.solve(a, jnp.ones(4)), limits=NO_FORM))
+    assert "stored entries" in str(stx.cost(stx.solve(a, jnp.ones(4)), limits=NO_FORM))
 
 
 def test_numpy_backend():
     with use_backend("numpy"):
-        d = tuple(sx.diag(np.array([2.0, 3.0])) for _ in range(3))
+        d = tuple(stx.diag(np.array([2.0, 3.0])) for _ in range(3))
         off = tuple(
-            sx.diag(np.array([0.1, 0.2])) + sx.low_rank(np.full((2, 1), 0.1)) for _ in range(2)
+            stx.diag(np.array([0.1, 0.2])) + stx.low_rank(np.full((2, 1), 0.1)) for _ in range(2)
         )
         a = BlockBidiagonal(d, off)
         rhs = np.arange(6.0)
-        x = compute(sx.solve(a, rhs))
+        x = compute(stx.solve(a, rhs))
         assert isinstance(x, np.ndarray)
         np.testing.assert_allclose(a.matvec(x), rhs, atol=1e-13)
 
@@ -208,10 +208,10 @@ def test_torch_autograd_and_jvp():
     rhs = torch.linspace(-1.0, 1.0, 6, dtype=torch.float64)
 
     def value(t):
-        d = tuple(sx.diag(torch.ones(2, dtype=t.dtype) * (2 + t)) for _ in range(3))
+        d = tuple(stx.diag(torch.ones(2, dtype=t.dtype) * (2 + t)) for _ in range(3))
         u = torch.ones((2, 1), dtype=t.dtype) * t / 10
-        off = tuple(sx.diag(torch.ones(2, dtype=t.dtype) / 10) + sx.low_rank(u) for _ in range(2))
-        return sx.compute(sx.solve(BlockBidiagonal(d, off), rhs), limits=NO_FORM).value
+        off = tuple(stx.diag(torch.ones(2, dtype=t.dtype) / 10) + stx.low_rank(u) for _ in range(2))
+        return stx.compute(stx.solve(BlockBidiagonal(d, off), rhs), limits=NO_FORM).value
 
     def reference(t):
         d = torch.eye(6, dtype=t.dtype) * (2 + t)
@@ -235,14 +235,14 @@ def test_torch_autograd_and_jvp():
 @pytest.mark.parametrize("kind", ["dplr", "kronecker"])
 def test_implicit_root(kind):
     _, off = make_blocks(kind, n=3)
-    coupling = BlockBidiagonal(tuple(sx.identity(4) for _ in range(3)), off)
+    coupling = BlockBidiagonal(tuple(stx.identity(4) for _ in range(3)), off)
     target = jnp.linspace(-0.4, 0.5, 12)
 
     def residual(x, t):
         return coupling.matvec(x) + 0.1 * x**3 - t * target
 
     def jacobian(x, t):
-        return BlockBidiagonal(sx.direct_sum(sx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
+        return BlockBidiagonal(stx.direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
 
     def solution(t):
         return find_root(residual, jnp.zeros(12), t, jacobian=jacobian, limits=NO_FORM, atol=1e-13)
@@ -268,8 +268,8 @@ def test_implicit_minimize():
 
     def hessian(x, t):
         return BlockBidiagonal(
-            sx.direct_sum(sx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
-            tuple(sx.diag(jnp.zeros(2)) for _ in range(2)),
+            stx.direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
+            tuple(stx.diag(jnp.zeros(2)) for _ in range(2)),
         )
 
     def value(t):
@@ -297,7 +297,7 @@ def test_logdet_derivatives(lower):
         return BlockBidiagonal(*make_blocks("dplr", t), lower=lower)
 
     def value(t):
-        return sx.compute(sx.logabsdet(operator(t)), limits=NO_FORM).value
+        return stx.compute(stx.logabsdet(operator(t)), limits=NO_FORM).value
 
     def expected(t):
         return jnp.linalg.slogdet(matrix(operator(t)))[1]
@@ -311,37 +311,37 @@ def test_logdet_derivatives(lower):
 
 def test_identity_pivots_and_arbitrary_dense_pivots():
     for d in (
-        tuple(sx.identity(2) for _ in range(3)),
-        sx.direct_sum(sx.dense, jnp.tile(jnp.array([[[2.0, 0.3], [-0.2, 1.5]]]), (3, 1, 1))),
+        tuple(stx.identity(2) for _ in range(3)),
+        stx.direct_sum(stx.dense, jnp.tile(jnp.array([[[2.0, 0.3], [-0.2, 1.5]]]), (3, 1, 1))),
     ):
-        off = tuple(sx.identity(2) for _ in range(2))
+        off = tuple(stx.identity(2) for _ in range(2))
         a = BlockBidiagonal(d, off)
         rhs = jnp.arange(6.0)
         np.testing.assert_allclose(
-            compute(sx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+            compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
         )
         np.testing.assert_allclose(
-            compute(sx.slogdet(a)), jnp.linalg.slogdet(matrix(a)), atol=1e-12
+            compute(stx.slogdet(a)), jnp.linalg.slogdet(matrix(a)), atol=1e-12
         )
 
 
 def test_determinant_does_not_read_off_diagonal():
     a = BlockBidiagonal(
-        (sx.identity(3), sx.diag(jnp.array([2.0, 3.0, 4.0]))),
-        (sx.diag(jnp.full(3, jnp.nan)),),
+        (stx.identity(3), stx.diag(jnp.array([2.0, 3.0, 4.0]))),
+        (stx.diag(jnp.full(3, jnp.nan)),),
     )
-    phase, magnitude = compute(sx.slogdet(a))
+    phase, magnitude = compute(stx.slogdet(a))
     assert phase == 1
     np.testing.assert_allclose(magnitude, np.log(24.0), atol=1e-12)
 
 
 def test_false_diagonal_promise_is_violated():
     a = BlockBidiagonal(
-        (sx.diag(jnp.array([-1.0, 2.0]), sx.positive_definite), sx.identity(2)),
-        (sx.identity(2),),
+        (stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite), stx.identity(2)),
+        (stx.identity(2),),
     )
-    result = sx.compute(sx.solve(a, jnp.ones(4)), limits=NO_FORM)
-    assert result.status == sx.Status.VIOLATED
+    result = stx.compute(stx.solve(a, jnp.ones(4)), limits=NO_FORM)
+    assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
 
@@ -377,13 +377,13 @@ def test_dplr_range_fallback(monkeypatch, ratio):
     if ratio > 1:
         assert not valid
     operator = BlockBidiagonal(
-        sx.direct_sum(sx.diag, d),
-        sx.direct_sum(
-            lambda a, u, v: sx.diag(a) + sx.low_rank(u, v), a[1:], u[1:], v[1:].swapaxes(1, 2)
+        stx.direct_sum(stx.diag, d),
+        stx.direct_sum(
+            lambda a, u, v: stx.diag(a) + stx.low_rank(u, v), a[1:], u[1:], v[1:].swapaxes(1, 2)
         ),
     )
-    query = sx.solve(operator, rhs.reshape(-1))
-    plan = sx.plan(query, limits=NO_FORM)
+    query = stx.solve(operator, rhs.reshape(-1))
+    plan = stx.plan(query, limits=NO_FORM)
     parallel = jax.jit(plan)(query)
     assert parallel.ok
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)
@@ -392,28 +392,28 @@ def test_dplr_range_fallback(monkeypatch, ratio):
 
 
 def test_positive_definite_logdet():
-    a = sx.assume(
+    a = stx.assume(
         BlockBidiagonal(
-            (sx.identity(2), sx.diag(jnp.array([2.0, 3.0]))),
-            (sx.diag(jnp.zeros(2)),),
+            (stx.identity(2), stx.diag(jnp.array([2.0, 3.0]))),
+            (stx.diag(jnp.zeros(2)),),
         ),
-        sx.positive_definite,
+        stx.positive_definite,
     )
-    np.testing.assert_allclose(compute(sx.logdet(a)), np.log(6.0), atol=1e-12)
+    np.testing.assert_allclose(compute(stx.logdet(a)), np.log(6.0), atol=1e-12)
 
 
 def test_real_diagonal_with_complex_off_diagonal():
     a = BlockBidiagonal(
-        (sx.identity(2), sx.identity(2)),
-        (sx.diag(jnp.array([0.1j, 0.2j])),),
+        (stx.identity(2), stx.identity(2)),
+        (stx.diag(jnp.array([0.1j, 0.2j])),),
     )
-    phase, magnitude = compute(sx.slogdet(a))
+    phase, magnitude = compute(stx.slogdet(a))
     assert phase.dtype == jnp.complex128
     assert magnitude.dtype == jnp.float64
     assert phase == 1 and magnitude == 0
     rhs = jnp.arange(4.0)
     np.testing.assert_allclose(
-        compute(sx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+        compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
     )
 
 
@@ -426,23 +426,23 @@ def test_public_builder(storage, lower):
         [[[2.0, 0.3], [0.4, 3.0]], [[4.0, 0.5], [0.6, 5.0]], [[3.0, 0.2], [0.1, 2.0]]]
     )
     off = np.array([[[0.1, 0.2], [0.3, 0.4]], [[0.2, 0.1], [0.4, 0.3]]])
-    diagonal_blocks = tuple(sx.dense(part) for part in diagonal)
-    off_blocks = tuple(sx.dense(part) for part in off)
+    diagonal_blocks = tuple(stx.dense(part) for part in diagonal)
+    off_blocks = tuple(stx.dense(part) for part in off)
     if storage == "tuple":
         bands = diagonal_blocks, off_blocks
     elif storage == "list":
         bands = list(diagonal_blocks), list(off_blocks)
     elif storage == "block_diagonal":
-        bands = sx.block_diag(*diagonal_blocks), sx.block_diag(*off_blocks)
+        bands = stx.block_diag(*diagonal_blocks), stx.block_diag(*off_blocks)
     elif storage == "stack":
-        bands = sx.direct_sum(sx.dense, diagonal), sx.direct_sum(sx.dense, off)
+        bands = stx.direct_sum(stx.dense, diagonal), stx.direct_sum(stx.dense, off)
     else:
         bands = (diagonal, off) if storage == "array" else (diagonal.tolist(), off.tolist())
         diagonal = np.tril(diagonal) if lower else np.triu(diagonal)
-    operator = sx.block_bidiagonal(*bands, sx.invertible, lower=lower)
-    assert isinstance(operator, sx.Operator)
+    operator = stx.block_bidiagonal(*bands, stx.invertible, lower=lower)
+    assert isinstance(operator, stx.Operator)
     assert operator.lower is lower
-    assert sx.invertible in operator.properties
+    assert stx.invertible in operator.properties
     expected = np.zeros((6, 6))
     for i, part in enumerate(diagonal):
         expected[2 * i : 2 * i + 2, 2 * i : 2 * i + 2] = part
@@ -452,15 +452,15 @@ def test_public_builder(storage, lower):
     rhs = np.arange(6.0)
     np.testing.assert_allclose(compute(operator @ rhs), expected @ rhs, atol=1e-12)
     np.testing.assert_allclose(
-        compute(sx.solve(operator, rhs)), np.linalg.solve(expected, rhs), atol=1e-12
+        compute(stx.solve(operator, rhs)), np.linalg.solve(expected, rhs), atol=1e-12
     )
 
 
 def test_public_builder_validates_array_rank():
     with pytest.raises(ValueError, match="expected rank 3"):
-        sx.block_bidiagonal(np.eye(2), np.empty((0, 2, 2)))
+        stx.block_bidiagonal(np.eye(2), np.empty((0, 2, 2)))
     with pytest.raises(ValueError, match="expected rank 3"):
-        sx.block_bidiagonal(np.eye(2)[None], np.empty((0, 2)))
+        stx.block_bidiagonal(np.eye(2)[None], np.empty((0, 2)))
 
 
 def nested_blocks(t, array, *, lower, orientation, complex_blocks=True):
@@ -469,15 +469,15 @@ def nested_blocks(t, array, *, lower, orientation, complex_blocks=True):
     pivot = array([2.0, 3.0]) * phase
     coefficient = array([4.0, 5.0]) + t
     mixing = array([[1.0, 0.2], [-0.1, 0.8]]) * phase
-    off = sx.inv(sx.diag(coefficient)) @ sx.dense(mixing)
-    operator = BlockBidiagonal((sx.diag(pivot),) * 2, (off,), lower, orientation=orientation)
+    off = stx.inv(stx.diag(coefficient)) @ stx.dense(mixing)
+    operator = BlockBidiagonal((stx.diag(pivot),) * 2, (off,), lower, orientation=orientation)
     return operator, pivot, coefficient, mixing
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("lower", [True, False])
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
-@pytest.mark.parametrize("query", [sx.apply, sx.solve])
+@pytest.mark.parametrize("query", [stx.apply, stx.solve])
 def test_nested_inverse_block_transforms(lower, orientation, query):
     rhs = jnp.arange(8.0).reshape(4, 2) / 7 + 0.1j
 
@@ -486,7 +486,7 @@ def test_nested_inverse_block_transforms(lower, orientation, query):
             t, jnp.array, lower=lower, orientation=orientation
         )
         if structured:
-            return sx.compute(query(operator, rhs), limits=NO_FORM).value
+            return stx.compute(query(operator, rhs), limits=NO_FORM).value
         diagonal = jnp.diag(pivot)
         off = mixing / coefficient[:, None]
         zero = jnp.zeros_like(off)
@@ -495,7 +495,7 @@ def test_nested_inverse_block_transforms(lower, orientation, query):
             dense = dense.T
         if orientation in ("adjoint", "conjugate"):
             dense = dense.conj()
-        return dense @ rhs if query is sx.apply else jnp.linalg.solve(dense, rhs)
+        return dense @ rhs if query is stx.apply else jnp.linalg.solve(dense, rhs)
 
     t = jnp.array(0.1)
     for compiled in (False, True):
@@ -520,25 +520,25 @@ def test_nested_inverse_block_transforms(lower, orientation, query):
 
 def test_nested_inverse_block_audit_reproduction():
     def operator(t):
-        return sx.block_bidiagonal(
-            (sx.diag(jnp.array([2.0, 3.0])),) * 2,
-            (sx.inv(sx.diag(jnp.array([4.0, 5.0]) + t)),),
+        return stx.block_bidiagonal(
+            (stx.diag(jnp.array([2.0, 3.0])),) * 2,
+            (stx.inv(stx.diag(jnp.array([4.0, 5.0]) + t)),),
         )
 
     rhs = jnp.ones(4)
     t = jnp.array(0.1)
-    for query in (sx.apply, sx.solve):
+    for query in (stx.apply, stx.solve):
 
         def f(t):
-            return sx.compute(query(operator(t), rhs), limits=NO_FORM).value
+            return stx.compute(query(operator(t), rhs), limits=NO_FORM).value
 
         expected = (
             jnp.array([2.0, 3.0, 2 + 1 / 4.1, 3 + 1 / 5.1])
-            if query is sx.apply
+            if query is stx.apply
             else jnp.array([0.5, 1 / 3, (1 - 0.5 / 4.1) / 2, (1 - 1 / (3 * 5.1)) / 3])
         )
         derivative = jnp.array([0.0, 0.0, -1 / 4.1**2, -1 / 5.1**2])
-        if query is sx.solve:
+        if query is stx.solve:
             derivative *= jnp.array([1.0, 1.0, -0.25, -1 / 9])
         np.testing.assert_allclose(jax.jit(f)(t), expected, atol=1e-12)
         np.testing.assert_allclose(jax.jvp(f, (t,), (jnp.ones_like(t),))[1], derivative, atol=1e-12)
@@ -547,7 +547,7 @@ def test_nested_inverse_block_audit_reproduction():
 
 @pytest.mark.parametrize("lower", [True, False])
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
-@pytest.mark.parametrize("query", [sx.apply, sx.solve])
+@pytest.mark.parametrize("query", [stx.apply, stx.solve])
 def test_torch_nested_inverse_blocks(lower, orientation, query):
     torch = pytest.importorskip("torch")
     rhs = torch.arange(8, dtype=torch.float64).reshape(4, 2) / 7 + 0.1j
@@ -557,7 +557,7 @@ def test_torch_nested_inverse_blocks(lower, orientation, query):
             t, lambda x: torch.tensor(x, dtype=torch.float64), lower=lower, orientation=orientation
         )
         if structured:
-            return sx.compute(query(operator, rhs), limits=NO_FORM).value
+            return stx.compute(query(operator, rhs), limits=NO_FORM).value
         diagonal = torch.diag(pivot)
         off = mixing / coefficient[:, None]
         zero = torch.zeros_like(off)
@@ -572,7 +572,7 @@ def test_torch_nested_inverse_blocks(lower, orientation, query):
             dense = dense.T
         if orientation in ("adjoint", "conjugate"):
             dense = dense.conj()
-        return dense @ rhs if query is sx.apply else torch.linalg.solve(dense, rhs)
+        return dense @ rhs if query is stx.apply else torch.linalg.solve(dense, rhs)
 
     t = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
     results = []
@@ -622,7 +622,7 @@ def test_parallel_and_fallback_smoke(monkeypatch, kind, lower, orientation):
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("query", [sx.apply, sx.solve]),
+        ("query", [stx.apply, stx.solve]),
         ("orientation", ["plain", "transpose", "adjoint", "conjugate"]),
         ("lower", [True, False]),
     )

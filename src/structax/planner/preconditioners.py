@@ -72,7 +72,7 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     n = int(a.shape[0])
     rank = int(method.rank)
     if method.key is None:
-        raise Unsupported("pass key=... to sx.Nystrom to draw its sketch")
+        raise Unsupported("pass key=... to stx.Nystrom to draw its sketch")
     if a.shape[0] != a.shape[1] or rank >= n:
         raise Unsupported(f"Nystrom rank must be smaller than the square operator's order {n}")
     if positive_semidefinite not in source_properties:
@@ -162,7 +162,7 @@ def strang(a: Operator) -> Operator | None:
     Stud. Appl. Math. 74, 1986)."""
     if not isinstance(a, Toeplitz):
         return None
-    column = toeplitz_circulant_column(a, method="strang")
+    column = toeplitz_circulant_column(a, kind="strang")
     return a.in_orientation(circulant(column))
 
 
@@ -173,7 +173,7 @@ def chan(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -
     (Structax.Preconditioners.chan_posDef)."""
     if not isinstance(a, Toeplitz):
         return None
-    column = toeplitz_circulant_column(a, method="chan")
+    column = toeplitz_circulant_column(a, kind="chan")
     guarantees = source_properties.intersection((positive_definite,))
     return a.in_orientation(circulant(column, *guarantees))
 

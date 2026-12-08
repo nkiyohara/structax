@@ -3,14 +3,12 @@ upward imports, new intra-layer cycles, and new cross-package private imports.""
 
 import ast
 from collections import defaultdict
+from functools import lru_cache
 from graphlib import TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
 
-import jax
 import pytest
-
-from structax.structures import hierarchical
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
@@ -35,10 +33,8 @@ LAYERS = (
             "distributions",
             "curvature",
             "implicit",
-            "_implicit_coords",
             "riccati",
             "interop",
-            "experimental",
         ),
         ("api",),
     ),
@@ -103,6 +99,7 @@ def _iter_runtime_import_nodes(tree: ast.AST):
     yield from walk(tree)
 
 
+@lru_cache(maxsize=1)
 def _structax_modules():
     root = Path(__file__).resolve().parents[2] / "src" / "structax"
     modules = {}
@@ -114,27 +111,6 @@ def _structax_modules():
     return modules
 
 
-def _imports(path, package, submodules):
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
-        if isinstance(node, ast.Import):
-            names = (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            source = resolve_name("." * node.level + (node.module or ""), package)
-            if source == "structax":
-                # A submodule has its own layer. A re-export belongs to the package root.
-                names = (
-                    f"structax.{alias.name}" if alias.name in submodules else source
-                    for alias in node.names
-                )
-            else:
-                names = (source,)
-        else:
-            continue
-        for name in names:
-            if name == "structax" or name.startswith("structax."):
-                yield node.lineno, name
-
-
 def test_structax_imports_follow_the_layers():
     allowed = {}
     for peers, dependencies in LAYERS:
@@ -144,47 +120,118 @@ def test_structax_imports_follow_the_layers():
             imports.update(allowed[base])
         allowed.update(dict.fromkeys(peers, imports))
 
-    submodules = allowed.keys() - {"structax"}
+    modules, _, _, imports = _import_model()
     violations = []
-    for module, (path, package) in _structax_modules().items():
+    for module in modules:
         owner = module.split(".")[1] if "." in module else module
         if owner not in allowed:
             violations.append(f"{module} has no declared layer")
             continue
-        for line, name in _imports(path, package, submodules):
+        for line, name in imports[module]:
             target = name.split(".")[1] if "." in name else name
             if target not in allowed[owner]:
                 violations.append(f"{module}:{line} imports {name}")
     assert not violations, "\n" + "\n".join(violations)
 
 
-def _runtime_graph_and_private_imports():
+def _owner(module):
+    parts = module.split(".")
+    # Structure families have independent internal boundaries.
+    return ".".join(parts[:3] if parts[:2] == ["structax", "structures"] else parts[:2])
+
+
+def _private(name):
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+@lru_cache(maxsize=1)
+def _import_model():
+    """Parse each module once for layering, cycles, and qualified private access."""
     modules = _structax_modules()
-    edges: dict[str, set[str]] = defaultdict(set)
-    cross_pkg_private: set[tuple[str, str, str]] = set()
-    for mod, (path, package) in modules.items():
+    edges = defaultdict(set)
+    private = set()
+    imports = defaultdict(list)
+    for module, (path, package) in modules.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        src_owner = mod.split(".")[1] if "." in mod else mod
+        bindings = {}
         for node in _iter_runtime_import_nodes(tree):
             if isinstance(node, ast.Import):
+                targets = [(alias.name, None) for alias in node.names]
                 for alias in node.names:
-                    if alias.name in modules and alias.name != mod:
-                        edges[mod].add(alias.name)
+                    bindings[alias.asname or alias.name.split(".")[0]] = (
+                        alias.name if alias.asname else alias.name.split(".")[0]
+                    )
+            else:
+                source = resolve_name("." * node.level + (node.module or ""), package)
+                targets = []
+                for alias in node.names:
+                    target = f"{source}.{alias.name}"
+                    if target in modules:
+                        bindings[alias.asname or alias.name] = target
+                    else:
+                        target = source
+                    targets.append((target, alias.name))
+                    if (
+                        source in modules
+                        and _private(alias.name)
+                        and _owner(source) != _owner(module)
+                    ):
+                        private.add((module, source, alias.name))
+            for target, symbol in targets:
+                if target == "structax" or target.startswith("structax."):
+                    imports[module].append((node.lineno, target))
+                    if target in modules and target != module:
+                        edges[module].add(target)
+                    if _owner(target) != _owner(module) and any(
+                        _private(part) for part in target.split(".")
+                    ):
+                        private.add((module, target, symbol or "<module>"))
+        private.update(_qualified_private_accesses(tree, module, bindings, modules))
+        # Type-only dependencies still obey layers, but never create runtime cycles.
+        runtime = {id(node) for node in _iter_runtime_import_nodes(tree)}
+        for node in ast.walk(tree):
+            if id(node) in runtime:
+                continue
+            if isinstance(node, ast.Import):
+                targets = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
                 source = resolve_name("." * node.level + (node.module or ""), package)
-                if not (source == "structax" or source.startswith("structax.")):
-                    continue
-                for alias in node.names:
-                    sym = alias.name
-                    sub = f"{source}.{sym}"
-                    target_mod = sub if sub in modules else (source if source in modules else None)
-                    if target_mod and target_mod != mod:
-                        edges[mod].add(target_mod)
-                    if sym.startswith("_") and not (sym.startswith("__") and sym.endswith("__")):
-                        tgt_owner = source.split(".")[1] if "." in source else source
-                        if tgt_owner != src_owner:
-                            cross_pkg_private.add((mod, source, sym))
-    return modules, edges, cross_pkg_private
+                targets = [
+                    f"{source}.{alias.name}" if f"{source}.{alias.name}" in modules else source
+                    for alias in node.names
+                ]
+            else:
+                continue
+            imports[module].extend(
+                (node.lineno, target)
+                for target in targets
+                if target == "structax" or target.startswith("structax.")
+            )
+    return modules, edges, private, imports
+
+
+def _qualified_private_accesses(tree, module, bindings, modules):
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        parts = [node.attr]
+        base = node.value
+        while isinstance(base, ast.Attribute):
+            parts.insert(0, base.attr)
+            base = base.value
+        if not isinstance(base, ast.Name) or base.id not in bindings:
+            continue
+        source = bindings[base.id]
+        for part in parts:
+            if source not in modules:
+                break  # Further attributes belong to an object, not a module.
+            if _private(part) and _owner(source) != _owner(module):
+                yield module, source, part
+            source += "." + part
+
+
+def _runtime_graph_and_private_imports():
+    return _import_model()[:3]
 
 
 def _strongly_connected_components(nodes, edges):
@@ -302,158 +349,38 @@ def test_structures_form_an_acyclic_dag():
     )
 
 
-ROOT = Path(__file__).resolve().parents[2] / "src" / "structax"
-
-
-def runtime_imports(node):
-    if isinstance(node, ast.If) and (
-        isinstance(node.test, ast.Name)
-        and node.test.id == "TYPE_CHECKING"
-        or isinstance(node.test, ast.Attribute)
-        and node.test.attr == "TYPE_CHECKING"
-    ):
-        for child in node.orelse:
-            yield from runtime_imports(child)
-        return
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        yield node
-    for child in ast.iter_child_nodes(node):
-        yield from runtime_imports(child)
-
-
 @pytest.mark.parametrize("module", ["shapes", "structured", "__init__"])
 def test_rules_have_no_runtime_structure_imports(module):
-    forbidden = {
-        "block_banded",
-        "displacement",
-        "hierarchical",
-        "lti_ssm",
-        "semiseparable",
-        "sparse_direct",
-        "preconditioning",
-        "matrix_functions",
-        "spectral_decompositions",
-        "tensor_train",
-        "tiled",
+    _, edges, _ = _runtime_graph_and_private_imports()
+    owner = "structax.rules" + ("" if module == "__init__" else f".{module}")
+    assert not {
+        target
+        for target in edges[owner]
+        if target.startswith("structax.structures") or target == "structax.preconditioning"
     }
-    tree = ast.parse((ROOT / "rules" / f"{module}.py").read_text())
-    for node in runtime_imports(tree):
-        if module == "__init__":
-            assert isinstance(node, ast.ImportFrom) and node.level == 1
-        names = [alias.name for alias in node.names]
-        if isinstance(node, ast.ImportFrom):
-            names.append(node.module or "")
-        assert not forbidden.intersection(part for name in names for part in name.split("."))
 
 
-PACKAGE = "structax.structures.block_banded"
-
-_d1_block_banded_ROOT = Path(__file__).resolve().parents[2]
-
-DIRECTORY = _d1_block_banded_ROOT / "src/structax/structures/block_banded"
-
-
-def _d1_block_banded_imports():
-    for path in DIRECTORY.glob("*.py"):
-        module = PACKAGE if path.stem == "__init__" else f"{PACKAGE}.{path.stem}"
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom):
-                source = resolve_name("." * node.level + (node.module or ""), PACKAGE)
-                for alias in node.names:
-                    yield module, source, alias.name
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    yield module, alias.name, None
-
-
-def test_internal_imports_follow_an_acyclic_order():
-    order = {f"{PACKAGE}.{name}": i for i, name in enumerate(("operators", "algorithms", "rules"))}
-    order[PACKAGE] = 3
-    assert {p.stem for p in DIRECTORY.glob("*.py")} == {
-        "operators",
-        "algorithms",
-        "rules",
-        "__init__",
-    }
-    for module, source, symbol in _d1_block_banded_imports():
-        target = f"{source}.{symbol}" if f"{source}.{symbol}" in order else source
-        if target in order:
-            assert order[target] < order[module], (module, target)
-
-
-_d1_disp_lti_ROOT = Path(__file__).resolve().parents[2] / "src" / "structax" / "structures"
-
-FAMILIES = ("displacement", "lti_ssm")
-
-
-def _d1_disp_lti_imports():
-    for family in FAMILIES:
-        package = f"structax.structures.{family}"
-        for path in sorted((_d1_disp_lti_ROOT / family).glob("*.py")):
-            module = package if path.stem == "__init__" else f"{package}.{path.stem}"
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.ImportFrom):
-                    source = resolve_name("." * node.level + (node.module or ""), package)
-                    for alias in node.names:
-                        yield module, source, alias.name
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        yield module, alias.name, None
-
-
-def test_structure_packages_have_acyclic_ordered_dependencies():
-    modules = {
-        f"structax.structures.{family}" + ("" if path.stem == "__init__" else f".{path.stem}")
-        for family in FAMILIES
-        for path in (_d1_disp_lti_ROOT / family).glob("*.py")
-    }
-    graph = {name: set() for name in modules}
-    slots = {"operators": 0, "algorithms": 1, "rules": 2, "__init__": 3}
-    for module, source, symbol in _d1_disp_lti_imports():
-        target = f"{source}.{symbol}" if f"{source}.{symbol}" in modules else source
-        if target not in modules:
-            continue
-        graph[module].add(target)
-        owner, dependency = module.split(".")[2], target.split(".")[2]
-        if owner == dependency:
-            own_slot = module.split(".")[3] if module.count(".") == 3 else "__init__"
-            target_slot = target.split(".")[3] if target.count(".") == 3 else "__init__"
-            assert slots[target_slot] < slots[own_slot], (module, target)
-        else:
-            assert (owner, dependency) == ("lti_ssm", "displacement")
-    assert len(tuple(TopologicalSorter(graph).static_order())) == len(modules)
-    assert any(
-        module.startswith("structax.structures.lti_ssm.")
-        and "structax.structures.displacement" in dependencies
-        for module, dependencies in graph.items()
+@pytest.mark.parametrize("family", ["block_banded", "displacement", "lti_ssm", "hierarchical"])
+def test_structure_family_import_order(family):
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    package = f"structax.structures.{family}"
+    order = {f"{package}.{name}": i for i, name in enumerate(("operators", "algorithms", "rules"))}
+    order[package] = 3
+    assert {name for name in modules if name == package or name.startswith(package + ".")} == set(
+        order
     )
+    for source in order:
+        for target in edges[source]:
+            if target in order:
+                assert order[target] < order[source], (source, target)
 
 
-def test_structure_packages_do_not_import_cross_package_private_names():
-    violations = []
-    for module, source, symbol in _d1_disp_lti_imports():
-        package = ".".join(module.split(".")[:3])
-        if source == package or source.startswith(package + "."):
-            continue
-        if (symbol and symbol.startswith("_")) or any(
-            part.startswith("_") for part in source.split(".")
-        ):
-            violations.append((module, source, symbol))
-    assert not violations
-
-
-_d1_functions_PACKAGE = "structax.functions"
-
-MATRIX_MODULES = (
-    "_common",
-    "scalar",
-    "exact",
-    "taylor",
-    "chebyshev",
-    "schur_parlett",
-    "krylov",
-    "derivatives",
-)
+def test_structure_packages_use_public_dependencies():
+    modules, edges, private = _runtime_graph_and_private_imports()
+    members = {name for name in modules if name.startswith("structax.structures.")}
+    graph = {name: edges[name] & members for name in members}
+    assert set(TopologicalSorter(graph).static_order()) == members
+    assert not {entry for entry in private if entry[0] in members}
 
 
 def test_functions_dependency_dag():
@@ -461,181 +388,63 @@ def test_functions_dependency_dag():
     members = {
         name
         for name in modules
-        if name == _d1_functions_PACKAGE or name.startswith(_d1_functions_PACKAGE + ".")
+        if name == "structax.functions" or name.startswith("structax.functions.")
     }
+    assert {
+        "structax.functions.spectral",
+        "structax.functions.probing",
+        "structax.functions.matrix_functions",
+    } <= members
     expected = {
-        _d1_functions_PACKAGE,
-        f"{_d1_functions_PACKAGE}.matrix_functions",
-        f"{_d1_functions_PACKAGE}.spectral",
+        f"structax.functions.matrix_functions.{name}"
+        for name in (
+            "_common",
+            "scalar",
+            "exact",
+            "taylor",
+            "chebyshev",
+            "schur_parlett",
+            "krylov",
+            "derivatives",
+        )
     }
-    expected.update(f"{_d1_functions_PACKAGE}.matrix_functions.{name}" for name in MATRIX_MODULES)
     assert expected <= members
-    # Include paths that leave this package and re-enter through another package.
     cycles = _strongly_connected_components(modules, edges)
     assert not [cycle for cycle in cycles if members.intersection(cycle)]
+
+
+def test_shared_scans_do_not_import_semiseparable():
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    sources = {"structax.backends.scans", "structax.kernels.scans"}
+    sources.update(name for name in modules if name.startswith("structax.structures.block_banded"))
     assert not {
         (source, target)
-        for source in members
+        for source in sources
         for target in edges[source]
-        if target == "structax.spectral_decompositions"
-        or target == "structax.matrix_functions"
-        or target.startswith("structax.matrix_functions.")
+        if target.startswith("structax.structures.semiseparable")
     }
 
 
-_d1_hierarchical_PACKAGE = "structax.structures.hierarchical"
+def test_rules_define_no_leaf_or_query_subclasses():
+    from importlib import import_module
 
-_d1_hierarchical_ROOT = Path(hierarchical.__file__).parent
+    for module in _structax_modules():
+        if module.startswith("structax.rules."):
+            import_module(module)
+    from structax.operators import Leaf
+    from structax.queries import Query
 
+    def subclasses(base):
+        for cls in base.__subclasses__():
+            yield cls
+            yield from subclasses(cls)
 
-def test_internal_imports_follow_an_acyclic_dependency_order():
-    order = {"operators": 0, "algorithms": 1, "rules": 2, "__init__": 3}
-    edges = set()
-    assert {path.stem for path in _d1_hierarchical_ROOT.glob("*.py")} == set(order)
-    for path in _d1_hierarchical_ROOT.glob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom):
-                source = resolve_name(
-                    "." * node.level + (node.module or ""), _d1_hierarchical_PACKAGE
-                )
-                targets = [source, *(f"{source}.{alias.name}" for alias in node.names)]
-            elif isinstance(node, ast.Import):
-                targets = [alias.name for alias in node.names]
-            else:
-                continue
-            for target in targets:
-                if target == _d1_hierarchical_PACKAGE:
-                    dependency = "__init__"
-                elif target.startswith(_d1_hierarchical_PACKAGE + "."):
-                    dependency = target.removeprefix(_d1_hierarchical_PACKAGE + ".").split(".")[0]
-                else:
-                    continue
-                if dependency in order:
-                    assert order[dependency] < order[path.stem], (path.stem, dependency)
-                    edges.add((path.stem, dependency))
-    assert {("algorithms", "operators"), ("rules", "algorithms"), ("__init__", "rules")} <= edges
-
-
-_d1_semiseparable_PACKAGE = "structax.structures.semiseparable"
-
-_d1_semiseparable_ROOT = (
-    Path(__file__).resolve().parents[2] / "src" / "structax" / "structures" / "semiseparable"
-)
-
-
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
-def test_internal_imports_are_acyclic_and_external_imports_are_public():
-    paths = {_d1_semiseparable_PACKAGE: _d1_semiseparable_ROOT / "__init__.py"}
-    paths.update(
-        {
-            f"{_d1_semiseparable_PACKAGE}.{name}": _d1_semiseparable_ROOT / f"{name}.py"
-            for name in ("operators", "algorithms", "rules")
-        }
-    )
-    graph = {name: set() for name in paths}
-    for module, path in paths.items():
-        package = _d1_semiseparable_PACKAGE
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom):
-                source = resolve_name("." * node.level + (node.module or ""), package)
-                for alias in node.names:
-                    target = f"{source}.{alias.name}"
-                    target = target if target in paths else source
-                    if target in paths:
-                        graph[module].add(target)
-                    else:
-                        assert not alias.name.startswith("_"), (module, source, alias.name)
-                        assert not any(part.startswith("_") for part in source.split("."))
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name in paths:
-                        graph[module].add(alias.name)
-                    else:
-                        assert not any(part.startswith("_") for part in alias.name.split("."))
-    assert len(tuple(TopologicalSorter(graph).static_order())) == 4
-    assert graph[f"{_d1_semiseparable_PACKAGE}.algorithms"] == set()
-    assert graph[f"{_d1_semiseparable_PACKAGE}.operators"] == {
-        f"{_d1_semiseparable_PACKAGE}.algorithms"
-    }
-    assert graph[f"{_d1_semiseparable_PACKAGE}.rules"] == {
-        f"{_d1_semiseparable_PACKAGE}.operators",
-        f"{_d1_semiseparable_PACKAGE}.algorithms",
-    }
-
-
-_d1_sparse_tiled_tt_ROOT = Path(__file__).resolve().parents[2] / "src" / "structax"
-
-MODULES = (
-    "sparse_direct",
-    "sparse_direct.analysis",
-    "sparse_direct.kernels",
-    "sparse_direct.factor",
-    "sparse_direct.selected_inverse",
-    "sparse_direct.updates",
-    "tiled",
-    "tensor_train",
-)
-
-
-def _sources():
-    for suffix in MODULES:
-        name = f"structax.structures.{suffix}"
-        path = _d1_sparse_tiled_tt_ROOT.parent.joinpath(*name.split("."))
-        path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
-        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-        yield name, package, ast.parse(path.read_text())
-
-
-def test_structure_imports_are_acyclic_and_use_public_dependencies():
-    sources = list(_sources())
-    graph = {name: set() for name, _, _ in sources}
-    private_imports = []
-    for name, package, tree in sources:
-        owner = (
-            name.split(".sparse_direct")[0] + ".sparse_direct" if ".sparse_direct" in name else name
-        )
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                graph[name].update(alias.name for alias in node.names if alias.name in graph)
-            elif isinstance(node, ast.ImportFrom):
-                source = resolve_name("." * node.level + (node.module or ""), package)
-                for alias in node.names:
-                    target = f"{source}.{alias.name}"
-                    target = target if target in graph else source
-                    if target in graph:
-                        graph[name].add(target)
-                    if (
-                        alias.name.startswith("_")
-                        and source.startswith("structax.")
-                        and not (source == owner or source.startswith(owner + "."))
-                    ):
-                        private_imports.append((name, source, alias.name))
-    assert not private_imports
-    assert set(TopologicalSorter(graph).static_order()) == set(graph)
-
-
-_kernels_scans_ROOT = Path(__file__).resolve().parents[2] / "src" / "structax"
-
-
-@pytest.mark.parametrize("module", ["block_banded"])
-def test_shared_scans_do_not_import_semiseparable(module):
-    for path in (
-        _kernels_scans_ROOT / "backends" / "scans.py",
-        _kernels_scans_ROOT / "kernels" / "scans.py",
-        *sorted((_kernels_scans_ROOT / "structures" / module).rglob("*.py")),
-    ):
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                assert "semiseparable" not in (node.module or "").split(".")
-            elif isinstance(node, ast.Import):
-                assert all("semiseparable" not in alias.name.split(".") for alias in node.names)
+    assert not [
+        cls
+        for base in (Leaf, Query)
+        for cls in subclasses(base)
+        if cls.__module__.startswith("structax.rules.")
+    ]
 
 
 def test_test_layout_and_names():
@@ -658,41 +467,48 @@ def test_test_layout_and_names():
             ), path
 
 
-class TestBlockBandedDependencies:
-    @staticmethod
-    def test_no_cross_package_private_imports():
-        for module, source, symbol in _d1_block_banded_imports():
-            if source == PACKAGE or source.startswith(PACKAGE + "."):
-                continue
-            assert not any(part.startswith("_") for part in source.split(".")), (module, source)
-            assert symbol is None or not symbol.startswith("_"), (module, source, symbol)
+@pytest.mark.parametrize("expression", ["helpers._secret()", "pkg.helpers._secret()"])
+def test_import_model_detects_qualified_private_attributes(expression):
+    modules = {"structax.fields", "structax.fields.helpers"}
+    tree = ast.parse(expression)
+    bindings = {"helpers": "structax.fields.helpers", "pkg": "structax.fields"}
+    assert set(
+        _qualified_private_accesses(tree, "structax.functions.example", bindings, modules)
+    ) == {("structax.functions.example", "structax.fields.helpers", "_secret")}
 
 
-class TestHierarchicalDependencies:
-    @staticmethod
-    def test_no_cross_package_private_imports():
-        for path in _d1_hierarchical_ROOT.glob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.ImportFrom):
-                    source = resolve_name(
-                        "." * node.level + (node.module or ""), _d1_hierarchical_PACKAGE
-                    )
-                    if source == _d1_hierarchical_PACKAGE or source.startswith(
-                        _d1_hierarchical_PACKAGE + "."
-                    ):
-                        continue
-                    names = [source, *(alias.name for alias in node.names)]
-                elif isinstance(node, ast.Import):
-                    names = [
-                        alias.name
-                        for alias in node.names
-                        if not alias.name.startswith(_d1_hierarchical_PACKAGE)
-                    ]
-                else:
-                    continue
-                assert not any(
-                    part.startswith("_") for name in names for part in name.split(".")
-                ), (
-                    path,
-                    names,
-                )
+def test_hierarchical_family_retains_its_dependency_chain():
+    _, edges, _ = _runtime_graph_and_private_imports()
+    package = "structax.structures.hierarchical"
+    assert f"{package}.operators" in edges[f"{package}.algorithms"]
+    assert f"{package}.algorithms" in edges[f"{package}.rules"]
+    assert f"{package}.rules" in edges[package]
+
+
+def test_lti_displacement_dependencies_have_one_direction():
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    members = {
+        name
+        for name in modules
+        if _owner(name) in ("structax.structures.lti_ssm", "structax.structures.displacement")
+    }
+    cross = {
+        (_owner(source), _owner(target))
+        for source in members
+        for target in edges[source] & members
+        if _owner(source) != _owner(target)
+    }
+    assert cross == {("structax.structures.lti_ssm", "structax.structures.displacement")}
+
+
+def test_semiseparable_family_dependencies_are_explicit():
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    package = "structax.structures.semiseparable"
+    members = {name for name in modules if _owner(name) == package}
+    assert members == {
+        package,
+        *(f"{package}.{name}" for name in ("operators", "algorithms", "rules")),
+    }
+    assert not edges[f"{package}.algorithms"] & members
+    assert edges[f"{package}.operators"] & members == {f"{package}.algorithms"}
+    assert edges[f"{package}.rules"] & members == {f"{package}.operators", f"{package}.algorithms"}

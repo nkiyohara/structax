@@ -327,7 +327,7 @@ def _dplr_arrays(a, base, like, dtype, action):
             lam = _diagonal_values(term, like, dtype)
             diagonals.append(lam if literal_one(weight) else weight * lam)
             continue
-        left, middle, right = shapes._update_parts(term)
+        left, middle, right = shapes.update_parts(term)
         u = k.astype(left.oriented(left.matrix), dtype=dtype)
         w = k.astype(right.oriented(right.matrix), dtype=dtype)
         if not isinstance(middle, Identity):

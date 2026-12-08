@@ -11,6 +11,7 @@ from ..errors import Unsupported
 from . import numpy_banded
 from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
 from .krylov import Krylov
+from .lapack import shifted_solve
 from .numpy_batching import batch_kernel
 from .registration import initialize_kernels
 from .sketches import leave_one_out
@@ -150,32 +151,6 @@ def _similarity(factor, a):
     return failed, failed, np.int32(2)
 
 
-def _shifted_solve(left, shift, rhs, tolerance, triangular):
-    """Solve a shifted triangular or upper Hessenberg system in quadratic work."""
-    dtype = np.result_type(left, shift, rhs)
-    size = len(left)
-    if triangular:
-        shifted = left.astype(dtype, copy=True)
-        shifted.flat[:: size + 1] += shift
-        if np.all(np.abs(shifted.diagonal()) > tolerance):
-            return linalg.solve_triangular(shifted, rhs, check_finite=False)
-        return None
-
-    lower, upper = min(1, size - 1), size - 1
-    main = lower + upper
-    bands = np.zeros((main + lower + 1, size), dtype=dtype, order="F")
-    for offset in range(-lower, size):
-        start = max(0, offset)
-        bands[main - offset, start : start + size - abs(offset)] = left.diagonal(offset)
-    bands[main] += shift
-    factor, solve = linalg.get_lapack_funcs(("gbtrf", "gbtrs"), (bands,))
-    lu, pivots, info = factor(bands, lower, upper, overwrite_ab=True)
-    if info or not np.all(np.abs(lu[main]) > tolerance):
-        return None
-    value, info = solve(lu, lower, upper, rhs.astype(dtype, copy=False), pivots)
-    return None if info else value
-
-
 def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
     m, n = rhs.shape[:2]
     if not rhs.size:
@@ -187,7 +162,7 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
 
     def solve(shift, columns):
         tolerance = relative * max(scale, abs(shift))
-        return _shifted_solve(left, shift, columns, tolerance, left_triangular)
+        return shifted_solve(linalg, left, shift, columns, tolerance, left_triangular)
 
     def substitute():
         j = 0

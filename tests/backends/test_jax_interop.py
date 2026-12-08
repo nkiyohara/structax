@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.interop import jax as sxj
 
 
@@ -99,11 +99,11 @@ def test_differentials_with_static_metadata_and_frozen_integer_arrays():
 
     tree = {"weight": jnp.array([2.0, 3.0]), "indices": jnp.array([1, 0]), "kind": "double"}
     query = sxj.space(tree).jacobian(evaluate) @ jnp.array([1.0, 2.0])
-    np.testing.assert_array_equal(sx.compute(query).unwrap(), [4, 2])
+    np.testing.assert_array_equal(stx.compute(query).unwrap(), [4, 2])
     changed = dict(tree, indices=jnp.array([0, 1]))
     next_query = sxj.space(changed).jacobian(evaluate) @ jnp.array([1.0, 2.0])
-    assert sx.plan(query) is sx.plan(next_query)
-    np.testing.assert_array_equal(sx.compute(next_query).unwrap(), [2, 4])
+    assert stx.plan(query) is stx.plan(next_query)
+    np.testing.assert_array_equal(stx.compute(next_query).unwrap(), [2, 4])
 
 
 def test_differentials_keep_frozen_arrays_dynamic_and_reuse_plans():
@@ -116,13 +116,13 @@ def test_differentials_keep_frozen_arrays_dynamic_and_reuse_plans():
         return sxj.space(tree, mask).jacobian(residual, x, scale) @ direction
 
     def product(tree, scale):
-        return sx.compute(query(tree, scale)).value
+        return stx.compute(query(tree, scale)).value
 
     def expected(tree, scale):
         return scale * jnp.cos(tree.weight * x + tree.bias) * x * direction
 
     scale = jnp.array(1.5)
-    assert sx.plan(query(first, scale)) is sx.plan(query(second, scale + 1))
+    assert stx.plan(query(first, scale)) is stx.plan(query(second, scale + 1))
     np.testing.assert_allclose(jax.jit(product)(first, scale), expected(first, scale), atol=1e-6)
     np.testing.assert_allclose(product(second, scale), expected(second, scale), atol=1e-6)
     tangent = Parameters(jnp.array([0.1, -0.2]), jnp.array(0.3))
@@ -142,7 +142,7 @@ def test_differentials_keep_frozen_arrays_dynamic_and_reuse_plans():
     )
 
     def hessian_product(s):
-        return sx.compute(sxj.space(first, mask).hessian(quadratic, x, s) @ direction).value
+        return stx.compute(sxj.space(first, mask).hessian(quadratic, x, s) @ direction).value
 
     np.testing.assert_allclose(jax.jit(hessian_product)(scale), scale * x**2 * direction, atol=1e-6)
     np.testing.assert_allclose(
@@ -170,13 +170,13 @@ def test_linear_actions_exact_transposes_and_parameter_gradients(complex_values)
         x = jnp.array([1.0, 2, -1], dtype=matrix.dtype)
         y = jnp.array([2.0, -1], dtype=matrix.dtype)
         operator = sxj.linear(action, {"x": x}, matrix)
-        applied, transposed, adjoint = sx.compute((operator @ x, operator.T @ y, operator.H @ y))
+        applied, transposed, adjoint = stx.compute((operator @ x, operator.T @ y, operator.H @ y))
         np.testing.assert_allclose(applied.unwrap(), matrix @ x)
         np.testing.assert_allclose(transposed.unwrap(), matrix.T @ y)
         np.testing.assert_allclose(adjoint.unwrap(), matrix.conj().T @ y)
 
         def apply(a, v):
-            return sx.compute(sxj.linear(action, {"x": x}, a) @ v).value
+            return stx.compute(sxj.linear(action, {"x": x}, a) @ v).value
 
         np.testing.assert_allclose(jax.jit(apply)(matrix, x), matrix @ x)
         np.testing.assert_allclose(
@@ -188,27 +188,27 @@ def test_linear_actions_exact_transposes_and_parameter_gradients(complex_values)
         np.testing.assert_allclose(actual, expected)
 
         def adjoint_loss(a):
-            return sx.compute(sxj.linear(action, {"x": x}, a).H @ y).value.real.sum()
+            return stx.compute(sxj.linear(action, {"x": x}, a).H @ y).value.real.sum()
 
         actual = jax.jit(jax.grad(adjoint_loss))(matrix)
         expected = jax.grad(lambda a: (a.conj().T @ y).real.sum())(matrix)
         np.testing.assert_allclose(actual, expected)
         _, tangent = jax.jvp(lambda a: apply(a, x), (matrix,), (matrix,))
         np.testing.assert_allclose(tangent, matrix @ x)
-        assert sx.plan(operator @ x) is sx.plan(sxj.linear(action, {"x": x}, 2 * matrix) @ x)
+        assert stx.plan(operator @ x) is stx.plan(sxj.linear(action, {"x": x}, 2 * matrix) @ x)
 
 
-@pytest.mark.parametrize("method", [sx.CG, sx.MINRES])
+@pytest.mark.parametrize("method", [stx.CG, stx.MINRES])
 def test_linear_iterative_solves_and_gradients(method):
     with jax.enable_x64(True):
-        matrix = jnp.array([[4.0, 1.0], [1.0, 3.0 if method is sx.CG else -3.0]])
+        matrix = jnp.array([[4.0, 1.0], [1.0, 3.0 if method is stx.CG else -3.0]])
         rhs = jnp.array([1.0, 2.0])
-        promise = sx.positive_definite if method is sx.CG else sx.hermitian
+        promise = stx.positive_definite if method is stx.CG else stx.hermitian
 
         def solve(a, b):
-            operator = sx.assume(sxj.linear(action, {"x": b}, a), promise)
-            query = sx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None))
-            return sx.compute(query, limits=sx.Limits(form=0))
+            operator = stx.assume(sxj.linear(action, {"x": b}, a), promise)
+            query = stx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None))
+            return stx.compute(query, limits=stx.Limits(form=0))
 
         answer = jax.jit(solve)(matrix, rhs)
         assert answer.ok
@@ -222,8 +222,8 @@ def test_real_linear_map_extends_to_complex_vectors_and_rejects_mixed_fields():
     real = jnp.ones(2)
     vector = jnp.array([1 + 2j, 3 - 1j])
     operator = sxj.linear(action, {"x": real}, matrix)
-    np.testing.assert_allclose(sx.compute(operator @ vector).unwrap(), matrix @ vector)
-    np.testing.assert_allclose(sx.compute(operator.H @ vector).unwrap(), matrix.T @ vector)
+    np.testing.assert_allclose(stx.compute(operator @ vector).unwrap(), matrix @ vector)
+    np.testing.assert_allclose(stx.compute(operator.H @ vector).unwrap(), matrix.T @ vector)
     with pytest.raises(TypeError, match="wholly real or wholly complex"):
         sxj.linear(lambda x: x.astype(jnp.complex64), real)
     with pytest.raises(TypeError, match="inexact array"):
@@ -241,5 +241,5 @@ def test_linear_nested_pytree_inputs_and_outputs():
     operator = sxj.linear(transform, tree)
     vector = sxj.space(tree).vector
     expected = jnp.array([2.0, 4.0, 9.0])
-    np.testing.assert_array_equal(sx.compute(operator @ vector).unwrap(), expected)
-    np.testing.assert_array_equal(sx.compute(operator.H @ jnp.ones(3)).unwrap(), [2, 2, 3])
+    np.testing.assert_array_equal(stx.compute(operator @ vector).unwrap(), expected)
+    np.testing.assert_array_equal(stx.compute(operator.H @ jnp.ones(3)).unwrap(), [2, 2, 3])

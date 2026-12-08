@@ -8,7 +8,7 @@ import pytest
 from scipy.linalg import solve_triangular
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name, jax_parallel
 from structax.backends.jax_parallel import _candidate
 from structax.backends.structured import Recurrences
@@ -133,7 +133,7 @@ def test_empty_axes(dtype):
 
 
 def _public_answers(monkeypatch, make_query, args):
-    plan = sx.plan(make_query(*args), limits=sx.Limits(form=0))
+    plan = stx.plan(make_query(*args), limits=stx.Limits(form=0))
     assert any(step.op == "banded_substitution" for step in plan.program.body)
     result = jax.jit(lambda *xs: plan(make_query(*xs)))(*args)
     with monkeypatch.context() as patch:
@@ -143,7 +143,7 @@ def _public_answers(monkeypatch, make_query, args):
 
 
 def _triangle_query(diagonal, off, rhs):
-    return sx.solve(sx.banded((off, diagonal), (-1, 0)), rhs)
+    return stx.solve(stx.banded((off, diagonal), (-1, 0)), rhs)
 
 
 @pytest.mark.slow
@@ -196,7 +196,7 @@ def test_breakdown_and_status_match_reference(monkeypatch, bad_input):
             REFERENCE(factor, rhs, width=1, orientation=orientation),
         )
     result, sequential = _public_answers(monkeypatch, _triangle_query, (diagonal, off, rhs))
-    assert np.any(result.status == sx.Status.UNRESOLVED)
+    assert np.any(result.status == stx.Status.UNRESOLVED)
     np.testing.assert_array_equal(result.status, sequential.status)
     np.testing.assert_array_equal(result.value, sequential.value)
     assert np.isnan(result.value[:, 0]).all()
@@ -245,12 +245,12 @@ def test_public_solve_and_sample_differentiation(operation):
 
     def query(t):
         d, o = bands(t)
-        operator = sx.banded((o, d, o), (-1, 0, 1), sx.positive_definite)
+        operator = stx.banded((o, d, o), (-1, 0, 1), stx.positive_definite)
         if operation == "solve":
-            return sx.solve(operator, rhs)
-        return sx.sample(sx.inv(operator) if operation == "sample inverse" else operator, key)
+            return stx.solve(operator, rhs)
+        return stx.sample(stx.inv(operator) if operation == "sample inverse" else operator, key)
 
-    plan = sx.plan(query(0.0), limits=sx.Limits(form=0))
+    plan = stx.plan(query(0.0), limits=stx.Limits(form=0))
     steps = {step.op for step in plan.program.body}
     assert "banded_cholesky" in steps
     if operation != "sample":

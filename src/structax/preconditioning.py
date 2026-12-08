@@ -1,12 +1,9 @@
-"""Explicit preconditioners, alternating direction solves, and graph probing."""
+"""Explicit preconditioners and alternating direction implicit solves."""
 
-from collections import defaultdict
-from dataclasses import dataclass, replace
-from itertools import chain
+from dataclasses import replace
 from math import asin, ceil, cos, hypot, isfinite, log, log1p, pi, prod, sin, sqrt
-from numbers import Integral, Number, Real
-from operator import index
-from typing import Any
+from numbers import Integral, Real
+from typing import Literal
 
 import numpy as np
 
@@ -15,10 +12,10 @@ from .answers import Status
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import within_tolerance
 from .errors import Unsupported
-from .fields import array_leaves, static
+from .fields import array_leaves
 from .ir import ask, check, guard, measure
 from .ir.trace import current
-from .methods import Method, Nystrom, tolerance
+from .methods import ADI, Nystrom, shift_sequence_length, tolerance
 from .operators import (
     Array,
     Banded,
@@ -48,25 +45,20 @@ from .properties import (
     positive_semidefinite,
     symmetric,
 )
-from .queries import Apply, Diag, apply, solve, working_precision
-from .rules.core import Pullback, derivative, infer, reduction, tangent
-from .rules.derivatives import apply_pullback, diagonal_pullback
-from .rules.named import operator_product
+from .queries import Apply, apply, solve, working_precision
+from .rules.core import Pullback, derivative, infer, reduction
+from .rules.derivatives import apply_pullback
 from .rules.schur import schur_axes
 from .rules.structured import circulant_column
-from .rules.tangents import diagonal_tangent
 
 __all__ = [
     "ADI",
-    "GraphProbing",
     "adaptive_nystrom",
     "block_schur_preconditioner",
     "block_jacobi_preconditioner",
     "kronecker_nearest_preconditioner",
     "ic0_preconditioner",
     "chan_preconditioner",
-    "color_graph",
-    "probe_sparse",
     "strang_preconditioner",
 ]
 
@@ -90,7 +82,7 @@ def _off_diagonals(a):
     return lower, upper
 
 
-def toeplitz_circulant_column(a: Toeplitz, *, method: str):
+def toeplitz_circulant_column(a: Toeplitz, *, kind: Literal["chan", "strang"] = "chan"):
     """The Chan or Strang approximation column, before orientation and promises.
 
     Shared by explicit constructors and symbolic automatic preconditioner trials.
@@ -98,12 +90,12 @@ def toeplitz_circulant_column(a: Toeplitz, *, method: str):
     """
     n = int(a.n)
     lower, upper = _off_diagonals(a)
-    if method == "strang":
+    if kind == "strang":
         half = (n - 1) // 2
         middle = kernels.pad(lower[:half], after=int(n % 2 == 0))
         return kernels.concatenate((a.column[:1], middle, kernels.flip(upper[:half])))
-    if method != "chan":
-        raise ValueError(f"unknown Toeplitz circulant approximation {method!r}")
+    if kind != "chan":
+        raise ValueError(f"unknown Toeplitz circulant approximation {kind!r}")
     counts = n - kernels.arange(a.column, n=a.n)[1:]
     fractional = a.dtype.kind in "fc"
     dtype = np.result_type(a.dtype, np.float32) if fractional else "real"
@@ -121,7 +113,7 @@ def strang_preconditioner(a: Operator) -> Circulant:
     """
     if not isinstance(a, Toeplitz):
         raise TypeError("strang_preconditioner needs a Toeplitz operator")
-    column = toeplitz_circulant_column(a, method="strang")
+    column = toeplitz_circulant_column(a, kind="strang")
     properties = implied(a.properties).intersection((hermitian, symmetric))
     return Circulant(column, orientation=a.orientation, properties=properties)
 
@@ -133,7 +125,7 @@ def chan_preconditioner(a: Operator) -> Circulant:
     """
     if not isinstance(a, Toeplitz):
         raise TypeError("chan_preconditioner needs a Toeplitz operator")
-    column = toeplitz_circulant_column(a, method="chan")
+    column = toeplitz_circulant_column(a, kind="chan")
     properties = implied(a.properties).intersection(
         (hermitian, symmetric, positive_semidefinite, positive_definite)
     )
@@ -311,82 +303,6 @@ _ADI_REFERENCE = (
 )
 
 
-def _sequence_length(values):
-    if hasattr(values, "shape"):
-        return int(values.shape[0]) if len(values.shape) == 1 else None
-    return len(values) if isinstance(values, tuple) else None
-
-
-def _shift_sequence(values):
-    if hasattr(values, "shape"):
-        if len(values.shape) > 1 or canonical_dtype(values).kind not in "iufc":
-            raise ValueError("ADI shift arrays must be numeric scalars or one-dimensional")
-        return values
-    if isinstance(values, (tuple, list)):
-        values = tuple(_shift_sequence(x) for x in values)
-        if any(not isinstance(x, (int, float, complex)) for x in values):
-            raise ValueError("ADI shifts must be scalars or one-dimensional sequences")
-        return values
-    if isinstance(values, Number) and np.isfinite(values):
-        return values.item() if isinstance(values, np.generic) else values
-    raise ValueError("ADI shifts must be finite real or complex numbers")
-
-
-def _interval(interval):
-    lo, hi = interval
-    if not all(isinstance(x, Real) and isfinite(x) for x in (lo, hi)) or lo > hi:
-        raise ValueError("ADI bounds must be finite, ordered real intervals")
-    return float(lo), float(hi)
-
-
-@dataclass(frozen=True)
-class ADI(Method):
-    """Solve a weighted Kronecker sum by alternating direction implicit iteration.
-
-    Give (p, q) shifts for AX + XBᵀ = C, or bounds on the spectra of the
-    two weighted axes A and B. The intervals for A and -B must be disjoint.
-    Scalar shifts repeat up to max_iterations. Arrays supply one shift per step.
-    """
-
-    shifts: Any = None
-    bounds: tuple[tuple[float, float], tuple[float, float]] | None = static(default=None)
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-    max_iterations: int | None = static(default=None)
-
-    def __post_init__(self):
-        if self.shifts is not None and self.bounds is not None:
-            raise ValueError("ADI shifts and bounds are mutually exclusive")
-        if self.rtol is not None:
-            self._real("rtol")
-        self._real("atol")
-        if self.max_iterations is not None:
-            self._count("max_iterations")
-        if self.bounds is not None:
-            left, right = map(_interval, self.bounds)
-            if left[1] >= -right[1] and left[0] <= -right[0]:
-                raise ValueError("ADI needs disjoint intervals for the spectra of A and -B")
-            object.__setattr__(self, "bounds", (left, right))
-        elif self.shifts is not None:
-            p, q = map(_shift_sequence, self.shifts)
-            lengths = {_sequence_length(x) for x in (p, q)} - {None}
-            if 0 in lengths or len(lengths) > 1:
-                raise ValueError("ADI shift arrays must be nonempty and have equal lengths")
-            object.__setattr__(self, "shifts", (p, q))
-
-    def _adjoint(self):
-        def conjugate(values):
-            if isinstance(values, tuple):
-                return tuple(x.conjugate() for x in values)
-            if hasattr(values, "shape"):
-                return kernels.conj(values)
-            return values.conjugate()
-
-        if self.shifts is None:
-            return self
-        return replace(self, shifts=tuple(map(conjugate, self.shifts)))
-
-
 def _jacobi_midpoints(complement, count):
     """Jacobi dn, sn and cn at odd half steps of K by AGM (DLMF §22.20)."""
     arithmetic, geometric = 1.0, complement
@@ -491,7 +407,7 @@ def _adi_shift_array(like, *, values, dtype):
 def _shift_vector(values, rhs, count, dtype):
     if isinstance(values, tuple):
         return _adi_shift_array(rhs, values=values[:count], dtype=dtype)
-    if _sequence_length(values) is None:
+    if shift_sequence_length(values) is None:
         return kernels.broadcast_to(_as_dtype(values, dtype), shape=(count,))
     return _as_dtype(values, dtype)[:count]
 
@@ -540,7 +456,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
     dtype = current().descriptions(apply(a, vector))[0][1]
     rtol = tolerance(method, dtype)
     shifts = _shift_vectors(method, rtol)
-    length = next((n for v in shifts if (n := _sequence_length(v)) is not None), None)
+    length = next((n for v in shifts if (n := shift_sequence_length(v)) is not None), None)
     count = min(length, method.max_iterations or length) if length else method.max_iterations or 1
     arithmetic = np.result_type(
         dtype,
@@ -608,258 +524,6 @@ def is_adi(query):
 def adi_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     """Solve the adjoint equation using conjugated shifts."""
     return apply_pullback.body(replace(query, method=query.method._adjoint()), value, cotangent)
-
-
-_GRAPH_COLORING = "A. H. Gebremedhin, F. Manne and A. Pothen, SIAM Rev. 47 (2005)"
-_INVERSE_PROBING = "J. M. Tang and Y. Saad, Numer. Linear Algebra Appl. 19 (2012)"
-
-
-def _pattern(rows, cols):
-    rows, cols = tuple(map(index, rows)), tuple(map(index, cols))
-    if len(rows) != len(cols):
-        raise ValueError("rows and cols must have the same length")
-    return rows, cols
-
-
-def _check_pattern(rows, cols, m, n):
-    if any(i < 0 or i >= m for i in rows) or any(j < 0 or j >= n for j in cols):
-        raise ValueError("sparsity indices must be inside the operator's shape")
-
-
-def _color(rows, cols, n, distance):
-    colors = []
-    incident = [set() for _ in range(n)]
-    if distance == 1:
-        used_by_row = defaultdict(set)
-        for row, col in zip(rows, cols, strict=True):
-            incident[col].add(row)
-        for group in incident:
-            used = set().union(*(used_by_row[row] for row in group))
-            color = _first_unused(used)
-            colors.append(color)
-            for row in group:
-                used_by_row[row].add(color)
-    else:
-        for row, col in zip(rows, cols, strict=True):
-            incident[row].add(col)
-            incident[col].add(row)
-        for i, group in enumerate(incident):
-            neighbours = chain(group, *(incident[j] for j in group))
-            colors.append(_first_unused({colors[j] for j in neighbours if j < i}))
-    return tuple(colors)
-
-
-def _first_unused(used):
-    color = 0
-    while color in used:
-        color += 1
-    return color
-
-
-def _distance(distance):
-    if distance not in (1, 2):
-        raise ValueError("distance must be 1 or 2")
-
-
-def color_graph(rows, cols, n, *, distance=1) -> tuple[int, ...]:
-    """Greedily color static columns in ascending order.
-
-    At distance 1, columns conflict when they share a row. At distance 2,
-    vertices conflict within two steps of the symmetrized graph.
-    """
-    _distance(distance)
-    n = index(n)
-    if n < 0:
-        raise ValueError("n must be nonnegative")
-    rows, cols = _pattern(rows, cols)
-    _check_pattern(rows, cols, n, n)
-    return _color(rows, cols, n, distance)
-
-
-@dataclass(frozen=True)
-class GraphProbing(Method):
-    """Use static sparsity to probe a main diagonal with one product per color.
-
-    Exact for a direct operator under the supplied sparsity promise. For
-    inv(A), supply A's graph for a Tang–Saad approximation. Use distance=2
-    to separate vertices within two steps, and solve= for the probe solves.
-    """
-
-    rows: tuple[int, ...] = static()
-    cols: tuple[int, ...] = static()
-    distance: int = static(default=2)
-    solve: Method | None = None
-
-    def __post_init__(self):
-        rows, cols = _pattern(self.rows, self.cols)
-        _distance(self.distance)
-        object.__setattr__(self, "rows", rows)
-        object.__setattr__(self, "cols", cols)
-
-    def describe(self):
-        if len(self.rows) <= 12:
-            return super().describe()
-        solve = f", solve={self.solve.describe()}" if self.solve is not None else ""
-        return f"sx.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
-
-
-def _source(a):
-    return next(iter(array_leaves(a)), None)
-
-
-def _select(values, positions, indices):
-    picks = kernels.concatenate(tuple(indices[i : i + 1] for i in positions))
-    return kernels.gather(values, picks)
-
-
-def _probes(a, colors, selected_colors):
-    like = _source(a)
-    n = a.shape[1]
-    dtype = a.dtype if isinstance(a.dtype, np.dtype) else working_precision(a)
-    groups = defaultdict(list)
-    for i, color in enumerate(colors):
-        groups[color].append(i)
-    indices = kernels.arange(like, n=n)
-    for color in selected_colors:
-        positions = groups[color]
-        picks = kernels.concatenate(tuple(indices[i : i + 1] for i in positions))
-        values = kernels.ones((len(positions),), dtype=dtype, like=indices)
-        yield kernels.scatter_add(values, picks, n=n)
-
-
-def _recover(a, colors, rows, cols, action):
-    if not rows:
-        dtype = a.dtype if isinstance(a.dtype, np.dtype) else working_precision(a)
-        return kernels.zeros((0,), dtype=dtype, like=_source(a))
-    groups = defaultdict(list)
-    for i, col in enumerate(cols):
-        groups[colors[col]].append(i)
-    indices = kernels.arange(_source(a), n=a.shape[0])
-    pieces, order = [], []
-    for probe, entries in zip(_probes(a, colors, groups), groups.values(), strict=True):
-        image = action(probe)
-        pieces.append(_select(image, (rows[k] for k in entries), indices))
-        order.extend(entries)
-    inverse_order = [0] * len(order)
-    for i, index_in_result in enumerate(order):
-        inverse_order[index_in_result] = i
-    values = kernels.concatenate(pieces)
-    return _select(values, inverse_order, kernels.arange(values, n=len(order)))
-
-
-def probe_sparse(a: Operator, rows, cols) -> Array:
-    """Read entries in the supplied sparsity pattern using colored products.
-
-    The pattern must include all possible nonzeros. The returned vector follows
-    the input order. This uses the operator's direct action outside a rule.
-    """
-    rows, cols = _pattern(rows, cols)
-    m, n = map(int, a.shape)
-    _check_pattern(rows, cols, m, n)
-    colors = _color(rows, cols, n, 1)
-    return _recover(a, colors, rows, cols, lambda x: _action(a, x))
-
-
-def _graph_colors(a, method, offset):
-    if offset:
-        raise Unsupported("GraphProbing needs the main diagonal")
-    m, n = map(int, a.shape)
-    _check_pattern(method.rows, method.cols, m, n)
-    if method.distance == 2 and m != n:
-        raise Unsupported("distance-2 GraphProbing needs a square operator; use distance=1")
-    indices = tuple(range(min(m, n)))
-    colors = _color(method.rows + indices, method.cols + indices, n, method.distance)
-    return colors, indices
-
-
-@reduction(
-    Diag,
-    where=lambda a: not isinstance(a, Inverse),
-    method=GraphProbing,
-    proof="Structax.Preconditioning.probe_sparse",
-    reference=_GRAPH_COLORING,
-)
-def diagonal_graph(a: Operator, method: GraphProbing, offset: int) -> Array:
-    """Exact diagonal under the supplied sparsity promise, with one product per color."""
-    colors, indices = _graph_colors(a, method, offset)
-    return _recover(a, colors, indices, indices, operator_product(a, method))
-
-
-@reduction(
-    Diag,
-    method=GraphProbing,
-    proof="Structax.Preconditioning.probe_inverse",
-    reference=_INVERSE_PROBING,
-)
-def diagonal_inverse_graph(a: Inverse, method: GraphProbing, offset: int) -> Array:
-    """Approximate the inverse diagonal by probing the coefficient's graph."""
-    colors, indices = _graph_colors(a, method, offset)
-    return _recover(a, colors, indices, indices, operator_product(a, method))
-
-
-def is_inverse_graph(query):
-    return isinstance(query.operator, Inverse) and isinstance(query.method, GraphProbing)
-
-
-@derivative(
-    Diag,
-    specializes=diagonal_pullback,
-    where=is_inverse_graph,
-    proof="Structax.Preconditioning.probe_inverse_pullback",
-)
-def inverse_graph_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
-    """Pair the same colored inverse probes with -A⁻¹ dA A⁻¹."""
-    a, method = query.operator, query.method
-    colors, _ = _graph_colors(a, method, query.offset)
-    pairs = []
-    adjoint_method = method.solve._adjoint() if isinstance(method.solve, ADI) else method.solve
-    for probe in _probes(a, colors, dict.fromkeys(colors)):
-        right = ask(apply(a, probe, method=method.solve))
-        left = ask(apply(a.H, probe * cotangent, method=adjoint_method))
-        pairs.append((kernels.conj(left), right))
-
-    def scalar(operator):
-        return (
-            -sum(
-                kernels.real(kernels.sum(left * ask(apply(operator.operand, right))))
-                for left, right in pairs
-            )
-            if pairs
-            else kernels.real(kernels.sum(cotangent))
-        )
-
-    return Pullback({}, scalar)
-
-
-@tangent(
-    Diag,
-    specializes=diagonal_tangent,
-    where=is_inverse_graph,
-    proof="Structax.Preconditioning.probe_inverse_pullback",
-)
-def inverse_graph_tangent(query: Diag, value: Array, d: Any) -> Array:
-    """Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves."""
-    a, method = query.operator, query.method
-    colors, indices = _graph_colors(a, method, query.offset)
-
-    def action(probe):
-        right = ask(apply(a, probe, method=method.solve))
-        change = d(lambda varied: ask(apply(varied.operator.operand, right)))
-        return -ask(apply(a, change, method=method.solve))
-
-    return _recover(a, colors, indices, indices, action)
-
-
-rules = (
-    solve_adi,
-    adi_pullback,
-    diagonal_graph,
-    diagonal_inverse_graph,
-    inverse_graph_pullback,
-    inverse_graph_tangent,
-)
-
-register_kinds()
 
 
 def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
@@ -1032,3 +696,11 @@ def ic0_preconditioner(a: Operator) -> Operator:
     rows, cols = zip(*pattern, strict=True)
     lower = SparseTriangular(values, tuple(rows), tuple(cols), (n, n))
     return assume(lower @ lower.H, positive_definite)
+
+
+def _source(a):
+    return next(iter(array_leaves(a)), None)
+
+
+register_kinds()
+rules = (solve_adi, adi_pullback)

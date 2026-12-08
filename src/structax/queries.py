@@ -1,13 +1,17 @@
 """Queries: the quantities you can ask of an operator.
 
-A query is lazy. `sx.logdet(K)` is the statement "the log determinant of K", and
-`sx.compute` answers it. Asking several queries together lets them share their work.
+A query is lazy. `stx.logdet(K)` is the statement "the log determinant of K", and
+`stx.compute` answers it. Asking several queries together lets them share their work.
 
 A solve is an application of `inv(K)`, and `diagonal(inv(K))` gives the inverse diagonal.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 from math import isfinite
+from numbers import Real
 from operator import index
 from typing import Any, Literal
 
@@ -15,10 +19,10 @@ import numpy as np
 
 from .backends import arithmetic_dtype, canonical_dtype, working_dtype
 from .fields import Structured, key_field, static
-from .methods import Approx, Method
-from .operators import Component, Leaf, Operator, Sum, inv
+from .methods import CG, Approx, HagerHigham, Method
+from .operators import Component, Leaf, Operator, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
-from .properties import Property, hermitian
+from .properties import Property, assume, hermitian, positive_definite
 
 Array = Any
 
@@ -56,7 +60,7 @@ class Query(Structured):
     __array_priority__ = 1000
 
     def _arithmetic(self, *args):
-        raise TypeError("A query is lazy. Use sx.compute(query).value for arithmetic.")
+        raise TypeError("A query is lazy. Use stx.compute(query).value for arithmetic.")
 
     __add__ = __radd__ = __sub__ = __rsub__ = _arithmetic
     __mul__ = __rmul__ = __truediv__ = __rtruediv__ = _arithmetic
@@ -66,7 +70,7 @@ class Query(Structured):
 
     def __rmatmul__(self, left):
         if isinstance(left, Operator) and isinstance(self, Apply):
-            raise TypeError("Write A @ B @ b to compose the operators, then call sx.compute.")
+            raise TypeError("Write A @ B @ b to compose the operators, then call stx.compute.")
         return self._arithmetic()
 
     def result(self, properties: frozenset[Property]) -> Any:
@@ -551,3 +555,156 @@ def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
     if not isinstance(atol, (int, float)) or not isfinite(atol) or atol < 0:
         raise ValueError("atol must be a finite nonnegative literal")
     return Inertia(operator=a, atol=float(atol))
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class Cond(Query):
+    """A condition number, or its reciprocal, with an optional explicit estimator."""
+
+    ord: int = static(default=1)
+    reciprocal: bool = static(default=False)
+
+    def result(self, properties):
+        return (), real_dtype(self.operator)
+
+
+def cond(a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None) -> Cond:
+    """Compute a condition number; ord=2 uses singular values.
+
+    Use method=HagerHigham() for matrix-free 1-norm estimation.
+
+    The deterministic Hager–Higham estimate is a lower estimate, not a certified
+    bound on forward error. Unitary matrices have κ₂=1, but generally κ₁>1.
+    """
+    if not isinstance(a, Operator):
+        raise TypeError("cond expects a Structax operator")
+    is_square(a)
+    if not int(a.shape[0]):
+        raise ValueError("cond requires a nonempty operator")
+    if ord not in (1, 2):
+        raise ValueError("cond supports ord=1 or ord=2")
+    if method is not None and type(method) is not HagerHigham:
+        raise TypeError("cond method must be HagerHigham() or None")
+    if method is not None and ord != 1:
+        raise ValueError("HagerHigham requires ord=1")
+    return Cond(operator=a, ord=ord, method=method)
+
+
+def rcond(a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None) -> Cond:
+    """Reciprocal condition estimate, zero when an exact reduction detects singularity.
+
+    Matrix-free estimates retain failed solve statuses: a singular or unresolved
+    factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.
+    """
+    query = cond(a, ord=ord, method=method)
+    return Cond(operator=query.operator, ord=query.ord, reciprocal=True, method=method)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class DetPoly(Query):
+    """The ascending coefficients of det(I + t A), through a specified degree."""
+
+    degree: int = static()
+
+    def result(self, properties):
+        return (self.degree + 1,), working_precision(self.operator)
+
+
+def det_poly(a: Operator, degree: int) -> DetPoly:
+    """Return [e₀, …, e_degree] with zeros beyond the degree of det(I + t A)."""
+    is_square(a)
+    degree = index(degree)
+    if degree < 0:
+        raise ValueError("degree must be nonnegative")
+    return DetPoly(operator=a, degree=degree)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class ShiftedSolve(Query):
+    """One member of a shifted positive definite family with the same right-hand side."""
+
+    vector: Array
+    shifts: tuple[float, ...] = static()
+    methods: tuple[CG, ...] = static()
+    index: int = static()
+
+    def result(self, properties):
+        return self.vector.shape, working_precision(self.operator, self.vector)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class ShiftedBatch(Query):
+    vector: Array
+    shifts: tuple[float, ...] = static()
+    methods: tuple[CG, ...] = static()
+
+    def result(self, properties):
+        n, count = self.operator.shape[0], len(self.shifts)
+        return (
+            ((n, count), working_precision(self.operator, self.vector)),
+            ((count,), "index"),
+            ((count,), bool),
+        )
+
+
+def shifted_operator(a, shift, method):
+    coefficient = a + shift * identity(a.shape[0])
+    return assume(coefficient, positive_definite) if type(method) is CG else coefficient
+
+
+def shifted_solves(
+    a: Operator,
+    b: Array,
+    shifts: Sequence[float],
+    *,
+    method: Method | Sequence[Method | None] | None = None,
+) -> tuple[Query, ...]:
+    """Build solves of (A + σI)x = b, sharing unpreconditioned CG for one vector.
+
+    A must be Hermitian. Each shifted coefficient supplied to CG must be positive
+    definite. Pass one method or a sequence with one entry per shift.
+    """
+    is_square(a)
+    vector_shape(a, b)
+    shifts = tuple(shifts)
+    if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
+        raise ValueError("shifts must be finite real numbers")
+    shifts = tuple(map(float, shifts))
+    if method is None:
+        method = CG(preconditioner=None)
+    methods = (method,) * len(shifts) if isinstance(method, Method) else tuple(method)
+    if len(shifts) != len(methods) or any(
+        m is not None and not isinstance(m, Method) for m in methods
+    ):
+        raise ValueError("specify one method for every shift")
+    group = tuple(
+        i
+        for i, m in enumerate(methods)
+        if type(m) is CG and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
+    )
+
+    family = {}
+    if len(group) > 1:
+        shared_shifts = tuple(shifts[i] for i in group)
+        shared_methods = tuple(methods[i] for i in group)
+        family = {
+            i: ShiftedSolve(
+                operator=a, vector=b, shifts=shared_shifts, methods=shared_methods, index=j
+            )
+            for j, i in enumerate(group)
+        }
+    result = []
+    for i, (shift, m) in enumerate(zip(shifts, methods, strict=True)):
+        if i in family:
+            result.append(family[i])
+            continue
+        result.append(solve(shifted_operator(a, shift, m), b, method=m))
+    return tuple(result)
+
+
+class Joint(Query):
+    """Answers computed together by a fusion rule."""
+
+
+class ResidualAction(Apply):
+    """The original coefficient action used to check a solve."""

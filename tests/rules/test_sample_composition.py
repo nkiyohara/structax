@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.ir.trace import project
 
 jax.config.update("jax_enable_x64", True)
@@ -37,22 +37,22 @@ def covariance_close(z, expected):
 
 
 def compute(query, form=0):
-    answer = sx.compute(query, limits=sx.Limits(form=form))
+    answer = stx.compute(query, limits=stx.Limits(form=form))
     assert answer.ok
     return answer.value
 
 
 def test_a_block_diagonal_samples_block_by_block():
     a = spd(3)
-    K = sx.block_diag(sx.dense(a, sx.positive_definite), sx.diag(d[:2], sx.positive_definite))
-    query = sx.sample(K, jax.random.key(1), count=draws)
-    assert "root_block_diagonal" in sx.explain(query, limits=sx.Limits(form=9))
+    K = stx.block_diag(stx.dense(a, stx.positive_definite), stx.diag(d[:2], stx.positive_definite))
+    query = stx.sample(K, jax.random.key(1), count=draws)
+    assert "root_block_diagonal" in stx.explain(query, limits=stx.Limits(form=9))
     expected = np.zeros((5, 5))
     expected[:3, :3], expected[3:, 3:] = a, np.diag(d[:2])
     covariance_close(compute(query, form=9), expected)
 
 
-@pytest.mark.parametrize("compose", [sx.block_diag, sx.kron])
+@pytest.mark.parametrize("compose", [stx.block_diag, stx.kron])
 def test_a_mixed_precision_root_returns_the_same_key_draw_in_the_query_dtype(
     sample_backend, compose
 ):
@@ -67,43 +67,43 @@ def test_a_mixed_precision_root_returns_the_same_key_draw_in_the_query_dtype(
     integers = np.array([4, 9], np.int64)
     singles = np.array([16, 25], np.float32)
     K = compose(
-        sx.diag(array(integers), sx.positive_definite),
-        sx.diag(array(singles), sx.positive_definite),
+        stx.diag(array(integers), stx.positive_definite),
+        stx.diag(array(singles), stx.positive_definite),
     )
     entries = (
         np.concatenate((integers, singles))
-        if compose is sx.block_diag
+        if compose is stx.block_diag
         else np.kron(integers, singles)
     )
     expected = np.sqrt(entries).astype(np.float32)[:, None] * np.asarray(normal)
-    answer = sx.compute(sx.sample(K, key, count=3), limits=sx.Limits(form=0))
+    answer = stx.compute(stx.sample(K, key, count=3), limits=stx.Limits(form=0))
     assert answer.ok and np.asarray(answer.value).dtype == np.float32
     np.testing.assert_allclose(answer.value, expected, rtol=1e-6)
 
 
 def test_joint_samples_preserve_the_solve_and_factor_each_matrix_once():
-    a = sx.dense(jnp.array([[3.0, 1.0], [1.0, 2.0]]), sx.positive_definite)
-    b = sx.dense(jnp.diag(jnp.array([4.0, 3.0, 2.0])), sx.positive_definite)
-    diagonal = sx.diag(d, sx.positive_definite)
-    triangular = sx.triangular(jnp.eye(n) + jnp.tril(u @ u.T, -1) / n)
+    a = stx.dense(jnp.array([[3.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
+    b = stx.dense(jnp.diag(jnp.array([4.0, 3.0, 2.0])), stx.positive_definite)
+    diagonal = stx.diag(d, stx.positive_definite)
+    triangular = stx.triangular(jnp.eye(n) + jnp.tril(u @ u.T, -1) / n)
     chol2, chol3 = ("cholesky", (2, 2)), ("cholesky", (3, 3))
     cases = (
-        (sx.block_diag(a, b, a), 0, "apply_block_diagonal", [chol2, chol3]),
-        (diagonal + sx.low_rank(u), 4, "woodbury", [chol2]),
+        (stx.block_diag(a, b, a), 0, "apply_block_diagonal", [chol2, chol3]),
+        (diagonal + stx.low_rank(u), 4, "woodbury", [chol2]),
         (triangular @ diagonal @ triangular.H, 0, "apply_product", []),
         (
-            sx.kron(a, b) + 0.5 * sx.identity(n),
+            stx.kron(a, b) + 0.5 * stx.identity(n),
             9,
             "separate_",
             [("eigh", (2, 2)), ("eigh", (3, 3))],
         ),
     )
     for K, cap, solve_rule, factors in cases:
-        solve = sx.solve(K, jnp.arange(1.0, K.shape[0] + 1))
-        sample = sx.sample(K, jax.random.key(13), count=3)
-        limits = sx.Limits(form=cap)
-        alone = sx.plan(solve, limits=limits)
-        joint = sx.plan((solve, sample), limits=limits)
+        solve = stx.solve(K, jnp.arange(1.0, K.shape[0] + 1))
+        sample = stx.sample(K, jax.random.key(13), count=3)
+        limits = stx.Limits(form=cap)
+        alone = stx.plan(solve, limits=limits)
+        joint = stx.plan((solve, sample), limits=limits)
         solve_steps = joint.explain().split("\nsample(K)\n", 1)[0]
         assert solve_rule in solve_steps
         first, second = (project(p.program, p.program.results[:1]) for p in (alone, joint))
@@ -127,9 +127,9 @@ def test_both_sample_derivatives_include_each_copy_of_a_shared_block():
     key = jax.random.key(23)
 
     def draw(matrix):
-        block = sx.dense(matrix, sx.positive_definite)
-        query = sx.sample(sx.block_diag(block, block), key, count=2)
-        return sx.compute(query, limits=sx.Limits(form=0)).value
+        block = stx.dense(matrix, stx.positive_definite)
+        query = stx.sample(stx.block_diag(block, block), key, count=2)
+        return stx.compute(query, limits=stx.Limits(form=0)).value
 
     step = 1e-5
     difference = (draw(matrix + step * direction) - draw(matrix - step * direction)) / (2 * step)
@@ -141,8 +141,8 @@ def test_both_sample_derivatives_include_each_copy_of_a_shared_block():
 
 def test_a_low_rank_covariance_samples_in_its_range_without_forming():
     """A draw from N(0, U Uᴴ) is U y, so it lies in the range of U."""
-    query = sx.sample(sx.low_rank(u), jax.random.key(2), count=draws)
-    assert "sample_congruent" in sx.explain(query, limits=sx.Limits(form=0))
+    query = stx.sample(stx.low_rank(u), jax.random.key(2), count=draws)
+    assert "sample_congruent" in stx.explain(query, limits=stx.Limits(form=0))
     z = compute(query)
     residual = z - u @ np.linalg.lstsq(u, z, rcond=None)[0]
     assert np.abs(residual).max() < 1e-10
@@ -152,29 +152,29 @@ def test_a_low_rank_covariance_samples_in_its_range_without_forming():
 def test_a_rectangular_congruence_with_a_diagonal_middle():
     x = jnp.asarray(rng.standard_normal((n, 3)))
     m = jnp.asarray(rng.uniform(1, 2, 3))
-    K = sx.dense(x) @ sx.diag(m, sx.positive_definite) @ sx.dense(x).H
-    covariance_close(compute(sx.sample(K, jax.random.key(3), count=draws)), x @ np.diag(m) @ x.T)
+    K = stx.dense(x) @ stx.diag(m, stx.positive_definite) @ stx.dense(x).H
+    covariance_close(compute(stx.sample(K, jax.random.key(3), count=draws)), x @ np.diag(m) @ x.T)
 
 
 def test_a_diagonal_plus_low_rank_samples_without_forming():
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-    query = sx.sample(K, jax.random.key(4), count=draws)
-    text = sx.explain(query, limits=sx.Limits(form=0))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+    query = stx.sample(K, jax.random.key(4), count=draws)
+    text = stx.explain(query, limits=stx.Limits(form=0))
     assert "sample_sum" in text and "sample_congruent" in text
     covariance_close(compute(query), np.diag(d) + u @ u.T)
 
 
 def test_weights_scale_each_term_by_its_square_root():
-    K = 2.0 * sx.diag(d, sx.positive_definite) + 0.5 * sx.low_rank(u)
-    z = compute(sx.sample(K, jax.random.key(5), count=draws))
+    K = 2.0 * stx.diag(d, stx.positive_definite) + 0.5 * stx.low_rank(u)
+    z = compute(stx.sample(K, jax.random.key(5), count=draws))
     covariance_close(z, 2 * np.diag(d) + 0.5 * u @ u.T)
 
 
 def test_a_damped_kronecker_product_samples_without_forming_it():
     a, b = spd(3), spd(2)
-    K = sx.kron(sx.dense(a, sx.positive_definite), sx.dense(b, sx.positive_definite))
-    K = K + 0.5 * sx.identity(6)
-    z = compute(sx.sample(K, jax.random.key(6), count=draws), form=9)
+    K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
+    K = K + 0.5 * stx.identity(6)
+    z = compute(stx.sample(K, jax.random.key(6), count=draws), form=9)
     covariance_close(z, np.kron(a, b) + 0.5 * np.eye(6))
 
 
@@ -182,9 +182,9 @@ def test_real_terms_use_one_draw_per_split_key_in_term_order():
     entries = jnp.array([1, 4, 9], dtype=jnp.int64)
     factor = jnp.array([[2.0], [0.5], [-1.0]], dtype=jnp.float32)
     key = jax.random.key(15)
-    K = 2 * sx.diag(entries, sx.positive_definite) + 0.25 * sx.low_rank(factor)
-    query = sx.sample(K, key, count=4)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    K = 2 * stx.diag(entries, stx.positive_definite) + 0.25 * stx.low_rank(factor)
+    query = stx.sample(K, key, count=4)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     assert sum(i.op == "normal" for i in plan.program.body) == 2
     assert sum(i.op == "split_key" for i in plan.program.body) == 1
     first, second = jax.random.split(key)
@@ -197,17 +197,17 @@ def test_real_terms_use_one_draw_per_split_key_in_term_order():
 
 
 def test_derivatives_through_two_subsamples_of_the_same_diagonal_values():
-    basis = sx.dense(jnp.arange(8.0).reshape(4, 2) / 4)
+    basis = stx.dense(jnp.arange(8.0).reshape(4, 2) / 4)
     d = jnp.array([0.6, 1.8])
     direction = jnp.array([0.4, -0.6])
     key = jax.random.key(8)
     seed = jnp.arange(12.0).reshape(4, 3) / 9
 
     def draw(d):
-        middle = sx.diag(d, sx.positive_definite)
-        diagonal = sx.diag(jnp.tile(d, 2), sx.positive_definite)
+        middle = stx.diag(d, stx.positive_definite)
+        diagonal = stx.diag(jnp.tile(d, 2), stx.positive_definite)
         covariance = diagonal + 0.25 * (basis @ middle @ basis.H)
-        return sx.compute(sx.sample(covariance, key, count=3), limits=sx.Limits(form=0)).value
+        return stx.compute(stx.sample(covariance, key, count=3), limits=stx.Limits(form=0)).value
 
     step = 1e-5
     difference = (draw(d + step * direction) - draw(d - step * direction)) / (2 * step)
@@ -218,28 +218,28 @@ def test_derivatives_through_two_subsamples_of_the_same_diagonal_values():
 
 
 def test_the_same_key_gives_the_same_draws():
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-    first = compute(sx.sample(K, jax.random.key(7)))
-    second = compute(sx.sample(K, jax.random.key(7)))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+    first = compute(stx.sample(K, jax.random.key(7)))
+    second = compute(stx.sample(K, jax.random.key(7)))
     assert first.shape == (n,) and np.array_equal(first, second)
-    assert not np.array_equal(first, compute(sx.sample(K, jax.random.key(8))))
+    assert not np.array_equal(first, compute(stx.sample(K, jax.random.key(8))))
 
 
 def test_a_negative_or_unknown_weight_is_not_sampled_as_a_sum():
     """A weight whose sign is not known from structure gives no square root, so the
     sum rule does not apply, and under form=0 nothing else does."""
     for K in (
-        sx.diag(d, sx.positive_definite) - 0.1 * sx.low_rank(u),
-        sx.diag(d, sx.positive_definite) + jnp.asarray(0.1) * sx.low_rank(u),
+        stx.diag(d, stx.positive_definite) - 0.1 * stx.low_rank(u),
+        stx.diag(d, stx.positive_definite) + jnp.asarray(0.1) * stx.low_rank(u),
     ):
-        with pytest.raises(sx.PlanningError):
-            sx.plan(sx.sample(K, jax.random.key(9)), limits=sx.Limits(form=0))
+        with pytest.raises(stx.PlanningError):
+            stx.plan(stx.sample(K, jax.random.key(9)), limits=stx.Limits(form=0))
 
 
 def test_solves_keep_their_own_plan():
     """Adding sample rules does not change how the same operator is solved."""
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-    text = sx.explain(sx.solve(K, d), limits=sx.Limits(form=4))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+    text = stx.explain(stx.solve(K, d), limits=stx.Limits(form=4))
     assert "woodbury" in text and "sample" not in text
 
 
@@ -252,8 +252,8 @@ def test_derivative_in_the_low_rank_factor(mode):
     w = jnp.asarray(rng.standard_normal(n))
 
     def draw(u):
-        K = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-        return sx.compute(sx.sample(K, key), limits=sx.Limits(form=0)).value
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+        return stx.compute(stx.sample(K, key), limits=stx.Limits(form=0)).value
 
     step = 1e-6
     difference = (draw(u + step * v) - draw(u - step * v)) / (2 * step)
@@ -266,23 +266,23 @@ def test_derivative_in_the_low_rank_factor(mode):
 
 
 def test_a_false_promise_on_a_term_is_reported():
-    K = sx.diag(-d, sx.positive_definite) + sx.low_rank(u)
-    answer = sx.compute(sx.sample(K, jax.random.key(11)), limits=sx.Limits(form=0))
-    assert answer.status == sx.Status.VIOLATED
+    K = stx.diag(-d, stx.positive_definite) + stx.low_rank(u)
+    answer = stx.compute(stx.sample(K, jax.random.key(11)), limits=stx.Limits(form=0))
+    assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value).all()
 
 
 @pytest.mark.parametrize("kind", ["direct_sum", "congruence"])
 def test_a_bad_block_or_congruence_middle_invalidates_all_draws(kind):
-    middle = sx.diag(jnp.array([2.0, -1.0]), sx.positive_definite)
+    middle = stx.diag(jnp.array([2.0, -1.0]), stx.positive_definite)
     if kind == "direct_sum":
-        K = sx.block_diag(sx.identity(1), middle)
+        K = stx.block_diag(stx.identity(1), middle)
     else:
-        x = sx.dense(jnp.array([[1.0, 0.0], [2.0, 0.0], [-1.0, 0.0]]))
+        x = stx.dense(jnp.array([[1.0, 0.0], [2.0, 0.0], [-1.0, 0.0]]))
         K = x @ middle @ x.H
-    query = sx.sample(K, jax.random.key(14), count=4)
-    answer = sx.compute(query, limits=sx.Limits(form=0))
-    assert answer.status == sx.Status.VIOLATED and answer.value.shape == (3, 4)
+    query = stx.sample(K, jax.random.key(14), count=4)
+    answer = stx.compute(query, limits=stx.Limits(form=0))
+    assert answer.status == stx.Status.VIOLATED and answer.value.shape == (3, 4)
     assert np.isnan(answer.value).all()
 
 
@@ -297,13 +297,13 @@ def sample_backend(request):
 @pytest.mark.parametrize("updated", [False, True], ids=["diagonal", "sum"])
 def test_an_infinite_diagonal_entry_violates_the_covariance_promise(sample_backend, updated):
     array, key = sample_backend
-    diagonal = sx.diag(array(np.array([np.inf])), sx.positive_definite)
-    covariance = diagonal + sx.low_rank(array(np.ones((1, 1)))) if updated else diagonal
-    query = sx.sample(covariance, key)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
-    assert ("K.terms[0]" if updated else "K", sx.positive_definite) in plan.verified
+    diagonal = stx.diag(array(np.array([np.inf])), stx.positive_definite)
+    covariance = diagonal + stx.low_rank(array(np.ones((1, 1)))) if updated else diagonal
+    query = stx.sample(covariance, key)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
+    assert ("K.terms[0]" if updated else "K", stx.positive_definite) in plan.verified
     result = plan(query)
-    assert int(result.status) == sx.Status.VIOLATED
+    assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(np.asarray(result.value)).all()
 
 
@@ -311,16 +311,16 @@ def test_an_infinite_diagonal_entry_violates_the_covariance_promise(sample_backe
 def test_complex_samples_remain_circular_with_a_real_subcovariance(sample_backend, operation):
     array, key = sample_backend
     if operation == "congruence":
-        x = sx.dense(array(np.array([[1j]])))
-        covariance = x @ sx.diag(array(np.ones(1)), sx.positive_definite) @ x.H
+        x = stx.dense(array(np.array([[1j]])))
+        covariance = x @ stx.diag(array(np.ones(1)), stx.positive_definite) @ x.H
         expected = np.eye(1)
     else:
-        covariance = sx.diag(array(np.ones(2)), sx.positive_definite) + sx.low_rank(
+        covariance = stx.diag(array(np.ones(2)), stx.positive_definite) + stx.low_rank(
             array(np.array([[0j], [1j]]))
         )
         expected = np.diag([1.0, 2.0])
 
-    z = np.asarray(compute(sx.sample(covariance, key, count=draws)))
+    z = np.asarray(compute(stx.sample(covariance, key, count=draws)))
     tolerance = 6 * np.max(expected) / np.sqrt(draws)
     np.testing.assert_allclose(z @ z.conj().T / draws, expected, atol=tolerance)
     np.testing.assert_allclose(z @ z.T / draws, 0, atol=tolerance)
@@ -340,8 +340,8 @@ def test_torch_weighted_sample_matches_the_two_seeded_draws(dtype, count):
     if dtype.is_complex:
         factor = factor + 1j * factor.flip((0,))
     key = torch.tensor(17)
-    covariance = 4.0 * sx.diag(diagonal, sx.positive_definite) + 0.25 * sx.low_rank(factor)
-    z = compute(sx.sample(covariance, key, count=count))
+    covariance = 4.0 * stx.diag(diagonal, stx.positive_definite) + 0.25 * stx.low_rank(factor)
+    z = compute(stx.sample(covariance, key, count=count))
 
     left_key, right_key = kernels.split_key(key, count=2)
     columns = () if count is None else (count,)
@@ -357,12 +357,12 @@ def test_torch_weighted_sample_matches_the_two_seeded_draws(dtype, count):
 
 def test_torch_diagonal_plus_low_rank():
     torch = pytest.importorskip("torch")
-    K = sx.diag(torch.tensor(np.asarray(d)), sx.positive_definite) + sx.low_rank(
+    K = stx.diag(torch.tensor(np.asarray(d)), stx.positive_definite) + stx.low_rank(
         torch.tensor(np.asarray(u))
     )
     key = torch.tensor(12)
-    first = sx.compute(sx.sample(K, key, count=draws), limits=sx.Limits(form=0))
+    first = stx.compute(stx.sample(K, key, count=draws), limits=stx.Limits(form=0))
     assert first.ok
-    second = sx.compute(sx.sample(K, key, count=draws), limits=sx.Limits(form=0))
+    second = stx.compute(stx.sample(K, key, count=draws), limits=stx.Limits(form=0))
     assert torch.equal(first.value, second.value)
     covariance_close(first.value.numpy(), np.diag(d) + u @ u.T)

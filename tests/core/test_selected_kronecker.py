@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 
@@ -22,14 +22,14 @@ def test_selected_rectangular_kronecker_and_its_adjoint(backend):
     a = rng.normal(size=(7, 9)) + 1j * rng.normal(size=(7, 9))
     b = rng.normal(size=(11, 8))
     rows, cols = np.array([31, 31, 75, 9]), np.array([70, 2, 70, 19, 50])
-    r, s = sx.select(array(rows), 77), sx.select(array(cols), 72)
+    r, s = stx.select(array(rows), 77), stx.select(array(cols), 72)
     first, second = array(a), array(b)
     if backend == "torch":
         first.requires_grad_(True)
-    op = r @ sx.kron(sx.dense(first), sx.dense(second)) @ s.H
+    op = r @ stx.kron(stx.dense(first), stx.dense(second)) @ s.H
     x, y = rng.normal(size=(5, 2)), rng.normal(size=4)
-    queries = op @ array(x), op.H @ array(y), sx.diagonal(op)
-    plan = sx.plan(queries, limits=sx.Limits(form=0))
+    queries = op @ array(x), op.H @ array(y), stx.diagonal(op)
+    plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert "apply_selected_kronecker" in plan.explain()
     reference = np.kron(a, b)[np.ix_(rows, cols)]
     references = reference @ x, reference.conj().T @ y, np.diag(reference)
@@ -48,11 +48,11 @@ def test_selected_rectangular_kronecker_and_its_adjoint(backend):
 
 def test_selected_kronecker_diagonal_on_a_large_grid():
     indices = jnp.array([300_007, 9, 300_007, 999_899])
-    r = sx.select(indices, 1_000_000)
+    r = stx.select(indices, 1_000_000)
     a = jnp.arange(1000.0)
     b = 1 + a / 100
-    query = sx.diagonal(r @ sx.kron(sx.diag(a), sx.diag(b)) @ r.H)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    query = stx.diagonal(r @ stx.kron(stx.diag(a), stx.diag(b)) @ r.H)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "diagonal_selected_kronecker" in plan.explain()
     answer = plan(query)
     assert answer.ok
@@ -66,20 +66,20 @@ def test_weighted_selection_shares_a_core_with_conditional_samples(complex_value
     d, r, c = weighted_selection(complex_values)
     picks = np.array([0, 1, 1, 2, 1, 0, 2, 2, 0, 2, 1, 0])
     key = jax.random.key(47)
-    diagonal = sx.diag(jnp.asarray(d, dtype=c.dtype), sx.positive_definite)
-    middle = sx.dense(jnp.asarray(c), sx.hermitian)
-    selection = sx.select(jnp.asarray(picks), r.shape[1])
-    matrix = sx.assume(diagonal + selection @ middle @ selection.H, sx.positive_definite)
-    covariance = sx.inv(matrix) if inverse else matrix
+    diagonal = stx.diag(jnp.asarray(d, dtype=c.dtype), stx.positive_definite)
+    middle = stx.dense(jnp.asarray(c), stx.hermitian)
+    selection = stx.select(jnp.asarray(picks), r.shape[1])
+    matrix = stx.assume(diagonal + selection @ middle @ selection.H, stx.positive_definite)
+    covariance = stx.inv(matrix) if inverse else matrix
     b = jnp.sin(jnp.arange(d.size, dtype=d.dtype))
     queries = (
-        sx.solve(matrix, b),
-        sx.logdet(matrix),
-        sx.slogdet(matrix),
-        sx.diagonal(matrix),
-        sx.sample(covariance, key, count=5),
+        stx.solve(matrix, b),
+        stx.logdet(matrix),
+        stx.slogdet(matrix),
+        stx.diagonal(matrix),
+        stx.sample(covariance, key, count=5),
     )
-    plan = sx.plan(queries, limits=sx.Limits(form=c.size))
+    plan = stx.plan(queries, limits=stx.Limits(form=c.size))
     solution, logdet, signed, diag, draw = plan(queries)
     reference = np.diag(d) + r @ c @ r.T
     phase, magnitude = np.linalg.slogdet(reference)
@@ -136,10 +136,10 @@ def test_weighted_noncongruent_update_with_a_singular_rectangular_middle(left_ra
     u = rng.normal(size=(13, left_rank)) + 1j * rng.normal(size=(13, left_rank))
     v = rng.normal(size=(13, right_rank))
     c = np.outer(0.01 * np.arange(1, left_rank + 1), np.arange(1, right_rank + 1))
-    matrix = sx.diag(jnp.asarray(d)) + sx.dense(jnp.asarray(u)) @ sx.dense(c) @ sx.dense(v).H
+    matrix = stx.diag(jnp.asarray(d)) + stx.dense(jnp.asarray(u)) @ stx.dense(c) @ stx.dense(v).H
     b = jnp.arange(d.size) / d.size
-    queries = sx.solve(matrix, b), sx.slogdet(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=4))
+    queries = stx.solve(matrix, b), stx.slogdet(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=4))
     solution, determinant = plan(queries)
     reference = np.diag(d) + u @ c @ v.conj().T
     assert solution.ok and determinant.ok
@@ -158,9 +158,9 @@ def test_selected_kronecker_action_jit_jvp_and_vjp():
     cotangent = jnp.array([0.3j, 1.0, -0.5j, 0.7])
 
     def selected(a):
-        r, s = sx.select(rows, 32), sx.select(cols, 40)
-        op = r @ sx.kron(sx.dense(a), sx.dense(second)) @ s.H
-        return sx.compute(op @ x, limits=sx.Limits(form=0)).value
+        r, s = stx.select(rows, 32), stx.select(cols, 40)
+        op = r @ stx.kron(stx.dense(a), stx.dense(second)) @ s.H
+        return stx.compute(op @ x, limits=stx.Limits(form=0)).value
 
     def dense(a):
         return jnp.kron(a, second)[rows[:, None], cols] @ x
@@ -195,12 +195,12 @@ def _check_weighted_derivatives(complex_values, *, small=False):
     b = jnp.cos(jnp.arange(d.size, dtype=d.dtype))
 
     def structured(t):
-        selection = sx.select(jnp.argmax(r, axis=1), r.shape[1])
-        base = sx.diag((d + 0.1 * t).astype(c.dtype), sx.positive_definite)
-        middle = sx.dense(c + t * delta, sx.hermitian)
-        a = sx.assume(base + selection @ middle @ selection.H, sx.positive_definite)
-        queries = sx.solve(a, b), sx.logdet(a), sx.slogdet(a), sx.diagonal(a)
-        solve, log, signed, diag = sx.compute(queries, limits=sx.Limits(form=c.size))
+        selection = stx.select(jnp.argmax(r, axis=1), r.shape[1])
+        base = stx.diag((d + 0.1 * t).astype(c.dtype), stx.positive_definite)
+        middle = stx.dense(c + t * delta, stx.hermitian)
+        a = stx.assume(base + selection @ middle @ selection.H, stx.positive_definite)
+        queries = stx.solve(a, b), stx.logdet(a), stx.slogdet(a), stx.diagonal(a)
+        solve, log, signed, diag = stx.compute(queries, limits=stx.Limits(form=c.size))
         return solve.value, log.value, signed.value[0], signed.value[1], diag.value
 
     def dense(t):
@@ -233,13 +233,13 @@ def test_conditional_sample_derivative_keeps_the_same_draws(inverse):
     w = jax.random.normal(core_key, (r.shape[1],), dtype=c.dtype)
 
     def sample(t):
-        selection = sx.select(jnp.argmax(r, axis=1), r.shape[1])
-        base = sx.diag((d + t * 0.1).astype(c.dtype), sx.positive_definite)
-        middle = sx.dense(c + t * delta, sx.hermitian)
+        selection = stx.select(jnp.argmax(r, axis=1), r.shape[1])
+        base = stx.diag((d + t * 0.1).astype(c.dtype), stx.positive_definite)
+        middle = stx.dense(c + t * delta, stx.hermitian)
         update = (selection @ middle @ selection.H) * (1 + 0.2 * t)
-        matrix = sx.assume(base + update, sx.positive_definite)
-        covariance = sx.inv(matrix) if inverse else matrix
-        return sx.compute(sx.sample(covariance, key), limits=sx.Limits(form=c.size)).value
+        matrix = stx.assume(base + update, stx.positive_definite)
+        covariance = stx.inv(matrix) if inverse else matrix
+        return stx.compute(stx.sample(covariance, key), limits=stx.Limits(form=c.size)).value
 
     def reference(t):
         scale = jnp.sqrt(d + 0.1 * t)
@@ -276,14 +276,14 @@ def test_torch_weighted_update_gradients():
     b = torch.arange(d.numel(), dtype=d.dtype).to(c.dtype) / d.numel()
     middle = c + t * delta
     weights = d + 0.2 * t
-    selection = sx.select(r.argmax(dim=1), r.shape[1])
-    base = sx.diag(weights.to(c.dtype), sx.positive_definite)
-    a = sx.assume(
-        base + selection @ sx.dense(middle, sx.hermitian) @ selection.H, sx.positive_definite
+    selection = stx.select(r.argmax(dim=1), r.shape[1])
+    base = stx.diag(weights.to(c.dtype), stx.positive_definite)
+    a = stx.assume(
+        base + selection @ stx.dense(middle, stx.hermitian) @ selection.H, stx.positive_definite
     )
     key = torch.tensor(49, dtype=torch.int64)
-    queries = sx.solve(a, b), sx.logdet(a), sx.diagonal(a), sx.sample(sx.inv(a), key)
-    solve, logdet, diag, draw = sx.compute(queries, limits=sx.Limits(form=c.numel()))
+    queries = stx.solve(a, b), stx.logdet(a), stx.diagonal(a), stx.sample(stx.inv(a), key)
+    solve, logdet, diag, draw = stx.compute(queries, limits=stx.Limits(form=c.numel()))
     assert all(answer.ok for answer in (solve, logdet, diag, draw))
     observed = torch.autograd.grad(
         solve.value.real.sum() + logdet.value + diag.value.real.sum() + draw.value.real.sum(),
@@ -307,7 +307,7 @@ def torch_conditional_draw(torch, weights, r, middle, key):
         generator = torch.Generator().manual_seed(int(key))
         return torch.randn(size, dtype=middle.dtype, generator=generator)
 
-    base_key, core_key = sx.kernels.split_key(key, count=2)
+    base_key, core_key = stx.kernels.split_key(key, count=2)
     noise = normal(r.shape[0], base_key)
     core_noise = normal(r.shape[1], core_key)
     whitened = r / weights.sqrt()[:, None]
@@ -336,10 +336,10 @@ def test_grid_indices_keep_unsigned_precision_without_allocating_the_grid(backen
     axis = np.array([[2.0, -0.5], [1.5, 3.0]], dtype=np.float32)
     x = np.array([0.4, 0.2, 0.8], dtype=np.float32)
     with jax.enable_x64(bits == 64):
-        r, s = (sx.select(array(picks), 2 * width) for picks in (rows, cols))
-        grid = sx.kron(sx.identity(width), sx.dense(array(axis)))
-        queries = r @ grid @ s.H @ array(x), sx.diagonal(r @ grid @ r.H)
-        plan = sx.plan(queries, limits=sx.Limits(form=0, memory=1000))
+        r, s = (stx.select(array(picks), 2 * width) for picks in (rows, cols))
+        grid = stx.kron(stx.identity(width), stx.dense(array(axis)))
+        queries = r @ grid @ s.H @ array(x), stx.diagonal(r @ grid @ r.H)
+        plan = stx.plan(queries, limits=stx.Limits(form=0, memory=1000))
         action, diagonal = plan(queries)
     matching = rows[:, None] // 2 == cols // 2
     sample = np.where(matching, axis[rows[:, None] % 2, cols % 2], 0)
@@ -352,13 +352,13 @@ def test_nested_selected_grid_is_solved_in_the_smaller_latent_space():
     weights = np.linspace(1.1, 2, 17)
     a, b = np.linspace(0.4, 1.2, 19), np.linspace(0.7, 1.3, 20)
     picks = np.array([6, 310, 310, 164])
-    latent = sx.select(jnp.asarray(picks), a.size * b.size)
-    grid = sx.kron(sx.diag(a, sx.positive_definite), sx.diag(b, sx.positive_definite))
+    latent = stx.select(jnp.asarray(picks), a.size * b.size)
+    grid = stx.kron(stx.diag(a, stx.positive_definite), stx.diag(b, stx.positive_definite))
     observed = np.arange(weights.size) % picks.size
-    r = sx.select(jnp.asarray(observed), picks.size)
-    matrix = sx.diag(weights, sx.positive_definite) + r @ latent @ grid @ latent.H @ r.H
-    queries = sx.solve(matrix, jnp.asarray(weights)), sx.logdet(matrix), sx.diagonal(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=picks.size**2))
+    r = stx.select(jnp.asarray(observed), picks.size)
+    matrix = stx.diag(weights, stx.positive_definite) + r @ latent @ grid @ latent.H @ r.H
+    queries = stx.solve(matrix, jnp.asarray(weights)), stx.logdet(matrix), stx.diagonal(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=picks.size**2))
     x, log, diagonal = plan(queries)
     grid_dense = np.kron(np.diag(a), np.diag(b))
     mapped = picks[observed]
@@ -372,12 +372,12 @@ def test_nested_selected_grid_is_solved_in_the_smaller_latent_space():
 
 @pytest.mark.parametrize("middle", [np.diag([-2.0, -2.0]), np.array([[0.0, 0.5], [0.0, 0.0]])])
 def test_invalid_positive_definite_promises_are_reported_on_the_small_core(middle):
-    r = sx.select(jnp.arange(8) % 2, 2)
-    covariance = sx.assume(sx.identity(8) + r @ sx.dense(middle) @ r.H, sx.positive_definite)
-    queries = sx.logdet(covariance), sx.sample(covariance, jax.random.key(7))
-    plan = sx.plan(queries, limits=sx.Limits(form=4))
+    r = stx.select(jnp.arange(8) % 2, 2)
+    covariance = stx.assume(stx.identity(8) + r @ stx.dense(middle) @ r.H, stx.positive_definite)
+    queries = stx.logdet(covariance), stx.sample(covariance, jax.random.key(7))
+    plan = stx.plan(queries, limits=stx.Limits(form=4))
     for answer in plan(queries):
-        assert answer.status == sx.Status.VIOLATED
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 
 
@@ -386,10 +386,10 @@ def test_generic_hermitian_weighted_update_logdet():
     u = rng.normal(size=(15, 3))
     c = np.diag([-0.03, 0.02, 0])
     d = np.linspace(1.5, 3.0, u.shape[0])
-    basis = sx.dense(jnp.asarray(u))
-    matrix = sx.diag(d, sx.positive_definite) + basis @ sx.dense(c, sx.hermitian) @ basis.H
-    query = sx.logdet(matrix)
-    plan = sx.plan(query, limits=sx.Limits(form=9))
+    basis = stx.dense(jnp.asarray(u))
+    matrix = stx.diag(d, stx.positive_definite) + basis @ stx.dense(c, stx.hermitian) @ basis.H
+    query = stx.logdet(matrix)
+    plan = stx.plan(query, limits=stx.Limits(form=9))
     assert "logdet_lowrank_update" in plan.explain()
     answer = plan(query)
     assert answer.ok
@@ -399,12 +399,12 @@ def test_generic_hermitian_weighted_update_logdet():
 
 def test_a_weighted_adjoint_can_use_the_dense_sampling_fallback():
     picks = jnp.arange(6) % 2
-    r = sx.select(picks, 2)
+    r = stx.select(picks, 2)
     right = r * jnp.asarray(0.2 + 0j)
     c = jnp.array([1.0, 2.0])
-    covariance = sx.assume(sx.identity(6) + r @ sx.diag(c) @ right.H, sx.positive_definite)
+    covariance = stx.assume(stx.identity(6) + r @ stx.diag(c) @ right.H, stx.positive_definite)
     key = jax.random.key(19)
-    answer = sx.compute(sx.sample(covariance, key), limits=sx.Limits(form=36))
+    answer = stx.compute(stx.sample(covariance, key), limits=stx.Limits(form=36))
     rows = np.eye(2)[picks]
     dense = np.eye(6) + 0.2 * (rows @ np.diag(c) @ rows.T)
     noise = jax.random.normal(key, (6,), dtype=jnp.complex128)

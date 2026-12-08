@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.operators import Operator
 from structax.rules import shapes
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=True)
@@ -25,12 +25,12 @@ def close(actual, expected):
 
 def stencil(kind, n, shift):
     if kind == "sine":
-        return sx.tridiagonal_toeplitz(n, shift, -0.2)
+        return stx.tridiagonal_toeplitz(n, shift, -0.2)
     if kind == "cosine":
-        return sx.reflective_tridiagonal(n, shift, -0.2)
+        return stx.reflective_tridiagonal(n, shift, -0.2)
     if kind == "circulant":
-        return sx.circulant(jnp.full(n, -0.2).at[0].set(shift), sx.hermitian)
-    return sx.dense(shift * jnp.eye(n) + 0.1, sx.hermitian)
+        return stx.circulant(jnp.full(n, -0.2).at[0].set(shift), stx.hermitian)
+    return stx.dense(shift * jnp.eye(n) + 0.1, stx.hermitian)
 
 
 @pytest.mark.slow
@@ -45,17 +45,17 @@ def stencil(kind, n, shift):
 )
 def test_shifted_kronecker_sum_queries(kind, sizes):
     operators = tuple(stencil(kind, n, 2.0 + i) for i, n in enumerate(sizes))
-    a = sx.kron_sum(*operators) + 0.7 * sx.identity(np.prod(sizes))
+    a = stx.kron_sum(*operators) + 0.7 * stx.identity(np.prod(sizes))
     rhs = jnp.cos(jnp.arange(a.shape[0], dtype=float))
     matrix = a.matvec(jnp.eye(a.shape[0]))
     queries = (
-        sx.solve(a, rhs),
-        sx.logdet(a),
-        sx.diagonal(a),
-        sx.diagonal(sx.inv(a)),
-        sx.eigvals(a),
+        stx.solve(a, rhs),
+        stx.logdet(a),
+        stx.diagonal(a),
+        stx.diagonal(stx.inv(a)),
+        stx.eigvals(a),
     )
-    plan = sx.plan(queries, limits=LIMITS)
+    plan = stx.plan(queries, limits=LIMITS)
     assert "separate_axes" in plan.explain()
     results = plan(queries)
     assert all(result.ok for result in results)
@@ -68,10 +68,10 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
     for result, value in zip(results[:-1], expected, strict=True):
         close(result.value, value)
     close(jnp.sort(results[-1].value), jnp.linalg.eigvalsh(matrix))
-    sample = sx.sample(sx.assume(a, sx.positive_definite), jax.random.key(5), count=3)
-    result = sx.compute(sample, limits=LIMITS)
+    sample = stx.sample(stx.assume(a, stx.positive_definite), jax.random.key(5), count=3)
+    result = stx.compute(sample, limits=LIMITS)
     assert result.ok and result.value.shape == (a.shape[0], 3)
-    close(result.value, sx.compute(sample, limits=LIMITS).value)
+    close(result.value, stx.compute(sample, limits=LIMITS).value)
 
 
 def test_joint_weighted_identities_and_repeated_pencil():
@@ -82,31 +82,31 @@ def test_joint_weighted_identities_and_repeated_pencil():
     from structax.rules.core import reduction
 
     @dataclass(frozen=True, repr=False, kw_only=True)
-    class JointTrace(sx.Query):
+    class JointTrace(stx.Query):
         def result(self, properties):
             return (), working_precision(self.operator)
 
     @reduction(JointTrace, forms=lambda a: (shapes.Request(a.factors, shapes.separated),))
-    def joint_trace(a: sx.operators.Kronecker, forms):
+    def joint_trace(a: stx.operators.Kronecker, forms):
         result = 1
         for form in forms[0]:
-            result = result * ask(sx.trace(form))
+            result = result * ask(stx.trace(form))
         return result
 
-    a = sx.dense(jnp.array([[3.0, 0.3], [0.3, 2.0]]), sx.positive_definite)
-    b = sx.dense(jnp.array([[1.0, 0.4], [0.4, 4.0]]), sx.hermitian)
-    for family in ((2 * sx.identity(2), a, a, 3 * sx.identity(2)), (a, b, a, b)):
-        query = JointTrace(operator=sx.kron(*family))
+    a = stx.dense(jnp.array([[3.0, 0.3], [0.3, 2.0]]), stx.positive_definite)
+    b = stx.dense(jnp.array([[1.0, 0.4], [0.4, 4.0]]), stx.hermitian)
+    for family in ((2 * stx.identity(2), a, a, 3 * stx.identity(2)), (a, b, a, b)):
+        query = JointTrace(operator=stx.kron(*family))
         # Only the root trace uses the joint family; its factors use ordinary trace rules.
-        rules = sx.rules.default_rules.extend(joint_trace)
-        plan = sx.plan(query, rules=rules, limits=LIMITS)
+        rules = stx.rules.default_rules.extend(joint_trace)
+        plan = stx.plan(query, rules=rules, limits=LIMITS)
         result = plan(query)
         assert result.ok
         close(result.value, np.prod([np.trace(p.matvec(jnp.eye(2))) for p in family]))
         assert "separate_repeated" in plan.explain() or "separate_with_identity" in plan.explain()
     # A general pencil and an identity need not admit joint diagonalization.
-    with pytest.raises(sx.PlanningError):
-        sx.plan(JointTrace(operator=sx.kron(a, b, sx.identity(2))), rules=rules, limits=LIMITS)
+    with pytest.raises(stx.PlanningError):
+        stx.plan(JointTrace(operator=stx.kron(a, b, stx.identity(2))), rules=rules, limits=LIMITS)
 
 
 @pytest.mark.slow
@@ -115,12 +115,12 @@ def test_separable_differentials(kind):
     sizes = (2, 3, 2)
 
     def operator(theta):
-        return sx.kron_sum(*(stencil(kind, n, theta[i]) for i, n in enumerate(sizes))) + theta[
+        return stx.kron_sum(*(stencil(kind, n, theta[i]) for i, n in enumerate(sizes))) + theta[
             3
-        ] * sx.identity(12)
+        ] * stx.identity(12)
 
     def actual(theta):
-        return sx.compute(sx.logdet(operator(theta)), limits=LIMITS).value
+        return stx.compute(stx.logdet(operator(theta)), limits=LIMITS).value
 
     def expected(theta):
         return jnp.linalg.slogdet(operator(theta).matvec(jnp.eye(12)))[1]
@@ -132,23 +132,25 @@ def test_separable_differentials(kind):
 
 
 def test_builders_validate_structure():
-    for operators in ((), (sx.identity(2),)):
+    for operators in ((), (stx.identity(2),)):
         with pytest.raises(ValueError, match="at least two"):
-            sx.kron_sum(*operators)
+            stx.kron_sum(*operators)
     with pytest.raises(TypeError, match="operator"):
-        sx.kron_sum(sx.identity(2), np.eye(2))
+        stx.kron_sum(stx.identity(2), np.eye(2))
     with pytest.raises(ValueError, match="square"):
-        sx.kron_sum(sx.identity(2), sx.dense(np.ones((2, 3))))
+        stx.kron_sum(stx.identity(2), stx.dense(np.ones((2, 3))))
     for n in (0, -1):
         with pytest.raises(ValueError, match="positive order"):
-            sx.tridiagonal_toeplitz(n)
+            stx.tridiagonal_toeplitz(n)
     with pytest.raises(ValueError, match="rank 0"):
-        sx.tridiagonal_toeplitz(3, np.ones(2), -1.0)
+        stx.tridiagonal_toeplitz(3, np.ones(2), -1.0)
     with pytest.raises(ValueError, match="real coefficients"):
-        sx.tridiagonal_toeplitz(3, 2.0, 1j)
-    assert isinstance(sx.tridiagonal_toeplitz(1), Operator)
-    close(sx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0])
-    close(sx.compute(sx.solve(sx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS).value, [0.5])
+        stx.tridiagonal_toeplitz(3, 2.0, 1j)
+    assert isinstance(stx.tridiagonal_toeplitz(1), Operator)
+    close(stx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0])
+    close(
+        stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS).value, [0.5]
+    )
 
 
 @pytest.mark.parametrize("backend", ("numpy", "torch"))
@@ -165,11 +167,11 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
         eye = np.eye(6)
     coefficients[variable] = parameter
     rhs = eye[:, 0]
-    with jax.enable_x64(x64), sx.use_backend(backend):
-        a = sx.kron_sum(
-            sx.tridiagonal_toeplitz(3, *coefficients), sx.tridiagonal_toeplitz(2, 2.0, -0.1)
-        ) + 0.4 * sx.identity(6)
-        solution, result = sx.compute((sx.solve(a, rhs), sx.logdet(a)), limits=LIMITS)
+    with jax.enable_x64(x64), stx.use_backend(backend):
+        a = stx.kron_sum(
+            stx.tridiagonal_toeplitz(3, *coefficients), stx.tridiagonal_toeplitz(2, 2.0, -0.1)
+        ) + 0.4 * stx.identity(6)
+        solution, result = stx.compute((stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS)
         matrix = a.matvec(eye)
     assert solution.ok and result.ok
     if backend == "torch":
@@ -192,9 +194,9 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
 def test_distinct_stencils_share_one_family(kind):
     a, b = stencil(kind, 3, 2.0), stencil(kind, 3, 3.0)
     c, d = stencil(kind, 4, 4.0), stencil(kind, 4, 5.0)
-    operator = sx.kron(a, c) + 0.4 * sx.kron(b, d) + 0.7 * sx.identity(12)
-    query = sx.solve(operator, jnp.arange(12.0))
-    plan = sx.plan(query, limits=LIMITS)
+    operator = stx.kron(a, c) + 0.4 * stx.kron(b, d) + 0.7 * stx.identity(12)
+    query = stx.solve(operator, jnp.arange(12.0))
+    plan = stx.plan(query, limits=LIMITS)
     assert "separate_axes" in plan.explain()
     close(plan(query).value, jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)))
 
@@ -203,21 +205,21 @@ def test_distinct_stencils_share_one_family(kind):
 @pytest.mark.parametrize("kind", ("sine", "circulant"))
 def test_separable_sample_covariance_and_derivative(kind):
     def operator(theta):
-        return sx.assume(
-            sx.kron_sum(stencil(kind, 2, theta), stencil(kind, 3, 3.0)) + 0.4 * sx.identity(6),
-            sx.positive_definite,
+        return stx.assume(
+            stx.kron_sum(stencil(kind, 2, theta), stencil(kind, 3, 3.0)) + 0.4 * stx.identity(6),
+            stx.positive_definite,
         )
 
     key = jax.random.key(23)
     a = operator(jnp.array(2.0))
-    queries = (sx.solve(a, jnp.ones(6)), sx.sample(a, key, count=16000))
-    plan = sx.plan(queries, limits=LIMITS)
+    queries = (stx.solve(a, jnp.ones(6)), stx.sample(a, key, count=16000))
+    plan = stx.plan(queries, limits=LIMITS)
     solve, draw = plan(queries)
     assert solve.ok and draw.ok
     np.testing.assert_allclose(np.cov(draw.value), a.matvec(jnp.eye(6)), rtol=0.04, atol=0.12)
 
     def sample(theta):
-        return sx.compute(sx.sample(operator(theta), key), limits=LIMITS).value
+        return stx.compute(stx.sample(operator(theta), key), limits=LIMITS).value
 
     theta = jnp.array(2.0)
     direction = jnp.array(0.2)
@@ -237,23 +239,23 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
 
     a = jnp.array([[2.0, 0.3], [0.0, 3.0]])
     b = jnp.array([[3.0, 0.4], [-0.2, 2.0]])
-    operator = sx.kron_sum(sx.dense(a), sx.dense(b))
+    operator = stx.kron_sum(stx.dense(a), stx.dense(b))
     matrix = jnp.kron(a, jnp.eye(2)) + jnp.kron(jnp.eye(2), b)
     rhs = jnp.arange(4.0)
     for query, rule, expected in (
-        (sx.solve(operator, rhs), "sylvester", jnp.linalg.solve(matrix, rhs)),
-        (sx.exp(operator) @ rhs, "exponential_kronecker_sum", expm(matrix) @ rhs),
+        (stx.solve(operator, rhs), "sylvester", jnp.linalg.solve(matrix, rhs)),
+        (stx.exp(operator) @ rhs, "exponential_kronecker_sum", expm(matrix) @ rhs),
     ):
-        plan = sx.plan(query, limits=sx.Limits(form=4))
+        plan = stx.plan(query, limits=stx.Limits(form=4))
         assert rule in plan.explain()
         answer = plan(query)
         assert answer.ok
         close(answer.value, expected)
-    a = sx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
-    operator = sx.kron_sum(a, a)
+    a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
+    operator = stx.kron_sum(a, a)
     rhs = jnp.arange(9.0)
-    query = sx.solve(operator, rhs, method=sx.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10))
-    plan = sx.plan(query, limits=LIMITS)
+    query = stx.solve(operator, rhs, method=stx.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10))
+    plan = stx.plan(query, limits=LIMITS)
     assert "solve_adi" in plan.explain()
     answer = plan(query)
     assert answer.ok

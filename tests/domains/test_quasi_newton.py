@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.curvature import bfgs, bfgs_inverse
 from structax.implicit import BFGS, LBFGS, minimize
 
@@ -48,17 +48,17 @@ def test_compact_history_operator(backend, inverse):
     else:
         convert, extract = (np.asarray if backend == "numpy" else jnp.asarray), np.asarray
     builder = bfgs_inverse if inverse else bfgs
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         op = builder(convert(s), convert(y), scale=scale)
-        assert isinstance(op, sx.Operator)
-        with sx.inspect() as report:
-            answer = sx.compute(sx.apply(op, convert(rhs)), limits=sx.Limits(form=0))
+        assert isinstance(op, stx.Operator)
+        with stx.inspect() as report:
+            answer = stx.compute(stx.apply(op, convert(rhs)), limits=stx.Limits(form=0))
         assert answer.ok and not report.has_form_matrix
         np.testing.assert_allclose(extract(answer.value), expected @ rhs, rtol=1e-12, atol=1e-12)
-        np.testing.assert_allclose(extract(sx.to_dense(op)), expected, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(extract(stx.to_dense(op)), expected, rtol=1e-12, atol=1e-12)
         # The inverse/Hessian scale conventions agree; solves use the existing
         # Woodbury machinery with only a small formation budget.
-        solve = sx.compute(sx.solve(op, convert(rhs)), limits=sx.Limits(form=36))
+        solve = stx.compute(stx.solve(op, convert(rhs)), limits=stx.Limits(form=36))
         assert solve.ok
         np.testing.assert_allclose(extract(solve.value), np.linalg.solve(expected, rhs), atol=1e-10)
         padded = builder(
@@ -77,11 +77,11 @@ def test_history_validation(builder):
         (jnp.ones((2, 1)), 0.0),
     ]:
         answer = jax.jit(
-            lambda y: sx.compute(sx.apply(builder(jnp.ones((2, 1)), y, scale=scale), jnp.ones(2)))
+            lambda y: stx.compute(stx.apply(builder(jnp.ones((2, 1)), y, scale=scale), jnp.ones(2)))
         )(y)
         assert not answer.ok and np.isnan(answer.value).all()
     empty = builder(jnp.zeros((3, 0)), jnp.zeros((3, 0)), scale=2.0)
-    np.testing.assert_allclose(sx.to_dense(empty), 2 * np.eye(3))
+    np.testing.assert_allclose(stx.to_dense(empty), 2 * np.eye(3))
 
 
 def test_history_builder_derivatives():
@@ -91,7 +91,7 @@ def test_history_builder_derivatives():
     direction = jnp.arange(6.0).reshape(3, 2) / 10
 
     def function(y):
-        return sx.compute(sx.apply(bfgs_inverse(s, y), rhs)).value
+        return stx.compute(stx.apply(bfgs_inverse(s, y), rhs)).value
 
     value, tangent = jax.jit(lambda y, dy: jax.jvp(function, (y,), (dy,)))(y, direction)
     epsilon = 1e-5
@@ -140,7 +140,7 @@ def test_jax_quasi_newton_exact_implicit_derivatives(method):
 
 def test_torch_quasi_newton_autograd():
     torch = pytest.importorskip("torch")
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         diagonal = torch.tensor([1.0, 2.0, 4.0], dtype=torch.float64)
         target = torch.tensor([0.3, -0.2, 0.5], dtype=torch.float64)
         rhs = (diagonal * target + target**3).requires_grad_()
@@ -172,9 +172,9 @@ def test_failed_quasi_newton_has_nan_derivatives(backend, kind):
         p, initial = jnp.array(0.0), jnp.zeros(2)
     coefficient = -1 if kind == "nonconvex" else 0 if kind == "singular" else 1
     expected = {
-        "nonconvex": sx.Status.VIOLATED,
-        "singular": sx.Status.UNRESOLVED,
-        "exhausted": sx.Status.NOT_CONVERGED,
+        "nonconvex": stx.Status.VIOLATED,
+        "singular": stx.Status.UNRESOLVED,
+        "exhausted": stx.Status.NOT_CONVERGED,
     }[kind]
 
     def solve(p):
@@ -186,7 +186,7 @@ def test_failed_quasi_newton_has_nan_derivatives(backend, kind):
             max_iterations=0,
         )
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         answer = solve(p)
         assert answer.status == expected
         assert np.isnan(
@@ -211,12 +211,12 @@ def test_structured_hessian_needs_no_dense_formation():
             jnp.zeros_like(c),
             c,
             method=LBFGS(history_size=4),
-            hessian=lambda x, c: sx.diag(d + 3 * x**2),
-            limits=sx.Limits(form=0),
+            hessian=lambda x, c: stx.diag(d + 3 * x**2),
+            limits=stx.Limits(form=0),
             atol=1e-10,
         )
 
-    with sx.inspect() as report:
+    with stx.inspect() as report:
         answer = jax.jit(solve)(c)
         gradient = jax.jit(jax.grad(lambda c: solve(c).value.sum()))(c)
     assert answer.ok and not report.has_form_matrix
@@ -238,10 +238,10 @@ def test_torch_history_autograd():
         )
         @ rhs
     ).sum() / (2 * epsilon)
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         inputs = torch.tensor(y, dtype=torch.float64, requires_grad=True)
         operator = bfgs_inverse(torch.tensor(s), inputs)
-        answer = sx.compute(sx.apply(operator, torch.tensor(rhs)))
+        answer = stx.compute(stx.apply(operator, torch.tensor(rhs)))
         assert answer.ok
         (gradient,) = torch.autograd.grad(answer.value.sum(), inputs)
         np.testing.assert_allclose(
@@ -261,7 +261,7 @@ def test_optimizer_configuration_is_validated(optimizer):
 
 @pytest.mark.parametrize("method", [None, BFGS(), LBFGS(history_size=2)])
 @pytest.mark.parametrize(
-    "curvature,status", [(-1.0, sx.Status.VIOLATED), (0.0, sx.Status.UNRESOLVED)]
+    "curvature,status", [(-1.0, stx.Status.VIOLATED), (0.0, stx.Status.UNRESOLVED)]
 )
 def test_all_minimizers_certify_stationary_initial_points(method, curvature, status):
     objective = lambda x: curvature * (x**2).sum()  # noqa: E731
@@ -288,12 +288,12 @@ def test_structured_minimum_certificate_avoids_spectrum(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("a diagonal Hessian has direct inertia")
 
-    monkeypatch.setattr(sx, "eigvals", forbidden)
+    monkeypatch.setattr(stx, "eigvals", forbidden)
     answer = minimize(
         lambda x: (x**2).sum(),
         jnp.zeros(2),
-        hessian=lambda x: sx.diag(jnp.ones(2) * 2),
-        limits=sx.Limits(form=0),
+        hessian=lambda x: stx.diag(jnp.ones(2) * 2),
+        limits=stx.Limits(form=0),
     )
     assert answer.ok
 
@@ -318,7 +318,7 @@ def test_minimizers_share_tree_and_complex_coordinates(backend, method):
     def solve(p):
         return minimize(objective, initial, p, method=method, max_iterations=5)
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         answer = solve(p)
         assert answer.ok
         if backend == "jax":

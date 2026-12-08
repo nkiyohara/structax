@@ -21,7 +21,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.stats import multivariate_normal
 
-import structax as sx
+import structax as stx
 from structax.distributions import Gaussian
 
 jax.config.update("jax_enable_x64", True)
@@ -29,11 +29,11 @@ rng = np.random.default_rng(0)
 n, k = 200, 5
 d = rng.uniform(1.0, 2.0, n)
 U = rng.standard_normal((n, k)) / 4
-cov = sx.diag(jnp.asarray(d), sx.positive_definite) + sx.low_rank(jnp.asarray(U))
+cov = stx.diag(jnp.asarray(d), stx.positive_definite) + stx.low_rank(jnp.asarray(U))
 mean = jnp.asarray(rng.standard_normal(n))
 x = jnp.asarray(rng.standard_normal((3, n)))  # three events, one per row
 
-model = Gaussian.from_covariance(cov, mean, limits=sx.Limits(form=k * k))
+model = Gaussian.from_covariance(cov, mean, limits=stx.Limits(form=k * k))
 answer = model.log_prob(x)
 
 reference = multivariate_normal(mean, np.diag(d) + U @ U.T).logpdf(np.asarray(x))
@@ -48,7 +48,7 @@ True
 An event is a vector of length $n$. Several events can be the columns of an
 $(n, m)$ array or the rows of an array of shape $(\ldots, n)$; for a square array,
 columns take precedence. `log_prob_queries(x)` returns the queries, so
-`sx.plan(model.log_prob_queries(x)).explain()` shows the plan before it runs.
+`stx.plan(model.log_prob_queries(x)).explain()` shows the plan before it runs.
 
 `from_covariance` and `from_precision` promise the operator positive definite unless
 the rules already infer it. The promise is the user's (see
@@ -61,7 +61,7 @@ definite gives `VIOLATED` and NaN where a Cholesky factorization confirms it.
 `Gaussian.from_precision(P, h)` the canonical form with linear term $h = P\mu$.
 `factor()` factors the operator once and returns a new `Gaussian` that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
-again, as `sx.inspect()` shows.
+again, as `stx.inspect()` shows.
 
 ```python
 import jax
@@ -69,22 +69,22 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.stats import multivariate_normal
 
-import structax as sx
+import structax as stx
 from structax.distributions import Gaussian
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
 a = rng.standard_normal((4, 4))
-A = sx.dense(a @ a.T + 4 * np.eye(4), sx.positive_definite)
-B = sx.diag(jnp.asarray(rng.uniform(1.0, 3.0, 6)), sx.positive_definite)
-P = sx.kron(A, B)  # 24 × 24 precision
+A = stx.dense(a @ a.T + 4 * np.eye(4), stx.positive_definite)
+B = stx.diag(jnp.asarray(rng.uniform(1.0, 3.0, 6)), stx.positive_definite)
+P = stx.kron(A, B)  # 24 × 24 precision
 mean = jnp.asarray(rng.standard_normal(24))
 x = jnp.asarray(rng.standard_normal(24))
 
-model = Gaussian.from_precision(P, mean=mean, limits=sx.Limits(form=0))
+model = Gaussian.from_precision(P, mean=mean, limits=stx.Limits(form=0))
 saved = model.factor()
 for gaussian in (model, saved):
-    with sx.inspect() as report:
+    with stx.inspect() as report:
         variance = gaussian.variance()
         density = gaussian.log_prob(x)
         draws = gaussian.sample(jax.random.key(0), count=4)
@@ -104,11 +104,11 @@ OK (24, 4)
 ```
 
 Without `factor()`, each of the three calls computes the same square root of the
-precision, and `sx.inspect()` reports the repeat with a remedy. With it, they share the
+precision, and `stx.inspect()` reports the repeat with a remedy. With it, they share the
 kept factors.
 
 `factor(serve=...)` names the kinds of query to keep factors for, as in core
-`sx.factor`.
+`stx.factor`.
 
 ## Conditioning on linear observations
 
@@ -128,7 +128,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.distributions import Gaussian
 
 jax.config.update("jax_enable_x64", True)
@@ -140,11 +140,11 @@ y = rng.standard_normal(m)
 mean = rng.standard_normal(n)
 
 prior = Gaussian.from_covariance(
-    sx.diag(jnp.asarray(prior_variance), sx.positive_definite),
+    stx.diag(jnp.asarray(prior_variance), stx.positive_definite),
     jnp.asarray(mean),
-    limits=sx.Limits(form=m * m),
+    limits=stx.Limits(form=m * m),
 )
-posterior = prior.condition(sx.dense(jnp.asarray(H)), jnp.asarray(y), noise=0.1)
+posterior = prior.condition(stx.dense(jnp.asarray(H)), jnp.asarray(y), noise=0.1)
 
 S = np.diag(prior_variance)  # Kalman update, dense
 gain = S @ H.T @ np.linalg.inv(H @ S @ H.T + 0.1 * np.eye(m))
@@ -171,14 +171,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.distributions import Gaussian
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
 a = rng.standard_normal((3, 3))
 covariance = a @ a.T + np.eye(3)
-model = Gaussian.from_covariance(sx.dense(jnp.asarray(covariance)), jnp.ones(3))
+model = Gaussian.from_covariance(stx.dense(jnp.asarray(covariance)), jnp.ones(3))
 
 key = jax.random.key(0)
 draws = model.sample(key, count=100_000).value
@@ -207,7 +207,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.stats import multivariate_t
 
-import structax as sx
+import structax as stx
 from structax.distributions import StudentT
 
 jax.config.update("jax_enable_x64", True)
@@ -215,11 +215,11 @@ rng = np.random.default_rng(4)
 n = 30
 d = rng.uniform(1.0, 2.0, n)
 U = rng.standard_normal((n, 2)) / 3
-scale = sx.diag(jnp.asarray(d), sx.positive_definite) + sx.low_rank(jnp.asarray(U))
+scale = stx.diag(jnp.asarray(d), stx.positive_definite) + stx.low_rank(jnp.asarray(U))
 loc = rng.standard_normal(n)
 x = rng.standard_normal(n)
 
-model = StudentT.from_scale(4.0, scale, loc=jnp.asarray(loc), limits=sx.Limits(form=4))
+model = StudentT.from_scale(4.0, scale, loc=jnp.asarray(loc), limits=stx.Limits(form=4))
 answer = model.log_prob(jnp.asarray(x))
 
 reference = multivariate_t(loc, np.diag(d) + U @ U.T, df=4.0).logpdf(x)
@@ -240,7 +240,7 @@ its threshold returns `VIOLATED`.
 | `mean()` | The mean, using a solve for a Gaussian in canonical form |
 | `variance()` | The diagonal of the covariance |
 | `log_prob(x)` | Log density of each event |
-| `log_prob_queries(x)` | The queries `log_prob` asks, for `sx.plan` |
+| `log_prob_queries(x)` | The queries `log_prob` asks, for `stx.plan` |
 | `sample(key, count=None)` | One draw, or `count` draws as columns |
 | `factor(serve=None)` | A copy that holds the factors of its operator |
 | `condition(H, y, noise=R)` | The posterior `Gaussian` (Gaussian only) |
@@ -272,8 +272,8 @@ Without `count`, sampling returns the same shape as the mean. Marginal variance 
 reported once as `(n,)`, since every channel shares it.
 
 `method` accepts a method or a mapping from query classes to methods, for example
-`{sx.queries.Apply: sx.CG(), sx.queries.LogDet: sx.SLQ(32),
-sx.queries.Diag: sx.XDiag(32)}`. Solves use the application policy, determinants use
+`{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(32),
+stx.queries.Diag: stx.XDiag(32)}`. Solves use the application policy, determinants use
 the determinant policy, and variances use the diagonal policy. Randomized query
 policies require an explicit caller `key=` on `log_prob`, `log_prob_queries`,
 `variance`, and `kl_divergence`; sampling also requires a key. Reusing a key reproduces
@@ -311,7 +311,7 @@ These expressions preserve structure and remain usable with core queries.
 `self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)`.
 
 Conditioning requires exactly one of `noise` and `noise_precision`.
-Either can be an operator, a positive scalar, or `sx.positive(s)`.
+Either can be an operator, a positive scalar, or `stx.positive(s)`.
 A precision operator may have zero diagonal weights to omit observations.
 When the covariance exposes a square root `L`, conditioning uses
 `L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H`; other cases retain the

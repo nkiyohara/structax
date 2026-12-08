@@ -24,7 +24,6 @@ _RULE_MODULES = (
     "closure_updates",
 )
 _HELPERS = {
-    "ResidualAction": "closure_apply",
     "original_action": "closure_apply",
     "diagonal_block_parts": "closure_diag",
 }

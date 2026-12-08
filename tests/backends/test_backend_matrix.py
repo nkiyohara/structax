@@ -21,7 +21,7 @@ from support.support_matrix import DTYPES, _close, _problem
 from support.support_matrix import jax_cpu as jax_cpu
 from support.support_matrix import torch_cpu as torch_cpu
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.backends import backend_of, by_name, providing, use_backend
 from structax.planner.structure import split
@@ -49,15 +49,15 @@ def test_numpy_dispatch_is_explicit():
     with jax.enable_x64(False), use_backend("numpy") as backend:
         assert backend is by_name("numpy") is backend_of(values) is backend_of()
         assert backend in providing("matmul")
-        operator = sx.diag(values)
-        plan = sx.plan(sx.solve(operator, values))
+        operator = stx.diag(values)
+        plan = stx.plan(stx.solve(operator, values))
         assert plan.backend is backend
-        result = plan(sx.solve(operator, values))
+        result = plan(stx.solve(operator, values))
         assert result.ok
         assert isinstance(result.value, np.ndarray) and result.value.dtype == values.dtype
     assert backend_of(values).name == "jax"
     assert by_name("numpy") not in providing("matmul")
-    assert isinstance(sx.compute(sx.apply(sx.diag(values), values)).value, jax.Array)
+    assert isinstance(stx.compute(stx.apply(stx.diag(values), values)).value, jax.Array)
 
 
 def test_numpy_runs_with_no_jax_or_torch_imports():
@@ -75,9 +75,9 @@ class WithoutJaxOrTorch:
 
 sys.meta_path.insert(0, WithoutJaxOrTorch())
 import numpy as np
-import structax as sx
-a = sx.dense(np.array([[3., 1.], [1., 2.]]), sx.positive_definite)
-result = sx.compute(sx.solve(a, np.array([1., 2.])))
+import structax as stx
+a = stx.dense(np.array([[3., 1.], [1., 2.]]), stx.positive_definite)
+result = stx.compute(stx.solve(a, np.array([1., 2.])))
 assert result.ok and isinstance(result.value, np.ndarray)
 np.testing.assert_allclose(result.value, [0, 1], atol=1e-15)
 """,
@@ -92,13 +92,13 @@ def test_numpy_explicit_ad_refusals(numpy_cpu):
     backend = backend_of()
     vector = numpy_cpu.array([1.0, 2.0], "float64")
     for operation in (backend.jvp, backend.vjp, backend.grad, backend.kernels["directional"]):
-        with pytest.raises(sx.Unsupported, match="eager-only.*no automatic differentiation"):
+        with pytest.raises(stx.Unsupported, match="eager-only.*no automatic differentiation"):
             operation(lambda x: x, vector, vector)
-    with pytest.raises(sx.Unsupported, match="eager-only"):
-        jax.jit(lambda x: sx.compute(sx.apply(sx.diag(x), x)).value)(jnp.asarray(vector))
-    a = sx.linear(lambda x: x, (2, 2), vector.dtype)
-    with pytest.raises(sx.Unsupported, match="explicit adjoint"):
-        sx.compute(sx.apply(a.H, vector))
+    with pytest.raises(stx.Unsupported, match="eager-only"):
+        jax.jit(lambda x: stx.compute(stx.apply(stx.diag(x), x)).value)(jnp.asarray(vector))
+    a = stx.linear(lambda x: x, (2, 2), vector.dtype)
+    with pytest.raises(stx.Unsupported, match="explicit adjoint"):
+        stx.compute(stx.apply(a.H, vector))
 
 
 _CORE = (
@@ -123,7 +123,7 @@ _CORE = (
 @pytest.mark.parametrize(("case", "form"), _CORE, ids=[case for case, _ in _CORE])
 def test_numpy_core_solves(numpy_cpu, dtype, case, form):
     query, matrix, rhs = _problem(numpy_cpu, dtype, case)
-    result = sx.compute(query, limits=sx.Limits(form=form))
+    result = stx.compute(query, limits=stx.Limits(form=form))
     assert result.ok
     assert result.value.dtype == np.dtype(dtype)
     _close(result.value, np.linalg.solve(matrix, rhs), dtype)
@@ -146,25 +146,25 @@ def _check_solve(query, result, matrix, rhs, dtype, *, host=np.asarray):
 @pytest.mark.parametrize(
     ("entries", "properties", "status"),
     [
-        ([[1, 2], [2, 1]], (sx.positive_definite,), sx.Status.VIOLATED),
-        ([[1, 2], [2, 4]], (), sx.Status.UNRESOLVED),
+        ([[1, 2], [2, 1]], (stx.positive_definite,), stx.Status.VIOLATED),
+        ([[1, 2], [2, 4]], (), stx.Status.UNRESOLVED),
     ],
 )
 def test_failed_solves_agree(cpu, dtype, entries, properties, status):
-    matrix = sx.dense(cpu.array(entries, dtype), *properties)
+    matrix = stx.dense(cpu.array(entries, dtype), *properties)
     rhs = cpu.array([[1, 2], [3, -1]], dtype)
-    result = sx.compute(sx.solve(matrix, rhs))
+    result = stx.compute(stx.solve(matrix, rhs))
     assert np.all(cpu.host(result.status) == status)
     assert np.isnan(cpu.host(result.value)).all()
     assert cpu.host(result.value).dtype == np.dtype(dtype)
 
 
 def test_iteration_budget_status_agrees(cpu):
-    a = sx.diag(cpu.array([2, 4], "float64"), sx.positive_definite)
+    a = stx.diag(cpu.array([2, 4], "float64"), stx.positive_definite)
     rhs = cpu.array([1, 2], "float64")
-    method = sx.CG(max_iterations=0, preconditioner=None)
-    result = sx.compute(sx.solve(a, rhs, method=method))
-    assert result.status == sx.Status.NOT_CONVERGED
+    method = stx.CG(max_iterations=0, preconditioner=None)
+    result = stx.compute(stx.solve(a, rhs, method=method))
+    assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(cpu.host(result.value)).all()
 
 
@@ -172,8 +172,8 @@ def test_scipy_coo_converts_to_a_numpy_plan(numpy_cpu):
     from structax.interop.scipy import from_scipy
 
     coo = coo_array(([1.0, 2.0, 4.0], ([0, 0, 1], [0, 0, 1])), shape=(2, 2))
-    operator = from_scipy(coo, sx.positive_definite, asarray=np.asarray, static_pattern=True)
-    result = sx.compute(sx.solve(operator, np.array([6.0, 8.0])), limits=sx.Limits(form=0))
+    operator = from_scipy(coo, stx.positive_definite, asarray=np.asarray, static_pattern=True)
+    result = stx.compute(stx.solve(operator, np.array([6.0, 8.0])), limits=stx.Limits(form=0))
     assert result.ok and isinstance(result.value, np.ndarray)
     np.testing.assert_allclose(result.value, [2, 2])
 
@@ -195,13 +195,15 @@ class Case:
 
 def _pseudoinverse(array, data):
     matrix = data([[3, 2, 1], [-1, 4, 2]], [[1, 0, 0], [0, -1, 0]])
-    return Case(sx.pinv(sx.dense(array(matrix))), np.linalg.pinv(matrix), form=6)
+    return Case(stx.pinv(stx.dense(array(matrix))), np.linalg.pinv(matrix), form=6)
 
 
 def _null_space(array, data):
     matrix = data([[3, 2, 1], [-1, 4, 2]], [[1, 0, 0], [0, -1, 0]])
     return Case(
-        sx.null_space(sx.dense(array(matrix))), np.eye(3) - np.linalg.pinv(matrix) @ matrix, form=6
+        stx.null_space(stx.dense(array(matrix))),
+        np.eye(3) - np.linalg.pinv(matrix) @ matrix,
+        form=6,
     )
 
 
@@ -209,7 +211,7 @@ def _tensor_train(array, data):
     a = data([[2, 0.25], [0.5, 3]], [[0, 0.125], [-0.25, 0]])
     b = data([[4, -0.25], [0.125, 5]])
     cores = (array(a[None, ..., None]), array(b[None, ..., None]))
-    return Case(sx.tensor_train(cores).H, np.kron(a, b).conj().T)
+    return Case(stx.tensor_train(cores).H, np.kron(a, b).conj().T)
 
 
 def _semiseparable(array, data):
@@ -217,12 +219,12 @@ def _semiseparable(array, data):
     u = data([[0.5], [-0.25], [0.125], [0.25]], [[0.125], [0], [0.25], [0]])
     v = data([[0.25], [0.125], [0.375], [-0.125]])
     lower = np.tril(u @ v.T, -1)
-    operator = sx.semiseparable(
+    operator = stx.semiseparable(
         array(d),
         array(u),
         array(v),
         None,
-        sx.positive_definite,
+        stx.positive_definite,
         chunk_size=2,
     )
     return Case(operator, np.diag(d) + lower + lower.conj().T, "solve")
@@ -233,19 +235,19 @@ def _block_banded(array, data):
     b = data([[4, -0.25], [0.125, 5]])
     c = data([[0.125, 0.25], [0.125, -0.25]])
     diagonal, lower, upper = np.stack((a, b)), c[None], (-c.T)[None]
-    operator = sx.block_tridiagonal(array(diagonal), array(lower), upper=array(upper))
+    operator = stx.block_tridiagonal(array(diagonal), array(lower), upper=array(upper))
     return Case(operator, np.block([[a, upper[0]], [lower[0], b]]), "solve")
 
 
 def _static_sparse(array, data):
     matrix = data([[4, 1, 0], [1, 5, 2], [0, 2, 6]], [[0, -0.5, 0], [0.5, 0, 0], [0, 0, 0]])
     i, j = np.nonzero(matrix)
-    operator = sx.static_sparse(
+    operator = stx.static_sparse(
         array(matrix[i, j]),
         i,
         j,
         matrix.shape,
-        sx.positive_definite,
+        stx.positive_definite,
     )
     return Case(operator, matrix, "solve")
 
@@ -257,42 +259,42 @@ def _tiled_kernel(array, data):
     def entries(left, right):
         return left[:, None] * right[None, :] + 1
 
-    return Case(sx.tiled_kernel(entries, array(x), array(y), tile_size=2), entries(x, y))
+    return Case(stx.tiled_kernel(entries, array(x), array(y), tile_size=2), entries(x, y))
 
 
 def _convolution(array, data):
     taps = data([0.5, -1, 0.25], [0, 0.125, 0])
     matrix = np.stack([convolve(col, taps, mode="same") for col in np.eye(4)], axis=1)
-    return Case(sx.convolve(array(taps), (4,), boundary="same"), matrix)
+    return Case(stx.convolve(array(taps), (4,), boundary="same"), matrix)
 
 
 def _sylvester(array, data):
     a = data([[3, -1], [1, 3]], [[0.2, 0], [0, -0.1]])
     b = data([[4, -0.6, 0.2], [0.5, 4, 0.25], [0, 0.1, 5]])
-    operator = sx.kron(sx.dense(array(a)), sx.identity(3))
-    operator += sx.kron(sx.identity(2), sx.dense(array(b)).T)
+    operator = stx.kron(stx.dense(array(a)), stx.identity(3))
+    operator += stx.kron(stx.identity(2), stx.dense(array(b)).T)
     return Case(operator, np.kron(a, np.eye(3)) + np.kron(np.eye(2), b.T), "solve", form=9)
 
 
 def _adi(array, data, dtype):
     a, b = data([2, 2]), data([1, 1.5, 2])
-    operator = sx.kron(sx.diag(array(a)), sx.identity(3))
-    operator += sx.kron(sx.identity(2), sx.diag(array(b)))
-    method = sx.ADI(bounds=((2, 2), (1, 2)), rtol=32 * np.finfo(dtype).eps)
+    operator = stx.kron(stx.diag(array(a)), stx.identity(3))
+    operator += stx.kron(stx.identity(2), stx.diag(array(b)))
+    method = stx.ADI(bounds=((2, 2), (1, 2)), rtol=32 * np.finfo(dtype).eps)
     return Case(operator, np.diag((a[:, None] + b).ravel()), "solve", method)
 
 
 def _graph_probing(array, data):
     matrix = data([[3, 1, 0], [0.5, 4, 0.125], [0, -0.25, 5]])
     rows, cols = np.nonzero(matrix)
-    return Case(sx.dense(array(matrix)), matrix, "diagonal", sx.GraphProbing(rows, cols))
+    return Case(stx.dense(array(matrix)), matrix, "diagonal", stx.GraphProbing(rows, cols))
 
 
 def _matrix_function(array, data):
     a = data([[3, 1], [1, 2]], [[0, -0.25], [0.25, 0]])
     values, vectors = np.linalg.eigh(a)
     return Case(
-        sx.sqrt(sx.dense(array(a), sx.positive_definite)),
+        stx.sqrt(stx.dense(array(a), stx.positive_definite)),
         (vectors * np.sqrt(values)) @ vectors.conj().T,
     )
 
@@ -332,15 +334,15 @@ def test_new_operator_matrix(cpu, dtype, build):
     rhs = data(np.linspace(0.5, 2, case.matrix.shape[1]), 0.125)
     b = array(rhs)
     if case.kind == "diagonal":
-        query = sx.diagonal(case.operator, method=case.method)
+        query = stx.diagonal(case.operator, method=case.method)
         expected = np.diag(case.matrix)
     elif case.kind == "solve":
-        query = sx.solve(case.operator, b, method=case.method)
+        query = stx.solve(case.operator, b, method=case.method)
         expected = np.linalg.solve(case.matrix, rhs)
     else:
-        query = sx.apply(case.operator, b)
+        query = stx.apply(case.operator, b)
         expected = case.matrix @ rhs
-    plan = sx.plan(query, limits=sx.Limits(form=case.form))
+    plan = stx.plan(query, limits=stx.Limits(form=case.form))
     if build is _sylvester:
         assert "schur" in {ins.op for ins in plan.program.body}
     result = plan(query)
@@ -360,19 +362,19 @@ def test_new_operator_matrix(cpu, dtype, build):
 @pytest.mark.parametrize("method", ("exact", "lanczos", "lobpcg"))
 def test_eigenpair_residuals(cpu, dtype, method):
     values = np.arange(1, 6, dtype=np.empty((), dtype=dtype).real.dtype)
-    a = sx.diag(cpu.array(values, dtype), sx.positive_definite)
+    a = stx.diag(cpu.array(values, dtype), stx.positive_definite)
     tolerance = 128 * np.finfo(dtype).eps
     options = (
         {}
         if method == "exact"
         else {
-            "method": {"lanczos": sx.Lanczos, "lobpcg": sx.LOBPCG}[method](rtol=tolerance),
+            "method": {"lanczos": stx.Lanczos, "lobpcg": stx.LOBPCG}[method](rtol=tolerance),
             "k": 2,
             "which": "largest",
             "key": cpu.key(7),
         }
     )
-    result = sx.compute(sx.eigenpairs(a, **options), limits=sx.Limits(form=0))
+    result = stx.compute(stx.eigenpairs(a, **options), limits=stx.Limits(form=0))
     assert result.ok, result
     observed, vectors = map(cpu.host, result.value)
     expected = values if method == "exact" else values[::-1][:2]
@@ -386,8 +388,8 @@ def test_singular_triplets_reconstruct(cpu, dtype):
     matrix = np.array([[2, 1, 3], [0.5, 4, -1]], dtype=dtype)
     if np.iscomplexobj(matrix):
         matrix[0, 2] += 0.5j
-    a = sx.dense(cpu.array(matrix, dtype))
-    result = sx.compute(sx.singular_triplets(a))
+    a = stx.dense(cpu.array(matrix, dtype))
+    result = stx.compute(stx.singular_triplets(a))
     assert result.ok
     u, s, v = map(cpu.host, result.value)
     _close(s, np.linalg.svd(matrix, compute_uv=False), dtype)
@@ -396,21 +398,21 @@ def test_singular_triplets_reconstruct(cpu, dtype):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("preconditioner", (sx.Nystrom, sx.PivotedCholesky))
+@pytest.mark.parametrize("preconditioner", (stx.Nystrom, stx.PivotedCholesky))
 def test_keyed_preconditioners(cpu, dtype, preconditioner):
     matrix = np.diag(np.array([9, 7, 5, 3, 2], dtype=dtype))
     matrix[0, 1] = 0.125j if np.iscomplexobj(matrix) else 0.125
     matrix[1, 0] = matrix[0, 1].conj()
     vector = np.linspace(1, 2, len(matrix), dtype=np.empty((), dtype=dtype).real.dtype)
-    rhs, a = cpu.array(vector, dtype), sx.dense(cpu.array(matrix, dtype), sx.positive_definite)
-    options = {"key": cpu.key(9)} if preconditioner is sx.Nystrom else {}
-    method = sx.CG(
+    rhs, a = cpu.array(vector, dtype), stx.dense(cpu.array(matrix, dtype), stx.positive_definite)
+    options = {"key": cpu.key(9)} if preconditioner is stx.Nystrom else {}
+    method = stx.CG(
         rtol=32 * np.finfo(dtype).eps,
         max_iterations=24,
         preconditioner=preconditioner(2, **options),
     )
-    query = sx.solve(a, rhs, method=method)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    query = stx.solve(a, rhs, method=method)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     answer = plan(query)
     assert answer.ok
     _close(cpu.host(answer.value), np.linalg.solve(matrix, vector), dtype)
@@ -422,15 +424,15 @@ def test_keyed_preconditioners(cpu, dtype, preconditioner):
 def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     matrix = np.array([[3, 0], [0, 5], [0, 0]], dtype=dtype)
     b = np.array([1, -2, 3], dtype=dtype)
-    answer = sx.compute(sx.lstsq(sx.dense(matrix), b, method=sx.LSMR()))
+    answer = stx.compute(stx.lstsq(stx.dense(matrix), b, method=stx.LSMR()))
     assert answer.ok
     _close(answer.value, np.linalg.lstsq(matrix, b, rcond=None)[0], dtype)
 
     d = np.arange(2, 6, dtype=np.empty((), dtype=dtype).real.dtype)
-    a = sx.diag(d.astype(dtype), sx.positive_definite)
+    a = stx.diag(d.astype(dtype), stx.positive_definite)
     key = numpy_cpu.key(11)
-    for solve in (None, sx.CG(preconditioner=None)):
-        answer = sx.compute(sx.logdet(a, method=sx.SLQ(3, steps=len(d), solve=solve), key=key))
+    for solve in (None, stx.CG(preconditioner=None)):
+        answer = stx.compute(stx.logdet(a, method=stx.SLQ(3, steps=len(d), solve=solve), key=key))
         assert answer.ok
         _close(answer.value, np.log(d).sum(), dtype)
 
@@ -449,15 +451,15 @@ def test_numpy_random_keys_are_pure(numpy_cpu, dtype):
 def test_numpy_reduced_precision(numpy_cpu):
     d = numpy_cpu.array([3, 5], "float16")
     rhs = numpy_cpu.array([1, -2], "float16")
-    result = sx.compute(sx.solve(sx.diag(d), rhs))
+    result = stx.compute(stx.solve(stx.diag(d), rhs))
     assert result.ok and result.value.dtype == np.float16
     _close(result.value, rhs.astype(float) / d.astype(float), "float16", eps_multiple=1)
     a = numpy_cpu.array([[4, 1], [1, 3]], "float16")
-    with pytest.raises(sx.PlanningError, match="float32 or higher"):
-        sx.compute(sx.solve(sx.dense(a), rhs))
+    with pytest.raises(stx.PlanningError, match="float32 or higher"):
+        stx.compute(stx.solve(stx.dense(a), rhs))
     bfloat16 = pytest.importorskip("ml_dtypes").bfloat16
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):
-        sx.diag(d.astype(bfloat16))
+        stx.diag(d.astype(bfloat16))
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -468,7 +470,7 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     jd, jb = jax_cpu.array(d, dtype), jax_cpu.array(b, dtype)
 
     def solve(d, b):
-        return sx.compute(sx.solve(sx.diag(d), b)).value
+        return stx.compute(stx.solve(stx.diag(d), b)).value
 
     jitted = jax.jit(solve)
     _close(jitted(jd, jb), np.divide(b, d), dtype)
@@ -480,18 +482,18 @@ def test_jax_and_torch_transform_matrix(dtype, request):
 
     torch = torch_cpu.torch
     td, tb = torch_cpu.array(d, dtype), torch_cpu.array(b, dtype)
-    query = sx.solve(sx.diag(td), tb)
-    plan = sx.plan(query)
+    query = stx.solve(stx.diag(td), tb)
+    plan = stx.plan(query)
     _, inputs = split(query)
     torch._dynamo.reset()
     compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*inputs)
-    assert status == sx.Status.OK
+    assert status == stx.Status.OK
     _close(torch_cpu.host(value), np.divide(b, d), dtype)
     _close(torch_cpu.host(torch.func.jvp(solve, (td, tb), (td, tb))[1]), [0, 0], dtype)
     (bar,) = torch.autograd.grad(solve(td, tb.requires_grad_()).real.sum(), (tb,))
     _close(torch_cpu.host(bar), np.reciprocal(np.array(d, float)), dtype)
-    with pytest.raises(sx.Unsupported, match="batched transforms of a plan.*torch"):
+    with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
         torch.func.vmap(solve)(torch.stack((td, td)), torch.stack((tb, -tb)))
 
 
@@ -508,7 +510,7 @@ def test_eigenpair_residuals_smoke(cpu, dtype, method):
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("preconditioner", (sx.Nystrom, sx.PivotedCholesky)), ("dtype", DTYPES))
+    *representative_cases(("preconditioner", (stx.Nystrom, stx.PivotedCholesky)), ("dtype", DTYPES))
 )
 def test_keyed_preconditioners_smoke(cpu, dtype, preconditioner):
     test_keyed_preconditioners(cpu, dtype, preconditioner)

@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.implicit import find_root, minimize
 
 jax.config.update("jax_enable_x64", True)
@@ -15,7 +15,7 @@ jax.config.update("jax_enable_x64", True)
 def arrays(request):
     if request.param == "torch":
         torch = pytest.importorskip("torch")
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             yield torch, lambda x: torch.tensor(x, dtype=torch.float64)
     else:
         yield jnp, lambda x: jnp.asarray(x, dtype=jnp.float64)
@@ -148,7 +148,7 @@ def test_leading_batch_status_isolation(arrays):
         dx = xp.func.jvp(lambda p: solve(p).value["x"], (p,), (xp.ones_like(p),))[1]
         gradient = xp.autograd.grad(answer.value["x"].sum(), p)[0]
     np.testing.assert_array_equal(
-        _numpy(answer.status), [[sx.Status.OK, sx.Status.NOT_CONVERGED]] * 2
+        _numpy(answer.status), [[stx.Status.OK, stx.Status.NOT_CONVERGED]] * 2
     )
     np.testing.assert_array_equal(_numpy(answer.diagnostics.iterations), [[0, 1]] * 2)
     np.testing.assert_allclose(_numpy(answer.value["x"])[:, 0, 0], [2.0, 3.0])
@@ -178,9 +178,9 @@ def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
 
     def jacobian(x, p):
         assert x["a"].shape == (1, 2) and x["b"].shape == ()
-        return sx.diag(array([2.0, 2.0, 3.0]))
+        return stx.diag(array([2.0, 2.0, 3.0]))
 
-    result = find_root(residual, initial, p, jacobian=jacobian, limits=sx.Limits(form=0))
+    result = find_root(residual, initial, p, jacobian=jacobian, limits=stx.Limits(form=0))
     assert result.ok
     np.testing.assert_allclose(_numpy(result.value["a"]), 1.5)
     np.testing.assert_allclose(_numpy(result.value["b"]), 1)

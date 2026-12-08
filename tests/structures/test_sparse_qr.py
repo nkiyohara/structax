@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.structures.sparse_direct import SparseQR, analyze_sparse_qr, static_sparse
 
 jax.config.update("jax_enable_x64", True)
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 
 def design(matrix, **kwargs):
@@ -20,7 +20,7 @@ def design(matrix, **kwargs):
 
 
 def answer(query):
-    return sx.compute(query, limits=LIMITS)
+    return stx.compute(query, limits=LIMITS)
 
 
 def sample(dtype):
@@ -50,10 +50,10 @@ def test_backends(dtype, backend, columns):
         values, b = jnp.asarray(matrix[rows, cols]), jnp.asarray(rhs)
     else:
         values, b = matrix[rows, cols], rhs
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         a = static_sparse(values, rows, cols, matrix.shape)
-        q = sx.lstsq(a, b), sx.apply(sx.pinv(a), b)
-        p = sx.plan(q, limits=LIMITS)
+        q = stx.lstsq(a, b), stx.apply(stx.pinv(a), b)
+        p = stx.plan(q, limits=LIMITS)
         assert sum(i.op == "_sparse_qr_factor" for i in p.program.body) == 1
         for result in p(q):
             assert result.ok
@@ -73,18 +73,18 @@ def test_symbolic_orderings_fill_limits_and_value_independence():
         )
         assert symbolic.nnz <= 6
         assert all(i <= j for i, j in zip(symbolic.rows, symbolic.cols, strict=True))
-        with pytest.raises(sx.Unsupported):
+        with pytest.raises(stx.Unsupported):
             analyze_sparse_qr(design(matrix, ordering=ordering, max_nnz=2))
-        with pytest.raises(sx.Unsupported):
-            analyze_sparse_qr(a, limits=sx.Limits(memory=1))
-        with pytest.raises(sx.PlanningError):
-            sx.plan(sx.lstsq(a, np.ones(5)), limits=sx.Limits(form=0, memory=1))
+        with pytest.raises(stx.Unsupported):
+            analyze_sparse_qr(a, limits=stx.Limits(memory=1))
+        with pytest.raises(stx.PlanningError):
+            stx.plan(stx.lstsq(a, np.ones(5)), limits=stx.Limits(form=0, memory=1))
 
 
 def test_factor_reuse_and_orientations():
     matrix = sample(np.complex128)
     a = design(matrix)
-    saved = sx.factor(a, serve=sx.lstsq, limits=LIMITS)
+    saved = stx.factor(a, serve=stx.lstsq, limits=LIMITS)
     assert isinstance(saved.form, SparseQR)
     for op, expected in (
         (saved, matrix),
@@ -93,8 +93,8 @@ def test_factor_reuse_and_orientations():
         (saved.conj(), matrix.conj()),
     ):
         b = np.arange(op.shape[0], dtype=np.float64)
-        q = sx.lstsq(op, b)
-        p = sx.plan(q, limits=LIMITS)
+        q = stx.lstsq(op, b)
+        p = stx.plan(q, limits=LIMITS)
         assert not any(i.op == "_sparse_qr_factor" for i in p.program.body)
         result = p(q)
         assert result.ok
@@ -102,7 +102,7 @@ def test_factor_reuse_and_orientations():
             result.value, np.linalg.lstsq(expected, b, rcond=None)[0], atol=1e-12
         )
         x = np.arange(op.shape[1], dtype=np.float64)
-        np.testing.assert_allclose(answer(sx.apply(op, x)).value, expected @ x, atol=1e-12)
+        np.testing.assert_allclose(answer(stx.apply(op, x)).value, expected @ x, atol=1e-12)
 
 
 @pytest.mark.parametrize("bad", [0.0, np.nan, np.inf])
@@ -110,13 +110,13 @@ def test_runtime_rank_failure_and_replanning(bad):
     rows, cols = (0, 1, 2, 3), (0, 1, 0, 1)
 
     def query(values):
-        return sx.lstsq(static_sparse(values, rows, cols, (4, 2)), jnp.ones(4))
+        return stx.lstsq(static_sparse(values, rows, cols, (4, 2)), jnp.ones(4))
 
     good = jnp.array([1.0, 2.0, 3.0, 4.0])
-    p = sx.plan(query(good), limits=LIMITS)
+    p = stx.plan(query(good), limits=LIMITS)
     assert p(query(good)).ok
     failed = p(query(good.at[1].set(bad).at[3].set(bad)))
-    assert failed.status in (sx.Status.UNRESOLVED, sx.Status.VIOLATED)
+    assert failed.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)
     assert np.isnan(failed.value).all()
 
 
@@ -131,7 +131,7 @@ def test_jax_implicit_derivatives(pinv, complex_values):
 
     def observed(v, b):
         a = static_sparse(v, rows, cols, matrix.shape)
-        q = sx.apply(sx.pinv(a), b) if pinv else sx.lstsq(a, b)
+        q = stx.apply(stx.pinv(a), b) if pinv else stx.lstsq(a, b)
         return answer(q).value
 
     def reference(v, b):
@@ -166,9 +166,9 @@ def test_torch_implicit_backward(complex_values):
     rows, cols = np.nonzero(matrix)
     v = torch.tensor(matrix[rows, cols], requires_grad=True)
     b = torch.arange(10.0, dtype=torch.float64).reshape(5, 2).to(v.dtype).requires_grad_()
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         a = static_sparse(v, rows, cols, matrix.shape)
-        actual = answer(sx.lstsq(a, b)).value
+        actual = answer(stx.lstsq(a, b)).value
         dense = torch.zeros(matrix.shape, dtype=v.dtype).index_put(
             (torch.tensor(rows), torch.tensor(cols)), v
         )
@@ -185,9 +185,9 @@ def test_ill_conditioned_qr_does_not_form_normal_equations():
     matrix = np.array([[1.0, 1.0], [eps, 0.0], [0.0, eps], [0.0, 0.0]])
     exact = np.array([1.0, -1.0])
     b = matrix @ exact
-    with sx.use_backend("numpy"):
-        q = sx.lstsq(design(matrix), b)
-        p = sx.plan(q, limits=LIMITS)
+    with stx.use_backend("numpy"):
+        q = stx.lstsq(design(matrix), b)
+        p = stx.plan(q, limits=LIMITS)
         result = p(q)
         assert result.ok
         np.testing.assert_allclose(result.value, exact, rtol=5e-15, atol=5e-15)
@@ -202,7 +202,7 @@ def test_square_empty_duplicate_and_disconnected_patterns():
         np.zeros((4, 0)),
         np.zeros((0, 0)),
     ):
-        q = sx.lstsq(design(matrix), np.ones(matrix.shape[0]))
+        q = stx.lstsq(design(matrix), np.ones(matrix.shape[0]))
         result = answer(q)
         assert result.ok
         np.testing.assert_allclose(
@@ -211,7 +211,7 @@ def test_square_empty_duplicate_and_disconnected_patterns():
             atol=1e-12,
         )
     a = static_sparse(np.array([1.0, 2.0, 3.0, 4.0]), (0, 0, 1, 3), (0, 0, 1, 1), (5, 2))
-    result = answer(sx.lstsq(a, np.arange(5.0)))
+    result = answer(stx.lstsq(a, np.arange(5.0)))
     assert result.ok
     np.testing.assert_allclose(result.value, [0.0, 0.6], atol=1e-12)
 
@@ -225,15 +225,15 @@ def test_sparse_fill_nontrivial_permutation_and_joint_sharing():
     assert symbolic.permutation != tuple(range(n))
     assert symbolic.nnz == 2 * n - 1
     rhs = np.arange(matrix.shape[0], dtype=np.float64)
-    q = sx.lstsq(a, rhs), sx.lstsq(a, rhs[:, None] * np.array([[1.0, 2.0]]))
-    p = sx.plan(q, limits=LIMITS)
+    q = stx.lstsq(a, rhs), stx.lstsq(a, rhs[:, None] * np.array([[1.0, 2.0]]))
+    p = stx.plan(q, limits=LIMITS)
     assert sum(i.op == "_sparse_qr_factor" for i in p.program.body) == 1
     for result, target in zip(p(q), (rhs, rhs[:, None] * np.array([[1.0, 2.0]])), strict=True):
         assert result.ok
         np.testing.assert_allclose(
             result.value, np.linalg.lstsq(matrix, target, rcond=None)[0], atol=1e-12
         )
-    saved = sx.factor(a, serve=sx.lstsq, limits=LIMITS)
+    saved = stx.factor(a, serve=stx.lstsq, limits=LIMITS)
     qbasis = saved.form.basis(jnp.eye(n), adjoint=False)
     np.testing.assert_allclose(qbasis.conj().T @ qbasis, np.eye(n), atol=1e-12)
     np.testing.assert_allclose(saved.form.matvec(jnp.eye(n)), matrix, atol=1e-12)
@@ -241,13 +241,13 @@ def test_sparse_fill_nontrivial_permutation_and_joint_sharing():
 
 def test_rank_checks_remain_without_residual_checks():
     matrix = np.ones((5, 2))
-    query = sx.lstsq(design(matrix), np.arange(5.0))
-    result = sx.compute(query, limits=LIMITS, check=False)
-    assert result.status == sx.Status.UNRESOLVED
+    query = stx.lstsq(design(matrix), np.arange(5.0))
+    result = stx.compute(query, limits=LIMITS, check=False)
+    assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
     empty = static_sparse(np.zeros(0), (), (), (5, 2))
-    result = answer(sx.lstsq(empty, np.ones(5)))
-    assert result.status == sx.Status.UNRESOLVED
+    result = answer(stx.lstsq(empty, np.ones(5)))
+    assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
 
 
@@ -258,8 +258,8 @@ def test_constant_ir_size_and_mixed_rhs_precision():
         values = np.linspace(1.0, 3.0, 2 * n).astype(np.float32)
         a = static_sparse(values, rows, cols, (2 * n, n))
         rhs = np.arange(2 * n, dtype=np.float64) * (1 + 2j)
-        query = sx.lstsq(a, rhs)
-        p = sx.plan(query, limits=LIMITS)
+        query = stx.lstsq(a, rhs)
+        p = stx.plan(query, limits=LIMITS)
         counts.append(len(p.program.body))
         result = p(query)
         expected = (values[:n] * rhs[:n] + values[n:] * rhs[n:]) / (
@@ -272,7 +272,7 @@ def test_constant_ir_size_and_mixed_rhs_precision():
 
 def test_pseudoinverse_matrix():
     matrix = sample(np.complex128)
-    inverse = sx.to_dense(sx.pinv(design(matrix)), limits=sx.Limits(form=matrix.size))
+    inverse = stx.to_dense(stx.pinv(design(matrix)), limits=stx.Limits(form=matrix.size))
     np.testing.assert_allclose(inverse, np.linalg.pinv(matrix), atol=1e-12)
 
 

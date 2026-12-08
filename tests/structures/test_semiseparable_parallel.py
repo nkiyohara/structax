@@ -10,14 +10,14 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import jax_parallel, use_backend
 
 ss = importlib.import_module("structax.structures.semiseparable")
 
 scans_backend = importlib.import_module("structax.backends.scans")
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=True)
@@ -79,18 +79,18 @@ def _operator(kind, entries, chunk_size, array=jnp.asarray):
         return tuple(array(x) if x is not None else None for x in values)
 
     if kind == "causal":
-        operator = sx.causal_ssm(*convert(a, v, u, d), **kwargs)
+        operator = stx.causal_ssm(*convert(a, v, u, d), **kwargs)
         side += np.diag(np.sum(u * v, axis=1))
     elif kind in ("lower", "upper"):
-        operator = sx.semiseparable_triangular(*convert(d, u, v, a), lower=lower, **kwargs)
+        operator = stx.semiseparable_triangular(*convert(d, u, v, a), lower=lower, **kwargs)
     elif kind == "mirrored":
         d = d.real.astype(d.dtype)
-        operator = sx.semiseparable(*convert(d, u, v, a), **kwargs)
+        operator = stx.semiseparable(*convert(d, u, v, a), **kwargs)
         side += side.conj().T
     else:
         _, p, q, t, _ = _entries(len(d), u.shape[1] + 1, d.dtype, a is not None, seed=18)
         upper_u, upper_v, upper_transitions = convert(p, q, t)
-        operator = sx.semiseparable(
+        operator = stx.semiseparable(
             *convert(d, u, v, a),
             upper_u=upper_u,
             upper_v=upper_v,
@@ -195,7 +195,7 @@ def test_reassociated_products_outside_working_range(step, state, monkeypatch, s
     a = jnp.array([[1.0], [1.0], [step], [step], [0.0], [0.5], [0.5]])
     u = jnp.ones((8, 1))
     v = jnp.zeros_like(u).at[1, 0].set(state)
-    op = sx.semiseparable_triangular(jnp.zeros(8), u, v, a)
+    op = stx.semiseparable_triangular(jnp.zeros(8), u, v, a)
     rhs = jnp.ones(8)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = op.matvec(rhs)
@@ -223,8 +223,8 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
         return g @ x
 
     def structured(a, b, c, d, x):
-        op = sx.causal_ssm(a, b, c, d, chunk_size=chunk_size)
-        return sx.compute(sx.apply(op, x), limits=LIMITS).value
+        op = stx.causal_ssm(a, b, c, d, chunk_size=chunk_size)
+        return stx.compute(stx.apply(op, x), limits=LIMITS).value
 
     if parallel:
         monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
@@ -258,18 +258,18 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
     y = entries[-1][:, 0]
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
 
-    solved = sx.compute(sx.solve(op, jnp.asarray(y)), limits=LIMITS)
+    solved = stx.compute(stx.solve(op, jnp.asarray(y)), limits=LIMITS)
     assert solved.ok and scans
     _close(solved.value, np.linalg.solve(matrix, y))
 
     scans.clear()
     reg = 0.25
-    normal = sx.assume(op.H @ op + reg * sx.identity(len(y)), sx.positive_definite)
-    rhs = sx.compute(sx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
+    normal = stx.assume(op.H @ op + reg * stx.identity(len(y)), stx.positive_definite)
+    rhs = stx.compute(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
     assert rhs.ok
     scans.clear()
-    method = sx.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
-    solved = sx.compute(sx.solve(normal, rhs.value, method=method), limits=LIMITS)
+    method = stx.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
+    solved = stx.compute(stx.solve(normal, rhs.value, method=method), limits=LIMITS)
     assert solved.ok and scans
     gram = matrix.conj().T @ matrix + reg * np.eye(len(y))
     reference = np.linalg.solve(gram, matrix.conj().T @ y)
@@ -278,14 +278,14 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
 
 def test_proof_is_attached_to_diagonal_apply():
     rule = ss.apply_semiseparable_diagonal
-    assert rule in sx.rules.default_rules
+    assert rule in stx.rules.default_rules
     assert rule.proof == "Structax.Semiseparable.affine_scan_assoc"
     entries = _entries(5, 2, np.float64)
     operator, matrix = _operator("causal", entries, None)
     rhs = entries[-1][:, 0]
-    rules = sx.rules.default_rules.without("apply_leaf")
-    query = sx.apply(operator, rhs)
-    plan = sx.plan(query, limits=LIMITS, rules=rules)
+    rules = stx.rules.default_rules.without("apply_leaf")
+    query = stx.apply(operator, rhs)
+    plan = stx.plan(query, limits=LIMITS, rules=rules)
     assert rule in plan.rules_used
     _close(plan(query).value, matrix @ rhs)
 
@@ -305,7 +305,7 @@ def test_other_cpu_backends(backend, chunk_size, diagonal, monkeypatch):
         entries = _entries(65, 2, np.complex128, diagonal)
         op, matrix = _operator("asymmetric", entries, chunk_size, array)
         rhs = entries[-1]
-        result = sx.compute(sx.apply(op.H, array(rhs)), limits=LIMITS)
+        result = stx.compute(stx.apply(op.H, array(rhs)), limits=LIMITS)
         assert result.ok
         _close(result.value, matrix.conj().T @ rhs)
 
@@ -325,7 +325,7 @@ class WithoutJax:
 
 sys.meta_path.insert(0, WithoutJax())
 import numpy as np
-import structax as sx
+import structax as stx
 from structax.backends import use_backend
 
 with use_backend("numpy"):
@@ -334,8 +334,8 @@ with use_backend("numpy"):
     x = np.ones(65)
     expected = 2 - 0.5 ** np.arange(65)
     for block in (None, 3):
-        op = sx.causal_ssm(a, b, c, chunk_size=block)
-        result = sx.compute(sx.apply(op, x))
+        op = stx.causal_ssm(a, b, c, chunk_size=block)
+        result = stx.compute(stx.apply(op, x))
         assert result.ok and isinstance(result.value, np.ndarray)
         np.testing.assert_allclose(result.value, expected, rtol=0, atol=2e-15)
 assert "jax" not in sys.modules

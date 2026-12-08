@@ -31,21 +31,21 @@ print(len(lean.theorems(Path("lean"))))
 ## The theorems behind a plan
 
 `plan.rules_used` gives each rule of a plan with its theorem and its published source.
-`sx.explain` prints the same names under the rule tree.
+`stx.explain` prints the same names under the rule tree.
 
 ```python
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
 a = rng.standard_normal((4, 4))
-K = sx.dense(jnp.asarray(a @ a.T + np.eye(4)), sx.positive_definite)
+K = stx.dense(jnp.asarray(a @ a.T + np.eye(4)), stx.positive_definite)
 
-plan = sx.plan((sx.solve(K, jnp.ones(4)), sx.logdet(K)))
+plan = stx.plan((stx.solve(K, jnp.ones(4)), stx.logdet(K)))
 for rule in plan.rules_used:
     print(f"{rule.name:18} {rule.proof:34} {rule.reference or ''}".rstrip())
 ```
@@ -71,12 +71,12 @@ from pathlib import Path
 
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax.interop import lean
 
 d, U = jnp.arange(1.0, 7.0), jnp.arange(12.0).reshape(6, 2) / 12
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-plan = sx.plan((sx.solve(K, jnp.ones(6)), sx.logdet(K)))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+plan = stx.plan((stx.solve(K, jnp.ones(6)), stx.logdet(K)))
 proof = lean.proof(plan, Path("lean"))
 print(len(proof.theorems), "theorems cited")
 print(proof.source.split("open scoped Matrix\n\n")[1].split(" :=")[0])
@@ -111,11 +111,11 @@ from pathlib import Path
 
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax.interop import lean
 
-K = sx.diag(jnp.arange(1.0, 7.0)) + sx.low_rank(jnp.arange(12.0).reshape(6, 2) / 12)
-plan = sx.plan((sx.solve(K, jnp.ones(6)), sx.slogdet(K)), limits=sx.Limits(form=4))
+K = stx.diag(jnp.arange(1.0, 7.0)) + stx.low_rank(jnp.arange(12.0).reshape(6, 2) / 12)
+plan = stx.plan((stx.solve(K, jnp.ones(6)), stx.slogdet(K)), limits=stx.Limits(form=4))
 proof = lean.proof(plan, Path("lean"))
 for validation in proof.validations:
     print(validation.declaration, [premise.name for premise in validation.premises])

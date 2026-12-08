@@ -10,7 +10,7 @@ from scipy.sparse import csc_matrix, diags
 from scipy.sparse.linalg import splu
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels as k
 from structax.backends import use_backend
 from structax.ir import Region, ask
@@ -30,11 +30,11 @@ from structax.structures.block_banded import (
     rules,
 )
 
-RULES = sx.rules.default_rules.extend(
-    *(rule for rule in rules if rule not in sx.rules.default_rules)
+RULES = stx.rules.default_rules.extend(
+    *(rule for rule in rules if rule not in stx.rules.default_rules)
 )
 
-NO_FORM = sx.Limits(form=0)
+NO_FORM = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=False)
@@ -66,7 +66,7 @@ def tridiagonal_bands(n, b, *, symmetric=False, seed=47):
 
 
 def plan(query, *, rules=RULES):
-    return sx.plan(query, rules=rules, limits=NO_FORM)
+    return stx.plan(query, rules=rules, limits=NO_FORM)
 
 
 def ok(result):
@@ -106,7 +106,7 @@ def test_rectangular_complex_bands_and_orientations(matrix_rhs):
         rhs = rng.normal(size=shape)
         assert operator.shape == matrix.shape
         assert operator.dtype == matrix.dtype
-        query = sx.apply(operator, rhs)
+        query = stx.apply(operator, rhs)
         np.testing.assert_allclose(ok(plan(query)(query)), matrix @ rhs, atol=2e-14)
         assert operator.norm_bound() >= np.linalg.norm(matrix, ord=2)
     with pytest.raises(ValueError, match="band length"):
@@ -131,8 +131,8 @@ def test_block_bidiagonal_uses_only_the_named_triangle(lower):
         (a.conj(), reference.conj()),
     )
     for operator, matrix in cases:
-        apply = sx.apply(operator, rhs)
-        solve = sx.solve(operator, rhs)
+        apply = stx.apply(operator, rhs)
+        solve = stx.solve(operator, rhs)
         values = plan((apply, solve))((apply, solve))
         np.testing.assert_allclose(ok(values[0]), matrix @ rhs, atol=2e-14)
         np.testing.assert_allclose(ok(values[1]), np.linalg.solve(matrix, rhs), atol=2e-14)
@@ -161,15 +161,15 @@ def test_cholesky_queries_on_a_state_space_precision():
     key = jax.random.key(5)
 
     def workload(diagonal):
-        a = block_tridiagonal(diagonal, lower, sx.positive_definite, upper=None)
+        a = block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
         assert a.H is a
         return (
-            sx.solve(a, rhs),
-            sx.logdet(a),
-            sx.slogdet(a),
-            sx.diagonal(sx.inv(a)),
-            sx.sample(a, key, count=3),
-            sx.sample(sx.inv(a), key, count=3),
+            stx.solve(a, rhs),
+            stx.logdet(a),
+            stx.slogdet(a),
+            stx.diagonal(stx.inv(a)),
+            stx.sample(a, key, count=3),
+            stx.sample(stx.inv(a), key, count=3),
         )
 
     queries = workload(diagonal)
@@ -200,7 +200,7 @@ def test_cholesky_queries_on_a_state_space_precision():
         asymmetric = diagonal.copy()
         asymmetric[0, 0, 1] += perturbation
         for result in planned(workload(asymmetric)):
-            assert result.status == sx.Status.VIOLATED
+            assert result.status == stx.Status.VIOLATED
             values = result.value if isinstance(result.value, tuple) else (result.value,)
             assert all(np.isnan(value).all() for value in values)
 
@@ -208,13 +208,13 @@ def test_cholesky_queries_on_a_state_space_precision():
 def long_workload(n, symmetric):
     b = 4
     bands = tridiagonal_bands(n, b, symmetric=symmetric)
-    properties = (sx.positive_definite,) if symmetric else ()
+    properties = (stx.positive_definite,) if symmetric else ()
     a = block_tridiagonal(bands[1], bands[0], *properties, upper=bands[2])
     rhs = np.linspace(-0.3, 0.8, n * b * 2).reshape(n * b, 2)
-    determinant = sx.logdet(a) if symmetric else sx.logabsdet(a)
-    queries = (sx.solve(a, rhs), determinant, sx.diagonal(sx.inv(a)))
+    determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
+    queries = (stx.solve(a, rhs), determinant, stx.diagonal(stx.inv(a)))
     if symmetric:
-        queries += (sx.sample(a, jax.random.key(59), count=2),)
+        queries += (stx.sample(a, jax.random.key(59), count=2),)
     return bands, queries
 
 
@@ -259,9 +259,11 @@ def test_long_tridiagonal_plans_have_constant_size(n, symmetric):
         draws = jax.random.normal(queries[-1].key, rhs.shape, dtype=jnp.float64)
         expected += (root @ np.asarray(draws),)
     else:
-        with pytest.raises(sx.PlanningError, match="positive_definite"):
+        with pytest.raises(stx.PlanningError, match="positive_definite"):
             plan(
-                sx.sample(block_tridiagonal(bands[1], bands[0], upper=bands[2]), jax.random.key(59))
+                stx.sample(
+                    block_tridiagonal(bands[1], bands[0], upper=bands[2]), jax.random.key(59)
+                )
             )
     separate = tuple(p(q) for p, q in zip(individual, queries, strict=True))
     for together, alone, reference in zip(joint(queries), separate, expected, strict=True):
@@ -275,12 +277,12 @@ def test_plan_resolves_a_deep_instruction_chain():
 
     @reduction(Trace)
     def deep_trace(a: Dense):
-        values = ask(sx.diagonal(a))
+        values = ask(stx.diagonal(a))
         for _ in range(depth):
             values = values + 1
         return k.sum(values)
 
-    query = sx.trace(sx.dense(np.diag([2.0, 3.0])))
+    query = stx.trace(stx.dense(np.diag([2.0, 3.0])))
     planned = plan(query, rules=Rules((deep_trace, closure.diagonal_stored)))
     assert [ins.op for ins in planned.program.body].count("add") == depth
     assert ok(planned(query)) == 5 + 2 * depth
@@ -295,7 +297,7 @@ def test_local_lu_pivots_and_selected_inverse_with_complex_data():
     reference = dense_bands((lower, diagonal, upper), (-1, 0, 1), (4, 4))
     rhs = np.linspace(0.2, 0.8, 8)
     for operator, matrix in ((a, reference), (a.H, reference.conj().T)):
-        queries = sx.solve(operator, rhs), sx.slogdet(operator), sx.diagonal(sx.inv(operator))
+        queries = stx.solve(operator, rhs), stx.slogdet(operator), stx.diagonal(stx.inv(operator))
         planned = plan(queries)
         assert "block_tridiagonal_lu" in names(planned)
         references = (
@@ -305,7 +307,7 @@ def test_local_lu_pivots_and_selected_inverse_with_complex_data():
         )
         for result, expected in zip(planned(queries), references, strict=True):
             np.testing.assert_allclose(ok(result), expected, rtol=2e-13, atol=2e-14)
-        cyclic = sx.solve(operator, rhs, method=CyclicReduction())
+        cyclic = stx.solve(operator, rhs, method=CyclicReduction())
         np.testing.assert_allclose(ok(plan(cyclic)(cyclic)), references[0], atol=2e-14)
 
 
@@ -314,21 +316,21 @@ def test_cholesky_promise_and_unresolved_block_pivot():
     lower = np.ones((1, 1, 1))
     d = np.array([[[1.0]], [[0.5]]])
     for a in (
-        block_tridiagonal(d, lower, sx.positive_definite, upper=None),
-        block_tridiagonal(4 * d, lower, sx.positive_definite, upper=-lower),
+        block_tridiagonal(d, lower, stx.positive_definite, upper=None),
+        block_tridiagonal(4 * d, lower, stx.positive_definite, upper=-lower),
     ):
-        q = sx.solve(a, np.ones(2))
+        q = stx.solve(a, np.ones(2))
         answer = plan(q)(q)
-        assert answer.status == sx.Status.VIOLATED
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
     d[0] = 0
     a = block_tridiagonal(d, lower, upper=lower)
     for method in (None, CyclicReduction()):
-        q = sx.solve(a, np.ones(2), method=method)
+        q = stx.solve(a, np.ones(2), method=method)
         answer = plan(q)(q)
         # The cyclic ordering pivots on the second row, which is nonzero.
         if method is None:
-            assert answer.status == sx.Status.UNRESOLVED
+            assert answer.status == stx.Status.UNRESOLVED
             assert np.isnan(answer.value).all()
         else:
             np.testing.assert_allclose(ok(answer), [0.5, 1])
@@ -351,14 +353,14 @@ def test_cyclic_reduction_against_sequential_and_dense(n, b):
     bands = tridiagonal_bands(n, b, symmetric=n % 2 == 1)
     a = block_tridiagonal(bands[1], bands[0], upper=bands[2])
     if n % 2 == 1:
-        a = sx.assume(a, sx.positive_definite)
+        a = stx.assume(a, stx.positive_definite)
     matrix = dense_bands(bands, (-1, 0, 1), (n, n))
     rhs = np.linspace(-0.7, 0.9, 2 * n * b).reshape(n * b, 2)
-    parallel = sx.solve(a, rhs, method=CyclicReduction())
-    sequential = sx.solve(a, rhs)
+    parallel = stx.solve(a, rhs, method=CyclicReduction())
+    sequential = stx.solve(a, rhs)
     planned = plan(parallel)
     assert "solve_cyclic_reduction" in names(planned)
-    assert "sx.CyclicReduction()" in planned.explain()
+    assert "stx.CyclicReduction()" in planned.explain()
     assert {instruction.op for instruction in planned.program.body}.isdisjoint({"map", "lu"})
     value = ok(planned(parallel))
     np.testing.assert_allclose(value, ok(plan(sequential)(sequential)), rtol=2e-13, atol=2e-14)
@@ -371,13 +373,13 @@ def test_scalar_banded_qr_square_solve():
         np.asarray(x) for x in ([0.5, 0.7, 0.6], [2.0, -4.0, 3.0, -3.0, 5.0], [1.0, 2.0, -1.0, 0.3])
     )
     matrix = sum(np.diag(values, offset) for values, offset in zip(bands, (-2, 0, 1), strict=True))
-    a = sx.banded(bands, (-2, 0, 1))
-    q = sx.solve(a, np.arange(5.0))
+    a = stx.banded(bands, (-2, 0, 1))
+    q = stx.solve(a, np.arange(5.0))
     qr_rules = RULES.without("banded_lu")
     planned = plan(q, rules=qr_rules)
     assert "banded_qr" in names(planned)
     np.testing.assert_allclose(ok(planned(q)), np.linalg.solve(matrix, q.vector), atol=2e-14)
-    factor = sx.factor(a, rules=qr_rules, limits=NO_FORM)
+    factor = stx.factor(a, rules=qr_rules, limits=NO_FORM)
     assert factor.ok
     assert isinstance(factor.form.factors[0], BandedQ)
 
@@ -393,7 +395,7 @@ def test_complex_rectangular_least_squares(wide):
     reference = dense_bands(bands, offsets, (4, 3))
     a, matrix = (base.H, reference.conj().T) if wide else (base, reference)
     rhs = rng.normal(size=(a.shape[0], 2))
-    query = sx.lstsq(a, rhs)
+    query = stx.lstsq(a, rhs)
     planned = plan(query)
     assert "banded_qr" in names(planned)
     expected = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
@@ -410,7 +412,7 @@ def test_periodic_corners_use_woodbury():
     matrix = dense_bands(bands, (-1, 0, 1), (n, n))
     matrix[-b:, :b], matrix[:b, -b:] = corner_lower, corner_upper
     rhs = np.linspace(-0.5, 0.6, n * b)
-    queries = sx.solve(periodic, rhs), sx.slogdet(periodic)
+    queries = stx.solve(periodic, rhs), stx.slogdet(periodic)
     planned = plan(queries)
     assert {"woodbury", "determinant_lemma", "projected_inverse_qr"} <= names(planned)
     solution, determinant = planned(queries)
@@ -429,7 +431,7 @@ def test_border_uses_block_elimination():
     border = bordered_block_banded(base, np.concatenate((rows, corner), axis=1))
     matrix = np.block([[core, rows.T], [rows, corner]])
     rhs = np.linspace(-0.5, 0.6, n * b + 2)
-    queries = sx.solve(border, rhs), sx.slogdet(border)
+    queries = stx.solve(border, rhs), stx.slogdet(border)
     planned = plan(queries)
     assert {"eliminate_block", "projected_inverse_qr"} <= names(planned)
     solution, determinant = planned(queries)
@@ -447,8 +449,8 @@ def test_jax_jit_grad_and_jvp_match_dense(method):
     rhs = jnp.linspace(-1, 1, matrix.shape[0])
 
     def query(t):
-        a = block_tridiagonal(diagonal + t * shift, lower, sx.positive_definite, upper=None)
-        return sx.solve(a, rhs, method=method)
+        a = block_tridiagonal(diagonal + t * shift, lower, stx.positive_definite, upper=None)
+        return stx.solve(a, rhs, method=method)
 
     planned = plan(query(0.0))
 
@@ -472,12 +474,12 @@ def test_jax_direct_query_derivatives_match_dense(symmetric):
     lower, diagonal, upper = map(jnp.asarray, bands)
     matrix = jnp.asarray(dense_bands(bands, (-1, 0, 1), (3, 3)))
     rhs = jnp.linspace(0.1, 1, 12).reshape(6, 2)
-    properties = (sx.positive_definite,) if symmetric else ()
+    properties = (stx.positive_definite,) if symmetric else ()
 
     def queries(t):
         a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, *properties, upper=upper)
-        determinant = sx.logdet(a) if symmetric else sx.logabsdet(a)
-        return sx.solve(a, rhs), determinant, sx.diagonal(sx.inv(a))
+        determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
+        return stx.solve(a, rhs), determinant, stx.diagonal(stx.inv(a))
 
     planned = plan(queries(0.0))
 
@@ -510,8 +512,8 @@ def test_sample_jax_differentiates_the_root_with_the_same_key(inverse):
     noise = jax.random.normal(key, (6,), dtype=matrix.dtype)
 
     def query(t):
-        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, sx.positive_definite, upper=None)
-        return sx.sample(sx.inv(a) if inverse else a, key)
+        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, stx.positive_definite, upper=None)
+        return stx.sample(stx.inv(a) if inverse else a, key)
 
     planned = plan(query(0.0))
 
@@ -557,13 +559,13 @@ def test_block_scans_across_backends(backend, n, dtype):
                 if symmetric:
                     upper = lower.swapaxes(-1, -2).conj()
             bands = tuple(x.astype(dtype) for x in (lower, diagonal, upper))
-            properties = (sx.positive_definite,) if symmetric else ()
+            properties = (stx.positive_definite,) if symmetric else ()
             a = block_tridiagonal(
                 array(bands[1]), array(bands[0]), *properties, upper=array(bands[2])
             )
             rhs = np.linspace(0.1, 1.0, 2 * n * width, dtype=dtype).reshape(n * width, 2)
-            determinant = sx.logdet(a) if symmetric else sx.logabsdet(a)
-            queries = (sx.solve(a, array(rhs)), determinant, sx.diagonal(sx.inv(a)))
+            determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
+            queries = (stx.solve(a, array(rhs)), determinant, stx.diagonal(stx.inv(a)))
             matrix = dense_bands(bands, (-1, 0, 1), (n, n))
             expected = (
                 np.linalg.solve(matrix, rhs),
@@ -571,8 +573,8 @@ def test_block_scans_across_backends(backend, n, dtype):
                 np.linalg.inv(matrix).diagonal(),
             )
             if symmetric:
-                queries += (sx.sample(a, key, count=2),)
-                noise = sx.sample(sx.identity(n * width, dtype=np.dtype(dtype)), key, count=2)
+                queries += (stx.sample(a, key, count=2),)
+                noise = stx.sample(stx.identity(n * width, dtype=np.dtype(dtype)), key, count=2)
                 expected += (np.linalg.cholesky(matrix) @ np.asarray(ok(plan(noise)(noise))),)
             for result, reference in zip(plan(queries)(queries), expected, strict=True):
                 np.testing.assert_allclose(ok(result), reference, rtol=rtol, atol=rtol)
@@ -585,22 +587,22 @@ def test_pytorch_cpu_block_routes():
     bands = tridiagonal_bands(n, b, symmetric=True)
     matrix = torch.tensor(dense_bands(bands, (-1, 0, 1), (n, n)))
     lower, diagonal, upper = tuple(torch.tensor(array) for array in bands)
-    a = block_tridiagonal(diagonal, lower, sx.positive_definite, upper=None)
+    a = block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
     rhs = torch.linspace(-0.2, 0.9, n * b, dtype=matrix.dtype)
     key = torch.tensor(82, dtype=torch.int64)
     queries = (
-        sx.solve(a, rhs),
-        sx.solve(a, rhs, method=CyclicReduction()),
-        sx.solve(block_tridiagonal(diagonal, lower, upper=upper * 0.5), rhs),
-        sx.lstsq(a, rhs),
-        sx.diagonal(sx.inv(a)),
-        sx.logdet(a),
-        sx.sample(a, key),
-        sx.sample(sx.inv(a), key),
+        stx.solve(a, rhs),
+        stx.solve(a, rhs, method=CyclicReduction()),
+        stx.solve(block_tridiagonal(diagonal, lower, upper=upper * 0.5), rhs),
+        stx.lstsq(a, rhs),
+        stx.diagonal(stx.inv(a)),
+        stx.logdet(a),
+        stx.sample(a, key),
+        stx.sample(stx.inv(a), key),
     )
     changed = torch.tensor(dense_bands((bands[0], bands[1], bands[2] * 0.5), (-1, 0, 1), (n, n)))
     solution = torch.linalg.solve(matrix, rhs)
-    noise_query = sx.sample(sx.identity(n * b, dtype=diagonal.dtype), key)
+    noise_query = stx.sample(stx.identity(n * b, dtype=diagonal.dtype), key)
     noise = ok(plan(noise_query)(noise_query))
     root = torch.linalg.cholesky(matrix)
     expected = (
@@ -621,7 +623,7 @@ def test_pytorch_cpu_block_routes():
     periodic = periodic_block_tridiagonal(lower, diagonal, upper, corner_lower, corner_upper)
     matrix[-b:, :b], matrix[:b, -b:] = corner_lower, corner_upper
     torch.testing.assert_close(periodic.matvec(rhs), matrix @ rhs)
-    query = sx.solve(periodic, rhs)
+    query = stx.solve(periodic, rhs)
     torch.testing.assert_close(ok(plan(query)(query)), torch.linalg.solve(matrix, rhs))
 
 
@@ -692,7 +694,7 @@ def test_exports_and_rule_inventory_are_preserved():
         "derivative": 1,
         "rewrite": 1,
     }
-    assert all(rule in sx.default_rules for rule in rules)
+    assert all(rule in stx.default_rules for rule in rules)
 
 
 @pytest.mark.parametrize("backend", ("numpy", "jax"))
@@ -711,16 +713,16 @@ def test_solve_logdet_and_cyclic_reduction(backend, positive):
         matrix[2 * i : 2 * i + 2, 2 * i + 2 : 2 * i + 4] = up
     rhs = rng.normal(size=(10, 2))
     with jax.enable_x64(), use_backend(backend):
-        properties = (sx.positive_definite,) if positive else ()
+        properties = (stx.positive_definite,) if positive else ()
         operator = block_tridiagonal(
             convert(diagonal), convert(lower), *properties, upper=convert(upper)
         )
         queries = (
-            sx.solve(operator, convert(rhs)),
-            sx.solve(operator, convert(rhs), method=CyclicReduction()),
-            sx.logdet(operator) if positive else sx.slogdet(operator),
+            stx.solve(operator, convert(rhs)),
+            stx.solve(operator, convert(rhs), method=CyclicReduction()),
+            stx.logdet(operator) if positive else stx.slogdet(operator),
         )
-        plan = sx.plan(queries, limits=sx.Limits(form=0))
+        plan = stx.plan(queries, limits=stx.Limits(form=0))
         assert "solve_cyclic_reduction" in {r.name for r in plan.rules_used}
         results = plan(queries)
         assert all(np.all(np.asarray(r.ok)) for r in results)
@@ -744,8 +746,8 @@ def test_bordered_block_banded_solve_and_determinant(backend):
     with jax.enable_x64(), use_backend(backend):
         operator = block_tridiagonal(convert(main[:, None, None]), convert(off[:, None, None]))
         bordered = bordered_block_banded(operator, convert(border), boundary_block=convert(corner))
-        queries = sx.solve(bordered, convert(rhs)), sx.slogdet(bordered)
-        plan = sx.plan(queries, limits=sx.Limits(form=0))
+        queries = stx.solve(bordered, convert(rhs)), stx.slogdet(bordered)
+        plan = stx.plan(queries, limits=stx.Limits(form=0))
         assert "eliminate_block" in {r.name for r in plan.rules_used}
         solution, determinant = plan(queries)
         assert np.all(solution.ok) and np.all(determinant.ok)

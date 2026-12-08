@@ -24,7 +24,7 @@ from support.structures import (
     wide_sum,
 )
 
-import structax as sx
+import structax as stx
 from structax.checks import tolerance
 from structax.fields import array_leaves
 from structax.operators import Sum, operators_in
@@ -39,13 +39,13 @@ jax.config.update("jax_enable_x64", True)
 
 SEEDS = range(int(os.environ.get("STRUCTAX_FUZZ", 40)))
 
-REFUSALS = (sx.PlanningError, sx.Unsupported, sx.SearchBudgetExceeded)
+REFUSALS = (stx.PlanningError, stx.Unsupported, stx.SearchBudgetExceeded)
 
 
 def answer_or_refusal(query, **options):
     """The answer, or None for a refusal that states a reason. Any other exception fails."""
     try:
-        return sx.compute(query, **options)
+        return stx.compute(query, **options)
     except REFUSALS as refusal:
         assert str(refusal).strip(), "a refusal must say why"
         return None
@@ -57,7 +57,7 @@ def answer_or_refusal(query, **options):
 )
 def test_every_answer_is_right_or_refused(seed):
     sample = random_sample(seed, complex_=seed % 4 == 3)
-    _compare_answers(sample, sx.Limits())
+    _compare_answers(sample, stx.Limits())
 
 
 @pytest.mark.slow
@@ -66,7 +66,7 @@ def test_every_answer_is_right_or_refused(seed):
 )
 def test_new_structures_against_dense(seed):
     sample = structured_sample(seed)
-    _compare_answers(sample, sx.Limits(form=sample.dense.size), require_ok=True)
+    _compare_answers(sample, stx.Limits(form=sample.dense.size), require_ok=True)
 
 
 def _compare_answers(sample, limits, *, require_ok=False):
@@ -74,7 +74,7 @@ def _compare_answers(sample, limits, *, require_ok=False):
         try:
             query = ask(sample.operator)
             if require_ok:
-                answer = sx.compute(query, limits=limits)
+                answer = stx.compute(query, limits=limits)
             else:
                 answer = answer_or_refusal(query, limits=limits)
         except Exception as error:
@@ -114,7 +114,7 @@ def test_the_same_structure_gives_the_same_plan(seed):
     rebuilt = random_sample(seed)
     for name, (ask, _) in sample.queries.items():
         try:
-            first = sx.plan(ask(sample.operator))
+            first = stx.plan(ask(sample.operator))
         except REFUSALS:
             continue
         structure, _ = split(ask(rebuilt.operator))
@@ -130,7 +130,7 @@ def _reports():
         wide_sum(0, 2),
     ):
         names = ("solve", "logdet") if sample.seed == 0 else ("apply", "trace")
-        plan = sx.plan([sample.queries[name][0](sample.operator) for name in names])
+        plan = stx.plan([sample.queries[name][0](sample.operator) for name in names])
         print(plan.explain(), plan.cost(), sep="\n")
 
 
@@ -183,12 +183,12 @@ def test_forward_and_reverse_mode_are_transposes(seed):
         values = list(slots)
         for i, x in zip(floating, inputs, strict=True):
             values[i] = x
-        return sx.compute(join(structure, values)).value
+        return stx.compute(join(structure, values)).value
 
     directions = tuple(map(draw, points))
     where = f"{name} of {sample.describe()}"
     try:
-        answer = sx.compute(query)
+        answer = stx.compute(query)
     except REFUSALS as err:
         assert str(err).strip(), where
         return
@@ -232,7 +232,7 @@ def test_forward_and_reverse_mode_are_transposes(seed):
 def test_most_samples_plan():
     """A fuzzer that is mostly refused tests little: at least three quarters of the
     queries asked must plan."""
-    cases = ((random_sample(seed, complex_=seed % 4 == 3), sx.Limits()) for seed in SEEDS)
+    cases = ((random_sample(seed, complex_=seed % 4 == 3), stx.Limits()) for seed in SEEDS)
     passed, total = _plan_counts("default", cases)
     assert 4 * passed >= 3 * total
 
@@ -256,11 +256,11 @@ def _sampled_compositions(sample, limits):
         if any(part.shape[0] != part.shape[1] for part in parts):
             continue
         for part in parts:
-            draw = answer_or_refusal(sx.sample(part, key), limits=limits)
+            draw = answer_or_refusal(stx.sample(part, key), limits=limits)
             if draw is None or not draw.ok:
                 break
         else:
-            draw = sx.compute(sx.sample(covariance, key), limits=limits)
+            draw = stx.compute(stx.sample(covariance, key), limits=limits)
             assert draw.ok, (sample.describe(), covariance, draw.status)
             yield kind
 
@@ -272,9 +272,9 @@ def _plan_counts(stratum, cases):
         for ask, _ in sample.queries.values():
             total += 1
             try:
-                plan = sx.plan(ask(sample.operator), limits=limits)
+                plan = stx.plan(ask(sample.operator), limits=limits)
             except REFUSALS as err:
-                reasons = err.missing if isinstance(err, sx.PlanningError) else (str(err),)
+                reasons = err.missing if isinstance(err, stx.PlanningError) else (str(err),)
                 assert reasons, sample.describe()
                 refusals[reasons[0]] += 1
             else:
@@ -289,10 +289,10 @@ def _plan_counts(stratum, cases):
 
 def _case(stratum, seed):
     if stratum == "structural":
-        return random_sample(seed, complex_=seed % 4 == 3), sx.Limits(form=0)
+        return random_sample(seed, complex_=seed % 4 == 3), stx.Limits(form=0)
     sample = deep_sample(seed, complex_=(seed // 2) % 3 == 0)
     entries = max((a.size for a in array_leaves(sample.operator)), default=0)
-    return sample, sx.Limits(form=entries)
+    return sample, stx.Limits(form=entries)
 
 
 @pytest.mark.slow
@@ -317,10 +317,10 @@ def test_planning_scales_with_the_number_of_terms(terms):
     sample = wide_sum(terms, terms)
     for _, (ask, _) in sample.queries.items():
         try:
-            sx.plan(ask(sample.operator))
-        except sx.SearchBudgetExceeded:
+            stx.plan(ask(sample.operator))
+        except stx.SearchBudgetExceeded:
             raise
-        except (sx.PlanningError, sx.Unsupported) as err:
+        except (stx.PlanningError, stx.Unsupported) as err:
             assert str(err).strip(), sample.describe()
 
 
@@ -334,12 +334,12 @@ def test_a_broken_requirement_is_never_ok(seed):
         query = ask(sample.operator)
         where = (
             f"{corruption}\n{sample.describe()}\nq = sample.queries[{name!r}][0](K)\n"
-            "sx.compute(q, limits=sx.Limits(form=0))"
+            "stx.compute(q, limits=stx.Limits(form=0))"
         )
-        plan = sx.plan(query, limits=sx.Limits(form=0))
+        plan = stx.plan(query, limits=stx.Limits(form=0))
         answer = plan(query)
         value = np.asarray(answer.value)
-        assert np.all(np.asarray(answer.status) != sx.Status.OK), where
+        assert np.all(np.asarray(answer.status) != stx.Status.OK), where
         assert value.dtype == plan.program.results[0].value.dtype, where
         if value.dtype.kind in "biu":
             assert np.all(value == 0), where

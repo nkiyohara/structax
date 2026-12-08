@@ -13,8 +13,8 @@ same discrete sine transform, so both axes share one eigenbasis: the solve and t
 determinant cost a few fast transforms and a division. How you store $T$ decides whether
 Structax can use that.
 
-**You'll use:** `sx.tridiagonal_toeplitz`, `sx.kron_sum`, `sx.banded` and
-`sx.static_sparse` ([Operators and queries](../guide/operators-and-queries.md)); planning
+**You'll use:** `stx.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded` and
+`stx.static_sparse` ([Operators and queries](../guide/operators-and-queries.md)); planning
 errors and `Limits` ([Planning and limits](../guide/planning-and-limits.md)); and
 `plan.verified` ([Results and failures](../guide/results-and-failures.md)).
 
@@ -28,17 +28,17 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 255
 h = 1.0 / (n + 1)
-T = sx.tridiagonal_toeplitz(n, 2.0 / h**2, -1.0 / h**2)
-K = sx.kron_sum(T, T)
+T = stx.tridiagonal_toeplitz(n, 2.0 / h**2, -1.0 / h**2)
+K = stx.kron_sum(T, T)
 f = jnp.asarray(np.random.default_rng(0).standard_normal(n * n))
 
-queries = sx.solve(K, f), sx.logdet(K)
-plan = sx.plan(queries, limits=sx.Limits(form=0))
+queries = stx.solve(K, f), stx.logdet(K)
+plan = stx.plan(queries, limits=stx.Limits(form=0))
 u, logdet = plan(queries)
 print(plan.explain(brief=True))
 print(plan.verified)
@@ -97,44 +97,44 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 255
 main, off = np.full(n, 2.0), np.full(n - 1, -1.0)
-T = sx.banded((off, main, off), (-1, 0, 1), sx.positive_definite)
-K = sx.kron_sum(T, T)
+T = stx.banded((off, main, off), (-1, 0, 1), stx.positive_definite)
+K = stx.kron_sum(T, T)
 f = jnp.asarray(np.random.default_rng(0).standard_normal(n * n))
 
 try:
-    sx.plan(sx.solve(K, f), limits=sx.Limits(form=0))
-except sx.PlanningError as error:
+    stx.plan(stx.solve(K, f), limits=stx.Limits(form=0))
+except stx.PlanningError as error:
     print(error)
-u = sx.compute(sx.solve(K, f), limits=sx.Limits(form=n * n))
+u = stx.compute(stx.solve(K, f), limits=stx.Limits(form=n * n))
 ```
 
 ```text
 cannot answer  solve(K, y)
   at       K.terms[0].factors[0], K.terms[0].factors[1]
   missing  pencil: forming the matrix needs 65025 entries; the limit is 0
-  options  limits=sx.Limits(form=65025)
-           limits=sx.Limits(form=4228250625)
-           sx.solve(K, y, method=sx.BiCGSTAB())
-           sx.solve(K, y, method=sx.Chebyshev())
-           sx.solve(K, y, method=sx.FlexibleCG())
-           sx.solve(K, y, method=sx.FlexibleGMRES())
-           sx.solve(K, y, method=sx.BlockCG())
-           sx.solve(K, y, method=sx.BlockGMRES())
-           sx.solve(K, y, method=sx.CG())
-           sx.solve(K, y, method=sx.MINRES())
-           sx.solve(K, y, method=sx.GMRES())
+  options  limits=stx.Limits(form=65025)
+           limits=stx.Limits(form=4228250625)
+           stx.solve(K, y, method=stx.BiCGSTAB())
+           stx.solve(K, y, method=stx.Chebyshev())
+           stx.solve(K, y, method=stx.FlexibleCG())
+           stx.solve(K, y, method=stx.FlexibleGMRES())
+           stx.solve(K, y, method=stx.BlockCG())
+           stx.solve(K, y, method=stx.BlockGMRES())
+           stx.solve(K, y, method=stx.CG())
+           stx.solve(K, y, method=stx.MINRES())
+           stx.solve(K, y, method=stx.GMRES())
 ```
 
 **What Structax did.** With room to form one $n \times n$ factor
 (`Limits(form=n * n)`), it forms $T$ once, takes its symmetric eigendecomposition and
 separates both axes with it: $O(n^3)$ once, then $O(n^3)$ per solve through two
 dense $n \times n$ products, still far from the $O(n^6)$ of a dense solve. Storing $T$
-with `sx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
+with `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
 
 ??? success "The same by hand, with SciPy's DST-I"
 
@@ -161,7 +161,7 @@ import jax.numpy as jnp
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 30
@@ -171,18 +171,20 @@ f = jnp.asarray(np.random.default_rng(0).standard_normal(n * n))
 
 
 def laplacian(values, ordering="nested_dissection"):
-    return sx.static_sparse(values, L.row, L.col, L.shape, sx.positive_definite, ordering=ordering)
+    return stx.static_sparse(
+        values, L.row, L.col, L.shape, stx.positive_definite, ordering=ordering
+    )
 
 
 def queries(values):
     K = laplacian(values)
-    return sx.solve(K, f), sx.logdet(K), sx.diagonal(sx.inv(K))
+    return stx.solve(K, f), stx.logdet(K), stx.diagonal(stx.inv(K))
 
 
 for ordering in ("natural", "amd", "nested_dissection"):
-    print(ordering, sx.analyze_sparse(laplacian(L.data, ordering)).nnz)
+    print(ordering, stx.analyze_sparse(laplacian(L.data, ordering)).nnz)
 
-compute = jax.jit(lambda values: sx.compute(queries(values), limits=sx.Limits(form=0)))
+compute = jax.jit(lambda values: stx.compute(queries(values), limits=stx.Limits(form=0)))
 u, logdet, variances = compute(jnp.asarray(L.data))
 ```
 

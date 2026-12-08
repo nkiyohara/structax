@@ -9,7 +9,7 @@ from math import prod
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..kernels import Work
-from ..rules.core import Joint
+from ..queries import Joint
 from .assemble import LimitExceeded, assemble, exceeds_work_limits
 from .goals import Candidate, Form, Goal, Graph, with_selected_methods
 

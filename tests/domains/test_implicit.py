@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
-from structax.implicit import _norm, find_root, minimize
+import structax as stx
+from structax.implicit import find_root, minimize
+from structax.implicit._solvers import _norm
 
 jax.config.update("jax_enable_x64", True)
 
@@ -21,7 +22,7 @@ def test_scalar_root_and_implicit_derivatives():
         return find_root(residual, jnp.array([0.1]), theta, atol=1e-13)
 
     answer = jax.jit(solve)(4.0)
-    assert isinstance(answer, sx.Result)
+    assert isinstance(answer, stx.Result)
     assert answer.ok
     assert answer.diagnostics.residual_norm <= 1e-13
     assert 0 < answer.diagnostics.iterations < 50
@@ -58,7 +59,7 @@ def test_default_jacobian_accepts_pytree_parameters():
 
 
 def test_empty_vector_is_already_a_root():
-    answer = find_root(lambda x: x, jnp.empty(0), limits=sx.Limits(form=0))
+    answer = find_root(lambda x: x, jnp.empty(0), limits=stx.Limits(form=0))
     assert answer.ok and answer.value.shape == (0,)
     assert answer.diagnostics.iterations == 0
     assert answer.diagnostics.residual_norm == 0
@@ -94,7 +95,7 @@ def test_nonsymmetric_banded_root_and_transpose_under_jit():
         return _tridiagonal_action(x, diagonal, lower, upper) + cubic * x**3 - rhs
 
     def jacobian(x, rhs, cubic):
-        return sx.banded((diagonal + 3 * cubic * x**2, lower, upper), (0, -1, 1))
+        return stx.banded((diagonal + 3 * cubic * x**2, lower, upper), (0, -1, 1))
 
     def solve(rhs, cubic):
         return find_root(
@@ -103,7 +104,7 @@ def test_nonsymmetric_banded_root_and_transpose_under_jit():
             rhs,
             cubic,
             jacobian=jacobian,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         )
 
@@ -141,7 +142,7 @@ def test_nonsymmetric_banded_root_and_transpose_under_jit():
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "method",
-    [sx.CG(rtol=1e-13, preconditioner=None), sx.GMRES(rtol=1e-13, preconditioner=None)],
+    [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
     ids=["cg", "gmres"],
 )
 def test_sparse_root_uses_named_iteration_under_form_limit(method):
@@ -159,7 +160,7 @@ def test_sparse_root_uses_named_iteration_under_form_limit(method):
 
     def jacobian(x, rhs):
         entries = jnp.concatenate((diagonal + 3 * cubic * x**2, off, off))
-        return sx.sparse(entries, rows, cols, (n, n), sx.positive_definite)
+        return stx.sparse(entries, rows, cols, (n, n), stx.positive_definite)
 
     rhs = residual(target, jnp.zeros_like(target))
 
@@ -170,7 +171,7 @@ def test_sparse_root_uses_named_iteration_under_form_limit(method):
             rhs,
             jacobian=jacobian,
             linear_method=method,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         )
 
@@ -199,7 +200,9 @@ def test_minimize_with_banded_hessian():
         return quadratic + cubic * jnp.sum(x**4) / 4 - rhs @ x
 
     def hessian(x, cubic):
-        return sx.banded((diagonal + 3 * cubic * x**2, off, off), (0, -1, 1), sx.positive_definite)
+        return stx.banded(
+            (diagonal + 3 * cubic * x**2, off, off), (0, -1, 1), stx.positive_definite
+        )
 
     def solve(cubic):
         return minimize(
@@ -207,7 +210,7 @@ def test_minimize_with_banded_hessian():
             jnp.zeros_like(target),
             cubic,
             hessian=hessian,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         )
 
@@ -246,7 +249,7 @@ def test_complex_linear_jacobian_uses_jax_cotangent_convention():
         return x**2 - theta
 
     def jacobian(x, theta):
-        return sx.diag(2 * x)
+        return stx.diag(2 * x)
 
     def value(theta):
         return find_root(residual, jnp.array([1 + 0.2j]), theta, jacobian=jacobian).value[0]
@@ -261,7 +264,7 @@ def test_complex_linear_jacobian_uses_jax_cotangent_convention():
 def test_failed_roots_keep_status_and_residual_diagnostics():
     exhausted = find_root(lambda x: x**2 - 4, jnp.ones(1), max_iterations=1)
     assert not exhausted.ok
-    assert exhausted.status == sx.Status.NOT_CONVERGED
+    assert exhausted.status == stx.Status.NOT_CONVERGED
     assert exhausted.diagnostics.iterations == 1
     np.testing.assert_allclose(exhausted.diagnostics.residual_norm, 2.25)
     assert np.isnan(exhausted.value).all()
@@ -269,14 +272,14 @@ def test_failed_roots_keep_status_and_residual_diagnostics():
     x0 = jnp.zeros(1, dtype=jnp.float32)
     singular = jax.jit(lambda x: find_root(lambda u: u**2 + 1, x))(x0)
     assert not singular.ok
-    assert singular.status == sx.Status.UNRESOLVED
+    assert singular.status == stx.Status.UNRESOLVED
     assert singular.diagnostics.iterations == 1
     assert singular.diagnostics.residual_norm == 1
     assert singular.value.shape == x0.shape and singular.value.dtype == x0.dtype
     assert np.isnan(singular.value).all()
 
     nonfinite = find_root(lambda x: jnp.zeros_like(x), jnp.array([jnp.inf]))
-    assert nonfinite.status == sx.Status.UNRESOLVED
+    assert nonfinite.status == stx.Status.UNRESOLVED
     assert nonfinite.diagnostics.iterations == 0
     assert np.isnan(nonfinite.value).all()
 
@@ -351,17 +354,17 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
 
     def jacobian(x, rhs, alpha):
         assert not torch.is_grad_enabled()
-        return sx.banded((diagonal + 3 * alpha * x**2, lower, upper), (0, -1, 1))
+        return stx.banded((diagonal + 3 * alpha * x**2, lower, upper), (0, -1, 1))
 
     cotangent = torch.linspace(-2.0, 0.4, target.numel(), dtype=target.dtype)
-    with sx.inspect() as report:
+    with stx.inspect() as report:
         answer = find_root(
             residual,
             torch.zeros_like(target),
             rhs,
             cubic,
             jacobian=jacobian,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         )
         assert answer.ok and grad_modes and not any(grad_modes)
@@ -381,7 +384,7 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
 
 @pytest.mark.parametrize(
     "method",
-    [sx.CG(rtol=1e-13, preconditioner=None), sx.GMRES(rtol=1e-13, preconditioner=None)],
+    [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
     ids=["cg", "gmres"],
 )
 def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
@@ -399,18 +402,18 @@ def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
 
     def jacobian(x, rhs):
         entries = torch.cat((diagonal + 3 * cubic * x**2, off, off))
-        return sx.sparse(entries, rows, cols, (n, n), sx.positive_definite)
+        return stx.sparse(entries, rows, cols, (n, n), stx.positive_definite)
 
     rhs = residual(target, torch.zeros_like(target)).requires_grad_()
     seed = torch.linspace(1.0, 2.0, n, dtype=target.dtype)
-    with sx.inspect() as report:
+    with stx.inspect() as report:
         answer = find_root(
             residual,
             torch.zeros_like(rhs),
             rhs,
             jacobian=jacobian,
             linear_method=method,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         )
         assert answer.ok
@@ -436,16 +439,16 @@ def test_torch_minimize_hyperparameter_gradient(torch, structured):
 
     def hessian(x, params):
         bands = diagonal + 3 * params["cubic"] * x**2, off, off
-        return sx.banded(bands, (0, -1, 1), sx.positive_definite)
+        return stx.banded(bands, (0, -1, 1), stx.positive_definite)
 
     weights = torch.linspace(1.0, 2.0, target.numel(), dtype=target.dtype)
-    with sx.inspect() as report:
+    with stx.inspect() as report:
         answer = minimize(
             objective,
             torch.zeros_like(target),
             {"cubic": alpha},
             hessian=hessian if structured else None,
-            limits=sx.Limits(form=0 if structured else target.numel() ** 2),
+            limits=stx.Limits(form=0 if structured else target.numel() ** 2),
             atol=1e-12,
         )
         assert answer.ok
@@ -466,8 +469,8 @@ def test_torch_complex_root_uses_conjugate_adjoint(torch):
         lambda x, theta: x.square() - theta,
         target.new_tensor([1 + 0.2j]),
         theta,
-        jacobian=lambda x, theta: sx.diag(2 * x),
-        limits=sx.Limits(form=0),
+        jacobian=lambda x, theta: stx.diag(2 * x),
+        limits=stx.Limits(form=0),
     )
     assert answer.ok
     (gradient,) = torch.autograd.grad(answer.value, theta, seed)
@@ -478,9 +481,9 @@ def test_torch_complex_root_uses_conjugate_adjoint(torch):
 @pytest.mark.parametrize(
     "initial,max_iterations,status,iterations,norm",
     [
-        (1.0, 1, sx.Status.NOT_CONVERGED, 1, 2.25),
-        (0.0, 50, sx.Status.UNRESOLVED, 1, 4.0),
-        (float("inf"), 50, sx.Status.UNRESOLVED, 0, float("nan")),
+        (1.0, 1, stx.Status.NOT_CONVERGED, 1, 2.25),
+        (0.0, 50, stx.Status.UNRESOLVED, 1, 4.0),
+        (float("inf"), 50, stx.Status.UNRESOLVED, 0, float("nan")),
     ],
     ids=["exhausted", "singular", "nonfinite"],
 )
@@ -537,7 +540,7 @@ def test_equinox_space_minimize_and_data_gradients():
         return loss(parameters.unravel(x), *args)
 
     def hessian(x, *args):
-        return sx.assume(parameters.hessian(loss, *args), sx.positive_definite)
+        return stx.assume(parameters.hessian(loss, *args), stx.positive_definite)
 
     @jax.jit
     def solve(labels, strength):
@@ -547,9 +550,9 @@ def test_equinox_space_minimize_and_data_gradients():
             labels,
             strength,
             hessian=hessian,
-            linear_method=sx.CG(preconditioner=None, rtol=1e-13),
+            linear_method=stx.CG(preconditioner=None, rtol=1e-13),
             check_minimum=False,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
         )
 
     answer = solve(labels, strength)
@@ -579,7 +582,7 @@ def test_torch_space_minimize_and_data_gradients(torch):
         return (error.square().sum() + strength * state["weight"].square().sum()) / 2
 
     def hessian(x, *args):
-        return sx.assume(parameters.hessian(loss, *args), sx.positive_definite)
+        return stx.assume(parameters.hessian(loss, *args), stx.positive_definite)
 
     answer = minimize(
         objective,
@@ -587,9 +590,9 @@ def test_torch_space_minimize_and_data_gradients(torch):
         labels,
         strength,
         hessian=hessian,
-        linear_method=sx.CG(preconditioner=None, rtol=1e-13),
+        linear_method=stx.CG(preconditioner=None, rtol=1e-13),
         check_minimum=False,
-        limits=sx.Limits(form=0),
+        limits=stx.Limits(form=0),
     )
     assert answer.ok
     grads = torch.autograd.grad(answer.value, (labels, strength), seed)
@@ -615,7 +618,7 @@ def test_torch_root_forward_mode_jvp_and_transpose(torch):
         return action(x) + cubic * x**3 - rhs
 
     def jacobian(x, rhs, cubic):
-        return sx.banded((diagonal + 3 * cubic * x**2, lower, upper), (0, -1, 1))
+        return stx.banded((diagonal + 3 * cubic * x**2, lower, upper), (0, -1, 1))
 
     rhs = residual(target, torch.zeros_like(target), alpha)
     rhs_dir = torch.linspace(1.0, -2.0, target.numel(), dtype=torch.float64)
@@ -629,7 +632,7 @@ def test_torch_root_forward_mode_jvp_and_transpose(torch):
             b,
             c,
             jacobian=jacobian,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
             atol=1e-12,
         ).value
 
@@ -750,28 +753,28 @@ def test_implicit_default_budget_respects_explicit_controls(backend, kind):
         if kind == "root"
         else (minimize, sum_squares, "hessian")
     )
-    with pytest.raises(sx.PlanningError):
-        solve(function, x, limits=sx.Limits(form=0))
-    with pytest.raises(sx.PlanningError):
-        solve(function, x, limits=sx.Limits())
-    derivative = sx.jacobian if kind == "root" else sx.hessian
-    with pytest.raises(sx.PlanningError):
+    with pytest.raises(stx.PlanningError):
+        solve(function, x, limits=stx.Limits(form=0))
+    with pytest.raises(stx.PlanningError):
+        solve(function, x, limits=stx.Limits())
+    derivative = stx.jacobian if kind == "root" else stx.hessian
+    with pytest.raises(stx.PlanningError):
         solve(function, x, **{derivative_name: lambda point: derivative(function, point)})
     # A matrix-free stationarity solve does not request a minimum certificate.
     options = {"check_minimum": False} if kind == "minimize" else {}
     assert solve(
         function,
         x,
-        linear_method=sx.GMRES(preconditioner=None),
-        limits=sx.Limits(form=0),
+        linear_method=stx.GMRES(preconditioner=None),
+        limits=stx.Limits(form=0),
         **options,
     ).ok
 
 
 def test_implicit_default_dense_cap_is_explicit():
-    with pytest.raises(sx.PlanningError, match="default dense cap of 256"):
+    with pytest.raises(stx.PlanningError, match="default dense cap of 256"):
         find_root(lambda x: x, jnp.ones(257))
-    with pytest.raises(sx.PlanningError, match="hessian="):
+    with pytest.raises(stx.PlanningError, match="hessian="):
         minimize(lambda x: jnp.sum(x * x), jnp.ones(257))
 
 
@@ -810,7 +813,7 @@ def test_default_vector_root_jax_smoke(n, complex_values):
     *representative_cases(
         (
             "method",
-            [sx.CG(rtol=1e-13, preconditioner=None), sx.GMRES(rtol=1e-13, preconditioner=None)],
+            [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
         )
     )
 )

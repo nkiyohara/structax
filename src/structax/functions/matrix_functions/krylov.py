@@ -1,14 +1,12 @@
 """Hermitian Lanczos actions and stochastic trace quadrature."""
 
-from dataclasses import dataclass
-
 from ... import kernels
 from ...answers import Status
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...fields import static
 from ...ir import ask, check, guard, measure
-from ...methods import SLQ, Method, tolerance
+from ...ir.statistics import sample_mean
+from ...methods import SLQ, LanczosFunction, tolerance
 from ...operators import Applied
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Trace, apply, working_precision
@@ -18,24 +16,6 @@ from ...rules.named import sign_probes
 from ._common import Array, _columns, _length
 from .scalar import _domain, _map_nodes
 from .schur_parlett import spectrum
-
-
-def _mean(samples):
-    """The mean of the samples along the last axis, with its standard error measured."""
-    count = int(samples.shape[-1])
-    mean = kernels.sum(samples / count, axis=-1)
-    if count == 1:
-        error = kernels.abs(mean) * float("nan")
-    else:
-        scale = kernels.max(kernels.abs(samples), axis=-1)
-        safe = kernels.where(scale > 0, scale, 1)
-        centered = samples / safe[..., None] - (mean / safe)[..., None]
-        deviations = kernels.abs(centered)
-        squares = kernels.sum(deviations * deviations, axis=-1)
-        error = scale * kernels.sqrt(squares / count / (count - 1))
-    measure("standard_error", error)
-    return mean
-
 
 QUADRATURE = "S. Ubaru, J. Chen and Y. Saad, SIAM J. Matrix Anal. Appl. 38 (2017), 1075–1099"
 
@@ -114,24 +94,7 @@ def trace_function_slq(a: Applied, method: SLQ, key: Array) -> Array:
         nodes, weights = kernels.gauss_quadrature(tri.diagonal, tri.off_diagonal)
         _, mapped = spectrum(a, nodes, ritz=True)
         samples = n * kernels.sum(weights * mapped, axis=0)
-    return as_original(_mean(samples), Trace(operator=a).result(frozenset())[1])
-
-
-@dataclass(frozen=True)
-class LanczosFunction(Method):
-    """Hermitian Krylov action with full reorthogonalization.
-
-    Compare successive projections against a relative tolerance `rtol`. An invariant
-    Krylov space gives the exact action up to rounding.
-    """
-
-    steps: int = static(default=30)
-    rtol: float | None = static(default=None)
-
-    def __post_init__(self):
-        self._count("steps")
-        if self.rtol is not None:
-            self._real("rtol")
+    return as_original(sample_mean(samples), Trace(operator=a).result(frozenset())[1])
 
 
 def _projection(a, diagonal, off_diagonal, active):

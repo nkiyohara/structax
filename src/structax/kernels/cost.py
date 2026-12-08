@@ -455,7 +455,7 @@ class Cost:
     maps each query to its own work after that, and `checks` includes backward-error
     measurements and output validation. Work inside a loop is multiplied by k, the
     number of iterations,
-    whose value is the method's limit. `str` gives the table that `sx.cost` prints.
+    whose value is the method's limit. `str` gives the table that `stx.cost` prints.
     """
 
     factor: Work

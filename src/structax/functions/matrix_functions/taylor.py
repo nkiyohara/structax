@@ -8,31 +8,12 @@ from ...errors import Unsupported
 from ...fields import static
 from ...ir import ask, check, guard, measure
 from ...kernels.declare import RegionArgument, kernel
-from ...methods import Method, tolerance
+from ...methods import TaylorExp, tolerance
 from ...operators import Applied, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...rules.closure import as_original
 from ...rules.core import reduction
 from ._common import Array, _columns, _register_action_kernel, _square
-
-
-@dataclass(frozen=True)
-class TaylorExp(Method):
-    """Scaled Taylor action with at most max_terms terms at each of scale substeps.
-
-    With a structural norm bound the geometric tail controls each substep.
-    Otherwise two consecutive Taylor terms provide the stopping estimate.
-    """
-
-    rtol: float | None = static(default=None)
-    max_terms: int = static(default=40)
-    scale: int = static(default=1)
-
-    def __post_init__(self):
-        for name in ("max_terms", "scale"):
-            self._count(name)
-        if self.rtol is not None:
-            self._real("rtol")
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)

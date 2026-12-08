@@ -22,7 +22,7 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
 `when=` lists every property the rule assumes, and `proof=` names the Lean theorem for
-its identity. Rules are values: a `Rules` set is passed to `sx.plan` or `sx.compute`,
+its identity. Rules are values: a `Rules` set is passed to `stx.plan` or `stx.compute`,
 and nothing is registered globally. `rules.default_rules.extend(rule)` adds a rule, and
 `.without("name")` removes one.
 
@@ -32,7 +32,7 @@ and nothing is registered globally. `rules.default_rules.extend(rule)` adds a ru
 | `measure(name, value)` | `structax.ir` | Records a diagnostic, such as `iterations`, on the answer |
 | `@fusion(groups, producers=...)` | `structax.rules` | Answers several queries with one computation |
 | `@reduction(..., batchable=True)` | `structax.rules` | Lets independent vector actions be packed into one |
-| `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `sx.Approx` |
+| `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `stx.Approx` |
 | `hold(name, value)`, `held` | `structax.ir`, derivative bodies | Keeps forward values for a derivative or tangent |
 | `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
@@ -47,19 +47,19 @@ name a proved Lean theorem, as the reduction below does.
 ```python
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax import rules
 
 
-@rules.fact(sx.hermitian, when=sx.hermitian)
-def inverse_is_hermitian(a: sx.operators.Inverse):
+@rules.fact(stx.hermitian, when=stx.hermitian)
+def inverse_is_hermitian(a: stx.operators.Inverse):
     """A⁻¹ is Hermitian when A is."""
     return (a.operand,)
 
 
-A = sx.diag(jnp.arange(1.0, 5.0), sx.hermitian)
-print(sx.hermitian in rules.infer(sx.inv(A), rules.Rules((inverse_is_hermitian,))))
-print(sx.hermitian in rules.infer(sx.inv(A), rules.Rules(())))
+A = stx.diag(jnp.arange(1.0, 5.0), stx.hermitian)
+print(stx.hermitian in rules.infer(stx.inv(A), rules.Rules((inverse_is_hermitian,))))
+print(stx.hermitian in rules.infer(stx.inv(A), rules.Rules(())))
 ```
 
 ```text
@@ -82,7 +82,7 @@ from operator import mul
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import rules
 from structax.ir import ask
 from structax.operators import Kronecker
@@ -92,17 +92,17 @@ from structax.queries import Trace
 @rules.reduction(Trace, proof="Structax.Closure.trace_kron")
 def trace_of_kron(a: Kronecker):
     """tr(A ⊗ B) = tr A · tr B."""
-    return reduce(mul, (ask(sx.trace(factor)) for factor in a.factors))
+    return reduce(mul, (ask(stx.trace(factor)) for factor in a.factors))
 
 
 own = rules.default_rules.without("trace_kron").extend(trace_of_kron)
 rng = np.random.default_rng(3)
 a, b = rng.standard_normal((3, 3)), rng.standard_normal((4, 4))
-query = sx.trace(sx.kron(sx.dense(jnp.asarray(a)), sx.dense(jnp.asarray(b))))
+query = stx.trace(stx.kron(stx.dense(jnp.asarray(a)), stx.dense(jnp.asarray(b))))
 
-t = sx.compute(query, rules=own)
+t = stx.compute(query, rules=own)
 np.testing.assert_allclose(t.value, np.trace(np.kron(a, b)), rtol=1e-6)
-print(sx.plan(query, rules=own).explain(brief=True))
+print(stx.plan(query, rules=own).explain(brief=True))
 ```
 
 ```text
@@ -141,7 +141,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.operators import Dense
 from structax.queries import Apply
@@ -158,7 +158,7 @@ def products_with_one_matrix(queries, identify):
             yield group[0].operator, group
 
 
-@sx.rules.fusion(products_with_one_matrix, proof="Matrix.mul_apply")
+@stx.rules.fusion(products_with_one_matrix, proof="Matrix.mul_apply")
 def stacked_products(a, queries):
     """A x₁, …, A xₖ are the columns of A [x₁ … xₖ]."""
     columns = kernels.concatenate(tuple(q.vector[:, None] for q in queries), axis=1)
@@ -179,15 +179,15 @@ class MemoryBound:
 
 jax.config.update("jax_enable_x64", True)
 matrix = jnp.asarray(np.random.default_rng(0).standard_normal((300, 400)))
-A = sx.dense(matrix)
+A = stx.dense(matrix)
 queries = (A @ jnp.ones(400), A @ jnp.arange(400.0))
-rules = sx.rules.default_rules.extend(stacked_products)
-limits = sx.Limits(target=MemoryBound(1e10))
+rules = stx.rules.default_rules.extend(stacked_products)
+limits = stx.Limits(target=MemoryBound(1e10))
 
-first, second = sx.compute(queries, rules=rules, limits=limits)
+first, second = stx.compute(queries, rules=rules, limits=limits)
 np.testing.assert_allclose(first.value, matrix @ jnp.ones(400))
 np.testing.assert_allclose(second.value, matrix @ jnp.arange(400.0))
-print(sx.explain(queries, names={A: "A"}, rules=rules, limits=limits, brief=True))
+print(stx.explain(queries, names={A: "A"}, rules=rules, limits=limits, brief=True))
 ```
 
 ```text
@@ -216,9 +216,9 @@ including in their subqueries. When several producers can implement an action, t
 planner compares the shared plans with the independent ones, and only the calls that
 run count toward the cost.
 
-## Offering a method to `sx.Approx`
+## Offering a method to `stx.Approx`
 
-A reduction for a named method can declare `offer=f`. When a caller uses `sx.Approx`,
+A reduction for a named method can declare `offer=f`. When a caller uses `stx.Approx`,
 the planner calls `f(query)`, which reads only shapes, promises and policy settings and
 returns a method with settings for this query, or `None` outside its domain. A reduction
 that forwards its method to a child query can return that child query instead, to offer
@@ -244,25 +244,25 @@ needs. To reuse a value the forward computation already has:
 ## Checks for custom least squares
 
 A least-squares answer is checked independently of the reduction that produced it. A
-custom least-squares reduction calls `sx.rules.norm_witness(v)` with one direction per
+custom least-squares reduction calls `stx.rules.norm_witness(v)` with one direction per
 right-hand side; the check applies the original coefficient to those directions to
 bound its norm from below. Renaming or replacing a reduction keeps that check.
 
 ## A custom target
 
-`sx.TargetProfile` estimates seconds from arithmetic rates, bandwidth and latency (see
+`stx.TargetProfile` estimates seconds from arithmetic rates, bandwidth and latency (see
 [ranking by estimated time](planning-and-limits.md#ranking-by-estimated-time)). Any
 object with a `name` and a method `estimate(flops, operand_bytes, instructions)` that
-returns a nonnegative duration can take its place in `sx.Limits(target=...)`, as
+returns a nonnegative duration can take its place in `stx.Limits(target=...)`, as
 `MemoryBound` does above. The planner calls it for each fragment of a candidate plan and
 adds the estimates. Make the target immutable and hashable, since plans are cached on
-their limits; a frozen dataclass with serializable fields also lets `sx.plan_summary`
+their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
 record it.
 
 ## Updating a sparse factor step by step
 
 Some building blocks work on factors directly rather than on operators. When a
-rank-one change arrives at each step, as in a sequential filter, `sx.sparse_cholesky_update`
+rank-one change arrives at each step, as in a sequential filter, `stx.sparse_cholesky_update`
 updates the lower-triangular factor of a fixed sparsity pattern, given as a
 `structax.structures.sparse_direct.SparseTriangular`, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside `lax.scan`, carrying the factor's values.
@@ -272,7 +272,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.structures.sparse_direct import SparseTriangular
 
 jax.config.update("jax_enable_x64", True)
@@ -283,7 +283,7 @@ updates = jnp.array([[0.0, 1.0, 0.5], [0.0, -0.5, 1.0], [0.0, 0.25, 1.0]])
 
 def step(values, vector):
     lower = SparseTriangular(values, rows, cols, (3, 3))
-    update = sx.compute(sx.sparse_cholesky_update(lower, vector), limits=sx.Limits(form=0))
+    update = stx.compute(stx.sparse_cholesky_update(lower, vector), limits=stx.Limits(form=0))
     return update.value, update.status
 
 
@@ -293,7 +293,7 @@ L = np.zeros((3, 3))
 L[rows, cols] = initial
 reference = np.linalg.cholesky(L @ L.T + np.asarray(updates).T @ np.asarray(updates))
 np.testing.assert_allclose(final, reference[rows, cols], rtol=1e-12)
-print([sx.Status(int(s)).name for s in statuses])
+print([stx.Status(int(s)).name for s in statuses])
 ```
 
 ```text

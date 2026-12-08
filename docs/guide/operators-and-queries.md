@@ -60,12 +60,12 @@ Matrix-free operators are known only by their action.
 | `jacobian(f, x)`, `hessian(f, x)` | The Jacobian or Hessian of a function at a point |
 | `tensor_train(cores)` | A matrix product operator |
 
-`sx.assume(A, sx.positive_definite)` adds a promise to any expression; the constructors
-take properties as trailing arguments, as in `sx.diag(d, sx.positive_definite)`.
+`stx.assume(A, stx.positive_definite)` adds a promise to any expression; the constructors
+take properties as trailing arguments, as in `stx.diag(d, stx.positive_definite)`.
 
 ## A diagonal plus a low-rank term
 
-`sx.diag(d) + sx.low_rank(U)` is a sum of two operators. Nothing in Structax solves
+`stx.diag(d) + stx.low_rank(U)` is a sum of two operators. Nothing in Structax solves
 "diagonal plus low rank" as one kind; the Woodbury identity is a rule about any sum
 in which one term is a low-rank product, and the matrix determinant lemma is its
 counterpart for `logdet`.
@@ -75,7 +75,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -84,15 +84,15 @@ d = rng.uniform(1.0, 2.0, n)
 U = rng.standard_normal((n, r))
 y = jnp.asarray(rng.standard_normal(n))
 
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-queries = (sx.solve(K, y), sx.logdet(K))
-x, logdet = sx.compute(queries)
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+queries = (stx.solve(K, y), stx.logdet(K))
+x, logdet = stx.compute(queries)
 
 dense = np.diag(d) + U @ U.T
 np.testing.assert_allclose(x.value, np.linalg.solve(dense, y), rtol=1e-9)
 np.testing.assert_allclose(logdet.value, np.linalg.slogdet(dense)[1], rtol=1e-12)
 print(x.status_name, logdet.status_name)
-print(sx.plan(queries).cost())
+print(stx.plan(queries).cost())
 ```
 
 ```text
@@ -120,26 +120,26 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
 m, n = 20, 32
 main, off = 4.0 + rng.uniform(0.0, 1.0, m), -np.ones(m - 1)
-T = sx.banded((off, main, off), (-1, 0, 1), sx.positive_definite)
+T = stx.banded((off, main, off), (-1, 0, 1), stx.positive_definite)
 c = np.zeros(n)
 c[[0, 1, -1]] = 3.0, -1.0, -1.0
-C = sx.circulant(c, sx.positive_definite)
-K = sx.kron(T, C)
+C = stx.circulant(c, stx.positive_definite)
+K = stx.kron(T, C)
 y = jnp.asarray(rng.standard_normal(m * n))
-queries = (sx.solve(K, y), sx.logdet(K))
-x, logdet = sx.compute(queries)
+queries = (stx.solve(K, y), stx.logdet(K))
+x, logdet = stx.compute(queries)
 
 dense_C = np.stack([np.roll(c, k) for k in range(n)], axis=1)
 dense = np.kron(np.diag(main) + np.diag(off, 1) + np.diag(off, -1), dense_C)
 np.testing.assert_allclose(x.value, np.linalg.solve(dense, y), rtol=1e-10)
 np.testing.assert_allclose(logdet.value, np.linalg.slogdet(dense)[1], rtol=1e-12)
-print(sx.explain(queries, names={K: "K", T: "T", C: "C"}, brief=True))
+print(stx.explain(queries, names={K: "K", T: "T", C: "C"}, brief=True))
 ```
 
 ```text
@@ -176,37 +176,37 @@ logdet(K)
 
 ## A block bidiagonal operator with structured blocks
 
-`sx.block_bidiagonal` takes its diagonal and off-diagonal blocks as 3D arrays or as
-operators. Diagonal blocks given as a 3D array are read like `sx.triangular`: only the
+`stx.block_bidiagonal` takes its diagonal and off-diagonal blocks as 3D arrays or as
+operators. Diagonal blocks given as a 3D array are read like `stx.triangular`: only the
 triangle selected by `lower` is used. For full diagonal blocks, pass operators such as
-`sx.dense`. With operators, each block keeps its own structure, and here the diagonal
+`stx.dense`. With operators, each block keeps its own structure, and here the diagonal
 blocks are diagonal and the couplings a diagonal plus a low-rank term, so nothing is
-formed under `sx.Limits(form=0)`:
+formed under `stx.Limits(form=0)`:
 
 ```python
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 n, b, r = 4, 100, 2  # blocks, block size, rank of each coupling
-diagonal = [sx.diag(rng.uniform(1.0, 2.0, b)) for _ in range(n)]
+diagonal = [stx.diag(rng.uniform(1.0, 2.0, b)) for _ in range(n)]
 coupling = [
-    sx.diag(rng.uniform(-0.3, 0.3, b))
-    + sx.low_rank(rng.normal(size=(b, r)) / 10, rng.normal(size=(b, r)) / 10)
+    stx.diag(rng.uniform(-0.3, 0.3, b))
+    + stx.low_rank(rng.normal(size=(b, r)) / 10, rng.normal(size=(b, r)) / 10)
     for _ in range(n - 1)
 ]
-A = sx.block_bidiagonal(diagonal, coupling, sx.invertible)  # lower by default
+A = stx.block_bidiagonal(diagonal, coupling, stx.invertible)  # lower by default
 y = rng.normal(size=n * b)
-queries = (sx.solve(A, y), sx.logabsdet(A))
-x, logabsdet = sx.unwrap(sx.compute(queries, limits=sx.Limits(form=0)))
+queries = (stx.solve(A, y), stx.logabsdet(A))
+x, logabsdet = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
 
-dense = sx.compute(sx.matrix(A), limits=sx.Limits(form=(n * b) ** 2)).value
+dense = stx.compute(stx.matrix(A), limits=stx.Limits(form=(n * b) ** 2)).value
 np.testing.assert_allclose(x, np.linalg.solve(dense, y), rtol=1e-10)
 np.testing.assert_allclose(logabsdet, np.linalg.slogdet(dense)[1], rtol=1e-12)
-print(sx.explain(queries, limits=sx.Limits(form=0), names={A: "A"}, brief=True))
+print(stx.explain(queries, limits=stx.Limits(form=0), names={A: "A"}, brief=True))
 ```
 
 ```text
@@ -263,22 +263,22 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
 n = 300
 c = np.exp(-0.5 * (np.arange(n) / 10.0) ** 2)
 c[0] += 0.1
-K = sx.toeplitz(c, sx.positive_definite)
+K = stx.toeplitz(c, stx.positive_definite)
 y = jnp.asarray(rng.standard_normal(n))
-queries = (sx.quad(sx.inv(K), y), sx.logdet(K))
-fit, logdet = sx.compute(queries)
+queries = (stx.quad(stx.inv(K), y), stx.logdet(K))
+fit, logdet = stx.compute(queries)
 
 dense = c[np.abs(np.subtract.outer(np.arange(n), np.arange(n)))]
 np.testing.assert_allclose(fit.value, y @ np.linalg.solve(dense, y), rtol=1e-9)
 np.testing.assert_allclose(logdet.value, np.linalg.slogdet(dense)[1], rtol=1e-10)
-print(sx.explain(queries, names={K: "K"}, brief=True))
+print(stx.explain(queries, names={K: "K"}, brief=True))
 ```
 
 ```text
@@ -303,19 +303,19 @@ each term and never forms the covariance. The same key gives the same draws.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
 d = rng.uniform(1.0, 2.0, 4)
 U = rng.standard_normal((4, 2))
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-query = sx.sample(K, jax.random.key(0), count=200_000)
-draws = sx.compute(query)
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+query = stx.sample(K, jax.random.key(0), count=200_000)
+draws = stx.compute(query)
 
 covariance = np.diag(d) + U @ U.T
 np.testing.assert_allclose(np.cov(np.asarray(draws.value)), covariance, atol=0.05)
-print(sx.explain(query, names={K: "K"}, brief=True))
+print(stx.explain(query, names={K: "K"}, brief=True))
 ```
 
 ```text
@@ -335,23 +335,23 @@ sample(K)
 With `metric=M`, `eigenpairs` solves $K v = \lambda M v$ and returns eigenvectors
 orthonormal in the $M$ inner product. Here $K$ is a finite-element stiffness matrix and
 $M$ a lumped mass matrix. The exact plan forms both matrices, so it needs
-`sx.Limits(form=n * n)`; without it the planner refuses and says so.
+`stx.Limits(form=n * n)`; without it the planner refuses and says so.
 
 ```python
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(4)
 n = 50
 h = 1.0 / (n + 1)
 off = -np.ones(n - 1) / h
-K = sx.banded((off, 2 * np.ones(n) / h, off), (-1, 0, 1), sx.hermitian)
+K = stx.banded((off, 2 * np.ones(n) / h, off), (-1, 0, 1), stx.hermitian)
 masses = h * rng.uniform(0.5, 1.5, n)
-M = sx.diag(masses, sx.positive_definite)
-pairs = sx.compute(sx.eigenpairs(K, metric=M), limits=sx.Limits(form=n * n))
+M = stx.diag(masses, stx.positive_definite)
+pairs = stx.compute(stx.eigenpairs(K, metric=M), limits=stx.Limits(form=n * n))
 values, vectors = pairs.value
 
 dense = np.diag(2 * np.ones(n) / h) + np.diag(off, 1) + np.diag(off, -1)
@@ -375,16 +375,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(5)
 n, t = 100, 0.5
 ones = np.ones(n - 1)
-A = sx.banded((ones, -2 * np.ones(n), ones), (-1, 0, 1))
+A = stx.banded((ones, -2 * np.ones(n), ones), (-1, 0, 1))
 u0 = jnp.asarray(np.sin(np.pi * np.arange(1, n + 1) / (n + 1)))
 f = jnp.asarray(rng.standard_normal(n))
-step = sx.compute(sx.phi_action(t * A, u0, t * f, method=sx.TaylorExp(rtol=1e-12)))
+step = stx.compute(stx.phi_action(t * A, u0, t * f, method=stx.TaylorExp(rtol=1e-12)))
 
 z, V = np.linalg.eigh(t * (np.diag(-2 * np.ones(n)) + np.diag(ones, 1) + np.diag(ones, -1)))
 phi0, phi1 = np.exp(z), np.expm1(z) / z
@@ -400,7 +400,7 @@ OK
 ## Named methods
 
 Iterative and randomized methods run only when you name one on a query, or when
-`sx.Approx()` permits the planner to choose one. A named iteration must meet its own
+`stx.Approx()` permits the planner to choose one. A named iteration must meet its own
 stopping tolerance on the operator as written, or its status is `NOT_CONVERGED`; a
 probe estimator reports its sampling error as `diagnostics.standard_error`.
 
@@ -421,7 +421,7 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `XTrace`, `XDiag` | `trace`; main `diagonal` | [Epperly, Tropp and Webber, 2024](https://doi.org/10.1137/23M1548323) |
 | `TaylorExp` | `exp(A) @ b` and `phi_action` | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
 
-`sx.Approx()` offers `HutchPP` for traces, `Hutchinson` for diagonals and `MINRES` for
+`stx.Approx()` offers `HutchPP` for traces, `Hutchinson` for diagonals and `MINRES` for
 Hermitian indefinite solves. `XTrace` and `XDiag` are used only when you name them.
 
 ### A saddle-point system with MINRES
@@ -436,17 +436,17 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(7)
-H = sx.diag(jnp.arange(1.0, 201.0), sx.positive_definite)
-J = sx.dense(jnp.asarray(rng.standard_normal((5, 200))))
-kkt = sx.assume(sx.block([[H, J.H], [J, None]]), sx.hermitian)
+H = stx.diag(jnp.arange(1.0, 201.0), stx.positive_definite)
+J = stx.dense(jnp.asarray(rng.standard_normal((5, 200))))
+kkt = stx.assume(stx.block([[H, J.H], [J, None]]), stx.hermitian)
 rhs = jnp.asarray(rng.standard_normal(205))
 
-x = sx.compute(sx.solve(kkt, rhs, method=sx.MINRES(rtol=1e-11)), limits=sx.Limits(form=0))
-np.testing.assert_allclose(sx.to_dense(kkt) @ x.value, rhs, atol=1e-8)
+x = stx.compute(stx.solve(kkt, rhs, method=stx.MINRES(rtol=1e-11)), limits=stx.Limits(form=0))
+np.testing.assert_allclose(stx.to_dense(kkt) @ x.value, rhs, atol=1e-8)
 print(x.status_name, int(x.diagnostics.iterations) <= 205)
 ```
 
@@ -454,7 +454,7 @@ print(x.status_name, int(x.diagnostics.iterations) <= 205)
 OK True
 ```
 
-`None` in `sx.block` is a zero block.
+`None` in `stx.block` is a zero block.
 
 ### The diagonal of a matrix-free operator with XDiag
 
@@ -470,7 +470,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(8)
@@ -482,9 +482,9 @@ def outputs(theta):
     return jnp.tanh(W @ theta)
 
 
-J = sx.jacobian(outputs, theta)  # 10 x 300, known only by its products
-query = sx.diagonal(J.H @ J, method=sx.XDiag(32), key=jax.random.key(0))
-estimate = sx.compute(query, limits=sx.Limits(form=0))
+J = stx.jacobian(outputs, theta)  # 10 x 300, known only by its products
+query = stx.diagonal(J.H @ J, method=stx.XDiag(32), key=jax.random.key(0))
+estimate = stx.compute(query, limits=stx.Limits(form=0))
 
 dense = np.asarray(jax.jacfwd(outputs)(theta))
 np.testing.assert_allclose(estimate.value, np.sum(dense**2, axis=0), rtol=1e-8)
@@ -498,7 +498,7 @@ OK (300,)
 ### CG and SLQ on a kernel matrix
 
 CG and SLQ need only matrix products, so they suit a kernel matrix that is never
-stored. `sx.tiled_kernel(k, X)` evaluates $k(x_i, x_j)$ tile by tile, and while the two
+stored. `stx.tiled_kernel(k, X)` evaluates $k(x_i, x_j)$ tile by tile, and while the two
 iterations overlap the planner applies the kernel to both sets of vectors together.
 
 ```python
@@ -506,7 +506,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(6)
@@ -518,12 +518,12 @@ def rbf(a, b):
     return jnp.exp(-0.5 * jnp.sum((a[:, None] - b[None]) ** 2, axis=-1) / 0.1**2)
 
 
-K = sx.assume(sx.tiled_kernel(rbf, X) + sx.diag(jnp.full(n, 0.5)), sx.positive_definite)
+K = stx.assume(stx.tiled_kernel(rbf, X) + stx.diag(jnp.full(n, 0.5)), stx.positive_definite)
 y = jnp.asarray(rng.standard_normal(n))
-x, logdet = sx.compute(
+x, logdet = stx.compute(
     (
-        sx.solve(K, y, method=sx.CG(rtol=1e-10, preconditioner=None)),
-        sx.logdet(K, method=sx.SLQ(probes=64, steps=40), key=jax.random.key(0)),
+        stx.solve(K, y, method=stx.CG(rtol=1e-10, preconditioner=None)),
+        stx.logdet(K, method=stx.SLQ(probes=64, steps=40), key=jax.random.key(0)),
     )
 )
 
@@ -540,7 +540,7 @@ OK OK
 
 A tiled kernel also supports evaluating only part of the matrix. For selection
 operators `R` and `S`, `R @ K @ S.H` evaluates only the selected rows and columns, and
-`sx.hadamard(mask, K)` evaluates only the pairs at the stored coordinates of a sparse
+`stx.hadamard(mask, K)` evaluates only the pairs at the stored coordinates of a sparse
 mask. The kernel function then needs to be defined only on that support. A stored zero
 still selects its coordinate, and repeated coordinates add their weights.
 

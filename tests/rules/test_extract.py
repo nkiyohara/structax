@@ -8,7 +8,7 @@ from random import Random
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.ir import Value
 from structax.ir.program import deepest_repeats
@@ -45,7 +45,7 @@ def trace_negated_diagonal(a: Diagonal):
 
 
 def _graph(queries, rules, **limits):
-    return search(split(queries)[0], Rules(rules), sx.Limits(**limits), check=True)
+    return search(split(queries)[0], Rules(rules), stx.Limits(**limits), check=True)
 
 
 def _numeric_flops(graph, choice):
@@ -56,7 +56,7 @@ def _numeric_flops(graph, choice):
 
 
 def test_part_names_preserve_joint_form_order_and_sharing():
-    axes = tuple(sx.diag(Value((2,), np.float64)) for _ in range(3))
+    axes = tuple(stx.diag(Value((2,), np.float64)) for _ in range(3))
     shape = shapes.separated
     common, *diagonals = zip(
         (shape.part_names[0],) + (shape.part_names[1],) * len(axes), shape.parts(axes), strict=True
@@ -73,7 +73,7 @@ def test_part_names_preserve_joint_form_order_and_sharing():
 
 def test_independent_alternatives_fit_a_linear_extraction_budget():
     count = 24
-    queries = tuple(sx.trace(sx.diag(np.arange(4.0) + i)) for i in range(count))
+    queries = tuple(stx.trace(stx.diag(np.arange(4.0) + i)) for i in range(count))
     graph = _graph(queries, (trace_negated_diagonal, trace_diagonal), budget=3 * count)
     choice = extract(graph)
     assert [choice[root].rule for root, _ in graph.roots] == [trace_diagonal] * count
@@ -85,21 +85,21 @@ def test_extraction_budget_exhaustion_even_after_a_feasible_choice():
     graph = _graph(_quantities(3), rules)
     graph = replace(graph, limits=replace(graph.limits, budget=1))
     assert graph.complete
-    with pytest.raises(sx.SearchBudgetExceeded, match="budget 1"):
+    with pytest.raises(stx.SearchBudgetExceeded, match="budget 1"):
         extract(graph)
-    with pytest.raises(sx.SearchBudgetExceeded, match="expanding the goals"):
+    with pytest.raises(stx.SearchBudgetExceeded, match="expanding the goals"):
         extract(replace(graph, complete=False))
 
 
 def test_one_root_with_many_independent_subqueries_fits_a_linear_budget():
     @reduction(Trace)
     def trace_unweighted_sum(a: Sum):
-        return reduce(add, (ask(sx.trace(part)) for part in a.terms))
+        return reduce(add, (ask(stx.trace(part)) for part in a.terms))
 
     count = 22
-    matrix = reduce(add, (sx.diag(np.arange(4.0) + i) for i in range(count)))
+    matrix = reduce(add, (stx.diag(np.arange(4.0) + i) for i in range(count)))
     rules = (trace_unweighted_sum, trace_negated_diagonal, trace_diagonal)
-    graph = _graph(sx.trace(matrix), rules, budget=4 * count)
+    graph = _graph(stx.trace(matrix), rules, budget=4 * count)
     choice = extract(graph)
     assert len(choice) == count + 1
     assert _numeric_flops(graph, choice) == count * 4 + count - 1
@@ -132,7 +132,7 @@ def trace_stored_product(a: Product):
 @factorization(shapes.dense)
 def form_product(a: Product):
     left, right = a.factors
-    return sx.dense(left.matrix @ right.matrix)
+    return stx.dense(left.matrix @ right.matrix)
 
 
 def stored(a):
@@ -155,8 +155,8 @@ def trace_form(a: Product, forms):
 def _quantities(inner):
     left = np.arange(2 * inner, dtype=float).reshape(2, inner)
     right = np.arange(2 * inner, dtype=float).reshape(inner, 2)
-    matrix = sx.dense(left) @ sx.dense(right)
-    return sx.apply(matrix, np.array([-1.0, 2.0])), sx.trace(matrix)
+    matrix = stx.dense(left) @ stx.dense(right)
+    return stx.apply(matrix, np.array([-1.0, 2.0])), stx.trace(matrix)
 
 
 def test_selection_counts_intersections_only_when_the_rules_request_a_form():
@@ -180,13 +180,13 @@ def test_a_memory_limit_checks_the_winner():
     graph = _graph(apply, rules, memory=7)
     choice = extract(graph)
     assert choice[graph.roots[0][0]].rule is apply_in_sequence
-    with pytest.raises(sx.PlanningError, match="memory"):
+    with pytest.raises(stx.PlanningError, match="memory"):
         total(graph, choice)
 
 
 def test_an_answer_costs_per_use_and_its_form_only_once():
     first, _ = _quantities(3)
-    second = sx.apply(first.operator, np.array([4.0, -1.0]))
+    second = stx.apply(first.operator, np.array([4.0, -1.0]))
     graph = _graph((first, second), (apply_in_sequence, form_product, apply_form))
     assert graph.roots[0][0] == graph.roots[1][0]
     selected = extract(graph)
@@ -200,7 +200,7 @@ def test_checks_are_executed_but_do_not_choose_the_value_algorithm():
         finite = check(kernels.all(kernels.isfinite(a.values)))
         return guard(kernels.sum(a.values), finite)
 
-    query = sx.trace(sx.diag(np.arange(7.0)))
+    query = stx.trace(stx.diag(np.arange(7.0)))
     graph = _graph(query, (trace_negated_diagonal, trace_finite_diagonal))
     choice = extract(graph)
     selected = choice[graph.roots[0][0]]
@@ -213,7 +213,7 @@ def test_each_dense_request_can_use_the_cheapest_producer():
     @factorization(shapes.dense)
     def form_negated_product(a: Product):
         left, right = a.factors
-        return sx.dense(-((-left.matrix) @ right.matrix))
+        return stx.dense(-((-left.matrix) @ right.matrix))
 
     graph = _graph(_quantities(3), (form_negated_product, form_product, apply_form, trace_form))
     choice = extract(graph)
@@ -232,14 +232,14 @@ def test_diagonal_by_columns_pays_for_one_product_per_column():
 
     n, r = 6, 5
     factors = (np.ones((n, r)), np.eye(r), np.ones((r, n)))
-    operator = reduce(matmul, map(sx.dense, factors))
+    operator = reduce(matmul, map(stx.dense, factors))
     rules = (
         diagonal_product,
         closure.diagonal_by_columns,
         closure.apply_product,
         closure.apply_leaf,
     )
-    graph = _graph(sx.diagonal(operator), rules)
+    graph = _graph(stx.diagonal(operator), rules)
     ((root, _),) = graph.roots
     direct, by_columns = graph.candidates[root]
     assert extract(graph)[root] is direct
@@ -267,11 +267,11 @@ def test_a_form_of_each_slice_is_paid_per_block():
     left = rng.integers(-3, 4, size=(count, rows, inner)).astype(np.float32)
     right = rng.integers(-3, 4, size=(count, inner, rows)).astype(np.float32)
     rhs = rng.integers(-3, 4, size=(count, rows)).astype(np.float32)
-    operator = direct_sum(lambda a, b: sx.dense(a) @ sx.dense(b), left, right)
-    query = sx.apply(operator, rhs.reshape(-1))
+    operator = direct_sum(lambda a, b: stx.dense(a) @ stx.dense(b), left, right)
+    query = stx.apply(operator, rhs.reshape(-1))
     base = Rules((structured.blockwise, form_product))
     direct, formed, both = (
-        sx.plan(query, rules=rules, check=False)
+        stx.plan(query, rules=rules, check=False)
         for rules in (
             base.extend(apply_in_sequence),
             base.extend(apply_form),
@@ -299,7 +299,7 @@ def _random_graph(seed, with_joint):
     for index in range(7):
         repeats = rng.choice(((), (0,), (2,), (2, 3)))
         values = Value((index + 1,), np.dtype("float64"), repeats=repeats)
-        subject = operand(sx.diag(values), "jax")
+        subject = operand(stx.diag(values), "jax")
         goal = (
             Form(subject, shapes.dense) if index in (0, 2, 4) else Answer(Trace, subject, None, ())
         )
@@ -338,7 +338,7 @@ def _random_graph(seed, with_joint):
     first, second = tuple(groups)[-2:]
     roots = tuple((goal, ()) for goal in (first, second, first))
     return Graph(
-        (), roots, groups, {}, True, None, Rules(()), sx.Limits(), False, {}, np.dtype("float64")
+        (), roots, groups, {}, True, None, Rules(()), stx.Limits(), False, {}, np.dtype("float64")
     )
 
 
@@ -372,7 +372,7 @@ def _policy_cost(graph, policy):
 
 
 @pytest.mark.parametrize(
-    "target", [None, sx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
+    "target", [None, stx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
 )
 @pytest.mark.parametrize("with_joint", [False, True])
 def test_shared_and_repeated_goals_match_exhaustive_selection(target, with_joint):
@@ -409,20 +409,20 @@ def _reachable_policies(graph):
 
 def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads():
     matrix = 2 * np.eye(5) + 0.2
-    a, b = (sx.dense(x, sx.positive_definite) for x in (matrix, 2 * matrix))
+    a, b = (stx.dense(x, stx.positive_definite) for x in (matrix, 2 * matrix))
     y = np.ones(5)
     plans = [
-        sx.plan(sx.apply(a @ b, y), rules=Rules((closure.apply_leaf, closure.apply_product))),
-        sx.plan((sx.solve(a, y), sx.logdet(a))),
-        sx.plan(sx.solve(sx.kron(a, b), np.ones(25))),
+        stx.plan(stx.apply(a @ b, y), rules=Rules((closure.apply_leaf, closure.apply_product))),
+        stx.plan((stx.solve(a, y), stx.logdet(a))),
+        stx.plan(stx.solve(stx.kron(a, b), np.ones(25))),
     ]
     factors = []
     for i in range(6):
-        r = sx.select((i + np.arange(4, dtype=np.int32)) % 3, 3)
+        r = stx.select((i + np.arange(4, dtype=np.int32)) % 3, 3)
         factors.append(r.H @ r)
         if len(factors) >= 2:
-            query = sx.diagonal(reduce(matmul, factors))
-            plans.append(sx.plan(query, limits=sx.Limits(form=0)))
+            query = stx.diagonal(reduce(matmul, factors))
+            plans.append(stx.plan(query, limits=stx.Limits(form=0)))
     for plan in plans:
 
         def score(policy):
@@ -434,10 +434,10 @@ def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads(
 
 
 @pytest.mark.parametrize(
-    "profile", [None, sx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
+    "profile", [None, stx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
 )
 def test_overlapping_joint_proposals_compete_globally_with_independent_calls(profile):
-    operator = operand(sx.diag(Value((3,), np.dtype("float64"))), "jax")
+    operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     roots = [Answer(Trace, operator, None, (), variant=i) for i in range(4)]
     proposals = [(0, 1), (1, 2), (1, 2, 3)]
     joint = [Answer(Joint, operator, None, (), variant=i) for i in range(len(proposals))]
@@ -469,7 +469,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
         True,
         None,
         Rules(()),
-        sx.Limits(target=profile),
+        stx.Limits(target=profile),
         False,
         {},
         np.dtype("float64"),
@@ -483,7 +483,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
 
 
 def test_compatible_packed_actions_match_exhaustive_selection():
-    operator = operand(sx.diag(Value((3,), np.dtype("float64"))), "jax")
+    operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     x, y, first, second = (Answer(Trace, operator, None, (), variant=i) for i in range(4))
     joint = Answer(Joint, operator, None, ())
 
@@ -527,7 +527,7 @@ def test_compatible_packed_actions_match_exhaustive_selection():
             True,
             None,
             Rules(()),
-            sx.Limits(),
+            stx.Limits(),
             False,
             {},
             np.dtype("float64"),
@@ -541,7 +541,7 @@ def test_compatible_packed_actions_match_exhaustive_selection():
 
 
 def test_one_independent_goal_cannot_use_different_producers_in_two_callbacks():
-    operator = operand(sx.diag(Value((3,), np.dtype("float64"))), "jax")
+    operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     x, y, scalar = (Answer(Trace, operator, None, (), variant=i) for i in range(3))
     domains = {
         g: [Candidate(g, None, operator, (), (), (), (), (), None, choice_index=i) for i in (0, 1)]
@@ -561,15 +561,15 @@ def test_one_independent_goal_cannot_use_different_producers_in_two_callbacks():
 def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resource):
     n = 5
     diagonal = np.arange(1.0, n + 1)
-    matrix = sx.dense(np.diag(diagonal), sx.positive_definite)
-    method = sx.CG(max_iterations=n + 1, preconditioner=None)
-    questions = tuple(sx.solve(matrix, b, method=method) for b in (diagonal, np.ones(n)))
-    independent = sx.plan(questions, rules=sx.rules.default_rules.without("shared_krylov"))
-    batched = sx.plan(questions)
+    matrix = stx.dense(np.diag(diagonal), stx.positive_definite)
+    method = stx.CG(max_iterations=n + 1, preconditioner=None)
+    questions = tuple(stx.solve(matrix, b, method=method) for b in (diagonal, np.ones(n)))
+    independent = stx.plan(questions, rules=stx.rules.default_rules.without("shared_krylov"))
+    batched = stx.plan(questions)
     assert any(step.op == "batched_conjugate_gradient" for step in batched.program.body)
     cap = int(getattr(independent.program.work, resource))
     assert getattr(batched.program.work, resource) > cap
-    limited = sx.plan(questions, limits=sx.Limits(**{resource: cap}))
+    limited = stx.plan(questions, limits=stx.Limits(**{resource: cap}))
     assert getattr(limited.program.work, resource) <= cap
     assert all(step.op != "batched_conjugate_gradient" for step in limited.program.body)
     for answer, expected in zip(limited(questions), (np.ones(n), 1 / diagonal), strict=True):
@@ -578,7 +578,7 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
 
 
 def test_column_agreement_keeps_shared_subtrees_as_a_dag():
-    operator = operand(sx.diag(Value((3,), np.dtype("float64"))), "jax")
+    operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     domains, selected = {}, {}
     roots = []
     for width in range(2):
@@ -600,7 +600,7 @@ def test_column_agreement_keeps_shared_subtrees_as_a_dag():
 def test_column_agreement_budget_bounds_backtracking_over_pinned_forms():
     from structax.rules import shapes
 
-    operator = operand(sx.diag(Value((3,), np.dtype("float64"))), "jax")
+    operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     packed, independent = (Answer(Trace, operator, None, (), variant=i) for i in (0, 1))
     form = Form(operator, shapes.diagonal)
     first, second = (
@@ -616,6 +616,6 @@ def test_column_agreement_budget_bounds_backtracking_over_pinned_forms():
         (("action", (packed,)),), (((("action", (independent,)),),),), domains
     )
     selected = {packed: expected, form: first}
-    with pytest.raises(sx.SearchBudgetExceeded, match="matching independent columns"):
+    with pytest.raises(stx.SearchBudgetExceeded, match="matching independent columns"):
         agreement.compatible(selected.get, budget=0)
     assert agreement.compatible(selected.get, budget=1)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import use_backend
 from structax.structures.semiseparable import (
     causal_ssm,
@@ -17,7 +17,7 @@ from structax.structures.semiseparable import (
     semiseparable_triangular,
 )
 
-LIMITS = sx.Limits(form=0, column_loops=0)
+LIMITS = stx.Limits(form=0, column_loops=0)
 
 
 @pytest.fixture(autouse=True)
@@ -49,9 +49,9 @@ def close(x, y):
 
 
 def value(query):
-    answer = sx.compute(query, limits=LIMITS)
+    answer = stx.compute(query, limits=LIMITS)
     if not isinstance(answer.status, jax.core.Tracer):
-        assert np.all(host(answer.status) == sx.Status.OK)
+        assert np.all(host(answer.status) == stx.Status.OK)
     return answer.value
 
 
@@ -102,11 +102,11 @@ def test_four_transition_forms(arrays, chunk, form):
         dense = np.array(dense)
     operator = causal_ssm(structured, arrays(b), arrays(c), 2.0, chunk_size=chunk)
     expected = dense_recurrence(dense, b, c, x, direct=2)
-    close(value(sx.apply(operator, arrays(x))), expected)
+    close(value(stx.apply(operator, arrays(x))), expected)
     matrix = dense_recurrence(dense, b, c, np.eye(n), direct=2)
     for op, a in ((operator, matrix), (operator.H, matrix.conj().T), (operator.T, matrix.T)):
-        close(value(sx.solve(op, arrays(x))), np.linalg.solve(a, x))
-        close(value(sx.apply(op, arrays(x[:, 0]))), a @ x[:, 0])
+        close(value(stx.solve(op, arrays(x))), np.linalg.solve(a, x))
+        close(value(stx.apply(op, arrays(x[:, 0]))), a @ x[:, 0])
 
 
 def test_complex_rank_two_and_compact_wy(arrays):
@@ -116,14 +116,14 @@ def test_complex_rank_two_and_compact_wy(arrays):
         diagonal_low_rank(*map(arrays, (w, left, right))), arrays(b), arrays(c), 2, chunk_size=4
     )
     matrix = dense_recurrence(a, b, c, np.eye(len(b)), direct=2)
-    close(value(sx.apply(op.H, arrays(x))), matrix.conj().T @ x)
-    close(value(sx.solve(op.H, arrays(x))), np.linalg.solve(matrix.conj().T, x))
+    close(value(stx.apply(op.H, arrays(x))), matrix.conj().T @ x)
+    close(value(stx.solve(op.H, arrays(x))), np.linalg.solve(matrix.conj().T, x))
     t = np.broadcast_to(np.array([[0.7, 0.1j], [0, 0.5]]), (len(b) - 1, 2, 2))
     op = causal_ssm(
         compact_wy_transitions(arrays(left), arrays(t), 0.9), arrays(b), arrays(c), chunk_size=3
     )
     a = 0.9 * (np.eye(b.shape[1]) - left @ t @ left.conj().transpose(0, 2, 1))
-    close(value(sx.apply(op, arrays(x))), dense_recurrence(a, b, c, x))
+    close(value(stx.apply(op, arrays(x))), dense_recurrence(a, b, c, x))
 
 
 def test_structured_jax_nested_batch_forward_reverse():
@@ -131,7 +131,7 @@ def test_structured_jax_nested_batch_forward_reverse():
 
     def actual(w, left, right, b, c, x):
         op = causal_ssm(diagonal_low_rank(w, left, right), b, c, 2.0, chunk_size=3)
-        return value(sx.apply(op, x))
+        return value(stx.apply(op, x))
 
     def reference(w, left, right, b, c, x):
         a = w[:, :, None] * jnp.eye(b.shape[1]) - left @ right.conj().swapaxes(-1, -2)
@@ -157,7 +157,7 @@ def test_householder_jax_derivatives():
 
     def actual(alpha, beta, y, b, c, x):
         return value(
-            sx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
+            stx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
         )
 
     def reference(alpha, beta, y, b, c, x):
@@ -183,7 +183,7 @@ def test_structured_torch_gradients():
         data = tuple(torch.tensor(x, requires_grad=True) for x in example(n=5, state=4, rank=2))
         w, left, right, b, c, x = data
         actual = value(
-            sx.apply(causal_ssm(diagonal_low_rank(w, left, right), b, c, 2.0, chunk_size=3), x)
+            stx.apply(causal_ssm(diagonal_low_rank(w, left, right), b, c, 2.0, chunk_size=3), x)
         )
         a = w[:, :, None] * torch.eye(4, dtype=w.dtype) - left @ right.transpose(-1, -2)
         expected = dense_recurrence(a, b, c, x, direct=2, xp=torch)
@@ -204,7 +204,7 @@ def test_linear_state_cost():
     for state in (32, 64, 128):
         w, left, right, b, c, x = example(n=16, state=state)
         op = causal_ssm(diagonal_low_rank(w, left, right), b, c, chunk_size=4)
-        costs.append(total_flops(sx.cost(sx.apply(op, x), limits=LIMITS)))
+        costs.append(total_flops(stx.cost(stx.apply(op, x), limits=LIMITS)))
     assert 3.6 < costs[2] / costs[0] < 4.1
 
 
@@ -223,8 +223,8 @@ def test_structured_runtime_failures(arrays, bad):
         diagonal_low_rank(*map(arrays, (w, left, right))),
         chunk_size=4,
     )
-    answer = sx.compute(sx.solve(op, arrays(x)), limits=LIMITS)
-    assert np.all(host(answer.status) != sx.Status.OK)
+    answer = stx.compute(stx.solve(op, arrays(x)), limits=LIMITS)
+    assert np.all(host(answer.status) != stx.Status.OK)
     assert np.isnan(host(answer.value)).all()
 
 
@@ -246,11 +246,11 @@ def test_hadamard_and_subsequence(arrays, dense_steps):
     op = semiseparable(arrays(d), arrays(c), arrays(b), arrays(t if dense_steps else w))
     matrix = dense_semiseparable(d, c, b, t)
     x = np.arange(6.0)
-    close(value(sx.apply(sx.hadamard(op, op.H), arrays(x))), (matrix * matrix.conj().T) @ x)
+    close(value(stx.apply(stx.hadamard(op, op.H), arrays(x))), (matrix * matrix.conj().T) @ x)
     indices = np.array([0, 2, 5])
-    selection = sx.select(arrays(indices), 6, distinct=True)
+    selection = stx.select(arrays(indices), 6, distinct=True)
     close(
-        value(sx.apply(selection @ op @ selection.H, arrays(x[:3]))),
+        value(stx.apply(selection @ op @ selection.H, arrays(x[:3]))),
         matrix[np.ix_(indices, indices)] @ x[:3],
     )
 
@@ -264,7 +264,7 @@ def test_logdet_generator_jax_gradient(dense_steps, complex_):
     data = tuple(map(jnp.asarray, (np.arange(3.0, 9.0), c, b, t)))
 
     def actual(d, u, v, t):
-        return value(sx.logdet(semiseparable(d, u, v, t, sx.positive_definite)))
+        return value(stx.logdet(semiseparable(d, u, v, t, stx.positive_definite)))
 
     def reference(d, u, v, t):
         t = t if dense_steps else t[:, :, None] * jnp.eye(2)
@@ -287,9 +287,9 @@ def test_logdet_reverse_linear_cost():
             np.full((n, 1), 0.2),
             np.full((n, 1), 0.3),
             np.full((n - 1, 1), 0.8),
-            sx.positive_definite,
+            stx.positive_definite,
         )
-        costs.append(total_flops(sx.cost(sx.logdet(op), derivative="reverse", limits=LIMITS)))
+        costs.append(total_flops(stx.cost(stx.logdet(op), derivative="reverse", limits=LIMITS)))
     assert 3.8 < costs[2] / costs[0] < 4.2
 
 
@@ -297,9 +297,9 @@ def test_logdet_reverse_linear_cost():
 def test_subsequence_order_is_checked(arrays, indices):
     u = arrays(np.full((6, 1), 0.1))
     op = semiseparable(arrays(np.ones(6)), u, u, arrays(np.full((5, 1), 0.8)))
-    selection = sx.select(arrays(np.array(indices)), 6, distinct=True)
-    result = sx.compute(sx.apply(selection @ op @ selection.H, arrays(np.ones(3))), limits=LIMITS)
-    assert np.all(host(result.status) == sx.Status.VIOLATED)
+    selection = stx.select(arrays(np.array(indices)), 6, distinct=True)
+    result = stx.compute(stx.apply(selection @ op @ selection.H, arrays(np.ones(3))), limits=LIMITS)
+    assert np.all(host(result.status) == stx.Status.VIOLATED)
     assert np.isnan(host(result.value)).all()
 
 
@@ -308,8 +308,8 @@ def test_general_semiseparable_uses_qr_without_positive_promise():
     op = semiseparable(np.arange(1.0, 6.0), u, u, upper_u=-u, upper_v=u)
     rhs = np.arange(5.0)
     dense = np.diag(np.arange(1.0, 6.0)) + np.tril(u @ u.T, -1) - np.triu(u @ u.T, 1)
-    close(value(sx.solve(op, rhs)), np.linalg.solve(dense, rhs))
-    explanation = sx.explain(sx.solve(op, rhs), limits=LIMITS)
+    close(value(stx.solve(op, rhs)), np.linalg.solve(dense, rhs))
+    explanation = stx.explain(stx.solve(op, rhs), limits=LIMITS)
     assert "factor_semiseparable_general" in explanation
     assert "positive_definite" not in explanation
 
@@ -324,14 +324,14 @@ def test_independent_upper_logdet_gradient(dense_steps):
 
     def actual(d, u, v, t, p, q, z):
         return value(
-            sx.logdet(
+            stx.logdet(
                 semiseparable(
                     d,
                     u,
                     v,
                     t,
-                    sx.hermitian,
-                    sx.positive_definite,
+                    stx.hermitian,
+                    stx.positive_definite,
                     upper_u=p,
                     upper_v=q,
                     upper_transitions=z,
@@ -363,7 +363,7 @@ def test_logdet_torch_gradient():
         w, _, _, b, c, _ = example(n=5, state=2, complex_=True)
         data = tuple(torch.tensor(x, requires_grad=True) for x in (np.arange(3.0, 8.0), c, b, w))
         d, u, v, t = data
-        actual = value(sx.logdet(semiseparable(d, u, v, t, sx.positive_definite)))
+        actual = value(stx.logdet(semiseparable(d, u, v, t, stx.positive_definite)))
         dense = dense_semiseparable(d, u, v, t[:, :, None] * torch.eye(2), xp=torch)
         expected = torch.linalg.slogdet(dense)[1]
         for a, b in zip(
@@ -382,7 +382,7 @@ def test_structured_solve_jax_derivatives():
         operator = semiseparable_triangular(
             d, c, b, diagonal_low_rank(w, left, right), chunk_size=3
         )
-        return value(sx.solve(operator, x))
+        return value(stx.solve(operator, x))
 
     def reference(w, left, right, b, c, x, d):
         a = w[:, :, None] * jnp.eye(4) - left @ right.swapaxes(-1, -2)
@@ -413,7 +413,7 @@ def test_householder_torch_derivatives():
         )
         alpha, beta, y, b, c, x = data
         actual = value(
-            sx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
+            stx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
         )
         eye = torch.eye(4, dtype=b.dtype)
         a = (eye - beta[:, 0, None, None] * y[:, :, 0, None] * y[:, None, :, 0]) @ (
@@ -443,8 +443,8 @@ def test_empty_structured_dimensions(arrays, n, state, rank):
         if n
         else np.zeros((0, 0))
     )
-    close(value(sx.apply(op, arrays(x))), matrix @ x)
-    close(value(sx.solve(op, arrays(x))), np.linalg.solve(matrix, x))
+    close(value(stx.apply(op, arrays(x))), matrix @ x)
+    close(value(stx.solve(op, arrays(x))), np.linalg.solve(matrix, x))
 
 
 @pytest.mark.parametrize(

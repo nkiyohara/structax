@@ -5,7 +5,7 @@ import jax
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
@@ -23,17 +23,17 @@ jax.config.update("jax_enable_x64", True)
 
 
 def test_product_normalizes_factors_and_checks_dimensions_before_cancellation():
-    a = sx.dense(np.ones((2, 3)))
-    b = sx.diag(np.arange(3.0))
-    c = sx.dense(np.ones((3, 2)))
-    assert sx.product(a) is a
-    assert same(sx.product(a, sx.identity(3), b @ c), a @ b @ c)
-    promised = sx.assume(a @ c, sx.invertible)
-    assert sx.product(promised, a).factors[0] is promised
+    a = stx.dense(np.ones((2, 3)))
+    b = stx.diag(np.arange(3.0))
+    c = stx.dense(np.ones((3, 2)))
+    assert stx.product(a) is a
+    assert same(stx.product(a, stx.identity(3), b @ c), a @ b @ c)
+    promised = stx.assume(a @ c, stx.invertible)
+    assert stx.product(promised, a).factors[0] is promised
     with pytest.raises(ValueError, match="at least one factor"):
-        sx.product()
+        stx.product()
     with pytest.raises(ValueError, match="incompatible product"):
-        sx.product(a, sx.identity(2), c)
+        stx.product(a, stx.identity(2), c)
 
 
 @pytest.mark.parametrize("kind", ["toeplitz", "circulant", "diagonal", "banded"])
@@ -44,20 +44,20 @@ def test_combining_oriented_leaf_terms_preserves_their_stored_coordinates(kind):
     indices = np.arange(4)
     differences = indices[:, None] - indices
     if kind == "toeplitz":
-        a, b = sx.toeplitz(first[:2], n=4), sx.toeplitz(second, row=first[:3])
+        a, b = stx.toeplitz(first[:2], n=4), stx.toeplitz(second, row=first[:3])
         below = np.pad(first[:2], (0, 2))
         above = np.pad(first[:3], (0, 1))
         a_dense = np.where(differences >= 0, below[differences], below[-differences].conj())
         b_dense = np.where(differences >= 0, second[differences], above[-differences])
     elif kind == "circulant":
-        a, b = sx.circulant(first), sx.circulant(second)
+        a, b = stx.circulant(first), stx.circulant(second)
         a_dense, b_dense = first[differences], second[differences]
     elif kind == "banded":
-        a, b = sx.banded((first, second[1:]), (0, 1)), sx.banded((second, first[2:]), (0, -2))
+        a, b = stx.banded((first, second[1:]), (0, 1)), stx.banded((second, first[2:]), (0, -2))
         a_dense = np.diag(first) + np.diag(second[1:], 1)
         b_dense = np.diag(second) + np.diag(first[2:], -2)
     else:
-        a, b = sx.diag(first), sx.diag(second)
+        a, b = stx.diag(first), stx.diag(second)
         a_dense, b_dense = np.diag(first), np.diag(second)
     operator = a.T + weight * b.H
     structure, arrays = split(operator)
@@ -71,7 +71,7 @@ def test_combining_oriented_leaf_terms_preserves_their_stored_coordinates(kind):
             assert combined.column.shape == (3,) and combined.row.shape == (4,)
         program = builder.finish(combined.matvec(vector))
     (answer,) = run(program, (*arrays, rhs), backend_of(rhs))
-    assert answer.status == sx.Status.OK
+    assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, (a_dense.T + weight * b_dense.conj().T) @ rhs)
 
 
@@ -79,8 +79,8 @@ def test_combining_oriented_leaf_terms_preserves_their_stored_coordinates(kind):
 def test_combined_toeplitz_reads_the_dtype_of_a_torch_scalar_weight(weight):
     torch = pytest.importorskip("torch")
 
-    a = sx.toeplitz(torch.tensor([3.0, 1.0j], dtype=torch.complex128))
-    b = sx.toeplitz(torch.tensor([2.0, 1.0 - 0.5j], dtype=torch.complex128))
+    a = stx.toeplitz(torch.tensor([3.0, 1.0j], dtype=torch.complex128))
+    b = stx.toeplitz(torch.tensor([2.0, 1.0 - 0.5j], dtype=torch.complex128))
     scalar = torch.tensor(
         weight, dtype=torch.complex128 if isinstance(weight, complex) else torch.float64
     )
@@ -103,23 +103,23 @@ def test_integral_operators_have_inexact_numerical_answers(kind, dtype, name):
     scalar = dtype(2)
     entries = np.array([scalar, scalar])
     if kind == "dense":
-        operator = sx.dense(np.diag(entries), sx.positive_definite)
+        operator = stx.dense(np.diag(entries), stx.positive_definite)
     elif kind == "diagonal":
-        operator = sx.diag(entries, sx.positive_definite)
+        operator = stx.diag(entries, stx.positive_definite)
     else:
-        operator = sx.assume(scalar * sx.identity(2), sx.positive_definite)
+        operator = stx.assume(scalar * stx.identity(2), stx.positive_definite)
     rhs = np.array([True, False], dtype=dtype)
     if name in ("lstsq", "solve"):
-        query = getattr(sx, name)(operator, rhs)
+        query = getattr(stx, name)(operator, rhs)
         expected = rhs / float(scalar)
     elif name in ("logdet", "logabsdet", "slogdet"):
-        query = (logabsdet if name == "logabsdet" else getattr(sx, name))(operator)
+        query = (logabsdet if name == "logabsdet" else getattr(stx, name))(operator)
         magnitude = 2 * np.log(float(scalar))
         expected = (1.0, magnitude) if name == "slogdet" else magnitude
     else:
-        query = getattr(sx, name)(operator)
+        query = getattr(stx, name)(operator)
         expected = entries
-    answer = sx.compute(query, limits=sx.Limits(form=4))
+    answer = stx.compute(query, limits=stx.Limits(form=4))
     assert answer.ok
     for value in jax.tree.leaves(answer.value):
         assert value.dtype == backend_of(entries).default_dtype
@@ -129,21 +129,21 @@ def test_integral_operators_have_inexact_numerical_answers(kind, dtype, name):
 @pytest.mark.parametrize(
     "build",
     [
-        lambda b: sx.dense(b),
-        lambda b: sx.diag(b[0]),
-        lambda b: sx.triangular(b),
-        lambda b: sx.orthonormal(b),
-        lambda b: sx.toeplitz(b[0]),
-        lambda b: sx.toeplitz(np.ones(2), row=b[0]),
-        lambda b: sx.circulant(b[0]),
-        lambda b: sx.banded([b[0]], [0]),
-        lambda b: sx.low_rank(b),
-        lambda b: sx.identity(2, dtype=b.dtype),
-        lambda b: sx.linear(lambda x: x, (2, 2), b.dtype),
-        lambda b: b[0, 0] * sx.identity(2),
-        lambda b: False * sx.identity(2),
-        lambda b: True * sx.identity(2),
-        lambda b: sx.identity(2) / b[0, 0],
+        lambda b: stx.dense(b),
+        lambda b: stx.diag(b[0]),
+        lambda b: stx.triangular(b),
+        lambda b: stx.orthonormal(b),
+        lambda b: stx.toeplitz(b[0]),
+        lambda b: stx.toeplitz(np.ones(2), row=b[0]),
+        lambda b: stx.circulant(b[0]),
+        lambda b: stx.banded([b[0]], [0]),
+        lambda b: stx.low_rank(b),
+        lambda b: stx.identity(2, dtype=b.dtype),
+        lambda b: stx.linear(lambda x: x, (2, 2), b.dtype),
+        lambda b: b[0, 0] * stx.identity(2),
+        lambda b: False * stx.identity(2),
+        lambda b: True * stx.identity(2),
+        lambda b: stx.identity(2) / b[0, 0],
     ],
 )
 def test_boolean_operator_entries_need_an_explicit_numeric_cast(build):
@@ -156,8 +156,8 @@ def test_integral_minimum_has_positive_magnitude_and_correct_phase(backend):
     d = np.array([-128], dtype=np.int8)
     if backend == "torch":
         d = pytest.importorskip("torch").from_numpy(d)
-    a = sx.diag(d)
-    determinant, spectrum = sx.compute((sx.slogdet(a), sx.svdvals(a)))
+    a = stx.diag(d)
+    determinant, spectrum = stx.compute((stx.slogdet(a), stx.svdvals(a)))
     assert determinant.ok and spectrum.ok
     np.testing.assert_allclose(determinant.value, [-1.0, np.log(128.0)])
     np.testing.assert_allclose(spectrum.value, [128.0])
@@ -170,9 +170,9 @@ def test_narrow_integer_solve_uses_a_floating_norm_bound(backend):
     if backend == "torch":
         torch = pytest.importorskip("torch")
         matrix, rhs = torch.from_numpy(matrix), torch.from_numpy(rhs)
-    a = sx.dense(matrix, sx.positive_definite)
+    a = stx.dense(matrix, stx.positive_definite)
     np.testing.assert_allclose(a.norm_bound(), 160.0, rtol=1e-6)
-    result = sx.compute(sx.solve(a, rhs))
+    result = stx.compute(stx.solve(a, rhs))
     assert result.ok
     np.testing.assert_allclose(result.value, np.ones(2) / 160, rtol=1e-6)
 
@@ -180,8 +180,8 @@ def test_narrow_integer_solve_uses_a_floating_norm_bound(backend):
 @pytest.mark.parametrize("count", [None, 3])
 def test_sample_of_integer_covariance_uses_working_precision(count):
     key = jax.random.key(13)
-    covariance = sx.diag(np.array([4, 9], np.int32), sx.positive_definite)
-    draw = sx.compute(sx.sample(covariance, key, count=count))
+    covariance = stx.diag(np.array([4, 9], np.int32), stx.positive_definite)
+    draw = stx.compute(stx.sample(covariance, key, count=count))
     shape = (2,) if count is None else (2, count)
     scale = np.array([2, 3]) if count is None else np.array([[2], [3]])
     assert draw.ok and draw.value.dtype == backend_of(key).default_dtype
@@ -190,32 +190,32 @@ def test_sample_of_integer_covariance_uses_working_precision(count):
 
 def test_weak_weights_and_mixed_integer_least_squares_keep_the_answer_precision():
     torch = pytest.importorskip("torch")
-    assert (2 * sx.identity(2)).dtype is None
-    assert (0.5 * sx.identity(2)).dtype == "real"
-    assert (1j * sx.identity(2)).dtype == "complex"
+    assert (2 * stx.identity(2)).dtype is None
+    assert (0.5 * stx.identity(2)).dtype == "real"
+    assert (1j * stx.identity(2)).dtype == "complex"
     b = torch.tensor([1.0, 2.0], dtype=torch.float32)
-    a = sx.dense(torch.diag(torch.tensor([2, 4], dtype=torch.int64)), sx.positive_definite)
-    singular, solution = sx.compute((sx.svdvals(a), sx.lstsq(a, b)))
+    a = stx.dense(torch.diag(torch.tensor([2, 4], dtype=torch.int64)), stx.positive_definite)
+    singular, solution = stx.compute((stx.svdvals(a), stx.lstsq(a, b)))
     assert singular.ok and singular.value.dtype == torch.float64
     assert solution.ok and solution.value.dtype == torch.float32
     np.testing.assert_allclose(solution.value, [0.5, 0.5])
     with jax.enable_x64(False):
-        q = sx.slogdet(2 * sx.identity(2))
-        answer = sx.compute(q)
+        q = stx.slogdet(2 * stx.identity(2))
+        answer = stx.compute(q)
         assert answer.ok and answer.value[1].dtype == np.float32
         np.testing.assert_allclose(answer.value, [1.0, np.log(4.0)])
         rhs = np.array([1, 2], np.int32)
         for weight, dtype in ((0.5, np.float32), (1j, np.complex64)):
-            product = sx.compute(sx.apply(weight * sx.identity(2), rhs))
+            product = stx.compute(stx.apply(weight * stx.identity(2), rhs))
             assert product.ok and product.value.dtype == dtype
             np.testing.assert_allclose(product.value, weight * rhs)
 
 
 def test_torch_inverse_diagonal_uses_the_precision_of_its_stored_entries():
     torch = pytest.importorskip("torch")
-    inverse = sx.inv(sx.diag(torch.tensor([2, 4], dtype=torch.int64), sx.positive_definite))
-    diagonal, trace, determinant = sx.compute(
-        (sx.diagonal(inverse), sx.trace(inverse), sx.slogdet(inverse))
+    inverse = stx.inv(stx.diag(torch.tensor([2, 4], dtype=torch.int64), stx.positive_definite))
+    diagonal, trace, determinant = stx.compute(
+        (stx.diagonal(inverse), stx.trace(inverse), stx.slogdet(inverse))
     )
     assert diagonal.ok and diagonal.value.dtype == torch.float64
     assert trace.ok and trace.value.dtype == torch.float64
@@ -226,50 +226,50 @@ def test_torch_inverse_diagonal_uses_the_precision_of_its_stored_entries():
 
 
 def test_exact_integer_queries_keep_their_entry_dtype():
-    a = sx.diag(np.array([2, 3], dtype=np.int32))
+    a = stx.diag(np.array([2, 3], dtype=np.int32))
     b = np.array([1, 1], dtype=np.int32)
-    queries = (sx.apply(a, b), sx.quad(a, b), sx.diagonal(a), sx.trace(a))
-    for answer, expected in zip(sx.compute(queries), [[2, 3], 5, [2, 3], 5], strict=True):
+    queries = (stx.apply(a, b), stx.quad(a, b), stx.diagonal(a), stx.trace(a))
+    for answer, expected in zip(stx.compute(queries), [[2, 3], 5, [2, 3], 5], strict=True):
         assert answer.ok and answer.value.dtype.kind in "iu"
         np.testing.assert_array_equal(answer.value, expected)
-    result = sx.compute(sx.solve(sx.identity(2), b))
+    result = stx.compute(stx.solve(stx.identity(2), b))
     assert result.ok and result.value.dtype == b.dtype
 
 
-@pytest.mark.parametrize("ask", [sx.apply, sx.quad, sx.solve, sx.lstsq])
+@pytest.mark.parametrize("ask", [stx.apply, stx.quad, stx.solve, stx.lstsq])
 def test_boolean_query_vectors_need_an_explicit_numeric_cast(ask):
     with pytest.raises(TypeError, match="cast.*integer or floating"):
-        ask(sx.identity(2), np.ones(2, dtype=bool))
+        ask(stx.identity(2), np.ones(2, dtype=bool))
 
 
 def test_integer_inverse_and_matrix_function_entries_have_working_precision():
     entries = np.array([2, 4], np.int16)
-    a = sx.diag(entries, sx.positive_definite)
-    result = sx.compute((sx.diagonal(sx.inv(a)), sx.trace(sx.inv(a))))
+    a = stx.diag(entries, stx.positive_definite)
+    result = stx.compute((stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))))
     np.testing.assert_allclose(result[0].value, [0.5, 0.25])
     np.testing.assert_allclose(result[1].value, 0.75)
     for operator, expected in (
-        (sx.sqrt(a), np.sqrt(entries.astype(float))),
-        (sx.log(a), np.log(entries.astype(float))),
-        (sx.exp(a), np.exp(entries.astype(float))),
-        (sx.power(a, -1), 1.0 / entries),
-        (sx.power(a, 0.5), np.sqrt(entries.astype(float))),
+        (stx.sqrt(a), np.sqrt(entries.astype(float))),
+        (stx.log(a), np.log(entries.astype(float))),
+        (stx.exp(a), np.exp(entries.astype(float))),
+        (stx.power(a, -1), 1.0 / entries),
+        (stx.power(a, 0.5), np.sqrt(entries.astype(float))),
     ):
-        answer = sx.compute(sx.apply(operator, np.ones(2, dtype=np.int16)))
+        answer = stx.compute(stx.apply(operator, np.ones(2, dtype=np.int16)))
         assert answer.ok and answer.value.dtype == backend_of(entries).default_dtype
         np.testing.assert_allclose(answer.value, expected)
-    a = sx.diag(np.array([100], dtype=np.int8), sx.positive_definite)
-    squared = sx.compute(sx.apply(sx.power(a, 2), np.ones(1, dtype=np.int8)))
+    a = stx.diag(np.array([100], dtype=np.int8), stx.positive_definite)
+    squared = stx.compute(stx.apply(stx.power(a, 2), np.ones(1, dtype=np.int8)))
     assert squared.ok
     np.testing.assert_allclose(squared.value, [10000.0])
 
 
 def test_split_symbolic_leaves_with_the_root_backend():
     array = np.eye(2)
-    root, _ = split(sx.dense(array) @ sx.dense(array))
+    root, _ = split(stx.dense(array) @ stx.dense(array))
     value = Value(array.shape, array.dtype)
-    symbolic = sx.dense(value) @ sx.dense(value)
-    with pytest.raises(sx.Unsupported, match="pass backend="):
+    symbolic = stx.dense(value) @ stx.dense(value)
+    with pytest.raises(stx.Unsupported, match="pass backend="):
         split(symbolic)
     structure, values = split(symbolic, backend=root.backend)
     assert structure == root
@@ -290,19 +290,19 @@ def orientations(operator, matrix):
 def test_leaf_and_composite_actions(columns):
     matrix = np.array([[1 + 2j, -3j], [2 - 1j, 4]])
     diagonal = np.diag(matrix)
-    a = sx.dense(matrix)
-    d = sx.diag(diagonal)
+    a = stx.dense(matrix)
+    d = stx.diag(diagonal)
     permutation = np.array([1, 2, 0])
     basis, _ = np.linalg.qr(np.vstack((matrix, [1, 1j])))
     for operator, reference in (
         (a, matrix),
         (d, np.diag(diagonal)),
-        (sx.identity(2), np.eye(2)),
+        (stx.identity(2), np.eye(2)),
         (Zero((2, 3)), np.zeros((2, 3))),
-        (sx.triangular(matrix), np.tril(matrix)),
-        (sx.triangular(matrix, lower=False, unit=True), np.triu(matrix, 1) + np.eye(2)),
-        (sx.orthonormal(basis), basis),
-        (sx.permutation(permutation), np.eye(3)[permutation]),
+        (stx.triangular(matrix), np.tril(matrix)),
+        (stx.triangular(matrix, lower=False, unit=True), np.triu(matrix, 1) + np.eye(2)),
+        (stx.orthonormal(basis), basis),
+        (stx.permutation(permutation), np.eye(3)[permutation]),
         (a - 2j * d, matrix - 2j * np.diag(diagonal)),
         (a @ d, matrix @ np.diag(diagonal)),
     ):
@@ -317,17 +317,17 @@ def test_leaf_and_composite_actions(columns):
 
 def test_normalization_and_declared_units():
     matrix = np.array([[2.0, 1.0], [0.0, 3.0]])
-    a = sx.dense(matrix)
-    q = sx.orthonormal(np.eye(3)[:, :2])
-    assert isinstance(q.H @ q, type(sx.identity(2)))
+    a = stx.dense(matrix)
+    q = stx.orthonormal(np.eye(3)[:, :2])
+    assert isinstance(q.H @ q, type(stx.identity(2)))
     assert isinstance(q @ q.H, Product)
-    assert isinstance(sx.inv(q.H @ sx.dense(np.eye(3)[:, :2])), Inverse)
-    assert same(a, sx.dense(matrix)) and not same(a, sx.dense(matrix.copy()))
-    assert same(sx.inv(sx.inv(a)), a)
-    assert same(sx.inv(a @ a.T), sx.inv(a.T) @ sx.inv(a))
-    with pytest.raises(sx.Unsupported):
-        sx.inv(a).matvec(np.ones(2))
-    assert same(a @ sx.identity(2), a)
+    assert isinstance(stx.inv(q.H @ stx.dense(np.eye(3)[:, :2])), Inverse)
+    assert same(a, stx.dense(matrix)) and not same(a, stx.dense(matrix.copy()))
+    assert same(stx.inv(stx.inv(a)), a)
+    assert same(stx.inv(a @ a.T), stx.inv(a.T) @ stx.inv(a))
+    with pytest.raises(stx.Unsupported):
+        stx.inv(a).matvec(np.ones(2))
+    assert same(a @ stx.identity(2), a)
     assert same(a + Zero((2, 2)), a)
     weighted = a - 2 * a + a
     assert isinstance(weighted, Zero)
@@ -335,46 +335,46 @@ def test_normalization_and_declared_units():
     distinct_sum = a - 2 * a.T + a
     assert isinstance(distinct_sum, Sum)
     assert distinct_sum.weights == (2, -2) and len(distinct_sum.terms) == 2
-    promised = sx.assume(a + a.H, sx.hermitian)
+    promised = stx.assume(a + a.H, stx.hermitian)
     assert promised.H is promised
     assert (promised + a).terms[0] is promised
 
 
 def test_implied_properties_include_transitive_consequences():
-    result = implied(iter([sx.positive_definite]))
+    result = implied(iter([stx.positive_definite]))
     assert isinstance(result, frozenset)
     assert result == {
-        sx.positive_definite,
-        sx.positive_semidefinite,
-        sx.invertible,
-        sx.hermitian,
-        sx.normal,
+        stx.positive_definite,
+        stx.positive_semidefinite,
+        stx.invertible,
+        stx.hermitian,
+        stx.normal,
     }
 
 
 def test_slots_facts_and_shapes():
     values = np.array([[2.0, 0.0], [1.0, 3.0]])
-    lower = sx.triangular(values)
+    lower = stx.triangular(values)
     root = lower @ lower.H
     assert same(shapes.root.parts(root)[0], lower)
     basis, middle = shapes.congruence.parts(root)
     assert same(basis, lower) and middle.shape == lower.shape
     assert shapes.eigen.parts(root) is None
-    assert shapes.root.parts(lower @ sx.triangular(values.copy()).H) is None
-    basis = sx.orthonormal(values)
-    diagonal = sx.diag(np.array([2.0, 3.0]))
+    assert shapes.root.parts(lower @ stx.triangular(values.copy()).H) is None
+    basis = stx.orthonormal(values)
+    diagonal = stx.diag(np.array([2.0, 3.0]))
     spectral = basis @ diagonal @ basis.H
     assert same(shapes.eigen.parts(spectral)[0], basis)
     assert same(shapes.congruence.parts(spectral)[1], diagonal)
-    a = sx.dense(values, sx.positive_definite)
-    assert sx.hermitian in infer(a, sx.rules.default_rules)
-    assert sx.positive_definite in infer(a + a, sx.rules.default_rules)
-    assert sx.positive_definite not in infer(np.array(-1.0) * a, sx.rules.default_rules)
+    a = stx.dense(values, stx.positive_definite)
+    assert stx.hermitian in infer(a, stx.rules.default_rules)
+    assert stx.positive_definite in infer(a + a, stx.rules.default_rules)
+    assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.rules.default_rules)
     b = np.ones(2)
-    structure, arrays = split({"quantities": [sx.apply(root, b), sx.slogdet(root)]})
+    structure, arrays = split({"quantities": [stx.apply(root, b), stx.slogdet(root)]})
     assert len(slots(structure)) == len(arrays) == 2
     assert hash(structure) == hash(
-        split({"quantities": [sx.apply(root, b.copy()), sx.slogdet(root)]})[0]
+        split({"quantities": [stx.apply(root, b.copy()), stx.slogdet(root)]})[0]
     )
     root_slots = structure.tree["quantities"][0].operator
     assert path(structure, root_slots.factors[0]) == "K.factors[0]"
@@ -389,7 +389,7 @@ def test_one_factorization_serves_all_orientations(factorization):
         matrix = matrix @ matrix.conj().T + np.eye(3)
     value = Value(matrix.shape, matrix.dtype)
     vector = Value((3,), matrix.dtype)
-    operator = sx.dense(value)
+    operator = stx.dense(value)
     with Builder((value, vector)) as builder:
         results = []
         for oriented in (operator, operator.T, operator.H, operator.H.T):
@@ -404,18 +404,18 @@ def test_one_factorization_serves_all_orientations(factorization):
         results, (matrix, matrix.T, matrix.conj().T, matrix.conj()), strict=True
     ):
         np.testing.assert_allclose(answer.value, expected @ rhs, atol=1e-12)
-        assert np.all(answer.status == sx.Status.OK)
+        assert np.all(answer.status == stx.Status.OK)
 
 
 def test_zero_diagonal_is_guarded_in_traced_solve():
     d = Value((2,), np.dtype(float))
     rhs = Value((2, 3), np.dtype(float))
     with Builder((d, rhs)) as builder:
-        result = closure.solve_diagonal.body(sx.inv(sx.diag(d)), rhs)
+        result = closure.solve_diagonal.body(stx.inv(stx.diag(d)), rhs)
         program = builder.finish(result)
     values = np.array([1.0, 0.0])
     (answer,) = run(program, (values, np.ones((2, 3))), backend_of(values))
-    assert np.any(answer.status == sx.Status.UNRESOLVED)
+    assert np.any(answer.status == stx.Status.UNRESOLVED)
 
 
 @pytest.mark.parametrize("unit", [True, False])
@@ -428,21 +428,21 @@ def test_triangular_solve_and_determinant_use_only_selected_entries(unit):
     matrix = Value((2, 2), stored.dtype)
     vector = Value((2, 3), stored.dtype)
     rhs = np.array([[1, 2j, 3], [4, 5, 6j]])
-    leaf = sx.triangular(matrix, unit=unit)
+    leaf = stx.triangular(matrix, unit=unit)
     for oriented, expected in orientations(leaf, coefficient):
         with Builder((matrix, vector)) as builder:
-            solution = closure.solve_triangular.body(sx.inv(oriented), vector)
+            solution = closure.solve_triangular.body(stx.inv(oriented), vector)
             determinant = closure.slogdet_leaf.body(oriented)
             program = builder.finish((solution, determinant))
         x, det = run(program, (stored, rhs), backend_of(rhs))
         np.testing.assert_allclose(x.value, np.linalg.solve(expected, rhs), atol=1e-12)
         np.testing.assert_allclose(det.value, np.linalg.slogdet(expected), atol=1e-12)
-        assert np.all(x.status == sx.Status.OK) and np.all(det.status == sx.Status.OK)
+        assert np.all(x.status == stx.Status.OK) and np.all(det.status == stx.Status.OK)
 
 
 def test_dynamic_weight_aliases_and_scalar_promotion():
-    a = sx.diag(np.ones(2, dtype=np.float32))
-    b = sx.diag(np.arange(1.0, 3.0, dtype=np.float32))
+    a = stx.diag(np.ones(2, dtype=np.float32))
+    b = stx.diag(np.arange(1.0, 3.0, dtype=np.float32))
     assert (a + a).dtype == np.float32
     weight = np.array(0.75, np.float32)
     coalesced_structure, coalesced_arrays = split(weight * a + weight * a)
@@ -456,7 +456,7 @@ def test_kronecker_axes_and_orientations_on_rectangular_factors():
     first = np.arange(6).reshape(2, 3) + 1j
     second = np.arange(8).reshape(4, 2) - 2j
     third = np.array([[1j, 2], [3, 4]])
-    operator = sx.kron(sx.dense(first), sx.kron(sx.dense(second), sx.dense(third)))
+    operator = stx.kron(stx.dense(first), stx.kron(stx.dense(second), stx.dense(third)))
     assert len(operator.factors) == 3
     for oriented, reference in orientations(operator, np.kron(np.kron(first, second), third)):
         rhs = np.arange(reference.shape[1] * 3).reshape(-1, 3)
@@ -465,31 +465,33 @@ def test_kronecker_axes_and_orientations_on_rectangular_factors():
 
 
 def test_query_result_types_for_hermitian_and_general_operators():
-    matrix = sx.dense(np.eye(3, dtype=np.complex64))
+    matrix = stx.dense(np.eye(3, dtype=np.complex64))
     vector = np.ones((3, 2), dtype=np.float64)
-    assert sx.apply(matrix, vector).result(frozenset()) == ((3, 2), np.complex128)
-    assert sx.quad(matrix, vector).result(frozenset()) == ((2,), np.complex128)
-    assert sx.eigvals(matrix).result({sx.hermitian}) == ((3,), np.float32)
-    assert sx.eigvals(matrix).result(frozenset()) == ((3,), np.complex64)
-    assert sx.slogdet(matrix).result(frozenset()) == (((), np.complex64), ((), np.float32))
+    assert stx.apply(matrix, vector).result(frozenset()) == ((3, 2), np.complex128)
+    assert stx.quad(matrix, vector).result(frozenset()) == ((2,), np.complex128)
+    assert stx.eigvals(matrix).result({stx.hermitian}) == ((3,), np.float32)
+    assert stx.eigvals(matrix).result(frozenset()) == ((3,), np.complex64)
+    assert stx.slogdet(matrix).result(frozenset()) == (((), np.complex64), ((), np.float32))
 
 
 def test_shared_complex_pencils_preserve_term_order_on_each_axis():
     first = np.array([[3.0, 1j], [-1j, 3.0]])
     second = np.array([[1.0, 1.0], [1.0, -1.0]])
     specs = tuple(Value(first.shape, arr.dtype) for arr in (first, second))
-    a, b = sx.dense(specs[0], sx.positive_definite), sx.dense(specs[1], sx.hermitian)
+    a, b = stx.dense(specs[0], stx.positive_definite), stx.dense(specs[1], stx.hermitian)
     weights = (1.5, -0.25)
-    expression = weights[0] * sx.kron(a, b) + weights[1] * sx.kron(b, a)
+    expression = weights[0] * stx.kron(a, b) + weights[1] * stx.kron(b, a)
     eye = Value((4, 4), first.dtype)
-    with Builder((*specs, eye), properties=lambda op: infer(op, sx.rules.default_rules)) as builder:
+    with Builder(
+        (*specs, eye), properties=lambda op: infer(op, stx.rules.default_rules)
+    ) as builder:
         requests = factorizations.separate_axes.forms(expression)
         forms = tuple(factorizations.pencil.body(req.operators, req.operators) for req in requests)
         factored = factorizations.separate_axes.body(expression, forms)
         assert shapes.congruence.parts(factored) is not None
         output = builder.finish(factored.matvec(eye))
     (result,) = run(output, (first, second, np.eye(4, dtype=first.dtype)), backend_of(first))
-    assert result.status == sx.Status.OK
+    assert result.status == stx.Status.OK
     np.testing.assert_allclose(
         result.value,
         weights[0] * np.kron(first, second) + weights[1] * np.kron(second, first),
@@ -504,28 +506,30 @@ def test_partial_separation_preserves_tensor_order_on_equal_sized_axes(axis):
     terms, matrices = [], []
     for i, pair in enumerate(((first, second), (second, first))):
         entries = np.array([1.0 + i, 3.0 - i])
-        factors = [sx.dense(v) for v in pair]
-        factors.insert(axis, sx.diag(entries))
-        terms.append(sx.kron(*factors))
+        factors = [stx.dense(v) for v in pair]
+        factors.insert(axis, stx.diag(entries))
+        terms.append(stx.kron(*factors))
         parts = list(pair)
         parts.insert(axis, np.diag(entries))
         matrices.append(np.kron(np.kron(parts[0], parts[1]), parts[2]))
-    a = sx.assume(terms[0] + 0.7 * terms[1], sx.positive_definite)
+    a = stx.assume(terms[0] + 0.7 * terms[1], stx.positive_definite)
     structure, arrays = split(a)
     symbols = tuple(Value(v.shape, v.dtype) for v in arrays)
     rhs = np.arange(1, 9, dtype=np.float64).reshape(8, 1)
     vector = Value(rhs.shape, rhs.dtype)
-    with Builder((*symbols, vector), properties=lambda op: infer(op, sx.rules.default_rules)) as ir:
+    with Builder(
+        (*symbols, vector), properties=lambda op: infer(op, stx.rules.default_rules)
+    ) as ir:
         operator = join(structure, symbols)
         rule = factorizations.separate_one_axis
         requests = rule.forms(operator)[axis]
         form = rule.body(operator, (requests[0].operators,), requests=requests)
         _, blocks = shapes.blockwise.parts(form)
         assert blocks.count == 2 and blocks.block().shape == (4, 4)
-        assert sx.positive_definite in blocks.block().properties
+        assert stx.positive_definite in blocks.block().properties
         program = ir.finish(form.matvec(vector))
     (answer,) = run(program, (*arrays, rhs), backend_of(first))
-    assert answer.status == sx.Status.OK
+    assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, (matrices[0] + 0.7 * matrices[1]) @ rhs, atol=1e-12)
 
 
@@ -537,15 +541,17 @@ def test_partial_pencil_solve_and_logdet_include_the_nonunitary_basis_in_both_mo
     rhs = np.arange(6.0) + 0.5j
 
     def queries(entries):
-        b = sx.banded((off, entries, off), (-1, 0, 1), sx.positive_definite)
-        d = sx.banded((entries,), (0,), sx.positive_definite)
-        k = sx.kron(b, sx.dense(a, sx.positive_definite)) + sx.kron(d, sx.dense(c, sx.hermitian))
-        k = sx.assume(k, sx.positive_definite)
-        return sx.solve(k, rhs), sx.logdet(k)
+        b = stx.banded((off, entries, off), (-1, 0, 1), stx.positive_definite)
+        d = stx.banded((entries,), (0,), stx.positive_definite)
+        k = stx.kron(b, stx.dense(a, stx.positive_definite)) + stx.kron(
+            d, stx.dense(c, stx.hermitian)
+        )
+        k = stx.assume(k, stx.positive_definite)
+        return stx.solve(k, rhs), stx.logdet(k)
 
     matrix = np.kron(np.diag(diagonal) + np.diag(off, 1) + np.diag(off, -1), a)
     matrix += np.kron(np.diag(diagonal), c)
-    plan = sx.plan(queries(diagonal), limits=sx.Limits(form=0))
+    plan = stx.plan(queries(diagonal), limits=stx.Limits(form=0))
     x, logdet = plan(queries(diagonal))
     assert x.ok and logdet.ok
     assert "separate_one_axis" in plan.explain()
@@ -580,15 +586,15 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
         entries = entries + 0.25j
 
     def block(b, d):
-        basis = sx.orthonormal(b) if shape == shapes.eigen else sx.triangular(b)
+        basis = stx.orthonormal(b) if shape == shapes.eigen else stx.triangular(b)
         if shape == shapes.solvable:
             return basis
         if shape == shapes.root:
             return basis @ basis.H
-        return basis @ sx.diag(d).H @ basis.H
+        return basis @ stx.diag(d).H @ basis.H
 
-    blocks = sx.direct_sum(block, bases, entries)
-    with Builder(properties=lambda op: infer(op, sx.rules.default_rules)):
+    blocks = stx.direct_sum(block, bases, entries)
+    with Builder(properties=lambda op: infer(op, stx.rules.default_rules)):
         form = stack_form.body(blocks, (blocks,), requests=stack_form.forms(blocks, shape=shape))
         assert shape.parts(form) is not None
     expected = bases
@@ -600,31 +606,31 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
 
 
 def test_stack_eigen_form_of_identities_has_no_array_inputs():
-    blocks = sx.direct_sum(lambda _: sx.identity(2), np.empty((3, 0)))
-    with Builder(properties=lambda op: infer(op, sx.rules.default_rules)):
+    blocks = stx.direct_sum(lambda _: stx.identity(2), np.empty((3, 0)))
+    with Builder(properties=lambda op: infer(op, stx.rules.default_rules)):
         requests = stack_form.forms(blocks, shape=shapes.eigen)
         form = stack_form.body(blocks, (blocks,), requests=requests)
-    assert same(form, sx.identity(6))
+    assert same(form, stx.identity(6))
 
 
 def test_block_actions_and_low_rank_recognition():
     from structax.rules.shapes import lowrank_split, lowrank_terms, unit_block
 
     a, b = np.arange(6.0).reshape(3, 2), np.array([[2.0, -1.0], [3.0, 2.0]])
-    op = sx.block(((sx.dense(a), None), (sx.dense(b), sx.dense(b))))
+    op = stx.block(((stx.dense(a), None), (stx.dense(b), stx.dense(b))))
     ref = np.block([[a, np.zeros((3, 2))], [b, b]])
-    direct = sx.block_diag(sx.dense(a), sx.dense(b))
+    direct = stx.block_diag(stx.dense(a), stx.dense(b))
     ref_direct = np.block([[a, np.zeros((3, 2))], [np.zeros((2, 2)), b]])
     for matrix, expected in ((op, ref), (direct, ref_direct)):
         for oriented, reference in orientations(matrix, expected):
             np.testing.assert_allclose(oriented.matvec(np.eye(reference.shape[1])), reference)
-    lower = sx.block(((sx.identity(2), None), (sx.dense(b), sx.identity(2))))
+    lower = stx.block(((stx.identity(2), None), (stx.dense(b), stx.identity(2))))
     assert unit_block(lower) == "lower"
     assert unit_block(lower.H) == "upper"
-    original = sx.identity(3, dtype=a.dtype)
-    update = sx.low_rank(a)
-    assert sx.positive_semidefinite in infer(update, sx.rules.default_rules)
-    assert sx.positive_definite in infer(original + update, sx.rules.default_rules)
+    original = stx.identity(3, dtype=a.dtype)
+    update = stx.low_rank(a)
+    assert stx.positive_semidefinite in infer(update, stx.rules.default_rules)
+    assert stx.positive_definite in infer(original + update, stx.rules.default_rules)
     _, left, middle, right = lowrank_split(original + update, 1)
     assert same(left, right)
     assert middle.shape == (2, 2)
@@ -640,12 +646,12 @@ def test_block_actions_and_low_rank_recognition():
 def test_determinant_of_a_block_triangle(lower, singular):
     """A block-triangular determinant is the product of its square diagonal blocks' determinants."""
     # Seed 68.
-    d = sx.diag(np.array([0.0 if singular else -2.0, 3.0]))
-    i = sx.identity(2)
-    last = sx.diag(np.array([1.0, 0.0])) if singular else i
-    block = sx.block([[d, i], [None, last]])
-    answer = sx.compute(sx.slogdet(block.T if lower else block), limits=sx.Limits(form=0))
-    assert answer.status == (sx.Status.UNRESOLVED if singular else sx.Status.OK)
+    d = stx.diag(np.array([0.0 if singular else -2.0, 3.0]))
+    i = stx.identity(2)
+    last = stx.diag(np.array([1.0, 0.0])) if singular else i
+    block = stx.block([[d, i], [None, last]])
+    answer = stx.compute(stx.slogdet(block.T if lower else block), limits=stx.Limits(form=0))
+    assert answer.status == (stx.Status.UNRESOLVED if singular else stx.Status.OK)
     expected = [np.nan, np.nan] if singular else [-1.0, np.log(6.0)]
     np.testing.assert_allclose(answer.value, expected)
 
@@ -654,26 +660,28 @@ def test_determinant_of_a_block_triangle(lower, singular):
 def test_solve_on_a_block_triangle(lower):
     """A block-triangular system with invertible diagonal blocks is solved by substitution."""
     # Deep seed 1.
-    a = sx.diag(np.array([1.0, 2.0]))
-    d = sx.diag(np.array([3.0, 4.0]))
-    block = sx.block([[a, sx.identity(2)], [None, d]])
-    answer = sx.compute(sx.solve(block.T if lower else block, np.ones(4)), limits=sx.Limits(form=0))
+    a = stx.diag(np.array([1.0, 2.0]))
+    d = stx.diag(np.array([3.0, 4.0]))
+    block = stx.block([[a, stx.identity(2)], [None, d]])
+    answer = stx.compute(
+        stx.solve(block.T if lower else block, np.ones(4)), limits=stx.Limits(form=0)
+    )
     assert answer.ok
     expected = [1.0, 0.5, 0.0, 0.125] if lower else [2.0 / 3.0, 0.375, 1.0 / 3.0, 0.25]
     np.testing.assert_allclose(answer.value, expected)
 
 
 def test_typeless_leaves_preserve_float32():
-    a = sx.dense(np.eye(3, dtype=np.float32))
-    permutation = sx.permutation(np.array([2, 0, 1]))
-    blank = sx.identity(3)
+    a = stx.dense(np.eye(3, dtype=np.float32))
+    permutation = stx.permutation(np.array([2, 0, 1]))
+    blank = stx.identity(3)
     assert blank.dtype is None and permutation.dtype is None
-    assert sx.kron(blank, permutation).dtype is None
+    assert stx.kron(blank, permutation).dtype is None
     assert (permutation @ a).dtype == np.float32
     rhs = np.ones(3, dtype=np.float32)
-    assert sx.apply(permutation, rhs).result(frozenset()) == ((3,), rhs.dtype)
-    assert sx.trace(blank).result(frozenset()) == ((), "real")
-    assert sx.eigvals(permutation).result(frozenset()) == ((3,), "complex")
+    assert stx.apply(permutation, rhs).result(frozenset()) == ((3,), rhs.dtype)
+    assert stx.trace(blank).result(frozenset()) == ((), "real")
+    assert stx.eigvals(permutation).result(frozenset()) == ((3,), "complex")
 
 
 def test_actions_and_bounds_record_the_original_operator_in_every_orientation():
@@ -681,26 +689,26 @@ def test_actions_and_bounds_record_the_original_operator_in_every_orientation():
 
     a = np.array([[3 + 1j, 1], [-2j, 2]])
     b = np.array([[1j, 2], [1, 4]])
-    left, right = sx.dense(a), sx.dense(b)
-    linear = sx.linear(lambda x, matrix: matrix @ x, a.shape, a.dtype, inputs=(a,))
-    factored = Factored(left, right, np.int32(sx.Status.OK))
+    left, right = stx.dense(a), stx.dense(b)
+    linear = stx.linear(lambda x, matrix: matrix @ x, a.shape, a.dtype, inputs=(a,))
+    factored = Factored(left, right, np.int32(stx.Status.OK))
     zero = np.zeros_like(a)
     permutation = np.array([1, 0])
     examples = (
         (left, a),
-        (sx.diag(np.diag(a)), np.diag(np.diag(a))),
-        (sx.identity(2), np.eye(2)),
+        (stx.diag(np.diag(a)), np.diag(np.diag(a))),
+        (stx.identity(2), np.eye(2)),
         (Zero((2, 2)), zero),
-        (sx.triangular(a), np.tril(a)),
-        (sx.permutation(permutation), np.eye(2)[permutation]),
-        (sx.orthonormal(np.linalg.qr(a)[0]), np.linalg.qr(a)[0]),
+        (stx.triangular(a), np.tril(a)),
+        (stx.permutation(permutation), np.eye(2)[permutation]),
+        (stx.orthonormal(np.linalg.qr(a)[0]), np.linalg.qr(a)[0]),
         (left + 0.3j * right, a + 0.3j * b),
         (left @ right, a @ b),
-        (sx.kron(left, right), np.kron(a, b)),
-        (sx.block_diag(left, right), np.block([[a, zero], [zero, b]])),
-        (sx.block(((left, None), (right, left))), np.block([[a, zero], [b, a]])),
-        (sx.hadamard(left, right), a * b),
-        (sx.tensor_train((a[None, :, :, None], b[None, :, :, None])), np.kron(a, b)),
+        (stx.kron(left, right), np.kron(a, b)),
+        (stx.block_diag(left, right), np.block([[a, zero], [zero, b]])),
+        (stx.block(((left, None), (right, left))), np.block([[a, zero], [b, a]])),
+        (stx.hadamard(left, right), a * b),
+        (stx.tensor_train((a[None, :, :, None], b[None, :, :, None])), np.kron(a, b)),
         (linear, a),
         (factored, a),
     )
@@ -726,7 +734,7 @@ def test_actions_and_bounds_record_the_original_operator_in_every_orientation():
 
 def test_forming_a_wide_map_uses_its_shorter_side():
     matrix = Value((2, 100), np.dtype(np.complex128))
-    operator = sx.linear(lambda x, a: a @ x, matrix.shape, matrix.dtype, inputs=(matrix,))
+    operator = stx.linear(lambda x, a: a @ x, matrix.shape, matrix.dtype, inputs=(matrix,))
     with Builder((matrix,)) as builder:
         form = factorizations.form_matrix.body(operator)
     assert form.shape == (2, 100)
@@ -737,12 +745,12 @@ def test_forming_a_wide_map_uses_its_shorter_side():
 
 
 def test_two_term_logdet_drops_the_unused_unitary_phases():
-    first = sx.dense(np.array([[3.0, 1.0], [1.0, 2.0]]), sx.positive_definite)
-    second = sx.dense(np.diag([1.0, 2.0, 3.0]), sx.positive_definite)
-    other_first = sx.dense(np.diag([1.0, 2.0]), sx.hermitian)
-    other_second = sx.dense(np.diag([3.0, 2.0, 1.0]), sx.hermitian)
-    matrix = sx.kron(first, second) + sx.kron(other_first, other_second)
-    plan = sx.plan(sx.logdet(matrix))
+    first = stx.dense(np.array([[3.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
+    second = stx.dense(np.diag([1.0, 2.0, 3.0]), stx.positive_definite)
+    other_first = stx.dense(np.diag([1.0, 2.0]), stx.hermitian)
+    other_second = stx.dense(np.diag([3.0, 2.0, 1.0]), stx.hermitian)
+    matrix = stx.kron(first, second) + stx.kron(other_first, other_second)
+    plan = stx.plan(stx.logdet(matrix))
     names = [instruction.op for instruction in plan.program.body]
     assert names.count("eigh") == 2
     assert "lu" not in names
@@ -751,9 +759,9 @@ def test_two_term_logdet_drops_the_unused_unitary_phases():
 def test_congruences_request_only_the_magnitude_of_their_basis():
     q = Value((2, 2), np.dtype(complex))
     d = Value((4,), np.dtype(float))
-    permutation = sx.permutation(np.array([1, 0]))
-    basis = sx.kron(sx.orthonormal(q) @ permutation, permutation)
-    middle = sx.diag(d)
+    permutation = stx.permutation(np.array([1, 0]))
+    basis = stx.kron(stx.orthonormal(q) @ permutation, permutation)
+    middle = stx.diag(d)
     matrix = basis @ middle @ basis.H
     with Builder((q, d)) as builder:
         closure.logdet_congruent.body(matrix, (matrix,))
@@ -768,31 +776,31 @@ def test_congruences_request_only_the_magnitude_of_their_basis():
 
 @pytest.mark.parametrize("last_basis,last_block", [(1.0, 4.0), (0.0, 4.0), (1.0, -4.0)])
 def test_block_congruence_logdet_checks_basis_and_blocks(last_basis, last_block):
-    blocks = sx.direct_sum(
-        lambda d: sx.diag(d, sx.positive_definite), np.array([[1.0, 2.0], [3.0, last_block]])
+    blocks = stx.direct_sum(
+        lambda d: stx.diag(d, stx.positive_definite), np.array([[1.0, 2.0], [3.0, last_block]])
     )
-    basis = sx.diag(np.array([2.0, 1.0, 1.0, last_basis]))
-    answer = sx.compute(sx.logdet(basis @ blocks @ basis.H), limits=sx.Limits(form=0))
+    basis = stx.diag(np.array([2.0, 1.0, 1.0, last_basis]))
+    answer = stx.compute(stx.logdet(basis @ blocks @ basis.H), limits=stx.Limits(form=0))
     if last_basis > 0 and last_block > 0:
         assert answer.ok
         np.testing.assert_allclose(answer.value, np.log(96.0))
     else:
-        assert answer.status == sx.Status.VIOLATED and np.isnan(answer.value)
+        assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value)
 
 
 def test_logabsdet_compares_to_the_dense_reference():
-    q = sx.orthonormal(np.array([[0, 1j], [1, 0]], dtype=np.complex64))
-    basis = sx.triangular(np.array([[2, 0], [1j, 3]], dtype=np.complex64)) @ q
-    d = sx.diag(np.array([-4, 2], dtype=np.float32))
+    q = stx.orthonormal(np.array([[0, 1j], [1, 0]], dtype=np.complex64))
+    basis = stx.triangular(np.array([[2, 0], [1j, 3]], dtype=np.complex64)) @ q
+    d = stx.diag(np.array([-4, 2], dtype=np.float32))
     matrices = (
         basis,
-        sx.kron(basis, d),
-        sx.block_diag(basis, sx.identity(1)),
+        stx.kron(basis, d),
+        stx.block_diag(basis, stx.identity(1)),
         basis @ d @ basis.H,
-        sx.dense(np.array([[0, 2], [3, 1]], dtype=np.float32)),
+        stx.dense(np.array([[0, 2], [3, 1]], dtype=np.float32)),
     )
     for matrix in matrices:
-        plan = sx.plan(logabsdet(matrix))
+        plan = stx.plan(logabsdet(matrix))
         result = plan(logabsdet(matrix))
         assert result.ok and result.value.dtype == np.float32
         entries = matrix.matvec(np.eye(matrix.shape[1], dtype=matrix.dtype))
@@ -803,26 +811,26 @@ def test_logabsdet_compares_to_the_dense_reference():
 
 
 def test_zero_determinant_and_its_inverse_have_unresolved_log_magnitude():
-    matrix = sx.diag(np.array([0.0, -3.0]))
-    magnitude, inverse = sx.compute((logabsdet(matrix), logabsdet(sx.inv(matrix))))
-    assert magnitude.status == sx.Status.UNRESOLVED and np.isnan(magnitude.value)
-    assert inverse.status == sx.Status.UNRESOLVED and np.isnan(inverse.value)
+    matrix = stx.diag(np.array([0.0, -3.0]))
+    magnitude, inverse = stx.compute((logabsdet(matrix), logabsdet(stx.inv(matrix))))
+    assert magnitude.status == stx.Status.UNRESOLVED and np.isnan(magnitude.value)
+    assert inverse.status == stx.Status.UNRESOLVED and np.isnan(inverse.value)
 
 
 def test_constant_determinant_contributions_inherit_saved_factor_status():
-    basis = sx.orthonormal(np.eye(2))
-    failed = sx.Factored(basis, basis, np.int32(sx.Status.VIOLATED))
-    middle = sx.diag(np.array([2.0, 3.0]))
-    queries = (logabsdet(failed), sx.logdet(failed @ middle @ failed.H))
-    for answer in sx.compute(queries):
-        assert answer.status == sx.Status.VIOLATED
+    basis = stx.orthonormal(np.eye(2))
+    failed = stx.Factored(basis, basis, np.int32(stx.Status.VIOLATED))
+    middle = stx.diag(np.array([2.0, 3.0]))
+    queries = (logabsdet(failed), stx.logdet(failed @ middle @ failed.H))
+    for answer in stx.compute(queries):
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value)
 
 
 def test_a_neutral_element_stays_when_it_promotes_the_result():
-    a = sx.dense(np.eye(3, dtype=np.float32))
-    real_eye = sx.identity(3, dtype=np.float32)
-    complex_eye = sx.identity(3, dtype=np.complex128)
+    a = stx.dense(np.eye(3, dtype=np.float32))
+    real_eye = stx.identity(3, dtype=np.float32)
+    complex_eye = stx.identity(3, dtype=np.complex128)
     real_zero = Zero((3, 3), np.float32)
     complex_zero = Zero((3, 3), np.complex128)
     assert same(a @ real_eye, a)
@@ -837,9 +845,9 @@ def test_a_neutral_element_stays_when_it_promotes_the_result():
 @pytest.mark.parametrize("weight", [0.0, 2.0, 1j])
 def test_weighted_determinant_preserves_precision(weight):
     matrix = np.diag(np.array([2.0, 3.0], np.float32))
-    operator = sx.dense(matrix) * weight
-    answer = sx.compute(sx.slogdet(operator))
-    assert answer.status == (sx.Status.UNRESOLVED if weight == 0 else sx.Status.OK)
+    operator = stx.dense(matrix) * weight
+    answer = stx.compute(stx.slogdet(operator))
+    assert answer.status == (stx.Status.UNRESOLVED if weight == 0 else stx.Status.OK)
     phase, magnitude = answer.value
     assert phase.dtype == operator.dtype and magnitude.dtype == np.float32
     expected = (np.nan, np.nan) if weight == 0 else np.linalg.slogdet(weight * matrix)
@@ -851,15 +859,17 @@ def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
     import weakref
 
     diagonal = np.array([1.0, 4.0, 9.0])
-    operator = sx.diag(diagonal, sx.positive_definite)
+    operator = stx.diag(diagonal, stx.positive_definite)
     rhs = np.ones(3)
 
     def query(entries):
-        return sx.solve(
+        return stx.solve(
             operator,
             rhs,
-            method=sx.CG(
-                rtol=1e-12, max_iterations=1, preconditioner=sx.diag(entries, sx.positive_definite)
+            method=stx.CG(
+                rtol=1e-12,
+                max_iterations=1,
+                preconditioner=stx.diag(entries, stx.positive_definite),
             ),
         )
 
@@ -876,17 +886,17 @@ def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
         join(first_structure, second_values).method.preconditioner.values
         is second.method.preconditioner.values
     )
-    plan = sx.plan(first)
-    assert plan is sx.plan(second)
+    plan = stx.plan(first)
+    assert plan is stx.plan(second)
     assert plan(first).ok
-    assert plan(second).status == sx.Status.NOT_CONVERGED
+    assert plan(second).status == stx.Status.NOT_CONVERGED
     del first_values, first, first_entries
     gc.collect()
     assert ref() is None
 
 
 def test_literal_weights_and_scalar_array_weights_have_distinct_structures():
-    matrix = sx.dense(np.eye(2))
+    matrix = stx.dense(np.eye(2))
     real, real_leaves = split(matrix * 2.0)
     complex_number, _ = split(matrix * (2.0 + 0j))
     dynamic, dynamic_leaves = split(matrix * np.array(2.0))
@@ -897,23 +907,23 @@ def test_literal_weights_and_scalar_array_weights_have_distinct_structures():
 
 
 def test_psd_congruence_distinguishes_complex_transposes_and_adjoints():
-    middle = sx.diag(np.array([1.0, 0.0]), sx.positive_semidefinite)
+    middle = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
     real = np.arange(6.0).reshape(3, 2)
-    for x in (sx.dense(real), sx.dense(real + 1j)):
-        assert sx.positive_semidefinite in infer(x @ middle @ x.H, sx.rules.default_rules)
-        facts = infer(x @ middle @ x.T, sx.rules.default_rules)
-        assert (sx.positive_semidefinite in facts) == (x.dtype.kind != "c")
+    for x in (stx.dense(real), stx.dense(real + 1j)):
+        assert stx.positive_semidefinite in infer(x @ middle @ x.H, stx.rules.default_rules)
+        facts = infer(x @ middle @ x.T, stx.rules.default_rules)
+        assert (stx.positive_semidefinite in facts) == (x.dtype.kind != "c")
 
 
 def test_only_positive_literal_weights_infer_definiteness_of_a_sum():
-    part = sx.diag(np.array([1.0, 0.0]), sx.positive_semidefinite)
-    positive = sx.identity(2)
-    semidefinite = infer(0.5 * part + 2 * part, sx.rules.default_rules)
-    assert sx.positive_semidefinite in semidefinite and sx.positive_definite not in semidefinite
-    assert sx.positive_definite in infer(part + 0.5 * positive, sx.rules.default_rules)
+    part = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
+    positive = stx.identity(2)
+    semidefinite = infer(0.5 * part + 2 * part, stx.rules.default_rules)
+    assert stx.positive_semidefinite in semidefinite and stx.positive_definite not in semidefinite
+    assert stx.positive_definite in infer(part + 0.5 * positive, stx.rules.default_rules)
     for weight in (-0.5, 1j, np.array(0.5)):
-        facts = infer(part + weight * positive, sx.rules.default_rules)
-        assert sx.positive_semidefinite not in facts and sx.positive_definite not in facts
+        facts = infer(part + weight * positive, stx.rules.default_rules)
+        assert stx.positive_semidefinite not in facts and stx.positive_definite not in facts
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -922,23 +932,23 @@ def test_only_positive_literal_weights_infer_definiteness_of_a_sum():
 def test_a_typeless_identity_takes_the_other_terms_entry_dtype(backend, dtype, selected):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     entries = np.array([2**54 + 1 if dtype == np.int64 else 1.5, 3], dtype=dtype)
-    part = sx.diag(array(entries))
+    part = stx.diag(array(entries))
     if selected:
         indices = np.array([1, 1])
-        R = sx.select(array(indices), 3)
+        R = stx.select(array(indices), 3)
         part = R.H @ part @ R
         expected = np.ones(3, dtype=dtype)
         np.add.at(expected, indices, entries)
     else:
         expected = entries + 1
-    K = part + sx.identity(len(expected))
-    limits = sx.Limits(form=0)
-    diagonal, trace = sx.compute((sx.diagonal(K), sx.trace(K)), limits=limits)
+    K = part + stx.identity(len(expected))
+    limits = stx.Limits(form=0)
+    diagonal, trace = stx.compute((stx.diagonal(K), stx.trace(K)), limits=limits)
     assert diagonal.ok and trace.ok
     assert np.asarray(diagonal.value).dtype == dtype and np.asarray(trace.value).dtype == dtype
     np.testing.assert_array_equal(diagonal.value, expected)
     np.testing.assert_array_equal(trace.value, np.sum(expected, dtype=dtype))
-    factored = sx.factor(K, limits=limits)
+    factored = stx.factor(K, limits=limits)
     assert factored.ok and np.asarray(factored.form.values).dtype == dtype
     np.testing.assert_array_equal(factored.form.values, expected)
 
@@ -948,8 +958,8 @@ def test_a_typeless_identity_takes_the_other_terms_entry_dtype(backend, dtype, s
 @pytest.mark.parametrize(
     ("compose", "expected_diagonal"),
     [
-        (sx.kron, lambda d: np.repeat(d, 2)),
-        (sx.block_diag, lambda d: np.concatenate((d, np.ones_like(d)))),
+        (stx.kron, lambda d: np.repeat(d, 2)),
+        (stx.block_diag, lambda d: np.concatenate((d, np.ones_like(d)))),
         (matmul, lambda d: d),
     ],
     ids=["kronecker", "direct_sum", "product"],
@@ -959,16 +969,16 @@ def test_a_composite_types_a_retained_identity_and_keeps_its_promises(
 ):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     entries = np.array([2**54 + 1 if dtype == np.int64 else 1.5, 3], dtype=dtype)
-    unit = sx.identity(2)
+    unit = stx.identity(2)
     if compose is matmul:
-        unit = sx.assume(unit, sx.positive_definite)
-    operator = compose(sx.diag(array(entries)), unit)
-    parts = operator.blocks if compose is sx.block_diag else operator.factors
+        unit = stx.assume(unit, stx.positive_definite)
+    operator = compose(stx.diag(array(entries)), unit)
+    parts = operator.blocks if compose is stx.block_diag else operator.factors
     assert unit.dtype is None and parts[1].dtype == dtype
     assert parts[1].properties == unit.properties
 
-    diagonal, trace = sx.compute(
-        (sx.diagonal(operator), sx.trace(operator)), limits=sx.Limits(form=0)
+    diagonal, trace = stx.compute(
+        (stx.diagonal(operator), stx.trace(operator)), limits=stx.Limits(form=0)
     )
     expected = expected_diagonal(entries)
     assert diagonal.ok and trace.ok
@@ -983,23 +993,23 @@ def test_a_composite_types_a_retained_identity_and_keeps_its_promises(
 def test_a_weighted_identity_inherits_precision_through_weak_parts(backend, dtype, kind):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     entries = np.array([2**54 + 1 if dtype == np.int64 else 1.5, 3], dtype=dtype)
-    stored = sx.diag(array(entries))
-    weighted = sx.assume(2 * sx.identity(2), sx.positive_definite)
-    weak = weighted + sx.identity(2) if kind == "sum_in_kronecker" else weighted
+    stored = stx.diag(array(entries))
+    weighted = stx.assume(2 * stx.identity(2), stx.positive_definite)
+    weak = weighted + stx.identity(2) if kind == "sum_in_kronecker" else weighted
     if kind == "direct_sum":
-        operator = sx.block_diag(stored, weak)
+        operator = stx.block_diag(stored, weak)
         parts = operator.blocks
         expected = np.concatenate((entries, np.full(2, 2, dtype)))
     else:
-        operator = sx.kron(stored, weak)
+        operator = stx.kron(stored, weak)
         parts = operator.factors
         expected = np.kron(entries, np.full(2, 3 if kind == "sum_in_kronecker" else 2, dtype))
     normalized = parts[1].terms[0] if kind == "sum_in_kronecker" else parts[1]
     assert parts[0] is stored and weighted.dtype is None
     assert normalized.properties == weighted.properties and normalized.terms[0].dtype == dtype
 
-    diagonal, trace = sx.compute(
-        (sx.diagonal(operator), sx.trace(operator)), limits=sx.Limits(form=0)
+    diagonal, trace = stx.compute(
+        (stx.diagonal(operator), stx.trace(operator)), limits=stx.Limits(form=0)
     )
     assert diagonal.ok and trace.ok
     for answer, reference in ((diagonal, expected), (trace, np.sum(expected, dtype=dtype))):
@@ -1009,9 +1019,9 @@ def test_a_weighted_identity_inherits_precision_through_weak_parts(backend, dtyp
 
 def test_a_weak_identity_gets_a_concrete_dtype_even_at_default_precision():
     for token, dtype in ((None, np.float64), ("complex", np.complex128)):
-        part = sx.diag(np.ones(2, dtype))
-        weighted = 2 * sx.identity(2, dtype=token)
-        K = sx.kron(part, weighted)
+        part = stx.diag(np.ones(2, dtype))
+        weighted = 2 * stx.identity(2, dtype=token)
+        K = stx.kron(part, weighted)
         inherited = K.factors[1].terms[0].dtype
         assert K.factors[0] is part and isinstance(inherited, np.dtype) and inherited == dtype
 
@@ -1020,8 +1030,8 @@ def test_a_weak_identity_gets_a_concrete_dtype_even_at_default_precision():
 def test_a_sum_of_an_integer_diagonal_and_a_fixed_zero_one_leaf_is_exact(kind):
     entries = np.array([2**54 + 1, 3], dtype=np.int64)
     indices = np.array([0, 1])
-    part = sx.permutation(indices) if kind == "permutation" else sx.select(indices, 2)
-    diagonal = sx.compute(sx.diagonal(sx.diag(entries) + part), limits=sx.Limits(form=0))
+    part = stx.permutation(indices) if kind == "permutation" else stx.select(indices, 2)
+    diagonal = stx.compute(stx.diagonal(stx.diag(entries) + part), limits=stx.Limits(form=0))
     assert diagonal.ok and diagonal.value.dtype == entries.dtype
     np.testing.assert_array_equal(diagonal.value, entries + 1)
 
@@ -1031,18 +1041,18 @@ def test_permutation_queries_report_invalid_indices_with_one_plan(backend):
     from structax.backends import use_backend
 
     def queries(indices):
-        permutation = sx.permutation(np.array(indices))
+        permutation = stx.permutation(np.array(indices))
         rhs = np.array([1.0, 2.0])
         return (
             permutation @ rhs,
             permutation.H @ rhs,
-            sx.slogdet(permutation),
-            sx.logabsdet(permutation),
+            stx.slogdet(permutation),
+            stx.logabsdet(permutation),
         )
 
     with use_backend(backend):
         valid = queries([1, 0])
-        plan = sx.plan(valid)
+        plan = stx.plan(valid)
         action, adjoint, signed, magnitude = plan(valid)
         assert all(answer.ok for answer in (action, adjoint, signed, magnitude))
         np.testing.assert_array_equal(action.value, [2, 1])
@@ -1052,45 +1062,45 @@ def test_permutation_queries_report_invalid_indices_with_one_plan(backend):
 
         for indices in ([0, 0], [8, 0], [-1, 0]):
             invalid = queries(indices)
-            assert sx.plan(invalid) is plan
+            assert stx.plan(invalid) is plan
             for answer in plan(invalid):
-                assert answer.status == sx.Status.VIOLATED
+                assert answer.status == stx.Status.VIOLATED
                 assert np.isnan(answer.value).all()
 
 
 @pytest.mark.parametrize("dimension", [-0.5, 2.5, 2.9, True])
 def test_identity_and_linear_require_static_integer_dimensions(dimension):
     with pytest.raises(TypeError, match="static nonnegative integer"):
-        sx.identity(dimension)
+        stx.identity(dimension)
     for shape in ((dimension, 2), (2, dimension)):
         with pytest.raises(TypeError, match="static nonnegative integer"):
-            sx.linear(lambda x: x, shape, np.float32)
+            stx.linear(lambda x: x, shape, np.float32)
 
 
 def test_identity_and_linear_keep_zero_and_numpy_integer_dimensions():
     for size in (0, np.int32(0), np.int64(2)):
         rhs = np.ones(size, dtype=np.float32)
-        for operator in (sx.identity(size), sx.linear(lambda x: x, (size, size), np.float32)):
+        for operator in (stx.identity(size), stx.linear(lambda x: x, (size, size), np.float32)):
             assert operator.shape == (size, size)
             assert all(type(n) is int for n in operator.shape)
-            answer = sx.compute(operator @ rhs)
+            answer = stx.compute(operator @ rhs)
             assert answer.ok
             np.testing.assert_array_equal(answer.value, rhs)
     with pytest.raises(ValueError, match="nonnegative"):
-        sx.identity(-1)
+        stx.identity(-1)
     for shape in ((-1, 2), (2, -1)):
         with pytest.raises(ValueError, match="nonnegative"):
-            sx.linear(lambda x: x, shape, np.float32)
+            stx.linear(lambda x: x, shape, np.float32)
 
 
 def test_float_factorizations_of_duplicate_integer_coo_entries_use_float_action():
     p = jax.numpy.array([0, 0])
-    operator = sx.sparse(jax.numpy.array([100, 100], dtype=np.int8), p, p, (1, 1))
+    operator = stx.sparse(jax.numpy.array([100, 100], dtype=np.int8), p, p, (1, 1))
     rhs = jax.numpy.ones(1)
-    applied, signed, solved = sx.compute(
-        (operator @ rhs, sx.slogdet(operator), sx.solve(operator, rhs))
+    applied, signed, solved = stx.compute(
+        (operator @ rhs, stx.slogdet(operator), stx.solve(operator, rhs))
     )
-    unchecked = sx.compute(sx.solve(operator, rhs), check=False)
+    unchecked = stx.compute(stx.solve(operator, rhs), check=False)
     assert all(answer.ok for answer in (applied, signed, solved, unchecked))
     np.testing.assert_array_equal(applied.value, [200.0])
     np.testing.assert_allclose(signed.value, [1.0, np.log(200)])
@@ -1099,19 +1109,19 @@ def test_float_factorizations_of_duplicate_integer_coo_entries_use_float_action(
 
 
 def test_norm_bounds_of_a_unit_triangle_and_an_unknown_part():
-    dense = sx.dense(np.eye(3))
-    unit = sx.triangular(np.array([[np.nan, np.nan], [2.0, np.nan]]), unit=True)
+    dense = stx.dense(np.eye(3))
+    unit = stx.triangular(np.array([[np.nan, np.nan], [2.0, np.nan]]), unit=True)
     assert np.isclose(unit.norm_bound(), 3)
-    for unknown in (sx.linear(lambda x: x, (3, 3), float), sx.inv(dense)):
+    for unknown in (stx.linear(lambda x: x, (3, 3), float), stx.inv(dense)):
         assert unknown.norm_bound() is None
         assert (dense + unknown).norm_bound() is None
 
 
 def test_logdet_of_a_downdate_checks_its_small_matrix():
-    base = sx.diag(np.ones(3), sx.positive_definite)
-    update = sx.low_rank(np.array([[1.0], [0.0], [0.0]]))
-    for weight, expected in ((-0.5, sx.Status.OK), (-2.0, sx.Status.VIOLATED)):
-        answer = sx.compute(sx.logdet(base + weight * update))
+    base = stx.diag(np.ones(3), stx.positive_definite)
+    update = stx.low_rank(np.array([[1.0], [0.0], [0.0]]))
+    for weight, expected in ((-0.5, stx.Status.OK), (-2.0, stx.Status.VIOLATED)):
+        answer = stx.compute(stx.logdet(base + weight * update))
         assert answer.status == expected
         if answer.ok:
             assert np.isclose(answer.value, np.log1p(weight))
@@ -1122,20 +1132,20 @@ def test_logdet_of_a_downdate_checks_its_small_matrix():
 @pytest.mark.parametrize("scalar_middle", [False, True])
 def test_a_low_rank_updates_inner_and_outer_weights_are_both_dynamic(scalar_middle):
     u = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [1.0, 0.0]])
-    U = sx.dense(u)
+    U = stx.dense(u)
     rhs = np.array([0.5, 1.0, -2.0, 1.0])
-    limits = sx.Limits(form=4)
+    limits = stx.Limits(form=4)
     plans = []
     for w, s in ((np.array(0.1), np.array(0.3)), (np.array(0.2), np.array(0.6))):
-        middle = s * sx.identity(2)
+        middle = s * stx.identity(2)
         matrix = s * np.eye(2)
         if not scalar_middle:
-            middle = middle + sx.diag(np.array([2.0, 1.0]))
+            middle = middle + stx.diag(np.array([2.0, 1.0]))
             matrix = matrix + np.diag([2.0, 1.0])
-        operator = sx.identity(4) + w * (U @ middle @ U.H)
-        determinant = sx.logdet if scalar_middle else sx.slogdet
-        queries = (sx.solve(operator, rhs), determinant(operator))
-        plan = sx.plan(queries, limits=limits)
+        operator = stx.identity(4) + w * (U @ middle @ U.H)
+        determinant = stx.logdet if scalar_middle else stx.slogdet
+        queries = (stx.solve(operator, rhs), determinant(operator))
+        plan = stx.plan(queries, limits=limits)
         plans.append(plan)
         solution, det = plan(queries)
         reference = np.eye(4) + w * u @ matrix @ u.T
@@ -1147,59 +1157,61 @@ def test_a_low_rank_updates_inner_and_outer_weights_are_both_dynamic(scalar_midd
 
 
 def test_positive_update_can_repair_an_indefinite_base():
-    base = sx.dense(np.diag([-1.0, 2.0]), sx.hermitian)
-    matrix = base + 2 * sx.low_rank(np.array([[1.0], [0.0]]))
-    answer = sx.compute(sx.logdet(matrix))
+    base = stx.dense(np.diag([-1.0, 2.0]), stx.hermitian)
+    matrix = base + 2 * stx.low_rank(np.array([[1.0], [0.0]]))
+    answer = stx.compute(stx.logdet(matrix))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.log(2.0))
 
 
 def test_method_description_shows_only_nondefault_settings():
-    assert sx.CG().describe() == "sx.CG()"
+    assert stx.CG().describe() == "stx.CG()"
     assert (
-        sx.CG(rtol=1e-12, preconditioner=None).describe()
-        == "sx.CG(rtol=1e-12, preconditioner=None)"
+        stx.CG(rtol=1e-12, preconditioner=None).describe()
+        == "stx.CG(rtol=1e-12, preconditioner=None)"
     )
-    assert sx.CG(preconditioner=sx.identity(3)).describe() == "sx.CG(preconditioner=<operator>)"
+    assert stx.CG(preconditioner=stx.identity(3)).describe() == "stx.CG(preconditioner=<operator>)"
 
 
 def test_double_inverse_transports_the_promises_its_operand_inherits():
-    a = sx.dense(np.eye(3), sx.symmetric)
-    positive = sx.inv(sx.assume(sx.inv(a), sx.positive_definite))
-    assert same(positive, sx.assume(a, sx.positive_definite))
-    unitary = sx.inv(sx.assume(sx.inv(a), sx.unitary, sx.isometry))
-    assert same(unitary, sx.assume(a, sx.unitary))
-    assert sx.inv(sx.inv(a)) is a
+    a = stx.dense(np.eye(3), stx.symmetric)
+    positive = stx.inv(stx.assume(stx.inv(a), stx.positive_definite))
+    assert same(positive, stx.assume(a, stx.positive_definite))
+    unitary = stx.inv(stx.assume(stx.inv(a), stx.unitary, stx.isometry))
+    assert same(unitary, stx.assume(a, stx.unitary))
+    assert stx.inv(stx.inv(a)) is a
 
 
-@pytest.mark.parametrize("combine", [sx.kron, sx.block_diag, matmul])
+@pytest.mark.parametrize("combine", [stx.kron, stx.block_diag, matmul])
 def test_inverse_distributes_the_whole_expressions_invariant_promises(combine):
-    a, b = sx.dense(np.eye(2)), sx.diag(np.ones(2))
+    a, b = stx.dense(np.eye(2)), stx.diag(np.ones(2))
     original = combine(a, b)
     invariant = (
-        sx.hermitian,
-        sx.symmetric,
-        sx.normal,
-        sx.invertible,
-        sx.positive_semidefinite,
-        sx.positive_definite,
+        stx.hermitian,
+        stx.symmetric,
+        stx.normal,
+        stx.invertible,
+        stx.positive_semidefinite,
+        stx.positive_definite,
     )
-    promised = sx.assume(original, *invariant, sx.isometry, sx.full_column_rank, sx.full_row_rank)
-    expected = sx.assume(sx.inv(original), *invariant)
-    assert same(sx.inv(promised), expected)
-    assert same(sx.inv(sx.inv(promised)), sx.assume(original, *invariant))
-    unitary = sx.assume(original, sx.unitary)
-    assert same(sx.inv(unitary), unitary.H)
+    promised = stx.assume(
+        original, *invariant, stx.isometry, stx.full_column_rank, stx.full_row_rank
+    )
+    expected = stx.assume(stx.inv(original), *invariant)
+    assert same(stx.inv(promised), expected)
+    assert same(stx.inv(stx.inv(promised)), stx.assume(original, *invariant))
+    unitary = stx.assume(original, stx.unitary)
+    assert same(stx.inv(unitary), unitary.H)
 
 
 def test_a_rectangular_product_keeps_the_named_solve_on_its_square_factor():
     matrix = np.arange(6.0).reshape(3, 2)
     coefficient = np.array([[2.0, 0.5], [0.5, 3.0]])
-    product = sx.dense(matrix) @ sx.inv(sx.dense(coefficient, sx.positive_definite))
+    product = stx.dense(matrix) @ stx.inv(stx.dense(coefficient, stx.positive_definite))
     key = jax.random.key(3)
-    method = sx.Hutchinson(4, solve=sx.CG(rtol=1e-12))
-    query = sx.diagonal(product, method=method, key=key)
-    plan = sx.plan(query)
+    method = stx.Hutchinson(4, solve=stx.CG(rtol=1e-12))
+    query = stx.diagonal(product, method=method, key=key)
+    plan = stx.plan(query)
     assert "conjugate_gradients" in plan.explain()
     answer = plan(query)
     probes = jax.random.rademacher(key, (2, method.probes), np.float64)
@@ -1211,19 +1223,19 @@ def test_a_rectangular_product_keeps_the_named_solve_on_its_square_factor():
 def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
     matrix = np.array([[3.0, 0.2], [0.2, 2.0]])
     diagonal = np.array([2.0, 3.0])
-    a = sx.dense(matrix, sx.positive_definite)
-    k = sx.assume(a + sx.inv(sx.diag(diagonal, sx.positive_definite)), sx.positive_definite)
+    a = stx.dense(matrix, stx.positive_definite)
+    k = stx.assume(a + stx.inv(stx.diag(diagonal, stx.positive_definite)), stx.positive_definite)
     rhs = np.ones(2)
     reference = matrix + np.diag(1 / diagonal)
     for iterations in (0, 2):
-        cg = sx.CG(max_iterations=iterations, rtol=1e-12, preconditioner=None)
-        query = sx.solve(k, rhs, method=cg)
-        plan = sx.plan(query)
+        cg = stx.CG(max_iterations=iterations, rtol=1e-12, preconditioner=None)
+        query = stx.solve(k, rhs, method=cg)
+        plan = stx.plan(query)
         assert any(i.op == "conjugate_gradient" for i in plan.program.body)
         answer = plan(query)
         assert np.isfinite(answer.diagnostics.backward_error)
         if iterations == 0:
-            assert answer.status == sx.Status.NOT_CONVERGED
+            assert answer.status == stx.Status.NOT_CONVERGED
             assert np.isnan(answer.value).all()
         else:
             assert answer.ok
@@ -1253,29 +1265,29 @@ def test_bound_availability_for_every_operator_kind():
 
     matrix = np.eye(3)
     entries = np.ones(3)
-    a, d = sx.dense(matrix), sx.diag(entries)
+    a, d = stx.dense(matrix), stx.diag(entries)
     lu = BandedLU(entries[None, :], np.arange(3), 0, 0)
-    unknown = sx.linear(lambda x: x, (3, 3), matrix.dtype)
-    cauchy = sx.cauchy_like(entries, -entries, 2 * matrix, matrix)
+    unknown = stx.linear(lambda x: x, (3, 3), matrix.dtype)
+    cauchy = stx.cauchy_like(entries, -entries, 2 * matrix, matrix)
     gko = GKOFactor(cauchy, np.arange(3, dtype=np.int32), 2 * matrix, matrix, entries)
-    hss_leaf = sx.hss((matrix,), (entries[:, None],))
-    kernel = sx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
-    selected = sx.select(np.array([1, 1]), 3)
-    pattern = sx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
+    hss_leaf = stx.hss((matrix,), (entries[:, None],))
+    kernel = stx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
+    selected = stx.select(np.array([1, 1]), 3)
+    pattern = stx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
     cases = (
         a,
-        sx.dense(matrix.astype(complex)).real,
+        stx.dense(matrix.astype(complex)).real,
         d,
-        sx.identity(3),
+        stx.identity(3),
         Zero((3, 3)),
-        sx.triangular(matrix),
-        sx.orthonormal(matrix),
-        sx.permutation(np.arange(3)),
+        stx.triangular(matrix),
+        stx.orthonormal(matrix),
+        stx.permutation(np.arange(3)),
         _SparsePermutation(np.arange(3), (0, 1, 2)),
         _PeriodicSpectrum(entries),
         selected,
         pattern,
-        sx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3)),
+        stx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3)),
         SparseTriangular(entries, (0, 1, 2), (0, 1, 2), (3, 3)),
         _SelectedSparseTriangular(
             entries, (0, 1, 2), (0, 1, 2), (3, 3), inverse_lower=entries, inverse_upper=entries
@@ -1283,21 +1295,21 @@ def test_bound_availability_for_every_operator_kind():
         unknown,
         kernel,
         selected @ kernel,
-        sx.hadamard(pattern, kernel),
-        sx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries, bound=3),
-        sx.circulant(entries),
-        sx.convolve(entries, (3,), boundary="reflect"),
-        sx.toeplitz(entries),
-        sx.banded([entries], [0]),
-        sx.block_banded((matrix[None, :, :],), (0,)),
+        stx.hadamard(pattern, kernel),
+        stx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries, bound=3),
+        stx.circulant(entries),
+        stx.convolve(entries, (3,), boundary="reflect"),
+        stx.toeplitz(entries),
+        stx.banded([entries], [0]),
+        stx.block_banded((matrix[None, :, :],), (0,)),
         BlockBidiagonal(matrix[None, :, :], np.empty((0, 3, 3), dtype=matrix.dtype)),
         BandedQ(np.array([[1.0, 0.0]]), (2, 2), 1),
-        sx.semiseparable(entries, entries[:, None], entries[:, None]),
-        sx.semiseparable_triangular(entries, entries[:, None], entries[:, None]),
-        sx.lti_ssm(d, entries, entries, length=2),
+        stx.semiseparable(entries, entries[:, None], entries[:, None]),
+        stx.semiseparable_triangular(entries, entries[:, None], entries[:, None]),
+        stx.lti_ssm(d, entries, entries, length=2),
         cauchy,
         gko,
-        sx.hodlr((matrix,), ()),
+        stx.hodlr((matrix,), ()),
         hss_leaf,
         HODLRFactor((matrix,)),
         HSSULV(
@@ -1311,62 +1323,62 @@ def test_bound_availability_for_every_operator_kind():
         ),
         lu,
         ToeplitzLevinson(entries, entries),
-        sx.block_toeplitz(np.eye(2)[None, :, :]),
-        sx.block_circulant(np.eye(2)[None, :, :]),
-        sx.bccb(np.ones((2, 2))),
-        sx.bttb(np.ones((3, 3)), shape=(2, 2)),
-        sx.block_causal_ssm(
+        stx.block_toeplitz(np.eye(2)[None, :, :]),
+        stx.block_circulant(np.eye(2)[None, :, :]),
+        stx.bccb(np.ones((2, 2))),
+        stx.bttb(np.ones((3, 3)), shape=(2, 2)),
+        stx.block_causal_ssm(
             np.zeros((1, 1, 1)),
             np.ones((2, 1, 1)),
             np.ones((2, 1, 1)),
             np.ones((2, 1, 1)),
         ),
         SemiseparableQR(
-            sx.semiseparable(entries, entries[:, None], entries[:, None]),
+            stx.semiseparable(entries, entries[:, None], entries[:, None]),
             np.eye(3),
             np.ones((2, 1)),
             np.zeros((2, 1)),
             1,
         ),
-        sx.factor(
-            sx.assume(
-                sx.hss(
+        stx.factor(
+            stx.assume(
+                stx.hss(
                     (2 * np.eye(2), 2 * np.eye(2)),
                     (np.ones((2, 1)) * 0.1, np.ones((2, 1)) * 0.1),
                     b_generators=((np.array([[0.1]]),),),
                 ),
-                sx.positive_definite,
+                stx.positive_definite,
             ),
-            limits=sx.Limits(form=4),
+            limits=stx.Limits(form=4),
         ).form.factors[0],
         SparseQR(
             np.ones(3),
             np.zeros(0),
             np.zeros(0),
-            sx.analyze_sparse_qr(sx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3))),
+            stx.analyze_sparse_qr(stx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3))),
         ),
-        sx.fourier(3),
-        sx.sine(3),
-        sx.cosine(3),
-        sx.reflective_tridiagonal(3),
+        stx.fourier(3),
+        stx.sine(3),
+        stx.cosine(3),
+        stx.reflective_tridiagonal(3),
         _Pencil(a, d),
         a + d,
         a @ d,
-        sx.kron(a, d),
-        sx.block_diag(a, d),
-        sx.block([[a, d], [d, a]]),
-        sx.hadamard(a, a),
-        sx.tensor_train((matrix[None, :, :, None],)),
-        sx.direct_sum(sx.dense, matrix[None, :, :]),
-        sx.inv(a),
-        sx.pinv(a),
-        sx.null_space(a),
+        stx.kron(a, d),
+        stx.block_diag(a, d),
+        stx.block([[a, d], [d, a]]),
+        stx.hadamard(a, a),
+        stx.tensor_train((matrix[None, :, :, None],)),
+        stx.direct_sum(stx.dense, matrix[None, :, :]),
+        stx.inv(a),
+        stx.pinv(a),
+        stx.null_space(a),
         Factored(a, lu, np.int32(0)),
         Applied(a, MatrixFunction("exp")),
-        FunctionVariation(FixedExpression(sx.exp(a)), sx.exp(a)),
-        sx.kron(unknown, a),
-        sx.direct_sum(
-            lambda m: sx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),
+        FunctionVariation(FixedExpression(stx.exp(a)), stx.exp(a)),
+        stx.kron(unknown, a),
+        stx.direct_sum(
+            lambda m: stx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),
             matrix[None, :, :],
         ),
     )
@@ -1390,25 +1402,25 @@ def test_bound_availability_for_every_operator_kind():
 def test_fourier_precision_and_circulant_form(dtype):
     n = 5
     x = np.arange(n, dtype=dtype)
-    f = sx.fourier(n)
+    f = stx.fourier(n)
     complex_type = np.promote_types(dtype, np.complex64)
-    for transform in (f, f.T, sx.inv(f) @ f):
-        value = sx.compute(sx.apply(transform, x))
+    for transform in (f, f.T, stx.inv(f) @ f):
+        value = stx.compute(stx.apply(transform, x))
         assert value.ok and value.value.dtype == complex_type
-    a = sx.circulant(np.array([4, 0.5, -0.3, 0.4, 0], dtype=dtype))
+    a = stx.circulant(np.array([4, 0.5, -0.3, 0.4, 0], dtype=dtype))
     rhs = np.column_stack((x, x[::-1]))
     for b in (rhs, (rhs + 0.25j).astype(complex_type)):
-        answer = sx.compute(sx.solve(a, b))
+        answer = stx.compute(stx.solve(a, b))
         assert np.all(answer.ok) and answer.value.dtype == b.dtype
         matrix = a.column[(np.arange(n)[:, None] - np.arange(n)) % n]
         np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, b), rtol=2e-5, atol=1e-6)
 
 
 def test_false_hermitian_circulant_is_reported_before_real_projection():
-    a = sx.circulant(np.array([3.0, 1.0, 0.0]), sx.positive_definite)
-    for query in (sx.logdet(a), sx.solve(a, np.ones(3))):
-        answer = sx.compute(query)
-        assert answer.status == sx.Status.VIOLATED
+    a = stx.circulant(np.array([3.0, 1.0, 0.0]), stx.positive_definite)
+    for query in (stx.logdet(a), stx.solve(a, np.ones(3))):
+        answer = stx.compute(query)
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 
 
@@ -1419,26 +1431,26 @@ def test_structured_orientations_and_complex_toeplitz_solves():
     row = np.array([17j, 0.5 - 0.25j])
     bottom = column[1:3]
     upper = np.array([1j, 0.2j, -0.25j])
-    a = sx.toeplitz(column, sx.positive_definite)
+    a = stx.toeplitz(column, stx.positive_definite)
     cases = (
         (a, la.toeplitz(column)),
         (
-            sx.toeplitz(column, row=row, n=5),
+            stx.toeplitz(column, row=row, n=5),
             la.toeplitz(np.pad(column, (0, 1)), np.pad(row, (0, 3))),
         ),
-        (sx.circulant(column), la.circulant(column)),
-        (sx.banded([bottom, upper], [-2, 1]), np.diag(bottom, -2) + np.diag(upper, 1)),
+        (stx.circulant(column), la.circulant(column)),
+        (stx.banded([bottom, upper], [-2, 1]), np.diag(bottom, -2) + np.diag(upper, 1)),
     )
     for operator, matrix in cases:
         b = np.arange(2 * len(matrix)).reshape(len(matrix), 2) + 0.5j
         for oriented, expected in orientations(operator, matrix):
             np.testing.assert_allclose(oriented.matvec(b), expected @ b, atol=1e-12)
             if operator is a:
-                solved = sx.compute(sx.solve(oriented, b))
+                solved = stx.compute(stx.solve(oriented, b))
                 assert np.all(solved.ok)
                 np.testing.assert_allclose(solved.value, np.linalg.solve(expected, b), atol=1e-12)
-    bad = sx.toeplitz(column + 1j, sx.positive_definite)
-    assert sx.compute(sx.logdet(bad)).status == sx.Status.VIOLATED
+    bad = stx.toeplitz(column + 1j, stx.positive_definite)
+    assert stx.compute(stx.logdet(bad)).status == stx.Status.VIOLATED
 
 
 def test_stack_requires_unchanged_slices_and_preserves_aliases():
@@ -1447,41 +1459,41 @@ def test_stack_requires_unchanged_slices_and_preserves_aliases():
 
     def blocks(a):
         calls.append(a.shape)
-        return sx.dense(a) @ sx.dense(a)
+        return stx.dense(a) @ stx.dense(a)
 
-    stacked = sx.direct_sum(blocks, matrices)
+    stacked = stx.direct_sum(blocks, matrices)
     assert stacked.arrays()[0] is matrices
     assert len(stacked.arrays()) == 1
-    for original in (stacked, stacked.H, sx.inv(stacked)):
+    for original in (stacked, stacked.H, stx.inv(stacked)):
         parts = original.block((matrices[1],))
         assert parts.shape == (2, 2)
     assert calls == [(2, 2)]
     with pytest.raises(TypeError, match="ShapeOnlyArray"):
-        sx.direct_sum(lambda m: sx.dense(2 * m), matrices)
+        stx.direct_sum(lambda m: stx.dense(2 * m), matrices)
 
 
 def test_mixed_bands_keep_the_promoted_diagonal_and_guard_singular_inverse():
     main = np.array([1, 2, 3, 4], np.float32)
     below = np.ones(3, np.complex128)
-    lower = sx.banded((main, below), (0, -1))
-    answer = sx.compute(sx.diagonal(lower))
+    lower = stx.banded((main, below), (0, -1))
+    answer = stx.compute(stx.diagonal(lower))
     assert answer.value.dtype == np.complex128
     np.testing.assert_array_equal(answer.value, main)
-    singular = sx.banded((np.array([0.0, 1.0, 1.0, 1.0]), below), (0, -1))
-    answer = sx.compute(sx.diagonal(sx.inv(singular @ singular.H)))
-    assert answer.status == sx.Status.UNRESOLVED
+    singular = stx.banded((np.array([0.0, 1.0, 1.0, 1.0]), below), (0, -1))
+    answer = stx.compute(stx.diagonal(stx.inv(singular @ singular.H)))
+    assert answer.status == stx.Status.UNRESOLVED
     assert np.all(np.isnan(answer.value))
 
 
 def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
     matrices = np.array([[[2.0, 1.0], [0.0, 3.0]], [[1.0, 0.0], [-1.0, 2.0]]])
     weights = np.array([2 + 1j, 1 - 2j])
-    a = sx.direct_sum(lambda w, m: sx.dense(m) * w, weights, matrices)
-    _, inputs = split((a, a.H, sx.inv(a.H)))
+    a = stx.direct_sum(lambda w, m: stx.dense(m) * w, weights, matrices)
+    _, inputs = split((a, a.H, stx.inv(a.H)))
     assert len(inputs) == 2
     assert a.H.shape == (4, 4)
     rhs = np.ones((2, 2))
-    result = sx.compute(sx.solve(a.H, rhs.ravel()))
+    result = stx.compute(stx.solve(a.H, rhs.ravel()))
     assert result.ok
     reference = np.stack(
         [
@@ -1494,15 +1506,15 @@ def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
 
 def test_keys_share_slots_only_with_other_keys():
     for key in (jax.random.key(1), jax.random.PRNGKey(1)):
-        operator = sx.identity(3)
-        eigen = sx.eigvals(operator, k=2, method=sx.Lanczos(), key=key)
-        singular = sx.svdvals(operator, k=2, method=sx.Lanczos(), key=key)
+        operator = stx.identity(3)
+        eigen = stx.eigvals(operator, k=2, method=stx.Lanczos(), key=key)
+        singular = stx.svdvals(operator, k=2, method=stx.Lanczos(), key=key)
         tree, arrays = split((eigen, singular))
         assert tree.tree[0].key is tree.tree[1].key
         assert tree.tree[0].key.dtype == "key" and arrays[0] is key
-        assert eigen.result({sx.hermitian})[0] == singular.result(set())[0] == (2,)
+        assert eigen.result({stx.hermitian})[0] == singular.result(set())[0] == (2,)
     key = jax.random.PRNGKey(2)
-    tree, arrays = split(sx.eigvals(sx.diag(key), key=key))
+    tree, arrays = split(stx.eigvals(stx.diag(key), key=key))
     assert tree.tree.operator.values.index != tree.tree.key.index
     assert tree.tree.operator.values.dtype == np.uint32
     assert arrays[0] is arrays[1] is key
@@ -1513,18 +1525,18 @@ def test_levinson_generators_are_reused_for_solve_and_determinants(transpose):
     from structax.operators import ToeplitzLevinson
 
     column = (0.4 + 0.2j) ** np.arange(7)
-    a = sx.toeplitz(column, sx.positive_definite)
+    a = stx.toeplitz(column, stx.positive_definite)
     if transpose:
         a = a.T
     matrix = np.asarray(a.matvec(np.eye(7)))
     rhs = np.arange(14.0).reshape(7, 2)
-    queries = (sx.solve(a, rhs), sx.logdet(a))
-    assert sum(i.op == "levinson" for i in sx.plan(queries).program.body) == 1
-    saved = sx.factor(a, serve=(sx.solve, sx.logdet))
+    queries = (stx.solve(a, rhs), stx.logdet(a))
+    assert sum(i.op == "levinson" for i in stx.plan(queries).program.body) == 1
+    saved = stx.factor(a, serve=(stx.solve, stx.logdet))
     assert isinstance(saved.form, ToeplitzLevinson) and saved.ok
     assert saved.form.last.shape == saved.form.variances.shape == (7,)
-    reused = (sx.solve(saved, rhs), sx.logdet(saved), sx.slogdet(saved), logabsdet(saved))
-    plan = sx.plan(reused)
+    reused = (stx.solve(saved, rhs), stx.logdet(saved), stx.slogdet(saved), logabsdet(saved))
+    plan = stx.plan(reused)
     assert all(i.op != "levinson" for i in plan.program.body)
     x, ld, signed, magnitude = plan(reused)
     phase, reference = np.linalg.slogdet(matrix)
@@ -1537,30 +1549,30 @@ def test_levinson_generators_are_reused_for_solve_and_determinants(transpose):
 
 def test_exact_zero_and_unresolved_singular_values():
     b = np.array([1.0, -2.0, 3.0])
-    exact = sx.compute(sx.lstsq(sx.diag(np.array([2j, -1.0, 0.0])), b))
+    exact = stx.compute(stx.lstsq(stx.diag(np.array([2j, -1.0, 0.0])), b))
     assert exact.ok
     np.testing.assert_allclose(exact.value, [-0.5j, 2.0, 0.0])
-    tiny = sx.diag(np.array([2.0, 1.0, 1e-20]))
-    refused = sx.compute(sx.lstsq(tiny, b))
-    assert refused.status == sx.Status.UNRESOLVED and np.isnan(refused.value).all()
-    stated = sx.compute(sx.lstsq(tiny, b, rtol=1e-12))
+    tiny = stx.diag(np.array([2.0, 1.0, 1e-20]))
+    refused = stx.compute(stx.lstsq(tiny, b))
+    assert refused.status == stx.Status.UNRESOLVED and np.isnan(refused.value).all()
+    stated = stx.compute(stx.lstsq(tiny, b, rtol=1e-12))
     assert stated.ok
     np.testing.assert_allclose(stated.value, [0.5, -2.0, 0.0])
 
 
 def test_truncating_a_triangular_core_and_typeless_isometries():
     entries = np.array([[4.0, 1.0], [99.0, 0.001]])
-    triangle = sx.triangular(entries, lower=False)
+    triangle = stx.triangular(entries, lower=False)
     b = np.array([1.0, 2.0])
-    answer = sx.compute(sx.lstsq(triangle, b, rtol=1e-2))
+    answer = stx.compute(stx.lstsq(triangle, b, rtol=1e-2))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.pinv(np.triu(entries), rcond=1e-2) @ b)
 
-    q = sx.orthonormal(np.eye(4, 3))
-    for operator in (q, q.H, sx.identity(3)):
+    q = stx.orthonormal(np.eye(4, 3))
+    for operator in (q, q.H, stx.identity(3)):
         rhs = np.ones(operator.shape[0], dtype=np.float32)
-        query = sx.lstsq(operator, rhs, rtol=0.1)
-        plan = sx.plan(query)
+        query = stx.lstsq(operator, rhs, rtol=0.1)
+        plan = stx.plan(query)
         assert all(i.op != "svd" for i in plan.program.body)
         x = plan(query)
         assert x.ok
@@ -1572,17 +1584,17 @@ def test_truncating_a_triangular_core_and_typeless_isometries():
 def test_kronecker_singular_triplets_and_global_cutoff():
     left = np.diag([1.0, 0.2])
     right = np.diag([1.0, 0.2])
-    operator = sx.kron(sx.diag(left.diagonal()), sx.diag(right.diagonal()))
+    operator = stx.kron(stx.diag(left.diagonal()), stx.diag(right.diagonal()))
     rhs = np.array([2.0, 1.0, -1.0, 3.0])
-    answer = sx.compute(sx.lstsq(operator, rhs, rtol=0.1))
+    answer = stx.compute(stx.lstsq(operator, rhs, rtol=0.1))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.pinv(np.kron(left, right), rcond=0.1) @ rhs)
 
     tall = np.array([[1.0, 2.0], [2.0, -1.0], [0.0, 1.0]])
     wide = np.array([[1.0, 0.0, -1.0], [0.0, -2.0, 1.0]])
-    operator = sx.kron(sx.dense(tall), sx.dense(wide))
-    query = sx.svdvals(operator)
-    plan = sx.plan(query)
+    operator = stx.kron(stx.dense(tall), stx.dense(wide))
+    query = stx.svdvals(operator)
+    plan = stx.plan(query)
     assert "isometric_kron" in plan.explain()
     answer = plan(query)
     reference = np.linalg.svd(np.kron(tall, wide), compute_uv=False)
@@ -1592,28 +1604,28 @@ def test_kronecker_singular_triplets_and_global_cutoff():
 
 
 def test_matrix_power_domain_depends_on_the_exponent():
-    a = sx.diag(np.array([-2.0, 4.0]))
+    a = stx.diag(np.array([-2.0, 4.0]))
     vector = np.array([1.0, 1.0])
-    reciprocal = sx.compute(sx.apply(sx.power(a, -1), vector))
+    reciprocal = stx.compute(stx.apply(stx.power(a, -1), vector))
     assert reciprocal.ok
     np.testing.assert_allclose(reciprocal.value, [-0.5, 0.25])
-    for operator, exponent in [(a, 0.5), (sx.diag(np.array([0.0, 2.0])), -2)]:
-        answer = sx.compute(sx.apply(sx.power(operator, exponent), vector))
-        assert answer.status == sx.Status.VIOLATED and np.isnan(answer.value).all()
-    constant = sx.compute(sx.apply(sx.power(sx.diag(np.zeros(2)), 0), vector))
+    for operator, exponent in [(a, 0.5), (stx.diag(np.array([0.0, 2.0])), -2)]:
+        answer = stx.compute(stx.apply(stx.power(operator, exponent), vector))
+        assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value).all()
+    constant = stx.compute(stx.apply(stx.power(stx.diag(np.zeros(2)), 0), vector))
     assert constant.ok
     np.testing.assert_array_equal(constant.value, vector)
 
 
 def test_failed_levinson_factor_guards_later_answers():
-    a = sx.toeplitz(np.array([1.0, 2.0, 0.0, 0.0]), sx.positive_definite)
-    saved = sx.factor(a, serve=(sx.logdet, sx.solve))
-    assert saved.status == sx.Status.VIOLATED
+    a = stx.toeplitz(np.array([1.0, 2.0, 0.0, 0.0]), stx.positive_definite)
+    saved = stx.factor(a, serve=(stx.logdet, stx.solve))
+    assert saved.status == stx.Status.VIOLATED
     x, (phase, magnitude) = (
-        sx.compute(sx.solve(saved, np.ones(4))),
-        sx.compute(sx.slogdet(saved)).value,
+        stx.compute(stx.solve(saved, np.ones(4))),
+        stx.compute(stx.slogdet(saved)).value,
     )
-    assert x.status == sx.Status.VIOLATED
+    assert x.status == stx.Status.VIOLATED
     assert np.isnan(x.value).all() and np.isnan(phase) and np.isnan(magnitude)
 
 
@@ -1628,12 +1640,12 @@ def test_jacobian_uses_model_precision_for_seeds_and_promotes_the_answer(
     def model(point):
         return jax.numpy.stack((point[0] + 2 * point[1], 3 * point[0])).astype(output_dtype)
 
-    jac = sx.jacobian(model, x)
+    jac = stx.jacobian(model, x)
     assert jac.dtype == np.dtype(output_dtype)
     vector = np.array([1 + 2**-30, -0.75])
     if complex_vector:
         vector = vector + 1j * np.array([0.5, 1 + 2**-29])
-    answer = sx.compute(sx.apply(jac.H if transpose else jac, vector))
+    answer = stx.compute(stx.apply(jac.H if transpose else jac, vector))
 
     # AD acts at the model's precision even when the query vector is float64.
     matrix = np.array([[1, 2], [3, 0]], dtype="float32")
@@ -1646,37 +1658,37 @@ def test_jacobian_uses_model_precision_for_seeds_and_promotes_the_answer(
 
 def test_default_limit_refuses_to_form_a_gauss_newton_matrix_and_offers_cg():
     x = jax.numpy.linspace(-0.5, 0.5, 8)
-    jac = sx.jacobian(jax.numpy.sin, x)
-    gram = sx.assume(jac.H @ jac + sx.identity(8), sx.positive_definite)
+    jac = stx.jacobian(jax.numpy.sin, x)
+    gram = stx.assume(jac.H @ jac + stx.identity(8), stx.positive_definite)
     rhs = jax.numpy.ones_like(x)
-    with pytest.raises(sx.PlanningError) as error:
-        sx.plan(sx.solve(gram, rhs))
+    with pytest.raises(stx.PlanningError) as error:
+        stx.plan(stx.solve(gram, rhs))
     assert "64 entries" in str(error.value)
-    assert "sx.solve(K, y, method=sx.CG())" in error.value.options
-    answer = sx.compute(sx.solve(gram, rhs, method=sx.CG()))
+    assert "stx.solve(K, y, method=stx.CG())" in error.value.options
+    answer = stx.compute(stx.solve(gram, rhs, method=stx.CG()))
     assert answer.ok
     np.testing.assert_allclose(answer.value, 1 / (1 + np.cos(x) ** 2))
 
 
-@pytest.mark.parametrize("constructor", [sx.jacobian, sx.hessian])
+@pytest.mark.parametrize("constructor", [stx.jacobian, stx.hessian])
 @pytest.mark.parametrize("dtype", ["complex64", "int32", "bool"])
 def test_differential_operator_requires_a_real_floating_input(constructor, dtype):
-    with pytest.raises(sx.Unsupported, match="real floating input"):
+    with pytest.raises(stx.Unsupported, match="real floating input"):
         constructor(lambda point: point, np.ones(2, dtype=dtype))
 
 
-@pytest.mark.parametrize("constructor", [sx.jacobian, sx.hessian])
+@pytest.mark.parametrize("constructor", [stx.jacobian, stx.hessian])
 @pytest.mark.parametrize("dtype", ["complex64", "int32", "bool"])
 def test_differential_operator_requires_a_real_floating_output(constructor, dtype):
     def model(point):
-        output = point if constructor is sx.jacobian else point.sum()
+        output = point if constructor is stx.jacobian else point.sum()
         return output.astype(dtype)
 
-    with pytest.raises(sx.Unsupported, match="real floating output"):
+    with pytest.raises(stx.Unsupported, match="real floating output"):
         constructor(model, np.ones(2))
 
 
-@pytest.mark.parametrize("constructor", [sx.jacobian, sx.hessian])
+@pytest.mark.parametrize("constructor", [stx.jacobian, stx.hessian])
 def test_differential_operator_checks_input_and_output_rank(constructor):
     with pytest.raises(ValueError, match="rank 1"):
         constructor(lambda x: x, np.ones((1, 2)))
@@ -1684,7 +1696,7 @@ def test_differential_operator_checks_input_and_output_rank(constructor):
         constructor(lambda x: x[:, None], np.ones(2))
 
 
-@pytest.mark.parametrize("constructor", [sx.jacobian, sx.hessian])
+@pytest.mark.parametrize("constructor", [stx.jacobian, stx.hessian])
 @pytest.mark.parametrize("bound_method", [False, True])
 def test_differential_operator_reuses_a_callable_with_new_inputs(constructor, bound_method):
     class Model:
@@ -1692,31 +1704,31 @@ def test_differential_operator_reuses_a_callable_with_new_inputs(constructor, bo
 
         def __call__(self, point, scale):
             value = scale * point**3
-            return value if constructor is sx.jacobian else value.sum()
+            return value if constructor is stx.jacobian else value.sum()
 
     model = Model()
     v = np.ones(2)
     x = np.array([1.0, 2.0])
     scale = np.array([0.5, 1.5])
-    first = sx.apply(constructor(model.__call__ if bound_method else model, x, scale), v)
-    second = sx.apply(constructor(model.__call__ if bound_method else model, x + 2, scale * 2), v)
-    plan = sx.plan(first)
-    assert plan is sx.plan(second)
-    expected = 3 * (x + 2) ** 2 if constructor is sx.jacobian else 6 * (x + 2)
+    first = stx.apply(constructor(model.__call__ if bound_method else model, x, scale), v)
+    second = stx.apply(constructor(model.__call__ if bound_method else model, x + 2, scale * 2), v)
+    plan = stx.plan(first)
+    assert plan is stx.plan(second)
+    expected = 3 * (x + 2) ** 2 if constructor is stx.jacobian else 6 * (x + 2)
     np.testing.assert_allclose(plan(second).value, expected * (2 * scale))
 
 
-@pytest.mark.parametrize("prop", [sx.hermitian, sx.symmetric, sx.unitary, sx.positive_definite])
+@pytest.mark.parametrize("prop", [stx.hermitian, stx.symmetric, stx.unitary, stx.positive_definite])
 def test_a_promise_must_fit_the_shape(prop):
     with pytest.raises(ValueError, match="requires a square operator"):
-        sx.dense(np.ones((2, 3)), prop)
-    assert sx.dense(np.ones((3, 2)), sx.isometry).H.shape == (2, 3)
+        stx.dense(np.ones((2, 3)), prop)
+    assert stx.dense(np.ones((3, 2)), stx.isometry).H.shape == (2, 3)
     with pytest.raises(ValueError, match="full column rank"):
-        sx.assume(sx.dense(np.ones((2, 3))), sx.isometry)
+        stx.assume(stx.dense(np.ones((2, 3))), stx.isometry)
 
 
 def test_literal_zero_multiple_has_no_inverse():
     with pytest.raises(ValueError, match="multiplied by zero"):
-        sx.solve(0 * sx.identity(2), np.ones(2))
-    empty = 0 * sx.identity(0)
-    assert sx.inv(empty).shape == (0, 0)
+        stx.solve(0 * stx.identity(2), np.ones(2))
+    empty = 0 * stx.identity(0)
+    assert stx.inv(empty).shape == (0, 0)

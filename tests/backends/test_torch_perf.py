@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import split
 from structax.structures.lti_ssm import lti_ssm
@@ -336,21 +336,23 @@ def test_compiled_plans_match_eager_and_jax(kind):
         d = array(np.array([4.0, 5.0, 6.0]))
         b = array(np.arange(1.0, 7.0).reshape(3, 2))
         if kind == "dense":
-            op = sx.dense(array(np.array([[4.0, 0.1, 0.2], [0.1, 5.0, 0.3], [0.2, 0.3, 6.0]])))
+            op = stx.dense(array(np.array([[4.0, 0.1, 0.2], [0.1, 5.0, 0.3], [0.2, 0.3, 6.0]])))
         elif kind == "diagonal":
-            op = sx.diag(d)
+            op = stx.diag(d)
         elif kind == "banded":
             off = array(np.array([0.2, 0.3]))
-            op = sx.banded((off, d, off), (-1, 0, 1), sx.positive_definite)
+            op = stx.banded((off, d, off), (-1, 0, 1), stx.positive_definite)
         elif kind == "woodbury":
-            op = sx.diag(d, sx.positive_definite) + sx.low_rank(
+            op = stx.diag(d, stx.positive_definite) + stx.low_rank(
                 array(np.array([[0.1], [0.2], [0.3]]))
             )
         elif kind == "cg":
-            op = sx.dense(array(np.diag([4.0, 5.0, 6.0])), sx.positive_definite)
-            return sx.solve(op, b, method=sx.CG(rtol=1e-12, max_iterations=6, preconditioner=None))
+            op = stx.dense(array(np.diag([4.0, 5.0, 6.0])), stx.positive_definite)
+            return stx.solve(
+                op, b, method=stx.CG(rtol=1e-12, max_iterations=6, preconditioner=None)
+            )
         elif kind == "kronecker":
-            op = sx.kron(sx.diag(d), sx.dense(array(np.array([[2.0, 0.1], [0.1, 3.0]]))))
+            op = stx.kron(stx.diag(d), stx.dense(array(np.array([[2.0, 0.1], [0.1, 3.0]]))))
             b = array(np.arange(1.0, 13.0).reshape(6, 2))
         elif kind == "semiseparable":
             n = 65
@@ -363,37 +365,37 @@ def test_compiled_plans_match_eager_and_jax(kind):
             return op @ array(np.linspace(0.1, 1.0, n))
         else:
             op = lti_ssm(
-                sx.diag(array(np.array([0.8, 0.7]))),
+                stx.diag(array(np.array([0.8, 0.7]))),
                 array(np.array([0.2, 0.3])),
                 array(np.array([0.4, 0.5])),
                 length=65,
             )
             return op @ array(np.linspace(0.1, 1.0, 65))
-        return sx.solve(op, b)
+        return stx.solve(op, b)
 
     q = query(torch.as_tensor)
     limits = (
-        sx.Limits(form=1)
+        stx.Limits(form=1)
         if kind == "woodbury"
-        else sx.Limits(form=0)
+        else stx.Limits(form=0)
         if kind in ("semiseparable", "lti")
-        else sx.Limits()
+        else stx.Limits()
     )
     rules = (
-        sx.rules.default_rules.without("query_lti_toeplitz")
+        stx.rules.default_rules.without("query_lti_toeplitz")
         if kind == "lti"
-        else sx.rules.default_rules
+        else stx.rules.default_rules
     )
-    plan = sx.plan(q, limits=limits, rules=rules)
+    plan = stx.plan(q, limits=limits, rules=rules)
     if kind in ("semiseparable", "lti"):
         assert any(ins.op == "_semiseparable_associative_scan" for ins in plan.program.body)
     _, arrays = split(q)
     expected, _ = plan.call(*arrays)
     actual, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
     torch.testing.assert_close(actual, expected)
-    jax_result = sx.compute(query(jnp.asarray), limits=limits, rules=rules)
+    jax_result = stx.compute(query(jnp.asarray), limits=limits, rules=rules)
     ((value, status, _),) = actual
-    assert (status == sx.Status.OK).all()
+    assert (status == stx.Status.OK).all()
     np.testing.assert_allclose(value, jax_result.value, rtol=2e-12, atol=2e-12)
 
 
@@ -445,7 +447,7 @@ def test_lapack_boundaries_preserve_native_diagonal_path_and_ad():
     )
     for name in ("schur", "hessenberg"):
         kernel = by_name("torch").kernels[name]
-        with pytest.raises(sx.Unsupported, match="eager CPU"):
+        with pytest.raises(stx.Unsupported, match="eager CPU"):
             torch.func.jvp(
                 kernel, (torch.eye(2, dtype=bands.dtype),), (torch.ones((2, 2), dtype=bands.dtype),)
             )
@@ -492,17 +494,17 @@ def test_inductor_scan_and_multi_rhs_cg():
 def test_compiled_multi_rhs_cg_plan_gradient():
     matrix = torch.diag(torch.arange(2, 6, dtype=torch.float64)).requires_grad_()
     rhs = torch.arange(1, 13, dtype=matrix.dtype).reshape(4, 3).requires_grad_()
-    query = sx.solve(
-        sx.dense(matrix, sx.positive_definite),
+    query = stx.solve(
+        stx.dense(matrix, stx.positive_definite),
         rhs,
-        method=sx.CG(rtol=1e-12, max_iterations=8, preconditioner=None),
+        method=stx.CG(rtol=1e-12, max_iterations=8, preconditioner=None),
     )
-    plan = sx.plan(query)
+    plan = stx.plan(query)
     _, arrays = split(query)
     (((result, status, _),), _) = torch.compile(plan.call, backend="aot_eager", fullgraph=True)(
         *arrays
     )
-    assert (status == sx.Status.OK).all()
+    assert (status == stx.Status.OK).all()
     expected = torch.linalg.solve(matrix, rhs)
     torch.testing.assert_close(result, expected)
     torch.testing.assert_close(

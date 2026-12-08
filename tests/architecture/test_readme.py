@@ -6,7 +6,7 @@ import tomllib
 import pytest
 from support.doc_blocks import ROOT, blocks, run
 
-import structax as sx
+import structax as stx
 from structax.interop import lean
 
 README_PATH = ROOT / "README.md"
@@ -31,12 +31,12 @@ def test_every_public_name_is_in_the_reference():
     reference = "".join(p.read_text(encoding="utf-8") for p in (DOCS / "reference").glob("*.md"))
     members = " ".join(re.findall(r"members: \[([^\]]*)\]", reference))
     listed = {*re.findall(r"\w+", members), *re.findall(r"^::: [\w.]*?(\w+)$", reference, re.M)}
-    assert [name for name in sx.__all__ if name not in listed] == []
+    assert [name for name in stx.__all__ if name not in listed] == []
 
 
 def test_the_rule_and_theorem_counts_are_current():
     theorems = lean.theorems(ROOT / "lean")
-    rules = list(sx.rules.default_rules)
+    rules = list(stx.rules.default_rules)
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     cited = local + mathlib

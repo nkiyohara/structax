@@ -6,9 +6,9 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Planning and limits](../guide/planning-and-limits.md) ·
 [Results and failures](../guide/results-and-failures.md)
 
-Use the lowercase builders, such as `sx.dense`, `sx.kron` and `sx.eigenpairs`; the
-examples use `import structax as sx`. Builders, queries, properties, methods and base
-types such as `sx.CG` and `sx.Operator` are top-level names. The concrete operator and
+Use the lowercase builders, such as `stx.dense`, `stx.kron` and `stx.eigenpairs`; the
+examples use `import structax as stx`. Builders, queries, properties, methods and base
+types such as `stx.CG` and `stx.Operator` are top-level names. The concrete operator and
 query classes a builder returns live in their defining modules, such as
 `structax.operators.Dense` and `structax.functions.spectral.Eigenpairs`; you need
 them only to match on types, as a [rule](../guide/extending.md) does. Selected classes
@@ -44,7 +44,7 @@ Build a plan from queries, run it, and read what it chose.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [save_operator, load_operator, plan_summary, save_plan_metadata, save_plan, load_plan]
+      members: [save_operator, load_operator, save_plan, load_plan]
 
 ## Results, limits and errors
 
@@ -81,13 +81,13 @@ Kronecker products and blocks, and support the same planned queries as other
 operators. Double conjugation cancels; for a real operator, `A.real` and
 `A.conj()` return `A`, and `A.imag` is a zero map.
 
-`sx.skew_hermitian` promises `A.H = -A` and implies normality. Real scaling
+`stx.skew_hermitian` promises `A.H = -A` and implies normality. Real scaling
 and congruence preserve it; its exponential and Cayley transform
-`sx.inv(sx.identity(n) - A) @ (sx.identity(n) + A)` are unitary.
+`stx.inv(stx.identity(n) - A) @ (stx.identity(n) + A)` are unitary.
 
-`sx.diagonally_dominant` means strict **row** diagonal dominance:
+`stx.diagonally_dominant` means strict **row** diagonal dominance:
 `abs(A[i, i]) > sum(abs(A[i, j]) for j != i)`. It implies invertibility.
-Together with `sx.hermitian` and `sx.positive_diagonal` (real, strictly positive
+Together with `stx.hermitian` and `stx.positive_diagonal` (real, strictly positive
 diagonal entries), it implies positive definiteness. Dense, diagonal, banded
 and static sparse storage check these diagonal promises in time proportional
 to stored entries. Transpose does not generally preserve row dominance.
@@ -106,7 +106,7 @@ to stored entries. Transpose does not generally preserve row dominance.
       heading_level: 3
       members: [hankel]
 
-::: structax.rules.shifted_spectral
+::: structax.operators
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -129,7 +129,7 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [static_sparse, analyze_sparse, analyze_sparse_qr, StaticSparse, SparseTriangular, SparseAnalysis, SparseOrdering, SparseQR, SparseQRAnalysis]
+      members: [static_sparse, analyze_sparse, analyze_sparse_qr, StaticSparse, SparseTriangular, SparseQR]
 
 ::: structax.structures.semiseparable
     options:
@@ -227,7 +227,7 @@ Quantities of an operator. Nothing is computed until a plan runs.
       heading_level: 3
       members: [eigenpairs, Eigenpairs, singular_triplets, SingularTriplets, krylov_projection, KrylovProjection]
 
-::: structax.rules.shifted_spectral
+::: structax.queries
     options:
       show_root_heading: false
       show_root_toc_entry: false
@@ -258,7 +258,7 @@ Quantities of an operator. Nothing is computed until a plan runs.
 ## Methods
 
 Iterative and randomized methods. They run when explicitly selected or permitted by
-`sx.Approx()`.
+`stx.Approx()`.
 
 ::: structax.methods
     options:
@@ -286,7 +286,7 @@ Iterative and randomized methods. They run when explicitly selected or permitted
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [ADI, GraphProbing, color_graph, probe_sparse]
+      members: [ADI]
 
 ::: structax.structures.block_banded
     options:
@@ -340,16 +340,16 @@ The knowledge the planner uses. Extend it with your own rules; see
 
 ## Selected operators, thin factors and norms
 
-`sx.select(indices, n, distinct=True)` promises that indices are pairwise distinct.
+`stx.select(indices, n, distinct=True)` promises that indices are pairwise distinct.
 The plan depends on the promise, and each execution checks it: duplicate or out-of-range
 indices produce `Status.VIOLATED`. A principal selection of a diagonal then remains
 diagonal. Without the promise, repeated rows retain their off-diagonal correlations.
 
-Use `sx.select(slice(start, stop), n)` or `sx.select(range(start, stop), n)` for a static
+Use `stx.select(slice(start, stop), n)` or `stx.select(range(start, stop), n)` for a static
 contiguous selection. Principal slices retain banded, Toeplitz and semiseparable storage.
 Block-banded slices retain their block storage when both endpoints align with square
 block boundaries. Arrayless constructors use the selected backend; for PyTorch, construct
-static selections inside `with sx.use_backend("torch"):`.
+static selections inside `with stx.use_backend("torch"):`.
 
 Low-rank matrices remain products of operators. A thin QR on each outer factor, followed
 by an SVD of the small core, serves `svdvals`, `pinv`, `lstsq`, `null_space`, and `norm`
@@ -357,16 +357,16 @@ without forming the full matrix. Sums of low-rank products can concatenate their
 when the combined inner dimension stays smaller than the outer dimensions. Forming the
 thin factors and small cores remains subject to `Limits.form`.
 
-`sx.norm(A)` computes the Frobenius norm using scaled sums of squares. It supports stored
+`stx.norm(A)` computes the Frobenius norm using scaled sums of squares. It supports stored
 and structured entries, duplicate-coordinate aggregation in `StaticSparse`, disjoint
-blocks, and Kronecker factors. `sx.norm(A, ord=2)` computes the spectral norm. These are
+blocks, and Kronecker factors. `stx.norm(A, ord=2)` computes the spectral norm. These are
 the only supported orders. General expressions use a dense fallback only when permitted
 by `Limits.form`. The Frobenius derivative uses the normalized operator pairing and is
 undefined at the zero operator.
 
-`sx.root(A)` asks for a square factor `S` with `A = S @ S.H`. For a nonnegative diagonal
+`stx.root(A)` asks for a square factor `S` with `A = S @ S.H`. For a nonnegative diagonal
 plus a PSD low-rank update with a positive-definite sum,
-`sx.root(A, method=sx.QRCholesky())` explicitly chooses QR
+`stx.root(A, method=stx.QRCholesky())` explicitly chooses QR
 of stacked square-root factors. It avoids forming the updated Gram matrix before the
 factorization; small singular directions can therefore remain more accurate. Positive
 literal or dynamic scalar term weights scale the stacked rows by their square
@@ -374,7 +374,7 @@ roots. Dynamic weights are checked for real, finite, strictly positive values. T
 output requires a formation limit of at least `n * n`. The update core may be an identity,
 a promised PSD diagonal, or a positive-definite operator with a square-root form. Retain
 this factorization for subsequent queries with
-`sx.factor(A, serve=lambda K: sx.root(K, method=sx.QRCholesky()), limits=limits)`.
+`stx.factor(A, serve=lambda K: stx.root(K, method=stx.QRCholesky()), limits=limits)`.
 
 PSD diagonal contractions check real, nonnegative weights, including exact zeros.
 Sampling uses guarded square roots, while derivatives of operator quantities act on
@@ -387,3 +387,21 @@ Vertical diagonal penalties in least squares contribute structured normal equati
 Right diagonal scaling uses `D⁻¹ lstsq(A, y)` only with invertible `D`, full-column-rank
 `A`, and no global singular-value cutoff. This condition preserves the minimum-norm
 problem; arbitrary rank-deficient designs use the general spectral route.
+
+## Specialist inspection and probing
+
+::: structax.serialization
+    options:
+      members: [plan_summary, save_plan_metadata]
+
+::: structax.structures.sparse_direct
+    options:
+      members: [SparseAnalysis, SparseOrdering, SparseQRAnalysis]
+
+::: structax.functions.probing
+    options:
+      members: [GraphProbing, color_graph, probe_sparse]
+
+::: structax.api
+    options:
+      members: [FactorQueryFactory, QueryFactory]

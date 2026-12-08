@@ -2,10 +2,13 @@
 
 The builders take supplied factors and use zero damping by default. Array-valued
 damping is a nonnegative scalar supplied by the caller. To solve for several
-directions with shared work, pass them as columns to `sx.solve(H, rhs)`.
+directions with shared work, pass them as columns to `stx.solve(H, rhs)`.
 """
 
+from __future__ import annotations
+
 from math import isfinite, prod
+from typing import Any
 
 import numpy as np
 from array_api_compat import array_namespace
@@ -24,7 +27,14 @@ from .operators import (
     low_rank,
     orthonormal,
 )
-from .properties import assume, hermitian, positive_definite, positive_semidefinite, unitary
+from .properties import (
+    Property,
+    assume,
+    hermitian,
+    positive_definite,
+    positive_semidefinite,
+    unitary,
+)
 from .rules import default_rules, infer
 
 __all__ = [
@@ -80,7 +90,7 @@ def _bfgs_history(s, y, scale, inverse):
     return assume(base + low_rank(left, right), hermitian)
 
 
-def bfgs(s, y, *, scale=1.0) -> Operator:
+def bfgs(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
     """BFGS Hessian from chronological step and gradient-change columns.
 
     Start at ``scale * I`` and retain a rank-at-most-``2 * history`` update.
@@ -92,7 +102,7 @@ def bfgs(s, y, *, scale=1.0) -> Operator:
     return _bfgs_history(s, y, scale, False)
 
 
-def bfgs_inverse(s, y, *, scale=1.0) -> Operator:
+def bfgs_inverse(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
     """Inverse BFGS as ``scale * I + U V.T``, equivalent to the two-loop action.
 
     ``scale`` scales the initial inverse Hessian. Thus this is the inverse of
@@ -146,7 +156,7 @@ def _psd_dense(factor):
     return dense(factor, positive_semidefinite)
 
 
-def kfac(a, g, *, damping=0.0, properties=()) -> Operator:
+def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...] = ()) -> Operator:
     """Kronecker-factored approximate curvature `A ⊗ G + damping I`.
 
     Array factors are promised positive semidefinite. Operator factors retain
@@ -158,7 +168,7 @@ def kfac(a, g, *, damping=0.0, properties=()) -> Operator:
     return assume(_shift(kron(a, g), damping), *properties)
 
 
-def factored_kfac(a, g, *, damping_a=0.0, damping_g=0.0) -> Operator:
+def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0) -> Operator:
     """Factored damping `(A + damping_a I) ⊗ (G + damping_g I)`.
 
     The shifts act on the factors and introduce cross terms when expanded.
@@ -182,7 +192,7 @@ def _unitary_basis(factor, name):
     return basis
 
 
-def ekfac(qa, qg, scale, *, damping=0.0) -> Operator:
+def ekfac(qa: Any, qg: Any, scale: Any, *, damping: Any = 0.0) -> Operator:
     """Eigenvalue-corrected K-FAC `Q diag(scale + damping) Qᴴ`, with `Q = QA ⊗ QG`.
 
     Both bases are square and unitary. `scale` contains nonnegative eigenvalues
@@ -205,7 +215,7 @@ def ekfac(qa, qg, scale, *, damping=0.0) -> Operator:
     )
 
 
-def gauss_newton(jacobian: Operator, *, weights=None, damping=0.0) -> Operator:
+def gauss_newton(jacobian: Operator, *, weights: Any = None, damping: Any = 0.0) -> Operator:
     """Generalized Gauss–Newton `Jᴴ W J + damping I`, with identity weights by default.
 
     A weights vector supplies a diagonal with promised nonnegative entries.
@@ -221,7 +231,7 @@ def gauss_newton(jacobian: Operator, *, weights=None, damping=0.0) -> Operator:
     return _shift(gram, damping)
 
 
-def empirical_fisher(grads, *, damping=0.0) -> Operator:
+def empirical_fisher(grads: Any, *, damping: Any = 0.0) -> Operator:
     """Empirical Fisher `U Uᴴ / m + damping I`, with gradients in columns of `(p, m)` U."""
     grads = _array(grads)
     if grads.ndim != 2 or not grads.shape[1]:
@@ -238,17 +248,17 @@ def _real_vector(value, name):
     return value
 
 
-def softmax_jacobian(probs) -> Operator:
+def softmax_jacobian(probs: Any) -> Operator:
     """`diag(p) - p pᵀ` for a probability vector `p`.
 
     The all-ones vector is in the null space. Use explicit damping, gauge fixing,
-    or `sx.pinv` for solves.
+    or `stx.pinv` for solves.
     """
     p = _real_vector(probs, "probs")
     return assume(diag(p) - low_rank(p[:, None]), hermitian, positive_semidefinite)
 
 
-def softmax_fisher(probs) -> Operator:
+def softmax_fisher(probs: Any) -> Operator:
     """Categorical logits Fisher metric, equal to `softmax_jacobian(probs)`."""
     return softmax_jacobian(probs)
 
@@ -278,17 +288,17 @@ def _normalization_jacobian(x, eps, weight, *, center):
     )
 
 
-def layernorm_jacobian(x, *, eps=1e-5, weight=None) -> Operator:
+def layernorm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
     """Jacobian of `w * (x - mean(x)) / sqrt(var(x) + eps)` for a real vector."""
     return _normalization_jacobian(x, eps, weight, center=True)
 
 
-def rmsnorm_jacobian(x, *, eps=1e-5, weight=None) -> Operator:
+def rmsnorm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
     """Jacobian of `w * x / sqrt(mean(x**2) + eps)` for a real vector."""
     return _normalization_jacobian(x, eps, weight, center=False)
 
 
-def dirichlet_fisher(alpha) -> Operator:
+def dirichlet_fisher(alpha: Any) -> Operator:
     """Dirichlet Fisher metric `diag(ψ₁(alpha)) - ψ₁(sum(alpha)) 1 1ᵀ`.
 
     Concentrations must be positive. The metric is positive definite for two

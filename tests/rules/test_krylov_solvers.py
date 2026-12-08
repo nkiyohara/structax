@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name
 from structax.methods import (
     CG,
@@ -35,7 +35,7 @@ def backend(request):
     convert = {"numpy": np.asarray, "jax": jnp.asarray}.get(name)
     if convert is None:
         convert = pytest.importorskip("torch").as_tensor
-    with sx.use_backend(name):
+    with stx.use_backend(name):
         yield name, convert
 
 
@@ -58,8 +58,8 @@ def method(kind, **kwargs):
 
 
 def query(a, b, m):
-    operator = sx.dense(a, sx.positive_definite)
-    return lstsq(operator, b, method=m) if isinstance(m, LSMR) else sx.solve(operator, b, method=m)
+    operator = stx.dense(a, stx.positive_definite)
+    return lstsq(operator, b, method=m) if isinstance(m, LSMR) else stx.solve(operator, b, method=m)
 
 
 @pytest.mark.slow
@@ -72,13 +72,13 @@ def test_warm_start_and_exact_early_exit(backend, kind, complex_values):
     a, b = system(complex_values)
     expected = np.linalg.solve(a, b)
     a, b, x = map(convert, (a, b, expected))
-    cold = sx.compute(query(a, b, method(kind)))
-    warm = sx.compute(query(a, b, method(kind, x0=x)))
+    cold = stx.compute(query(a, b, method(kind)))
+    warm = stx.compute(query(a, b, method(kind, x0=x)))
     assert cold.ok and warm.ok
     np.testing.assert_allclose(warm.value, expected, rtol=1e-9, atol=1e-10)
     assert np.all(np.asarray(warm.diagnostics.iterations) == 0)
     assert np.all(np.asarray(cold.diagnostics.iterations) > 0)
-    near = sx.compute(query(a, b, method(kind, x0=x * (1 - 1e-12))))
+    near = stx.compute(query(a, b, method(kind, x0=x * (1 - 1e-12))))
     assert near.ok
     assert np.all(np.asarray(near.diagnostics.iterations) == 0)
 
@@ -90,8 +90,8 @@ def test_nonsymmetric_and_preconditioned(backend, kind, complex_values):
     a, b = system(complex_values)
     a[0, 2] = 2 + (1j if complex_values else 0)
     p = np.diag(np.diag(a))
-    m = replace(method(kind), preconditioner=sx.dense(convert(p)))
-    answer = sx.compute(sx.solve(sx.dense(convert(a)), convert(b), method=m))
+    m = replace(method(kind), preconditioner=stx.dense(convert(p)))
+    answer = stx.compute(stx.solve(stx.dense(convert(a)), convert(b), method=m))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a, b), rtol=1e-8, atol=1e-10)
 
@@ -104,7 +104,7 @@ def test_block_shared_space_and_dependent_columns(backend, kind, complex_values)
     a, b = system(complex_values)
     rhs = np.stack((b, b[::-1], 2 * b, np.zeros(4)), axis=1)
     m = replace(method(kind), max_iterations=2)
-    answer = sx.compute(query(convert(a), convert(rhs), m))
+    answer = stx.compute(query(convert(a), convert(rhs), m))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a, rhs), rtol=1e-8, atol=1e-10)
     assert np.max(np.asarray(answer.diagnostics.iterations)) <= 2
@@ -120,8 +120,8 @@ def test_per_column_iteration_limit_and_nan(backend, kind):
     a, b = system()
     rhs = np.stack((np.zeros(4), b), axis=1)
     m = replace(method(kind), max_iterations=0, x0=convert(np.zeros_like(rhs)))
-    answer = sx.compute(query(convert(a), convert(rhs), m))
-    np.testing.assert_array_equal(answer.status, [sx.Status.OK, sx.Status.NOT_CONVERGED])
+    answer = stx.compute(query(convert(a), convert(rhs), m))
+    np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     np.testing.assert_array_equal(np.asarray(answer.value)[:, 0], 0)
     assert np.isnan(np.asarray(answer.value)[:, 1]).all()
 
@@ -133,18 +133,18 @@ def test_chebyshev_invalid_runtime_bounds(backend, bounds):
     m = Chebyshev(
         preconditioner=None, bounds=(convert(np.asarray(bounds[0])), convert(np.asarray(bounds[1])))
     )
-    answer = sx.compute(query(convert(a), convert(b), m))
-    assert int(answer.status) == sx.Status.VIOLATED
+    answer = stx.compute(query(convert(a), convert(b), m))
+    assert int(answer.status) == stx.Status.VIOLATED
     assert np.isnan(np.asarray(answer.value)).all()
 
 
 def test_bicgstab_breakdown(backend):
     _, convert = backend
     a = convert(np.array([[0.0, -1.0], [1.0, 0.0]]))
-    answer = sx.compute(
-        sx.solve(sx.dense(a), convert(np.array([1.0, 0.0])), method=BiCGSTAB(preconditioner=None))
+    answer = stx.compute(
+        stx.solve(stx.dense(a), convert(np.array([1.0, 0.0])), method=BiCGSTAB(preconditioner=None))
     )
-    assert int(answer.status) == sx.Status.UNRESOLVED
+    assert int(answer.status) == stx.Status.UNRESOLVED
     assert np.isnan(np.asarray(answer.value)).all()
 
 
@@ -155,8 +155,8 @@ def test_right_preconditioned_lsmr(backend, complex_values):
     a = np.concatenate((a, np.ones((2, 4), dtype=a.dtype)), axis=0)
     b = np.r_[b, 0.4, -0.7].astype(a.dtype)
     p = np.diag([0.2, 1.0, 3.0, 8.0]).astype(a.dtype)
-    m = LSMR(rtol=1e-11, max_iterations=100, preconditioner=sx.dense(convert(p)))
-    answer = sx.compute(lstsq(sx.dense(convert(a)), convert(b), method=m))
+    m = LSMR(rtol=1e-11, max_iterations=100, preconditioner=stx.dense(convert(p)))
+    answer = stx.compute(lstsq(stx.dense(convert(a)), convert(b), method=m))
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.lstsq(a, b, rcond=None)[0], atol=1e-8)
     residual = a @ np.asarray(answer.value) - b
@@ -169,7 +169,7 @@ def test_jit_plan_reuse_and_implicit_gradients(kind):
     a, b = map(jnp.asarray, system())
     x0 = jnp.zeros_like(b)
     m = method(kind, x0=x0)
-    plan = sx.plan(query(a, b, m))
+    plan = stx.plan(query(a, b, m))
 
     def loss(a, b, start):
         return plan(query(a, b, replace(m, x0=start))).value.sum()
@@ -190,7 +190,7 @@ def test_torch_autograd(kind):
     torch = pytest.importorskip("torch")
     a, b = [torch.tensor(x, requires_grad=True) for x in system()]
     start = torch.zeros_like(b, requires_grad=True)
-    result = sx.compute(query(a, b, method(kind, x0=start)))
+    result = stx.compute(query(a, b, method(kind, x0=start)))
     result.value.sum().backward()
     expected_b = np.linalg.solve(np.asarray(a.detach()).T, np.ones(4))
     np.testing.assert_allclose(b.grad, expected_b, atol=1e-8)
@@ -204,10 +204,10 @@ def test_shifted_nonsymmetric_shared_basis(backend):
     # An expensive rectangular factorization makes basis sharing the cheapest plan.
     left = np.tile(np.eye(4), (1, 250)) / 250
     right = np.tile(a, (250, 1))
-    operator = sx.dense(convert(left)) @ sx.dense(convert(right))
+    operator = stx.dense(convert(left)) @ stx.dense(convert(right))
     m = GMRES(rtol=1e-10, max_iterations=4, restart=4, preconditioner=None)
-    queries = sx.shifted_solves(operator, convert(b), (0.0, 1.0, 2.0), method=m)
-    plan = sx.plan(queries)
+    queries = stx.shifted_solves(operator, convert(b), (0.0, 1.0, 2.0), method=m)
+    plan = stx.plan(queries)
     assert "shared_shifted_gmres" in plan.explain()
     answers = plan(queries)
     for shift, answer in zip((0.0, 1.0, 2.0), answers, strict=True):
@@ -267,8 +267,8 @@ def test_nontrivial_close_start_reduces_iterations(backend, kind):
     expected = np.linalg.solve(a, b)
     _, vectors = np.linalg.eigh(a)
     initial = expected + 1e-4 * vectors[:, 0]
-    cold = sx.compute(query(convert(a), convert(b), method(kind)))
-    warm = sx.compute(query(convert(a), convert(b), method(kind, x0=convert(initial))))
+    cold = stx.compute(query(convert(a), convert(b), method(kind)))
+    warm = stx.compute(query(convert(a), convert(b), method(kind, x0=convert(initial))))
     assert cold.ok and warm.ok
     assert int(warm.diagnostics.iterations) < int(cold.diagnostics.iterations)
     np.testing.assert_allclose(warm.value, expected, atol=1e-8)
@@ -306,7 +306,7 @@ def test_block_nonfinite_column_isolation(backend, kind):
     _, convert = backend
     a, b = system()
     rhs = np.stack((b, np.full_like(b, np.nan), b[::-1]), axis=1)
-    result = sx.compute(query(convert(a), convert(rhs), method(kind)))
+    result = stx.compute(query(convert(a), convert(rhs), method(kind)))
     np.testing.assert_array_equal(result.status, [0, 2, 0])
     np.testing.assert_allclose(
         np.asarray(result.value)[:, [0, 2]], np.linalg.solve(a, rhs[:, [0, 2]]), atol=1e-8
@@ -316,19 +316,19 @@ def test_block_nonfinite_column_isolation(backend, kind):
 def test_chebyshev_runtime_bounds_reuse_one_jit_plan():
     a, b = map(jnp.asarray, system())
     m = Chebyshev(preconditioner=None, bounds=(jnp.array(1.0), jnp.array(7.0)))
-    plan = sx.plan(query(a, b, m))
+    plan = stx.plan(query(a, b, m))
     run = jax.jit(lambda lo, hi: plan(query(a, b, replace(m, bounds=(lo, hi)))))
     assert run(jnp.array(1.0), jnp.array(7.0)).ok
-    assert int(run(jnp.array(-1.0), jnp.array(7.0)).status) == sx.Status.VIOLATED
+    assert int(run(jnp.array(-1.0), jnp.array(7.0)).status) == stx.Status.VIOLATED
 
 
 def test_block_gmres_handles_zero_first_projection(backend):
     _, convert = backend
     a = np.array([[0.0, -1.0], [1.0, 0.0]])
     rhs = np.array([[1.0, 2.0], [0.0, 0.0]])
-    answer = sx.compute(
-        sx.solve(
-            sx.dense(convert(a)),
+    answer = stx.compute(
+        stx.solve(
+            stx.dense(convert(a)),
             convert(rhs),
             method=BlockGMRES(rtol=1e-12, max_iterations=2, preconditioner=None),
         )

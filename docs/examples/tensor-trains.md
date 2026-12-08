@@ -15,9 +15,9 @@ all $n^d$ entries of that vector, at $O(d r^2 n^{d+1})$ work for bond rank $r$; 
 the vector in train form too, as in the third section with $d = 50$, avoids the
 exponential size altogether.
 
-**You'll use:** `sx.tensor_train`, `sx.tensor_train_add` and `sx.tensor_train_matmul`,
-`sx.CG` ([Operators and queries](../guide/operators-and-queries.md)), and `plan.forms`
-and `sx.cost` ([Planning and limits](../guide/planning-and-limits.md)).
+**You'll use:** `stx.tensor_train`, `stx.tensor_train_add` and `stx.tensor_train_matmul`,
+`stx.CG` ([Operators and queries](../guide/operators-and-queries.md)), and `plan.forms`
+and `stx.cost` ([Planning and limits](../guide/planning-and-limits.md)).
 
 ## Apply it in ten dimensions
 
@@ -27,7 +27,7 @@ With $n = 4$ and $d = 10$, $L$ acts on vectors of length $4^{10} = 1{,}048{,}576
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -40,13 +40,13 @@ def laplacian(d):
     first = np.stack([t, i], axis=-1)[None]
     middle = np.stack([np.stack([i, zero], axis=-1), np.stack([t, i], axis=-1)])
     last = np.stack([i, t])[..., None]
-    return sx.tensor_train([first] + [middle] * (d - 2) + [last])
+    return stx.tensor_train([first] + [middle] * (d - 2) + [last])
 
 
 a = laplacian(d)
 x = rng.normal(size=n**d)
-query = sx.apply(a, x)
-plan = sx.plan(query, limits=sx.Limits(form=0))
+query = stx.apply(a, x)
+plan = stx.plan(query, limits=stx.Limits(form=0))
 ax = plan(query)
 print(a.shape, "formed:", plan.forms)
 print(plan.cost())
@@ -68,7 +68,7 @@ entries.
 ??? success "Checked against the definition, and against a dense matrix at d = 3"
 
     The definition applied axis by axis at $d = 10$. At $d = 3$, the rank-2 train, the
-    exact sum `sx.tensor_train_add` builds from the three Kronecker terms (with larger
+    exact sum `stx.tensor_train_add` builds from the three Kronecker terms (with larger
     bond ranks), and the dense Kronecker sum all agree.
 
     ```python
@@ -80,13 +80,13 @@ entries.
     np.testing.assert_allclose(ax.value, expected.ravel(), atol=1e-12)
 
     terms = [
-        sx.tensor_train([(t if j == k else i)[None, :, :, None] for j in range(3)]) for k in range(3)
+        stx.tensor_train([(t if j == k else i)[None, :, :, None] for j in range(3)]) for k in range(3)
     ]
     dense = sum(reduce(np.kron, [t if j == k else i for j in range(3)]) for k in range(3))
     x3 = rng.normal(size=n**3)
-    for train in (laplacian(3), reduce(sx.tensor_train_add, terms)):
+    for train in (laplacian(3), reduce(stx.tensor_train_add, terms)):
         print([core.shape[3] for core in train.cores])
-        np.testing.assert_allclose(sx.compute(train @ x3).value, dense @ x3, atol=1e-12)
+        np.testing.assert_allclose(stx.compute(train @ x3).value, dense @ x3, atol=1e-12)
     ```
 
     ```text
@@ -104,7 +104,7 @@ the train, even with a million unknowns.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
@@ -114,10 +114,10 @@ i, zero = np.eye(n), np.zeros((n, n))
 first = np.stack([t, i], axis=-1)[None]
 middle = np.stack([np.stack([i, zero], axis=-1), np.stack([t, i], axis=-1)])
 last = np.stack([i, t])[..., None]
-a = sx.tensor_train([first] + [middle] * (d - 2) + [last], sx.positive_definite)
+a = stx.tensor_train([first] + [middle] * (d - 2) + [last], stx.positive_definite)
 b = rng.normal(size=n**d)
 
-u = sx.compute(sx.solve(a, b, method=sx.CG(rtol=1e-10)), limits=sx.Limits(form=0))
+u = stx.compute(stx.solve(a, b, method=stx.CG(rtol=1e-10)), limits=stx.Limits(form=0))
 print(u.status_name, int(u.diagnostics.iterations))
 ```
 
@@ -141,7 +141,7 @@ $10^{12}$ entries.
 ## Stay in train form at $d = 50$
 
 When the vector is itself a train, the whole computation stays in train form.
-`sx.tensor_train_matmul` forms exact products of trains, so the quadratic form
+`stx.tensor_train_matmul` forms exact products of trains, so the quadratic form
 $x^\top L x$ of a rank-one $x = x_1 \otimes \cdots \otimes x_d$ is a $1 \times 1$ train,
 here with $d = 50$ and $4^{50} \approx 10^{30}$ grid points.
 
@@ -149,7 +149,7 @@ here with $d = 50$ and $4^{50} \approx 10^{30}$ grid points.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
@@ -159,12 +159,13 @@ i, zero = np.eye(n), np.zeros((n, n))
 first = np.stack([t, i], axis=-1)[None]
 middle = np.stack([np.stack([i, zero], axis=-1), np.stack([t, i], axis=-1)])
 last = np.stack([i, t])[..., None]
-a = sx.tensor_train([first] + [middle] * (d - 2) + [last])
+a = stx.tensor_train([first] + [middle] * (d - 2) + [last])
 xs = rng.normal(size=(d, n))
-x = sx.tensor_train([xk[None, :, None, None] for xk in xs])
+x = stx.tensor_train([xk[None, :, None, None] for xk in xs])
 
-quadratic = sx.compute(
-    sx.trace(sx.tensor_train_matmul(x.T, sx.tensor_train_matmul(a, x))), limits=sx.Limits(form=0)
+quadratic = stx.compute(
+    stx.trace(stx.tensor_train_matmul(x.T, stx.tensor_train_matmul(a, x))),
+    limits=stx.Limits(form=0),
 )
 print(x.shape)
 ```
@@ -203,5 +204,5 @@ train has 200.
 - [Poisson equation](poisson.md): the same Laplacian in two dimensions, with fast sine
   transforms and sparse Cholesky.
 - [Lyapunov and Gramians](lyapunov.md): Kronecker sums as matrix equations.
-- [Planning and limits](../guide/planning-and-limits.md): `plan.forms`, `sx.cost` and
+- [Planning and limits](../guide/planning-and-limits.md): `plan.forms`, `stx.cost` and
   what `Limits(form=0)` forbids.

@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.rules import polar_wy
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +22,7 @@ def double_precision():
 
 
 def _polar(a, side, function):
-    x = sx.dense(a)
+    x = stx.dense(a)
     return x @ function(x.H @ x) if side == "right" else function(x @ x.H) @ x
 
 
@@ -32,9 +32,9 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
     rng = np.random.default_rng(15)
     x = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
     rhs = jnp.asarray(rng.normal(size=(shape[1], 2)))
-    function = (lambda a: sx.power(a, -0.5)) if power else sx.inv_sqrt
-    query = sx.apply(_polar(x, side, function), rhs)
-    planned = sx.plan(query, limits=sx.Limits(form=0), rules=RULES)
+    function = (lambda a: stx.power(a, -0.5)) if power else stx.inv_sqrt
+    query = stx.apply(_polar(x, side, function), rhs)
+    planned = stx.plan(query, limits=stx.Limits(form=0), rules=RULES)
     assert planned.forward.assembled.choice[planned.forward.graph.roots[0][0]].rule is (
         polar_wy.apply_polar
     )
@@ -47,12 +47,12 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
 
 
 @pytest.mark.parametrize(
-    "singular,status", [(0.0, sx.Status.VIOLATED), (1e-20, sx.Status.UNRESOLVED)]
+    "singular,status", [(0.0, stx.Status.VIOLATED), (1e-20, stx.Status.UNRESOLVED)]
 )
 def test_polar_reports_singular_or_unresolved_gram(singular, status):
     x = jnp.array([[1.0, 0], [0.0, singular], [0.0, 0.0]])
-    query = sx.apply(_polar(x, "right", sx.inv_sqrt), jnp.ones(2))
-    answer = sx.compute(query, limits=sx.Limits(form=0), rules=RULES)
+    query = stx.apply(_polar(x, "right", stx.inv_sqrt), jnp.ones(2))
+    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES)
     assert answer.status == status
     assert np.isnan(answer.value).all()
 
@@ -66,9 +66,9 @@ def test_polar_derivative_at_repeated_singular_values(side, shape):
     db = 0.3 * rhs.conj()
 
     def query(a, b):
-        return sx.apply(_polar(a, side, sx.inv_sqrt), b)
+        return stx.apply(_polar(a, side, stx.inv_sqrt), b)
 
-    planned = sx.plan(query(x, rhs), limits=sx.Limits(form=0), rules=RULES)
+    planned = stx.plan(query(x, rhs), limits=stx.Limits(form=0), rules=RULES)
     function = jax.jit(lambda a, b: planned(query(a, b)).value)
     _, tangent = jax.jvp(function, (x, rhs), (dx, db))
 
@@ -94,9 +94,9 @@ def test_polar_derivative_at_repeated_singular_values(side, shape):
 def test_trace_gram_root_without_forming_gram():
     rng = np.random.default_rng(2)
     a = jnp.asarray(rng.normal(size=(13, 3)))
-    x = sx.dense(a)
-    query = sx.trace(sx.sqrt(x @ x.H))
-    answer = sx.compute(query, limits=sx.Limits(form=0), rules=RULES)
+    x = stx.dense(a)
+    query = stx.trace(stx.sqrt(x @ x.H))
+    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.svd(a, compute_uv=False).sum(), atol=2e-12)
 
@@ -105,9 +105,9 @@ def test_trace_gram_root_of_a_product():
     rng = np.random.default_rng(4)
     r = jnp.asarray(rng.normal(size=(10, 6)))
     s = jnp.asarray(rng.normal(size=(10, 2)))
-    x = sx.dense(r).H @ sx.dense(s)
-    query = sx.trace(sx.sqrt(x @ x.H))
-    answer = sx.compute(query, limits=sx.Limits(form=12), rules=RULES)
+    x = stx.dense(r).H @ stx.dense(s)
+    query = stx.trace(stx.sqrt(x @ x.H))
+    answer = stx.compute(query, limits=stx.Limits(form=12), rules=RULES)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value, np.linalg.svd(r.T @ s, compute_uv=False).sum(), atol=2e-12
@@ -125,13 +125,14 @@ def test_compact_wy_cost_limits_and_singular_steps(columns, form, compact):
     u[:, 0] = v[:, 0] = np.eye(n)[:, 0]
     weights = (1, 0.4 + 0.2j, -0.3)
     steps = [
-        sx.identity(n) - w * sx.low_rank(jnp.asarray(u[:, i : i + 1]), jnp.asarray(v[:, i : i + 1]))
+        stx.identity(n)
+        - w * stx.low_rank(jnp.asarray(u[:, i : i + 1]), jnp.asarray(v[:, i : i + 1]))
         for i, w in enumerate(weights)
     ]
     explicit = [np.eye(n) - w * np.outer(u[:, i], v[:, i].conj()) for i, w in enumerate(weights)]
     rhs = jnp.asarray(rng.normal(size=(n,) if columns == 1 else (n, columns)))
-    query = sx.apply(reduce(matmul, steps), rhs)
-    planned = sx.plan(query, limits=sx.Limits(form=form), rules=RULES)
+    query = stx.apply(reduce(matmul, steps), rhs)
+    planned = stx.plan(query, limits=stx.Limits(form=form), rules=RULES)
     assert (
         planned.forward.assembled.choice[planned.forward.graph.roots[0][0]].rule
         is (polar_wy.apply_compact_wy)
@@ -150,7 +151,7 @@ def test_polar_matrix_derivatives_in_the_orientation_of_the_shorter_basis(side, 
     seed = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
 
     def materialize(x):
-        return sx.to_dense(_polar(x, side, sx.inv_sqrt))
+        return stx.to_dense(_polar(x, side, stx.inv_sqrt))
 
     def dense(x):
         u, _, vh = jnp.linalg.svd(x, full_matrices=False)

@@ -2,7 +2,7 @@
 
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax.kernels import Cost, Poly, Work
 
 
@@ -18,8 +18,8 @@ def test_dominant_uses_evaluated_flops_then_memory_and_stable_stage_order():
 
 
 def test_plan_cost_exposes_the_dominant_stage():
-    query = sx.solve(sx.dense(jnp.eye(16), sx.positive_definite), jnp.ones(16))
-    plan = sx.plan(query)
+    query = stx.solve(stx.dense(jnp.eye(16), stx.positive_definite), jnp.ones(16))
+    plan = stx.plan(query)
     explanation, plain, html = plan.explain(), str(plan.cost()), plan.cost()._repr_html_()
     cost = plan.cost()
     assert cost.dominant == ("factor", cost.factor)

@@ -15,7 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.ir import check, guard
 from structax.operators import Diagonal
@@ -63,9 +63,9 @@ def dense_jvp(f, primals, tangents):
 
 
 def kron_sum(a, b, c, d):
-    A, B = sx.dense(a, sx.positive_definite), sx.dense(b, sx.positive_definite)
-    C, D = sx.dense(c, sx.positive_semidefinite), sx.dense(d, sx.positive_semidefinite)
-    return sx.kron(A, B) + sx.kron(C, D)
+    A, B = stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
+    C, D = stx.dense(c, stx.positive_semidefinite), stx.dense(d, stx.positive_semidefinite)
+    return stx.kron(A, B) + stx.kron(C, D)
 
 
 def kron_dense(a, b, c, d):
@@ -74,7 +74,7 @@ def kron_dense(a, b, c, d):
 
 def test_tangent_of_a_dense_solve():
     def solve(k, v):
-        return sx.compute(sx.solve(sx.dense(k, sx.positive_definite), v)).value
+        return stx.compute(stx.solve(stx.dense(k, stx.positive_definite), v)).value
 
     k, v = spd(5), direction(jnp.zeros(5))
     tangent, tangents = jvp(solve, k, v)
@@ -84,11 +84,11 @@ def test_tangent_of_a_dense_solve():
 @pytest.mark.parametrize("quantity", ["solve", "logdet", "quad", "trace", "diagonal"])
 def test_tangents_of_a_kronecker_sum(quantity):
     queries = {
-        "solve": lambda K: sx.solve(K, y),
-        "logdet": sx.logdet,
-        "quad": lambda K: sx.quad(sx.inv(K), y),
-        "trace": lambda K: sx.trace(sx.inv(K)),
-        "diagonal": lambda K: sx.diagonal(sx.inv(K)),
+        "solve": lambda K: stx.solve(K, y),
+        "logdet": stx.logdet,
+        "quad": lambda K: stx.quad(stx.inv(K), y),
+        "trace": lambda K: stx.trace(stx.inv(K)),
+        "diagonal": lambda K: stx.diagonal(stx.inv(K)),
     }
     dense = {
         "solve": lambda k: jnp.linalg.solve(k, y),
@@ -99,7 +99,7 @@ def test_tangents_of_a_kronecker_sum(quantity):
     }
 
     def structured(*arrays):
-        return sx.compute(queries[quantity](kron_sum(*arrays))).value
+        return stx.compute(queries[quantity](kron_sum(*arrays))).value
 
     tangent, tangents = jvp(structured, a, b, c, d)
     expected = dense_jvp(lambda *x: dense[quantity](kron_dense(*x)), (a, b, c, d), tangents)
@@ -108,8 +108,8 @@ def test_tangents_of_a_kronecker_sum(quantity):
 
 def test_tangent_of_conjugate_gradients_reruns_the_iteration():
     def solve(k):
-        A = sx.linear(lambda x, m: m @ x, k.shape, k.dtype, sx.positive_definite, inputs=(k,))
-        return sx.compute(sx.solve(A, y[:5], method=sx.CG(rtol=1e-12))).value
+        A = stx.linear(lambda x, m: m @ x, k.shape, k.dtype, stx.positive_definite, inputs=(k,))
+        return stx.compute(stx.solve(A, y[:5], method=stx.CG(rtol=1e-12))).value
 
     k = spd(5)
     tangent, tangents = jvp(solve, k)
@@ -119,7 +119,7 @@ def test_tangent_of_conjugate_gradients_reruns_the_iteration():
 
 def test_forward_mode_composes_with_jit_and_vmap():
     def logdet(*arrays):
-        return sx.compute(sx.logdet(kron_sum(*arrays))).value
+        return stx.compute(stx.logdet(kron_sum(*arrays))).value
 
     def dense(*arrays):
         return jnp.linalg.slogdet(kron_dense(*arrays))[1]
@@ -136,7 +136,7 @@ def test_forward_mode_composes_with_jit_and_vmap():
 
 def test_reverse_mode_is_unchanged_under_vmap():
     def logdet(*arrays):
-        return sx.compute(sx.logdet(kron_sum(*arrays))).value
+        return stx.compute(stx.logdet(kron_sum(*arrays))).value
 
     def dense(*arrays):
         return jnp.linalg.slogdet(kron_dense(*arrays))[1]
@@ -152,16 +152,16 @@ def test_tangents_of_spectra_least_squares_and_functions():
     v = direction(jnp.zeros(7))
 
     def eigenvalues(k):
-        return sx.compute(sx.eigvals(sx.dense(k, sx.hermitian))).value
+        return stx.compute(stx.eigvals(stx.dense(k, stx.hermitian))).value
 
     def singular_values(t):
-        return sx.compute(sx.svdvals(sx.dense(t))).value
+        return stx.compute(stx.svdvals(stx.dense(t))).value
 
     def least_squares(t):
-        return sx.compute(sx.lstsq(sx.dense(t), v)).value
+        return stx.compute(stx.lstsq(stx.dense(t), v)).value
 
     def square_root(k):
-        return sx.compute(sx.apply(sx.sqrt(sx.dense(k, sx.positive_definite)), v[:5])).value
+        return stx.compute(stx.apply(stx.sqrt(stx.dense(k, stx.positive_definite)), v[:5])).value
 
     def dense_root(k):
         values, vectors = jnp.linalg.eigh(k)
@@ -187,7 +187,7 @@ def test_tangent_of_a_sample():
     key = jax.random.key(0)
 
     def sample(values):
-        return sx.compute(sx.sample(sx.diag(values, sx.positive_definite), key)).value
+        return stx.compute(stx.sample(stx.diag(values, stx.positive_definite), key)).value
 
     tangent, (dd,) = jvp(sample, values)
     assert np.allclose(tangent, sample(values) * dd / (2 * values))
@@ -197,7 +197,7 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
     key = jax.random.key(1)
 
     def estimate(k):
-        return sx.compute(sx.trace(sx.dense(k), method=sx.Hutchinson(20), key=key)).value
+        return stx.compute(stx.trace(stx.dense(k), method=stx.Hutchinson(20), key=key)).value
 
     k = spd(6)
     tangent, (dk,) = jvp(estimate, k)
@@ -205,14 +205,14 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
 
 
 def test_a_query_without_a_tangent_rule_still_has_a_gradient():
-    rules = sx.rules.default_rules.without("logdet_tangent")
+    rules = stx.rules.default_rules.without("logdet_tangent")
 
     def logdet(k):
-        return sx.compute(sx.logdet(sx.dense(k, sx.positive_definite)), rules=rules).value
+        return stx.compute(stx.logdet(stx.dense(k, stx.positive_definite)), rules=rules).value
 
     k = spd(4)
     assert np.allclose(jax.grad(logdet)(k), jnp.linalg.inv(k))
-    with pytest.raises(sx.Unsupported, match="tangent"):
+    with pytest.raises(stx.Unsupported, match="tangent"):
         jax.jvp(logdet, (k,), (direction(k),))
 
 
@@ -220,21 +220,21 @@ def test_forward_mode_refuses_a_factorization_of_a_varied_input():
     """Without the held-basis tangent rule, varied QR remains forbidden."""
     key = jax.random.key(2)
 
-    rules = sx.rules.default_rules.without("sketch_trace_tangent")
+    rules = stx.rules.default_rules.without("sketch_trace_tangent")
 
     def estimate(k):
-        query = sx.trace(sx.dense(k), method=sx.HutchPP(9), key=key)
-        return sx.compute(query, rules=rules).value
+        query = stx.trace(stx.dense(k), method=stx.HutchPP(9), key=key)
+        return stx.compute(query, rules=rules).value
 
     k = spd(6)
-    with pytest.raises(sx.Unsupported, match="qr"):
+    with pytest.raises(stx.Unsupported, match="qr"):
         jax.jvp(estimate, (k,), (direction(k),))
 
 
 def test_joint_exact_and_floating_results_differentiate_only_the_floating_value():
     def values(x):
-        a = sx.identity(2)
-        floating, exact = sx.compute((a @ x, a @ x.astype(jnp.int32)))
+        a = stx.identity(2)
+        floating, exact = stx.compute((a @ x, a @ x.astype(jnp.int32)))
         return floating.value, exact.value
 
     x, direction = jnp.array([1.5, -2.5]), jnp.array([-0.5, 3.0])
@@ -254,7 +254,7 @@ def test_joint_exact_and_floating_results_differentiate_only_the_floating_value(
 def forward_diagonal(query: Query):
     """Represent a real diagonal matrix by its equal complex diagonal form."""
     entries = query.operator.oriented(query.operator.values)
-    return forward_query(query, sx.diag(kernels.astype(entries, dtype="complex128")))
+    return forward_query(query, stx.diag(kernels.astype(entries, dtype="complex128")))
 
 
 @reduction(
@@ -287,7 +287,7 @@ def precision():
 
 @pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
-@pytest.mark.parametrize("query_kind", [sx.apply, sx.quad])
+@pytest.mark.parametrize("query_kind", [stx.apply, stx.quad])
 @pytest.mark.parametrize("columns", [None, 0, 1, 3])
 def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, query_kind):
     if backend == "torch":
@@ -301,24 +301,24 @@ def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, q
         rhs[0] = -1
     elif columns:
         rhs[0, -1] = -1
-    with sx.use_backend(backend):
-        query = query_kind(sx.diag(convert(np.array([2, 3], dtype=np.float32))), convert(rhs))
-        answer = sx.compute(query, rules=FORWARD_RULES)
+    with stx.use_backend(backend):
+        query = query_kind(stx.diag(convert(np.array([2, 3], dtype=np.float32))), convert(rhs))
+        answer = stx.compute(query, rules=FORWARD_RULES)
     expected = np.diag([2, 3]) @ rhs
-    if query_kind is sx.quad:
+    if query_kind is stx.quad:
         expected = np.sum(rhs * expected, axis=0)
     assert np.asarray(answer.value).dtype == np.dtype("float32")
     expected = np.where(np.all(rhs >= 0, axis=0), expected, np.nan)
     np.testing.assert_allclose(answer.value, expected)
-    expected_status = np.where(np.all(rhs >= 0, axis=0), sx.Status.OK, sx.Status.UNRESOLVED)
+    expected_status = np.where(np.all(rhs >= 0, axis=0), stx.Status.OK, stx.Status.UNRESOLVED)
     np.testing.assert_array_equal(answer.status, expected_status)
 
 
 @pytest.mark.usefixtures("precision")
 def test_forwarding_restores_tuple_schema():
-    query = sx.slogdet(sx.diag(np.array([2, -3], dtype=np.float32)))
-    with sx.use_backend("numpy"):
-        answer = sx.compute(query, rules=FORWARD_RULES)
+    query = stx.slogdet(stx.diag(np.array([2, -3], dtype=np.float32)))
+    with stx.use_backend("numpy"):
+        answer = stx.compute(query, rules=FORWARD_RULES)
     assert answer.ok
     assert all(value.dtype == np.dtype("float32") for value in answer.value)
     np.testing.assert_allclose(answer.value, np.linalg.slogdet(np.diag([2, -3])), rtol=1e-6)
@@ -329,8 +329,8 @@ def test_forwarding_is_differentiable_in_both_modes():
     rhs = jnp.array([[1, 2], [3, 4]], dtype=jnp.float32)
 
     def action(entries):
-        query = sx.apply(sx.diag(entries), rhs)
-        return sx.compute(
+        query = stx.apply(stx.diag(entries), rhs)
+        return stx.compute(
             query,
             rules=default_rules.without(apply_leaf.name).extend(forward_diagonal, checked_diagonal),
         ).value
@@ -352,18 +352,18 @@ def column_only_rules():
 @pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("columns,selected", [(1, apply_product), (4, apply_product_column)])
 def test_product_candidates_compete_by_cost(columns, selected):
-    coefficient = sx.diag(np.arange(2.0, 10.0)) + sx.dense(np.eye(8) * 0.1)
-    column = sx.dense(np.arange(1.0, 9.0)[:, None])
-    query = sx.apply(sx.inv(coefficient) @ column, np.ones((1, columns)))
-    with sx.use_backend("numpy"):
-        plan = sx.plan(query)
+    coefficient = stx.diag(np.arange(2.0, 10.0)) + stx.dense(np.eye(8) * 0.1)
+    column = stx.dense(np.arange(1.0, 9.0)[:, None])
+    query = stx.apply(stx.inv(coefficient) @ column, np.ones((1, columns)))
+    with stx.use_backend("numpy"):
+        plan = stx.plan(query)
         root, _ = plan.graph.roots[0]
         candidates = plan.graph.candidates[root]
         assert {c.rule for c in candidates} >= {apply_product, apply_product_column}
         assert plan.choice[root].rule is selected
         alternatives = [
-            sx.plan(query, rules=default_rules.without(apply_product_column.name)),
-            sx.plan(query, rules=column_only_rules()),
+            stx.plan(query, rules=default_rules.without(apply_product_column.name)),
+            stx.plan(query, rules=column_only_rules()),
         ]
         for alternative in (plan, *alternatives):
             answer = alternative(query)
@@ -373,7 +373,7 @@ def test_product_candidates_compete_by_cost(columns, selected):
     costs = [p.cost().factor + sum(p.cost().queries.values(), kernels.Work()) for p in alternatives]
     assert costs[0] != costs[1]
     # Reversing registration order leaves both the alternatives and the winner intact.
-    reversed_plan = sx.plan(query, rules=Rules(tuple(reversed(tuple(default_rules)))))
+    reversed_plan = stx.plan(query, rules=Rules(tuple(reversed(tuple(default_rules)))))
     reversed_root, _ = reversed_plan.graph.roots[0]
     assert reversed_plan.choice[reversed_root].rule is selected
 
@@ -381,14 +381,14 @@ def test_product_candidates_compete_by_cost(columns, selected):
 @pytest.mark.usefixtures("precision")
 def test_column_candidate_handles_surrounding_factors_weights_and_complex_orientation():
     diagonal = np.arange(2.0, 6.0)
-    coefficient = sx.diag(diagonal) + sx.dense(np.eye(4) * 0.25)
-    column = sx.dense(np.array([[1 + 2j, 2 - 1j, 3, 4j]])).H
-    row = sx.dense(np.array([[2.0, -1.0]]))
-    operator = sx.diag(np.arange(1.0, 5.0)) @ sx.inv(coefficient) @ (0.5 * column) @ row
+    coefficient = stx.diag(diagonal) + stx.dense(np.eye(4) * 0.25)
+    column = stx.dense(np.array([[1 + 2j, 2 - 1j, 3, 4j]])).H
+    row = stx.dense(np.array([[2.0, -1.0]]))
+    operator = stx.diag(np.arange(1.0, 5.0)) @ stx.inv(coefficient) @ (0.5 * column) @ row
     rhs = np.array([[1.0, 2.0, 3.0], [2.0, 1.0, -1.0]])
-    query = sx.apply(operator, rhs)
-    with sx.use_backend("numpy"):
-        plan = sx.plan(query, rules=column_only_rules())
+    query = stx.apply(operator, rhs)
+    with stx.use_backend("numpy"):
+        plan = stx.plan(query, rules=column_only_rules())
         result = plan(query)
     assert apply_product_column in plan.rules_used
     expected = (
@@ -403,13 +403,13 @@ def test_column_candidate_handles_surrounding_factors_weights_and_complex_orient
 
 @pytest.mark.usefixtures("precision")
 def test_weighted_dense_reader_is_shared_and_structural():
-    original = sx.dense(np.arange(6.0).reshape(2, 3)).H
+    original = stx.dense(np.arange(6.0).reshape(2, 3)).H
     stored, weight = weighted_dense_parts(2 * original)
     assert stored is original
     assert weight == 2
-    assert weighted_dense_parts(sx.identity(2)) is None
+    assert weighted_dense_parts(stx.identity(2)) is None
     assert weighted_dense_parts(original + original) == (original, 2)
-    other = sx.dense(np.ones((2, 3))).H
+    other = stx.dense(np.ones((2, 3))).H
     assert weighted_dense_parts(original + other) is None
 
 

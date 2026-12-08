@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.high_precision import difference, matrix
 
-import structax as sx
+import structax as stx
 
 
 @pytest.mark.slow
@@ -42,10 +42,10 @@ def test_constant_rank_high_precision_finite_difference(
         left, right, dl, dr, b, c = map(jnp.asarray, (left, right, dl, dr, b, c))
 
         def evaluate(x, y):
-            constructor = sx.null_space if projector else sx.pinv
+            constructor = stx.null_space if projector else stx.pinv
             options = {"rank": rank} if deficient else {}
-            operator = sx.dense(c) @ constructor(sx.dense(x @ y), **options)
-            return sx.compute(operator @ b).value
+            operator = stx.dense(c) @ constructor(stx.dense(x @ y), **options)
+            return stx.compute(operator @ b).value
 
         actual = np.asarray(
             jax.jit(lambda x, y: jax.jvp(evaluate, (x, y), (dl, dr))[1])(left, right)

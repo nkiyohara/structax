@@ -16,7 +16,7 @@ the Hessian as a structured operator, and both the Newton steps and the derivati
 its structure.
 
 **You will use:** [`implicit.minimize`](../reference/implicit.md) with a `hessian`,
-`sx.diag` and `sx.low_rank`, and `jax.grad` or `torch.autograd` through the optimum.
+`stx.diag` and `stx.low_rank`, and `jax.grad` or `torch.autograd` through the optimum.
 
 ## A regularizer for logistic regression
 
@@ -40,7 +40,7 @@ chooses λ to minimize the logistic loss on 200 validation points.
     import jax.numpy as jnp
     import numpy as np
 
-    import structax as sx
+    import structax as stx
     from structax.implicit import minimize
 
     jax.config.update("jax_enable_x64", True)
@@ -60,7 +60,7 @@ chooses λ to minimize the logistic loss on 200 validation points.
     def hessian(w, lam):
         s = jax.nn.sigmoid(t * (A @ w))
         root_d = jnp.sqrt(s * (1 - s))
-        return sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(A.T * root_d)
+        return stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(A.T * root_d)
 
 
     def validation_loss(log_lam):
@@ -111,7 +111,7 @@ chooses λ to minimize the logistic loss on 200 validation points.
     import numpy as np
     import torch
 
-    import structax as sx
+    import structax as stx
     from structax.implicit import minimize
 
     rng = np.random.default_rng(0)
@@ -131,8 +131,8 @@ chooses λ to minimize the logistic loss on 200 validation points.
     def hessian(w, lam):
         s = torch.sigmoid(t * (A @ w))
         root_d = torch.sqrt(s * (1 - s))
-        prior = sx.diag(lam * torch.ones(p, dtype=torch.float64), sx.positive_definite)
-        return prior + sx.low_rank(A.T * root_d)
+        prior = stx.diag(lam * torch.ones(p, dtype=torch.float64), stx.positive_definite)
+        return prior + stx.low_rank(A.T * root_d)
 
 
     def validation_loss(log_lam):
@@ -190,10 +190,10 @@ Woodbury identity:
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
-H = sx.diag(np.ones(200), sx.positive_definite) + sx.low_rank(np.zeros((200, 40)))
-plan = sx.explain(sx.solve(H, np.zeros(200)), names={H: "H"}, brief=True)
+H = stx.diag(np.ones(200), stx.positive_definite) + stx.low_rank(np.zeros((200, 40)))
+plan = stx.explain(stx.solve(H, np.zeros(200)), names={H: "H"}, brief=True)
 print("\n".join(plan.splitlines()[:2]))
 ```
 
@@ -227,7 +227,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.implicit import find_root
 
 jax.config.update("jax_enable_x64", True)
@@ -251,13 +251,13 @@ def residual(dual, cost):
 
 def jacobian(dual, cost):
     pi = transport(dual, cost)
-    cross = sx.dense(pi[:, :-1])
-    rows, cols = sx.diag(pi.sum(axis=1)), sx.diag(pi[:, :-1].sum(axis=0))
-    return sx.assume(sx.block([[rows, cross], [cross.H, cols]]) / eps, sx.positive_definite)
+    cross = stx.dense(pi[:, :-1])
+    rows, cols = stx.diag(pi.sum(axis=1)), stx.diag(pi[:, :-1].sum(axis=0))
+    return stx.assume(stx.block([[rows, cross], [cross.H, cols]]) / eps, stx.positive_definite)
 
 
 def plan(cost):
-    limits = sx.Limits(form=(m + n - 1) ** 2)
+    limits = stx.Limits(form=(m + n - 1) ** 2)
     start = jnp.zeros(m + n - 1)
     dual = find_root(residual, start, cost, jacobian=jacobian, atol=1e-13, limits=limits)
     return transport(dual.value, cost)
@@ -293,7 +293,7 @@ transport cost 0.0916, its derivative -0.0755
 
 The Jacobian can be any operator Structax can solve with. In a time-stepping problem,
 where each step couples only to the one before it, return it as
-`sx.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be structured, such as
+`stx.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be structured, such as
 `diag + low_rank` or `kron`, and `implicit.find_root` then solves with it without forming
 it ([Operators and queries](../guide/operators-and-queries.md#a-block-bidiagonal-operator-with-structured-blocks)).
 

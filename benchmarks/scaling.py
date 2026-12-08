@@ -16,7 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 RANK = 50
 SIZES = (1_000, 3_000, 10_000, 30_000, 100_000, 300_000, 1_000_000)
@@ -25,8 +25,8 @@ DENSE_SIZES = (1_000, 2_000, 4_000, 8_000, 16_000)
 
 @jax.jit
 def structured(d, u, y):
-    k = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
-    x, logdet = sx.compute((sx.solve(k, y), sx.logdet(k)))
+    k = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+    x, logdet = stx.compute((stx.solve(k, y), stx.logdet(k)))
     return x.value, logdet.value
 
 

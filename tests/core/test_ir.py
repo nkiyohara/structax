@@ -134,13 +134,13 @@ def test_scalar_constants_accept_numpy_values_without_dtype_warnings(dtype, arra
 def test_slq_inverse_differentiation_has_no_dtype_warnings():
     import jax.numpy as jnp
 
-    import structax as sx
+    import structax as stx
 
     def estimate(values):
-        operator = sx.dense(jnp.diag(values), sx.positive_definite)
-        inverse = sx.assume(sx.inv(operator), sx.positive_definite)
-        query = sx.logdet(inverse, method=sx.SLQ(2, steps=2), key=jax.random.key(15))
-        return sx.compute(query).value
+        operator = stx.dense(jnp.diag(values), stx.positive_definite)
+        inverse = stx.assume(stx.inv(operator), stx.positive_definite)
+        query = stx.logdet(inverse, method=stx.SLQ(2, steps=2), key=jax.random.key(15))
+        return stx.compute(query).value
 
     values = jnp.array([2.0, 5.0])
     value, gradient = jax.value_and_grad(estimate)(values)

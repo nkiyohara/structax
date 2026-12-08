@@ -17,6 +17,7 @@ from ...kernels.toeplitz import (
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
+from ...methods import CirculantEmbedding
 from ...operators import (
     Array,
     Hadamard,
@@ -43,7 +44,7 @@ from ...queries import (
     solve,
 )
 from ...rules.core import fact, properties_of, reduction, rewrite
-from .algorithms import CirculantEmbedding, from_spectrum, toeplitz_coordinates
+from .algorithms import from_spectrum, toeplitz_coordinates
 from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
 
 _GS = "I. Gohberg and A. Semencul, Matematicheskie Issledovaniya 7 (1972), 201–223"

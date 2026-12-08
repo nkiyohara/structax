@@ -17,8 +17,8 @@ determinant and all the variances from that one factor: the variances come from 
 selected inverse, which computes the entries of Q⁻¹ on the pattern of the factor and no
 others, in one pass (Erisman and Tinney, 1975; Lin et al., 2011).
 
-**You will use:** [`from_scipy`](../reference/interop.md) or `sx.static_sparse` with a
-fixed pattern, three queries in one `sx.compute`, and `jax.grad` of a log determinant.
+**You will use:** [`from_scipy`](../reference/interop.md) or `stx.static_sparse` with a
+fixed pattern, three queries in one `stx.compute`, and `jax.grad` of a log determinant.
 
 === "JAX"
 
@@ -27,7 +27,7 @@ fixed pattern, three queries in one `sx.compute`, and `jax.grad` of a log determ
     import numpy as np
     import scipy.sparse as sp
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     k = 20  # a k × k grid
@@ -39,15 +39,15 @@ fixed pattern, three queries in one `sx.compute`, and `jax.grad` of a log determ
     def precision(kappa2):
         L = laplacian
         values = L.data + kappa2 * (L.row == L.col)
-        return sx.static_sparse(values, L.row, L.col, L.shape, sx.positive_definite)
+        return stx.static_sparse(values, L.row, L.col, L.shape, stx.positive_definite)
 
 
     Q = precision(0.1)
-    queries = (sx.solve(Q, y), sx.logdet(Q), sx.diagonal(sx.inv(Q)))
-    mean, logdet, variances = sx.unwrap(sx.compute(queries, limits=sx.Limits(form=0)))
+    queries = (stx.solve(Q, y), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
+    mean, logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
 
     # d log det Q / dκ² = tr(Q⁻¹), the sum of the variances.
-    logdet_of = lambda kappa2: sx.compute(sx.logdet(precision(kappa2)), limits=sx.Limits(form=0))
+    logdet_of = lambda kappa2: stx.compute(stx.logdet(precision(kappa2)), limits=stx.Limits(form=0))
     derivative = jax.jit(jax.grad(lambda kappa2: logdet_of(kappa2).value))(0.1)
     print(f"log det {logdet:.4f}, sum of variances {variances.sum():.4f}")
     print(f"derivative of log det in κ² {derivative:.4f}")
@@ -74,7 +74,7 @@ fixed pattern, three queries in one `sx.compute`, and `jax.grad` of a log determ
     import numpy as np
     import scipy.sparse as sp
 
-    import structax as sx
+    import structax as stx
     from structax.interop.scipy import from_scipy
 
     k = 20  # a k × k grid
@@ -82,10 +82,10 @@ fixed pattern, three queries in one `sx.compute`, and `jax.grad` of a log determ
     matrix = (sp.kronsum(path, path) + 0.1 * sp.eye_array(k * k)).tocsr()
     y = np.random.default_rng(0).standard_normal(k * k)
 
-    with sx.use_backend("numpy"):
-        Q = from_scipy(matrix, sx.positive_definite, static_pattern=True, asarray=np.asarray)
-        queries = (sx.solve(Q, y), sx.logdet(Q), sx.diagonal(sx.inv(Q)))
-        mean, logdet, variances = sx.unwrap(sx.compute(queries, limits=sx.Limits(form=0)))
+    with stx.use_backend("numpy"):
+        Q = from_scipy(matrix, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+        queries = (stx.solve(Q, y), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
+        mean, logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
     print(f"log det {logdet:.4f}, sum of variances {variances.sum():.4f}")
     print(type(variances).__name__)
     ```
@@ -117,16 +117,16 @@ import jax
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 from structax.interop.scipy import from_scipy
 
 jax.config.update("jax_enable_x64", True)
 k = 20
 path = sp.diags_array([-np.ones(k - 1), 2 * np.ones(k), -np.ones(k - 1)], offsets=[-1, 0, 1])
 matrix = sp.kronsum(path, path) + 0.1 * sp.eye_array(k * k)
-Q = from_scipy(matrix, sx.positive_definite, static_pattern=True)
-queries = (sx.solve(Q, np.ones(k * k)), sx.logdet(Q), sx.diagonal(sx.inv(Q)))
-print(sx.explain(queries, limits=sx.Limits(form=0), names={Q: "Q"}, brief=True))
+Q = from_scipy(matrix, stx.positive_definite, static_pattern=True)
+queries = (stx.solve(Q, np.ones(k * k)), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
+print(stx.explain(queries, limits=stx.Limits(form=0), names={Q: "Q"}, brief=True))
 ```
 
 ```text
@@ -157,7 +157,7 @@ diagonal(inv(Q))
 permutation (factor 0) times a sparse triangular matrix (factor 1). The solve is two
 sparse triangular solves, the log determinant reads the diagonal of the factor, and the
 variances come from the selected inverse on the factor's pattern. Under
-`sx.Limits(form=0)` nothing dense is formed.
+`stx.Limits(form=0)` nothing dense is formed.
 
 ## When the factor is too large: conjugate gradients
 
@@ -169,18 +169,18 @@ import jax
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 from structax.interop.scipy import from_scipy
 
 jax.config.update("jax_enable_x64", True)
 k = 200  # 40,000 unknowns
 path = sp.diags_array([-np.ones(k - 1), 2 * np.ones(k), -np.ones(k - 1)], offsets=[-1, 0, 1])
 matrix = (sp.kronsum(path, path) + 0.1 * sp.eye_array(k * k)).tocsr()
-Q = from_scipy(matrix, sx.positive_definite)
+Q = from_scipy(matrix, stx.positive_definite)
 y = np.random.default_rng(0).standard_normal(k * k)
 
-cg = sx.CG(rtol=1e-10, max_iterations=1000)
-mean = sx.compute(sx.solve(Q, y, method=cg), limits=sx.Limits(form=0))
+cg = stx.CG(rtol=1e-10, max_iterations=1000)
+mean = stx.compute(stx.solve(Q, y, method=cg), limits=stx.Limits(form=0))
 print(mean.status_name)
 ```
 

@@ -12,7 +12,7 @@
     spectral                least squares, singular values and functions of matrices
     least_squares           rectangular direct sums and coupled block least squares
     sampling                sampling through a precision solve
-    shifted_spectral        cosine bases, determinant polynomials and shifted solves
+    shifted_spectral        cosine diagonalization, determinant polynomials and shifted solves
     unitary_algebra         cancellation and algebra in a shared unitary basis
     kronecker_exponential   Kronecker-sum exponentials and their derivatives
     periodic_circulant      periodic restrictions and Fourier block decompositions
@@ -23,14 +23,28 @@
     facts                   properties that follow from structure
     derivatives             the cotangent of each kind of query
     tangents                the tangent of each kind of query
+    banded_spectral         tridiagonal spectra and structured inertia
+    factor_updates          Cholesky and QR updates of retained factors
+    lowrank                 low-rank reductions and thin-factor identities
+    norms                   Frobenius and spectral norm reductions
+    selection               selected rows, columns and inverse entries
+    soundness               checked propagation of structural promises
+    protocols               operator capability reductions
+
+Query records live in `structax.queries`, concrete leaves in `structax.operators`,
+and graph probing in `structax.functions.probing`. The core, shapes and forwarding
+modules supply declaration and matching helpers to the rule collections above.
 
 `default_rules` holds all of them. To add your own, write a rule with the decorators
-here and pass `rules=sx.rules.default_rules.extend(my_rule)`. The API assembles this
-collection from `core_rules` and the structure modules; the package entry point binds
-it and the IR helpers here. A rule body computes with
+here and pass `rules=stx.rules.default_rules.extend(my_rule)`. The API assembles this
+collection from `core_rules` and the structure modules. This module resolves it lazily
+and imports the IR helpers directly. A rule body computes with
 `structax.kernels` and uses `ask`, `check`, `verify` and `guard` from `structax.ir`.
 """
 
+from importlib import import_module as _import_module
+
+from ..ir import ask, check, guard, measure, norm_witness, verify
 from . import (
     banded_spectral,
     cancellation,
@@ -133,3 +147,9 @@ __all__ = [
     "tangent",
     "verify",
 ]
+
+
+def __getattr__(name: str):
+    if name == "default_rules":
+        return _import_module("structax.api.registry").default_rules
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

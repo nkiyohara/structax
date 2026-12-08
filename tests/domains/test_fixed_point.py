@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.implicit import fixed_point
 
 jax.config.update("jax_enable_x64", True)
@@ -15,7 +15,7 @@ jax.config.update("jax_enable_x64", True)
 def arrays(request):
     if request.param == "torch":
         torch = pytest.importorskip("torch")
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             yield torch, lambda x: torch.tensor(x, dtype=torch.float64)
     else:
         yield jnp, lambda x: jnp.asarray(x, dtype=jnp.float64)
@@ -142,7 +142,7 @@ def test_fixed_point_failure_derivatives(arrays, nonfinite):
         tangent = xp.func.jvp(lambda p: solve(p).value, (p,), (array(1.0),))[1]
         gradient = xp.autograd.grad(answer.value.sum(), p)[0]
         assert not answer.diagnostics.residual_norm.requires_grad
-    assert answer.status == (sx.Status.UNRESOLVED if nonfinite else sx.Status.NOT_CONVERGED)
+    assert answer.status == (stx.Status.UNRESOLVED if nonfinite else stx.Status.NOT_CONVERGED)
     for value in (answer.value, tangent, gradient):
         assert np.isnan(_numpy(value)).all()
 
@@ -172,9 +172,9 @@ def test_fixed_point_matrix_free_derivatives(arrays):
             lambda x, p: 0.4 * x + p,
             array([0.0, 0.0]),
             p,
-            derivative_method=sx.GMRES(preconditioner=None),
+            derivative_method=stx.GMRES(preconditioner=None),
             derivative_rtol=1e-12,
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
         ).value
 
     if xp is jnp:
@@ -267,12 +267,12 @@ def test_residual_jacobian_callback(backend):
             lambda x, p: 0.25 * x + p,
             initial,
             p,
-            residual_jacobian=lambda x, p: sx.identity(2) * 0.75,
+            residual_jacobian=lambda x, p: stx.identity(2) * 0.75,
             derivative_method="direct",
-            limits=sx.Limits(form=0),
+            limits=stx.Limits(form=0),
         )
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         answer = solve(p)
         assert answer.ok
         if backend == "jax":

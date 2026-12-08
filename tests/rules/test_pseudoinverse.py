@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.operators import (
     Inverse,
     Pseudoinverse,
@@ -24,7 +24,7 @@ def _complex_samples(rng, shape):
 
 
 def _matrix(operator):
-    return np.asarray(sx.to_dense(operator, limits=sx.Limits(form=100)))
+    return np.asarray(stx.to_dense(operator, limits=stx.Limits(form=100)))
 
 
 @pytest.mark.parametrize(("shape", "rank"), [((4, 2), 2), ((2, 4), 2), ((3, 3), 3), ((4, 3), 2)])
@@ -32,7 +32,7 @@ def test_moore_penrose_identities_for_complex_dense_matrices(shape, rank):
     rng = np.random.default_rng(77)
     m, n = shape
     matrix = _complex_samples(rng, (m, rank)) @ _complex_samples(rng, (rank, n))
-    a = sx.dense(jnp.asarray(matrix))
+    a = stx.dense(jnp.asarray(matrix))
     options = {"rank": rank} if rank < min(shape) else {}
     inverse = pinv(a, **options)
     assert isinstance(inverse, Pseudoinverse)
@@ -54,15 +54,15 @@ def test_moore_penrose_identities_for_complex_dense_matrices(shape, rank):
 
 
 def test_exact_normal_form_and_truncated_double_pseudoinverse():
-    a = sx.diag(jnp.array([2 + 3j, 0, 0.01]))
+    a = stx.diag(jnp.array([2 + 3j, 0, 0.01]))
     assert pinv(pinv(a)) is a
     assert same(pinv((2 + 3j) * a), (1 / (2 + 3j)) * pinv(a))
-    unit = sx.identity(3)
+    unit = stx.identity(3)
     assert pinv(unit) is unit
     zero = Zero((2, 4))
     assert same(pinv(zero), zero.T)
-    assert isinstance(pinv(sx.assume(a, sx.invertible)), Inverse)
-    assert isinstance(pinv(sx.assume(a, sx.positive_definite)), Inverse)
+    assert isinstance(pinv(stx.assume(a, stx.invertible)), Inverse)
+    assert isinstance(pinv(stx.assume(a, stx.positive_definite)), Inverse)
     np.testing.assert_allclose(
         _matrix(pinv(pinv(a, rtol=0.01))), np.diag([2 + 3j, 0, 0]), atol=2e-14
     )
@@ -72,12 +72,12 @@ def test_exact_normal_form_and_truncated_double_pseudoinverse():
 
 def test_isometric_unitary_and_empty_pseudoinverses():
     q, _ = np.linalg.qr(_complex_samples(np.random.default_rng(99), (5, 3)))
-    tall = sx.orthonormal(jnp.asarray(q))
-    for operator in (tall, tall.H, sx.fourier(5)):
+    tall = stx.orthonormal(jnp.asarray(q))
+    for operator in (tall, tall.H, stx.fourier(5)):
         assert same(pinv(operator), operator.H)
         np.testing.assert_allclose(_matrix(pinv(operator)), _matrix(operator).conj().T)
-    a = sx.dense(jnp.empty((0, 4)))
-    fit = sx.compute(pinv(a, rank=0) @ jnp.empty((0,)))
+    a = stx.dense(jnp.empty((0, 4)))
+    fit = stx.compute(pinv(a, rank=0) @ jnp.empty((0,)))
     assert fit.ok
     np.testing.assert_array_equal(fit.value, jnp.zeros(4))
 
@@ -86,9 +86,11 @@ def test_isometric_unitary_and_empty_pseudoinverses():
 def test_structured_kronecker_and_direct_sums_under_a_formation_limit(options):
     left = np.array([[2.0, 1.0], [0, 3], [0, 0]])
     right = np.array([[1 + 2j, 0, 0], [0, 0.9, 0]])
-    tensor = sx.kron(sx.dense(jnp.asarray(left)), sx.dense(jnp.asarray(right)))
-    block = sx.block_diag(sx.dense(jnp.asarray(left)), sx.dense(jnp.asarray(right)), Zero((1, 2)))
-    limits = sx.Limits(form=6)
+    tensor = stx.kron(stx.dense(jnp.asarray(left)), stx.dense(jnp.asarray(right)))
+    block = stx.block_diag(
+        stx.dense(jnp.asarray(left)), stx.dense(jnp.asarray(right)), Zero((1, 2))
+    )
+    limits = stx.Limits(form=6)
     for a, matrix in (
         (tensor, np.kron(left, right)),
         (
@@ -104,7 +106,7 @@ def test_structured_kronecker_and_direct_sums_under_a_formation_limit(options):
     ):
         b = jnp.arange(1.0, a.shape[0] + 1)
         query = pinv(a, **options) @ b
-        plan = sx.plan(query, limits=limits)
+        plan = stx.plan(query, limits=limits)
         answer = plan(query)
         assert answer.ok
         assert a.shape[0] * a.shape[1] > limits.form
@@ -123,7 +125,7 @@ def test_structured_kronecker_and_direct_sums_under_a_formation_limit(options):
 def test_null_space_and_range_complement_are_fixed_shape_projectors():
     rng = np.random.default_rng(9)
     matrix = _complex_samples(rng, (4, 2)) @ _complex_samples(rng, (2, 5))
-    a = sx.dense(jnp.asarray(matrix))
+    a = stx.dense(jnp.asarray(matrix))
     right, left = null_space(a, rank=2), orth_complement(a, rank=2)
     assert not bounded(pinv(a))
     assert bounded(null_space(pinv(a)))
@@ -139,16 +141,16 @@ def test_null_space_and_range_complement_are_fixed_shape_projectors():
     np.testing.assert_allclose(_matrix(right.T), _matrix(right).T, atol=2e-14)
 
     # An inverse-based subtraction would amplify roundoff by the condition number.
-    ill_conditioned = sx.dense(jnp.array([[1.0, 1], [1, 1 + 1e-12]]))
+    ill_conditioned = stx.dense(jnp.array([[1.0, 1], [1, 1 + 1e-12]]))
     np.testing.assert_allclose(_matrix(null_space(ill_conditioned)), 0, atol=1e-15)
 
 
 def test_joint_planning_shares_svd_and_keeps_cutoff_global():
-    a = sx.dense(jnp.array([[3.0, 0, 0], [0, 1.0, 0]]))
+    a = stx.dense(jnp.array([[3.0, 0, 0], [0, 1.0, 0]]))
     b = jnp.array([7.0, 11.0])
     x = jnp.ones(3)
-    queries = pinv(a, rtol=1 / 3) @ b, sx.lstsq(a, b, rtol=1 / 3), null_space(a, rtol=1 / 3) @ x
-    plan = sx.plan(queries)
+    queries = pinv(a, rtol=1 / 3) @ b, stx.lstsq(a, b, rtol=1 / 3), null_space(a, rtol=1 / 3) @ x
+    plan = stx.plan(queries)
     assert sum(step.op == "svd" for step in plan.program.body) == 1
     inverse, fit, projection = plan(queries)
     assert inverse.ok and fit.ok and projection.ok
@@ -161,21 +163,21 @@ def test_joint_planning_shares_svd_and_keeps_cutoff_global():
 def test_rank_status_is_checked_at_runtime_in_a_jitted_plan(constructor):
     @jax.jit
     def compute(entries):
-        return sx.compute(constructor(sx.diag(entries), rank=2) @ jnp.ones(3))
+        return stx.compute(constructor(stx.diag(entries), rank=2) @ jnp.ones(3))
 
     for values, expected in (
-        ([3.0, 1.0, 0.0], sx.Status.OK),
-        ([3.0, 1.0, 1e-17], sx.Status.VIOLATED),
-        ([3.0, 0.0, 0.0], sx.Status.VIOLATED),
-        ([3.0, 2.0, 1.0], sx.Status.VIOLATED),
-        ([3.0, 1e-17, 0.0], sx.Status.UNRESOLVED),
+        ([3.0, 1.0, 0.0], stx.Status.OK),
+        ([3.0, 1.0, 1e-17], stx.Status.VIOLATED),
+        ([3.0, 0.0, 0.0], stx.Status.VIOLATED),
+        ([3.0, 2.0, 1.0], stx.Status.VIOLATED),
+        ([3.0, 1e-17, 0.0], stx.Status.UNRESOLVED),
     ):
         answer = compute(jnp.asarray(values))
         assert answer.status == expected
-        if expected != sx.Status.OK:
+        if expected != stx.Status.OK:
             assert np.isnan(answer.value).all()
-    query = constructor(sx.diag(jnp.array([3.0, 1.0, 0])), rank=2) @ jnp.ones(3)
-    assert any(p.name == "rank=2" for _, p in sx.plan(query).verified)
+    query = constructor(stx.diag(jnp.array([3.0, 1.0, 0])), rank=2) @ jnp.ones(3)
+    assert any(p.name == "rank=2" for _, p in stx.plan(query).verified)
 
 
 @pytest.mark.slow
@@ -214,7 +216,7 @@ def test_jitted_forward_and_reverse_derivatives(shape, rank, rtol, constructor):
 
     @jax.jit
     def f(matrix, rhs):
-        return sx.compute(constructor(sx.dense(matrix), rank=rank, rtol=rtol) @ rhs).value
+        return stx.compute(constructor(stx.dense(matrix), rank=rank, rtol=rtol) @ rhs).value
 
     def reference(t):
         matrix = curve(t)
@@ -245,13 +247,13 @@ def test_rank_boundary_tangents_and_cotangents_are_nan(cutoff):
     b = jnp.ones(2)
 
     def value(a):
-        return sx.compute(pinv(sx.dense(a), rtol=cutoff) @ b).value
+        return stx.compute(pinv(stx.dense(a), rtol=cutoff) @ b).value
 
     assert np.isfinite(value(matrix)).all()
     assert np.isnan(jax.jvp(value, (matrix,), (jnp.eye(2),))[1]).all()
     assert np.isnan(jax.grad(lambda a: jnp.sum(value(a)))(matrix)).all()
-    query = pinv(sx.diag(jnp.array([2.0, 1e-20]))) @ b
-    assert sx.compute(query).status == sx.Status.UNRESOLVED
+    query = pinv(stx.diag(jnp.array([2.0, 1e-20]))) @ b
+    assert stx.compute(query).status == stx.Status.UNRESOLVED
 
 
 def test_pytorch_complex_rank_deficient_pseudoinverse_and_projector():
@@ -264,10 +266,10 @@ def test_pytorch_complex_rank_deficient_pseudoinverse_and_projector():
     matrix = left @ right
     a = torch.tensor(matrix, requires_grad=True)
     rhs = torch.tensor(b, requires_grad=True)
-    operator = sx.dense(a)
-    fit = sx.compute(pinv(operator, rank=2) @ rhs)
+    operator = stx.dense(a)
+    fit = stx.compute(pinv(operator, rank=2) @ rhs)
     assert fit.ok
-    projector = sx.compute(null_space(operator, rank=2) @ torch.tensor(bar))
+    projector = stx.compute(null_space(operator, rank=2) @ torch.tensor(bar))
     assert projector.ok
     np.testing.assert_allclose(fit.value.detach(), np.linalg.pinv(matrix) @ b, atol=2e-14)
     np.testing.assert_allclose(
@@ -286,7 +288,7 @@ def test_pytorch_complex_rank_deficient_pseudoinverse_and_projector():
 
 
 def test_invalid_rank_and_cutoff_are_rejected_before_planning():
-    a = sx.identity(2)
+    a = stx.identity(2)
     for options in (
         {"rank": -1},
         {"rank": 3},

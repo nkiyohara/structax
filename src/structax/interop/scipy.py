@@ -1,8 +1,8 @@
 """SciPy sparse arrays and host NumPy ``LinearOperator`` bridges.
 
-SciPy callbacks execute eagerly on host NumPy arrays. Use ``sx.use_backend("numpy")``
+SciPy callbacks execute eagerly on host NumPy arrays. Use ``stx.use_backend("numpy")``
 when computing with imported operators, for example
-``sx.compute(a @ x, limits=sx.Limits(form=0))``. These callbacks are not JAX-traceable
+``stx.compute(a @ x, limits=stx.Limits(form=0))``. These callbacks are not JAX-traceable
 or differentiable; explicit converters can copy their outputs to another backend.
 """
 
@@ -57,7 +57,7 @@ def from_scipy(
 ) -> Operator:
     """Wrap a two-dimensional SciPy sparse matrix or array by its COO entries.
 
-    Duplicate entries add. Pass promises as to `sx.sparse`. `asarray` converts the
+    Duplicate entries add. Pass promises as to `stx.sparse`. `asarray` converts the
     values and coordinates to JAX by default, importing JAX only on demand. Enable
     JAX x64 for 64-bit values or wide coordinates, or supply another converter such
     as `np.asarray` or `torch.as_tensor`. Set `static_pattern=True` to build a
@@ -305,7 +305,7 @@ def _sparse_leaf(a):
         )
     raise TypeError(
         f"to_scipy cannot export {type(a).__name__} as stored sparse entries; "
-        "use sx.to_dense(a) for dense conversion or to_scipy_linear_operator(a) for its action"
+        "use stx.to_dense(a) for dense conversion or to_scipy_linear_operator(a) for its action"
     )
 
 

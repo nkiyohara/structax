@@ -7,17 +7,17 @@ import pytest
 from scipy.linalg import expm, toeplitz
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import use_backend
 from structax.operators import Diagonal, Sum, bounded, operators_in
 from structax.structures.lti_ssm import LTIStateSpace, bilinear_step, lti_ssm, zoh_step
 from structax.structures.semiseparable import causal_ssm
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
 FFT_RULES = RULES.without("apply_lti_scan", "lti_impulse_to_toeplitz")
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 ORIENTATIONS = {
     "plain": lambda a: a,
@@ -34,8 +34,8 @@ def precision():
 
 
 def apply(query, rules=RULES):
-    result = sx.compute(query, rules=rules, limits=LIMITS)
-    assert np.all(np.asarray(result.status) == sx.Status.OK)
+    result = stx.compute(query, rules=rules, limits=LIMITS)
+    assert np.all(np.asarray(result.status) == stx.Status.OK)
     return result.value
 
 
@@ -97,8 +97,8 @@ def orient(a, name):
 def test_diagonal_scan_fft_and_causal_ssm(dtype, orientation):
     lam, b, c, _, _ = data(dtype)
     length, d = 11, 0.5
-    t = lti_ssm(sx.diag(lam), b, c, length=length, d=d)
-    truncated = lti_ssm(sx.diag(lam), b, c_tilde=c * (1 - lam**length), length=length, d=d)
+    t = lti_ssm(stx.diag(lam), b, c, length=length, d=d)
+    truncated = lti_ssm(stx.diag(lam), b, c_tilde=c * (1 - lam**length), length=length, d=d)
     dense = ORIENTATIONS[orientation](standard_matrix(np.diag(lam), b, c, d, length))
     causal = causal_ssm(
         np.broadcast_to(lam, (length - 1, len(b))),
@@ -121,9 +121,9 @@ def test_diagonal_scan_fft_and_causal_ssm(dtype, orientation):
         close(apply(t @ rhs, RULES.without("query_lti_toeplitz")), expected)
         close(apply(t @ rhs, FFT_RULES), expected)
         close(apply(truncated @ rhs), expected)
-    close(apply(sx.diagonal(t)), np.diag(dense))
-    close(apply(sx.diagonal(t, 2)), np.diag(dense, 2))
-    close(apply(sx.trace(truncated)), np.trace(dense))
+    close(apply(stx.diagonal(t)), np.diag(dense))
+    close(apply(stx.diagonal(t, 2)), np.diag(dense, 2))
+    close(apply(stx.trace(truncated)), np.trace(dense))
 
 
 @pytest.mark.slow
@@ -134,7 +134,7 @@ def test_diagonal_scan_fft_and_causal_ssm(dtype, orientation):
 def test_dplr_both_modes(dtype, rank):
     lam, b, c, u, v = data(dtype, rank)
     length, d = 8, 0.3
-    a = sx.diag(lam) - sx.low_rank(u, v)
+    a = stx.diag(lam) - stx.low_rank(u, v)
     full = np.diag(lam) - u @ v.conj().T
     exact = lti_ssm(a, b, c, length=length, d=d)
     corrected = c - np.linalg.matrix_power(full.T, length) @ c
@@ -146,12 +146,12 @@ def test_dplr_both_modes(dtype, rank):
     rhs = jnp.arange(length * 2, dtype=dtype).reshape(length, 2)
     for t, matrix in ((exact, expected), (equivalent, expected), (periodized, periodized_expected)):
         query = (t @ rhs, t.H @ rhs)
-        plan = sx.plan(query, rules=FFT_RULES, limits=LIMITS)
+        plan = stx.plan(query, rules=FFT_RULES, limits=LIMITS)
         names = {rule.name for rule in plan.rules_used}
         assert "lti_dplr_to_toeplitz" in names
         assert "form_matrix" not in names
         forward, reverse = plan(query)
-        assert np.all(np.asarray(forward.status) == sx.Status.OK)
+        assert np.all(np.asarray(forward.status) == stx.Status.OK)
         close(forward.value, matrix @ rhs)
         close(reverse.value, matrix.conj().T @ rhs)
 
@@ -160,8 +160,8 @@ def test_weighted_dplr_centers_and_multiple_updates():
     lam, b, c, u, v = data(np.complex128, 2)
     middle = np.array([[1, 0.2j], [0.3, -1j]])
     weight = jnp.array(0.9 + 0.2j)
-    a = sx.diag(lam).H * weight + (sx.dense(u) @ sx.dense(middle) @ sx.dense(v).H) * weight
-    a = a - sx.low_rank(u[:, :1], v[:, :1])
+    a = stx.diag(lam).H * weight + (stx.dense(u) @ stx.dense(middle) @ stx.dense(v).H) * weight
+    a = a - stx.low_rank(u[:, :1], v[:, :1])
     full = np.diag(lam.conj()) * weight + weight * (u @ middle @ v.conj().T)
     full -= u[:, :1] @ v[:, :1].conj().T
     length = 9
@@ -175,17 +175,17 @@ def test_general_transition_scan(kind):
     shift = np.diag([0.2, -0.2], 1)
     dense = np.diag([0.25, 0.3, 0.4]) + shift
     if kind == "dense":
-        a = sx.dense(dense)
+        a = stx.dense(dense)
     elif kind == "banded":
-        a = sx.banded((np.diag(dense), np.diag(dense, 1)), (0, 1))
+        a = stx.banded((np.diag(dense), np.diag(dense, 1)), (0, 1))
     elif kind == "kron":
-        a = sx.kron(sx.dense(dense), sx.diag(np.array([0.5, 0.9])))
+        a = stx.kron(stx.dense(dense), stx.diag(np.array([0.5, 0.9])))
         dense = np.kron(dense, np.diag([0.5, 0.9]))
     elif kind == "block":
-        a = sx.block_diag(sx.dense(dense), sx.identity(2))
+        a = stx.block_diag(stx.dense(dense), stx.identity(2))
         dense = np.block([[dense, np.zeros((3, 2))], [np.zeros((2, 3)), np.eye(2)]])
     else:
-        a = sx.inv(sx.diag(np.diag(dense)))
+        a = stx.inv(stx.diag(np.diag(dense)))
         dense = np.diag(1 / np.diag(dense))
     n, length = len(dense), 10
     b, c, d = np.arange(n) / n, np.linspace(1, 0.5, n), 0.3
@@ -211,7 +211,7 @@ def test_general_transition_scan(kind):
 @pytest.mark.parametrize("rank", [0, 1, pytest.param(2, marks=pytest.mark.slow)])
 def test_discretization(rank):
     lam, b, _, u, v = data(np.complex128, rank)
-    transition = sx.diag(lam) - sx.low_rank(u, v) if rank else sx.diag(lam)
+    transition = stx.diag(lam) - stx.low_rank(u, v) if rank else stx.diag(lam)
     full = np.diag(lam) - u @ v.conj().T
     dt = 0.13
     actual, actual_b = bilinear_step(transition, b, dt)
@@ -230,7 +230,7 @@ def test_discretization(rank):
         close(actual_b, expected[:-1, -1])
         return
     lam[:2] = [0, 1e-20]
-    actual, actual_b = zoh_step(sx.diag(lam), b, dt)
+    actual, actual_b = zoh_step(stx.diag(lam), b, dt)
     assert isinstance(actual, Diagonal)
     augmented = np.zeros((len(b) + 1, len(b) + 1), dtype=lam.dtype)
     augmented[:-1, :-1], augmented[:-1, -1] = np.diag(lam), b
@@ -247,8 +247,8 @@ def test_dense_bilinear_step(size):
     dt = 0.1
     unit, rhs = np.eye(size), np.ones(size)
     with use_backend("numpy"):
-        dense_actual, dense_b = bilinear_step(sx.dense(full), b, dt)
-        result = sx.compute(dense_actual @ rhs)
+        dense_actual, dense_b = bilinear_step(stx.dense(full), b, dt)
+        result = stx.compute(dense_actual @ rhs)
     assert dense_actual.shape == (size, size)
     assert dense_b.shape == (size,)
     assert result.ok
@@ -264,36 +264,36 @@ def test_dplr_removable_base_poles(rank):
     with use_backend("numpy"), np.errstate(divide="raise", invalid="raise"):
         u = np.eye(rank + 1)[:, :rank]
         lam = np.r_[np.ones(rank), 0.0]
-        a = sx.diag(lam) - sx.low_rank(u)
+        a = stx.diag(lam) - stx.low_rank(u)
         b = np.ones(rank + 1)
         x = np.array([1.0, 2.0, 3.0])
         discrete, discrete_b = bilinear_step(a, b, 2.0)
         close(discrete.matvec(b), b)
         close(discrete_b, 2 * b)
         query = lti_ssm(a, b, c_tilde=b, length=3) @ x
-        plan = sx.plan(query, limits=LIMITS)
+        plan = stx.plan(query, limits=LIMITS)
         result = plan(query)
         assert result.ok
         close(result.value, b.size * x)
 
         lam[-1] = 1
-        singular = sx.diag(lam) - sx.low_rank(u)
+        singular = stx.diag(lam) - stx.low_rank(u)
         query = lti_ssm(singular, b, c_tilde=b, length=3) @ x
-        assert sx.plan(query, limits=LIMITS) is plan
+        assert stx.plan(query, limits=LIMITS) is plan
         result = plan(query)
-        assert result.status == sx.Status.UNRESOLVED
+        assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
 
 
 def test_bordered_discretization_composes_with_truncated_lti():
     with use_backend("numpy"):
         u = np.array([[np.sqrt(1.5)], [0.0]])
-        a = sx.diag(np.array([1.0, -0.25])) - sx.low_rank(u)
+        a = stx.diag(np.array([1.0, -0.25])) - stx.low_rank(u)
         b = np.ones(2)
         discrete, discrete_b = bilinear_step(a, b, 2.0)
         x = np.array([1.0, 2.0, 3.0])
         system = lti_ssm(discrete, discrete_b, c_tilde=b, length=3)
-        result = sx.compute(system @ x, limits=LIMITS)
+        result = stx.compute(system @ x, limits=LIMITS)
         expected = spectrum_matrix(np.diag([1 / 3, 3 / 5]), [4 / 3, 8 / 5], b, 0, 3)
         assert result.ok
         close(result.value, expected @ x)
@@ -306,17 +306,17 @@ def test_poles_are_guarded_only_in_the_resolvent_problem(kind):
     lam = np.array([0.0, 0.2, 0.3], dtype=np.complex128)
     if kind == "core":
         u = np.array([[1.0], [0.0], [0.0]])
-        a = sx.diag(lam) + sx.low_rank(u)
+        a = stx.diag(lam) + stx.low_rank(u)
         full = np.diag(lam) + u @ u.T
     else:
         lam[0] = 1 if kind == "diagonal" else np.exp(2j * np.pi * 3 / length)
-        a = sx.diag(lam)
+        a = stx.diag(lam)
         full = np.diag(lam)
     b, c = jnp.ones(len(lam)), jnp.arange(len(lam)) + 1.0
     x = jnp.arange(length, dtype=lam.dtype)
     truncated = lti_ssm(a, b, c_tilde=c, length=length)
-    result = sx.compute(truncated @ x, rules=RULES, limits=LIMITS)
-    assert result.status == sx.Status.UNRESOLVED
+    result = stx.compute(truncated @ x, rules=RULES, limits=LIMITS)
+    assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(np.asarray(result.value)).all()
     exact = lti_ssm(a, b, c, length=length)
     close(apply(exact @ x, FFT_RULES), standard_matrix(full, b, c, 0, length) @ x)
@@ -333,7 +333,7 @@ def test_shared_spectral_kernel_smoke():
 
 def _check_solves_and_shared_spectral_kernel(length, rank):
     lam, b, c, u, v = data(np.float64, rank)
-    a = sx.diag(lam) - sx.low_rank(u, v)
+    a = stx.diag(lam) - stx.low_rank(u, v)
     d = 2.0
     full = np.diag(lam) - u @ v.T
     c_tilde = c - np.linalg.matrix_power(full.T, length) @ c
@@ -341,7 +341,7 @@ def _check_solves_and_shared_spectral_kernel(length, rank):
     dense = standard_matrix(full, b, c, d, length)
     y = jnp.arange(length) / length
     rhs = (t @ y, t @ (2 * y), t.H @ y)
-    plan = sx.plan(rhs, rules=RULES, limits=LIMITS)
+    plan = stx.plan(rhs, rules=RULES, limits=LIMITS)
     assert "shared by" in plan.explain()
     assert (
         sum(
@@ -353,20 +353,20 @@ def _check_solves_and_shared_spectral_kernel(length, rank):
         == 1
     )
     for value, expected in zip(plan(rhs), (dense @ y, 2 * dense @ y, dense.T @ y), strict=True):
-        assert value.status == sx.Status.OK
+        assert value.status == stx.Status.OK
         close(value.value, expected)
-    close(apply(sx.solve(t, y)), np.linalg.solve(dense, y))
+    close(apply(stx.solve(t, y)), np.linalg.solve(dense, y))
     standard = lti_ssm(a, b, c, length=length, d=d)
-    close(apply(sx.solve(standard.H, y)), np.linalg.solve(dense.T, y))
+    close(apply(stx.solve(standard.H, y)), np.linalg.solve(dense.T, y))
     for operator in (standard, t):
-        phase, logabs = apply(sx.slogdet(operator))
+        phase, logabs = apply(stx.slogdet(operator))
         expected_phase, expected_logabs = np.linalg.slogdet(dense)
         close(phase, expected_phase)
         close(logabs, expected_logabs)
-    close(apply(sx.lstsq(t, y, method=sx.LSMR(rtol=1e-13))), np.linalg.solve(dense, y))
+    close(apply(stx.lstsq(t, y, method=stx.LSMR(rtol=1e-13))), np.linalg.solve(dense, y))
     regularization = 0.1
-    system = t.H @ t + regularization * sx.identity(length)
-    recovered = apply(sx.solve(system, apply(t.H @ y), method=sx.CG(rtol=1e-13)))
+    system = t.H @ t + regularization * stx.identity(length)
+    recovered = apply(stx.solve(system, apply(t.H @ y), method=stx.CG(rtol=1e-13)))
     close(
         recovered, np.linalg.solve(dense.T @ dense + regularization * np.eye(length), dense.T @ y)
     )
@@ -384,7 +384,7 @@ def test_jax_transformations(rank, truncated):
     roots = jnp.exp(-2j * jnp.pi * index / length)
 
     def actual(lam, b, c, u, v, x):
-        a = sx.diag(lam) - sx.low_rank(u, v) if rank else sx.diag(lam)
+        a = stx.diag(lam) - stx.low_rank(u, v) if rank else stx.diag(lam)
         t = (
             lti_ssm(a, b, c_tilde=c, length=length, d=d)
             if truncated
@@ -396,7 +396,7 @@ def test_jax_transformations(rank, truncated):
                 d=d,
             )
         )
-        return sx.compute(t.H @ x, rules=RULES, limits=LIMITS).value
+        return stx.compute(t.H @ x, rules=RULES, limits=LIMITS).value
 
     def expected(lam, b, c, u, v, x):
         a = jnp.diag(lam) - u @ v.conj().T
@@ -445,9 +445,9 @@ def test_rank_three_truncated_dplr_differentials(base_pole):
     roots = jnp.exp(-2j * jnp.pi * jnp.arange(3) / 3)
 
     def loss(u):
-        a = sx.diag(lam) - sx.low_rank(u)
+        a = stx.diag(lam) - stx.low_rank(u)
         system = lti_ssm(a, b, c_tilde=b, length=3)
-        return jnp.sum(sx.compute(system @ jnp.ones(3), limits=LIMITS).value)
+        return jnp.sum(stx.compute(system @ jnp.ones(3), limits=LIMITS).value)
 
     def expected(u):
         a = jnp.diag(lam) - u @ u.T
@@ -462,12 +462,12 @@ def test_rank_three_truncated_dplr_differentials(base_pole):
 def test_lti_norm_bound_availability():
     with use_backend("numpy"):
         b = np.ones(2)
-        linear = sx.linear(lambda x: x, (2, 2), b.dtype)
+        linear = stx.linear(lambda x: x, (2, 2), b.dtype)
         one_step = lti_ssm(linear, b, b, length=1)
         assert bounded(one_step)
         close(one_step.norm_bound(), 2)
 
-        dense = sx.dense(0.1 * np.eye(2))
+        dense = stx.dense(0.1 * np.eye(2))
         unavailable = (
             lti_ssm(linear, b, b, length=2),
             lti_ssm(dense, b, c_tilde=b, length=2),
@@ -479,14 +479,14 @@ def test_lti_norm_bound_availability():
 
 def test_boundary_and_validation():
     b = jnp.ones(2)
-    a = sx.identity(2)
+    a = stx.identity(2)
     for kwargs in ({}, {"c": b, "c_tilde": b}):
         with pytest.raises(ValueError, match="exactly one"):
             lti_ssm(a, b, length=1, **kwargs)
     with pytest.raises(ValueError, match="match|shape"):
         lti_ssm(a, b[:1], b, length=2)
     with pytest.raises(ValueError, match="square"):
-        lti_ssm(sx.dense(jnp.ones((2, 3))), b, b, length=2)
+        lti_ssm(stx.dense(jnp.ones((2, 3))), b, b, length=2)
     with pytest.raises(ValueError):
         lti_ssm(a, b, b, length=-1)
     with pytest.raises(TypeError):
@@ -496,7 +496,7 @@ def test_boundary_and_validation():
     t = lti_ssm(a, b, c_tilde=b, length=0)
     assert isinstance(t, LTIStateSpace)
     close(apply(t @ jnp.empty((0, 2))), np.empty((0, 2)))
-    t = lti_ssm(sx.diag(np.empty(0)), np.empty(0), np.empty(0), length=3, d=2)
+    t = lti_ssm(stx.diag(np.empty(0)), np.empty(0), np.empty(0), length=3, d=2)
     close(apply(t @ b[:1].repeat(3)), np.full(3, 2.0))
 
 
@@ -513,7 +513,7 @@ def test_cpu_backends(backend):
     rhs = np.arange(length * 2, dtype=float).reshape(length, 2) + 0.2j
     dense = standard_matrix(full, b, c, d, length)
     with use_backend(backend):
-        a = sx.diag(array(lam)) - sx.low_rank(array(u), array(v))
+        a = stx.diag(array(lam)) - stx.low_rank(array(u), array(v))
         t = lti_ssm(a, array(b), array(c), length=length, d=d)
         truncated = lti_ssm(
             a,
@@ -526,7 +526,7 @@ def test_cpu_backends(backend):
         close(apply(t.H @ array(rhs), RULES.without("query_lti_toeplitz")), dense.conj().T @ rhs)
         close(apply(truncated.H @ array(rhs)), dense.conj().T @ rhs)
         close(truncated.H.matvec(array(rhs)), dense.conj().T @ rhs)
-        discrete, actual_b = zoh_step(sx.diag(array(lam)), array(b), 0.1)
+        discrete, actual_b = zoh_step(stx.diag(array(lam)), array(b), 0.1)
         close(discrete.values, np.exp(0.1 * lam))
         close(actual_b, b * np.expm1(0.1 * lam) / lam)
 
@@ -545,9 +545,9 @@ def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
     monkeypatch.setattr(jax.lax, "associative_scan", record)
     lam, b, c, _, _ = map(jnp.asarray, data(np.complex128))
     transition = (
-        sx.diag(lam)
+        stx.diag(lam)
         if kind == "diagonal"
-        else (sx.dense(jnp.diag(lam) + 0.03j) if kind == "dense" else 0.4 * sx.identity(len(b)))
+        else (stx.dense(jnp.diag(lam) + 0.03j) if kind == "dense" else 0.4 * stx.identity(len(b)))
     )
     length = 11
     operator = lti_ssm(transition, b, c, length=length, d=0.7)
@@ -573,7 +573,7 @@ def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
         close(result, serial)
         close(result, dense)
     assert set(lengths) == {length}
-    result = sx.compute(operator @ rhs, rules=RULES.without("query_lti_toeplitz"), limits=LIMITS)
+    result = stx.compute(operator @ rhs, rules=RULES.without("query_lti_toeplitz"), limits=LIMITS)
     assert result.ok
     close(result.value, matrix @ rhs)
 
@@ -587,9 +587,9 @@ def test_parallel_scan_transformations(dense, monkeypatch):
     rhs = jnp.cos(jnp.arange(9.0))
 
     def actual(transition, rhs):
-        a = sx.dense(transition) if dense else sx.diag(transition)
+        a = stx.dense(transition) if dense else stx.diag(transition)
         operator = lti_ssm(a, b, c, length=9, d=0.3)
-        return sx.compute(
+        return stx.compute(
             operator @ rhs, rules=RULES.without("query_lti_toeplitz"), limits=LIMITS
         ).value
 
@@ -618,11 +618,11 @@ def test_affine_scan_backend_parity(backend, dense):
     array = pytest.importorskip("torch").as_tensor if backend == "torch" else np.asarray
     lam, b, c, _, _ = data(np.float64)
     matrix = np.diag(lam) + (0.02 if dense else 0)
-    transition = sx.dense(array(matrix)) if dense else sx.diag(array(lam))
+    transition = stx.dense(array(matrix)) if dense else stx.diag(array(lam))
     rhs = np.cos(np.arange(11.0))
     with use_backend(backend):
         operator = lti_ssm(transition, array(b), array(c), length=11, d=0.3)
-        result = sx.compute(
+        result = stx.compute(
             operator @ array(rhs), rules=RULES.without("query_lti_toeplitz"), limits=LIMITS
         )
         assert result.ok

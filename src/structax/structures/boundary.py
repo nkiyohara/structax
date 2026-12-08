@@ -12,12 +12,14 @@ from ..fields import static
 from ..ir import ask, check, guard
 from ..operators import (
     Array,
+    Cosine,
     Diagonal,
     Inverse,
     Kronecker,
     Leaf,
     Product,
     Sine,
+    cosine,
     diag,
     kron,
     same,
@@ -26,7 +28,6 @@ from ..operators import (
 from ..queries import Diag, apply
 from ..rules import shapes
 from ..rules.core import factorization, reduction
-from ..rules.shifted_spectral import Cosine, cosine
 
 
 @dataclass(frozen=True, repr=False, eq=False)

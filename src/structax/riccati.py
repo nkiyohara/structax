@@ -1,17 +1,29 @@
 """Newton–Kleinman solves composed from the implicit and matrix-equation layers."""
 
+from __future__ import annotations
+
 from dataclasses import replace
 from math import isfinite
 from operator import index
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
-import structax as sx
-from structax.backends import backend_of, canonical_dtype
-from structax.implicit import find_root
+from .answers import Result, Status
+from .api import compute
+from .api.registry import default_rules
+from .backends import backend_of, canonical_dtype
+from .errors import Unsupported
+from .implicit import find_root
+from .limits import Limits
+from .methods import Method
+from .operators import dense, identity, kron, kron_sum
+from .properties import positive_definite
+from .queries import solve as linear_solve
+from .rules import Rules
 
 
 def adjoint(x):
@@ -20,16 +32,14 @@ def adjoint(x):
 
 def equation_operator(closed, discrete):
     """The row-major tangent equation; never form its n² by n² matrix."""
-    axis = sx.dense(closed)
+    axis = dense(closed)
     if discrete:
-        return sx.identity(closed.shape[0] ** 2, dtype=canonical_dtype(closed)) - sx.kron(
-            axis.H, axis.T
-        )
-    return sx.kron_sum(axis.H, axis.T)
+        return identity(closed.shape[0] ** 2, dtype=canonical_dtype(closed)) - kron(axis.H, axis.T)
+    return kron_sum(axis.H, axis.T)
 
 
 def checked_solve(a, b, limits, rules):
-    return sx.compute(sx.solve(sx.dense(a, sx.positive_definite), b), limits=limits, rules=rules)
+    return compute(linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules)
 
 
 def _stop(x):
@@ -58,12 +68,10 @@ def matrix_status(x, *, positive=False):
     hermitian = _norm(x - adjoint(x)) <= tol
     least = xp.min(xp.linalg.eigvalsh(_finite_matrix(x, xp)))
     valid = least > tol if positive else least >= -tol
-    status = xp.where(hermitian & valid, 0, int(sx.Status.VIOLATED))
+    status = xp.where(hermitian & valid, 0, int(Status.VIOLATED))
     if positive:
-        status = xp.where(
-            hermitian & (least > 0) & (least <= tol), int(sx.Status.UNRESOLVED), status
-        )
-    return xp.where(finite, status, int(sx.Status.UNRESOLVED))
+        status = xp.where(hermitian & (least > 0) & (least <= tol), int(Status.UNRESOLVED), status)
+    return xp.where(finite, status, int(Status.UNRESOLVED))
 
 
 def stability_status(closed, discrete, margin):
@@ -74,9 +82,9 @@ def stability_status(closed, discrete, margin):
     gap = 1 - xp.max(xp.abs(values)) if discrete else -xp.max(xp.real(values))
     scale = xp.maximum(_scalar(xp, 1.0, closed), _norm(closed))
     threshold = margin + 64 * closed.shape[0] * np.finfo(canonical_dtype(closed)).eps * scale
-    status = xp.where(gap > threshold, 0, int(sx.Status.UNRESOLVED))
-    status = xp.where(gap < -threshold, int(sx.Status.VIOLATED), status)
-    return xp.where(finite, status, int(sx.Status.UNRESOLVED)), gap
+    status = xp.where(gap > threshold, 0, int(Status.UNRESOLVED))
+    status = xp.where(gap < -threshold, int(Status.VIOLATED), status)
+    return xp.where(finite, status, int(Status.UNRESOLVED)), gap
 
 
 def _solve(
@@ -102,7 +110,7 @@ def _solve(
         raise ValueError("iteration count and stability_margin must be nonnegative and finite")
     backend = backend_of(a, b, q, r)
     if backend.name == "numpy":
-        raise sx.Unsupported("Dense Riccati solves use JAX or PyTorch arrays")
+        raise Unsupported("Dense Riccati solves use JAX or PyTorch arrays")
     if backend.name == "jax":
         a, b, q, r = map(jnp.asarray, (a, b, q, r))
     xp = array_namespace(a, b, q, r)
@@ -117,8 +125,8 @@ def _solve(
     if x0.shape != a.shape:
         raise ValueError("x0 must have the shape of a")
     # Limits govern the constituent plans. No n² by n² coefficient is materialized.
-    limits = sx.Limits(form=0) if limits is None else limits
-    rules = sx.rules.default_rules if rules is None else rules
+    limits = Limits(form=0) if limits is None else limits
+    rules = default_rules if rules is None else rules
 
     def feedback(x, a, b, r):
         if discrete:
@@ -169,7 +177,7 @@ def _solve(
     norm = _norm(residual(xh.reshape(-1), ah, bh, qh, rh))
     checked_status = xp.maximum(stability, matrix_status(xh))
     checked_status = xp.maximum(
-        checked_status, xp.where(norm <= atol, 0, int(sx.Status.NOT_CONVERGED))
+        checked_status, xp.where(norm <= atol, 0, int(Status.NOT_CONVERGED))
     )
     status = xp.where(answer.ok, checked_status, answer.status)
     status = xp.maximum(status, _stop(initial_status))
@@ -180,24 +188,24 @@ def _solve(
         stability_margin=gap,
         origin="dare" if discrete else "care",
     )
-    return sx.Result(value, status, diagnostics)
+    return Result(value, status, diagnostics)
 
 
 def care(
-    a,
-    b,
-    q,
-    r,
+    a: Any,
+    b: Any,
+    q: Any,
+    r: Any,
     *,
-    x0=None,
-    atol=1e-10,
-    max_iterations=50,
-    stability_margin=0.0,
-    limits=None,
-    derivative_method=None,
-    derivative_rtol=None,
-    rules=None,
-) -> sx.Result:
+    x0: Any = None,
+    atol: float = 1e-10,
+    max_iterations: int = 50,
+    stability_margin: float = 0.0,
+    limits: Limits | None = None,
+    derivative_method: Method | Literal["direct"] | None = None,
+    derivative_rtol: float | None = None,
+    rules: Rules | None = None,
+) -> Result[Any]:
     """Solve AᴴX + XA − XBR⁻¹BᴴX + Q = 0 by damped Newton–Kleinman.
 
     Q must be Hermitian positive semidefinite and R positive definite. ``x0``
@@ -232,20 +240,20 @@ def care(
 
 
 def dare(
-    a,
-    b,
-    q,
-    r,
+    a: Any,
+    b: Any,
+    q: Any,
+    r: Any,
     *,
-    x0=None,
-    atol=1e-10,
-    max_iterations=50,
-    stability_margin=0.0,
-    limits=None,
-    derivative_method=None,
-    derivative_rtol=None,
-    rules=None,
-) -> sx.Result:
+    x0: Any = None,
+    atol: float = 1e-10,
+    max_iterations: int = 50,
+    stability_margin: float = 0.0,
+    limits: Limits | None = None,
+    derivative_method: Method | Literal["direct"] | None = None,
+    derivative_rtol: float | None = None,
+    rules: Rules | None = None,
+) -> Result[Any]:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
     The input, differentiation and residual contracts are those of :func:`care`.

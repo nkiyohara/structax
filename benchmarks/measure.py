@@ -8,7 +8,7 @@ from time import get_clock_info, perf_counter
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 from .cases import Case
 
@@ -145,7 +145,7 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
             built = replace(built, dense=None)
         jax.block_until_ready(built.arrays)
         start = perf_counter()
-        plan = sx.plan(built.queries, limits=built.limits)
+        plan = stx.plan(built.queries, limits=built.limits)
         plan_seconds = perf_counter() - start
         cost = plan.cost()
         flops = float(

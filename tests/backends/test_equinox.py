@@ -6,22 +6,22 @@ import jax.numpy as jnp
 import numpy as np
 from jax.flatten_util import ravel_pytree
 
-import structax as sx
+import structax as stx
 from structax.interop import equinox as sxe
 
 
 class Model(eqx.Module):
-    operator: sx.Operator
+    operator: stx.Operator
 
     def __call__(self, vector):
-        return sx.compute(self.operator @ vector).value
+        return stx.compute(self.operator @ vector).value
 
 
 def model():
-    diagonal = sx.diag(jnp.array([1.0, 2.0]))
-    selection = sx.select(jnp.array([1, 0]), 2)
-    sparse = sx.sparse(jnp.array([0.3, 0.4]), jnp.array([0, 3]), jnp.array([1, 2]), (4, 4))
-    return Model(sx.kron(diagonal, selection) + jnp.array(0.5) * sparse)
+    diagonal = stx.diag(jnp.array([1.0, 2.0]))
+    selection = stx.select(jnp.array([1, 0]), 2)
+    sparse = stx.sparse(jnp.array([0.3, 0.4]), jnp.array([0, 3]), jnp.array([1, 2]), (4, 4))
+    return Model(stx.kron(diagonal, selection) + jnp.array(0.5) * sparse)
 
 
 def test_operator_pytree_accepts_mask_and_sentinel_leaves():
@@ -79,12 +79,12 @@ def test_mlp_gauss_newton_step_and_plan_reuse():
         params = sxe.space(model)
         error = residual(model, x, target)
         jac = params.jacobian(residual, x, target)
-        gradient = sx.compute(jac.H @ error).value
-        precision = jac.H @ jac + sx.identity(params.size)
-        return sx.solve(precision, -gradient, method=sx.CG(preconditioner=None))
+        gradient = stx.compute(jac.H @ error).value
+        precision = jac.H @ jac + stx.identity(params.size)
+        return stx.solve(precision, -gradient, method=stx.CG(preconditioner=None))
 
     def step(model, x, target):
-        change = sx.compute(query(model, x, target)).value
+        change = stx.compute(query(model, x, target)).value
         return eqx.apply_updates(model, sxe.space(model).unravel(change))
 
     params = sxe.space(module)
@@ -98,7 +98,7 @@ def test_mlp_gauss_newton_step_and_plan_reuse():
     updated = eqx.filter_jit(step)(module, x, target)
     expected = np.linalg.solve(jac.T @ jac + np.eye(params.size), -flat_gradient)
     np.testing.assert_allclose(params.ravel(updated) - params.vector, expected, atol=1e-6)
-    assert sx.plan(query(module, x, target)) is sx.plan(query(updated, x, target))
+    assert stx.plan(query(module, x, target)) is stx.plan(query(updated, x, target))
 
 
 class Affine(eqx.Module):
@@ -125,14 +125,14 @@ def test_filtered_hessian_sampling_and_outer_gradients():
     np.testing.assert_array_equal(params.ravel(module), module.weight)
 
     def product(scale):
-        return sx.compute(params.hessian(quadratic, scale, x) @ direction).value
+        return stx.compute(params.hessian(quadratic, scale, x) @ direction).value
 
     np.testing.assert_allclose(eqx.filter_jit(product)(jnp.array(3.0)), 3 * x**2 * direction)
     scale_grad = eqx.filter_grad(lambda scale: jnp.sum(product(scale)))
     np.testing.assert_allclose(scale_grad(jnp.array(3.0)), jnp.sum(x**2 * direction))
 
-    precision = sx.assume(params.hessian(quadratic, jnp.array(3.0), x), sx.positive_definite)
-    draw = sx.compute(sx.sample(sx.inv(precision), jax_key), limits=sx.Limits(form=4))
+    precision = stx.assume(params.hessian(quadratic, jnp.array(3.0), x), stx.positive_definite)
+    draw = stx.compute(stx.sample(stx.inv(precision), jax_key), limits=stx.Limits(form=4))
     assert draw.ok
     updated = eqx.apply_updates(module, params.unravel(draw.value))
     np.testing.assert_allclose(updated.weight, module.weight + draw.value)
@@ -145,10 +145,10 @@ def test_linear_module_action_and_adjoint():
     y = jnp.array([0.1, 0.7])
 
     def apply(m, vector):
-        return sx.compute(sxe.linear(m, x) @ vector).value
+        return stx.compute(sxe.linear(m, x) @ vector).value
 
     operator = sxe.linear(module, x)
     np.testing.assert_allclose(eqx.filter_jit(apply)(module, x), module(x), atol=1e-6)
-    np.testing.assert_allclose(sx.compute(operator.H @ y).value, module.weight.T @ y, atol=1e-6)
+    np.testing.assert_allclose(stx.compute(operator.H @ y).value, module.weight.T @ y, atol=1e-6)
     gradient = eqx.filter_grad(lambda m: jnp.vdot(y, apply(m, x)))(module)
     np.testing.assert_allclose(gradient.weight, jnp.outer(y, x), atol=1e-6)

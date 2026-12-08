@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import canonical_dtype
 from structax.backends.factor_updates import register_factor_updates
 from structax.kernels.factor_updates import cholesky_update, qr_update
@@ -32,7 +32,7 @@ def backend(request):
         convert = lambda a: torch.from_numpy(np.array(a, copy=True))  # noqa: E731
     else:
         convert = jnp.asarray if name == "jax" else np.asarray
-    with sx.use_backend(name) as implementation:
+    with stx.use_backend(name) as implementation:
         register_factor_updates(implementation, canonical_dtype)
         yield name, convert
 
@@ -74,17 +74,17 @@ def test_cholesky_signed_rank_k(backend, complex_):
     weights = np.array([1.5, -0.4, 0.0])
     result = updates.update_cholesky(lower, convert(u), weights=convert(weights))
     expected = a + (u * weights) @ u.conj().T
-    assert int(result.status) == sx.Status.OK
+    assert int(result.status) == stx.Status.OK
     root = root_values(result)
     np.testing.assert_allclose(root @ root.conj().T, expected, atol=2e-13)
     np.testing.assert_array_equal(np.triu(root, 1), 0)
     rhs = convert(np.arange(7.0) + 1)
-    answer = sx.compute(sx.solve(result, rhs))
+    answer = stx.compute(stx.solve(result, rhs))
     assert answer.ok
     np.testing.assert_allclose(
         array(answer.value), np.linalg.solve(expected, array(rhs)), atol=1e-12
     )
-    det = sx.compute(sx.logdet(result))
+    det = stx.compute(stx.logdet(result))
     assert det.ok
     np.testing.assert_allclose(array(det.value), np.linalg.slogdet(expected)[1], atol=1e-12)
     restored = updates.downdate_cholesky(updates.update_cholesky(lower, convert(u)), convert(u))
@@ -103,7 +103,7 @@ def test_downdate_breakdown(backend, value, status):
     result = updates.downdate_cholesky(lower, u)
     assert int(result.status) == status
     assert np.isnan(root_values(result)).all()
-    answer = sx.compute(sx.solve(result, convert(np.ones(3))), check=False)
+    answer = stx.compute(stx.solve(result, convert(np.ones(3))), check=False)
     assert int(answer.status) == status
     assert np.isnan(array(answer.value)).all()
 
@@ -141,7 +141,7 @@ def test_qr_rank_k(backend, complex_, m, n):
     np.testing.assert_allclose(q1.conj().T @ q1, np.eye(n), atol=3e-13)
     np.testing.assert_array_equal(np.tril(r1, -1), 0)
     rhs = convert(np.arange(float(m)) + 1)
-    answer = sx.compute(sx.lstsq(result, rhs))
+    answer = stx.compute(stx.lstsq(result, rhs))
     assert answer.ok
     expected = np.linalg.lstsq(a + u @ v.conj().T, array(rhs), rcond=None)[0]
     np.testing.assert_allclose(array(answer.value), expected, atol=1e-11)
@@ -178,7 +178,7 @@ def test_banded_cholesky(backend, complex_, width):
         u[start : start + width + 1, col] = 0.1 * random_matrix(rng, (width + 1,), complex_)
     weights = np.array([1.0, -1.0, 0.5])
     result = updates.update_cholesky(
-        factor, convert(u), weights=convert(weights), limits=sx.Limits(form=0)
+        factor, convert(u), weights=convert(weights), limits=stx.Limits(form=0)
     )
     assert int(result.status) == 0
     assert isinstance(result.form.factors[0], Banded)
@@ -186,7 +186,7 @@ def test_banded_cholesky(backend, complex_, width):
     np.testing.assert_allclose(
         l1 @ l1.conj().T, lower @ lower.conj().T + (u * weights) @ u.conj().T, atol=2e-13
     )
-    answer = sx.compute(sx.solve(result, convert(np.ones(n))), limits=sx.Limits(form=0))
+    answer = stx.compute(stx.solve(result, convert(np.ones(n))), limits=stx.Limits(form=0))
     assert answer.ok
     np.testing.assert_allclose(
         array(answer.value), np.linalg.solve(l1 @ l1.conj().T, np.ones(n)), atol=2e-13
@@ -214,20 +214,20 @@ def test_banded_qr_envelope_and_limits(backend):
     assert int(bad.status) == 3
     expanded = updates.update_qr(old, convert(u), convert(np.eye(n)[:, -1:]), bandwidth=n - 1)
     assert int(expanded.status) == 0
-    with pytest.raises(sx.Unsupported, match="Limits.form"):
-        updates.update_qr(old, convert(u), convert(v), limits=sx.Limits(form=0))
+    with pytest.raises(stx.Unsupported, match="Limits.form"):
+        updates.update_qr(old, convert(u), convert(v), limits=stx.Limits(form=0))
 
 
 def test_unified_api_and_cost_limits(backend):
     _, convert = backend
     a, _, u, lower = lower_case(convert)
     old = Factored(dense(convert(a)), lower @ lower.H, convert(np.array(0, dtype=np.int32)))
-    result = updates.update_factor(old, -0.5 * sx.low_rank(convert(u)))
+    result = updates.update_factor(old, -0.5 * stx.low_rank(convert(u)))
     np.testing.assert_allclose(
         root_values(result) @ root_values(result).T, a - 0.5 * u @ u.T, atol=2e-13
     )
-    for limits in (sx.Limits(flops=1), sx.Limits(memory=1)):
-        with pytest.raises(sx.Unsupported):
+    for limits in (stx.Limits(flops=1), stx.Limits(memory=1)):
+        with pytest.raises(stx.Unsupported):
             updates.update_cholesky(old, convert(u), limits=limits)
     with pytest.raises(TypeError, match="real"):
         updates.update_cholesky(old, convert(u), weights=convert(np.ones(3, dtype=complex)))
@@ -239,11 +239,11 @@ def test_planner_rule(backend):
     _, convert = backend
     a, _, u, lower = lower_case(convert, n=7)
     old = Factored(dense(convert(a)), lower @ lower.H, convert(np.array(0, dtype=np.int32)))
-    expression = old - 0.25 * sx.low_rank(convert(u[:, :1]))
+    expression = old - 0.25 * stx.low_rank(convert(u[:, :1]))
     rules = default_rules
     key = jax.random.key(5) if backend[0] == "jax" else convert(np.array(5, dtype=np.int64))
-    query = sx.sample(expression, key)
-    plan = sx.plan(query, rules=rules, limits=sx.Limits(form=0))
+    query = stx.sample(expression, key)
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "updated_cholesky" for rule in plan.rules_used)
     result = plan(query)
     assert result.ok
@@ -323,8 +323,8 @@ def test_qr_planner_and_banded_fit(backend):
     form = orthonormal(convert(q)) @ triangular(convert(r), lower=False)
     old = Factored(dense(convert(q @ r)), form, convert(np.array(0, dtype=np.int32)))
     rules = default_rules
-    query = sx.lstsq(old + sx.low_rank(convert(u), convert(v)), convert(np.ones(9)))
-    plan = sx.plan(query, rules=rules, limits=sx.Limits(form=0))
+    query = stx.lstsq(old + stx.low_rank(convert(u), convert(v)), convert(np.ones(9)))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "updated_qr" for rule in plan.rules_used)
     result = plan(query)
     assert result.ok
@@ -338,8 +338,8 @@ def test_qr_planner_and_banded_fit(backend):
         old, convert(q[:, :1] * 0.1), convert(np.eye(4)[:, 1:2]), bandwidth=3
     )
     assert int(updated.status) == 0
-    query = sx.lstsq(updated, convert(np.ones(9)))
-    plan = sx.plan(query, rules=rules, limits=sx.Limits(form=0))
+    query = stx.lstsq(updated, convert(np.ones(9)))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "banded_qr_lstsq" for rule in plan.rules_used)
     assert plan(query).ok
 
@@ -433,7 +433,7 @@ def test_public_working_precision(backend):
     _, convert = backend
     lower = triangular(convert(np.eye(3, dtype=np.float32)))
     u = convert(np.full((3, 1), 0.1, dtype=np.float32))
-    result = updates.update_cholesky(lower, u, limits=sx.Limits(working_dtype="float64"))
+    result = updates.update_cholesky(lower, u, limits=stx.Limits(working_dtype="float64"))
     assert root_values(result).dtype == np.float64
     assert int(result.status) == 0
     expected = np.eye(3) + array(u).astype(float) @ array(u).astype(float).T

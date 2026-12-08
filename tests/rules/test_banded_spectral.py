@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name, use_backend
 from structax.backends.banded_spectral import register_banded_spectral
 from structax.kernels.banded_spectral import (
@@ -17,9 +17,9 @@ from structax.kernels.banded_spectral import (
 from structax.kernels.declare import describe
 from structax.structures.block_banded import block_banded, block_tridiagonal, inverse_blocks
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
-PARALLEL = sx.TargetProfile(
+PARALLEL = stx.TargetProfile(
     "parallel", flops_per_second=1e15, bytes_per_second=1e15, depth_seconds=1
 )
 
@@ -56,7 +56,7 @@ def host(value):
 
 
 def result(query, *, target=None, form=0):
-    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=form, target=target))
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=form, target=target))
     answer = plan(query)
     assert np.all(host(answer.ok)), answer
     return answer.value, plan
@@ -140,15 +140,15 @@ def test_scalar_reblocking_and_spectrum(backend, width):
     a = block_dense = np.diag(bands[0]).astype(complex)
     for j, band in zip(offsets[1:], bands[1:], strict=True):
         block_dense += np.diag(band, j)
-    op = sx.banded(tuple(map(convert, bands)), offsets, sx.positive_definite)
+    op = stx.banded(tuple(map(convert, bands)), offsets, stx.positive_definite)
     rhs = convert(np.arange(n, dtype=float))
-    x, plan = result(sx.solve(op, rhs), target=PARALLEL)
+    x, plan = result(stx.solve(op, rhs), target=PARALLEL)
     np.testing.assert_allclose(host(x), np.linalg.solve(a, host(rhs)), atol=2e-12)
-    ld, _ = result(sx.logdet(op), target=PARALLEL)
+    ld, _ = result(stx.logdet(op), target=PARALLEL)
     np.testing.assert_allclose(host(ld), np.linalg.slogdet(a)[1], atol=2e-12)
-    values, _ = result(sx.eigvals(op))
+    values, _ = result(stx.eigvals(op))
     np.testing.assert_allclose(host(values), np.linalg.eigvalsh(a), atol=2e-12)
-    (values, basis), _ = result(sx.eigenpairs(op), form=n * n)
+    (values, basis), _ = result(stx.eigenpairs(op), form=n * n)
     values, basis = host(values), host(basis)
     np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=2e-12)
     np.testing.assert_allclose(a @ basis, basis * values, atol=2e-12)
@@ -157,8 +157,8 @@ def test_scalar_reblocking_and_spectrum(backend, width):
 def test_parallel_depth_and_planner_choice():
     with use_backend("numpy"):
         bands = triangle(64, 2, complex=False)
-        op = block_tridiagonal(bands[1], bands[0], sx.positive_definite, upper=bands[2])
-        query = sx.solve(op, np.ones(128))
+        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
+        query = stx.solve(op, np.ones(128))
         _, parallel = result(query, target=PARALLEL)
         assert "solve_block_cyclic_auto" in {r.name for r in parallel.rules_used}
         _, sequential = result(query)
@@ -180,7 +180,7 @@ def test_selected_inverse_envelope(backend, offset):
     bands.extend((far, far.conj().swapaxes(1, 2)))
     offsets = (-1, 0, 1, -2, 2)
     dense = dense_blocks(bands, offsets, (n, n))
-    op = block_banded(tuple(map(convert, bands)), offsets, sx.positive_definite)
+    op = block_banded(tuple(map(convert, bands)), offsets, stx.positive_definite)
     blocks, _ = result(inverse_blocks(op, offset))
     inverse = np.linalg.inv(dense)
     for t in range(n - abs(offset)):
@@ -202,12 +202,12 @@ def test_deflated_secular(backend, rho, rank):
     u = rng.normal(size=(n, rank)) + 0.2j * rng.normal(size=(n, rank))
     u[2] = 0
     dense = np.diag(d) + rho * u @ u.conj().T
-    update = sx.dense(convert(u))
+    update = stx.dense(convert(u))
     for weight in (rho, convert(np.array(rho))) if rho == 0.0 else (rho,):
-        op = sx.assume(sx.diag(convert(d)) + weight * (update @ update.H), sx.hermitian)
-        values, _ = result(sx.eigvals(op))
+        op = stx.assume(stx.diag(convert(d)) + weight * (update @ update.H), stx.hermitian)
+        values, _ = result(stx.eigvals(op))
         np.testing.assert_allclose(host(values), np.linalg.eigvalsh(dense), atol=3e-12)
-        (values, basis), _ = result(sx.eigenpairs(op), form=n * n)
+        (values, basis), _ = result(stx.eigenpairs(op), form=n * n)
         values, basis = host(values), host(basis)
         np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=3e-12)
         np.testing.assert_allclose(dense @ basis, basis * values, atol=3e-12)
@@ -222,12 +222,12 @@ def test_rectangular_qr_and_rank_failure(backend):
     dense = dense_blocks(bands, offsets, (m, n))
     rhs = rng.normal(size=(m * b, 2))
     op = block_banded(tuple(map(convert, bands)), offsets, block_shape=(m, n))
-    value, plan = result(sx.lstsq(op, convert(rhs)))
+    value, plan = result(stx.lstsq(op, convert(rhs)))
     assert "least_squares_banded" in {r.name for r in plan.rules_used}
     np.testing.assert_allclose(host(value), np.linalg.lstsq(dense, rhs, rcond=None)[0], atol=2e-12)
     zero = block_banded((convert(np.zeros((n, b, b))),), (0,), block_shape=(m, n))
-    query = sx.lstsq(zero, convert(rhs))
-    answer = sx.plan(query, rules=RULES, limits=sx.Limits(form=0))(query)
+    query = stx.lstsq(zero, convert(rhs))
+    answer = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))(query)
     assert not np.all(host(answer.ok))
 
 
@@ -237,8 +237,8 @@ def test_spectral_equation_derivatives_jax():
         edge = jnp.full(5, 0.1 + 0.03j)
 
         def objective(t):
-            a = sx.banded((d, edge * t, edge.conj() * t), (0, -1, 1), sx.hermitian)
-            values = sx.compute(sx.eigvals(a), rules=RULES, limits=sx.Limits(form=0)).value
+            a = stx.banded((d, edge * t, edge.conj() * t), (0, -1, 1), stx.hermitian)
+            values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value
             return jnp.sum(values**2)
 
         t = jnp.asarray(0.7)
@@ -257,10 +257,10 @@ def test_cyclic_equation_derivatives_jax():
         rhs = jnp.arange(10.0)
 
         def objective(t):
-            a = block_tridiagonal(d + t * jnp.eye(2), lower, sx.positive_definite, upper=upper)
+            a = block_tridiagonal(d + t * jnp.eye(2), lower, stx.positive_definite, upper=upper)
             return jnp.sum(
-                sx.compute(
-                    sx.solve(a, rhs), rules=RULES, limits=sx.Limits(form=0, target=PARALLEL)
+                stx.compute(
+                    stx.solve(a, rhs), rules=RULES, limits=stx.Limits(form=0, target=PARALLEL)
                 ).value
             )
 
@@ -275,16 +275,16 @@ def test_selected_entries_and_inverse_block_derivatives():
     with use_backend("jax"):
         bands = tuple(map(jnp.asarray, triangle(3, 2, complex=False)))
         dense = dense_blocks(tuple(map(np.asarray, bands)), (-1, 0, 1), (3, 3))
-        op = block_tridiagonal(bands[1], bands[0], sx.positive_definite, upper=bands[2])
-        entries, _ = result(sx.matrix(sx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4)
+        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
+        entries, _ = result(stx.matrix(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4)
         np.testing.assert_allclose(host(entries), np.linalg.inv(dense)[:2, 2:4], atol=1e-13)
 
         def objective(t):
             a = block_tridiagonal(
-                bands[1] + t * jnp.eye(2), bands[0], sx.positive_definite, upper=bands[2]
+                bands[1] + t * jnp.eye(2), bands[0], stx.positive_definite, upper=bands[2]
             )
             return jnp.sum(
-                sx.compute(inverse_blocks(a, 1), rules=RULES, limits=sx.Limits(form=0)).value
+                stx.compute(inverse_blocks(a, 1), rules=RULES, limits=stx.Limits(form=0)).value
             )
 
         point = 0.3
@@ -310,9 +310,9 @@ def test_secular_and_band_spectral_gradients_torch():
         u = torch.tensor(
             np.random.default_rng(17).normal(size=(6, 2)) + 0.1j, dtype=torch.complex128
         )
-        update = sx.dense(u)
-        a = sx.assume(sx.diag(d) + point * (update @ update.H), sx.hermitian)
-        values = sx.compute(sx.eigvals(a), rules=RULES, limits=sx.Limits(form=0)).value
+        update = stx.dense(u)
+        a = stx.assume(stx.diag(d) + point * (update @ update.H), stx.hermitian)
+        values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value
         objective = (values**2).sum()
         objective.backward()
         uu = host(u) @ host(u).conj().T
@@ -332,16 +332,16 @@ def test_spectral_precision(backend, dtype):
         ((d.astype(dtype),), (0,)),
         ((d.astype(dtype), edge, edge.conj()), (0, -1, 1)),
     ]:
-        a = sx.banded(tuple(map(convert, bands)), offsets, sx.hermitian)
-        (values, basis), _ = result(sx.eigenpairs(a), form=25)
+        a = stx.banded(tuple(map(convert, bands)), offsets, stx.hermitian)
+        (values, basis), _ = result(stx.eigenpairs(a), form=25)
         assert host(basis).dtype == dtype
         assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
         np.testing.assert_allclose(host(basis).conj().T @ host(basis), np.eye(5), atol=2e-5)
 
-    update = sx.dense(convert(np.ones((5, 1), dtype=dtype) * 0.2))
-    a = sx.assume(sx.diag(convert(d.astype(dtype))) + update @ update.H, sx.hermitian)
-    values, _ = result(sx.eigvals(a))
-    (paired_values, basis), _ = result(sx.eigenpairs(a), form=25)
+    update = stx.dense(convert(np.ones((5, 1), dtype=dtype) * 0.2))
+    a = stx.assume(stx.diag(convert(d.astype(dtype))) + update @ update.H, stx.hermitian)
+    values, _ = result(stx.eigvals(a))
+    (paired_values, basis), _ = result(stx.eigenpairs(a), form=25)
     assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
     assert host(basis).dtype == dtype
     np.testing.assert_allclose(host(values), host(paired_values), atol=2e-5)
@@ -352,16 +352,16 @@ def test_values_only_limits_and_complex_gradient():
         n = 24
         d = jnp.arange(n, dtype=float) + 2
         edge = jnp.full(n - 1, 0.1 + 0.03j)
-        a = sx.banded((d, edge, edge.conj()), (0, -1, 1), sx.hermitian)
-        query = sx.eigvals(a)
-        plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=0, memory=100 * n))
+        a = stx.banded((d, edge, edge.conj()), (0, -1, 1), stx.hermitian)
+        query = stx.eigvals(a)
+        plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0, memory=100 * n))
         assert "eigvals_hermitian_banded" in {rule.name for rule in plan.rules_used}
         assert bool(plan(query).ok)
 
         def objective(z):
-            a = sx.banded((d, z, z.conj()), (0, -1, 1), sx.hermitian)
+            a = stx.banded((d, z, z.conj()), (0, -1, 1), stx.hermitian)
             return jnp.sum(
-                sx.compute(sx.eigvals(a), rules=RULES, limits=sx.Limits(form=0)).value ** 2
+                stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value ** 2
             )
 
         np.testing.assert_allclose(jax.jit(jax.grad(objective))(edge), 4 * edge.conj(), atol=1e-11)

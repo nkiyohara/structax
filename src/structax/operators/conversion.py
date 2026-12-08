@@ -51,7 +51,7 @@ def _axis_selection(key, n, like):
             raise TypeError("operator indexing needs a one-dimensional integer array") from None
         backend = backend_of(indices)
         if not backend.is_concrete(indices):
-            raise TypeError("operator indexing needs concrete indices. Use sx.select for tracers.")
+            raise TypeError("operator indexing needs concrete indices. Use stx.select for tracers.")
         dtype = canonical_dtype(indices.dtype)
         comparable = indices
         if is_torch_array(indices) and dtype.kind == "u" and dtype.itemsize > 1:

@@ -234,8 +234,8 @@ def require_query(tree):
         array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
         given = "an array" if array else type(tree).__name__
         raise TypeError(
-            f"Expected a query, got {given}. Pass K @ b, sx.solve(K, b), or sx.logdet(K) "
-            "to sx.compute or sx.plan."
+            f"Expected a query, got {given}. Pass K @ b, stx.solve(K, b), or stx.logdet(K) "
+            "to stx.compute or stx.plan."
         )
     return tree
 

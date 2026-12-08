@@ -1,5 +1,7 @@
 # ![](assets/icon-light.svg#only-light){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" }![](assets/icon-dark.svg#only-dark){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" } Structax
 
+Structax is in active pre-1.0 development. APIs may change cleanly between minor versions.
+
 **Structured linear algebra for JAX, planned from the structure of the problem.**
 
 Write a matrix the way you think of it, as a diagonal plus a low-rank term, a Kronecker
@@ -19,7 +21,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -31,8 +33,8 @@ y = jnp.asarray(rng.standard_normal(n))
 
 @jax.jit
 def solve_and_logdet(d, U, y):
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)  # diag(d) + U Uᵀ
-    return sx.compute((sx.solve(K, y), sx.logdet(K)))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+    return stx.compute((stx.solve(K, y), stx.logdet(K)))
 
 
 x, logdet = solve_and_logdet(d, U, y)
@@ -62,7 +64,7 @@ solve against K as written.
 ![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-dark.svg#only-dark)
 
 Change the expression for K, and Structax chooses different rules while the
-`sx.compute` call stays the same. With n from 10³ to 10⁶:
+`stx.compute` call stays the same. With n from 10³ to 10⁶:
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)
@@ -79,7 +81,7 @@ Change the expression for K, and Structax chooses different rules while the
 
 -   **The plan before it runs**
 
-    `sx.explain` prints the rules chosen and `sx.cost` their work. A plan over your
+    `stx.explain` prints the rules chosen and `stx.cost` their work. A plan over your
     limits is refused with the options that would work.
     [Planning and limits](guide/planning-and-limits.md)
 

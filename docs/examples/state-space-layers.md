@@ -9,13 +9,13 @@ $$
 
 with Ā and B̄ discretized from a continuous system. Over a whole sequence the layer is a
 lower triangular L × L operator K, and Structax keeps it as one: applying it uses the
-impulse response and FFTs, in O(L log L), and `sx.solve(K, y)` recovers the input with a
+impulse response and FFTs, in O(L log L), and `stx.solve(K, y)` recovers the input with a
 scan in O(L N). Here a layer with a diagonal continuous transition, discretized by the
 bilinear transform, learns a filter on four sequences of length 4,096, inside each
 framework's own module and optimizer.
 
-**You will use:** [`sx.lti_ssm`](../reference/core.md), `sx.bilinear_step`, an operator
-applied to a matrix of sequences, and `sx.solve` for the inverse layer.
+**You will use:** [`stx.lti_ssm`](../reference/core.md), `stx.bilinear_step`, an operator
+applied to a matrix of sequences, and `stx.solve` for the inverse layer.
 
 === "JAX"
 
@@ -26,7 +26,7 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     import optax
     from scipy.signal import fftconvolve
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(0)
@@ -39,12 +39,12 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
 
     def ssm(params):
         rates = -jnp.exp(params["log_rate"])
-        A, b = sx.bilinear_step(sx.diag(rates), params["b"], dt)
-        return sx.lti_ssm(A, b, params["c"], length=L, d=params["d"])
+        A, b = stx.bilinear_step(stx.diag(rates), params["b"], dt)
+        return stx.lti_ssm(A, b, params["c"], length=L, d=params["d"])
 
 
     def loss(params):
-        return jnp.mean((sx.compute(ssm(params) @ u).value - target) ** 2)
+        return jnp.mean((stx.compute(ssm(params) @ u).value - target) ** 2)
 
 
     params = {
@@ -62,8 +62,8 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     print(f"loss {before:.1e} -> {loss(params):.1e}")
 
     K = ssm(params)
-    y = sx.compute(K @ u).unwrap()
-    recovered = sx.unwrap(sx.compute(sx.solve(K, y)))  # the input, from the output
+    y = stx.compute(K @ u).unwrap()
+    recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
     ```
 
     ```text
@@ -96,7 +96,7 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     from flax import nnx
     from scipy.signal import fftconvolve
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(0)
@@ -116,11 +116,11 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
 
         def operator(self, length):
             rates = -jnp.exp(self.log_rate[...])
-            A, b = sx.bilinear_step(sx.diag(rates), self.b[...], dt)
-            return sx.lti_ssm(A, b, self.c[...], length=length, d=self.d[...])
+            A, b = stx.bilinear_step(stx.diag(rates), self.b[...], dt)
+            return stx.lti_ssm(A, b, self.c[...], length=length, d=self.d[...])
 
         def __call__(self, u):
-            return sx.compute(self.operator(u.shape[0]) @ u).value
+            return stx.compute(self.operator(u.shape[0]) @ u).value
 
 
     def loss(model):
@@ -140,8 +140,8 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     print(f"loss {before:.1e} -> {loss(model):.1e}")
 
     K = model.operator(L)
-    y = sx.compute(K @ u).unwrap()
-    recovered = sx.unwrap(sx.compute(sx.solve(K, y)))  # the input, from the output
+    y = stx.compute(K @ u).unwrap()
+    recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
     ```
 
     ```text
@@ -174,7 +174,7 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     import optax
     from scipy.signal import fftconvolve
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(0)
@@ -196,11 +196,11 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
             self.d = self.param("d", nn.initializers.zeros, (), jnp.float64)
 
         def operator(self, length):
-            A, b = sx.bilinear_step(sx.diag(-jnp.exp(self.log_rate)), self.b, dt)
-            return sx.lti_ssm(A, b, self.c, length=length, d=self.d)
+            A, b = stx.bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
+            return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
 
         def __call__(self, u):
-            return sx.compute(self.operator(u.shape[0]) @ u).value
+            return stx.compute(self.operator(u.shape[0]) @ u).value
 
 
     model = SSMLayer(N)
@@ -220,8 +220,8 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     print(f"loss {before:.1e} -> {loss(params):.1e}")
 
     K = model.apply({"params": params}, L, method=SSMLayer.operator)
-    y = sx.compute(K @ u).unwrap()
-    recovered = sx.unwrap(sx.compute(sx.solve(K, y)))  # the input, from the output
+    y = stx.compute(K @ u).unwrap()
+    recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
     ```
 
     ```text
@@ -254,7 +254,7 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     import optax
     from scipy.signal import fftconvolve
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(0)
@@ -276,11 +276,11 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
             self.b, self.c, self.d = jnp.ones(state_size), jnp.zeros(state_size), jnp.zeros(())
 
         def operator(self, length):
-            A, b = sx.bilinear_step(sx.diag(-jnp.exp(self.log_rate)), self.b, dt)
-            return sx.lti_ssm(A, b, self.c, length=length, d=self.d)
+            A, b = stx.bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
+            return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
 
         def __call__(self, u):
-            return sx.compute(self.operator(u.shape[0]) @ u).value
+            return stx.compute(self.operator(u.shape[0]) @ u).value
 
 
     def loss(model):
@@ -301,8 +301,8 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     print(f"loss {before:.1e} -> {loss(model):.1e}")
 
     K = model.operator(L)
-    y = sx.compute(K @ u).unwrap()
-    recovered = sx.unwrap(sx.compute(sx.solve(K, y)))  # the input, from the output
+    y = stx.compute(K @ u).unwrap()
+    recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
     ```
 
     ```text
@@ -332,7 +332,7 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
     import torch
     from scipy.signal import fftconvolve
 
-    import structax as sx
+    import structax as stx
 
     rng = np.random.default_rng(0)
     N, L, dt = 16, 512, 0.01  # state size, sequence length, time step
@@ -353,11 +353,11 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
             self.d = torch.nn.Parameter(torch.zeros((), dtype=torch.float64))
 
         def operator(self, length):
-            A, b = sx.bilinear_step(sx.diag(-self.log_rate.exp()), self.b, dt)
-            return sx.lti_ssm(A, b, self.c, length=length, d=self.d)
+            A, b = stx.bilinear_step(stx.diag(-self.log_rate.exp()), self.b, dt)
+            return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
 
         def forward(self, u):
-            return sx.compute(self.operator(u.shape[0]) @ u).value
+            return stx.compute(self.operator(u.shape[0]) @ u).value
 
 
     model = SSMLayer(N)
@@ -372,8 +372,8 @@ applied to a matrix of sequences, and `sx.solve` for the inverse layer.
 
     with torch.no_grad():
         K = model.operator(L)
-        y = sx.compute(K @ u).unwrap()
-        recovered = sx.unwrap(sx.compute(sx.solve(K, y)))  # the input, from the output
+        y = stx.compute(K @ u).unwrap()
+        recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
     ```
 
     ```text
@@ -411,14 +411,14 @@ The plans depend only on the structure, so a stand-in with the same shapes shows
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 N, L = 16, 4096
-A, b = sx.bilinear_step(sx.diag(-np.ones(N)), np.ones(N), 0.01)
-K = sx.lti_ssm(A, b, np.ones(N), length=L, d=0.0)
+A, b = stx.bilinear_step(stx.diag(-np.ones(N)), np.ones(N), 0.01)
+K = stx.lti_ssm(A, b, np.ones(N), length=L, d=0.0)
 u = np.ones((L, 4))
-print(sx.explain(K @ u, names={K: "K"}, brief=True))
-print(sx.explain(sx.solve(K, u), names={K: "K"}, brief=True))
+print(stx.explain(K @ u, names={K: "K"}, brief=True))
+print(stx.explain(stx.solve(K, u), names={K: "K"}, brief=True))
 ```
 
 ```text
@@ -450,7 +450,7 @@ the layer becomes a causal Toeplitz operator without running the recurrence.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(92)
@@ -460,15 +460,15 @@ u, v = rng.normal(scale=0.1, size=(2, n))
 b, c = rng.normal(size=(2, n))
 x = rng.normal(size=length)
 
-transition = sx.diag(lam) - sx.low_rank(u[:, None], v[:, None])
+transition = stx.diag(lam) - stx.low_rank(u[:, None], v[:, None])
 tail = c
 for _ in range(length):
     tail = lam * tail - v * (u @ tail)  # (Aᵀ)ᴸ c
 c_tilde = c - tail
-layer = sx.lti_ssm(transition, b, length=length, d=d, c_tilde=c_tilde)
+layer = stx.lti_ssm(transition, b, length=length, d=d, c_tilde=c_tilde)
 query = layer @ x
-print(sx.explain(query, limits=sx.Limits(form=0), names={layer: "K"}, brief=True))
-y = sx.compute(query, limits=sx.Limits(form=0)).unwrap()
+print(stx.explain(query, limits=stx.Limits(form=0), names={layer: "K"}, brief=True))
+y = stx.compute(query, limits=stx.Limits(form=0)).unwrap()
 ```
 
 ```text
@@ -490,9 +490,9 @@ apply(K, y)
 
     # The same transfer function: Woodbury on each resolvent, grouped as a Cauchy-like action.
     roots = np.exp(2j * np.pi * np.arange(length) / length)
-    cauchy = sx.cauchy_like(roots, lam, np.ones((length, 1)), np.ones((n, 1)))
+    cauchy = stx.cauchy_like(roots, lam, np.ones((length, 1)), np.ones((n, 1)))
     products = np.column_stack([c_tilde * b, c_tilde * u, v * b, v * u])
-    cb, cu, vb, vu = sx.compute(cauchy @ products, limits=sx.Limits(form=0)).unwrap().T
+    cb, cu, vb, vu = stx.compute(cauchy @ products, limits=stx.Limits(form=0)).unwrap().T
     impulse = np.fft.ifft(roots * (cb - cu * vb / (1 + vu)) + d).real
     np.testing.assert_allclose(np.convolve(impulse, x)[:length], expected, atol=1e-12)
     ```
@@ -500,7 +500,7 @@ apply(K, y)
 ### Time-varying transitions
 
 When the transition, input and output vectors change at every step, as in selective
-state-space models such as Mamba, the layer is `sx.causal_ssm`. It is a semiseparable
+state-space models such as Mamba, the layer is `stx.causal_ssm`. It is a semiseparable
 lower triangular operator, applied and inverted by recurrences. The inverse has
 transitions (I − B_k C_kᵀ / (C_k·B_k + D)) A_k, and is accurate when products of these
 stay bounded.
@@ -509,24 +509,24 @@ stay bounded.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
 N, L = 4, 4096  # state size, sequence length
 A = np.exp(-rng.uniform(0.01, 0.5, size=(L, N)))  # one diagonal transition per step
 B, C, D = rng.normal(size=(L, N)) / 2, rng.normal(size=(L, N)) / 2, 1.0
-K = sx.causal_ssm(A, B, C, D)
+K = stx.causal_ssm(A, B, C, D)
 u = rng.normal(size=L)
 
-y = sx.compute(K @ u).unwrap()
-recovered = sx.compute(sx.solve(K, y)).unwrap()
-print(sx.explain(K @ u, names={K: "K"}, brief=True))
-print(sx.explain(sx.solve(K, y), names={K: "K"}, brief=True))
+y = stx.compute(K @ u).unwrap()
+recovered = stx.compute(stx.solve(K, y)).unwrap()
+print(stx.explain(K @ u, names={K: "K"}, brief=True))
+print(stx.explain(stx.solve(K, y), names={K: "K"}, brief=True))
 
-chunked = sx.causal_ssm(A, B, C, D, chunk_size=128)  # blocks of 128 steps
-recovered_by_chunks = sx.compute(sx.solve(chunked, y)).unwrap()
-print(sx.explain(sx.solve(chunked, y), names={chunked: "K"}, brief=True))
+chunked = stx.causal_ssm(A, B, C, D, chunk_size=128)  # blocks of 128 steps
+recovered_by_chunks = stx.compute(stx.solve(chunked, y)).unwrap()
+print(stx.explain(stx.solve(chunked, y), names={chunked: "K"}, brief=True))
 ```
 
 ```text

@@ -8,7 +8,7 @@ import pytest
 import scipy.linalg as sla
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.operators import toeplitz
 from structax.queries import lstsq, svdvals
 
@@ -33,33 +33,33 @@ tall = rng.standard_normal((60, n))
 
 def action(matrix, *properties):
     """A map known only by its action, so that no direct method applies."""
-    return sx.linear(lambda x, m: m @ x, matrix.shape, matrix.dtype, *properties, inputs=(matrix,))
+    return stx.linear(lambda x, m: m @ x, matrix.shape, matrix.dtype, *properties, inputs=(matrix,))
 
 
 def test_gmres_solves_a_nonsymmetric_system():
     y = rng.standard_normal(n)
-    x = sx.compute(sx.solve(action(general), y, method=sx.GMRES(rtol=1e-12)))
+    x = stx.compute(stx.solve(action(general), y, method=stx.GMRES(rtol=1e-12)))
     assert x.ok and np.allclose(x.value, np.linalg.solve(general, y))
 
 
 def test_lsmr_solves_least_squares():
     b = rng.standard_normal(60)
-    x = sx.compute(lstsq(action(tall), b, method=sx.LSMR(rtol=1e-12, max_iterations=400)))
+    x = stx.compute(lstsq(action(tall), b, method=stx.LSMR(rtol=1e-12, max_iterations=400)))
     assert x.ok and np.allclose(x.value, np.linalg.lstsq(tall, b, rcond=None)[0], atol=1e-8)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", [sx.Lanczos(rtol=1e-10), sx.LOBPCG(rtol=1e-8)])
+@pytest.mark.parametrize("method", [stx.Lanczos(rtol=1e-10), stx.LOBPCG(rtol=1e-8)])
 def test_extreme_eigenvalues(method):
-    values = sx.compute(
-        sx.eigvals(action(symmetric, sx.hermitian), k=3, method=method, key=jax.random.key(0))
+    values = stx.compute(
+        stx.eigvals(action(symmetric, stx.hermitian), k=3, method=method, key=jax.random.key(0))
     ).value
     assert np.allclose(np.sort(values), np.linalg.eigvalsh(symmetric)[-3:], rtol=1e-6)
 
 
 def test_largest_singular_values_by_lanczos():
-    values = sx.compute(
-        svdvals(action(tall), k=2, method=sx.Lanczos(rtol=1e-10), key=jax.random.key(1))
+    values = stx.compute(
+        svdvals(action(tall), k=2, method=stx.Lanczos(rtol=1e-10), key=jax.random.key(1))
     ).value
     assert np.allclose(values, np.linalg.svd(tall, compute_uv=False)[:2], rtol=1e-6)
 
@@ -71,27 +71,27 @@ def test_jacobian_gram_spectrum_uses_singular_values_and_lanczos_respects_the_fo
     def residual(x, weights):
         return jnp.sin(weights @ x)
 
-    j = sx.jacobian(residual, point, features)
+    j = stx.jacobian(residual, point, features)
     gram = j @ j.H
     singular = np.linalg.svd(jax.jacfwd(residual)(point, features), compute_uv=False)
-    full = sx.eigvals(gram)
-    exact = sx.plan(full, limits=sx.Limits(form=features.size))
+    full = stx.eigvals(gram)
+    exact = stx.plan(full, limits=stx.Limits(form=features.size))
     assert "eigvals_gram" in exact.explain()
     answer = exact(full)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.r_[np.zeros(3), singular[::-1] ** 2], rtol=1e-11)
 
-    matrix_free = sx.Limits(form=0)
-    for query in (full, sx.svdvals(j)):
-        with pytest.raises(sx.PlanningError):
-            sx.plan(query, limits=matrix_free)
-    method = sx.Lanczos(rtol=1e-10)
+    matrix_free = stx.Limits(form=0)
+    for query in (full, stx.svdvals(j)):
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query, limits=matrix_free)
+    method = stx.Lanczos(rtol=1e-10)
     key = jax.random.key(5)
     queries = (
-        sx.eigvals(gram, k=2, method=method, key=key),
-        sx.svdvals(j, k=2, method=method, key=key),
+        stx.eigvals(gram, k=2, method=method, key=key),
+        stx.svdvals(j, k=2, method=method, key=key),
     )
-    plan = sx.plan(queries, limits=matrix_free)
+    plan = stx.plan(queries, limits=matrix_free)
     text = plan.explain()
     assert "lanczos_eigenvalues" in text and "lanczos_singular_values" in text
     eigenvalues, values = plan(queries)
@@ -103,13 +103,13 @@ def test_jacobian_gram_spectrum_uses_singular_values_and_lanczos_respects_the_fo
 def test_automatic_preconditioner_for_a_toeplitz_system():
     column = 1.0 / (1.0 + np.arange(64)) ** 2
     column[0] += 1.0
-    T = toeplitz(column, sx.positive_definite)
+    T = toeplitz(column, stx.positive_definite)
     y = rng.standard_normal(64)
-    query = sx.solve(T, y, method=sx.CG(rtol=1e-12))
-    x = sx.compute(query)
+    query = stx.solve(T, y, method=stx.CG(rtol=1e-12))
+    x = stx.compute(query)
     assert x.ok and np.allclose(x.value, np.linalg.solve(sla.toeplitz(column), y))
-    assert "chan" in sx.explain(query)
-    unpreconditioned = sx.compute(sx.solve(T, y, method=sx.CG(rtol=1e-12, preconditioner=None)))
+    assert "chan" in stx.explain(query)
+    unpreconditioned = stx.compute(stx.solve(T, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
     assert x.diagnostics.iterations.max() < unpreconditioned.diagnostics.iterations.max()
 
 
@@ -117,8 +117,8 @@ def test_gradient_through_gmres():
     y = rng.standard_normal(n)
 
     def loss(scale):
-        operator = sx.dense(general) + scale * sx.identity(n)
-        return y @ sx.compute(sx.solve(operator, y, method=sx.GMRES(rtol=1e-12))).value
+        operator = stx.dense(general) + scale * stx.identity(n)
+        return y @ stx.compute(stx.solve(operator, y, method=stx.GMRES(rtol=1e-12))).value
 
     def dense_loss(scale):
         return y @ np.linalg.solve(general + scale * np.eye(n), y)
@@ -129,7 +129,7 @@ def test_gradient_through_gmres():
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("method", [sx.Lanczos(rtol=1e-10), sx.LOBPCG(rtol=1e-8)]))
+    *representative_cases(("method", [stx.Lanczos(rtol=1e-10), stx.LOBPCG(rtol=1e-8)]))
 )
 def test_extreme_eigenvalues_smoke(method):
     test_extreme_eigenvalues(method)

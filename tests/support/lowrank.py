@@ -1,6 +1,6 @@
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 
 def problem(n, k):
@@ -11,5 +11,5 @@ def problem(n, k):
 
 
 def operator(diagonal, factors):
-    base = sx.diag(diagonal, sx.positive_definite)
-    return sum((sx.low_rank(factors[:, i : i + 1]) for i in range(factors.shape[1])), base)
+    base = stx.diag(diagonal, stx.positive_definite)
+    return sum((stx.low_rank(factors[:, i : i + 1]) for i in range(factors.shape[1])), base)

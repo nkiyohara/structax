@@ -13,9 +13,9 @@ smoothed means, the marginal variances, the log determinant and posterior draws 
 then queries on $J$. Asked for together, they share one block Cholesky factor, and they
 agree with the Rauch–Tung–Striebel smoother.
 
-**You'll use:** `sx.block_tridiagonal` and joint queries
+**You'll use:** `stx.block_tridiagonal` and joint queries
 ([Operators and queries](../guide/operators-and-queries.md)), shared factors in
-`sx.explain` ([Planning and limits](../guide/planning-and-limits.md)), and `jax.grad`
+`stx.explain` ([Planning and limits](../guide/planning-and-limits.md)), and `jax.grad`
 through a log likelihood ([Derivatives](../guide/derivatives.md)).
 
 ## The smoother as four queries
@@ -27,7 +27,7 @@ $n = 2000$ steps: $J$ has $8000$ rows and $2000$ diagonal blocks of size $4 \tim
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -47,13 +47,13 @@ diag[0] += np.linalg.inv(P0) - Qi
 diag[-1] -= A.T @ Qi @ A
 diag = (diag + diag.transpose(0, 2, 1)) / 2  # symmetric to the last bit, as promised
 lower = np.repeat((-Qi @ A)[None], n - 1, axis=0)
-J = sx.block_tridiagonal(diag, lower, sx.positive_definite, upper=None)
+J = stx.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
 b = (y @ Ri @ H).reshape(-1)
 key = jax.random.key(1)
 
-queries = sx.solve(J, b), sx.diagonal(sx.inv(J)), sx.logdet(J), sx.sample(sx.inv(J), key)
-mean, variance, logdet, draw = (result.unwrap() for result in sx.compute(queries))
-print(sx.explain(queries, names={J: "J"}, brief=True))
+queries = stx.solve(J, b), stx.diagonal(stx.inv(J)), stx.logdet(J), stx.sample(stx.inv(J), key)
+mean, variance, logdet, draw = (result.unwrap() for result in stx.compute(queries))
+print(stx.explain(queries, names={J: "J"}, brief=True))
 ```
 
 ```text
@@ -135,7 +135,7 @@ not derive the filter.
 The prior part of $J$ is $L^\top \Lambda L$, where $\Lambda$ is block diagonal with
 $P_0^{-1}$ and $Q^{-1}$, and $L$ maps the states to their innovations
 $x_t - A x_{t-1}$. $L$ is block lower bidiagonal, with $I$ on the diagonal and $-A$
-below it, and `sx.block_bidiagonal` builds it directly; solving with $L$ runs the model
+below it, and `stx.block_bidiagonal` builds it directly; solving with $L$ runs the model
 forward. Its blocks may also be structured operators, such as `diag + low_rank`
 ([Operators and queries](../guide/operators-and-queries.md#a-block-bidiagonal-operator-with-structured-blocks)).
 
@@ -151,7 +151,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -165,11 +165,11 @@ def log_likelihood(q):
     diag = jnp.tile((jnp.eye(d) + A.T @ A) / q + H.T @ H / r, (n, 1, 1))
     diag = diag.at[0].add(jnp.eye(d) - jnp.eye(d) / q).at[-1].add(-A.T @ A / q)
     diag = (diag + diag.transpose(0, 2, 1)) / 2
-    J = sx.block_tridiagonal(
-        diag, jnp.tile(-A / q, (n - 1, 1, 1)), sx.positive_definite, upper=None
+    J = stx.block_tridiagonal(
+        diag, jnp.tile(-A / q, (n - 1, 1, 1)), stx.positive_definite, upper=None
     )
     b = (y @ H).reshape(-1) / r
-    x, logdet = sx.compute((sx.solve(J, b), sx.logdet(J)))
+    x, logdet = stx.compute((stx.solve(J, b), stx.logdet(J)))
     quadratic = jnp.sum(y**2) / r - b @ x.value
     logdets = (n - 1) * d * jnp.log(q) + n * m * jnp.log(r) + logdet.value
     return -(quadratic + logdets + n * m * jnp.log(2 * jnp.pi)) / 2

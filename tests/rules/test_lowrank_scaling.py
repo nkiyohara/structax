@@ -7,7 +7,7 @@ import pytest
 from support.cases import representative_cases
 from support.lowrank import operator, problem
 
-import structax as sx
+import structax as stx
 from structax.ir import Builder, Value
 from structax.planner.search import _Search
 from structax.queries import LogDet
@@ -68,10 +68,10 @@ def expansions(monkeypatch):
 def test_grouped_solve_and_logdet(n, k, expansions):
     diagonal, factors, rhs = problem(n, k)
     matrix = operator(diagonal, factors)
-    queries = (sx.solve(matrix, rhs), sx.logdet(matrix))
+    queries = (stx.solve(matrix, rhs), stx.logdet(matrix))
     reference = np.diag(diagonal) + factors @ factors.T
 
-    default = sx.plan(queries)
+    default = stx.plan(queries)
     assert len(expansions) < 220 * k + 150
     assert all(rows * cols <= n for _, (rows, cols) in factorizations(default))
     check_answers(default, queries, reference, rhs)
@@ -80,7 +80,7 @@ def test_grouped_solve_and_logdet(n, k, expansions):
     plan = default
     if k**2 > n:
         expansions.clear()
-        plan = sx.plan(queries, limits=sx.Limits(form=k**2))
+        plan = stx.plan(queries, limits=stx.Limits(form=k**2))
         assert len(expansions) < 250 * k + 3 * k**2 + 150
     assert factorizations(plan) == [("cholesky", (k, k))]
     assert "[shared by solve(K, y), logdet(K)]" in plan.explain()
@@ -95,8 +95,8 @@ def test_grouped_solve_and_logdet(n, k, expansions):
 def test_canonical_peeling_when_the_group_does_not_fit(n, k, form, expansions):
     diagonal, factors, rhs = problem(n, k)
     matrix = operator(diagonal, factors)
-    queries = (sx.solve(matrix, rhs), sx.logdet(matrix))
-    plan = sx.plan(queries, limits=sx.Limits(form=form))
+    queries = (stx.solve(matrix, rhs), stx.logdet(matrix))
+    plan = stx.plan(queries, limits=stx.Limits(form=form))
     assert len(expansions) < 200 * k
     assert all(rows * cols <= form for _, (rows, cols) in factorizations(plan))
     assert len(factorizations(plan)) <= k
@@ -116,21 +116,21 @@ def test_canonical_peeling_when_the_group_does_not_fit(n, k, form, expansions):
 
 
 def test_canonical_choices_keep_kronecker_and_selection_updates():
-    base = sx.identity(12)
+    base = stx.identity(12)
     u = np.linspace(0.1, 0.5, 12)[:, None]
-    v = sx.low_rank(u[::-1].copy())
-    grid = sx.kron(sx.low_rank(u[:3]), sx.diag(np.arange(1.0, 5.0), sx.positive_definite))
-    other = sx.kron(sx.diag(np.arange(1.0, 4.0)), sx.diag(np.arange(1.0, 5.0)))
-    picks = sx.select(np.array([1, 3]), 12)
-    selected = picks.H @ sx.diag(np.array([0.2, 0.3])) @ picks
-    matrix = base + grid + sx.low_rank(u) + other + v + selected
+    v = stx.low_rank(u[::-1].copy())
+    grid = stx.kron(stx.low_rank(u[:3]), stx.diag(np.arange(1.0, 5.0), stx.positive_definite))
+    other = stx.kron(stx.diag(np.arange(1.0, 4.0)), stx.diag(np.arange(1.0, 5.0)))
+    picks = stx.select(np.array([1, 3]), 12)
+    selected = picks.H @ stx.diag(np.array([0.2, 0.3])) @ picks
+    matrix = base + grid + stx.low_rank(u) + other + v + selected
     assert [choice for _, choice in lowrank_choices(matrix)] == [(1, 2, 4, 5), 1, 4, 5]
 
     # A Kronecker base is still available when the ordinary update is peeled.
     matrix = grid + other + v
     assert [choice for _, choice in lowrank_choices(matrix)] == [(0, 2), 0, 2]
-    query = sx.solve(matrix, np.ones(12))
-    plan = sx.plan(query, limits=sx.Limits(form=16))
+    query = stx.solve(matrix, np.ones(12))
+    plan = stx.plan(query, limits=stx.Limits(form=16))
     result = plan(query)
     assert result.ok
     reference = (
@@ -143,11 +143,11 @@ def test_canonical_choices_keep_kronecker_and_selection_updates():
 def test_grouped_rectangular_kronecker_update():
     diagonal, factors, rhs = problem(12, 5)
     first, second = factors[:2, :4], factors[:6, :3]
-    grid = sx.kron(sx.dense(first), sx.dense(second))
+    grid = stx.kron(stx.dense(first), stx.dense(second))
     vector = factors[:, 4:]
-    matrix = sx.diag(diagonal) + grid + sx.low_rank(vector)
-    queries = sx.solve(matrix, rhs), sx.slogdet(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=49))
+    matrix = stx.diag(diagonal) + grid + stx.low_rank(vector)
+    queries = stx.solve(matrix, rhs), stx.slogdet(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=49))
     reference = np.diag(diagonal) + np.kron(first, second) + vector @ vector.T
     assert factorizations(plan) == [("lu", (7, 7))]
     check_answers(plan, queries, reference, rhs)
@@ -157,11 +157,11 @@ def test_grouped_selection_and_dense_update():
     diagonal, factors, rhs = problem(12, 1)
     indices = np.array([2, 9])
     entries = np.array([0.4, 0.7])
-    picks = sx.select(indices, diagonal.size)
-    selected = picks.H @ sx.diag(entries, sx.positive_definite) @ picks
+    picks = stx.select(indices, diagonal.size)
+    selected = picks.H @ stx.diag(entries, stx.positive_definite) @ picks
     matrix = operator(diagonal, factors) + 0.8 * selected
-    queries = sx.solve(matrix, rhs), sx.logdet(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=9))
+    queries = stx.solve(matrix, rhs), stx.logdet(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=9))
     reference = np.diag(diagonal) + factors @ factors.T
     reference[indices, indices] += 0.8 * entries
     check_answers(plan, queries, reference, rhs)
@@ -176,7 +176,7 @@ def test_grouped_selection_and_dense_update():
         replace(woodbury, choices=lambda a: grouped(a.operand)),
         replace(logdet_lowrank_update, choices=grouped),
     )
-    plan = sx.plan(queries, limits=sx.Limits(form=9), rules=rules)
+    plan = stx.plan(queries, limits=stx.Limits(form=9), rules=rules)
     assert factorizations(plan) == [("cholesky", (3, 3))]
     check_answers(plan, queries, reference, rhs)
 
@@ -186,10 +186,10 @@ def test_grouped_rectangular_middle_and_complex_weight():
     u, v, x, y = factors[:, :2], factors[:, 2:4], factors[:, 4:5], factors[:, 5:]
     c = np.array([[0.3, -0.4]])
     w = 0.6 + 0.2j
-    matrix = sx.diag(diagonal) + w * (sx.dense(x) @ sx.dense(c) @ sx.dense(y).H)
-    matrix -= 0.2 * sx.low_rank(u, v)
-    queries = sx.solve(matrix, rhs), sx.slogdet(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=9))
+    matrix = stx.diag(diagonal) + w * (stx.dense(x) @ stx.dense(c) @ stx.dense(y).H)
+    matrix -= 0.2 * stx.low_rank(u, v)
+    queries = stx.solve(matrix, rhs), stx.slogdet(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=9))
     reference = np.diag(diagonal) + w * (x @ c @ y.T) - 0.2 * (u @ v.T)
     assert factorizations(plan) == [("lu", (3, 3))]
     check_answers(plan, queries, reference, rhs)
@@ -199,13 +199,13 @@ def test_grouping_keeps_dynamic_weights_symbolic():
     diagonal, factors, _ = problem(12, 3)
     inner = Value((), np.dtype("float64"))
     outer = Value((), np.dtype("float64"))
-    middle = sx.identity(2) + sx.diag(np.array([0.3, 0.4])) * inner
-    basis = sx.dense(factors[:, :2])
-    matrix = sx.diag(diagonal) + (basis @ middle @ basis.H) * outer
-    matrix += sx.low_rank(factors[:, 2:])
+    middle = stx.identity(2) + stx.diag(np.array([0.3, 0.4])) * inner
+    basis = stx.dense(factors[:, :2])
+    matrix = stx.diag(diagonal) + (basis @ middle @ basis.H) * outer
+    matrix += stx.low_rank(factors[:, 2:])
     with Builder((inner, outer)) as builder:
         _, _, center, _, _ = weighted_lowrank_parts(matrix, (1, 2))
-        assert len(tuple(woodbury.body(sx.inv(matrix), choice=(1, 2)))) == 1
+        assert len(tuple(woodbury.body(stx.inv(matrix), choice=(1, 2)))) == 1
     assert not builder.body
     assert center.blocks[0].factors[0].weights == (outer,)
     assert center.blocks[0].factors[1] is middle
@@ -214,19 +214,19 @@ def test_grouping_keeps_dynamic_weights_symbolic():
 def test_indefinite_grouped_update_violates_logdet():
     diagonal = np.linspace(1.0, 2.0, 12)
     u, v = np.eye(12, 2).T
-    matrix = sx.diag(diagonal, sx.positive_definite) - 2 * sx.low_rank(u[:, None])
-    matrix -= 0.1 * sx.low_rank(v[:, None])
-    limits = sx.Limits(form=4)
-    logdet = sx.logdet(matrix)
-    plan = sx.plan(logdet, limits=limits)
+    matrix = stx.diag(diagonal, stx.positive_definite) - 2 * stx.low_rank(u[:, None])
+    matrix -= 0.1 * stx.low_rank(v[:, None])
+    limits = stx.Limits(form=4)
+    logdet = stx.logdet(matrix)
+    plan = stx.plan(logdet, limits=limits)
     assert "grouped update" in plan.explain()
     result = plan(logdet)
-    assert int(result.status) == int(sx.Status.VIOLATED)
+    assert int(result.status) == int(stx.Status.VIOLATED)
     assert np.isnan(result.value)
 
     rhs = np.ones_like(diagonal)
-    queries = sx.solve(matrix, rhs), sx.slogdet(matrix)
-    plan = sx.plan(queries, limits=limits)
+    queries = stx.solve(matrix, rhs), stx.slogdet(matrix)
+    plan = stx.plan(queries, limits=limits)
     reference = np.diag(diagonal) - 2 * np.outer(u, u) - 0.1 * np.outer(v, v)
     check_answers(plan, queries, reference, rhs)
 
@@ -242,11 +242,11 @@ def test_grouped_jit_grad_and_jvp_smoke():
 
 def _check_grouped_jit_grad_and_jvp(n, rank):
     diagonal, factors, rhs = map(jnp.asarray, problem(n, rank))
-    limits = sx.Limits(form=rank**2)
+    limits = stx.Limits(form=rank**2)
 
     def structured(u):
         matrix = operator(diagonal, u)
-        x, determinant = sx.compute((sx.solve(matrix, rhs), sx.logdet(matrix)), limits=limits)
+        x, determinant = stx.compute((stx.solve(matrix, rhs), stx.logdet(matrix)), limits=limits)
         return jnp.vdot(rhs, x.value) + determinant.value
 
     def dense(u):
@@ -267,8 +267,8 @@ def test_grouped_torch_cpu():
     torch = pytest.importorskip("torch")
     diagonal, factors, rhs = problem(12, 4)
     matrix = operator(torch.from_numpy(diagonal), torch.from_numpy(factors))
-    queries = sx.solve(matrix, torch.from_numpy(rhs)), sx.logdet(matrix)
-    plan = sx.plan(queries, limits=sx.Limits(form=16))
+    queries = stx.solve(matrix, torch.from_numpy(rhs)), stx.logdet(matrix)
+    plan = stx.plan(queries, limits=stx.Limits(form=16))
     assert factorizations(plan) == [("cholesky", (4, 4))]
     check_answers(plan, queries, np.diag(diagonal) + factors @ factors.T, rhs)
 

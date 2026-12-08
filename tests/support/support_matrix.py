@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 
 DTYPES = ("float32", "float64", "complex64", "complex128")
 
@@ -112,7 +112,7 @@ def _block_matrix(a, b):
 
 def _problem(backend, dtype, case, *, scale=None, rhs=None):
     d, lower, upper = _band_data(dtype)
-    spd = sx.positive_definite
+    spd = stx.positive_definite
 
     def array(value):
         value = backend.array(value, dtype)
@@ -125,51 +125,51 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
         # Include a second off-diagonal so this is a stored dense problem.
         hermitian[2, 0] = _entries(dtype, 0.25, 0.125)
         hermitian[0, 2] = hermitian[2, 0].conj()
-        operator, reference = sx.dense(array(hermitian), spd), hermitian
+        operator, reference = stx.dense(array(hermitian), spd), hermitian
     elif case == "dense_lu":
-        operator, reference = sx.dense(array(matrix)), matrix
+        operator, reference = stx.dense(array(matrix)), matrix
     elif case == "diagonal":
-        operator, reference = sx.diag(array(d)), np.diag(d)
+        operator, reference = stx.diag(array(d)), np.diag(d)
     elif case == "triangular":
-        operator, reference = sx.triangular(array(matrix)), np.tril(matrix)
+        operator, reference = stx.triangular(array(matrix)), np.tril(matrix)
     elif case == "banded_cholesky":
         operator, reference = (
-            sx.banded((array(lower), array(d), array(lower.conj())), (-1, 0, 1), spd),
+            stx.banded((array(lower), array(d), array(lower.conj())), (-1, 0, 1), spd),
             hermitian,
         )
     elif case == "banded_lu":
-        operator, reference = sx.banded((array(lower), array(d), array(upper)), (-1, 0, 1)), matrix
+        operator, reference = stx.banded((array(lower), array(d), array(upper)), (-1, 0, 1)), matrix
     elif case == "toeplitz":
         column = _entries(dtype, [4, 0.25, -0.5, 0.125], [0, 0.5, 0.125, -0.25])
         offsets = np.arange(len(column))[:, None] - np.arange(len(column))
         reference = np.where(offsets < 0, column[-offsets].conj(), column[offsets])
-        operator = sx.toeplitz(array(column), spd)
+        operator = stx.toeplitz(array(column), spd)
     elif case in ("circulant", "kronecker_sum"):
         column = _entries(dtype, [3, -0.25, -0.25], [0, -0.5, 0.5])
         offsets = (np.arange(len(column))[:, None] - np.arange(len(column))) % len(column)
-        operator, reference = sx.circulant(array(column), spd), column[offsets]
+        operator, reference = stx.circulant(array(column), spd), column[offsets]
         if case == "kronecker_sum":
-            operator = sx.kron(sx.dense(array(hermitian), spd), sx.identity(len(column))) + sx.kron(
-                sx.identity(len(d)), operator
-            )
+            operator = stx.kron(
+                stx.dense(array(hermitian), spd), stx.identity(len(column))
+            ) + stx.kron(stx.identity(len(d)), operator)
             reference = np.kron(hermitian, np.eye(len(column))) + np.kron(np.eye(len(d)), reference)
     elif case == "woodbury":
         u = _entries(dtype, [[0.5], [1], [-0.5], [0.25]], [[1], [0], [0.25], [-0.5]])
-        operator = sx.diag(array(d), spd) + sx.low_rank(array(u))
+        operator = stx.diag(array(d), spd) + stx.low_rank(array(u))
         reference = np.diag(_wide(d)) + _wide(u) @ _wide(u).conj().T
     elif case == "block_diagonal":
-        operator = sx.block_diag(sx.diag(array(d)), sx.triangular(array(matrix)))
+        operator = stx.block_diag(stx.diag(array(d)), stx.triangular(array(matrix)))
         reference = _block_matrix(np.diag(d), np.tril(matrix))
     elif case == "stack":
         blocks = np.stack((matrix, matrix.T * 2))
-        operator = sx.direct_sum(sx.dense, array(blocks))
+        operator = stx.direct_sum(stx.dense, array(blocks))
         reference = _block_matrix(*blocks)
     else:
         is_cg = case == "sparse_cg"
         reference = hermitian if is_cg else matrix
         rows, cols = np.nonzero(reference)
         props = (spd,) if is_cg else ()
-        operator = sx.sparse(
+        operator = stx.sparse(
             array(reference[rows, cols]),
             backend.array(rows, "int32"),
             backend.array(cols, "int32"),
@@ -177,10 +177,10 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
             *props,
         )
         options = dict(rtol=16 * float(np.finfo(dtype).eps), max_iterations=12, preconditioner=None)
-        method = sx.CG(**options) if is_cg else sx.GMRES(restart=len(d), **options)
+        method = stx.CG(**options) if is_cg else stx.GMRES(restart=len(d), **options)
     vector = _rhs(dtype, len(reference))
     rhs = backend.array(vector, dtype) if rhs is None else rhs
-    return sx.solve(operator, rhs, method=method), _wide(reference), _wide(vector)
+    return stx.solve(operator, rhs, method=method), _wide(reference), _wide(vector)
 
 
 def _close(actual, expected, dtype, *, eps_multiple=64):
@@ -199,7 +199,7 @@ def _value(result, backend, dtype):
 
 def _transform_problem(backend, dtype, case):
     query, matrix, rhs = _problem(backend, dtype, case)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(form=0))
 
     def request(scale, vector):
         queries, _, _ = _problem(backend, dtype, case, scale=scale, rhs=vector)
@@ -217,12 +217,12 @@ def _exported_solve(dtype):
     from jax import export
 
     def query(d, b):
-        return sx.solve(sx.diag(d), b)
+        return stx.solve(stx.diag(d), b)
 
     d = jnp.array([2, 4], dtype=dtype)
     b = jnp.asarray(_rhs(dtype, 2))
     inputs = d, b
-    plan = sx.plan(query(*inputs))
+    plan = stx.plan(query(*inputs))
 
     def run(d, b):
         return plan(query(d, b))

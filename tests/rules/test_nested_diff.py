@@ -7,7 +7,7 @@ import pytest
 from jax.scipy.linalg import expm
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.ir import Region
 
@@ -55,12 +55,12 @@ def test_nested_inverse(kind, complex_input):
         a, b, x = a + 0.2j * b, b - 0.3j * a, x + 0.5j
 
     def query(a, b, x):
-        left, inverse = sx.dense(a), sx.inv(sx.dense(b))
+        left, inverse = stx.dense(a), stx.inv(stx.dense(b))
         if kind == "right":
-            return sx.apply(left @ inverse, x)
+            return stx.apply(left @ inverse, x)
         if kind == "left":
-            return sx.apply(inverse @ left, x)
-        return sx.trace(inverse @ left)
+            return stx.apply(inverse @ left, x)
+        return stx.trace(inverse @ left)
 
     def reference(a, b, x):
         if kind == "right":
@@ -69,7 +69,7 @@ def test_nested_inverse(kind, complex_input):
             return jnp.linalg.solve(b, a @ x)
         return jnp.trace(jnp.linalg.solve(b, a))
 
-    planned = sx.plan(query(a, b, x))
+    planned = stx.plan(query(a, b, x))
     function = jax.jit(lambda a, b, x: planned(query(a, b, x)).value)
     directions = (a.T / 7 + 0.2, -b.T / 9 + 0.1, x.T / 5)
     _check_differential(function, reference, (a, b, x), directions)
@@ -83,14 +83,14 @@ def test_nested_inverse_failure_reaches_both_directions():
     x = jnp.ones(2)
 
     def query(b):
-        return sx.apply(sx.dense(jnp.eye(2) * 2) @ sx.inv(sx.dense(b)), x)
+        return stx.apply(stx.dense(jnp.eye(2) * 2) @ stx.inv(stx.dense(b)), x)
 
-    result = sx.compute(query(matrix))
-    assert result.status == sx.Status.UNRESOLVED
+    result = stx.compute(query(matrix))
+    assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
 
     def function(b):
-        return sx.compute(query(b)).value
+        return stx.compute(query(b)).value
 
     _, tangent = jax.jvp(function, (matrix,), (jnp.eye(2),))
     cotangent = jax.grad(lambda b: jnp.sum(function(b)))(matrix)
@@ -106,17 +106,17 @@ def test_nested_normal_function_chain(kind):
     x = jnp.array([1.0, -0.5])
 
     def query(a, b, x):
-        chain = sx.exp(sx.exp(sx.dense(a, sx.hermitian)))
-        operand = sx.dense(b)
+        chain = stx.exp(stx.exp(stx.dense(a, stx.hermitian)))
+        operand = stx.dense(b)
         if kind == "apply":
             return chain @ x
         if kind == "matrix":
-            return sx.matrix(chain)
+            return stx.matrix(chain)
         if kind == "sum":
-            return sx.apply(chain + operand, x)
+            return stx.apply(chain + operand, x)
         if kind == "product":
-            return sx.apply(operand @ chain, x)
-        return sx.trace(operand @ chain)
+            return stx.apply(operand @ chain, x)
+        return stx.trace(operand @ chain)
 
     def reference(a, b, x):
         chain = expm(expm(a))
@@ -130,7 +130,7 @@ def test_nested_normal_function_chain(kind):
             return b @ chain @ x
         return jnp.trace(b @ chain)
 
-    planned = sx.plan(query(a, b, x))
+    planned = stx.plan(query(a, b, x))
 
     def function(a, b, x):
         return planned(query(a, b, x)).value
@@ -142,11 +142,11 @@ def test_nested_normal_function_chain(kind):
 
 
 def test_nested_normal_function_preserves_domain_status():
-    matrix = sx.dense(jnp.array([[0.3, 1.0], [0.1, 0.5]]), sx.hermitian)
-    operator = sx.exp(sx.exp(matrix))
-    query = sx.trace(operator @ sx.dense(jnp.ones((2, 2))))
-    answer = sx.compute(query)
-    assert answer.status == sx.Status.VIOLATED
+    matrix = stx.dense(jnp.array([[0.3, 1.0], [0.1, 0.5]]), stx.hermitian)
+    operator = stx.exp(stx.exp(matrix))
+    query = stx.trace(operator @ stx.dense(jnp.ones((2, 2))))
+    answer = stx.compute(query)
+    assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
 
 

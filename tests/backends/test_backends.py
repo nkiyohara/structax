@@ -13,7 +13,7 @@ import pytest
 from support.backend_tables import assert_predicates_preserve_backend_tables
 from support.cases import all_axis_cases as representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.backends import (
     backend_of,
@@ -38,15 +38,15 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     rhs = rng.normal(size=count * n)
 
     def queries(o, d, b):
-        blocks = sx.direct_sum(
-            lambda a, v: sx.banded((a, v, a), (-1, 0, 1), sx.positive_definite), o, d
+        blocks = stx.direct_sum(
+            lambda a, v: stx.banded((a, v, a), (-1, 0, 1), stx.positive_definite), o, d
         )
-        return sx.solve(blocks, b), sx.logdet(blocks)
+        return stx.solve(blocks, b), stx.logdet(blocks)
 
     with jax.enable_x64():
         array = jnp.asarray if backend == "jax" else pytest.importorskip("torch").from_numpy
         arrays = tuple(map(array, (off, diagonal, rhs)))
-        plan = sx.plan(queries(*arrays))
+        plan = stx.plan(queries(*arrays))
         kernels = by_name(backend).kernels
         cholesky = kernels["banded_cholesky"]
         calls = []
@@ -98,12 +98,12 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
 @pytest.mark.parametrize("dtype", [np.int64, np.float64])
 def test_numpy_solve_uses_the_same_physical_dtype_and_plan_under_jit(x64, dtype):
     def query(a, b):
-        return sx.solve(sx.dense(a, sx.positive_definite), b)
+        return stx.solve(stx.dense(a, stx.positive_definite), b)
 
     a = np.diag(np.array([2, 4], dtype=dtype))
     b = np.ones(2, dtype=dtype)
     with jax.enable_x64(x64):
-        plan = sx.plan(query(a, b))
+        plan = stx.plan(query(a, b))
         expected = np.float64 if x64 else np.float32
         physical = dtype if x64 else (np.int32 if dtype == np.int64 else np.float32)
         assert canonical_dtype(a) == physical
@@ -111,7 +111,7 @@ def test_numpy_solve_uses_the_same_physical_dtype_and_plan_under_jit(x64, dtype)
 
         def solve(a, b):
             q = query(a, b)
-            assert sx.plan(q) is plan
+            assert stx.plan(q) is plan
             return plan(q).value
 
         for value in (solve(a, b), jax.jit(solve)(a, b)):
@@ -134,8 +134,8 @@ def test_permutation_sign_is_signed_for_every_index_type(backend, dtype, order, 
         parity = kernels.permutation_sign(indices)
         assert canonical_dtype(parity) == np.dtype(np.int32)
         assert int(parity) == sign
-        answer = sx.compute(sx.slogdet(sx.permutation(indices)))
-    assert answer.status == sx.Status.OK
+        answer = stx.compute(stx.slogdet(stx.permutation(indices)))
+    assert answer.status == stx.Status.OK
     np.testing.assert_equal(tuple(map(float, answer.value)), (sign, 0.0))
 
 
@@ -146,8 +146,8 @@ def test_torch_adjoint_permutation_accepts_unsigned_indices(dtype):
     inverse = kernels.inverse_permutation(p)
     assert inverse.dtype == p.dtype
     vector = torch.arange(3, dtype=torch.float64)
-    answer = sx.compute(sx.apply(sx.permutation(p).H, vector))
-    assert answer.status == sx.Status.OK
+    answer = stx.compute(stx.apply(stx.permutation(p).H, vector))
+    assert answer.status == stx.Status.OK
     torch.testing.assert_close(answer.value, torch.tensor([2.0, 0.0, 1.0], dtype=vector.dtype))
 
 
@@ -157,10 +157,10 @@ def test_torch_shell_dtypes_are_indices_but_cannot_be_matrix_entries_or_vectors(
     indices = torch.tensor([1, 0], dtype=getattr(torch, dtype))
     message = rf"PyTorch has no arithmetic for torch\.{dtype}.*torch.int64 or a floating tensor"
     with pytest.raises(TypeError, match=message):
-        sx.diag(indices)
+        stx.diag(indices)
     with pytest.raises(TypeError, match=message):
-        sx.solve(sx.identity(2), indices)
-    answer = sx.compute(sx.apply(sx.permutation(indices), torch.tensor([3.0, 5.0])))
+        stx.solve(stx.identity(2), indices)
+    answer = stx.compute(stx.apply(stx.permutation(indices), torch.tensor([3.0, 5.0])))
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([5.0, 3.0]))
 
@@ -173,13 +173,13 @@ def test_boolean_query_vector_needs_a_numeric_cast(backend):
     if backend == "torch":
         b = pytest.importorskip("torch").from_numpy(b)
     with pytest.raises(TypeError, match="cast.*integer or floating"):
-        sx.quad(sx.identity(2), b)
+        stx.quad(stx.identity(2), b)
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint16, np.int32])
 def test_exact_integer_trace_preserves_the_entry_dtype(dtype):
     with jax.enable_x64():
-        answer = sx.compute(sx.trace(sx.diag(np.array([2, 3], dtype=dtype))))
+        answer = stx.compute(stx.trace(stx.diag(np.array([2, 3], dtype=dtype))))
         assert answer.value.dtype == dtype
         assert answer.value == 5
 
@@ -236,12 +236,12 @@ def test_torch_registers_operators_and_queries_as_pytrees_on_first_use():
     b = torch.arange(3, dtype=a.dtype)
     scale = a.new_tensor(0.5)
     assert backend_of(a).name == "torch"
-    query = sx.apply(sx.dense(a, sx.positive_definite) + scale * sx.identity(3), b)
+    query = stx.apply(stx.dense(a, stx.positive_definite) + scale * stx.identity(3), b)
     leaves, structure = pytree.tree_flatten(query)
     assert {id(v) for v in leaves} == {id(a), id(b), id(scale)}
     restored = pytree.tree_unflatten(leaves, structure)
     assert restored.operator.weights[0] == 1
-    assert sx.positive_definite in restored.operator.terms[0].properties
+    assert stx.positive_definite in restored.operator.terms[0].properties
     assert restored.vector is b
 
 
@@ -251,9 +251,9 @@ def test_using_only_jax_leaves_torch_unimported():
             sys.executable,
             "-c",
             """import sys
-import structax as sx
+import structax as stx
 from structax.backends import by_name, providing
-sx.identity(1)
+stx.identity(1)
 assert providing('matmul') == (by_name('jax'),)
 assert providing('unknown') == ()
 assert 'torch' not in sys.modules
@@ -270,15 +270,15 @@ def test_structured_torch_solves_keep_device_and_precision():
     b = torch.tensor([1.0, 2.0, -1.0, 0.5], dtype=c.dtype)
     off = c[1].repeat(3)
     cases = (
-        (sx.circulant(c, sx.positive_definite), c[(i[:, None] - i) % 4]),
-        (sx.toeplitz(c, sx.positive_definite), c[(i[:, None] - i).abs()]),
+        (stx.circulant(c, stx.positive_definite), c[(i[:, None] - i) % 4]),
+        (stx.toeplitz(c, stx.positive_definite), c[(i[:, None] - i).abs()]),
         (
-            sx.banded((c[0].repeat(4), off, off), (0, -1, 1), sx.positive_definite),
+            stx.banded((c[0].repeat(4), off, off), (0, -1, 1), stx.positive_definite),
             c[0] * torch.eye(4, dtype=c.dtype) + torch.diag(off, -1) + torch.diag(off, 1),
         ),
     )
     for operator, matrix in cases:
-        x, determinant = sx.compute((sx.solve(operator, b), sx.logdet(operator)))
+        x, determinant = stx.compute((stx.solve(operator, b), stx.logdet(operator)))
         assert x.ok and determinant.ok
         assert x.value.dtype == c.dtype and x.value.device == c.device
         torch.testing.assert_close(x.value, torch.linalg.solve(matrix, b))
@@ -298,22 +298,22 @@ def test_dispatch_and_registration_preserve_data_and_structure():
     compiled = jax.jit(lambda q: q)(query)
     assert compiled.operator.orientation == "transpose"
     np.testing.assert_array_equal(compiled.vector, b)
-    result = jax.jit(lambda v: sx.Result(v, 0, sx.Diagnostics(v.sum(), 0, 0)))(b)
+    result = jax.jit(lambda v: stx.Result(v, 0, stx.Diagnostics(v.sum(), 0, 0)))(b)
     np.testing.assert_array_equal(result.value, b)
 
 
 def test_method_pytrees_and_nested_weights_share_the_planners_data_fields():
     rhs = jnp.array([1.0, 3.0])
     scale = jnp.array(0.7)
-    coefficient = sx.dense(jnp.eye(2)) + scale * sx.diag(jnp.array([1.0, 2.0]))
-    explicit = sx.diag(jnp.array([2.0, 3.0]))
+    coefficient = stx.dense(jnp.eye(2)) + scale * stx.diag(jnp.array([1.0, 2.0]))
+    explicit = stx.diag(jnp.array([2.0, 3.0]))
     identity = jax.jit(lambda q: q)
 
     def unit(a):
-        return sx.identity(a.shape[0])
+        return stx.identity(a.shape[0])
 
     for preconditioner in ("auto", unit, explicit):
-        q = sx.solve(coefficient, rhs, method=sx.CG(preconditioner=preconditioner))
+        q = stx.solve(coefficient, rhs, method=stx.CG(preconditioner=preconditioner))
         _, arrays = split(q)
         leaves = jax.tree.leaves(q)
         assert tuple(map(id, leaves)) == tuple(map(id, arrays))
@@ -330,12 +330,12 @@ def test_method_pytrees_and_nested_weights_share_the_planners_data_fields():
 
 
 def test_typeless_identity_plans_follow_the_default_real_precision():
-    unit = sx.identity(4)
-    quantities = sx.slogdet(unit), sx.logdet(unit), sx.diagonal(unit)
+    unit = stx.identity(4)
+    quantities = stx.slogdet(unit), stx.logdet(unit), stx.diagonal(unit)
     previous = None
     for x64, dtype in ((False, np.float32), (True, np.float64)):
         with jax.enable_x64(x64):
-            plan = sx.plan(quantities)
+            plan = stx.plan(quantities)
             assert plan is not previous
             determinant, logarithm, diagonal = plan(quantities)
             for actual, expected in zip(
@@ -462,7 +462,7 @@ def test_hessian_of_a_constant_python_float_is_zero_in_eager_and_jitted_jax():
         return 1.0
 
     def action(point):
-        return sx.compute(sx.apply(sx.hessian(constant, point), point)).value
+        return stx.compute(stx.apply(stx.hessian(constant, point), point)).value
 
     x = jnp.array([1.0, 2.0])
     np.testing.assert_array_equal(action(x), jnp.zeros_like(x))
@@ -587,16 +587,16 @@ def test_random_keys_are_opaque_and_deterministic(family):
         assert torch.equal(before, torch.get_rng_state())
 
 
-@pytest.mark.parametrize("method", [sx.Lanczos(), sx.LOBPCG()])
+@pytest.mark.parametrize("method", [stx.Lanczos(), stx.LOBPCG()])
 def test_torch_seed_in_public_spectral_plans(method):
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(57)
     matrix = rng.normal(size=(8, 8))
     matrix = matrix + matrix.T
     a = torch.as_tensor(matrix)
-    operator = sx.linear(lambda x, m: m @ x, a.shape, np.float64, sx.hermitian, inputs=(a,))
-    query = sx.eigvals(operator, k=2, method=method, key=torch.tensor(73))
-    answer = sx.compute(query)
+    operator = stx.linear(lambda x, m: m @ x, a.shape, np.float64, stx.hermitian, inputs=(a,))
+    query = stx.eigvals(operator, k=2, method=method, key=torch.tensor(73))
+    answer = stx.compute(query)
     assert answer.ok and isinstance(answer.value, torch.Tensor)
     np.testing.assert_allclose(answer.value, np.linalg.eigvalsh(matrix)[-2:][::-1], rtol=1e-7)
 
@@ -770,7 +770,7 @@ def test_second_order_transforms_of_implicit_loops_are_refused(transform):
         (jax.vmap(second), jnp.stack([point, 2 * point])),
         (jax.jit(jax.vmap(second)), jnp.stack([point, 2 * point])),
     ):
-        with pytest.raises(sx.Unsupported, match="second derivatives of a plan"):
+        with pytest.raises(stx.Unsupported, match="second derivatives of a plan"):
             operation(x)
 
 
@@ -783,20 +783,20 @@ def test_torch_refuses_second_derivatives_of_a_plan(query, transform):
 
     def value(v, x):
         if query == "dense solve":
-            request = sx.solve(sx.dense(v.reshape(2, 2)), x)
+            request = stx.solve(stx.dense(v.reshape(2, 2)), x)
         else:
             rows, cols = torch.tensor([0, 0, 1, 1]), torch.tensor([0, 0, 0, 1])
-            request = sx.sparse(v, rows, cols, (2, 2)) @ x
-        return sx.compute(request).value
+            request = stx.sparse(v, rows, cols, (2, 2)) @ x
+        return stx.compute(request).value
 
     inputs = (entries, vector)
     if transform == "functional_jvp":
         directions = tuple(torch.ones_like(z) for z in inputs)
-        with pytest.raises(sx.Unsupported, match="second derivatives of a Structax plan"):
+        with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
             torch.autograd.functional.jvp(value, inputs, directions)
     else:
         left, right = torch.autograd.grad(value(*inputs).sum(), inputs, create_graph=True)
-        with pytest.raises(sx.Unsupported, match="second derivatives of a Structax plan"):
+        with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
             torch.autograd.grad(left.sum() + right.sum(), inputs)
 
 
@@ -804,7 +804,7 @@ def test_implicit_missing_tangent_is_lazy():
     jax_fn = by_name("jax").implicit(lambda x: x * x, vjp=lambda args, y, bar: (2 * args[0] * bar,))
     x = jnp.array(2.0)
     assert jax.jit(jax.grad(jax_fn))(x) == 4
-    with pytest.raises(sx.Unsupported, match="tangent"):
+    with pytest.raises(stx.Unsupported, match="tangent"):
         jax.jvp(jax_fn, (x,), (x,))
 
     torch = pytest.importorskip("torch")
@@ -813,12 +813,12 @@ def test_implicit_missing_tangent_is_lazy():
     y = fn(x)
     assert y == 4 and torch.autograd.grad(y, x)[0] == 4
     assert torch.func.grad(fn)(x) == 4
-    with pytest.raises(sx.Unsupported, match="tangent rule"):
+    with pytest.raises(stx.Unsupported, match="tangent rule"):
         torch.func.jvp(fn, (x,), (torch.ones_like(x),))
-    with pytest.raises(sx.Unsupported, match="batched transforms.*torch"):
+    with pytest.raises(stx.Unsupported, match="batched transforms.*torch"):
         torch.func.vmap(fn)(x[None])
     # jacfwd batches directions; torch may enter either the JVP or the batching rule.
-    with pytest.raises(sx.Unsupported, match="tangent rule|batched transforms"):
+    with pytest.raises(stx.Unsupported, match="tangent rule|batched transforms"):
         torch.func.jacfwd(fn)(x)
 
 
@@ -827,26 +827,26 @@ def _multiply_probe(vector, matrix):
 
 
 def _nested_estimate(estimator, matrix, diagonal, key, *, rtol=1e-12):
-    a = sx.linear(
-        _multiply_probe, matrix.shape, matrix.dtype, sx.positive_definite, inputs=(matrix,)
+    a = stx.linear(
+        _multiply_probe, matrix.shape, matrix.dtype, stx.positive_definite, inputs=(matrix,)
     )
-    cg = sx.CG(rtol=rtol, max_iterations=8, preconditioner=sx.diag(diagonal))
-    if estimator is sx.Hutchinson:
-        return sx.trace(sx.inv(a), method=sx.Hutchinson(7, solve=cg), key=key)
-    return sx.logdet(
-        a, method=sx.SLQ(7, steps=matrix.shape[0], solve=cg, derivative="logdet"), key=key
+    cg = stx.CG(rtol=rtol, max_iterations=8, preconditioner=stx.diag(diagonal))
+    if estimator is stx.Hutchinson:
+        return stx.trace(stx.inv(a), method=stx.Hutchinson(7, solve=cg), key=key)
+    return stx.logdet(
+        a, method=stx.SLQ(7, steps=matrix.shape[0], solve=cg, derivative="logdet"), key=key
     )
 
 
 def _probe_values(estimator, matrix, signs):
-    if estimator is sx.Hutchinson:
+    if estimator is stx.Hutchinson:
         return np.sum(signs * np.linalg.solve(matrix, signs), axis=0)
     eigenvalues, basis = np.linalg.eigh(matrix)
     return np.sum(np.log(eigenvalues)[:, None] * (basis.T @ signs) ** 2, axis=0)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("estimator", [sx.Hutchinson, sx.SLQ])
+@pytest.mark.parametrize("estimator", [stx.Hutchinson, stx.SLQ])
 @pytest.mark.parametrize("key", [jax.random.key, jax.random.PRNGKey], ids=["typed", "legacy"])
 def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator, key):
     with jax.enable_x64():
@@ -854,11 +854,11 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         other = 0.8 * matrix + 0.7 * jnp.eye(3)
         inputs = [(matrix, jnp.diag(matrix), key(9)), (other, jnp.ones(3), key(26))]
         queries = [_nested_estimate(estimator, *args) for args in inputs]
-        limits = sx.Limits(form=0)
-        plan = sx.plan(queries[0], limits=limits)
-        assert sx.plan(queries[1], limits=limits) is plan
+        limits = stx.Limits(form=0)
+        plan = stx.plan(queries[0], limits=limits)
+        assert stx.plan(queries[1], limits=limits) is plan
         changed = _nested_estimate(estimator, *inputs[0], rtol=1e-6)
-        assert sx.plan(changed, limits=limits) is not plan
+        assert stx.plan(changed, limits=limits) is not plan
         assert {id(x) for x in jax.tree.leaves(queries[0])} == {id(x) for x in inputs[0]}
 
         single = jax.jit(plan)(queries[0])
@@ -880,7 +880,7 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         )
 
 
-@pytest.mark.parametrize("estimator", [sx.Hutchinson, sx.SLQ])
+@pytest.mark.parametrize("estimator", [stx.Hutchinson, stx.SLQ])
 def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     torch = pytest.importorskip("torch")
     matrix = torch.tensor(
@@ -893,7 +893,7 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     diagonal = matrix.detach().diagonal().clone()
     query = _nested_estimate(estimator, matrix, diagonal, key)
     rng_state = torch.get_rng_state()
-    answer = sx.compute(query, limits=sx.Limits(form=0))
+    answer = stx.compute(query, limits=stx.Limits(form=0))
     assert answer.ok
     (gradient,) = torch.autograd.grad(answer.value, matrix)
     assert torch.equal(rng_state, torch.get_rng_state())
@@ -903,7 +903,7 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     samples = _probe_values(estimator, matrix.detach().numpy(), signs.numpy())
     np.testing.assert_allclose(answer.value.detach(), samples.mean(), rtol=1e-11)
     solved = torch.linalg.solve(matrix.detach(), signs)
-    right = -solved if estimator is sx.Hutchinson else signs
+    right = -solved if estimator is stx.Hutchinson else signs
     expected = (solved * (direction @ right)).sum(dim=0).mean()
     torch.testing.assert_close((gradient * direction).sum(), expected, rtol=1e-11, atol=1e-12)
 
@@ -911,13 +911,13 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
 def test_slq_applies_a_promised_inverse_by_its_named_solve():
     with jax.enable_x64():
         matrix = jnp.diag(jnp.array([2.0, 5.0]))
-        a = sx.linear(
-            _multiply_probe, matrix.shape, matrix.dtype, sx.positive_definite, inputs=(matrix,)
+        a = stx.linear(
+            _multiply_probe, matrix.shape, matrix.dtype, stx.positive_definite, inputs=(matrix,)
         )
-        inverse = sx.assume(sx.inv(a), sx.positive_definite)
-        cg = sx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
-        query = sx.logdet(inverse, method=sx.SLQ(4, steps=2, solve=cg), key=jax.random.key(15))
-        answer = sx.compute(query, limits=sx.Limits(form=0))
+        inverse = stx.assume(stx.inv(a), stx.positive_definite)
+        cg = stx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
+        query = stx.logdet(inverse, method=stx.SLQ(4, steps=2, solve=cg), key=jax.random.key(15))
+        answer = stx.compute(query, limits=stx.Limits(form=0))
         assert answer.ok
         np.testing.assert_allclose(answer.value, -np.log(10.0), rtol=1e-12)
 
@@ -947,7 +947,7 @@ import sys
 import jax
 import numpy as np
 import torch
-import structax as sx
+import structax as stx
 from structax.backends import by_name, use_backend
 
 jax.config.update("jax_enable_x64", True)
@@ -976,11 +976,11 @@ for name in classes:
         diagonal = array(np.full(4, 3.0))
         u = array(np.full((4, 1), 0.1))
         rhs = array(np.arange(4, dtype=float))
-        recurrence = sx.semiseparable_triangular(diagonal, u, u)
-        toeplitz = sx.toeplitz(array(np.array([3., .2, .1, .05])), sx.positive_definite)
-        rules = sx.rules.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
-        queries = (sx.solve(recurrence, rhs), sx.solve(toeplitz, rhs))
-        plan = sx.plan(queries, rules=rules, limits=sx.Limits(form=0), check=False)
+        recurrence = stx.semiseparable_triangular(diagonal, u, u)
+        toeplitz = stx.toeplitz(array(np.array([3., .2, .1, .05])), stx.positive_definite)
+        rules = stx.rules.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
+        queries = (stx.solve(recurrence, rhs), stx.solve(toeplitz, rhs))
+        plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0), check=False)
         programs[name] = instructions(plan.program.body)
 print(json.dumps({"tables": tables, "programs": programs}, sort_keys=True))
 """
@@ -1024,7 +1024,7 @@ def test_where_predicates_never_mutate_backend_tables():
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("key", [jax.random.key, jax.random.PRNGKey]), ("estimator", [sx.Hutchinson, sx.SLQ])
+        ("key", [jax.random.key, jax.random.PRNGKey]), ("estimator", [stx.Hutchinson, stx.SLQ])
     )
 )
 def test_nested_estimator_plan_batches_keys_and_preconditioner_values_smoke(estimator, key):

@@ -7,6 +7,7 @@ from ... import kernels as k
 from ...errors import Unsupported
 from ...fields import array_leaves
 from ...ir import ask, check, guard
+from ...methods import CyclicReduction
 from ...operators import (
     Array,
     Banded,
@@ -67,7 +68,7 @@ from .algorithms import (
     _packed_layout,
     _selected_diagonal,
 )
-from .operators import BandedQ, BlockBanded, BlockBidiagonal, CyclicReduction, InverseBlocks, _cast
+from .operators import BandedQ, BlockBanded, BlockBidiagonal, InverseBlocks, _cast
 
 _BANDED = "Golub & Van Loan, Matrix Computations, 4th ed., §4.3"
 _CYCLIC = "B. L. Buzbee, G. H. Golub and C. W. Nielson, SIAM J. Numer. Anal. 7 (1970)"

@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 
@@ -32,14 +32,14 @@ def psd(k):
 
 a, b, c, d, e, f = spd(m), spd(n), psd(m), psd(n), psd(m), psd(n)
 
-cg = sx.CG(rtol=1e-12)
+cg = stx.CG(rtol=1e-12)
 
 
 def structured(a):
-    A, B = sx.dense(a, sx.positive_definite), sx.dense(b, sx.positive_definite)
-    C, D = sx.dense(c, sx.positive_semidefinite), sx.dense(d, sx.positive_semidefinite)
-    E, F = sx.dense(e, sx.positive_semidefinite), sx.dense(f, sx.positive_semidefinite)
-    return sx.kron(A, B) + sx.kron(C, D) + sx.kron(E, F)
+    A, B = stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
+    C, D = stx.dense(c, stx.positive_semidefinite), stx.dense(d, stx.positive_semidefinite)
+    E, F = stx.dense(e, stx.positive_semidefinite), stx.dense(f, stx.positive_semidefinite)
+    return stx.kron(A, B) + stx.kron(C, D) + stx.kron(E, F)
 
 
 def dense(a):
@@ -52,47 +52,49 @@ def within(answer, exact, errors=5):
 
 
 def test_trace_of_an_inverse_by_hutchinson_with_conjugate_gradients():
-    query = sx.trace(
-        sx.inv(structured(a)), method=sx.Hutchinson(200, solve=cg), key=jax.random.key(0)
+    query = stx.trace(
+        stx.inv(structured(a)), method=stx.Hutchinson(200, solve=cg), key=jax.random.key(0)
     )
-    assert within(sx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
+    assert within(stx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_diagonal_of_an_inverse_by_hutchinson_with_conjugate_gradients():
-    query = sx.diagonal(
-        sx.inv(structured(a)), method=sx.Hutchinson(400, solve=cg), key=jax.random.key(1)
+    query = stx.diagonal(
+        stx.inv(structured(a)), method=stx.Hutchinson(400, solve=cg), key=jax.random.key(1)
     )
-    assert within(sx.compute(query), jnp.diag(jnp.linalg.inv(dense(a))))
+    assert within(stx.compute(query), jnp.diag(jnp.linalg.inv(dense(a))))
 
 
 def test_trace_of_a_product_with_an_inverse():
     """The trace term of a likelihood gradient, tr(K⁻¹ dK), with the inverse applied by CG."""
-    dK = sx.kron(sx.dense(jnp.eye(m)), sx.dense(b))
-    query = sx.trace(
-        sx.inv(structured(a)) @ dK, method=sx.Hutchinson(200, solve=cg), key=jax.random.key(2)
+    dK = stx.kron(stx.dense(jnp.eye(m)), stx.dense(b))
+    query = stx.trace(
+        stx.inv(structured(a)) @ dK, method=stx.Hutchinson(200, solve=cg), key=jax.random.key(2)
     )
     exact = jnp.trace(jnp.linalg.solve(dense(a), jnp.kron(jnp.eye(m), b)))
-    assert within(sx.compute(query), exact)
+    assert within(stx.compute(query), exact)
 
 
 def test_hutchpp_with_conjugate_gradients():
-    query = sx.trace(sx.inv(structured(a)), method=sx.HutchPP(30, solve=cg), key=jax.random.key(3))
-    assert within(sx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
+    query = stx.trace(
+        stx.inv(structured(a)), method=stx.HutchPP(30, solve=cg), key=jax.random.key(3)
+    )
+    assert within(stx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_an_estimator_without_a_solve_says_what_would_work():
-    query = sx.trace(sx.inv(structured(a)), method=sx.Hutchinson(20), key=jax.random.key(4))
-    with pytest.raises(sx.PlanningError, match=r"solve=sx\.CG\(\)"):
-        sx.plan(query)
+    query = stx.trace(stx.inv(structured(a)), method=stx.Hutchinson(20), key=jax.random.key(4))
+    with pytest.raises(stx.PlanningError, match=r"solve=stx\.CG\(\)"):
+        stx.plan(query)
 
 
 def test_slq_gradient_is_hutchinson_on_the_same_probes():
     """The logdet derivative mode estimates Jacobi's trace on the SLQ probes."""
     key, probes = jax.random.key(5), 30
-    method = sx.SLQ(probes=probes, steps=size, solve=cg, derivative="logdet")
+    method = stx.SLQ(probes=probes, steps=size, solve=cg, derivative="logdet")
 
     def logdet(a):
-        return sx.compute(sx.logdet(structured(a), method=method, key=key)).value
+        return stx.compute(stx.logdet(structured(a), method=method, key=key)).value
 
     v = spd(m) - m * jnp.eye(m)
     z = jax.random.rademacher(key, (size, probes), jnp.float64)
@@ -103,11 +105,11 @@ def test_slq_gradient_is_hutchinson_on_the_same_probes():
 
 def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient():
     key, count = jax.random.key(6), 10
-    method = sx.SLQ(probes=count, steps=1)
+    method = stx.SLQ(probes=count, steps=1)
 
     def logdet(a):
-        query = sx.logdet(structured(a), method=method, key=key)
-        return sx.compute(query, limits=sx.Limits(form=0)).value
+        query = stx.logdet(structured(a), method=method, key=key)
+        return stx.compute(query, limits=stx.Limits(form=0)).value
 
     # One Gauss node per probe, zᴴ K z / n. Its log slope needs no inverse of K.
     v = jnp.diag(jnp.arange(1.0, m + 1))
@@ -120,11 +122,11 @@ def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient
 
 
 def test_explain_and_cost_name_the_inner_method():
-    query = sx.trace(
-        sx.inv(structured(a)), method=sx.Hutchinson(10, solve=cg), key=jax.random.key(7)
+    query = stx.trace(
+        stx.inv(structured(a)), method=stx.Hutchinson(10, solve=cg), key=jax.random.key(7)
     )
-    text = sx.explain(query)
-    assert "sx.Hutchinson(probes=10, solve=sx.CG(rtol=1e-12))" in text
+    text = stx.explain(query)
+    assert "stx.Hutchinson(probes=10, solve=stx.CG(rtol=1e-12))" in text
     assert "conjugate_gradients" in text
-    (row,) = sx.cost(query).queries.values()
+    (row,) = stx.cost(query).queries.values()
     assert "k" in str(row.flops)

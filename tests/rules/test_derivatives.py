@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-import structax as sx
+import structax as stx
 from structax.operators import exp, log, sqrt
 from structax.queries import lstsq, svdvals
 
@@ -16,7 +16,7 @@ def _difference(f, step=1e-5):
 
 
 def test_weak_jax_weight_keeps_the_plan_dtype_and_forward_reverse_pairing():
-    operator = sx.diag(jnp.array([1.0, 2.0], dtype=jnp.float32))
+    operator = stx.diag(jnp.array([1.0, 2.0], dtype=jnp.float32))
     rhs = jnp.ones(2, dtype=jnp.float32)
 
     def query(weight):
@@ -25,8 +25,8 @@ def test_weak_jax_weight_keeps_the_plan_dtype_and_forward_reverse_pairing():
     weak = jnp.array(2.0)
     strong = jnp.array(2.0, dtype=jnp.float64)
     assert weak.weak_type and not strong.weak_type
-    planned = sx.plan(query(strong))
-    assert sx.plan(query(weak)) is planned
+    planned = stx.plan(query(strong))
+    assert stx.plan(query(weak)) is planned
 
     def value(weight):
         return planned(query(weight)).value
@@ -41,12 +41,12 @@ def test_weak_jax_weight_keeps_the_plan_dtype_and_forward_reverse_pairing():
         np.testing.assert_array_equal(primal, [2.0, 4.0])
         np.testing.assert_array_equal(tangent, [0.25, 0.5])
         np.testing.assert_allclose(jnp.vdot(seed, tangent), bar * direction)
-        assert jax.grad(lambda w: sx.compute(query(w)).value.sum())(weight) == 3
+        assert jax.grad(lambda w: stx.compute(query(w)).value.sum())(weight) == 3
 
 
 def test_logdet_pullback_accepts_a_python_scalar_cotangent():
     def value(d):
-        return sx.compute(sx.logdet(sx.diag(d, sx.positive_definite))).value
+        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite))).value
 
     _, back = jax.vjp(value, jnp.array([2.0, 3.0]))
     (gradient,) = back(0.75)
@@ -55,14 +55,14 @@ def test_logdet_pullback_accepts_a_python_scalar_cotangent():
 
 def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
     matrix = jnp.array([[3.0, 0.7], [-0.3, 2.0]])
-    a = sx.dense(matrix)
-    method = sx.GMRES(preconditioner=None, rtol=1e-12)
+    a = stx.dense(matrix)
+    method = stx.GMRES(preconditioner=None, rtol=1e-12)
     rhs = jnp.array([1.0, 2.0])
 
     def queries(b):
-        return sx.solve(a, b), sx.solve(a, b, method=method)
+        return stx.solve(a, b), stx.solve(a, b, method=method)
 
-    plan = sx.plan(queries(rhs))
+    plan = stx.plan(queries(rhs))
     assert plan.forms
     for program in (plan.forward.program, plan.reverse.scalar_program):
         (action,) = (step.inputs[0] for step in program.body if step.op == "gmres")
@@ -93,14 +93,14 @@ def test_rectangular_diagonal_pullback(backend, storage, shape):
         indices = array(rows), array(cols)
 
         def operator(values):
-            return sx.sparse(values, *indices, shape)
+            return stx.sparse(values, *indices, shape)
     else:
-        operator = sx.dense
+        operator = stx.dense
 
     point = array((1 + 0.5j) * np.arange(expected.size).reshape(expected.shape))
 
     def value(x):
-        return sx.compute(sx.diagonal(operator(x)), limits=sx.Limits(form=0)).value
+        return stx.compute(stx.diagonal(operator(x)), limits=stx.Limits(form=0)).value
 
     if backend == "jax":
         (actual,) = jax.vjp(value, point)[1](array(bar))
@@ -121,10 +121,10 @@ def test_least_squares_complex_matrix_and_multiple_right_hand_sides(shape):
     m, n = shape
     a, da = samples(shape), samples(shape)
     b, db, bar = samples((m, 2)), samples((m, 2)), samples((n, 2))
-    rank = sx.full_column_rank if m > n else sx.full_row_rank
+    rank = stx.full_column_rank if m > n else stx.full_row_rank
 
     def objective(t):
-        result = sx.compute(lstsq(sx.dense(a + t * da, rank), b + t * db)).value
+        result = stx.compute(lstsq(stx.dense(a + t * da, rank), b + t * db)).value
         return jnp.vdot(bar, result).real
 
     def reference(t):
@@ -140,9 +140,9 @@ def test_least_squares_uses_adjoint_iterations_for_a_linear_map():
     b, bar = rng.normal(size=9), rng.normal(size=4)
 
     def objective(t):
-        op = sx.linear(lambda v, m: m @ v, a.shape, a.dtype, inputs=(a + t * da,))
-        query = lstsq(op, b, method=sx.LSMR(rtol=1e-12, max_iterations=30))
-        return jnp.dot(bar, sx.compute(query).value)
+        op = stx.linear(lambda v, m: m @ v, a.shape, a.dtype, inputs=(a + t * da,))
+        query = lstsq(op, b, method=stx.LSMR(rtol=1e-12, max_iterations=30))
+        return jnp.dot(bar, stx.compute(query).value)
 
     def reference(t):
         return bar @ np.linalg.lstsq(a + t * da, b, rcond=None)[0]
@@ -158,7 +158,7 @@ def test_truncated_least_squares_differentiates_rotating_singular_subspaces():
     bar = rng.normal(size=(3, 2)) + 1j * rng.normal(size=(3, 2))
 
     def objective(t):
-        x = sx.compute(lstsq(sx.dense(a + t * da), b, rtol=0.3)).value
+        x = stx.compute(lstsq(stx.dense(a + t * da), b, rtol=0.3)).value
         return jnp.vdot(bar, x).real
 
     def reference(t):
@@ -170,8 +170,8 @@ def test_truncated_least_squares_differentiates_rotating_singular_subspaces():
 @pytest.mark.parametrize("rtol,constant", [(0.5, False), (1.0, True)])
 def test_least_squares_at_the_cutoff(rtol, constant):
     def objective(t):
-        a = sx.diag(jnp.array([2.0, 1.0 + t]))
-        return jnp.sum(sx.compute(lstsq(a, jnp.ones(2), rtol=rtol)).value)
+        a = stx.diag(jnp.array([2.0, 1.0 + t]))
+        return jnp.sum(stx.compute(lstsq(a, jnp.ones(2), rtol=rtol)).value)
 
     gradient = jax.grad(objective)(0.0)
     if constant:
@@ -186,7 +186,7 @@ def test_eigenvalue_pullback_uses_the_complex_pairing():
     bar = np.array([2 + 1.5j, -1j, 3 - 1j])
 
     def objective(t):
-        result = sx.compute(sx.eigvals(sx.diag(values + t * direction)))
+        result = stx.compute(stx.eigvals(stx.diag(values + t * direction)))
         return jnp.vdot(bar, result.value).real
 
     def reference(t):
@@ -203,7 +203,7 @@ def test_singular_value_pullback_tracks_phase_and_descending_order():
     weights = np.array([1.2, -2.5, 0.3])
 
     def objective(t):
-        result = sx.compute(svdvals(sx.diag(values + t * direction)))
+        result = stx.compute(svdvals(stx.diag(values + t * direction)))
         return jnp.dot(weights, result.value)
 
     def reference(t):
@@ -218,7 +218,7 @@ def test_singular_value_pullback_tracks_phase_and_descending_order():
 )
 def test_direct_top_singular_value_pullback_ignores_unseeded_values(values, k):
     def largest(d):
-        return sx.compute(svdvals(sx.diag(d), k=k)).value[0]
+        return stx.compute(svdvals(stx.diag(d), k=k)).value[0]
 
     expected = np.zeros(len(values))
     expected[2] = 1
@@ -227,7 +227,7 @@ def test_direct_top_singular_value_pullback_ignores_unseeded_values(values, k):
 
 def test_direct_top_singular_value_at_a_tie_with_the_first_omitted_value():
     def largest(d):
-        return sx.compute(svdvals(sx.diag(d), k=1)).value[0]
+        return stx.compute(svdvals(stx.diag(d), k=1)).value[0]
 
     assert jnp.all(jnp.isnan(jax.grad(largest)(jnp.array([4.0, 1.0, 4.0]))))
 
@@ -239,7 +239,7 @@ def test_singular_value_pullback_of_a_kronecker_product():
     weights = np.array([0.5, -0.3, 2.0, 1.1])
 
     def objective(t):
-        values = sx.compute(svdvals(sx.kron(sx.dense(a + t * da), sx.dense(b)))).value
+        values = stx.compute(svdvals(stx.kron(stx.dense(a + t * da), stx.dense(b)))).value
         return jnp.dot(weights, values)
 
     def reference(t):
@@ -250,11 +250,11 @@ def test_singular_value_pullback_of_a_kronecker_product():
 
 def test_structural_zero_singular_values_have_zero_cotangent():
     a = jnp.array([[1.0], [2.0]])
-    b = sx.dense(jnp.array([[3.0, 0.5]]))
+    b = stx.dense(jnp.array([[3.0, 0.5]]))
 
     def objective(t):
-        product = sx.kron(sx.dense(a * t), b)
-        return sx.compute(svdvals(product)).value[-1]
+        product = stx.kron(stx.dense(a * t), b)
+        return stx.compute(svdvals(product)).value[-1]
 
     assert objective(1.0) == 0
     assert jax.grad(objective)(1.0) == 0
@@ -267,7 +267,7 @@ def test_matrix_function_pullback_at_a_repeated_eigenvalue():
     da = jnp.array([[1.0, 2.0, 0.4], [2.0, -0.5, 1.0], [0.4, 1.0, -2.0]])
 
     def objective(t):
-        y = sx.compute(sx.apply(sqrt(sx.dense(a + t * da, sx.positive_definite)), v))
+        y = stx.compute(stx.apply(sqrt(stx.dense(a + t * da, stx.positive_definite)), v))
         return jnp.vdot(bar, y.value).real
 
     np.testing.assert_allclose(jax.grad(objective)(0.0), bar @ da @ v / 4)
@@ -283,9 +283,9 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
         return xp.stack((xp.stack((c, 1j * s)), xp.stack((1j * s, c))))
 
     def objective(t):
-        q = sx.orthonormal(rotation(t, jnp))
-        a = sx.assume(q @ sx.diag(values) @ q.H, sx.normal)
-        return jnp.vdot(bar, sx.compute(sx.apply(exp(a), b)).value).real
+        q = stx.orthonormal(rotation(t, jnp))
+        a = stx.assume(q @ stx.diag(values) @ q.H, stx.normal)
+        return jnp.vdot(bar, stx.compute(stx.apply(exp(a), b)).value).real
 
     def reference(t):
         q = rotation(t, np)
@@ -297,8 +297,8 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
 def test_matrix_function_derivative_inherits_its_violated_domain():
     def objective(t):
         values = jnp.array([-1 + 0j, 2 + 0j]) + t * jnp.array([1 + 0j, -0.2 + 0j])
-        a = log(sx.diag(values, sx.hermitian))
-        return jnp.real(jnp.sum(sx.compute(sx.apply(a, jnp.ones(2))).value))
+        a = log(stx.diag(values, stx.hermitian))
+        return jnp.real(jnp.sum(stx.compute(stx.apply(a, jnp.ones(2))).value))
 
     assert jnp.isnan(objective(0.0))
     assert jnp.isnan(jax.grad(objective)(0.0))
@@ -308,9 +308,9 @@ def test_matrix_function_derivative_inherits_its_violated_domain():
 def test_an_invalid_root_does_not_contaminate_an_independent_gradient(bad_first):
     def values(t, scale):
         spectrum = jnp.array([-1 + 0j, 2 + 0j]) + t
-        bad = sx.apply(log(sx.diag(spectrum, sx.hermitian)), jnp.ones(2))
-        good = sx.apply(sx.diag(scale * jnp.array([2.0, -1.0])), jnp.ones(2))
-        answers = sx.compute((bad, good) if bad_first else (good, bad))
+        bad = stx.apply(log(stx.diag(spectrum, stx.hermitian)), jnp.ones(2))
+        good = stx.apply(stx.diag(scale * jnp.array([2.0, -1.0])), jnp.ones(2))
+        answers = stx.compute((bad, good) if bad_first else (good, bad))
         result, other = answers if bad_first else answers[::-1]
         return result.value.real.sum(), other.value.sum()
 
@@ -322,18 +322,18 @@ def test_an_invalid_root_does_not_contaminate_an_independent_gradient(bad_first)
     np.testing.assert_allclose(independent, 1.0)
 
 
-@pytest.mark.parametrize("query", [sx.eigvals, svdvals])
+@pytest.mark.parametrize("query", [stx.eigvals, svdvals])
 def test_derivative_of_individual_clustered_values_is_unresolved(query):
     def objective(t):
         values = jnp.array([2.0 + t, 2.0 - t, 4.0])
-        result = sx.compute(query(sx.diag(values, sx.hermitian)))
+        result = stx.compute(query(stx.diag(values, stx.hermitian)))
         return jnp.dot(result.value, jnp.array([1.0, -2.0, 0.5]))
 
     assert jnp.isnan(jax.grad(objective)(0.0))
 
 
 @pytest.mark.parametrize(
-    "query,method", [(sx.eigvals, sx.Lanczos), (sx.eigvals, sx.LOBPCG), (svdvals, sx.Lanczos)]
+    "query,method", [(stx.eigvals, stx.Lanczos), (stx.eigvals, stx.LOBPCG), (svdvals, stx.Lanczos)]
 )
 def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
     n = 12
@@ -343,17 +343,17 @@ def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
     key = jax.random.key(2)
 
     def problem(t):
-        a = sx.linear(
-            lambda x, d: d * x, (n, n), jnp.float64, sx.hermitian, inputs=(values + t * slopes,)
+        a = stx.linear(
+            lambda x, d: d * x, (n, n), jnp.float64, stx.hermitian, inputs=(values + t * slopes,)
         )
         return query(a, k=2, method=method(rtol=1e-9, max_iterations=5 * n), key=key)
 
     def objective(t):
-        return jnp.dot(weights, sx.compute(problem(t)).value)
+        return jnp.dot(weights, stx.compute(problem(t)).value)
 
     step = _difference(lambda t: objective(float(t)))
     np.testing.assert_allclose(jax.grad(objective)(0.0), step, rtol=1e-6)
-    program = sx.plan(problem(0.0)).reverse.scalar_program
+    program = stx.plan(problem(0.0)).reverse.scalar_program
     assert all(ins.op not in ("lanczos", "lobpcg") for ins in program.body)
 
 
@@ -370,11 +370,11 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     weights = jnp.array([-0.3, 0.7])
 
     def queries(t):
-        a = sx.dense(matrix + t * direction, sx.positive_definite)
-        return sx.sample(a, key), sx.logdet(a)
+        a = stx.dense(matrix + t * direction, stx.positive_definite)
+        return stx.sample(a, key), stx.logdet(a)
 
     def objective(t):
-        sample, logdet = sx.compute(queries(t))
+        sample, logdet = stx.compute(queries(t))
         return weights @ sample.value + logdet.value
 
     def reference(t):
@@ -383,7 +383,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
         return weights @ (jnp.linalg.cholesky(a) @ z) + jnp.linalg.slogdet(a)[1]
 
     np.testing.assert_allclose(jax.jit(jax.grad(objective))(0.0), jax.grad(reference)(0.0))
-    plan = sx.plan(queries(0.0))
+    plan = stx.plan(queries(0.0))
     scalar = plan.reverse.scalar_program
     sample, logdet = [project(scalar, (result,)) for result in scalar.results]
     assert any(ins.op == "cholesky" for ins in sample.body)
@@ -393,17 +393,17 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     def varies_a_factor(query, value, bar):
         return Pullback({}, lambda a: bar * kernels.sum(kernels.cholesky(a.matrix)))
 
-    rules = sx.rules.default_rules.without("logdet_pullback").extend(varies_a_factor)
-    with pytest.raises(sx.Unsupported, match="cholesky in varies_a_factor"):
-        _ = sx.plan(queries(0.0), rules=rules).reverse.scalar_program
+    rules = stx.rules.default_rules.without("logdet_pullback").extend(varies_a_factor)
+    with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor"):
+        _ = stx.plan(queries(0.0), rules=rules).reverse.scalar_program
 
-    @sx.rules.tangent(LogDet)
+    @stx.rules.tangent(LogDet)
     def varies_a_factor_in_forward(query, value, d):
         return d(lambda q: kernels.sum(kernels.cholesky(q.operator.matrix)))
 
-    rules = sx.rules.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
-    with pytest.raises(sx.Unsupported, match="cholesky in varies_a_factor_in_forward"):
-        _ = sx.plan(queries(0.0), rules=rules).forward.program
+    rules = stx.rules.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
+    with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor_in_forward"):
+        _ = stx.plan(queries(0.0), rules=rules).forward.program
     np.testing.assert_allclose(jax.jvp(objective, (0.0,), (1.0,))[1], jax.grad(reference)(0.0))
 
 
@@ -414,9 +414,9 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
     from structax.queries import Sample
     from structax.rules import factorization, factorizations, reduction, shapes
 
-    @factorization(shapes.root, when=sx.positive_definite)
+    @factorization(shapes.root, when=stx.positive_definite)
     def permuted_root(a: Diagonal):
-        permutation = sx.permutation(kernels.flip(kernels.arange(n=a.shape[0])))
+        permutation = stx.permutation(kernels.flip(kernels.arange(n=a.shape[0])))
         (plain,) = shapes.root.parts(factorizations.root_diagonal.body(a))
         factor = plain @ permutation
         return factor @ factor.H
@@ -425,22 +425,22 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
     def draw(a: Diagonal, forms, key, count):
         (factor,) = shapes.root.parts(forms[0])
         if count is not None and not isinstance(factor, Product):
-            raise sx.Unsupported("this joint test requires the permuted root for a batch")
+            raise stx.Unsupported("this joint test requires the permuted root for a batch")
         shape = a.shape[:1] if count is None else (a.shape[0], count)
         z = kernels.normal(key, shape=shape, dtype=a.dtype)
-        return ask(sx.apply(factor, z))
+        return ask(stx.apply(factor, z))
 
-    rules = sx.rules.default_rules.without("sample_from_root").extend(permuted_root, draw)
+    rules = stx.rules.default_rules.without("sample_from_root").extend(permuted_root, draw)
     keys = jax.random.split(jax.random.key(9))
     d = jnp.array([1.0, 2.0, 4.0])
 
     def samples(d, joint):
-        a = sx.diag(d, sx.positive_definite)
-        one = sx.sample(a, keys[0])
+        a = stx.diag(d, stx.positive_definite)
+        one = stx.sample(a, keys[0])
         if joint:
-            first, _ = sx.compute((one, sx.sample(a, keys[1], count=2)), rules=rules)
+            first, _ = stx.compute((one, stx.sample(a, keys[1], count=2)), rules=rules)
             return first.value
-        return sx.compute(one, rules=rules).value
+        return stx.compute(one, rules=rules).value
 
     z = jax.random.normal(keys[0], (3,), dtype=d.dtype)
     np.testing.assert_allclose(samples(d, False), jnp.sqrt(d) * z)
@@ -459,23 +459,23 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
     from structax.operators import Diagonal
     from structax.rules import factorization, shapes
 
-    @factorization(shapes.root, when=sx.positive_definite)
+    @factorization(shapes.root, when=stx.positive_definite)
     def iterative_root(a: Diagonal):
         entries = kernels.conjugate_gradient(
             lambda v: v, a.values, precondition=None, rtol=1e-12, atol=0.0, max_iterations=1
         ).value
-        factor = sx.diag(kernels.sqrt(entries))
+        factor = stx.diag(kernels.sqrt(entries))
         return factor @ factor.H
 
-    rules = sx.rules.default_rules.without("root_diagonal", "sample_diagonal_congruence").extend(
+    rules = stx.rules.default_rules.without("root_diagonal", "sample_diagonal_congruence").extend(
         iterative_root
     )
-    d = sx.diag(jnp.array([1.0, 2.0, 3.0]), sx.positive_definite)
-    plan = sx.plan(sx.sample(d, jax.random.key(3)), rules=rules)
+    d = stx.diag(jnp.array([1.0, 2.0, 3.0]), stx.positive_definite)
+    plan = stx.plan(stx.sample(d, jax.random.key(3)), rules=rules)
     assert "iterative_root" in plan.explain()
-    with pytest.raises(sx.Unsupported, match="conjugate_gradient in sample_pullback"):
+    with pytest.raises(stx.Unsupported, match="conjugate_gradient in sample_pullback"):
         _ = plan.reverse.scalar_program
-    with pytest.raises(sx.Unsupported, match="conjugate_gradient in sample_tangent"):
+    with pytest.raises(stx.Unsupported, match="conjugate_gradient in sample_tangent"):
         _ = plan.forward.program
 
 
@@ -490,10 +490,10 @@ def test_forward_masks_only_the_failed_rhs_column():
         return guard(a.matvec(vector), check(kernels.all(vector >= 0, axis=0), per_column=True))
 
     rules = Rules((checked_apply, tangents.apply_tangent))
-    a = sx.dense(jnp.array([[2.0, 0.5], [0.1, 3.0]]))
+    a = stx.dense(jnp.array([[2.0, 0.5], [0.1, 3.0]]))
 
     def apply(rhs):
-        return sx.compute(sx.apply(a, rhs), rules=rules).value
+        return stx.compute(stx.apply(a, rhs), rules=rules).value
 
     rhs = jnp.array([[1.0, -1.0, 3.0], [1.0, 3.0, 2.0]])
     delta = jnp.array([[1.0, 2.0, 0.0], [0.0, -1.0, 3.0]])
@@ -504,8 +504,8 @@ def test_forward_masks_only_the_failed_rhs_column():
 
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
 def test_nested_function_without_eigenbasis_has_derivative_program(mode):
-    a = sx.dense(jnp.array([[2.0, 0.2], [0.2, 3.0]]))
-    b = sx.dense(jnp.array([[1.0, 0.5], [-0.2, 1.5]]))
-    plan = sx.plan(sx.apply(a @ sx.exp(b), jnp.ones(2)))
+    a = stx.dense(jnp.array([[2.0, 0.2], [0.2, 3.0]]))
+    b = stx.dense(jnp.array([[1.0, 0.5], [-0.2, 1.5]]))
+    plan = stx.plan(stx.apply(a @ stx.exp(b), jnp.ones(2)))
     program = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
     assert program.results

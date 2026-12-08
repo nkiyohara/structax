@@ -1,6 +1,6 @@
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.structures.hierarchical import rules as hierarchical_rules
 
 
@@ -42,7 +42,7 @@ def make_hodlr(levels, dtype, *, general=False, nonuniform=False, leaf_size=3):
             parents.append(np.block([[dl, upper], [lower, dr]]))
         dense = parents
         off_diagonal.append(tuple(nodes))
-    props = () if general else (sx.positive_definite,)
+    props = () if general else (stx.positive_definite,)
     return (tuple(blocks), tuple(off_diagonal), *props), dense[0]
 
 
@@ -106,8 +106,8 @@ def make_hss(levels, dtype, *, general=False, nonuniform=False, leaf_size=3):
     ), dense[0]
 
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
-RULES = sx.rules.default_rules.extend(
-    *(rule for rule in hierarchical_rules if rule not in sx.rules.default_rules.rules)
+RULES = stx.rules.default_rules.extend(
+    *(rule for rule in hierarchical_rules if rule not in stx.rules.default_rules.rules)
 )

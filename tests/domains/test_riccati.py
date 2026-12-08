@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.linalg import solve_continuous_are, solve_discrete_are
 
-import structax as sx
+import structax as stx
 from structax.riccati import care, dare
 
 
@@ -75,7 +75,7 @@ def test_torch_reference_autograd(discrete, complex):
     solver = dare if discrete else care
     reference = solve_discrete_are if discrete else solve_continuous_are
     tensors = tuple(torch.tensor(x, requires_grad=True) for x in args)
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         result = solver(*tensors)
         assert result.ok, result
         np.testing.assert_allclose(result.value.detach().numpy(), reference(*args), atol=2e-10)
@@ -116,11 +116,11 @@ def test_zero_residual_is_not_a_stability_certificate():
     zero, one = jnp.zeros((1, 1)), jnp.ones((1, 1))
     for solver, a in ((care, one), (dare, 2 * one)):
         result = jax.jit(solver)(a, zero, zero, one)
-        assert result.status == sx.Status.VIOLATED
+        assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
     for solver, a in ((care, -1e-16 * one), (dare, one)):
         result = solver(a, zero, zero, one)
-        assert result.status == sx.Status.UNRESOLVED
+        assert result.status == stx.Status.UNRESOLVED
 
 
 def test_tangent_plan_is_one_matrix_equation():
@@ -128,8 +128,8 @@ def test_tangent_plan_is_one_matrix_equation():
 
     closed = jnp.array([[-1.0, 0.3], [0.1, -1.5]])
     for discrete, rule in ((False, "solve_sylvester_"), (True, "solve_stein_schur")):
-        plan = sx.plan(
-            sx.solve(equation_operator(closed, discrete), jnp.ones(4)), limits=sx.Limits(form=0)
+        plan = stx.plan(
+            stx.solve(equation_operator(closed, discrete), jnp.ones(4)), limits=stx.Limits(form=0)
         )
         assert rule in plan.explain()
         assert all(getattr(v, "shape", ()) != (4, 4) for v in plan.program.inputs)
@@ -140,14 +140,14 @@ def test_failure_status_and_derivative(solver):
     one = jnp.ones((1, 1))
     a = -0.5 * one
     result = solver(a, one, one, one, max_iterations=0)
-    assert result.status == sx.Status.NOT_CONVERGED
+    assert result.status == stx.Status.NOT_CONVERGED
     assert result.diagnostics.residual_norm > 0
     assert np.isnan(result.value).all()
     gradient = jax.grad(lambda t: solver(a, one, t * one, one, max_iterations=0).value.sum())(1.0)
     assert np.isnan(gradient)
     for q, r in ((one * jnp.nan, one), (one, one * jnp.nan)):
         result = solver(a, one, q, r)
-        assert result.status == sx.Status.UNRESOLVED
+        assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
 
 
@@ -168,7 +168,7 @@ def test_nonhermitian_input_is_not_silently_changed():
     a, b, q, r = problem()
     q[0, 1] += 1
     result = care(*map(jnp.asarray, (a, b, q, r)))
-    assert result.status == sx.Status.VIOLATED
+    assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
 
@@ -176,7 +176,7 @@ def test_nonhermitian_input_is_not_silently_changed():
 def test_torch_invalid_input(solver):
     torch = pytest.importorskip("torch")
     one = torch.ones((1, 1), dtype=torch.float64)
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         for q, r in ((one, -one), (one, one * 0), (one * float("nan"), one)):
             result = solver(-0.5 * one, one, q, r)
             assert not result.ok
@@ -189,7 +189,7 @@ def test_final_stability_rejection_invalidates_derivatives():
     def solve(q):
         return care(-one, one, q * one, one, x0=10 * one, stability_margin=2.0)
 
-    assert solve(1.0).status == sx.Status.UNRESOLVED
+    assert solve(1.0).status == stx.Status.UNRESOLVED
     assert np.isnan(jax.grad(lambda q: solve(q).value.sum())(1.0))
 
 
@@ -197,7 +197,7 @@ def test_unresolved_definite_input_is_distinct_from_false_promise():
     eye = jnp.eye(2)
     for solver in (care, dare):
         result = solver(-0.5 * eye, eye, eye, jnp.diag(jnp.array([1.0, 1e-16])))
-        assert result.status == sx.Status.UNRESOLVED
+        assert result.status == stx.Status.UNRESOLVED
 
 
 @pytest.mark.parametrize("solver", [care, dare])
@@ -216,10 +216,10 @@ def test_split_riccati_derivative_controls(solver):
         ).value.sum()
 
     direct = jax.grad(lambda q: solve(q, "direct"))(1.0)
-    iterative = jax.grad(lambda q: solve(q, sx.GMRES(preconditioner=None)))(1.0)
+    iterative = jax.grad(lambda q: solve(q, stx.GMRES(preconditioner=None)))(1.0)
     np.testing.assert_allclose(iterative, direct, atol=1e-10)
 
 
 def test_numpy_riccati_requires_an_autodiff_backend():
-    with sx.use_backend("numpy"), pytest.raises(sx.Unsupported, match="JAX or PyTorch"):
+    with stx.use_backend("numpy"), pytest.raises(stx.Unsupported, match="JAX or PyTorch"):
         care(-np.eye(1), np.eye(1), np.eye(1), np.eye(1))

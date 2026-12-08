@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import preconditioning as pc
 from structax.ir.program import Region
 from structax.operators import Product
@@ -19,9 +19,9 @@ from structax.rules.kron_block import (
 )
 from structax.rules.rewrites import factor_out_kronecker
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
-PD = sx.positive_definite
+PD = stx.positive_definite
 
 
 @pytest.fixture(autouse=False)
@@ -44,9 +44,9 @@ def inputs(m, n, *, complex_data=False):
 
 
 def coefficient(d, u, e, v, noise):
-    a = sx.diag(d, PD) + sx.low_rank(u)
-    b = sx.diag(e, PD) + sx.low_rank(v)
-    return sx.kron(a, b) + sx.diag(noise, PD)
+    a = stx.diag(d, PD) + stx.low_rank(u)
+    b = stx.diag(e, PD) + stx.low_rank(v)
+    return stx.kron(a, b) + stx.diag(noise, PD)
 
 
 def dense_coefficient(d, u, e, v, noise, *, xp=np):
@@ -56,7 +56,7 @@ def dense_coefficient(d, u, e, v, noise, *, xp=np):
 
 
 def solve_and_logdet(k, y):
-    return sx.solve(k, y), sx.logdet(k)
+    return stx.solve(k, y), stx.logdet(k)
 
 
 def check_solve_and_logdet(results, expected, y):
@@ -98,8 +98,8 @@ def factor_sizes(plan, *, nested_only=False):
 def test_joint_lowrank_plan(m, n, form, axis, complex_data):
     *parts, y = inputs(m, n, complex_data=complex_data)
     queries = solve_and_logdet(coefficient(*parts), y)
-    limits = sx.Limits() if form is None else sx.Limits(form=form)
-    plan = sx.plan(queries, rules=RULES, limits=limits)
+    limits = stx.Limits() if form is None else stx.Limits(form=form)
+    plan = stx.plan(queries, rules=RULES, limits=limits)
     steps = [
         step for step in plan.rewrite_steps if step.rule is distribute_kron_lowrank_over_diagonal
     ]
@@ -131,11 +131,11 @@ def test_direct_sum_queries(axis):
     def ordered(first, second):
         return (second, first) if axis else (first, second)
 
-    k = sx.assume(
-        0.7 * sx.kron(*ordered(sx.diag(d), sx.dense(b)))
-        + 0.2 * sx.kron(*ordered(sx.identity(m), sx.dense(c)))
-        + sx.diag(noise)
-        - 0.1 * sx.identity(m * n),
+    k = stx.assume(
+        0.7 * stx.kron(*ordered(stx.diag(d), stx.dense(b)))
+        + 0.2 * stx.kron(*ordered(stx.identity(m), stx.dense(c)))
+        + stx.diag(noise)
+        - 0.1 * stx.identity(m * n),
         PD,
     )
     matrix = (
@@ -146,10 +146,10 @@ def test_direct_sum_queries(axis):
     count = 20_000
     queries = (
         *solve_and_logdet(k, y),
-        sx.diagonal(sx.inv(k)),
-        sx.sample(k, jax.random.key(axis), count=count),
+        stx.diagonal(stx.inv(k)),
+        stx.sample(k, jax.random.key(axis), count=count),
     )
-    plan = sx.plan(queries, rules=RULES, limits=sx.Limits(form=n**2))
+    plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=n**2))
     assert kron_diagonal_to_stack in plan.rules_used and query_kron_blocks in plan.rules_used
     solve, logdet, inverse_diagonal, sample = plan(queries)
     check_solve_and_logdet((solve, logdet), matrix, y)
@@ -164,22 +164,22 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
     block = jnp.eye(3) + 0.05
     noise = jnp.arange(12) + 1.0
     rhs = jnp.ones(12)
-    limits = sx.Limits(form=9)
+    limits = stx.Limits(form=9)
 
     def queries(weight):
-        a = weight * sx.kron(sx.identity(4), sx.dense(block)) + sx.diag(noise)
-        return sx.solve(a, rhs), sx.slogdet(a)
+        a = weight * stx.kron(stx.identity(4), stx.dense(block)) + stx.diag(noise)
+        return stx.solve(a, rhs), stx.slogdet(a)
 
     array_queries = queries(jnp.asarray(1.5))
-    plan = sx.plan(array_queries, limits=limits)
+    plan = stx.plan(array_queries, limits=limits)
     assert kron_diagonal_to_stack in plan.rules_used
-    python_results = sx.compute(queries(1.5), limits=limits)
+    python_results = stx.compute(queries(1.5), limits=limits)
     for array, python in zip(plan(array_queries), python_results, strict=True):
         assert array.ok and python.ok
         np.testing.assert_allclose(array.value, python.value, rtol=2e-14)
 
     new_queries = queries(jnp.asarray(2.5))
-    assert sx.plan(new_queries, limits=limits) is plan
+    assert stx.plan(new_queries, limits=limits) is plan
     solve, determinant = plan(new_queries)
     expected = np.kron(np.eye(4), 2.5 * np.asarray(block)) + np.diag(noise)
     assert solve.ok and determinant.ok
@@ -190,14 +190,14 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
 @pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize("axis", [0, 1])
 def test_indefinite_blocks_violate_positive_definiteness(axis):
-    diagonal = sx.diag(jnp.ones(6))
-    block = sx.dense(jnp.diag(jnp.array([-2.0, -1.0, 1.0, 2.0, 3.0])))
+    diagonal = stx.diag(jnp.ones(6))
+    block = stx.dense(jnp.diag(jnp.array([-2.0, -1.0, 1.0, 2.0, 3.0])))
     parts = (block, diagonal) if axis else (diagonal, block)
-    k = sx.assume(sx.kron(*parts) + sx.diag(jnp.full(30, 0.25)), PD)
-    queries = sx.logdet(k), sx.sample(k, jax.random.key(0))
-    results = sx.compute(queries, rules=RULES, limits=sx.Limits(form=25))
+    k = stx.assume(stx.kron(*parts) + stx.diag(jnp.full(30, 0.25)), PD)
+    queries = stx.logdet(k), stx.sample(k, jax.random.key(0))
+    results = stx.compute(queries, rules=RULES, limits=stx.Limits(form=25))
     for result in results:
-        assert result.status == sx.Status.VIOLATED
+        assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
 
 
@@ -206,13 +206,13 @@ def test_multiple_weighted_updates_are_products_and_rank_must_decrease():
     rng = np.random.default_rng(17)
 
     def lowrank_factor(size):
-        u = sx.dense(rng.normal(size=(size, 1)) + 1j * rng.normal(size=(size, 1)))
-        v = sx.dense(rng.normal(size=(size, 1)))
-        return 0.8 * sx.identity(size) + 0.4 * (u @ v.H) + (u @ sx.diag([2j]) @ u.H)
+        u = stx.dense(rng.normal(size=(size, 1)) + 1j * rng.normal(size=(size, 1)))
+        v = stx.dense(rng.normal(size=(size, 1)))
+        return 0.8 * stx.identity(size) + 0.4 * (u @ v.H) + (u @ stx.diag([2j]) @ u.H)
 
-    other = sx.dense(rng.normal(size=(3, 3)))
+    other = stx.dense(rng.normal(size=(3, 3)))
     for size in (2, 5):
-        k = 1.2 * sx.kron(lowrank_factor(size), other) + sx.diag(rng.uniform(1, 2, 3 * size))
+        k = 1.2 * stx.kron(lowrank_factor(size), other) + stx.diag(rng.uniform(1, 2, 3 * size))
         choices = tuple(distribute_kron_lowrank_over_diagonal.choices(k))
         if size == 2:
             assert not choices
@@ -244,10 +244,10 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
         if distributed:
             matrix = coefficient(d, u, e, v, noise)
         else:
-            axis = sx.dense(jnp.diag(e) + v @ v.T, PD)
-            matrix = sx.kron(sx.diag(d, PD), axis) + sx.diag(noise, PD)
+            axis = stx.dense(jnp.diag(e) + v @ v.T, PD)
+            matrix = stx.kron(stx.diag(d, PD), axis) + stx.diag(noise, PD)
         queries = solve_and_logdet(matrix, y)
-        x, logdet = sx.compute(queries, rules=RULES)
+        x, logdet = stx.compute(queries, rules=RULES)
         return y @ x.value + logdet.value
 
     def reference(noise):
@@ -273,7 +273,7 @@ def test_torch_cpu():
     *parts, y = inputs(6, 5)
     arrays = [torch.tensor(part, device="cpu") for part in parts]
     queries = solve_and_logdet(coefficient(*arrays), torch.tensor(y, device="cpu"))
-    plan = sx.plan(queries, rules=RULES)
+    plan = stx.plan(queries, rules=RULES)
     assert kron_diagonal_to_stack in plan.rules_used
     results = plan(queries)
     assert all(isinstance(result.value, torch.Tensor) for result in results)
@@ -293,15 +293,15 @@ def _check_grouped_lowrank_updates(m, n):
     v1, v2 = rng.normal(size=(n, 1)) / 2, rng.normal(size=(n, 1)) / 2
     noise = rng.uniform(0.1, 1, m * n)
     y = rng.normal(size=m * n)
-    a = sx.diag(d, PD) + sx.low_rank(u1) + sx.low_rank(u2)
-    b = sx.diag(e, PD) + sx.low_rank(v1) + sx.low_rank(v2)
-    k = sx.kron(a, b) + sx.diag(noise, PD)
+    a = stx.diag(d, PD) + stx.low_rank(u1) + stx.low_rank(u2)
+    b = stx.diag(e, PD) + stx.low_rank(v1) + stx.low_rank(v2)
+    k = stx.kron(a, b) + stx.diag(noise, PD)
     expected = np.kron(
         np.diag(d) + u1 @ u1.T + u2 @ u2.T,
         np.diag(e) + v1 @ v1.T + v2 @ v2.T,
     ) + np.diag(noise)
     queries = solve_and_logdet(k, y)
-    plan = sx.plan(queries, limits=sx.Limits(form=100))
+    plan = stx.plan(queries, limits=stx.Limits(form=100))
     assert kron_diagonal_to_stack in plan.rules_used
     assert "grouped update" in plan.explain()
     check_solve_and_logdet(plan(queries), expected, y)
@@ -318,13 +318,13 @@ def test_circulant_kronecker_adi_uses_public_helpers():
     column = np.array([4.0, -0.5, -0.5])
     left = column[(np.arange(3)[:, None] - np.arange(3)) % 3]
     right = np.array([1.0, 2.0])
-    operator = sx.kron(sx.circulant(jnp.asarray(column)).H, sx.identity(2)) + sx.kron(
-        sx.identity(3), sx.diag(jnp.asarray(right))
+    operator = stx.kron(stx.circulant(jnp.asarray(column)).H, stx.identity(2)) + stx.kron(
+        stx.identity(3), stx.diag(jnp.asarray(right))
     )
     rhs = jnp.arange(1.0, 7.0)
     method = pc.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0), rtol=1e-12)
-    query = sx.solve(operator, rhs, method=method)
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    query = stx.solve(operator, rhs, method=method)
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "solve_adi" in plan.explain()
     matrix = np.kron(left, np.eye(2)) + np.kron(np.eye(3), np.diag(right))
     np.testing.assert_allclose(plan(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)

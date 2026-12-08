@@ -12,7 +12,7 @@ import pytest
 flax = pytest.importorskip("flax")
 from flax import nnx  # noqa: E402
 
-import structax as sx  # noqa: E402
+import structax as stx  # noqa: E402
 from structax.interop import flax as sxf  # noqa: E402
 
 
@@ -176,15 +176,15 @@ def test_differentials_match_dense_jax_and_reuse_plans(derivative, function):
     dense = (jax.jacfwd if derivative == "jacobian" else jax.hessian)(
         lambda v: function(coords.unravel(v), x, scale)
     )(coords.vector)
-    result, adjoint = sx.compute(
-        (operator @ direction, operator.H @ direction), limits=sx.Limits(form=0)
+    result, adjoint = stx.compute(
+        (operator @ direction, operator.H @ direction), limits=stx.Limits(form=0)
     )
     np.testing.assert_allclose(result.unwrap(), dense @ direction, atol=1e-6)
     np.testing.assert_allclose(adjoint.unwrap(), dense.T @ direction, atol=1e-6)
     changed = Model(coords.vector + 0.1, model().offset[...] + 0.2, model().gain[...] * 2)
     next_operator = getattr(sxf.space(changed), derivative)(function, x + 1, scale + 1)
-    assert sx.plan(operator @ direction) is sx.plan(next_operator @ direction)
-    assert not np.allclose(sx.compute(next_operator @ direction).unwrap(), result.value)
+    assert stx.plan(operator @ direction) is stx.plan(next_operator @ direction)
+    assert not np.allclose(stx.compute(next_operator @ direction).unwrap(), result.value)
 
 
 @pytest.mark.parametrize("derivative,function", [("jacobian", residual), ("hessian", quadratic)])
@@ -195,7 +195,7 @@ def test_differentials_thread_frozen_state_and_arguments_through_transforms(deri
 
     def product(w, b, g, x, s):
         operator = getattr(sxf.space(Model(w, b, g)), derivative)(function, x, s)
-        return sx.compute(operator @ direction, limits=sx.Limits(form=0)).value
+        return stx.compute(operator @ direction, limits=stx.Limits(form=0)).value
 
     def expected(w, b, g, x, s):
         if derivative == "jacobian":
@@ -236,15 +236,15 @@ def test_raw_arrays_and_frozen_integer_state_remain_dynamic():
 
     first = query(jnp.array([1, 0]), jnp.array(2.0))
     second = query(jnp.array([0, 1]), jnp.array(3.0))
-    assert sx.plan(first) is sx.plan(second)
-    np.testing.assert_array_equal(sx.compute(first).unwrap(), [4, 2])
-    np.testing.assert_array_equal(sx.compute(second).unwrap(), [3, 6])
+    assert stx.plan(first) is stx.plan(second)
+    np.testing.assert_array_equal(stx.compute(first).unwrap(), [4, 2])
+    np.testing.assert_array_equal(stx.compute(second).unwrap(), [3, 6])
     np.testing.assert_array_equal(
-        jax.jit(lambda i, s: sx.compute(query(i, s)).value)(jnp.array([0, 1]), jnp.array(4.0)),
+        jax.jit(lambda i, s: stx.compute(query(i, s)).value)(jnp.array([0, 1]), jnp.array(4.0)),
         [4, 8],
     )
     np.testing.assert_array_equal(
-        jax.grad(lambda s: sx.compute(query(jnp.array([1, 0]), s)).value.sum())(jnp.array(2.0)), 3
+        jax.grad(lambda s: stx.compute(query(jnp.array([1, 0]), s)).value.sum())(jnp.array(2.0)), 3
     )
 
 
@@ -255,12 +255,12 @@ def test_damped_gauss_newton_cg_without_forming_a_matrix():
 
         def solve(p, b):
             jacobian = p.jacobian(residual, x, scale)
-            operator = sx.assume(
-                jacobian.H @ jacobian + 0.5 * sx.identity(p.size), sx.positive_definite
+            operator = stx.assume(
+                jacobian.H @ jacobian + 0.5 * stx.identity(p.size), stx.positive_definite
             )
-            return sx.compute(
-                sx.solve(operator, b, method=sx.CG(rtol=1e-12, preconditioner=None)),
-                limits=sx.Limits(form=0),
+            return stx.compute(
+                stx.solve(operator, b, method=stx.CG(rtol=1e-12, preconditioner=None)),
+                limits=stx.Limits(form=0),
             )
 
         dense = jax.jacfwd(lambda v: residual(coords.unravel(v), x, scale))(coords.vector)
@@ -294,7 +294,7 @@ def test_adapters_inside_nnx_jit_and_value_and_grad(adapter):
             coords = sxf.space(m)
             output = coords.unravel(coords.vector)(x)
         else:
-            output = sx.compute(sxf.linear(m, x) @ x).value
+            output = stx.compute(sxf.linear(m, x) @ x).value
         return jnp.sum(output**2) / 2
 
     evaluate = nnx.jit(loss)
@@ -322,18 +322,18 @@ def test_linear_forward_transpose_adjoint_gradients_and_plan_reuse(complex_value
         scale = jnp.array(1.5)
         module = Matrix(matrix)
         operator = sxf.linear(module, x, scale)
-        applied, transposed, adjoint = sx.compute((operator @ x, operator.T @ y, operator.H @ y))
+        applied, transposed, adjoint = stx.compute((operator @ x, operator.T @ y, operator.H @ y))
         np.testing.assert_allclose(applied.unwrap(), scale * matrix @ x)
         np.testing.assert_allclose(transposed.unwrap(), scale * matrix.T @ y)
         np.testing.assert_allclose(adjoint.unwrap(), scale * matrix.conj().T @ y)
         module.weight[...] = 2 * matrix
         changed = sxf.linear(module, x, scale + 1)
-        assert sx.plan(operator @ x) is sx.plan(changed @ x)
-        np.testing.assert_allclose(sx.compute(changed @ x).unwrap(), (scale + 1) * 2 * matrix @ x)
-        np.testing.assert_allclose(sx.compute(operator @ x).unwrap(), scale * matrix @ x)
+        assert stx.plan(operator @ x) is stx.plan(changed @ x)
+        np.testing.assert_allclose(stx.compute(changed @ x).unwrap(), (scale + 1) * 2 * matrix @ x)
+        np.testing.assert_allclose(stx.compute(operator @ x).unwrap(), scale * matrix @ x)
 
         def apply(a, v, s):
-            return sx.compute(sxf.linear(Matrix(a), x, s) @ v).value
+            return stx.compute(sxf.linear(Matrix(a), x, s) @ v).value
 
         np.testing.assert_allclose(jax.jit(apply)(matrix, x, scale), scale * matrix @ x)
         actual = jax.jit(
@@ -346,7 +346,7 @@ def test_linear_forward_transpose_adjoint_gradients_and_plan_reuse(complex_value
             np.testing.assert_allclose(a, b)
         np.testing.assert_allclose(
             jax.jit(
-                jax.grad(lambda a: sx.compute(sxf.linear(Matrix(a), x).H @ y).value.real.sum())
+                jax.grad(lambda a: stx.compute(sxf.linear(Matrix(a), x).H @ y).value.real.sum())
             )(matrix),
             jax.grad(lambda a: (a.conj().T @ y).real.sum())(matrix),
         )
@@ -362,10 +362,10 @@ def test_nnx_linear_and_real_maps_act_on_complex_vectors():
     vector = jnp.array([1 + 2j, 3 - 1j])
     output = jnp.array([2 - 1j, 1j, -2 + 1j])
     np.testing.assert_allclose(
-        sx.compute(operator @ vector).unwrap(), module.kernel[...].T @ vector
+        stx.compute(operator @ vector).unwrap(), module.kernel[...].T @ vector
     )
     np.testing.assert_allclose(
-        sx.compute(operator.H @ output).unwrap(), module.kernel[...] @ output
+        stx.compute(operator.H @ output).unwrap(), module.kernel[...] @ output
     )
 
 
@@ -382,29 +382,29 @@ def test_linear_pytree_inputs_and_outputs_with_dynamic_nonparam_state():
     x = {"x": jnp.array([1.0, 2.0]), "y": jnp.array([3.0])}
     vector = jnp.array([1.0, 2.0, 3.0])
     operator = sxf.linear(TreeLinear(jnp.array(4.0)), x, jnp.array(2.0))
-    np.testing.assert_array_equal(sx.compute(operator @ vector).unwrap(), [4, 12, 12])
-    np.testing.assert_array_equal(sx.compute(operator.H @ jnp.ones(3)).unwrap(), [4, 6, 4])
+    np.testing.assert_array_equal(stx.compute(operator @ vector).unwrap(), [4, 12, 12])
+    np.testing.assert_array_equal(stx.compute(operator.H @ jnp.ones(3)).unwrap(), [4, 6, 4])
     np.testing.assert_array_equal(
         jax.jit(
-            jax.grad(lambda g: sx.compute(sxf.linear(TreeLinear(g), x, 2) @ vector).value.sum())
+            jax.grad(lambda g: stx.compute(sxf.linear(TreeLinear(g), x, 2) @ vector).value.sum())
         )(jnp.array(4.0)),
         3,
     )
 
 
-@pytest.mark.parametrize("method", [sx.CG, sx.GMRES])
+@pytest.mark.parametrize("method", [stx.CG, stx.GMRES])
 def test_linear_iterative_solves_and_parameter_gradients(method):
     with jax.enable_x64(True):
-        matrix = jnp.array([[4.0, 1.0], [1.0 if method is sx.CG else -2.0, 3.0]])
+        matrix = jnp.array([[4.0, 1.0], [1.0 if method is stx.CG else -2.0, 3.0]])
         rhs = jnp.array([1.0, 2.0])
 
         def solve(a, b):
             operator = sxf.linear(Matrix(a), b)
-            if method is sx.CG:
-                operator = sx.assume(operator, sx.positive_definite)
-            return sx.compute(
-                sx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None)),
-                limits=sx.Limits(form=0),
+            if method is stx.CG:
+                operator = stx.assume(operator, stx.positive_definite)
+            return stx.compute(
+                stx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None)),
+                limits=stx.Limits(form=0),
             )
 
         answer = jax.jit(solve)(matrix, rhs)

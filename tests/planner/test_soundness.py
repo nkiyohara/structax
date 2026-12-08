@@ -11,7 +11,7 @@ from scipy.linalg import expm
 from scipy.stats import multivariate_t
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import backend_of, canonical_dtype, use_backend
 from structax.distributions import Gaussian, StudentT
 from structax.ir import Builder, Value, run
@@ -41,14 +41,14 @@ def array(request):
 @pytest.mark.parametrize("query", ["apply", "quad", "trace", "diagonal", "matrix", "slogdet"])
 def test_nonfinite_outputs_are_never_ok(array, checked, query):
     entries = array(np.array([1.0, np.nan]))
-    a = sx.diag(entries)
+    a = stx.diag(entries)
     q = (
-        getattr(sx, query)(a, array(np.ones(2)))
+        getattr(stx, query)(a, array(np.ones(2)))
         if query in ("apply", "quad")
-        else getattr(sx, query)(a)
+        else getattr(stx, query)(a)
     )
-    answer = sx.compute(q, check=checked, limits=sx.Limits(form=4))
-    assert np.all(np.asarray(answer.status) != sx.Status.OK)
+    answer = stx.compute(q, check=checked, limits=stx.Limits(form=4))
+    assert np.all(np.asarray(answer.status) != stx.Status.OK)
     values = answer.value if isinstance(answer.value, tuple) else (answer.value,)
     for value in values:
         assert np.all(np.isnan(np.asarray(value)))
@@ -56,14 +56,14 @@ def test_nonfinite_outputs_are_never_ok(array, checked, query):
 
 @pytest.mark.parametrize("query", ["apply", "quad"])
 def test_finite_guard_is_per_column(array, query):
-    a = sx.diag(array(np.ones(2)))
+    a = stx.diag(array(np.ones(2)))
     b = array(np.array([[1.0, np.nan, 1e200], [2.0, 3.0, 1e200]]))
     if query == "apply":
         a = a * 1e200
     with np.errstate(over="ignore", invalid="ignore"):
-        answer = sx.compute(getattr(sx, query)(a, b), check=False)
+        answer = stx.compute(getattr(stx, query)(a, b), check=False)
     np.testing.assert_array_equal(
-        answer.status, [sx.Status.OK, sx.Status.UNRESOLVED, sx.Status.UNRESOLVED]
+        answer.status, [stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.UNRESOLVED]
     )
     assert np.all(np.isfinite(np.asarray(answer.value)[..., 0]))
     assert np.all(np.isnan(np.asarray(answer.value)[..., 1:]))
@@ -74,22 +74,22 @@ def test_randomized_finiteness_invariant(array, query):
     rng = np.random.default_rng(728)
     for _ in range(8):
         entries = rng.choice([0.0, 1.0, 1e200, 1e308, np.nan, np.inf], 3)
-        a = sx.diag(array(entries)) * 2
+        a = stx.diag(array(entries)) * 2
         q = (
-            getattr(sx, query)(a, array(rng.choice([1.0, 1e200, np.nan], 3)))
+            getattr(stx, query)(a, array(rng.choice([1.0, 1e200, np.nan], 3)))
             if query in ("apply", "quad")
-            else getattr(sx, query)(a)
+            else getattr(stx, query)(a)
         )
         with np.errstate(over="ignore", invalid="ignore"):
-            answer = sx.compute(q, check=False)
+            answer = stx.compute(q, check=False)
         assert np.all(np.isfinite(np.asarray(answer.value))) or np.all(
-            np.asarray(answer.status) != sx.Status.OK
+            np.asarray(answer.status) != stx.Status.OK
         )
 
 
 @pytest.mark.parametrize("form", ["precision", "covariance", "canonical"])
 def test_integer_gaussian_promotes_before_arithmetic(array, form):
-    operator = sx.diag(array(np.array([2], dtype=np.int32)))
+    operator = stx.diag(array(np.array([2], dtype=np.int32)))
     mean = array(np.array([-100000], dtype=np.int32))
     x = array(np.array([100000], dtype=np.int32))
     if form == "covariance":
@@ -111,9 +111,9 @@ def test_integer_gaussian_promotes_before_arithmetic(array, form):
 
 
 def test_integer_condition_accumulates_in_floating_precision(array):
-    operator = sx.diag(array(np.array([2], dtype=np.int32)))
+    operator = stx.diag(array(np.array([2], dtype=np.int32)))
     distribution = Gaussian.from_precision(operator, mean=array(np.array([100000], dtype=np.int32)))
-    observation = sx.dense(array(np.array([[100000]], dtype=np.int32)))
+    observation = stx.dense(array(np.array([[100000]], dtype=np.int32)))
     posterior = distribution.condition(
         observation, array(np.array([100000], dtype=np.int32)), noise=1.0
     )
@@ -124,7 +124,7 @@ def test_integer_condition_accumulates_in_floating_precision(array):
 
 @pytest.mark.parametrize("inverse", [False, True])
 def test_integer_student_t_before_subtraction(array, inverse):
-    operator = sx.diag(array(np.array([2], dtype=np.int32)))
+    operator = stx.diag(array(np.array([2], dtype=np.int32)))
     loc = array(np.array([-100000], dtype=np.int32))
     factory = StudentT.from_inverse_scale if inverse else StudentT.from_scale
     distribution = factory(5.0, operator, loc=loc)
@@ -145,12 +145,12 @@ def test_integer_student_t_before_subtraction(array, inverse):
 )
 def test_general_eigvals_from_schur(array, entries):
     entries = np.asarray(entries)
-    a = sx.dense(array(entries))
-    answer = sx.compute(sx.eigvals(a))
+    a = stx.dense(array(entries))
+    answer = stx.compute(stx.eigvals(a))
     expected = np.linalg.eigvals(entries).astype(complex)
     order = np.lexsort((-expected.imag, -expected.real, -np.abs(expected)))
     np.testing.assert_allclose(answer.unwrap(), expected[order], rtol=1e-10, atol=1e-10)
-    assert "eigvals_from_schur" in str(sx.explain(sx.eigvals(a)))
+    assert "eigvals_from_schur" in str(stx.explain(stx.eigvals(a)))
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
@@ -186,28 +186,28 @@ def test_ssa_dead_intermediates_released_before_last_step(backend, monkeypatch):
 
 def test_skew_hermitian_facts_and_actions(array):
     entries = np.array([[1j, 2.0 + 1j], [-2.0 + 1j, -3j]])
-    s = sx.dense(array(entries), sx.skew_hermitian)
-    one = sx.identity(2)
+    s = stx.dense(array(entries), stx.skew_hermitian)
+    one = stx.identity(2)
     assert same(s.H, -s)
-    assert sx.normal in infer(s, default_rules)
+    assert stx.normal in infer(s, default_rules)
     for expression in (-s, 2 * s):
-        assert sx.skew_hermitian in infer(expression, default_rules)
-    basis = sx.dense(array(np.array([[1.0, 2.0], [3.0, 1.0]])))
-    assert sx.skew_hermitian in infer(basis @ s @ basis.H, default_rules)
-    assert sx.hermitian in infer(1j * s, default_rules)
+        assert stx.skew_hermitian in infer(expression, default_rules)
+    basis = stx.dense(array(np.array([[1.0, 2.0], [3.0, 1.0]])))
+    assert stx.skew_hermitian in infer(basis @ s @ basis.H, default_rules)
+    assert stx.hermitian in infer(1j * s, default_rules)
     for shifted in (one + s, one - s, one + 2 * s, one - 2 * s):
-        assert sx.invertible in infer(shifted, default_rules)
-    cayley = sx.inv(one - s) @ (one + s)
+        assert stx.invertible in infer(shifted, default_rules)
+    cayley = stx.inv(one - s) @ (one + s)
     for expression, expected in (
-        (sx.exp(s), expm(entries)),
+        (stx.exp(s), expm(entries)),
         (cayley, np.linalg.solve(np.eye(2) - entries, np.eye(2) + entries)),
         (
-            sx.inv(one - 2 * s) @ (one + 2 * s),
+            stx.inv(one - 2 * s) @ (one + 2 * s),
             np.linalg.solve(np.eye(2) - 2 * entries, np.eye(2) + 2 * entries),
         ),
     ):
-        assert sx.unitary in infer(expression, default_rules)
-        value = np.asarray(sx.compute(sx.matrix(expression)).unwrap())
+        assert stx.unitary in infer(expression, default_rules)
+        value = np.asarray(stx.compute(stx.matrix(expression)).unwrap())
         np.testing.assert_allclose(value, expected, atol=1e-10)
         np.testing.assert_allclose(value.conj().T @ value, np.eye(2), atol=1e-10)
 
@@ -219,21 +219,21 @@ def test_skew_hermitian_facts_and_actions(array):
 def test_operator_components_and_conjugation(array, kind):
     x = np.array([[1.0 + 2j, 3.0 - 1j], [2j, 4.0 + 3j]])
     y = np.array([[2.0 - 1j, 1.0 + 3j], [1.0, 3.0 - 2j]])
-    a, b = sx.dense(array(x)), sx.dense(array(y))
+    a, b = stx.dense(array(x)), stx.dense(array(y))
     if kind == "diagonal":
-        a, expected = sx.diag(array(x.diagonal())), np.diag(x.diagonal())
+        a, expected = stx.diag(array(x.diagonal())), np.diag(x.diagonal())
     elif kind == "sum":
         a, expected = (2.0 + 3j) * a - b, (2.0 + 3j) * x - y
     elif kind == "product":
         a, expected = a @ b, x @ y
     elif kind == "kron":
-        a, expected = sx.kron(a, b), np.kron(x, y)
+        a, expected = stx.kron(a, b), np.kron(x, y)
     elif kind == "block":
-        a, expected = sx.block([[a, b], [b, a]]), np.block([[x, y], [y, x]])
+        a, expected = stx.block([[a, b], [b, a]]), np.block([[x, y], [y, x]])
     elif kind == "block_diag":
-        a, expected = sx.block_diag(a, b), np.block([[x, np.zeros_like(x)], [np.zeros_like(x), y]])
+        a, expected = stx.block_diag(a, b), np.block([[x, np.zeros_like(x)], [np.zeros_like(x), y]])
     elif kind == "low_rank":
-        a, expected = sx.low_rank(array(x)), x @ x.conj().T
+        a, expected = stx.low_rank(array(x)), x @ x.conj().T
     else:
         expected = x
     assert same(a.conj().conj(), a)
@@ -246,19 +246,19 @@ def test_operator_components_and_conjugation(array, kind):
         (a.T.imag, expected.T.imag),
     ):
         np.testing.assert_allclose(operator.matvec(array(vector)), reference @ vector, atol=1e-10)
-        answer = sx.compute(sx.matrix(operator), limits=sx.Limits(form=expected.size))
+        answer = stx.compute(stx.matrix(operator), limits=stx.Limits(form=expected.size))
         np.testing.assert_allclose(answer.unwrap(), reference, atol=1e-10)
     assert a.real.real is not None
     assert same(a.real.conj(), a.real)
 
 
 def test_real_components_simplify_without_work(array):
-    a = sx.dense(array(np.eye(3)))
+    a = stx.dense(array(np.eye(3)))
     assert a.real is a
     assert a.conj() is a
     assert isinstance(a.imag, Zero)
     np.testing.assert_array_equal(
-        sx.compute(sx.diagonal(a.imag), limits=sx.Limits(form=0)).unwrap(), 0
+        stx.compute(stx.diagonal(a.imag), limits=stx.Limits(form=0)).unwrap(), 0
     )
 
 
@@ -269,27 +269,29 @@ def test_diagonal_congruence_and_root_thin_solves(array, normalized):
     b = rng.normal(size=(n, r)) + 1j * rng.normal(size=(n, r))
     lower = np.tril(rng.normal(size=(n, n))) + 5 * np.eye(n)
     k = lower @ lower.T
-    basis = sx.dense(array(b))
-    root = sx.triangular(array(lower))
-    covariance = (root @ root.H) if normalized else sx.dense(array(k), sx.positive_definite)
-    expression = basis.H @ sx.inv(covariance) @ basis
+    basis = stx.dense(array(b))
+    root = stx.triangular(array(lower))
+    covariance = (root @ root.H) if normalized else stx.dense(array(k), stx.positive_definite)
+    expression = basis.H @ stx.inv(covariance) @ basis
     expected = b.conj().T @ np.linalg.solve(k, b)
-    answer = sx.compute(sx.matrix(expression), limits=sx.Limits(form=r * r))
+    answer = stx.compute(stx.matrix(expression), limits=stx.Limits(form=r * r))
     np.testing.assert_allclose(answer.unwrap(), expected, rtol=1e-10, atol=1e-10)
     assert "congruence_through_root" in str(
-        sx.explain(sx.matrix(expression), limits=sx.Limits(form=r * r))
+        stx.explain(stx.matrix(expression), limits=stx.Limits(form=r * r))
     )
-    diagonal = sx.compute(sx.diagonal(basis.H @ (root @ root.H) @ basis), limits=sx.Limits(form=0))
+    diagonal = stx.compute(
+        stx.diagonal(basis.H @ (root @ root.H) @ basis), limits=stx.Limits(form=0)
+    )
     np.testing.assert_allclose(
         diagonal.unwrap(), np.diag(b.conj().T @ k @ b), rtol=1e-10, atol=1e-10
     )
-    cost = sx.cost(sx.matrix(expression), limits=sx.Limits(form=r * r))
+    cost = stx.cost(stx.matrix(expression), limits=stx.Limits(form=r * r))
     assert (
         int(cost.factor.flops + sum(w.flops for w in cost.queries.values()) + cost.checks.flops)
         < 4 * n**3
     )
-    with pytest.raises(sx.PlanningError):
-        sx.plan(sx.matrix(expression), limits=sx.Limits(form=r * r - 1))
+    with pytest.raises(stx.PlanningError):
+        stx.plan(stx.matrix(expression), limits=stx.Limits(form=r * r - 1))
 
 
 @pytest.mark.parametrize("kind", ["dense", "diagonal", "banded", "sparse"])
@@ -299,11 +301,11 @@ def test_diagonal_dominance_checked_in_linear_storage_work(array, kind, valid):
     off = np.ones(2)
     entries = np.diag(diagonal) + np.diag(off, 1) + np.diag(off, -1)
     if kind == "dense":
-        a = sx.dense(array(entries), sx.diagonally_dominant)
+        a = stx.dense(array(entries), stx.diagonally_dominant)
     elif kind == "diagonal":
-        a = sx.diag(array(diagonal), sx.diagonally_dominant)
+        a = stx.diag(array(diagonal), stx.diagonally_dominant)
     elif kind == "banded":
-        a = sx.banded(tuple(map(array, (off, diagonal, off))), (-1, 0, 1), sx.diagonally_dominant)
+        a = stx.banded(tuple(map(array, (off, diagonal, off))), (-1, 0, 1), stx.diagonally_dominant)
     else:
         rows, cols = np.nonzero(np.ones_like(entries))
         a = static_sparse(
@@ -311,44 +313,44 @@ def test_diagonal_dominance_checked_in_linear_storage_work(array, kind, valid):
             tuple(rows),
             tuple(cols),
             entries.shape,
-            sx.diagonally_dominant,
+            stx.diagonally_dominant,
         )
-    answer = sx.compute(a @ array(np.ones(3)), check=False)
-    assert np.all(np.asarray(answer.status) == (sx.Status.OK if valid else sx.Status.VIOLATED))
-    assert sx.invertible in infer(a, default_rules)
-    assert sx.diagonally_dominant in infer(2 * a, default_rules)
+    answer = stx.compute(a @ array(np.ones(3)), check=False)
+    assert np.all(np.asarray(answer.status) == (stx.Status.OK if valid else stx.Status.VIOLATED))
+    assert stx.invertible in infer(a, default_rules)
+    assert stx.diagonally_dominant in infer(2 * a, default_rules)
 
 
 def test_gershgorin_facts_and_transpose_does_not_preserve_row_dominance(array):
     entries = np.array([[4.0, 1.0], [1.0, 3.0]])
-    a = sx.dense(array(entries), sx.diagonally_dominant, sx.hermitian, sx.positive_diagonal)
-    assert sx.positive_definite in infer(a, default_rules)
+    a = stx.dense(array(entries), stx.diagonally_dominant, stx.hermitian, stx.positive_diagonal)
+    assert stx.positive_definite in infer(a, default_rules)
     np.testing.assert_allclose(
-        sx.compute(sx.solve(a, array(np.ones(2)))).unwrap(), np.linalg.solve(entries, np.ones(2))
+        stx.compute(stx.solve(a, array(np.ones(2)))).unwrap(), np.linalg.solve(entries, np.ones(2))
     )
-    permutation = sx.permutation(array(np.array([1, 0])))
-    assert sx.diagonally_dominant in infer(permutation @ a @ permutation.H, default_rules)
-    asymmetric = sx.dense(array(np.array([[2.0, 1.0], [3.0, 4.0]])), sx.diagonally_dominant)
-    assert sx.diagonally_dominant not in infer(asymmetric.T, default_rules)
-    assert sx.diagonally_dominant in infer(asymmetric.conj(), default_rules)
+    permutation = stx.permutation(array(np.array([1, 0])))
+    assert stx.diagonally_dominant in infer(permutation @ a @ permutation.H, default_rules)
+    asymmetric = stx.dense(array(np.array([[2.0, 1.0], [3.0, 4.0]])), stx.diagonally_dominant)
+    assert stx.diagonally_dominant not in infer(asymmetric.T, default_rules)
+    assert stx.diagonally_dominant in infer(asymmetric.conj(), default_rules)
 
 
 @pytest.mark.parametrize("query", ["diagonal", "trace"])
 def test_components_keep_structured_entry_queries(array, query):
     entries = np.array([1.0 + 2j, 3.0 - 4j, 5.0 + 6j])
     off = np.array([2j, 1j])
-    a = sx.banded((array(entries), array(off)), (0, 1))
+    a = stx.banded((array(entries), array(off)), (0, 1))
     for component, values in ((a.real, entries.real), (a.imag, entries.imag)):
         expected = values if query == "diagonal" else values.sum()
-        answer = sx.compute(getattr(sx, query)(component), limits=sx.Limits(form=0))
+        answer = stx.compute(getattr(stx, query)(component), limits=stx.Limits(form=0))
         np.testing.assert_allclose(answer.unwrap(), expected)
 
 
 def test_weak_complex_dtype_components_are_real(array):
-    fourier = sx.fourier(3)
+    fourier = stx.fourier(3)
     matrix = np.exp(-2j * np.pi * np.arange(3)[:, None] * np.arange(3) / 3) / np.sqrt(3)
     for a, expected in ((fourier.real, matrix.real), (fourier.imag, matrix.imag)):
-        answer = sx.compute(a @ array(np.ones(3)))
+        answer = stx.compute(a @ array(np.ones(3)))
         assert canonical_dtype(answer.value).kind == "f"
         np.testing.assert_allclose(answer.unwrap(), expected @ np.ones(3), atol=1e-10)
 
@@ -358,15 +360,15 @@ def test_components_jit_and_derivatives():
     x = jnp.array([2.0, 3.0])
 
     def f(entries):
-        return jnp.sum(sx.compute(sx.dense(entries).real @ x).value)
+        return jnp.sum(stx.compute(stx.dense(entries).real @ x).value)
 
     np.testing.assert_allclose(jax.jit(f)(a), np.sum(np.asarray(a).real @ x))
     np.testing.assert_allclose(jax.grad(f)(a), np.broadcast_to(x, a.shape))
 
 
 def test_integer_query_keeps_integer_dtype(array):
-    a = sx.dense(array(np.eye(2, dtype=np.int32)))
-    answer = sx.compute(sx.matrix(a))
+    a = stx.dense(array(np.eye(2, dtype=np.int32)))
+    answer = stx.compute(stx.matrix(a))
     assert canonical_dtype(answer.value).kind in "iu"
     np.testing.assert_array_equal(answer.unwrap(), np.eye(2, dtype=np.int32))
 
@@ -378,9 +380,9 @@ def test_sparse_dominance_coalesces_before_absolute_values(array):
         (0, 0, 0, 0, 1),
         (0, 0, 1, 1, 1),
         (2, 2),
-        sx.diagonally_dominant,
+        stx.diagonally_dominant,
     )
-    answer = sx.compute(a @ array(np.ones(2)))
+    answer = stx.compute(a @ array(np.ones(2)))
     np.testing.assert_allclose(answer.unwrap(), [2.0, 3.0])
     assert a.conj() is a
 

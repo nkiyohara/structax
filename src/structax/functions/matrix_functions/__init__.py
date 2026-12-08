@@ -4,6 +4,7 @@ Submodules depend on scalar definitions and shared Schur–Parlett operations;
 this facade assembles the rule registry in its established order."""
 
 from ...backends import register_kinds
+from ...methods import LanczosFunction, TaylorExp
 from .chebyshev import (
     ChebyshevPolynomial,
     chebyshev_poly,
@@ -31,7 +32,6 @@ from .exact import (
 from .krylov import (
     KRYLOV,
     QUADRATURE,
-    LanczosFunction,
     apply_function_lanczos,
     lanczos_hermitian_domain,
     lanczos_nonnegative_domain,
@@ -51,14 +51,7 @@ from .schur_parlett import (
     reorder,
     spectrum,
 )
-from .taylor import (
-    PhiAction,
-    TaylorExp,
-    apply_taylor_exp,
-    augmented_phi_action,
-    phi_action,
-    taylor_exp_action,
-)
+from .taylor import PhiAction, apply_taylor_exp, augmented_phi_action, phi_action, taylor_exp_action
 
 rules = (
     shared_chebyshev,

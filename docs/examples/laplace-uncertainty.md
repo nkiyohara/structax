@@ -18,17 +18,17 @@ matrix determinant lemma, and never forms H. Three things come from it:
   p/λ = ‖θ\*‖² + tr(H⁻¹), and MacKay's update λ ← (p − λ tr(H⁻¹)) / ‖θ\*‖² finds that
   point in a few steps. The update tunes λ on this post-hoc evidence with θ\* and G held
   fixed, without retraining the weights for each λ. tr(H⁻¹) is the derivative of log det H in λ, so it comes from
-  `jax.grad` or `torch.autograd` of `sx.logdet`.
+  `jax.grad` or `torch.autograd` of `stx.logdet`.
 - **The variance of each weight**, the diagonal of H⁻¹.
 - **The predictive spread** at new points x: g(x)ᵀ H⁻¹ g(x) + σ², with
   g(x) = ∇θ f(x; θ\*).
 
-**You will use:** `sx.diag` and `sx.low_rank` with a promise, the derivative of
-`sx.logdet`, and `sx.diagonal(sx.inv(H))` with `sx.solve` in one `sx.compute`.
+**You will use:** `stx.diag` and `stx.low_rank` with a promise, the derivative of
+`stx.logdet`, and `stx.diagonal(stx.inv(H))` with `stx.solve` in one `stx.compute`.
 
-λ is differentiated, so the prior is written `sx.diag(full(p, λ), sx.positive_definite)`.
+λ is differentiated, so the prior is written `stx.diag(full(p, λ), stx.positive_definite)`.
 The promise sits on the diagonal, where the determinant lemma needs it; a traced
-`λ * sx.identity(p)` carries no promise, and its log determinant would be refused.
+`λ * stx.identity(p)` carries no promise, and its log determinant would be refused.
 
 === "JAX"
 
@@ -39,7 +39,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
     import numpy as np
     import optax
 
-    import structax as sx
+    import structax as stx
     from structax.interop import jax as sxj
 
     jax.config.update("jax_enable_x64", True)
@@ -80,17 +80,17 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
 
     def precision(lam):
-        return sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(G)
+        return stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(G)
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: sx.compute(sx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
     H = precision(lam)
-    variances, solved = sx.unwrap(sx.compute((sx.diagonal(sx.inv(H)), sx.solve(H, g_new))))
+    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -125,7 +125,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
     import optax
     from flax import nnx
 
-    import structax as sx
+    import structax as stx
     from structax.interop import flax as sxf
 
     jax.config.update("jax_enable_x64", True)
@@ -173,17 +173,17 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
 
     def precision(lam):
-        return sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(G)
+        return stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(G)
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: sx.compute(sx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
     H = precision(lam)
-    variances, solved = sx.unwrap(sx.compute((sx.diagonal(sx.inv(H)), sx.solve(H, g_new))))
+    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -218,7 +218,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
     import numpy as np
     import optax
 
-    import structax as sx
+    import structax as stx
     from structax.interop import jax as sxj
 
     jax.config.update("jax_enable_x64", True)
@@ -261,17 +261,17 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
 
     def precision(lam):
-        return sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(G)
+        return stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(G)
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: sx.compute(sx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
     H = precision(lam)
-    variances, solved = sx.unwrap(sx.compute((sx.diagonal(sx.inv(H)), sx.solve(H, g_new))))
+    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -306,7 +306,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
     import numpy as np
     import optax
 
-    import structax as sx
+    import structax as stx
     from structax.interop import equinox as sxe
 
     jax.config.update("jax_enable_x64", True)
@@ -342,17 +342,17 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
 
     def precision(lam):
-        return sx.diag(jnp.full(p, lam), sx.positive_definite) + sx.low_rank(G)
+        return stx.diag(jnp.full(p, lam), stx.positive_definite) + stx.low_rank(G)
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: sx.compute(sx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
     H = precision(lam)
-    variances, solved = sx.unwrap(sx.compute((sx.diagonal(sx.inv(H)), sx.solve(H, g_new))))
+    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -384,7 +384,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
     import numpy as np
     import torch
 
-    import structax as sx
+    import structax as stx
 
     rng = np.random.default_rng(0)
     sigma = 0.1
@@ -429,12 +429,12 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
     def precision(lam):
         ones = torch.ones(p, dtype=torch.float64)
-        return sx.diag(lam * ones, sx.positive_definite) + sx.low_rank(G)
+        return stx.diag(lam * ones, stx.positive_definite) + stx.low_rank(G)
 
 
     def trace_inverse(lam):  # d log det H / dλ = tr(H⁻¹), through torch.autograd
         lam = lam.clone().requires_grad_()
-        logdet = sx.compute(sx.logdet(precision(lam))).value
+        logdet = stx.compute(stx.logdet(precision(lam))).value
         return torch.autograd.grad(logdet, lam)[0]
 
 
@@ -443,7 +443,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
     H = precision(lam)
-    variances, solved = sx.unwrap(sx.compute((sx.diagonal(sx.inv(H)), sx.solve(H, g_new))))
+    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
     predictive = torch.sqrt(torch.sum(g_new * solved, dim=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {variances.sqrt().min():.2g} to {variances.sqrt().max():.2g}")
@@ -478,15 +478,15 @@ Every tab computes the same quantities on the same structure. The derivative of 
 determinant is the mathematics, tr(H⁻¹); no factorization is differentiated. The weight
 variances and the predictive solves both go through Woodbury, with a Cholesky factor of
 the m × m core I + Gᵀ(λI)⁻¹G and diagonal solves with λI. Each of the two queries
-currently factors that core itself: `sx.explain` shows two `cholesky` steps and no
+currently factors that core itself: `stx.explain` shows two `cholesky` steps and no
 `[shared]` mark. That costs O(m³) twice, small next to the O(pm²) of forming the core.
 Neither query forms H, which would take p² entries, so the same code runs on a network
 with many more weights than this one, as long as m stays moderate.
 
 The predictive spread is that of the network linearized at θ\*, which is what the GGN
-posterior describes. Pushing weight draws from `sx.sample(sx.inv(H), key)` through the
+posterior describes. Pushing weight draws from `stx.sample(stx.inv(H), key)` through the
 nonlinear network instead tends to give far too wide predictions (Immer et al., 2021);
-the [Gaussian models](gaussian-models.md) example shows `sx.sample`.
+the [Gaussian models](gaussian-models.md) example shows `stx.sample`.
 
 ## References
 

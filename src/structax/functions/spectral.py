@@ -13,7 +13,7 @@ from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, check, guard, hold, measure, verify
 from ..kernels.declare import RegionArgument, kernel
-from ..methods import LOBPCG, Approx, Lanczos, Method, RandomizedSVD, tolerance
+from ..methods import LOBPCG, Approx, Arnoldi, Lanczos, Method, RandomizedSVD, tolerance
 from ..operators import Array, Dense, Fourier, Identity, Operator, Orthonormal, Triangular
 from ..properties import Property, hermitian, normal, positive_definite
 from ..queries import (
@@ -94,27 +94,6 @@ class SingularTriplets(Query):
         return ((m, count), dtype), ((count,), real_dtype(self.operator)), ((n, count), dtype)
 
 
-@dataclass(frozen=True)
-class Arnoldi(Method):
-    """Keyed Arnoldi, with thick restarts when more than one cycle is requested.
-
-    The subspace defaults to min(n, max(20, 2k + 1)). Each cycle keeps a leading Schur block
-    of at least k directions for the next. The residual tolerance is relative to the largest
-    magnitude in the projected spectrum. Selection is by magnitude.
-    """
-
-    subspace: int | None = static(default=None)
-    restarts: int = static(default=1)
-    rtol: float | None = static(default=None)
-
-    def __post_init__(self):
-        self._count("restarts")
-        if self.subspace is not None:
-            self._count("subspace")
-        if self.rtol is not None:
-            self._real("rtol")
-
-
 def _end(which):
     if not isinstance(which, str) or which not in ("largest", "smallest"):
         raise ValueError("which must be 'largest' or 'smallest'")
@@ -191,7 +170,7 @@ def _finite(*arrays):
 
 
 def _normalize(x):
-    exponent, length = checks._length(x)
+    exponent, length = checks.scaled_length(x)
     return kernels.ldexp(x, -exponent) / _nonzero(length)
 
 

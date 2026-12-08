@@ -8,7 +8,7 @@ import pytest
 import scipy.fft
 import scipy.linalg as la
 
-import structax as sx
+import structax as stx
 from structax import Status, ir
 from structax import kernels as k
 from structax.backends import backend_of, canonical_dtype
@@ -559,9 +559,9 @@ def test_backward_error_and_resolution_are_scale_invariant_and_trace():
 def test_stored_ill_conditioned_solve_passes_the_normwise_backward_error():
     q = np.array([[0.6, -0.8], [0.8, 0.6]])
     matrix = jnp.asarray((q * [1.0, 1e-8]) @ q.T)
-    operator = sx.dense(matrix, sx.positive_definite)
+    operator = stx.dense(matrix, stx.positive_definite)
     rhs = jnp.asarray(1e-8 * q[:, 1])
-    answer = sx.compute(sx.solve(operator, rhs))
+    answer = stx.compute(stx.solve(operator, rhs))
     assert answer.status == Status.OK
     np.testing.assert_allclose(answer.value, q[:, 1], rtol=3e-8)
     cutoff = tolerance(2, np.float64)
@@ -618,7 +618,7 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
         program = builder.finish(values)
     data = np.array([[0, -0.75, 1], [0.5, 4, -8]])
     array = data if backend == "numpy" else _array_on(backend, data)
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         same, scaled = ir.run(program, (array,), backend_of(array))
         columns = np.array([0, 2, -1], dtype=np.int32)
         powers = columns if backend == "numpy" else _array_on(backend, columns)
@@ -648,7 +648,7 @@ def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):
 
     if backend != "numpy":
         action, rhs = _array_on(backend, action), _array_on(backend, rhs)
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         results = (jax.jit(check) if backend == "jax" else check)(action, rhs)
     measured, bounded, accepted = map(_reference_array, results)
     np.testing.assert_allclose((measured, bounded), 1 / np.sqrt(10), rtol=4 * np.finfo(dtype).eps)
@@ -771,7 +771,7 @@ def test_inactive_callback_is_never_invoked_in_eager_execution(backend):
     def invalid(*_):
         raise AssertionError("evaluated inactive callback")
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         value = k.call_if(False, invalid, x, w, shape=(2,), dtype=np.float64)
     if backend == "torch":
         gradients = torch.autograd.grad(value.sum(), (x, w))
@@ -1571,7 +1571,7 @@ def test_log_quadrature_factors_preserve_orthogonality_in_long_recurrences():
         nodes, weights = k.gauss_quadrature(*t)
         return n * np.sum(weights * np.log(nodes))
 
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         left, right = k.log_quadrature_factors(lambda x: diagonal * x, z, steps=steps)
         h = 1e-4
         difference = (estimate(diagonal + h * variation) - estimate(diagonal - h * variation)) / (
@@ -1772,7 +1772,7 @@ def test_torch_binary_scaling_batches_values_and_exponents_without_warnings(dtyp
     expected = np.ldexp(x_ref.real, e_ref)
     if dtype == "complex128":
         expected = expected + 1j * np.ldexp(x_ref.imag, e_ref)
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         scale = backend_of(x).kernels["ldexp"]
         mapped = torch.func.vmap(scale, in_dims=in_dims)
         torch.testing.assert_close(mapped(x, exponent), torch.tensor(expected))

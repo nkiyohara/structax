@@ -29,14 +29,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
 print(K)
-print(sx.solve(K, jnp.ones(200)))
+print(stx.solve(K, jnp.ones(200)))
 ```
 
 ```text
@@ -135,7 +135,7 @@ differently. Choosing a program by searching over rewrites and kernels with a co
 follows [Barthels, Psarras and Bientinesi, *Linnea: Automatic Generation of Efficient
 Linear Algebra Programs*, ACM TOMS 2021](https://doi.org/10.1145/3446632).
 
-`sx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
+`stx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.
 
 ```python
@@ -143,15 +143,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
-D = sx.diag(d, sx.positive_definite)
-K = D + sx.low_rank(U)
-queries = (sx.solve(K, jnp.ones(200)), sx.logdet(K))
-print(sx.explain(queries, names={K: "K", D: "D"}, brief=True))
+D = stx.diag(d, stx.positive_definite)
+K = D + stx.low_rank(U)
+queries = (stx.solve(K, jnp.ones(200)), stx.logdet(K))
+print(stx.explain(queries, names={K: "K", D: "D"}, brief=True))
 ```
 
 ```text
@@ -228,13 +228,13 @@ Everything Structax reports is read from this program.
 | Use | What it reads |
 |---|---|
 | Running | The program is executed with the kernels of the backend: JAX, NumPy or PyTorch |
-| `sx.cost` | The sum of the costs the kernels declare, as a formula in the input sizes |
-| `sx.explain` | The rules whose calls are in the program |
+| `stx.cost` | The sum of the costs the kernels declare, as a formula in the input sizes |
+| `stx.explain` | The rules whose calls are in the program |
 | Limits | A program that forms a matrix over `Limits.form`, or costs more than `Limits.flops`, is refused |
 | Lean export | The identities of the rewrites in the program, stated for its shapes |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
-`sx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
+`stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
 
 ## 5. Run and check
 
@@ -251,19 +251,19 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
 y = jnp.ones(200)
 
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-x = sx.compute(sx.solve(K, y))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+x = stx.compute(stx.solve(K, y))
 print(x.status_name, bool(x.diagnostics.backward_error < 1e-15))
 
-broken = sx.diag(-d, sx.positive_definite) + sx.low_rank(U)  # the promise is false
-x = sx.compute(sx.solve(broken, y))
+broken = stx.diag(-d, stx.positive_definite) + stx.low_rank(U)  # the promise is false
+x = stx.compute(stx.solve(broken, y))
 print(x.status_name, bool(jnp.all(jnp.isnan(x.value))))
 ```
 

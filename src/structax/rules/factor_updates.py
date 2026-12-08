@@ -5,6 +5,8 @@ make the same algorithms candidates for sums with an existing saved factor;
 the planner compares their declared costs with its other update rules.
 """
 
+from __future__ import annotations
+
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,7 @@ from ..operators import (
     Dense,
     Diagonal,
     Factored,
+    Operator,
     Orthonormal,
     Product,
     Sum,
@@ -153,7 +156,15 @@ def _finish(factor, original, form, code):
     return Factored(original, form, code)
 
 
-def update_cholesky(factor, U, *, sign=1, weights=None, rtol=None, limits=None):
+def update_cholesky(
+    factor: Factored | Operator,
+    U: Any,
+    *,
+    sign: float = 1,
+    weights: Any = None,
+    rtol: float | None = None,
+    limits: Limits | None = None,
+) -> Factored:
     """Factor ``A + U diag(sign * weights) U.H`` from a saved lower root.
 
     ``factor`` is a Factored root or a bare non-unit lower Triangular/Banded
@@ -201,7 +212,7 @@ def update_cholesky(factor, U, *, sign=1, weights=None, rtol=None, limits=None):
     return _finish(factor, original, root @ root.H, code)
 
 
-def downdate_cholesky(factor, U, **kwargs):
+def downdate_cholesky(factor: Factored | Operator, U: Any, **kwargs: Any) -> Factored:
     """Factor ``A - U U.H``; optional weights are multiplied by -1."""
     return update_cholesky(factor, U, sign=-1, **kwargs)
 
@@ -220,7 +231,15 @@ def _upper_dense(r):
     return result
 
 
-def update_qr(factor, U, V, *, rtol=None, limits=None, bandwidth=None):
+def update_qr(
+    factor: Factored | Operator,
+    U: Any,
+    V: Any,
+    *,
+    rtol: float | None = None,
+    limits: Limits | None = None,
+    bandwidth: int | None = None,
+) -> Factored:
     """Factor ``A + U V.H`` from a saved square or tall thin QR form.
 
     A banded R retains its envelope, or the explicitly enlarged ``bandwidth``.
@@ -285,7 +304,7 @@ def _update_parts(update):
     return left, center, right, weight
 
 
-def update_factor(factored, update_op, **kwargs):
+def update_factor(factored: Factored, update_op: Operator, **kwargs: Any) -> Factored:
     """Update a saved factor with a low-rank product, optionally with diagonal weights."""
     if not isinstance(factored, Factored):
         raise TypeError("update_factor needs a Factored operator")

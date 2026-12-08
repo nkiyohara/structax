@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.operators import Zero
 from structax.queries import Diag
 
-NO_FORM = sx.Limits(form=0)
+NO_FORM = stx.Limits(form=0)
 
 
 def matrix(shape, seed=0):
@@ -32,22 +32,22 @@ def direct_sum(*blocks):
 
 def cases():
     square, wide, tall = matrix((5, 5)), matrix((4, 6), 1), matrix((6, 3), 2)
-    yield "dense square", sx.dense(square), square
-    yield "dense wide", sx.dense(wide), wide
-    yield "dense tall", sx.dense(tall), tall
-    yield "diagonal", sx.diag(square[0]), np.diag(square[0])
+    yield "dense square", stx.dense(square), square
+    yield "dense wide", stx.dense(wide), wide
+    yield "dense tall", stx.dense(tall), tall
+    yield "diagonal", stx.diag(square[0]), np.diag(square[0])
     eye = np.eye(5, dtype=np.complex64)
-    yield "identity", sx.identity(5, dtype=np.complex64), eye
+    yield "identity", stx.identity(5, dtype=np.complex64), eye
     zero = np.zeros_like(wide)
     yield "zero", Zero(zero.shape, zero.dtype), zero
-    yield "unit lower", sx.triangular(square, unit=True), np.tril(square, -1) + eye
-    yield "upper", sx.triangular(square, lower=False), np.triu(square)
+    yield "unit lower", stx.triangular(square, unit=True), np.tril(square, -1) + eye
+    yield "upper", stx.triangular(square, lower=False), np.triu(square)
 
     band_offsets = (-3, -1, 0, 2)
     bands = tuple(np.diagonal(square, k).copy() for k in band_offsets)
     yield (
         "banded",
-        sx.banded(bands, band_offsets),
+        stx.banded(bands, band_offsets),
         sum(np.diag(values, k) for k, values in zip(band_offsets, bands, strict=True)),
     )
 
@@ -57,15 +57,15 @@ def cases():
         toeplitz += np.diag(np.full(5 - k, column[k]), -k)
     explicit = toeplitz + np.diag(np.full(4, row[1]), 1)
     implied = toeplitz + np.tril(toeplitz, -1).conj().T
-    yield "toeplitz", sx.toeplitz(column[:3], row=row[:2], n=5), explicit
-    yield "one-sided toeplitz", sx.toeplitz(column[:3], n=5), implied
+    yield "toeplitz", stx.toeplitz(column[:3], row=row[:2], n=5), explicit
+    yield "one-sided toeplitz", stx.toeplitz(column[:3], n=5), implied
     rows, cols = np.indices(square.shape)
-    yield "circulant", sx.circulant(column), column[(rows - cols) % len(column)]
+    yield "circulant", stx.circulant(column), column[(rows - cols) % len(column)]
 
     indices = np.array([3, 1, 4, 0, 2], dtype=np.uint16)
-    yield "permutation", sx.permutation(indices), eye.real[indices]
+    yield "permutation", stx.permutation(indices), eye.real[indices]
     indices = np.array([5, 1, 3, 3], dtype=np.uint16)
-    select = sx.select(indices, 6)
+    select = stx.select(indices, 6)
     picks = np.eye(6, dtype=np.float32)[indices]
     yield "selection", select, picks
 
@@ -74,36 +74,36 @@ def cases():
     data = square.ravel()[: len(rows)].copy()
     sparse = np.zeros_like(wide)
     np.add.at(sparse, (rows, cols), data)
-    yield "sparse", sx.sparse(data, rows, cols, wide.shape), sparse
+    yield "sparse", stx.sparse(data, rows, cols, wide.shape), sparse
 
     other = matrix(wide.shape, 3)
-    a, b = sx.dense(wide), sx.dense(other)
+    a, b = stx.dense(wide), stx.dense(other)
     yield "sum", a - (0.5 + 0.25j) * b, wide - (0.5 + 0.25j) * other
-    yield "hadamard", sx.hadamard(a, b), wide * other
+    yield "hadamard", stx.hadamard(a, b), wide * other
     yield (
         "block diagonal square",
-        sx.block_diag(sx.dense(square), sx.identity(2)),
+        stx.block_diag(stx.dense(square), stx.identity(2)),
         direct_sum(square, eye[:2, :2]),
     )
     yield (
         "block diagonal rectangular",
-        sx.block_diag(a, sx.dense(tall), sx.dense(square)),
+        stx.block_diag(a, stx.dense(tall), stx.dense(square)),
         (direct_sum(wide, tall, square)),
     )
 
     for name, mat in (("square", square), ("rectangular", wide)):
         batch = np.stack((mat, 2j * mat, -mat, mat.conj()))
-        yield f"stack {name}", sx.direct_sum(sx.dense, batch), direct_sum(*batch)
+        yield f"stack {name}", stx.direct_sum(stx.dense, batch), direct_sum(*batch)
 
-    yield "product", a @ sx.dense(tall), wide @ tall
+    yield "product", a @ stx.dense(tall), wide @ tall
     d = column[:4]
-    yield "diagonal sandwich", a.T @ sx.diag(d) @ b, wide.T @ np.diag(d) @ other
+    yield "diagonal sandwich", a.T @ stx.diag(d) @ b, wide.T @ np.diag(d) @ other
     inner = matrix((6, 6), 4)
-    yield "selected product", select @ sx.dense(inner) @ select.H, picks @ inner @ picks.T
+    yield "selected product", select @ stx.dense(inner) @ select.H, picks @ inner @ picks.T
     yield "repeated selection", select @ select.H, picks @ picks.T
-    yield "kronecker square", sx.kron(sx.dense(square), sx.diag(d)), np.kron(square, np.diag(d))
-    yield "kronecker rectangular", sx.kron(a, sx.dense(tall)), np.kron(wide, tall)
-    grid = sx.kron(sx.dense(square[:2, :3]), sx.dense(square[:3, :2]))
+    yield "kronecker square", stx.kron(stx.dense(square), stx.diag(d)), np.kron(square, np.diag(d))
+    yield "kronecker rectangular", stx.kron(a, stx.dense(tall)), np.kron(wide, tall)
+    grid = stx.kron(stx.dense(square[:2, :3]), stx.dense(square[:3, :2]))
     yield (
         "selected kronecker",
         select @ grid @ select.H,
@@ -116,9 +116,9 @@ def cases():
 def test_structured_offsets(operator, dense):
     for a, expected in ((operator, dense), (operator.T, dense.T), (operator.H, dense.conj().T)):
         offsets = (-expected.shape[0], -3, -1, 0, 1, 2, expected.shape[1])
-        queries = tuple(sx.diagonal(a, offset) for offset in offsets)
+        queries = tuple(stx.diagonal(a, offset) for offset in offsets)
         with jax.enable_x64(False):
-            answers = sx.compute(queries, limits=NO_FORM)
+            answers = stx.compute(queries, limits=NO_FORM)
         for offset, answer in zip(offsets, answers, strict=True):
             assert answer.ok, offset
             reference = np.diagonal(expected, offset)
@@ -128,17 +128,17 @@ def test_structured_offsets(operator, dense):
 
 def test_offset_validation_and_empty_dtype():
     matrix = np.arange(12, dtype=np.int16).reshape(3, 4)
-    a = sx.dense(matrix)
+    a = stx.dense(matrix)
     assert Diag(operator=a, offset=np.int64(-2)).offset == -2
-    assert type(sx.diagonal(a, offset=np.int16(1)).offset) is int
+    assert type(stx.diagonal(a, offset=np.int16(1)).offset) is int
     with pytest.raises(TypeError, match="integer"):
         Diag(operator=a, offset=1.0)
     with pytest.raises(TypeError, match="integer"):
-        sx.diagonal(a, offset="1")
-    assert repr(sx.diagonal(a, offset=0)) == repr(sx.diagonal(a))
-    assert "offset=-2" in repr(sx.diagonal(a, -2))
+        stx.diagonal(a, offset="1")
+    assert repr(stx.diagonal(a, offset=0)) == repr(stx.diagonal(a))
+    assert "offset=-2" in repr(stx.diagonal(a, -2))
     for offset in (-(10**100), 10**100, 2):
-        answer = sx.compute(sx.diagonal(a, offset))
+        answer = stx.compute(stx.diagonal(a, offset))
         assert answer.ok
         reference = (
             np.empty((0,), dtype=matrix.dtype) if abs(offset) > 4 else np.diagonal(matrix, offset)
@@ -148,9 +148,9 @@ def test_offset_validation_and_empty_dtype():
 
 def test_offset_fallback_streams_columns():
     a = matrix((5, 7))
-    op = sx.linear(lambda x, data: data @ x, a.shape, a.dtype, inputs=(jnp.asarray(a),))
-    query = sx.diagonal(op, 2)
-    plan = sx.plan(query, limits=NO_FORM)
+    op = stx.linear(lambda x, data: data @ x, a.shape, a.dtype, inputs=(jnp.asarray(a),))
+    query = stx.diagonal(op, 2)
+    plan = stx.plan(query, limits=NO_FORM)
     assert "diagonal_by_columns" in plan.explain()
     result = plan(query)
     assert result.ok
@@ -163,11 +163,11 @@ def test_offset_sparse_and_selection_wide_unsigned_indices():
     rows = np.array([0, 1, 1, 2, 3], dtype=np.int32)
     cols = np.array([offset, offset + 1, offset + 1, 0, offset + 2], dtype=np.uint32)
     with jax.enable_x64(False):
-        a = sx.sparse(np.arange(1, 6, dtype=np.float32), rows, cols, (4, offset + 3))
-        s = sx.select(cols, offset + 3)
+        a = stx.sparse(np.arange(1, 6, dtype=np.float32), rows, cols, (4, offset + 3))
+        s = stx.select(cols, offset + 3)
         for operator, expected in ((a, [1, 5, 0]), (s, [1, 1, 0])):
-            values = sx.compute(
-                (sx.diagonal(operator, offset), sx.diagonal(operator.H, -offset)), limits=NO_FORM
+            values = stx.compute(
+                (stx.diagonal(operator, offset), stx.diagonal(operator.H, -offset)), limits=NO_FORM
             )
             for answer in values:
                 assert answer.ok
@@ -175,34 +175,34 @@ def test_offset_sparse_and_selection_wide_unsigned_indices():
 
 
 def test_offset_kronecker_on_a_large_grid():
-    small = sx.dense(np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32))
-    a = sx.kron(sx.identity(65536), sx.identity(65536), small)
+    small = stx.dense(np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32))
+    a = stx.kron(stx.identity(65536), stx.identity(65536), small)
     k = a.shape[1] - 3
-    answers = sx.compute((sx.diagonal(a, k), sx.diagonal(a.H, -k)), limits=NO_FORM)
+    answers = stx.compute((stx.diagonal(a, k), stx.diagonal(a.H, -k)), limits=NO_FORM)
     for answer in answers:
         assert answer.ok
         np.testing.assert_array_equal(answer.value, np.zeros(3, dtype=np.float32), strict=True)
 
 
 def test_nonempty_offsets_check_sparse_and_selection_coordinates():
-    select = sx.select(np.array([1, 4, 0]), 4)
+    select = stx.select(np.array([1, 4, 0]), 4)
     data = np.array([1.0, 2.0], dtype=np.float32)
-    sparse = sx.sparse(data, np.array([0, 3]), np.array([1, 2]), (3, 4))
+    sparse = stx.sparse(data, np.array([0, 3]), np.array([1, 2]), (3, 4))
     for a in (select, sparse):
-        nonempty, empty = sx.compute((sx.diagonal(a, 1), sx.diagonal(a, 4)), limits=NO_FORM)
-        assert nonempty.status == sx.Status.VIOLATED
+        nonempty, empty = stx.compute((stx.diagonal(a, 1), stx.diagonal(a, 4)), limits=NO_FORM)
+        assert nonempty.status == stx.Status.VIOLATED
         assert np.isnan(nonempty.value).all()
         assert empty.ok and empty.value.shape == (0,)
 
 
 def test_hutchinson_uses_the_paired_probe_columns():
     a = jnp.asarray(matrix((5, 7)))
-    key, method = jax.random.key(14), sx.Hutchinson(4096)
-    op = sx.dense(a)
+    key, method = jax.random.key(14), stx.Hutchinson(4096)
+    op = stx.dense(a)
     z = kernels.rademacher(key, shape=(a.shape[1], method.probes), dtype=a.dtype)
     images = a @ z
     offsets = (-3, 0, 2, 100)
-    answers = sx.compute(tuple(sx.diagonal(op, k, method=method, key=key) for k in offsets))
+    answers = stx.compute(tuple(stx.diagonal(op, k, method=method, key=key) for k in offsets))
     for k, answer in zip(offsets, answers, strict=True):
         assert answer.ok
         expected = np.diagonal(a, k)
@@ -216,10 +216,10 @@ def test_hutchinson_uses_the_paired_probe_columns():
             atol=1e-7,
         )
         assert np.all(np.abs(answer.value - expected) < 5 * answer.diagnostics.standard_error)
-        repeated = sx.compute(sx.diagonal(op, k, method=method, key=key))
+        repeated = stx.compute(stx.diagonal(op, k, method=method, key=key))
         np.testing.assert_array_equal(answer.value, repeated.value)
 
-    original = sx.compute(sx.diagonal(op, method=method, key=key))
+    original = stx.compute(stx.diagonal(op, method=method, key=key))
     np.testing.assert_array_equal(answers[1].value, original.value)
     np.testing.assert_array_equal(
         answers[1].diagnostics.standard_error, original.diagnostics.standard_error
@@ -234,11 +234,11 @@ def test_jax_offset_diagonal_differentiation(complex_values, estimated, offset):
     data, change = (jnp.asarray(matrix((4, 7), seed)) for seed in (6, 7))
     if not complex_values:
         data, change = data.real, change.real
-    key, method = (jax.random.key(9), sx.Hutchinson(11)) if estimated else (None, None)
+    key, method = (jax.random.key(9), stx.Hutchinson(11)) if estimated else (None, None)
 
     def value(a):
-        return sx.compute(
-            sx.diagonal(sx.dense(a), offset, method=method, key=key), limits=NO_FORM
+        return stx.compute(
+            stx.diagonal(stx.dense(a), offset, method=method, key=key), limits=NO_FORM
         ).value
 
     def reference(a):
@@ -275,14 +275,14 @@ def test_inverse_hutchinson_offset_differentiates_the_same_solves(offset):
         a = a @ a.conj().T + 2 * jnp.eye(4)
         change = jnp.asarray(matrix(a.shape, 12), dtype=a.dtype)
         key = jax.random.key(15)
-        method = sx.Hutchinson(7, solve=sx.CG(rtol=1e-12, preconditioner=None))
+        method = stx.Hutchinson(7, solve=stx.CG(rtol=1e-12, preconditioner=None))
         probes = kernels.rademacher(key, shape=(4, method.probes), dtype=a.dtype)
         row, col = max(-offset, 0), max(offset, 0)
         count = 4 - abs(offset)
 
         def value(matrix):
-            op = sx.inv(sx.dense(matrix, sx.positive_definite))
-            return sx.compute(sx.diagonal(op, offset, method=method, key=key)).value
+            op = stx.inv(stx.dense(matrix, stx.positive_definite))
+            return stx.compute(stx.diagonal(op, offset, method=method, key=key)).value
 
         def reference(matrix):
             image = jnp.linalg.solve(matrix, probes)
@@ -309,8 +309,8 @@ def test_torch_offset_product_and_vjp(complex_values, offset):
         a, change, right = a.real, change.real, right.real
 
     def value(a):
-        operator = sx.dense(a).H @ sx.dense(right)
-        return sx.compute(sx.diagonal(operator, offset), limits=NO_FORM).value
+        operator = stx.dense(a).H @ stx.dense(right)
+        return stx.compute(stx.diagonal(operator, offset), limits=NO_FORM).value
 
     def reference(a):
         return torch.diagonal(a.mH @ right, offset=offset)

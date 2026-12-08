@@ -12,7 +12,6 @@ from ...backends import canonical_dtype, working_dtype
 from ...errors import Unsupported
 from ...fields import static
 from ...ir import guard
-from ...methods import Method
 from ...operators import Array, BlockDiagonal, Leaf, Operator, Stack, block, dense, diag, select
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian
@@ -339,19 +338,6 @@ def block_bidiagonal(diagonal, off_diagonal, *properties: Property, lower: bool 
 
 def _stack(values):
     return k.concatenate(tuple(value[None, ...] for value in values))
-
-
-@dataclass(frozen=True)
-class CyclicReduction(Method):
-    """Solve a block tridiagonal system in logarithmically many stages."""
-
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-
-    def __post_init__(self):
-        if self.rtol is not None:
-            self._real("rtol")
-        self._real("atol")
 
 
 def _plane_action(q, values, *, adjoint):

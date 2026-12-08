@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
 from structax.structures.semiseparable import (
     Semiseparable,
@@ -18,10 +18,10 @@ from structax.structures.semiseparable import (
     semiseparable_triangular,
 )
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
-RULES = sx.rules.default_rules.extend(
-    *(rule for rule in rules if rule.name not in {r.name for r in sx.rules.default_rules})
+RULES = stx.rules.default_rules.extend(
+    *(rule for rule in rules if rule.name not in {r.name for r in stx.rules.default_rules})
 )
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
@@ -43,7 +43,7 @@ def precision():
 @pytest.fixture
 def root_shapes(monkeypatch):
     # Exercise the same whitelist entry that joins this lane at the Wave Gate.
-    shapes = sx.rules.shapes
+    shapes = stx.rules.shapes
     original = shapes.solvable.parts
     triangle = semiseparable_triangular(np.ones(2), np.ones((2, 1)), np.ones((2, 1)))
     if original(triangle) is None:
@@ -98,7 +98,7 @@ def close(actual, expected):
 
 
 def compute(q):
-    return sx.compute(q, rules=RULES, limits=LIMITS)
+    return stx.compute(q, rules=RULES, limits=LIMITS)
 
 
 @pytest.mark.slow
@@ -170,7 +170,7 @@ def test_causal_ssm_with_full_transitions_and_direct_term():
     rhs = np.arange(len(d), dtype=d.dtype)
     for orient, orient_dense in ORIENTATIONS:
         matrix = orient_dense(ref)
-        answer = compute(sx.apply(orient(op), rhs))
+        answer = compute(stx.apply(orient(op), rhs))
         assert answer.ok
         close(answer.value, matrix @ rhs)
         assert np.linalg.norm(matrix, 2) <= orient(op).norm_bound()
@@ -189,8 +189,8 @@ def test_triangular_solve_and_determinants(dtype):
         reference = np.diag(d) + strict_triangle(u, v, a, lower=lower)
         for orient, orient_dense in ORIENTATIONS:
             op, matrix = orient(t), orient_dense(reference)
-            queries = sx.solve(op, rhs), sx.slogdet(op), sx.logabsdet(op)
-            plan = sx.plan(queries, rules=RULES, limits=LIMITS)
+            queries = stx.solve(op, rhs), stx.slogdet(op), stx.logabsdet(op)
+            plan = stx.plan(queries, rules=RULES, limits=LIMITS)
             solve, signed, magnitude = plan(queries)
             assert "solve_semiseparable_triangular" in plan.explain()
             assert solve.ok and signed.ok and magnitude.ok
@@ -210,32 +210,32 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     reference = dense(d, u, v, a)
     shift = np.linspace(0.3, 0.5, len(d))
     if case == "diagonal":
-        op = op + sx.diag(shift)
+        op = op + stx.diag(shift)
         reference += np.diag(shift)
     if case in ("tridiagonal", "full_banded"):
         below = np.linspace(0.02, 0.04, len(d) - 1) + 0.02j
         lag = 2 if case == "full_banded" else 1
         below = below[: len(d) - lag]
-        op = op + sx.banded([below.conj(), shift, below], (lag, 0, -lag))
+        op = op + stx.banded([below.conj(), shift, below], (lag, 0, -lag))
         reference += np.diag(shift) + np.diag(below, -lag) + np.diag(below.conj(), lag)
     if case == "conjugate":
         op = op.T
         reference = reference.T
 
-    op = sx.assume(op, sx.positive_definite)
+    op = stx.assume(op, stx.positive_definite)
     rhs = jnp.linspace(0.2, 0.6, len(d))
     key = jax.random.key(42)
-    inverse = sx.inv(op)
+    inverse = stx.inv(op)
     queries = (
-        sx.solve(op, rhs),
-        sx.logdet(op),
-        sx.diagonal(inverse),
-        sx.sample(op, key, count=4),
-        sx.sample(inverse, key, count=4),
-        sx.trace(op),
-        sx.diagonal(op),
+        stx.solve(op, rhs),
+        stx.logdet(op),
+        stx.diagonal(inverse),
+        stx.sample(op, key, count=4),
+        stx.sample(inverse, key, count=4),
+        stx.trace(op),
+        stx.diagonal(op),
     )
-    plan = sx.plan(queries, rules=RULES, limits=LIMITS)
+    plan = stx.plan(queries, rules=RULES, limits=LIMITS)
     assert "cholesky_semiseparable" in plan.explain()
     assert "diagonal_inv_semiseparable" in plan.explain()
     assert sum(i.op == "_semiseparable_factor_scan" for i in plan.program.body) == 1
@@ -262,8 +262,8 @@ def test_invalid_pivots_are_unresolved(pivot):
     d[2] = pivot
     triangle = semiseparable_triangular(d, u, v, a)
     for op in (triangle, triangle.H):
-        result = compute(sx.solve(op, np.ones(len(d))))
-        assert result.status == sx.Status.UNRESOLVED
+        result = compute(stx.solve(op, np.ones(len(d))))
+        assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
 
 
@@ -271,10 +271,10 @@ def test_invalid_pivots_are_unresolved(pivot):
 def test_indefinite_promise_is_violated(root_shapes):
     d, u, v, a = entries()
     d[2] = -1
-    op = semiseparable(d, u, v, a, sx.positive_definite)
-    for q in (sx.solve(op, np.ones(len(d))), sx.logdet(op), sx.diagonal(sx.inv(op))):
+    op = semiseparable(d, u, v, a, stx.positive_definite)
+    for q in (stx.solve(op, np.ones(len(d))), stx.logdet(op), stx.diagonal(stx.inv(op))):
         answer = compute(q)
-        assert answer.status == sx.Status.VIOLATED
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 
 
@@ -282,10 +282,10 @@ def test_indefinite_promise_is_violated(root_shapes):
 @pytest.mark.parametrize(("n", "rank"), [(0, 2), (1, 2), (4, 0)])
 def test_empty_singleton_and_rank_zero(n, rank, root_shapes):
     d, u, v, _ = entries(n=n, rank=rank, transition="identity")
-    op = semiseparable(d, u, v, np.ones((max(0, n - 1), rank)), sx.positive_definite)
+    op = semiseparable(d, u, v, np.ones((max(0, n - 1), rank)), stx.positive_definite)
     rhs = np.ones(n)
     action, solve, determinant, selected = compute(
-        (sx.apply(op, rhs), sx.solve(op, rhs), sx.logdet(op), sx.diagonal(sx.inv(op)))
+        (stx.apply(op, rhs), stx.solve(op, rhs), stx.logdet(op), stx.diagonal(stx.inv(op)))
     )
     assert all(answer.ok for answer in (action, solve, determinant, selected))
     close(action.value, d)
@@ -299,7 +299,7 @@ def test_logdet_of_hermitian_triangle():
     d = np.array([2.0, 3.0, 4.0])
     generators = np.zeros((3, 0))
     triangle = semiseparable_triangular(d, generators, generators)
-    answer = compute(sx.logdet(sx.assume(triangle, sx.hermitian)))
+    answer = compute(stx.logdet(stx.assume(triangle, stx.hermitian)))
     assert answer.ok
     close(answer.value, np.log(d).sum())
 
@@ -347,17 +347,17 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
         return operations(jnp.diag(d) + lower + lower.T)
 
     def structured(u):
-        op = semiseparable(d, u, v, a, sx.positive_definite, chunk_size=2)
-        inverse = sx.inv(op)
+        op = semiseparable(d, u, v, a, stx.positive_definite, chunk_size=2)
+        inverse = stx.inv(op)
         return tuple(
             answer.value
             for answer in compute(
                 (
-                    sx.apply(op, rhs),
-                    sx.solve(op, rhs),
-                    sx.logdet(op),
-                    sx.quad(inverse, rhs),
-                    sx.diagonal(inverse),
+                    stx.apply(op, rhs),
+                    stx.solve(op, rhs),
+                    stx.logdet(op),
+                    stx.quad(inverse, rhs),
+                    stx.diagonal(inverse),
                 )
             )
         )
@@ -390,15 +390,15 @@ def test_torch_cpu(root_shapes):
     d, u, v, a = entries(np.complex128)
     reference = dense(d, u, v, a)
     d, u, v, a = tuple(torch.from_numpy(x) for x in (d, u, v, a))
-    op = semiseparable(d, u, v, a, sx.positive_definite, chunk_size=3)
+    op = semiseparable(d, u, v, a, stx.positive_definite, chunk_size=3)
     rhs = torch.linspace(0.2, 0.6, len(d), dtype=torch.float64)
     queries = (
-        sx.apply(op, rhs),
-        sx.solve(op, rhs),
-        sx.logdet(op),
-        sx.diagonal(sx.inv(op)),
-        sx.sample(op, torch.tensor(9), count=3),
-        sx.sample(sx.inv(op), torch.tensor(9), count=3),
+        stx.apply(op, rhs),
+        stx.solve(op, rhs),
+        stx.logdet(op),
+        stx.diagonal(stx.inv(op)),
+        stx.sample(op, torch.tensor(9), count=3),
+        stx.sample(stx.inv(op), torch.tensor(9), count=3),
     )
     action, solve, determinant, selected, sample, inverse_sample = compute(queries)
     assert all(
@@ -427,14 +427,14 @@ def test_public_exports_and_scan_aliases():
         assert getattr(package, name) is not None
     assert Semiseparable.__module__ == f"{PACKAGE}.operators"
     assert SemiseparableTriangular.__module__ == f"{PACKAGE}.operators"
-    assert sx.semiseparable is semiseparable
-    assert sx.semiseparable_triangular is semiseparable_triangular
-    assert sx.causal_ssm is causal_ssm
+    assert stx.semiseparable is semiseparable
+    assert stx.semiseparable_triangular is semiseparable_triangular
+    assert stx.causal_ssm is causal_ssm
     assert package.semiseparable_scan is semiseparable_scan
     assert package.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 37
     assert len({rule.name for rule in rules}) == 37
-    assert all(rule in sx.rules.default_rules for rule in rules)
+    assert all(rule in stx.rules.default_rules for rule in rules)
 
 
 @pytest.mark.slow
@@ -453,21 +453,21 @@ def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
             lower[i, j] = u[i, 0] * 0.5 ** (i - j) * v[j, 0]
     matrix = np.diag(diagonal + shift) + lower + lower.T
     operator = semiseparable(
-        diagonal, u, v, transitions, sx.positive_definite, chunk_size=chunk_size
+        diagonal, u, v, transitions, stx.positive_definite, chunk_size=chunk_size
     )
     if shift:
-        operator = sx.assume(operator + sx.diag(np.full(n, shift)), sx.positive_definite)
+        operator = stx.assume(operator + stx.diag(np.full(n, shift)), stx.positive_definite)
     rhs = np.arange(2 * n, dtype=float).reshape(n, 2) / n
-    inverse = sx.inv(operator)
+    inverse = stx.inv(operator)
     cases = (
-        (sx.apply(operator, rhs), matrix @ rhs),
-        (sx.solve(operator, rhs), np.linalg.solve(matrix, rhs)),
-        (sx.logdet(operator), np.linalg.slogdet(matrix)[1]),
-        (sx.diagonal(operator), np.diag(matrix)),
-        (sx.diagonal(inverse), np.diag(np.linalg.inv(matrix))),
+        (stx.apply(operator, rhs), matrix @ rhs),
+        (stx.solve(operator, rhs), np.linalg.solve(matrix, rhs)),
+        (stx.logdet(operator), np.linalg.slogdet(matrix)[1]),
+        (stx.diagonal(operator), np.diag(matrix)),
+        (stx.diagonal(inverse), np.diag(np.linalg.inv(matrix))),
     )
     for query, expected in cases:
-        result = sx.compute(query, limits=sx.Limits(form=0))
+        result = stx.compute(query, limits=stx.Limits(form=0))
         assert result.ok
         np.testing.assert_allclose(result.value, expected, rtol=1e-12, atol=1e-12)
 

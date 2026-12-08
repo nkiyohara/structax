@@ -15,7 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import split
 from structax.queries import logabsdet
@@ -176,7 +176,7 @@ def test_empty_singleton_and_one_sided_bands(kind, n, lower, upper):
 
 def _banded(matrix, convert, lower, upper, *properties):
     offsets = tuple(range(-lower, upper + 1))
-    return sx.banded(
+    return stx.banded(
         tuple(convert(matrix.diagonal(d).copy()) for d in offsets), offsets, *properties
     )
 
@@ -189,24 +189,24 @@ def test_plan_consumers(dtype, spd, lapack_calls):
     rhs = _rhs(len(matrix), dtype)
 
     def queries(convert):
-        props = (sx.positive_definite,) if spd else ()
+        props = (stx.positive_definite,) if spd else ()
         a = _banded(matrix, convert, lower, upper, *props)
         if spd:
-            return sx.solve(a, convert(rhs)), sx.logdet(a), sx.diagonal(sx.inv(a))
+            return stx.solve(a, convert(rhs)), stx.logdet(a), stx.diagonal(stx.inv(a))
         oriented = (a, a.T, a.H, a.H.T)
         return (
-            *(sx.solve(op, convert(rhs)) for op in oriented),
-            *(sx.slogdet(op) for op in oriented),
+            *(stx.solve(op, convert(rhs)) for op in oriented),
+            *(stx.slogdet(op) for op in oriented),
             logabsdet(a),
         )
 
     def answer(convert):
         request = queries(convert)
-        plan = sx.plan(request, limits=sx.Limits(form=0))
+        plan = stx.plan(request, limits=stx.Limits(form=0))
         if spd:
             assert any(ins.op == "banded_inverse_diagonal" for ins in plan.program.body)
         results = plan(request)
-        assert all(np.all(np.asarray(r.status) == sx.Status.OK) for r in results)
+        assert all(np.all(np.asarray(r.status) == stx.Status.OK) for r in results)
         return tuple(r.value for r in results)
 
     actual = answer(torch.from_numpy)
@@ -231,15 +231,15 @@ def test_sample_and_gradient(dtype, inverse, lapack_calls):
     diagonal, below = matrix.diagonal().real.copy(), matrix.diagonal(-1).copy()
 
     def sample(d, off, key):
-        a = sx.banded((off, d, off.conj()), (-1, 0, 1), sx.positive_definite)
-        query = sx.sample(sx.inv(a) if inverse else a, key, count=count)
-        return sx.plan(query, limits=sx.Limits(form=0))(query)
+        a = stx.banded((off, d, off.conj()), (-1, 0, 1), stx.positive_definite)
+        query = stx.sample(stx.inv(a) if inverse else a, key, count=count)
+        return stx.plan(query, limits=stx.Limits(form=0))(query)
 
     d, off = (torch.from_numpy(x).requires_grad_() for x in (diagonal, below))
     noise = torch.randn((n, count), dtype=off.dtype, generator=torch.Generator().manual_seed(seed))
     key = torch.tensor(seed)
     result = sample(d, off, key)
-    assert result.status == sx.Status.OK
+    assert result.status == stx.Status.OK
     assert lapack_calls == (["pbtrf", "tbtrs"] if inverse else ["pbtrf"])
     bars = torch.autograd.grad(result.value.abs().square().sum(), (d, off))
     # The sample pullback differentiates the recurrence for its chosen root.
@@ -285,15 +285,15 @@ def test_sample_and_gradient(dtype, inverse, lapack_calls):
 @pytest.mark.parametrize(
     "problem,status,routine",
     [
-        ("non_spd", sx.Status.VIOLATED, "pbtrf"),
-        ("nonreal_diagonal", sx.Status.VIOLATED, None),
-        ("nan", sx.Status.VIOLATED, None),
-        ("singular", sx.Status.UNRESOLVED, "gbtrf"),
-        ("infinite", sx.Status.UNRESOLVED, None),
+        ("non_spd", stx.Status.VIOLATED, "pbtrf"),
+        ("nonreal_diagonal", stx.Status.VIOLATED, None),
+        ("nan", stx.Status.VIOLATED, None),
+        ("singular", stx.Status.UNRESOLVED, "gbtrf"),
+        ("infinite", stx.Status.UNRESOLVED, None),
     ],
 )
 def test_breakdown_preserves_factors_status_and_nan(problem, status, routine, lapack_calls):
-    spd = status == sx.Status.VIOLATED
+    spd = status == stx.Status.VIOLATED
     matrix = _matrix(5, 1, 1, np.complex128, spd=spd)
     if problem == "singular":
         matrix[-1, :] = 0
@@ -308,10 +308,10 @@ def test_breakdown_preserves_factors_status_and_nan(problem, status, routine, la
     kernels = by_name("torch").kernels
 
     def run(convert):
-        a = _banded(matrix, convert, 1, 1, *((sx.positive_definite,) if spd else ()))
-        determinant = sx.logdet(a) if spd else sx.slogdet(a)
-        request = sx.solve(a, convert(_rhs(len(matrix), np.complex128))), determinant
-        return sx.plan(request, limits=sx.Limits(form=0))(request)
+        a = _banded(matrix, convert, 1, 1, *((stx.positive_definite,) if spd else ()))
+        determinant = stx.logdet(a) if spd else stx.slogdet(a)
+        request = stx.solve(a, convert(_rhs(len(matrix), np.complex128))), determinant
+        return stx.plan(request, limits=stx.Limits(form=0))(request)
 
     def factor():
         if spd:
@@ -442,13 +442,13 @@ def _benchmark():
             convert(np.full(n - abs(k), 4.0 if k == 0 else -0.4 / abs(k)))
             for k in range(-width, width + 1)
         )
-        a = sx.banded(bands, tuple(range(-width, width + 1)), sx.positive_definite)
-        query = sx.solve(a, convert(np.linspace(-1, 1, n))), sx.logdet(a)
-        return sx.plan(query, limits=sx.Limits(form=0)).call, split(query)[1]
+        a = stx.banded(bands, tuple(range(-width, width + 1)), stx.positive_definite)
+        query = stx.solve(a, convert(np.linspace(-1, 1, n))), stx.logdet(a)
+        return stx.plan(query, limits=stx.Limits(form=0)).call, split(query)[1]
 
     def time(call, args, *, sync=lambda result: result):
         records, _ = sync(call(*args))
-        assert all(status == sx.Status.OK for _, status, _ in records)
+        assert all(status == stx.Status.OK for _, status, _ in records)
         durations = []
         for _ in range(7):
             start = perf_counter()

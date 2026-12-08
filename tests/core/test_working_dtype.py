@@ -7,10 +7,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.queries import promoted_working_dtype
 
-WIDE = sx.Limits(working_dtype="float64")
+WIDE = stx.Limits(working_dtype="float64")
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))
@@ -18,7 +18,7 @@ def backend(request):
     name = request.param
     if name == "torch":
         torch = pytest.importorskip("torch")
-    with jax.enable_x64(), sx.use_backend(name):
+    with jax.enable_x64(), stx.use_backend(name):
         if name == "torch":
             yield name, torch.tensor
         else:
@@ -51,9 +51,9 @@ def test_elevated_solve_and_checks(backend, complex):
     _, array = backend
     a, b, reference = problem(complex)
     assert 5e5 < np.linalg.cond(a) < 2e6
-    query = sx.solve(sx.dense(array(a)), array(b))
-    ordinary = sx.compute(query)
-    planned = sx.plan(query, limits=WIDE)
+    query = stx.solve(stx.dense(array(a)), array(b))
+    ordinary = stx.compute(query)
+    planned = stx.plan(query, limits=WIDE)
     result = planned(query)
     assert bool(result.ok)
     assert host(result.value).dtype == a.dtype
@@ -77,8 +77,8 @@ def test_wider_inputs_and_explicit_complex_precision(backend, target):
     dtype = "float64" if target == "float32" else "float32"
     a = array(np.array([[3, 1], [1, 2]], dtype=dtype))
     b = array(np.array([1, 2], dtype=dtype))
-    query = sx.solve(sx.dense(a), b)
-    planned = sx.plan(query, limits=sx.Limits(working_dtype=target))
+    query = stx.solve(stx.dense(a), b)
+    planned = stx.plan(query, limits=stx.Limits(working_dtype=target))
     result = planned(query)
     assert bool(result.ok)
     assert host(result.value).dtype == np.dtype(dtype)
@@ -102,9 +102,9 @@ def test_both_ad_directions_retain_unrounded_answers(name, complex):
     tangent_ref = np.linalg.solve(a64, db.astype(wide) - da.astype(wide) @ x)
 
     def solve(a, b):
-        return sx.compute(sx.solve(sx.dense(a), b), limits=WIDE).value
+        return stx.compute(stx.solve(stx.dense(a), b), limits=WIDE).value
 
-    with jax.enable_x64(), sx.use_backend(name):
+    with jax.enable_x64(), stx.use_backend(name):
         if name == "jax":
             inputs = tuple(map(jnp.asarray, (a, b)))
             directions = tuple(map(jnp.asarray, (da, db)))
@@ -140,8 +140,8 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
     name, array = backend
     indices = array(np.array([2, 0], dtype="int32"))
     values = array(np.array([1, 2, 3], dtype="float32"))
-    query = sx.select(indices, 3) @ values
-    planned = sx.plan(query, limits=WIDE)
+    query = stx.select(indices, 3) @ values
+    planned = stx.plan(query, limits=WIDE)
     result = planned(query)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [3, 1])
@@ -152,8 +152,8 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
         for ins in planned.program.body
     )
     key = jax.random.key(4) if name == "jax" else array(np.array(4, dtype="int64"))
-    query = sx.sample(sx.diag(values, sx.positive_definite), key)
-    planned = sx.plan(query, limits=WIDE)
+    query = stx.sample(stx.diag(values, stx.positive_definite), key)
+    planned = stx.plan(query, limits=WIDE)
     keys = [v for v in planned.program.inputs if v.dtype == "key"]
     assert keys
     assert not any(ins.op == "astype" and ins.inputs[0] in keys for ins in planned.program.body)
@@ -164,36 +164,36 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
 
 def test_cast_back_overflow_is_checked_even_without_residual_checks(backend):
     _, array = backend
-    query = sx.solve(
-        sx.diag(array(np.array([1e-20], dtype="float32"))),
+    query = stx.solve(
+        stx.diag(array(np.array([1e-20], dtype="float32"))),
         array(np.array([1e20], dtype="float32")),
     )
     with np.errstate(over="ignore"):
-        result = sx.compute(query, limits=WIDE, check=False)
+        result = stx.compute(query, limits=WIDE, check=False)
     assert not bool(result.ok)
     assert np.isnan(host(result.value)).all()
 
 
 @pytest.mark.parametrize("target", ("float64", "complex128"))
 def test_jax_requires_x64_at_plan_time(target):
-    with jax.enable_x64(False), sx.use_backend("jax"):
-        query = sx.solve(sx.diag(jnp.ones(3, dtype=jnp.float32)), jnp.ones(3, dtype=jnp.float32))
-        with pytest.raises(sx.PlanningError, match="jax_enable_x64"):
-            sx.plan(query, limits=sx.Limits(working_dtype=target))
+    with jax.enable_x64(False), stx.use_backend("jax"):
+        query = stx.solve(stx.diag(jnp.ones(3, dtype=jnp.float32)), jnp.ones(3, dtype=jnp.float32))
+        with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
+            stx.plan(query, limits=stx.Limits(working_dtype=target))
 
 
 @pytest.mark.parametrize("invalid", ("int32", "bool", "invalid", np.int64, object, "float128", 3))
 def test_limits_reject_invalid_working_dtype(invalid):
     with pytest.raises(ValueError, match="working_dtype.*floating or complex"):
-        sx.Limits(working_dtype=invalid)
+        stx.Limits(working_dtype=invalid)
 
 
 @pytest.mark.parametrize("value", ("float64", np.float64, np.dtype("float64"), float))
 def test_limits_normalized_frozen_hashable(value):
-    limits = sx.Limits(working_dtype=value)
+    limits = stx.Limits(working_dtype=value)
     assert limits.working_dtype == "float64"
     assert limits == WIDE and hash(limits) == hash(WIDE)
-    assert limits != sx.Limits()
+    assert limits != stx.Limits()
     with pytest.raises(FrozenInstanceError):
         limits.working_dtype = "float32"
 
@@ -215,37 +215,37 @@ def test_kind_preserving_promotion(base, target, expected):
 
 
 def test_working_dtype_separates_plan_cache_keys():
-    with sx.use_backend("numpy"):
-        query = sx.solve(sx.diag(np.ones(2, dtype="float32")), np.ones(2, dtype="float32"))
-        ordinary = sx.plan(query)
-        elevated = sx.plan(query, limits=WIDE)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.ones(2, dtype="float32")), np.ones(2, dtype="float32"))
+        ordinary = stx.plan(query)
+        elevated = stx.plan(query, limits=WIDE)
         assert ordinary is not elevated
-        assert elevated is sx.plan(query, limits=sx.Limits(working_dtype=np.float64))
+        assert elevated is stx.plan(query, limits=stx.Limits(working_dtype=np.float64))
 
 
 def test_joint_queries_factors_and_sparse_coordinates(backend):
     _, array = backend
     a = array(np.array([[3, 1], [1, 2]], dtype="float32"))
     b = array(np.array([1, 2], dtype="float32"))
-    operator = sx.dense(a, sx.positive_definite)
-    queries = (sx.solve(operator, b), sx.logdet(operator), sx.slogdet(operator))
-    planned = sx.plan(queries, limits=WIDE)
+    operator = stx.dense(a, stx.positive_definite)
+    queries = (stx.solve(operator, b), stx.logdet(operator), stx.slogdet(operator))
+    planned = stx.plan(queries, limits=WIDE)
     solve, logdet, slogdet = planned(queries)
     assert all(bool(result.ok) for result in (solve, logdet, slogdet))
     for value in (solve.value, logdet.value, *slogdet.value):
         assert host(value).dtype == np.float32
     np.testing.assert_allclose(host(logdet.value), np.log(5), rtol=1e-7)
     np.testing.assert_allclose(host(slogdet.value[1]), np.log(5), rtol=1e-7)
-    factored = sx.factor(operator, limits=WIDE)
-    result = sx.compute(sx.solve(factored, b), limits=WIDE)
+    factored = stx.factor(operator, limits=WIDE)
+    result = stx.compute(stx.solve(factored, b), limits=WIDE)
     assert bool(result.ok)
     np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-7)
 
     values = array(np.array([2, 3, 4], dtype="float32"))
     rows = array(np.array([0, 1, 2], dtype="int32"))
     cols = array(np.array([2, 0, 1], dtype="int32"))
-    query = sx.sparse(values, rows, cols, (3, 3)) @ values
-    planned = sx.plan(query, limits=WIDE)
+    query = stx.sparse(values, rows, cols, (3, 3)) @ values
+    planned = stx.plan(query, limits=WIDE)
     result = planned(query)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [8, 6, 12])
@@ -256,12 +256,12 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
 def test_real_derivatives_with_explicit_complex_working_dtype(name):
     if name == "torch":
         torch = pytest.importorskip("torch")
-    limits = sx.Limits(working_dtype="complex128")
+    limits = stx.Limits(working_dtype="complex128")
 
     def loss(d):
-        return sx.compute(sx.logdet(sx.diag(d, sx.positive_definite)), limits=limits).value
+        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite)), limits=limits).value
 
-    with jax.enable_x64(), sx.use_backend(name):
+    with jax.enable_x64(), stx.use_backend(name):
         if name == "jax":
             d = jnp.array([2, 3], dtype=jnp.float32)
             gradient = jax.grad(loss)(d)
@@ -277,12 +277,12 @@ def test_real_derivatives_with_explicit_complex_working_dtype(name):
 
 
 def test_resource_caps_keep_public_bindings_and_derivative_limits():
-    with sx.use_backend("numpy"):
-        query = sx.solve(sx.dense(np.eye(3, dtype="float32")), np.ones(3, dtype="float32"))
-        limits = sx.Limits(working_dtype="float64", memory=10000, flops=10000)
-        planned = sx.plan(query, limits=limits)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.dense(np.eye(3, dtype="float32")), np.ones(3, dtype="float32"))
+        limits = stx.Limits(working_dtype="float64", memory=10000, flops=10000)
+        planned = stx.plan(query, limits=limits)
         assert planned.graph.inputs == planned.program.inputs
         assert planned.assembled.working.graph.limits == limits
         assert bool(planned(query).ok)
-        with pytest.raises(sx.PlanningError):
-            sx.plan(query, limits=sx.Limits(working_dtype="float64", flops=1))
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query, limits=stx.Limits(working_dtype="float64", flops=1))

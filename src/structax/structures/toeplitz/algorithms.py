@@ -7,35 +7,15 @@ algorithm from the values. Inverse samples use the adjoint whitening root; cropp
 an inverse embedding would give the wrong covariance.
 """
 
-from dataclasses import dataclass
 from math import prod
-from typing import ClassVar
+from typing import Literal
 
 from ... import kernels as k
 from ...backends import register_kinds
-from ...fields import static
 from ...kernels.toeplitz import toeplitz_grid_precondition
-from ...methods import Method
 from ...operators import Toeplitz
 from ...properties import hermitian, implied, positive_definite, positive_semidefinite, symmetric
 from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
-
-
-@dataclass(frozen=True)
-class CirculantEmbedding(Method):
-    """Verified embedding of order ``2*m``; m defaults to the Toeplitz order.
-
-    Larger sizes zero-pad the unknown lags; they do not extend a covariance
-    function. No size is guaranteed to have a positive embedding for every PD
-    Toeplitz matrix. Use default sampling for an exact innovations root instead.
-    """
-
-    exact: ClassVar[bool] = True
-    m: int | None = static(default=None)
-
-    def __post_init__(self):
-        if self.m is not None:
-            self._count("m")
 
 
 def toeplitz_coordinates(a: Toeplitz):
@@ -66,7 +46,7 @@ def from_spectrum(values, a, *, dtype=None):
     return BCCB(k.reshape(values, shape=a.grid))
 
 
-def bccb_preconditioner(a: BTTB | BlockToeplitz, *, method="chan"):
+def bccb_preconditioner(a: BTTB | BlockToeplitz, *, kind: Literal["chan", "strang"] = "chan"):
     """Return the Chan (nearest in Frobenius norm) or Strang BCCB approximation.
 
     Pass the result as ``CG(preconditioner=...)``, ``MINRES(preconditioner=...)``
@@ -78,12 +58,12 @@ def bccb_preconditioner(a: BTTB | BlockToeplitz, *, method="chan"):
         raise TypeError("BCCB preconditioning needs a BTTB or BlockToeplitz operator")
     if a.shape[0] != a.shape[1]:
         raise ValueError("a preconditioner requires square blocks")
-    if method not in ("chan", "strang"):
-        raise ValueError("method must be 'chan' or 'strang'")
-    values = toeplitz_grid_precondition(a.coordinates(), grid=a.grid, method=method)
+    if kind not in ("chan", "strang"):
+        raise ValueError("kind must be 'chan' or 'strang'")
+    values = toeplitz_grid_precondition(a.coordinates(), grid=a.grid, method=kind)
     preserved = (
         (hermitian, symmetric, positive_definite, positive_semidefinite)
-        if method == "chan"
+        if kind == "chan"
         else (hermitian, symmetric)
     )
     properties = implied(a.properties).intersection(preserved)

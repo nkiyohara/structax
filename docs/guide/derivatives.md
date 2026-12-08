@@ -29,7 +29,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -38,8 +38,8 @@ U = jnp.asarray(rng.standard_normal((200, 5)) / np.sqrt(200))
 
 
 def loss(d, U):
-    K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-    fit, logdet = sx.compute((sx.quad(sx.inv(K), y), sx.logdet(K)))
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+    fit, logdet = stx.compute((stx.quad(stx.inv(K), y), stx.logdet(K)))
     return 0.5 * (fit.value + logdet.value)
 
 
@@ -57,7 +57,7 @@ np.testing.assert_allclose(tangent, jax.jvp(dense_loss, (d, U), direction)[1], r
 ```
 
 A plan depends only on structure, so the same plan serves the primal and both
-derivatives, and `sx.compute` can sit inside `jax.jit`. A weight written as a Python
+derivatives, and `stx.compute` can sit inside `jax.jit`. A weight written as a Python
 number, as in `2.0 * A`, is part of the structure; pass a weight you differentiate
 with respect to as an array.
 
@@ -75,7 +75,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
@@ -85,8 +85,8 @@ x = jnp.asarray(rng.standard_normal(4))
 
 
 def structured(a, b):
-    M = sx.dense(a) @ sx.inv(sx.dense(b))
-    action, trace = sx.compute((sx.apply(M, x), sx.trace(M)))
+    M = stx.dense(a) @ stx.inv(stx.dense(b))
+    action, trace = stx.compute((stx.apply(M, x), stx.trace(M)))
     return action.value.sum() + trace.value
 
 
@@ -111,7 +111,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
@@ -123,14 +123,14 @@ d = jnp.asarray(rng.uniform(0.5, 1.0, n))
 
 
 def operator(d):
-    tridiagonal = sx.banded((off, jnp.full(n, 2.0), off), (-1, 0, 1))
-    return sx.assume(tridiagonal + sx.diag(d), sx.positive_definite)
+    tridiagonal = stx.banded((off, jnp.full(n, 2.0), off), (-1, 0, 1))
+    return stx.assume(tridiagonal + stx.diag(d), stx.positive_definite)
 
 
 def structured(d):
     B = operator(d)
-    queries = (sx.apply(sx.dense(a) @ sx.inv(B), x), sx.logdet(B))
-    action, logdet = sx.compute(queries, limits=sx.Limits(form=0))
+    queries = (stx.apply(stx.dense(a) @ stx.inv(B), x), stx.logdet(B))
+    action, logdet = stx.compute(queries, limits=stx.Limits(form=0))
     return action.value.sum() + logdet.value
 
 
@@ -141,9 +141,9 @@ def dense(d):
 
 np.testing.assert_allclose(jax.grad(structured)(d), jax.grad(dense)(d), rtol=1e-9)
 B = operator(d)
-M = sx.dense(a) @ sx.inv(B)
-queries = (sx.apply(M, x), sx.logdet(B))
-print(sx.explain(queries, limits=sx.Limits(form=0), names={B: "B", M: "M"}, brief=True))
+M = stx.dense(a) @ stx.inv(B)
+queries = (stx.apply(M, x), stx.logdet(B))
+print(stx.explain(queries, limits=stx.Limits(form=0), names={B: "B", M: "M"}, brief=True))
 ```
 
 ```text
@@ -166,7 +166,7 @@ logdet(B)
         logabsdet_leaf  (within the basis of B)
 ```
 
-A matrix function of a Hermitian operator, such as `sx.exp` or `sx.sqrt`, is
+A matrix function of a Hermitian operator, such as `stx.exp` or `stx.sqrt`, is
 differentiated through its unitary eigenbasis with divided differences of the function
 (the Daleckii–Krein formula; see [Higham, *Functions of Matrices*, SIAM 2008,
 §3.2](https://doi.org/10.1137/1.9780898717778)), also when it is one factor of a
@@ -179,7 +179,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
@@ -188,8 +188,8 @@ s, x = (g + g.T) / 4, jnp.asarray(rng.standard_normal(4))
 
 
 def structured(s, c):
-    E = sx.exp(sx.dense(s, sx.hermitian))
-    return sx.compute(sx.apply(sx.dense(c) @ E, x)).value
+    E = stx.exp(stx.dense(s, stx.hermitian))
+    return stx.compute(stx.apply(stx.dense(c) @ E, x)).value
 
 
 def dense(s, c):
@@ -203,7 +203,7 @@ np.testing.assert_allclose(gradient, jax.grad(lambda s: dense(s, c).sum())(s), r
 
 # Without the Hermitian promise, the derivative can use the saved Schur form.
 general_gradient = jax.grad(
-    lambda s: sx.compute(sx.apply(sx.dense(c) @ sx.exp(sx.dense(s)), x)).value.sum()
+    lambda s: stx.compute(stx.apply(stx.dense(c) @ stx.exp(stx.dense(s)), x)).value.sum()
 )(s)
 np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 ```
@@ -218,7 +218,7 @@ written as further least-squares queries with the operator held fixed.
 
 ## Samples and estimators
 
-`sx.sample(K, key)` returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
+`stx.sample(K, key)` returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
 square root the plan chose. A draw is defined by that factor, so its derivative is the
 derivative of the factor: for a dense positive definite $K$ the plan takes the Cholesky
 factor, and the derivative is that of the Cholesky factorization with $z$ held fixed.
@@ -231,7 +231,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
@@ -241,7 +241,7 @@ key, w = jax.random.key(0), jnp.asarray(rng.standard_normal(5))
 
 
 def draw(t):
-    return sx.compute(sx.sample(sx.dense(base + t * bump, sx.positive_definite), key)).value
+    return stx.compute(stx.sample(stx.dense(base + t * bump, stx.positive_definite), key)).value
 
 
 def dense_draw(t):
@@ -254,7 +254,7 @@ gradient = jax.grad(lambda t: w @ draw(t))(0.5)
 np.testing.assert_allclose(gradient, jax.grad(lambda t: w @ dense_draw(t))(0.5), rtol=1e-10)
 _, tangent = jax.jvp(draw, (0.5,), (1.0,))
 np.testing.assert_allclose(tangent, jax.jvp(dense_draw, (0.5,), (1.0,))[1], rtol=1e-10)
-print(sx.plan(sx.sample(sx.dense(base, sx.positive_definite), key)).explain(brief=True))
+print(stx.plan(stx.sample(stx.dense(base, stx.positive_definite), key)).explain(brief=True))
 ```
 
 ```text
@@ -268,7 +268,7 @@ The same key gives the same $z$ in the primal and in both derivatives, which is 
 reparameterization gradient.
 
 A named estimator likewise gives the derivative of its own estimate from the same key.
-`sx.Hutchinson` differentiates its probe average. HutchPP, XTrace and XDiag hold their
+`stx.Hutchinson` differentiates its probe average. HutchPP, XTrace and XDiag hold their
 sketch bases fixed, so their derivatives estimate $\operatorname{tr}(\mathrm{d}A)$ or
 $\operatorname{diag}(\mathrm{d}A)$ without differentiating a QR factorization or an
 inverse iteration. These estimates are unbiased, and forward and reverse mode are
@@ -276,7 +276,7 @@ transposes on every direction.
 
 ### SLQ log determinants
 
-`sx.SLQ(probes, steps=k)` by default differentiates the value it returns: the finite
+`stx.SLQ(probes, steps=k)` by default differentiates the value it returns: the finite
 Gauss quadrature for that key and those $k$ Lanczos steps. For an operator of order $n$
 the derivative stores $O(nk)$ entries per probe and works under `Limits(form=0)`.
 
@@ -302,7 +302,7 @@ To differentiate the log determinant itself instead, set `derivative="logdet"`. 
 `solve=None` this uses Jacobi's formula
 $\mathrm{d}\log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ exactly; with
 `solve=method` it estimates that trace on the same probes. For a single probe, the two
-gradients can have opposite signs. When `sx.Approx` selects SLQ, it sets
+gradients can have opposite signs. When `stx.Approx` selects SLQ, it sets
 `derivative="logdet"` and supplies the solve method.
 
 The solve method and the derivative mode are independent:
@@ -342,7 +342,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.implicit import find_root
 
 jax.config.update("jax_enable_x64", True)
@@ -356,11 +356,11 @@ def residual(x, theta):  # L x + theta x^3 - b, with L = tridiag(-1, 2, -1)
 
 
 def jacobian(x, theta):
-    return sx.banded((2 + 3 * theta * x**2, off, off), (0, -1, 1), sx.positive_definite)
+    return stx.banded((2 + 3 * theta * x**2, off, off), (0, -1, 1), stx.positive_definite)
 
 
 def solve(theta):
-    return find_root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=sx.Limits(form=0))
+    return find_root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=stx.Limits(form=0))
 
 
 answer = solve(0.3)
@@ -386,7 +386,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.implicit import minimize
 
 jax.config.update("jax_enable_x64", True)
@@ -400,8 +400,8 @@ def objective(x, lam):
 
 def hessian(x, lam):
     weights = jax.nn.sigmoid(A @ x - y) * jax.nn.sigmoid(y - A @ x)
-    gram = sx.dense(A).H @ sx.diag(weights) @ sx.dense(A)
-    return sx.assume(gram + lam * sx.identity(8), sx.positive_definite)
+    gram = stx.dense(A).H @ stx.diag(weights) @ stx.dense(A)
+    return stx.assume(gram + lam * stx.identity(8), stx.positive_definite)
 
 
 def fit(lam):
@@ -426,7 +426,7 @@ receives the same derivative rules as JAX.
 ```python
 import torch
 
-import structax as sx
+import structax as stx
 
 torch.manual_seed(0)
 n, r = 100, 4
@@ -434,8 +434,8 @@ d = (torch.rand(n, dtype=torch.float64) + 1).requires_grad_()
 U = (torch.randn(n, r, dtype=torch.float64) / n**0.5).requires_grad_()
 y = torch.randn(n, dtype=torch.float64)
 
-K = sx.diag(d, sx.positive_definite) + sx.low_rank(U)
-fit, logdet = sx.compute((sx.quad(sx.inv(K), y), sx.logdet(K)))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+fit, logdet = stx.compute((stx.quad(stx.inv(K), y), stx.logdet(K)))
 grads = torch.autograd.grad(0.5 * (fit.value + logdet.value), (d, U))
 
 dense = torch.diag(d) + U @ U.T
@@ -449,8 +449,8 @@ print(fit.status_name, logdet.status_name)
 OK OK
 ```
 
-`find_root(..., linear_method=sx.GMRES())` selects the Newton linear solver.
-`minimize(..., method=None, linear_method=sx.CG())` uses Newton steps, while
+`find_root(..., linear_method=stx.GMRES())` selects the Newton linear solver.
+`minimize(..., method=None, linear_method=stx.CG())` uses Newton steps, while
 `method=BFGS()` or `method=LBFGS(history_size=10)` selects a quasi-Newton optimizer.
 `derivative_method=` controls implicit differentiation independently; `"direct"`
 selects exact solves with the same default formation budget as an unspecified

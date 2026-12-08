@@ -4,7 +4,7 @@ import pytest
 from scipy.linalg import circulant, toeplitz
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Circulant, Diagonal, Sum
@@ -22,7 +22,7 @@ def test_chan_is_the_projection_onto_circulants_in_each_orientation(n, implicit_
     row = None if implicit_row else np.array([np.nan, 1j, 4 + 3j, 2j])[:n]
     upper = np.conj(column) if row is None else row
     matrix = toeplitz(np.pad(column, (0, n - len(column))), np.pad(upper, (0, n - len(upper))))
-    operator = sx.toeplitz(column, row=row, n=n)
+    operator = stx.toeplitz(column, row=row, n=n)
     for a, reference in (
         (operator, matrix),
         (operator.T, matrix.T),
@@ -47,7 +47,7 @@ def test_strang_keeps_the_central_diagonals_and_wraps_them(n):
             expected.append(0)
         else:
             expected.append(lower[j] if 2 * j < n else upper[n - j])
-    matrix = sx.toeplitz(column, n=n, row=row)
+    matrix = stx.toeplitz(column, n=n, row=row)
     np.testing.assert_array_equal(strang(matrix).column, expected)
     np.testing.assert_allclose(
         strang(matrix.H).matvec(np.eye(n)), circulant(expected).conj().T, atol=1e-14
@@ -57,7 +57,7 @@ def test_strang_keeps_the_central_diagonals_and_wraps_them(n):
 def test_chan_traces_a_vector_program_and_preserves_single_precision():
     values = Value((3,), np.dtype("float32"))
     with Builder((values,)) as builder:
-        column = chan(sx.toeplitz(values, n=8)).column
+        column = chan(stx.toeplitz(values, n=8)).column
         program = builder.finish(column)
     assert all(len(v.shape) <= 1 for step in program.body for v in step.outputs)
     stored = np.array([2, -0.5, 0.25], dtype=np.float32)
@@ -67,7 +67,7 @@ def test_chan_traces_a_vector_program_and_preserves_single_precision():
 
 
 def test_chan_weights_are_finite_when_matrix_order_exceeds_half_precision_range():
-    original = sx.toeplitz(np.array([2, 1], dtype=np.float16), n=70_000)
+    original = stx.toeplitz(np.array([2, 1], dtype=np.float16), n=70_000)
     column = np.asarray(chan(original).column)
     assert column.dtype == np.float16
     np.testing.assert_array_equal(column[[0, 1, -1]], [2, 1, 1])
@@ -84,7 +84,7 @@ def test_chan_weights_are_finite_when_matrix_order_exceeds_half_precision_range(
 def test_eager_torch_circulant_factory_preserves_backend_dtype_and_device(factory, expected):
     torch = pytest.importorskip("torch")
     column = torch.tensor([4, 1 + 2j, 0.5j], dtype=torch.complex64, device="cpu")
-    matrix = sx.toeplitz(column, n=4)
+    matrix = stx.toeplitz(column, n=4)
     with torch.device("meta"):
         result = factory(matrix).column
     assert isinstance(result, torch.Tensor)
@@ -94,10 +94,10 @@ def test_eager_torch_circulant_factory_preserves_backend_dtype_and_device(factor
 
 def test_choice_checks_structural_prefixes_and_preserves_weights():
     terms = (
-        sx.diag(np.array([1.0, 2.0])),
-        sx.dense(np.eye(2)),
-        sx.triangular(np.eye(2)),
-        sx.identity(2),
+        stx.diag(np.array([1.0, 2.0])),
+        stx.dense(np.eye(2)),
+        stx.triangular(np.eye(2)),
+        stx.identity(2),
     )
     matrix = 2 * terms[0] + terms[1] - terms[2] + terms[3]
     tried = []
@@ -114,13 +114,13 @@ def test_choice_checks_structural_prefixes_and_preserves_weights():
             for term, weight in zip(candidate.terms, candidate.weights, strict=True):
                 index = next(i for i, original in enumerate(terms) if type(term) is type(original))
                 assert weight == (2, 1, -1, 1)[index]
-    tied = sx.dense(np.eye(2)) + sx.dense(2 * np.eye(2))
+    tied = stx.dense(np.eye(2)) + stx.dense(2 * np.eye(2))
     assert leading_terms(tied) is None
 
 
 def test_choice_visits_jacobi_only_when_the_circulant_inverse_does_not_plan():
     data = Value((5,), np.dtype("float64"))
-    matrix = sx.toeplitz(data)
+    matrix = stx.toeplitz(data)
     with Builder((data,)) as builder:
         factory, approximation = choose(matrix, lambda factory, a: isinstance(a, Circulant))
         assert factory is chan and isinstance(approximation, Circulant)
@@ -133,7 +133,7 @@ def test_choice_visits_jacobi_only_when_the_circulant_inverse_does_not_plan():
 
 
 def test_rectangular_coefficients_offer_no_preconditioner():
-    matrix = sx.dense(np.arange(6.0).reshape(3, 2))
+    matrix = stx.dense(np.arange(6.0).reshape(3, 2))
     for coefficient in (matrix, matrix + matrix):
         assert (
             choose(coefficient, lambda factory, a: pytest.fail("unexpected inverse on a rectangle"))
@@ -144,10 +144,10 @@ def test_rectangular_coefficients_offer_no_preconditioner():
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backend):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
-    selection = sx.select(array([0]), 2)
-    matrix = sx.assume(selection.H @ selection + 0.5 * sx.identity(2), sx.positive_definite)
-    query = sx.solve(matrix, array(np.ones(2)), method=sx.CG(rtol=1e-12))
-    plan = sx.plan(query, limits=sx.Limits(form=0))
+    selection = stx.select(array([0]), 2)
+    matrix = stx.assume(selection.H @ selection + 0.5 * stx.identity(2), stx.positive_definite)
+    query = stx.solve(matrix, array(np.ones(2)), method=stx.CG(rtol=1e-12))
+    plan = stx.plan(query, limits=stx.Limits(form=0))
     explanation = plan.explain()
     assert "skipped leading_terms: CG requires positive_definite" in explanation
     assert "preconditioner: Diagonal (jacobi)" in explanation
@@ -163,15 +163,15 @@ def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backen
 def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_proved():
     column = np.array([3.0, 0.25])
     rhs = np.arange(1.0, 6.0)
-    coefficient = sx.toeplitz(column, sx.positive_definite, n=5)
-    query = sx.solve(coefficient, rhs, method=sx.CG(rtol=1e-12))
-    plan = sx.plan(query)
+    coefficient = stx.toeplitz(column, stx.positive_definite, n=5)
+    query = stx.solve(coefficient, rhs, method=stx.CG(rtol=1e-12))
+    plan = stx.plan(query)
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert plan(query).ok
 
-    coefficient = sx.toeplitz(column, sx.invertible, n=5)
-    query = sx.solve(coefficient, rhs, method=sx.GMRES(rtol=1e-12))
-    plan = sx.plan(query)
+    coefficient = stx.toeplitz(column, stx.invertible, n=5)
+    query = stx.solve(coefficient, rhs, method=stx.GMRES(rtol=1e-12))
+    plan = stx.plan(query)
     explanation = plan.explain()
     assert "skipped chan: GMRES requires invertible" in explanation
     assert "skipped jacobi: GMRES requires invertible" in explanation
@@ -186,14 +186,14 @@ def test_cg_reports_a_nonhermitian_toeplitz_through_its_chan_preconditioner(back
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     column = array([3.0, 1.0])
     row = array([3.0, 0.0])
-    coefficient = sx.toeplitz(column, sx.positive_definite, row=row, n=3)
-    query = sx.solve(coefficient, array([1.0, 1.0, 1.0]), method=sx.CG())
-    plan = sx.plan(query)
+    coefficient = stx.toeplitz(column, stx.positive_definite, row=row, n=3)
+    query = stx.solve(coefficient, array([1.0, 1.0, 1.0]), method=stx.CG())
+    plan = stx.plan(query)
     assert "preconditioner: Circulant (chan)" in plan.explain()
-    assert ("M", sx.hermitian) in plan.verified
-    assert ("K", sx.positive_definite) in plan.relied_on
+    assert ("M", stx.hermitian) in plan.verified
+    assert ("K", stx.positive_definite) in plan.relied_on
     result = plan(query)
-    assert int(result.status) == sx.Status.VIOLATED
+    assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(np.asarray(result.value)).all()
 
 
@@ -203,9 +203,9 @@ def test_explicit_chan_factory_runs_in_the_plan_backend(backend):
     column = 1 / (1 + np.arange(31, dtype=float)) ** 2
     column[0] += 1
     rhs = np.random.default_rng(2).normal(size=len(column))
-    a = sx.toeplitz(cast(column), sx.positive_definite)
-    query = sx.solve(a, cast(rhs), method=sx.CG(preconditioner=chan, rtol=1e-12))
-    answer = sx.compute(query)
+    a = stx.toeplitz(cast(column), stx.positive_definite)
+    query = stx.solve(a, cast(rhs), method=stx.CG(preconditioner=chan, rtol=1e-12))
+    answer = stx.compute(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(toeplitz(column), rhs), atol=1e-12)
 
@@ -219,10 +219,10 @@ def test_explicit_chan_factory_runs_in_the_plan_backend(backend):
 )
 def test_auto_falls_back_only_to_structured_diagonals(excluded, description):
     n = 7
-    matrix = sx.toeplitz(np.array([6.0, 1.0, 0.5]), sx.positive_definite, n=n)
+    matrix = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=n)
     rhs = np.arange(1.0, n + 1)
-    query = sx.solve(matrix, rhs, method=sx.CG(rtol=1e-12))
-    plan = sx.plan(query, rules=default_rules.without(*excluded), limits=sx.Limits(form=n))
+    query = stx.solve(matrix, rhs, method=stx.CG(rtol=1e-12))
+    plan = stx.plan(query, rules=default_rules.without(*excluded), limits=stx.Limits(form=n))
     assert description in plan.explain()
     answer = plan(query)
     assert answer.ok
@@ -231,14 +231,14 @@ def test_auto_falls_back_only_to_structured_diagonals(excluded, description):
 
 def test_explicit_factory_without_an_inverse_plan_is_refused():
     n = 7
-    matrix = sx.toeplitz(np.array([6.0, 1.0, 0.5]), sx.positive_definite, n=n)
+    matrix = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=n)
 
     def by_action(a):
-        return sx.linear(lambda v: v, a.shape, dtype=a.dtype)
+        return stx.linear(lambda v: v, a.shape, dtype=a.dtype)
 
-    query = sx.solve(matrix, np.arange(1.0, n + 1), method=sx.CG(preconditioner=by_action))
-    with pytest.raises(sx.PlanningError):
-        sx.plan(query, limits=sx.Limits(form=n))
+    query = stx.solve(matrix, np.arange(1.0, n + 1), method=stx.CG(preconditioner=by_action))
+    with pytest.raises(stx.PlanningError):
+        stx.plan(query, limits=stx.Limits(form=n))
 
 
 @pytest.mark.parametrize(*representative_cases(("implicit_row", [False, True]), ("n", [1, 5, 6])))

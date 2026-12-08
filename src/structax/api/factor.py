@@ -1,0 +1,261 @@
+"""Retain factorizations for explicit query services."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, fields, replace
+from inspect import signature
+from typing import Any, Literal, Protocol, runtime_checkable
+
+import numpy as np
+
+from .. import kernels
+from ..backends import by_name, snapshot
+from ..errors import PlanningError, SearchBudgetExceeded
+from ..ir import Region, Value, run
+from ..ir.trace import project
+from ..limits import Limits
+from ..operators import Factored, Operator
+from ..planner.goals import operand
+from ..planner.structure import (
+    join,
+    slots,
+    split,
+    strong_arrays,
+)
+from ..properties import positive_definite
+from ..queries import Query, lstsq, sample, solve
+from ..rules import Rules, infer, shapes
+from .inspection import _inspection
+from .plan import _compile
+from .registry import default_rules
+
+
+def factor(
+    a: Operator,
+    serve: Callable[..., Query]
+    | FactorQueryFactory
+    | Sequence[Callable[..., Query] | FactorQueryFactory]
+    | None = None,
+    *,
+    rules: Rules = default_rules,
+    limits: Limits = Limits(),
+) -> Factored:
+    """`a`, factored for the kinds of query in `serve`, for these particular values.
+
+    `serve` is a query function or a nonempty sequence of them, as in
+    `stx.factor(K, serve=(stx.solve, stx.logdet))`. By default it retains factors for
+    solves and, for a positive-definite operator, its covariance root when available.
+    The result is an operator like any other: queries on it plan without refactoring,
+    and it can appear in new expressions, so `F + stx.low_rank(U)` updates the
+    factorization instead of repeating it.
+
+    Mutable input arrays are snapshotted. Each query can read the forms it asked
+    for, including forms of intermediate operators. A query factory may take just
+    the operator, or the operator and a domain-sized right-hand side. Use
+    ``QueryFactory`` for custom codomain or key arguments; built-in ``lstsq``
+    and ``sample`` have explicit adapters. Factory errors are propagated unchanged.
+
+    `F.status` is not `OK` when a factor broke
+    down or a promise was refuted, and every later answer inherits it; solves on `F`
+    still measure their backward error against `a` as written.
+    """
+    if serve is None:
+        functions = (solve, sample) if positive_definite in infer(a, rules) else (solve,)
+    else:
+        functions = (
+            (serve,) if callable(serve) or isinstance(serve, FactorQueryFactory) else tuple(serve)
+        )
+    if not functions:
+        raise ValueError("factor needs at least one query function in serve")
+    structure, inputs = split(a)
+    backend = by_name(structure.backend)
+    symbols = tuple(Value(s.shape, s.dtype) for s in slots(structure))
+    source = join(structure, symbols)
+    dtype = kernels.resolve_dtype(a.dtype or "real", (), backend.default_dtype)
+    key = Value((2,) if backend.name == "jax" else (), "key")
+    queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
+    question, actuals = split(queries, backend=structure.backend)
+    try:
+        planned = _compile(question, rules, limits, False, backend.default_dtype)
+    except PlanningError as error:
+        # A structured solve may exist without a covariance root.
+        if (
+            functions != (solve, sample)
+            or serve is not None
+            or isinstance(error, SearchBudgetExceeded)
+            or "exceeded" in error.task()
+        ):
+            raise
+        return factor(a, solve, rules=rules, limits=limits)
+    # Factor and verify the same values even if the caller later mutates its array.
+    arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
+    a = join(structure, arrays)
+    remap = dict(zip(map(id, actuals), planned.assembled.graph.inputs, strict=True))
+    source_values = tuple(remap.get(id(v), v) for v in symbols)
+    source = join(structure, source_values)
+    bindings = dict(zip(source_values, arrays, strict=True))
+    chosen = {}
+    for goal, form in reversed(planned.assembled.forms.items()):
+        chosen.setdefault(goal.operators, form)
+    if serve is None:
+        for goal, form in planned.assembled.forms.items():
+            if (
+                goal.shape == shapes.root
+                and shapes.solvable.parts(
+                    join(form[0], tuple(planned.program.results[i].value for i in form[1]))
+                )
+                is not None
+            ):
+                chosen[goal.operators] = form
+
+    positions = {}
+    retained = set()
+
+    def keep(form):
+        template, indices = form
+        return join(
+            template,
+            tuple(positions.setdefault(i, planned.program.results[i].value) for i in indices),
+        )
+
+    def retain(node):
+        if isinstance(node, Operator):
+            # A diagonal is already a solve representation. Replacing it with
+            # its sampling root product can lose the diagonal and positive
+            # definite structure needed by surrounding low-rank updates.
+            # Requested root arrays remain available in the additional forms.
+            if shapes.diagonal.parts(node) is not None:
+                return node
+            subject = operand(node, backend.name)
+            saved = chosen.get(subject)
+            if saved is not None:
+                retained.add((subject, saved))
+                return keep(saved)
+            updates = {}
+            for item in fields(node):
+                if not item.metadata.get("static"):
+                    child = getattr(node, item.name)
+                    kept = retain(child)
+                    if kept is not child:
+                        updates[item.name] = kept
+            return replace(node, **updates) if updates else node
+        if isinstance(node, tuple):
+            kept = tuple(map(retain, node))
+            return node if all(x is y for x, y in zip(node, kept, strict=True)) else kept
+        return node
+
+    saved = retain(source)
+    # Other uses may require a different form of this operand, or of an operand
+    # introduced by a rule, such as the small system in the determinant lemma.
+    extra = tuple(
+        (goal.operators.read(), keep(form))
+        for goal, form in planned.assembled.forms.items()
+        if goal in planned.assembled.requested_forms
+        and (goal.operators, form) not in retained
+        and all(v in bindings for v in goal.operators.values)
+    )
+    records = planned.program.results
+    form_records = tuple(records[i] for i in positions)
+    form_program = project(planned.program, form_records) if form_records else None
+    if form_program is not None and _verifications(form_program.body) >= _verifications(
+        planned.program.body
+    ):
+        program = form_program
+        status_count = 0
+    else:
+        statuses = tuple(
+            replace(result, value=result.status, diagnostics=())
+            for result in records[: len(queries)]
+        )
+        program = project(planned.program, (*statuses, *form_records))
+        status_count = len(queries)
+    if (inspection := _inspection.get()) is not None:
+        supplied = dict(zip(source_values, inputs, strict=True))
+        inspection._record(planned, tuple(supplied.get(v) for v in planned.program.inputs))
+    like = arrays[0] if arrays else None
+    for v in program.inputs:
+        if v not in bindings:
+            seed = np.uint32 if backend.name == "jax" else np.int64
+            bindings[v] = backend.kernels["zeros"](
+                shape=v.shape, dtype=seed if v.dtype == "key" else v.dtype, like=like
+            )
+    results = run(program, tuple(bindings[v] for v in program.inputs), backend)
+    bindings.update(
+        (v, r.value) for v, r in zip(positions.values(), results[status_count:], strict=True)
+    )
+    template, leaves = split((saved, extra), backend=backend.name)
+    form, extra = join(template, tuple(bindings[v] for v in leaves))
+    if saved is source:
+        form = a
+
+    status = kernels.max(results[0].status) if results[0].status.ndim else results[0].status
+    for r in results[1:]:
+        status = kernels.maximum(status, kernels.max(r.status) if r.status.ndim else r.status)
+    return Factored(
+        a, form, status, planned.verified, planned.relied_on, extra, properties=a.properties
+    )
+
+
+def _verifications(body):
+    found = set()
+    for ins in body:
+        if ins.op == "verify":
+            found.add(ins)
+        for item in ins.inputs:
+            if isinstance(item, Region):
+                found.update(_verifications(item.body))
+    return found
+
+
+@runtime_checkable
+class FactorQueryFactory(Protocol):
+    """Adapt a custom service to symbolic domain/codomain inputs exactly once."""
+
+    def factor_query(self, operator: Operator, *, dtype: Any, key: Value) -> Query: ...
+
+
+@dataclass(frozen=True)
+class QueryFactory:
+    """Select an explicit argument space for a custom factor query factory.
+
+    ``argument`` is ``"operator"``, ``"domain"``, ``"codomain"`` or ``"key"``.
+    For example, ``QueryFactory(lambda a, b: lstsq(a, b), "codomain")``.
+    """
+
+    function: Callable[..., Query]
+    argument: Literal["operator", "domain", "codomain", "key"] = "operator"
+
+    def __post_init__(self):
+        if self.argument not in ("operator", "domain", "codomain", "key"):
+            raise ValueError("unknown query-factory argument space")
+        if not callable(self.function):
+            raise TypeError("query factory must be callable")
+
+    def factor_query(self, operator: Operator, *, dtype: Any, key: Value) -> Query:
+        if self.argument == "operator":
+            return self.function(operator)
+        if self.argument == "key":
+            return self.function(operator, key)
+        axis = 1 if self.argument == "domain" else 0
+        return self.function(operator, Value((operator.shape[axis],), dtype))
+
+
+def _factor_query(function, source, dtype, key):
+    if isinstance(function, FactorQueryFactory):
+        return function.factor_query(source, dtype=dtype, key=key)
+    if function is sample:
+        return function(source, key)
+    if function is lstsq:
+        return function(source, Value((source.shape[0],), dtype))
+    parameters = signature(function)
+    try:
+        parameters.bind(source)
+    except TypeError:
+        vector = Value((source.shape[1],), dtype)
+        parameters.bind(source, vector)
+        return function(source, vector)
+    return function(source)
+
+
+__all__ = ["factor", "FactorQueryFactory", "QueryFactory"]

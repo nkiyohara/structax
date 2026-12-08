@@ -1,0 +1,545 @@
+"""Compiled plans and their execution boundary."""
+
+from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass, field, fields, is_dataclass
+from functools import cached_property, lru_cache
+from html import escape
+from math import prod
+from types import MappingProxyType
+from typing import Any, Literal, overload
+
+from ..answers import Diagnostics, Result
+from ..backends import by_name
+from ..backends.base import Backend
+from ..backends.batching import batch_implicit
+from ..errors import PlanningError, SearchBudgetExceeded
+from ..fields import map_container
+from ..ir import Program, Region, Value, run
+from ..ir.run import run_batch
+from ..kernels.cost import Cost
+from ..limits import Limits
+from ..methods import Method
+from ..operators import Operator
+from ..planner import report
+from ..planner.assemble import Assembled, LimitExceeded
+from ..planner.autotune import (
+    StageTelemetry,
+    TuningResult,
+)
+from ..planner.diagnose import planning_error
+from ..planner.extract import NoPlan, assemble_feasible, extract
+from ..planner.forward import Forward
+from ..planner.goals import Candidate, Goal, Graph, RewriteStep, operand
+from ..planner.pullback import Reverse
+from ..planner.search import search
+from ..planner.structure import (
+    Batch,
+    Structure,
+    join,
+    separated_slots,
+    split,
+    strong_arrays,
+)
+from ..properties import Property
+from ..queries import Query
+from ..rules import Rule, Rules
+from ._display import _batch_work
+from ._types import _K, _Q, Results, _QueryRoot, _Tree
+from .inspection import _inspection, _promises_html
+
+
+@lru_cache(maxsize=128)
+def _compile(structure, rules, limits, check, default_dtype):
+    graph = search(structure, rules, limits, check=check, default_dtype=default_dtype)
+    try:
+        assembled = assemble_feasible(graph, extract(graph))
+    except SearchBudgetExceeded:
+        raise
+    except PlanningError as error:
+        if isinstance(error, NoPlan):
+            error = planning_error(graph)
+        elif isinstance(error, LimitExceeded) and error.work is not None:
+            error = planning_error(graph, work=error.work)
+        explained = report.with_key_options(graph, error)
+        explained._graph = graph
+        raise explained from None
+    return Plan(structure, assembled, rules, limits)
+
+
+@contextmanager
+def _diagnose_limits(graph):
+    """Translate measured resource failures at the public derivative boundary."""
+    try:
+        yield
+    except LimitExceeded as error:
+        if error.work is not None:
+            raise planning_error(graph, work=error.work) from None
+        raise
+
+
+def _pack(template, leaves):
+    if isinstance(template, Query):
+        return next(leaves)
+    return map_container(template, lambda _, child: _pack(child, leaves))
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class Plan:
+    """A way to answer queries of one structure, made without looking at values.
+
+    Call it with queries of that structure to run it. A plan is static: it can be
+    closed over by compiled functions and holds no arrays.
+    """
+
+    structure: Structure
+    assembled: Assembled
+    rules: Rules
+    limits: Limits
+    tuning: TuningResult | None = None
+    backend: Backend = field(init=False)
+    reverse: Reverse = field(init=False)
+    forward: Forward = field(init=False)
+    call: Callable[..., Any] = field(init=False)
+    _rules_used: tuple[Rule, ...] = field(init=False)
+    _methods: tuple[type[Method], ...] = field(init=False)
+
+    def __post_init__(self):
+        backend = by_name(self.structure.backend)
+        reverse, forward = Reverse(self.assembled, backend), Forward(self.assembled, backend)
+        object.__setattr__(self, "backend", backend)
+        object.__setattr__(self, "reverse", reverse)
+        object.__setattr__(self, "forward", forward)
+        object.__setattr__(self, "_rules_used", report.rules_used(self.assembled))
+        object.__setattr__(self, "_methods", report.methods_used(self.assembled))
+        object.__setattr__(
+            self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
+        )
+
+    def _backward(self, *args):
+        with _diagnose_limits(self.assembled.graph):
+            return self.reverse.backward(*args)
+
+    def _tangent(self, *args):
+        with _diagnose_limits(self.assembled.graph):
+            return self.forward.tangent(*args)
+
+    @cached_property
+    def telemetry(self) -> tuple[StageTelemetry, ...]:
+        """Immutable stage work; tuning additionally reports planning and execution time.
+
+        Static planning never reads a clock. Stage work is available during tracing;
+        measured execution is the whole program, so stage times remain unspecified.
+        """
+        cost = self.cost()
+        stages = [
+            StageTelemetry("factor", cost.factor),
+            *(StageTelemetry(name, work) for name, work in cost.queries.items()),
+            StageTelemetry("check", cost.checks),
+        ]
+        if self.tuning is not None:
+            stages.insert(0, StageTelemetry("plan", seconds=self.tuning.plan_seconds))
+            selected = next(t for t in self.tuning.candidates if t.index == self.tuning.selected)
+            stages.append(StageTelemetry("execute", self.program.work, selected.seconds))
+        return tuple(stages)
+
+    @property
+    def program(self) -> Program:
+        return self.assembled.program
+
+    @property
+    def forms(self) -> Mapping:
+        """An isolated, read-only mapping of retained forms for inspection."""
+        return MappingProxyType(_snapshot(self.assembled.forms))
+
+    @property
+    def graph(self) -> Graph:
+        """An isolated snapshot; edits never affect this plan or its cached peers."""
+        return _snapshot(self.assembled.graph)
+
+    @property
+    def choice(self) -> Mapping[Goal, Candidate]:
+        """A read-only mapping with independent candidate metadata."""
+        return MappingProxyType(_snapshot(self.assembled.choice))
+
+    def __repr__(self) -> str:
+        queries, rules = len(self.assembled.graph.roots), len(self.rules_used)
+        counts = f"{queries} {'query' if queries == 1 else 'queries'}, "
+        counts += f"{rules} {'rule' if rules == 1 else 'rules'}"
+        methods = ", ".join(method.__name__ for method in self.methods)
+        mode = f"methods=({methods})" if methods else "exact"
+        return f"Plan({counts}, {mode})"
+
+    def _primal(self, *arrays):
+        """Run the plan: each answer's value, status and diagnostics, then the arrays of
+        the forms it chose, which the derivatives hold."""
+        records = run(self.program, arrays, self.backend)
+        answers = tuple(
+            (r.value, r.status, tuple(v for _, v in r.diagnostics))
+            for r in records[: len(self.assembled.graph.roots)]
+        )
+        return answers, tuple(r.value for r in records[len(self.assembled.graph.roots) :])
+
+    @cached_property
+    def _batch_call(self):
+        def validate(mode, count):
+            if self.limits.flops is not None or self.limits.memory is not None:
+                self._check_batch_work(count, self._derivative_program(mode).work)
+
+        return batch_implicit(
+            self.backend,
+            self._primal,
+            self._backward,
+            self._tangent,
+            validate=validate,
+            empty=self._empty_batch,
+        )
+
+    def _empty_batch(self, *arrays):
+        def empty(value):
+            if isinstance(value, tuple):
+                return tuple(map(empty, value))
+            return self.backend.kernels["zeros"](
+                arrays[0], shape=(0, *map(int, value.shape)), dtype=value.dtype
+            )
+
+        count = len(self.assembled.graph.roots)
+        return (
+            tuple(
+                (empty(r.value), empty(r.status), tuple(empty(v) for _, v in r.diagnostics))
+                for r in self.program.results[:count]
+            ),
+            tuple(empty(r.value) for r in self.program.results[count:]),
+        )
+
+    def _check_batch_work(self, count, work=None):
+        if self.limits.flops is None and self.limits.memory is None:
+            return
+        if work is None:
+            work = self.program.work
+        for name in ("flops", "memory"):
+            limit = getattr(self.limits, name)
+            measured = count * int(getattr(work, name))
+            if limit is not None and measured > limit:
+                raise LimitExceeded(self.assembled.graph, work=_batch_work(work, count))
+
+    def _batch_records(self, queries, arrays):
+        count = prod(queries.shape)
+        self._check_batch_work(count)
+        table = self.backend.kernels
+        prepared = tuple(
+            table["reshape"](
+                table["broadcast_to"](a, shape=queries.shape + tuple(a.shape[n:])),
+                shape=(count, *a.shape[n:]),
+            )
+            for a, n in zip(arrays, queries.ndims, strict=True)
+        )
+        if self.backend.name == "numpy":
+            outputs = run_batch(self.program, prepared, self.backend, count=count)
+            records = tuple(
+                (r.value, r.status, tuple(v for _, v in r.diagnostics))
+                for r in outputs[: len(self.assembled.graph.roots)]
+            )
+        else:
+            records, _ = self._batch_call(*prepared)
+
+        def restore(value):
+            if isinstance(value, tuple):
+                return tuple(map(restore, value))
+            return table["reshape"](value, shape=queries.shape + tuple(value.shape[1:]))
+
+        return restore(records)
+
+    @overload
+    def __call__(self, queries: Query) -> Result[Any]: ...
+
+    @overload
+    def __call__(self, queries: tuple[Query, Query]) -> tuple[Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(
+        self, queries: tuple[Query, Query, Query]
+    ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(
+        self, queries: tuple[Query, Query, Query, Query]
+    ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: tuple[Query, ...]) -> tuple[Result[Any], ...]: ...
+
+    @overload
+    def __call__(self, queries: list[_Q]) -> list[Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: Mapping[_K, Query]) -> dict[_K, Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: _QueryRoot[_Tree]) -> Results: ...
+
+    def __call__(self, queries: _QueryRoot[_Tree]) -> Results:
+        """Answer `queries`, which must have the structure the plan was made for."""
+        structure, arrays = split(queries)
+        if structure != self.structure:
+            paths = separated_slots(self.structure, structure)
+            if paths:
+                message = (
+                    f"This plan shares one array at queries{paths[0]} and queries{paths[1]}. "
+                    "The call supplied distinct values at those paths."
+                )
+                if structure.backend == "jax":
+                    message += (
+                        " Under jax.jit, each occurrence of a passed array becomes its own value. "
+                        "Build the queries from the shared array inside the jitted function, "
+                        "then call stx.compute(queries) or plan(queries)."
+                    )
+                raise ValueError(message)
+            raise ValueError("The query structure differs from this plan")
+        if (inspection := _inspection.get()) is not None:
+            inspection._record(
+                self, arrays, batch_shape=queries.shape if isinstance(queries, Batch) else ()
+            )
+        arrays = strong_arrays(arrays, self.backend, self.assembled.graph.structure)
+        if isinstance(queries, Batch):
+            records = self._batch_records(queries, arrays)
+        else:
+            records, _ = self.call(*arrays)
+        answers = []
+        for template, (value, status, measured) in zip(
+            self.program.results[: len(records)], records, strict=True
+        ):
+            diagnostics = dict(zip((n for n, _ in template.diagnostics), measured, strict=True))
+            answers.append(
+                Result(
+                    value,
+                    status,
+                    Diagnostics(**diagnostics),
+                )
+            )
+        template = self.structure.tree if isinstance(queries, Batch) else queries
+        return _pack(template, iter(answers))
+
+    def compile(self, **kwargs):
+        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
+        if self.backend.name == "jax":
+            import jax
+
+            return jax.jit(self, **kwargs)
+        if self.backend.name == "torch":
+            import torch
+
+            return torch.compile(self, **kwargs)
+        return self
+
+    def explain(
+        self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
+    ) -> str:
+        """The rules chosen, as an indented tree, with what the queries share, each
+        rule's statement and source, the promises relied on, and the cost.
+        With `brief=True`, show only the tree. `derivative` compiles a reverse or
+        forward derivative IR without executing arrays; its factors are retained
+        from the primal plan."""
+        return self._explain(brief=brief, derivative=derivative)
+
+    def _derivative_program(self, derivative):
+        if derivative not in (None, "reverse", "forward"):
+            raise ValueError('derivative must be "reverse", "forward", or None')
+        with _diagnose_limits(self.assembled.graph):
+            if derivative == "reverse":
+                return self.reverse.scalar_program
+            if derivative == "forward":
+                return self.forward.program
+        return None
+
+    def _explain(self, names=None, *, brief=False, derivative=None):
+        program = self._derivative_program(derivative)
+        primal = report.explain(self.assembled, names, brief=brief)
+        if program is None:
+            return primal
+        lines = [
+            "Primal",
+            primal,
+            "",
+            f"Derivative ({derivative})",
+        ]
+        forms = sorted({form.shape.name for form in self.assembled.requested_forms})
+        residuals = sorted(
+            {
+                name
+                for group in self.assembled.held
+                for _, retained in group.values()
+                for name in retained
+            }
+        )
+        if forms:
+            lines.append("Retained primal factors [shared]: " + ", ".join(forms))
+        if residuals:
+            lines.append("Retained primal contractions [shared]: " + ", ".join(residuals))
+        if derivative == "reverse":
+            lines.append(
+                "Scalar contraction IR; cost includes a 3x VJP estimate for differentiated work."
+            )
+
+        def describe(body, depth=1):
+            for ins in body:
+                lines.append("  " * depth + ins.op)
+                for value in ins.inputs:
+                    if isinstance(value, Region):
+                        describe(value.body, depth + 1)
+
+        describe(program.body)
+        from ..ir.program import column_loops
+
+        if count := column_loops(program):
+            lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
+        if not brief:
+            lines.append(str(self.cost(paths=names, derivative=derivative)))
+        return "\n".join(lines)
+
+    def _repr_html_(self) -> str:
+        """Show the rule tree, rule sources and promises in a notebook."""
+        tree = self.explain(brief=True)
+        entries = []
+        for rule in self.rules_used:
+            sources = "".join(
+                f"<div>{label} <code>{escape(source)}</code></div>"
+                for label, source in (("Proof", rule.proof), ("Reference", rule.reference))
+                if source
+            )
+            entries.append(
+                f"<dt><code>{escape(rule.name)}</code></dt>"
+                f"<dd>{escape(rule.statement)}{sources}</dd>"
+            )
+        rules = f"<dl>{''.join(entries)}</dl>" if entries else "<p>None</p>"
+        verified, relied_on = report.promises(self.assembled)
+        return (
+            '<div><pre aria-label="Rule tree" style="overflow:auto;white-space:pre">'
+            f"{escape(tree) if tree else 'No queries'}</pre>"
+            f"<details><summary>Rule legend</summary>{rules}</details>"
+            f"{_promises_html(verified, relied_on)}</div>"
+        )
+
+    def cost(
+        self,
+        *,
+        paths: Mapping[str, str] | None = None,
+        derivative: Literal["reverse", "forward"] | None = None,
+    ) -> Cost:
+        """The cost as a formula in the input sizes. `paths` gives a letter to the size
+        of the operator at a path, as in `{"K.terms[0].factors[0]": "m"}`. A composite's
+        size is a formula in its stored leaves. Name right-hand sides by `y` or
+        `y[i]`. To use the objects themselves, pass them to `stx.cost(queries, names=…)`.
+        `derivative` includes the primal and derivative stages. Reverse cost estimates
+        backend VJP work at three times the differentiated scalar regions."""
+        if paths is not None and (
+            not isinstance(paths, Mapping) or any(not isinstance(path, str) for path in paths)
+        ):
+            raise TypeError(
+                "Plan.cost names sizes by path, such as paths={'K': 'n'}. "
+                "To name an operator, use stx.cost(queries, names={A: 'm'})."
+            )
+        program = self._derivative_program(derivative)
+        return report.cost(
+            self.assembled,
+            paths,
+            derivative=program,
+            mode=derivative,
+            derivative_work=self.reverse.work if derivative == "reverse" else None,
+        )
+
+    @property
+    def relied_on(self) -> tuple[tuple[str, Property], ...]:
+        """The promises the plan uses without verifying them, as `(path, property)`
+        pairs such as `("K.terms[0].factors[1]", positive_definite)`."""
+        return report.promises(self.assembled)[1]
+
+    @property
+    def exact(self) -> bool:
+        """Whether every selected rule is exact."""
+        return all(method.exact for method in self.methods)
+
+    @property
+    def methods(self) -> tuple[type[Method], ...]:
+        """The concrete named method classes used by this plan, each once."""
+        return self._methods
+
+    @property
+    def rules_used(self) -> tuple[Rule, ...]:
+        """The rules the plan uses, each once, in the order `explain` lists them, the
+        facts behind the properties it relies on last, in the order of the rule set."""
+        return self._rules_used
+
+    @property
+    def rewrite_steps(self) -> tuple[RewriteStep, ...]:
+        """The selected rewrite applications, with symbolic operands and their choices."""
+        return report.rewrite_steps(self.assembled)
+
+    @property
+    def verified(self) -> tuple[tuple[str, Property], ...]:
+        """The promises the plan verifies at run time, reported as `VIOLATED` when false."""
+        return report.promises(self.assembled)[0]
+
+
+def _named_paths(graph, arrays, names):
+    if not names:
+        return {}
+    symbols = {id(v): s for v, s in zip(arrays, graph.inputs, strict=True) if s.dtype != "key"}
+    backend = graph.structure.backend
+    named = {}
+    for op, name in names.items() if isinstance(names, Mapping) else names:
+        if not isinstance(name, str) or not name:
+            raise ValueError("An operand name must be a nonempty string")
+        if not isinstance(op, Operator):
+            symbol = symbols.get(id(op))
+            if symbol is None:
+                raise ValueError("A named right-hand side is not part of these queries")
+            named[symbol] = name
+            continue
+        structure, leaves = split(op, backend=backend)
+        try:
+            symbolic = join(structure, tuple(symbols[id(v)] for v in leaves))
+        except KeyError:
+            raise ValueError("A named operator is not part of these queries") from None
+        named[operand(symbolic, backend)] = name
+    paths, found = {}, set()
+    operators = ((path, operand(op, backend)) for path, op in report.locations(graph).items())
+    for locations in (operators, report.right_hand_sides(graph).items()):
+        for path, subject in locations:
+            if subject in named:
+                paths[path] = named[subject]
+                found.add(subject)
+    if missing := named.keys() - found:
+        kind = "right-hand side" if all(isinstance(v, Value) for v in missing) else "operator"
+        raise ValueError(f"A named {kind} is not part of these queries")
+    return paths
+
+
+__all__ = ["Plan"]
+
+
+def _snapshot(value):
+    """Copy mutable compiler containers, preserving immutable symbolic identities."""
+    memo = {}
+    seen = set()
+
+    def visit(item):
+        if id(item) in seen:
+            return
+        seen.add(id(item))
+        if isinstance(item, (Value, Rule)):
+            memo[id(item)] = item
+        elif is_dataclass(item) and not isinstance(item, type):
+            for field in fields(item):
+                visit(getattr(item, field.name))
+        elif isinstance(item, dict):
+            for key, part in item.items():
+                visit(key)
+                visit(part)
+        elif isinstance(item, (tuple, list, set, frozenset)):
+            for part in item:
+                visit(part)
+
+    visit(value)
+    return deepcopy(value, memo)

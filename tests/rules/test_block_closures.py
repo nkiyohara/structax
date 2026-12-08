@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels as k
 from structax.backends import backend_of, use_backend
 from structax.ir import Builder
@@ -21,7 +21,7 @@ from structax.structures.hierarchical.rules import sum_hodlr_diagonal, sum_hss_d
 from structax.structures.semiseparable.rules import sum_semiseparable_diagonal
 from structax.structures.tensor_train import combine_tensor_train_terms, multiply_tensor_train_terms
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 ORIENTATIONS = (lambda a: a, lambda a: a.T, lambda a: a.H, lambda a: a.conj())
 
@@ -51,7 +51,7 @@ def host(x):
 
 
 def value(query, *, required=()):
-    plan = sx.plan(query, limits=LIMITS)
+    plan = stx.plan(query, limits=LIMITS)
     assert set(required) <= {r.name for r in plan.rules_used}
     result = plan(query)
     assert np.all(host(result.ok)), result
@@ -59,7 +59,7 @@ def value(query, *, required=()):
 
 
 def matrix(a, convert):
-    return value(sx.apply(a, convert(np.eye(a.shape[1], dtype=a.dtype))))
+    return value(stx.apply(a, convert(np.eye(a.shape[1], dtype=a.dtype))))
 
 
 def fused(rule, a):
@@ -78,19 +78,19 @@ def test_bidiagonal_reductions(backend, orientation, structured):
     d = np.tril(rng.normal(size=(3, 2, 2)) + 0.2j) + 4 * np.eye(2)
     e = rng.normal(size=(2, 2, 2)) + 0.1j
     if structured:
-        a = sx.block_bidiagonal(
-            tuple(sx.dense(convert(x)) for x in d), tuple(sx.dense(convert(x)) for x in e)
+        a = stx.block_bidiagonal(
+            tuple(stx.dense(convert(x)) for x in d), tuple(stx.dense(convert(x)) for x in e)
         )
     else:
-        a = sx.block_bidiagonal(convert(d), convert(e))
+        a = stx.block_bidiagonal(convert(d), convert(e))
     a = ORIENTATIONS[orientation](a)
     full = matrix(a, convert)
     np.testing.assert_allclose(
-        value(sx.diagonal(a), required=("diagonal_block_bidiagonal",)), np.diag(full)
+        value(stx.diagonal(a), required=("diagonal_block_bidiagonal",)), np.diag(full)
     )
-    np.testing.assert_allclose(value(sx.trace(a)), np.trace(full))
+    np.testing.assert_allclose(value(stx.trace(a)), np.trace(full))
     np.testing.assert_allclose(
-        value(sx.diagonal(sx.inv(a)), required=("diagonal_inv_block_bidiagonal",)),
+        value(stx.diagonal(stx.inv(a)), required=("diagonal_inv_block_bidiagonal",)),
         np.diag(np.linalg.inv(full)),
     )
 
@@ -100,7 +100,7 @@ def test_bidiagonal_reductions(backend, orientation, structured):
 def test_packed_rectangular_convolution(backend, orientation):
     convert = backend
     rng = np.random.default_rng(44)
-    a = sx.block_banded(
+    a = stx.block_banded(
         tuple(convert(rng.normal(size=(n, 2, 3)) + 0.1j) for n in (2, 3, 3)),
         (-1, 0, 1),
         block_shape=(3, 4),
@@ -110,7 +110,7 @@ def test_packed_rectangular_convolution(backend, orientation):
     full = matrix(a, convert)
     closed = fused(multiply_block_banded, product)
     np.testing.assert_allclose(matrix(closed, convert), full @ full.conj().T, atol=1e-12)
-    shifted = 2 * product + sx.diag(convert(np.arange(product.shape[0]) + 1.0))
+    shifted = 2 * product + stx.diag(convert(np.arange(product.shape[0]) + 1.0))
     closed = fused(combine_block_banded_terms, shifted)
     np.testing.assert_allclose(
         matrix(closed, convert),
@@ -125,20 +125,20 @@ def test_direct_sum_closures(backend, stack):
     convert = backend
     blocks = convert(np.stack((np.eye(2) * 3, np.eye(2) * 4)))
     a = (
-        sx.direct_sum(sx.dense, blocks)
+        stx.direct_sum(stx.dense, blocks)
         if stack
-        else sx.block_diag(*(sx.dense(blocks[i]) for i in range(2)))
+        else stx.block_diag(*(stx.dense(blocks[i]) for i in range(2)))
     )
-    shifted = sx.assume(2 * a + sx.diag(convert(np.arange(4.0) + 1)), sx.positive_definite)
+    shifted = stx.assume(2 * a + stx.diag(convert(np.arange(4.0) + 1)), stx.positive_definite)
     rule = combine_stack_diagonal if stack else combine_block_diagonal_terms
     np.testing.assert_allclose(
         matrix(fused(rule, shifted), convert), 2 * matrix(a, convert) + np.diag(np.arange(4.0) + 1)
     )
     full = 2 * matrix(a, convert) + np.diag(np.arange(4.0) + 1)
     np.testing.assert_allclose(
-        value(sx.solve(shifted, convert(np.ones(4)))), np.linalg.solve(full, np.ones(4))
+        value(stx.solve(shifted, convert(np.ones(4)))), np.linalg.solve(full, np.ones(4))
     )
-    np.testing.assert_allclose(value(sx.logdet(shifted)), np.linalg.slogdet(full)[1])
+    np.testing.assert_allclose(value(stx.logdet(shifted)), np.linalg.slogdet(full)[1])
     if not stack:
         product = a @ a.H
         np.testing.assert_allclose(
@@ -151,10 +151,10 @@ def hierarchy(kind, convert):
     blocks = (convert(4 * np.eye(2)), convert(5 * np.eye(2)))
     basis = (convert(np.ones((2, 1)) * 0.2), convert(np.ones((2, 1)) * 0.3))
     if kind == "hodlr":
-        return sx.hodlr(blocks, ((basis,),))
+        return stx.hodlr(blocks, ((basis,),))
     if kind == "hss":
-        return sx.hss(blocks, basis, b_generators=((convert(np.ones((1, 1))),),))
-    return sx.semiseparable(
+        return stx.hss(blocks, basis, b_generators=((convert(np.ones((1, 1))),),))
+    return stx.semiseparable(
         convert(np.arange(4.0) + 4), convert(np.ones((4, 1)) * 0.1), convert(np.ones((4, 1)) * 0.2)
     )
 
@@ -165,7 +165,7 @@ def hierarchy(kind, convert):
 def test_leaf_diagonal_absorption(backend, kind, orientation):
     convert = backend
     base = ORIENTATIONS[orientation](hierarchy(kind, convert))
-    a = (1 + 0.2j) * base + sx.diag(convert(np.arange(4.0) + 1j)) + 2 * sx.identity(4)
+    a = (1 + 0.2j) * base + stx.diag(convert(np.arange(4.0) + 1j)) + 2 * stx.identity(4)
     rule = {
         "hodlr": sum_hodlr_diagonal,
         "hss": sum_hss_diagonal,
@@ -173,52 +173,52 @@ def test_leaf_diagonal_absorption(backend, kind, orientation):
     }[kind]
     closed = fused(rule, a)
     np.testing.assert_allclose(matrix(closed, convert), matrix(a, convert), atol=1e-12)
-    positive = sx.assume(2 * base + sx.diag(convert(np.arange(4.0) + 1)), sx.positive_definite)
+    positive = stx.assume(2 * base + stx.diag(convert(np.arange(4.0) + 1)), stx.positive_definite)
     full = matrix(positive, convert)
     np.testing.assert_allclose(
-        value(sx.solve(positive, convert(np.ones(4)))),
+        value(stx.solve(positive, convert(np.ones(4)))),
         np.linalg.solve(full, np.ones(4)),
         atol=1e-12,
     )
-    np.testing.assert_allclose(value(sx.logdet(positive)), np.linalg.slogdet(full)[1], atol=1e-12)
+    np.testing.assert_allclose(value(stx.logdet(positive)), np.linalg.slogdet(full)[1], atol=1e-12)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("weight_kind", ("diagonal", "block"))
 def test_kalman_hero(backend, weight_kind):
     convert = backend
-    L = sx.block_bidiagonal(
+    L = stx.block_bidiagonal(
         convert(np.tile(np.eye(2), (3, 1, 1))), convert(np.tile(-0.2 * np.eye(2), (2, 1, 1)))
     )
     Lambda = (
-        sx.diag(convert(np.arange(6.0) + 1))
+        stx.diag(convert(np.arange(6.0) + 1))
         if weight_kind == "diagonal"
-        else sx.block_diag(*(sx.diag(convert(np.arange(2.0) + i + 1)) for i in range(3)))
+        else stx.block_diag(*(stx.diag(convert(np.arange(2.0) + i + 1)) for i in range(3)))
     )
-    H = sx.block_diag(*(sx.dense(convert(np.eye(2))) for _ in range(3)))
-    R_inv = sx.diag(convert(np.arange(6.0) + 2))
-    Q = sx.assume(L.T @ Lambda @ L + H.T @ R_inv @ H, sx.positive_definite)
+    H = stx.block_diag(*(stx.dense(convert(np.eye(2))) for _ in range(3)))
+    R_inv = stx.diag(convert(np.arange(6.0) + 2))
+    Q = stx.assume(L.T @ Lambda @ L + H.T @ R_inv @ H, stx.positive_definite)
     full = matrix(L, convert).T @ matrix(Lambda, convert) @ matrix(L, convert) + matrix(
         R_inv, convert
     )
     np.testing.assert_allclose(
-        value(sx.solve(Q, convert(np.ones(6))), required=("block_tridiagonal_cholesky",)),
+        value(stx.solve(Q, convert(np.ones(6))), required=("block_tridiagonal_cholesky",)),
         np.linalg.solve(full, np.ones(6)),
         rtol=1e-12,
     )
     np.testing.assert_allclose(
-        value(sx.logdet(Q), required=("block_tridiagonal_cholesky",)),
+        value(stx.logdet(Q), required=("block_tridiagonal_cholesky",)),
         np.linalg.slogdet(full)[1],
         rtol=1e-12,
     )
     np.testing.assert_allclose(
-        value(sx.diagonal(sx.inv(Q)), required=("block_tridiagonal_cholesky",)),
+        value(stx.diagonal(stx.inv(Q)), required=("block_tridiagonal_cholesky",)),
         np.diag(np.linalg.inv(full)),
         rtol=1e-12,
     )
     key = jax.random.key(8) if backend_of().name == "jax" else convert(np.array(8, dtype=np.int64))
-    query = sx.sample(sx.inv(Q), key=key)
-    plan = sx.plan(query, limits=LIMITS)
+    query = stx.sample(stx.inv(Q), key=key)
+    plan = stx.plan(query, limits=LIMITS)
     assert "block_tridiagonal_cholesky" in {r.name for r in plan.rules_used}
     result = plan(query)
     assert np.all(host(result.ok))
@@ -229,7 +229,7 @@ def test_kalman_hero(backend, weight_kind):
 
 def sparse(a, convert, *properties, ordering="amd"):
     rows, cols = np.nonzero(a)
-    return sx.static_sparse(
+    return stx.static_sparse(
         convert(a[rows, cols]),
         tuple(map(int, rows)),
         tuple(map(int, cols)),
@@ -242,17 +242,17 @@ def sparse(a, convert, *properties, ordering="amd"):
 def test_sparse_banded_hero(backend):
     convert = backend
     h = sparse(np.diag(np.arange(5.0) + 4), convert)
-    b = sx.banded(
+    b = stx.banded(
         (convert(np.ones(4) * 0.1), convert(np.ones(5)), convert(np.ones(4) * 0.1)), (-1, 0, 1)
     )
-    a = sx.assume(h + b, sx.positive_definite)
+    a = stx.assume(h + b, stx.positive_definite)
     full = matrix(a, convert)
     np.testing.assert_allclose(
-        value(sx.solve(a, convert(np.ones(5)))), np.linalg.solve(full, np.ones(5)), atol=1e-12
+        value(stx.solve(a, convert(np.ones(5)))), np.linalg.solve(full, np.ones(5)), atol=1e-12
     )
-    np.testing.assert_allclose(value(sx.logdet(a)), np.linalg.slogdet(full)[1], atol=1e-12)
+    np.testing.assert_allclose(value(stx.logdet(a)), np.linalg.slogdet(full)[1], atol=1e-12)
     np.testing.assert_allclose(
-        value(sx.diagonal(sx.inv(a))), np.diag(np.linalg.inv(full)), atol=1e-12
+        value(stx.diagonal(stx.inv(a))), np.diag(np.linalg.inv(full)), atol=1e-12
     )
 
 
@@ -260,12 +260,12 @@ def test_sparse_banded_hero(backend):
 @pytest.mark.parametrize("ordering", ("amd", "nested_dissection"))
 def test_sparse_kkt_hero(backend, ordering):
     convert = backend
-    h = sparse(np.diag(np.arange(3.0) + 2), convert, sx.positive_definite, ordering=ordering)
+    h = sparse(np.diag(np.arange(3.0) + 2), convert, stx.positive_definite, ordering=ordering)
     c = sparse(np.array([[1.0, 0.5, 0.0]]), convert, ordering=ordering)
-    a = sx.block([[h, c.T], [c, None]])
+    a = stx.block([[h, c.T], [c, None]])
     full = matrix(a, convert)
     np.testing.assert_allclose(
-        value(sx.solve(a, convert(np.ones(4))), required=("sparse_ldlt",)),
+        value(stx.solve(a, convert(np.ones(4))), required=("sparse_ldlt",)),
         np.linalg.solve(full, np.ones(4)),
         atol=1e-12,
     )
@@ -280,8 +280,8 @@ def test_tensor_train_closures_and_round(backend, orientation):
         convert(rng.normal(size=shape) + 0.1j * rng.normal(size=shape))
         for shape in ((1, 2, 2, 2), (2, 3, 3, 2), (2, 2, 2, 1))
     )
-    a = ORIENTATIONS[orientation](sx.tensor_train(cores))
-    b = sx.tensor_train(
+    a = ORIENTATIONS[orientation](stx.tensor_train(cores))
+    b = stx.tensor_train(
         tuple(
             convert(rng.normal(size=shape)) for shape in ((1, 2, 2, 1), (1, 3, 3, 1), (1, 2, 2, 1))
         )
@@ -292,26 +292,26 @@ def test_tensor_train_closures_and_round(backend, orientation):
     np.testing.assert_allclose(matrix(combined, convert), 0.2j * af + 2 * bf, atol=1e-11)
     np.testing.assert_allclose(matrix(multiplied, convert), af @ bf, atol=1e-11)
     np.testing.assert_allclose(
-        value(sx.trace(a @ b), required=("trace_tensor_train_product",)),
+        value(stx.trace(a @ b), required=("trace_tensor_train_product",)),
         np.trace(af @ bf),
         atol=1e-11,
     )
-    rounded = sx.tensor_train_round(combined, rtol=1e-12)
+    rounded = stx.tensor_train_round(combined, rtol=1e-12)
     np.testing.assert_allclose(matrix(rounded, convert), matrix(combined, convert), atol=1e-10)
-    truncated = sx.tensor_train_round(a, max_rank=1)
+    truncated = stx.tensor_train_round(a, max_rank=1)
     assert all(c.shape[3] == 1 for c in truncated.cores)
     assert not truncated.properties
 
 
 def test_kalman_forward_reverse_ad():
     def objective(t):
-        L = sx.block_bidiagonal(
+        L = stx.block_bidiagonal(
             jnp.tile(jnp.eye(2), (3, 1, 1)), jnp.tile(-t * jnp.eye(2), (2, 1, 1))
         )
-        Q = sx.assume(
-            L.T @ sx.diag(jnp.arange(6.0) + 1) @ L + sx.diag(jnp.ones(6)), sx.positive_definite
+        Q = stx.assume(
+            L.T @ stx.diag(jnp.arange(6.0) + 1) @ L + stx.diag(jnp.ones(6)), stx.positive_definite
         )
-        return sx.compute(sx.logdet(Q), limits=LIMITS).value
+        return stx.compute(stx.logdet(Q), limits=LIMITS).value
 
     def reference(t):
         L = jnp.eye(6) - t * jnp.diag(jnp.ones(4), -2)
@@ -327,10 +327,10 @@ def test_kalman_forward_reverse_ad():
 
 
 def test_invalid_round_parameters():
-    a = sx.tensor_train((np.ones((1, 2, 2, 1)),))
+    a = stx.tensor_train((np.ones((1, 2, 2, 1)),))
     for kwargs in ({"max_rank": 0}, {"rtol": -1}, {"rtol": np.inf}):
         with pytest.raises(ValueError):
-            sx.tensor_train_round(a, **kwargs)
+            stx.tensor_train_round(a, **kwargs)
 
 
 @pytest.mark.parametrize("kind", ("selection", "permutation"))
@@ -340,13 +340,13 @@ def test_sparse_dynamic_coordinates(backend, kind, adjoint):
     base = sparse(np.diag(np.arange(3.0) + 4), convert)
 
     def query(indices):
-        pick = sx.select(indices, 3) if kind == "selection" else sx.permutation(indices)
+        pick = stx.select(indices, 3) if kind == "selection" else stx.permutation(indices)
         if adjoint:
             pick = pick.H
-        return sx.solve(base + pick, convert(np.arange(3.0) + 1))
+        return stx.solve(base + pick, convert(np.arange(3.0) + 1))
 
     first = query(convert(np.array([2, 0, 1], dtype=np.int32)))
-    plan = sx.plan(first, limits=LIMITS)
+    plan = stx.plan(first, limits=LIMITS)
     assert "assemble_sparse_sum" in {r.name for r in plan.rules_used}
     for indices in ([2, 0, 1], [1, 2, 0]):
         q = query(convert(np.array(indices, dtype=np.int32)))
@@ -361,10 +361,10 @@ def test_sparse_dynamic_coordinates(backend, kind, adjoint):
 
 def test_sparse_nested_direct_sum(backend):
     convert = backend
-    base = sx.block_diag(sparse(np.diag([2.0, 3.0]), convert), sx.diag(convert(np.array([4.0]))))
-    a = base + sx.banded((convert(np.array([0.1, 0.2])),), (1,))
+    base = stx.block_diag(sparse(np.diag([2.0, 3.0]), convert), stx.diag(convert(np.array([4.0]))))
+    a = base + stx.banded((convert(np.array([0.1, 0.2])),), (1,))
     np.testing.assert_allclose(
-        value(sx.solve(a, convert(np.ones(3)))),
+        value(stx.solve(a, convert(np.ones(3)))),
         np.linalg.solve(matrix(a, convert), np.ones(3)),
         atol=1e-12,
     )
@@ -374,48 +374,48 @@ def test_sparse_nested_direct_sum(backend):
 def test_shifted_false_positive_definite_promise(backend, kind):
     convert = backend
     if kind == "stack":
-        base = sx.direct_sum(sx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
+        base = stx.direct_sum(stx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
     elif kind == "block":
-        base = sx.block_bidiagonal(
+        base = stx.block_bidiagonal(
             convert(np.tile(np.eye(2), (2, 1, 1))), convert(np.zeros((1, 2, 2)))
         )
         base = base @ base.H
     else:
         base = hierarchy(kind, convert)
-    a = sx.assume(base - 10 * sx.identity(4), sx.positive_definite)
-    result = sx.compute(sx.logdet(a), limits=LIMITS)
-    assert np.all(host(result.status) == sx.Status.VIOLATED)
+    a = stx.assume(base - 10 * stx.identity(4), stx.positive_definite)
+    result = stx.compute(stx.logdet(a), limits=LIMITS)
+    assert np.all(host(result.status) == stx.Status.VIOLATED)
 
 
 def test_empty_and_single_block(backend):
     convert = backend
-    a = sx.block_bidiagonal(convert(np.empty((0, 2, 2))), convert(np.empty((0, 2, 2))))
-    assert value(sx.diagonal(a)).shape == (0,)
-    assert value(sx.trace(a)) == 0
-    assert value(sx.diagonal(sx.inv(a))).shape == (0,)
-    a = sx.block_bidiagonal(
+    a = stx.block_bidiagonal(convert(np.empty((0, 2, 2))), convert(np.empty((0, 2, 2))))
+    assert value(stx.diagonal(a)).shape == (0,)
+    assert value(stx.trace(a)) == 0
+    assert value(stx.diagonal(stx.inv(a))).shape == (0,)
+    a = stx.block_bidiagonal(
         convert(np.array([[[2.0, 0], [0.5, 3.0]]])), convert(np.empty((0, 2, 2)))
     )
-    q = sx.assume(a.H @ a + sx.identity(2), sx.positive_definite)
+    q = stx.assume(a.H @ a + stx.identity(2), stx.positive_definite)
     np.testing.assert_allclose(
-        value(sx.solve(q, convert(np.ones(2)))),
+        value(stx.solve(q, convert(np.ones(2)))),
         np.linalg.solve(matrix(q, convert), np.ones(2)),
         atol=1e-12,
     )
-    empty = sx.tensor_train((convert(np.empty((1, 0, 0, 1))),))
-    assert sx.tensor_train_round(empty, max_rank=1).shape == (0, 0)
+    empty = stx.tensor_train((convert(np.empty((1, 0, 0, 1))),))
+    assert stx.tensor_train_round(empty, max_rank=1).shape == (0, 0)
 
 
 def test_tensor_train_round_error_budget(backend):
     convert = backend
     rng = np.random.default_rng(89)
-    a = sx.tensor_train(
+    a = stx.tensor_train(
         tuple(convert(rng.normal(size=s)) for s in ((1, 2, 2, 4), (4, 2, 2, 4), (4, 2, 2, 1)))
     )
     exact = matrix(a, convert)
-    rounded = sx.tensor_train_round(a, rtol=0.3)
+    rounded = stx.tensor_train_round(a, rtol=0.3)
     assert np.linalg.norm(exact - matrix(rounded, convert)) <= 0.3 * np.linalg.norm(exact) + 1e-12
-    np.testing.assert_allclose(matrix(sx.tensor_train_round(a), convert), exact, atol=1e-12)
+    np.testing.assert_allclose(matrix(stx.tensor_train_round(a), convert), exact, atol=1e-12)
 
 
 def test_tensor_train_jax_fixed_rank_round_jit():
@@ -424,7 +424,7 @@ def test_tensor_train_jax_fixed_rank_round_jit():
 
     @jax.jit
     def action(t):
-        a = sx.tensor_train_round(sx.tensor_train((x + t, y)), max_rank=1)
+        a = stx.tensor_train_round(stx.tensor_train((x + t, y)), max_rank=1)
         return a.matvec(jnp.ones(4))
 
     assert np.all(np.isfinite(action(jnp.asarray(0.2))))
@@ -437,12 +437,12 @@ def test_torch_forward_reverse_ad():
 
         def objective(t):
             unit = torch.eye(2, dtype=torch.float64)
-            L = sx.block_bidiagonal(unit.repeat(3, 1, 1), (-t * unit).repeat(2, 1, 1))
-            Q = sx.assume(
-                L.T @ sx.diag(torch.arange(6, dtype=torch.float64) + 1) @ L + sx.identity(6),
-                sx.positive_definite,
+            L = stx.block_bidiagonal(unit.repeat(3, 1, 1), (-t * unit).repeat(2, 1, 1))
+            Q = stx.assume(
+                L.T @ stx.diag(torch.arange(6, dtype=torch.float64) + 1) @ L + stx.identity(6),
+                stx.positive_definite,
             )
-            return sx.compute(sx.logdet(Q), limits=LIMITS).value
+            return stx.compute(stx.logdet(Q), limits=LIMITS).value
 
         def reference(t):
             L = torch.eye(6, dtype=torch.float64) - t * torch.diag(
@@ -473,12 +473,12 @@ def test_sparse_kkt_delays_structural_zero_pivots(backend, ordering):
     convert = backend
     # Every constraint has degree one, so an unconstrained AMD ordering would
     # choose its structurally zero pivot ahead of the dense primal vertices.
-    h = sparse(np.eye(6) * 4 + np.ones((6, 6)), convert, sx.positive_definite, ordering=ordering)
+    h = sparse(np.eye(6) * 4 + np.ones((6, 6)), convert, stx.positive_definite, ordering=ordering)
     c = sparse(np.eye(6)[:2], convert, ordering=ordering)
-    a = sx.block([[h, c.T], [c, None]])
+    a = stx.block([[h, c.T], [c, None]])
     full = matrix(a, convert)
     np.testing.assert_allclose(
-        value(sx.solve(a, convert(np.ones(8))), required=("sparse_ldlt",)),
+        value(stx.solve(a, convert(np.ones(8))), required=("sparse_ldlt",)),
         np.linalg.solve(full, np.ones(8)),
         atol=1e-12,
     )
@@ -488,7 +488,7 @@ def test_tensor_train_action_avoids_rank_growth(backend):
     convert = backend
     rng = np.random.default_rng(93)
     a, b = (
-        sx.tensor_train(
+        stx.tensor_train(
             tuple(
                 convert(rng.normal(size=shape))
                 for shape in ((1, 2, 2, 3), (3, 2, 2, 3), (3, 2, 2, 1))
@@ -496,8 +496,8 @@ def test_tensor_train_action_avoids_rank_growth(backend):
         )
         for _ in range(2)
     )
-    query = sx.apply(a @ b, convert(np.ones(8)))
-    plan = sx.plan(query, limits=LIMITS)
+    query = stx.apply(a @ b, convert(np.ones(8)))
+    plan = stx.plan(query, limits=LIMITS)
     assert "multiply_tensor_train_terms" not in {r.name for r in plan.rules_used}
     np.testing.assert_allclose(
         host(plan(query).value), matrix(a, convert) @ matrix(b, convert) @ np.ones(8), atol=1e-12
@@ -508,7 +508,7 @@ def test_tensor_train_action_avoids_rank_growth(backend):
 def test_tensor_train_rectangular_mode_trace(backend, orientation):
     convert = backend
     rng = np.random.default_rng(28)
-    a = sx.tensor_train(
+    a = stx.tensor_train(
         tuple(
             convert(rng.normal(size=shape) + 1j * rng.normal(size=shape))
             for shape in ((1, 2, 3, 2), (2, 3, 2, 1))
@@ -516,7 +516,7 @@ def test_tensor_train_rectangular_mode_trace(backend, orientation):
     )
     a = ORIENTATIONS[orientation](a)
     full = matrix(a, convert)
-    np.testing.assert_allclose(value(sx.trace(a @ a.H)), np.sum(np.abs(full) ** 2), atol=1e-12)
+    np.testing.assert_allclose(value(stx.trace(a @ a.H)), np.sum(np.abs(full) ** 2), atol=1e-12)
 
 
 def test_tensor_train_trace_forward_reverse_ad():
@@ -524,8 +524,8 @@ def test_tensor_train_trace_forward_reverse_ad():
     y = jnp.arange(8.0, dtype=jnp.float64).reshape(2, 2, 2, 1)
 
     def objective(t):
-        a = sx.tensor_train((x + t, y))
-        return sx.compute(sx.trace(a @ a.H), limits=LIMITS).value
+        a = stx.tensor_train((x + t, y))
+        return stx.compute(stx.trace(a @ a.H), limits=LIMITS).value
 
     def reference(t):
         full = jnp.einsum("aijb,bklc->ikjl", x + t, y).reshape(4, 4)
@@ -547,7 +547,7 @@ def test_absorption_promotes_before_weighting(backend, kind):
     weight = 0.123456789 + 0.234567891j
     shift = convert(np.arange(4.0, dtype=np.float64).astype(np.complex128) + 0.3j)
     low_shift = convert(np.arange(4.0, dtype=np.float32) + 0.1)
-    a = weight * base + sx.diag(shift) + 0.456789123 * sx.diag(low_shift)
+    a = weight * base + stx.diag(shift) + 0.456789123 * stx.diag(low_shift)
     rule = {
         "hodlr": sum_hodlr_diagonal,
         "hss": sum_hss_diagonal,
@@ -555,7 +555,7 @@ def test_absorption_promotes_before_weighting(backend, kind):
     }[kind]
     closed = fused(rule, a)
     assert closed.dtype == a.dtype == np.dtype(np.complex128)
-    full = value(sx.apply(base, convert(np.eye(4, dtype=np.complex128))))
+    full = value(stx.apply(base, convert(np.eye(4, dtype=np.complex128))))
     expected = weight * full + np.diag(
         host(shift) + 0.456789123 * host(low_shift).astype(np.complex128)
     )
@@ -565,14 +565,14 @@ def test_absorption_promotes_before_weighting(backend, kind):
 def test_bidiagonal_diagonal_reads_only_pivots(backend):
     convert = backend
     pivots = np.arange(1.0, 6.0)
-    a = sx.block_bidiagonal(
+    a = stx.block_bidiagonal(
         convert(np.tile(np.diag(pivots).astype(np.float32), (3, 1, 1))),
         convert(np.zeros((2, 5, 5), dtype=np.complex128)),
     ).H
-    queries = sx.diagonal(a), sx.trace(a), sx.diagonal(sx.inv(a))
+    queries = stx.diagonal(a), stx.trace(a), stx.diagonal(stx.inv(a))
     expected = np.tile(pivots, 3), 3 * np.sum(pivots), np.tile(1 / pivots, 3)
     for query, reference in zip(queries, expected, strict=True):
-        plan = sx.plan(query, limits=LIMITS)
+        plan = stx.plan(query, limits=LIMITS)
         assert {ins.op for ins in plan.program.body}.isdisjoint(
             {"tril", "triu", "matmul", "lu", "solve_triangular"}
         )
@@ -591,7 +591,7 @@ def test_unit_shift_retains_off_diagonal_storage(backend, kind):
         "hss": sum_hss_diagonal,
         "semiseparable": sum_semiseparable_diagonal,
     }[kind]
-    closed = fused(rule, base + sx.diag(shift))
+    closed = fused(rule, base + stx.diag(shift))
     fields = {
         "hodlr": ("off_diagonal",),
         "hss": ("u_bases", "b_generators", "r_transfers"),

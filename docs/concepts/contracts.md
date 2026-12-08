@@ -12,7 +12,7 @@ for examples.
         Structax never changes the mathematical problem unless you wrote the change into
         the expression or named the method. Iterative and randomized methods (`CG`,
         `MINRES`, `GMRES`, `Lanczos`, `Hutchinson`, `HutchPP`, `XTrace`, `XDiag`, `SLQ`)
-        run only when you select them or allow them with `sx.Approx()`. Damping in
+        run only when you select them or allow them with `stx.Approx()`. Damping in
         `structax.curvature` is added only when you pass `damping`.
 
 2. **Properties are your promises.** Plans depend on structure and promises, never on the
@@ -20,7 +20,7 @@ for examples.
 
     ??? info "Details"
 
-        A property such as `sx.positive_definite` is a promise the planner takes on
+        A property such as `stx.positive_definite` is a promise the planner takes on
         trust. A plan checks a promise when its own work makes that free (a Cholesky
         factorization confirms definiteness), reports a false one as `VIOLATED`, and
         lists the promises it relied on unchecked in `plan.relied_on`. See
@@ -51,9 +51,9 @@ for examples.
         By default a plan may form no matrix with more entries than the largest input
         array, and forms one through its shorter side. This limit does not bound every
         output or workspace array; `Limits.memory` caps the plan's stored entries.
-        `sx.cost` gives the cost of a plan before anything runs, and a plan over
-        `sx.Limits(form=..., memory=..., flops=...)` is refused, never replaced; the error
-        lists options that would work. Explicit `sx.to_dense(a)` allows up to 1,000,000
+        `stx.cost` gives the cost of a plan before anything runs, and a plan over
+        `stx.Limits(form=..., memory=..., flops=...)` is refused, never replaced; the error
+        lists options that would work. Explicit `stx.to_dense(a)` allows up to 1,000,000
         formed entries by default (8 MB in float64), and an explicit `limits` is honored
         unchanged. See [planning and limits](../guide/planning-and-limits.md).
 
@@ -81,7 +81,7 @@ for examples.
 
     ??? info "Details"
 
-        `sx.explain` prints the rule tree, each rule's statement, its published source
+        `stx.explain` prints the rule tree, each rule's statement, its published source
         and its Lean theorem, and the promises verified and relied on. A
         `PlanningError` lists the missing pieces and options that the planner has tried.
         See [how it works](how-it-works.md).
@@ -103,17 +103,17 @@ theorem: see [Lean proofs](lean-proofs.md) and the full
 [table of rules and theorems](rules-and-theorems.md).
 
 Public condition queries distinguish exact answers from estimates.
-`cond(A, ord=2)` uses exact singular values; `cond(A, method=sx.HagerHigham())`
+`cond(A, ord=2)` uses exact singular values; `cond(A, method=stx.HagerHigham())`
 requests a deterministic 1-norm estimate, named in the plan. Exact 1-norm
 queries are available for supported structures; other structures receive a
 planning refusal suggesting the estimator.
 
-`sx.unwrap(tree)` checks every nested `Result`, including Results inside another
+`stx.unwrap(tree)` checks every nested `Result`, including Results inside another
 Result's value, and preserves ordinary leaves. `Result.unwrap()` checks only that
 Result. Concrete failures raise `NumericalError`, with `status` and `diagnostics`;
 all library planning and numerical errors derive from `StructaxError`.
 
-`sx.direct_sum(fn, *arrays)` builds one operator coupling its blocks as a direct
-sum. `sx.batch(fn, *arrays, ndims=1)` builds independent leading batches of queries.
+`stx.direct_sum(fn, *arrays)` builds one operator coupling its blocks as a direct
+sum. `stx.batch(fn, *arrays, ndims=1)` builds independent leading batches of queries.
 Both callbacks receive shape-only slices and must arrange them without reading or
 computing their values. Persistence functions consistently take `(object, path)`.

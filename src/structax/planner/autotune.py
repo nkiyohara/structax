@@ -1,13 +1,17 @@
 """Explicit eager measurement; never called by static planning or traced execution."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from numbers import Integral
 from statistics import median
 from time import perf_counter
 from typing import Any
 
+from ..backends import by_name, canonical_dtype
+from ..ir.trace import target_time
 from ..kernels.cost import Work
 from ..limits import CostModel
+from .extract import feasible_candidates
+from .structure import strong_arrays
 
 
 def validate_count(name, value, *, minimum=1):
@@ -91,3 +95,79 @@ def array_device(array: Any):
     """Return the device object accepted by this array's own backend."""
     device = getattr(array, "device", None)
     return device() if callable(device) else device
+
+
+def tune_plan(
+    structure,
+    arrays,
+    rules,
+    limits,
+    check,
+    *,
+    tune_candidates,
+    tune_repeats,
+    compile_plan,
+    calibrate_target,
+):
+    """Measure feasible plans, using API-supplied compilation and calibration."""
+    tune_candidates = validate_count("tune_candidates", tune_candidates)
+    tune_repeats = validate_count("tune_repeats", tune_repeats)
+    require_concrete(arrays)
+    start = perf_counter()
+    # Prove there is a feasible static plan before doing any calibration work.
+    base = compile_plan(structure, rules, limits, check, by_name(structure.backend).default_dtype)
+    numeric = next(
+        (a for a in arrays if canonical_dtype(a) != "key" and canonical_dtype(a).kind in "fc"),
+        None,
+    )
+    device = array_device(numeric) if numeric is not None else None
+    dtype = canonical_dtype(numeric) if numeric is not None else base.backend.default_dtype
+    target = (
+        limits.target
+        if limits.target is not None
+        else calibrate_target(
+            backend=structure.backend, device=device, dtype=dtype, size=64, repeats=tune_repeats
+        )
+    )
+    if limits.target is None:
+        limits = replace(limits, target=target)
+        base = compile_plan(structure, rules, limits, check, base.backend.default_dtype)
+    inputs = strong_arrays(arrays, base.backend, structure)
+    timings, best, best_time = [], None, float("inf")
+    policies = feasible_candidates(base.assembled.graph)
+    for index in range(tune_candidates):
+        assembled = next(policies, None)
+        if assembled is None:
+            break
+        candidate = replace(base, assembled=assembled)
+        # Reject numerical failures on the supplied values before ranking time.
+        records, _ = candidate.call(*inputs)
+        valid = all(bool((status == 0).all()) for _, status, _ in records)
+        if not valid:
+            continue
+        seconds = measure(lambda: candidate.call(*inputs), repeats=tune_repeats)
+        work = candidate.program.work
+        timings.append(
+            CandidateTiming(
+                index,
+                tuple(r.name for r in candidate.rules_used),
+                seconds,
+                float(target_time(target, candidate.program.body, work)),
+                work,
+            )
+        )
+        if seconds < best_time:
+            best, best_time = candidate, seconds
+    if best is None:
+        raise ValueError("No tuned candidate returned OK on the supplied values")
+    selected = min(timings, key=lambda entry: entry.seconds).index
+    tuning = TuningResult(
+        target,
+        tuple(timings),
+        selected,
+        tune_repeats,
+        perf_counter() - start,
+        str(device) if device is not None else getattr(target, "device", None) or "default",
+        str(dtype),
+    )
+    return replace(best, tuning=tuning)

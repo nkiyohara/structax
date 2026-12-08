@@ -221,7 +221,7 @@ def lowrank_choices(a: Sum) -> Iterator[tuple[tuple[str, Operator], LowRankChoic
         yield ("update", a.terms[i]), i
 
 
-def _update_parts(term) -> tuple[Operator, Operator, Operator]:
+def update_parts(term) -> tuple[Operator, Operator, Operator]:
     if isinstance(term, Kronecker):
         parts = tuple(_kron_update_axis(part) for part in term.factors)
         return tuple(kron(*axis) for axis in zip(*parts, strict=True))
@@ -233,7 +233,7 @@ def _update_parts(term) -> tuple[Operator, Operator, Operator]:
 def _kron_update_axis(part):
     rows, columns = part.shape
     if _lowrank_rank(part) is not None:
-        left, middle, right = _update_parts(part)
+        left, middle, right = update_parts(part)
         if middle.shape[0] != middle.shape[1]:
             left, right = lowrank_factors(left, middle, right)
             middle = identity(left.shape[1], dtype=part.dtype)
@@ -284,9 +284,9 @@ def weighted_lowrank_parts(
     terms = tuple(term for i, term in enumerate(a.terms) if i not in selected)
     base = terms[0] if len(terms) == 1 and literal_one(weights[0]) else Sum(weights, terms)
     if isinstance(choice, int):
-        return base, *_update_parts(a.terms[choice]), a.weights[choice]
+        return base, *update_parts(a.terms[choice]), a.weights[choice]
 
-    updates = tuple((*_update_parts(a.terms[i]), a.weights[i]) for i in indices)
+    updates = tuple((*update_parts(a.terms[i]), a.weights[i]) for i in indices)
     if (basis := _grouped_gram(updates)) is not None:
         return base, basis, identity(basis.shape[1], dtype=basis.dtype), basis.H, 1
     if all(middle.shape[0] == middle.shape[1] for _, middle, _, _ in updates):

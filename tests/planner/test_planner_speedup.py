@@ -9,7 +9,7 @@ import jax
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.fields import LiteralFields, dataclass_fields
 from structax.kernels import Poly, Work
 from structax.operators import Dense, Operator, Sum
@@ -117,22 +117,22 @@ def test_dispatch_matches_ordered_scans(reverse):
 def test_fact_memo_is_local_to_rules_and_provenance_is_recomputed():
     calls = []
 
-    @fact(sx.positive_definite)
+    @fact(stx.positive_definite)
     def leaf(a: Dense):
         calls.append(a)
         return ()
 
-    @fact(sx.positive_definite, when=sx.positive_definite)
+    @fact(stx.positive_definite, when=stx.positive_definite)
     def children(a: Sum):
         return a.terms
 
     rules = Rules((leaf, children))
-    a, b, c = (sx.dense(np.eye(2) * i) for i in (1, 2, 3))
+    a, b, c = (stx.dense(np.eye(2) * i) for i in (1, 2, 3))
     first, second = a + b, a + c
     memo = {}
     assert infer(first, rules, memo=memo) == infer(first, rules)
     calls.clear()
-    assert sx.positive_definite in infer(second, rules, memo=memo)
+    assert stx.positive_definite in infer(second, rules, memo=memo)
     assert a not in calls and c in calls
     assert not infer(a, Rules(()), memo=memo)
     expected, actual = {}, {}
@@ -140,9 +140,9 @@ def test_fact_memo_is_local_to_rules_and_provenance_is_recomputed():
         second, rules, provenance=actual, memo=memo
     )
     assert actual == expected
-    assert actual[second, sx.positive_definite][1] == (
-        (a, sx.positive_definite),
-        (c, sx.positive_definite),
+    assert actual[second, stx.positive_definite][1] == (
+        (a, stx.positive_definite),
+        (c, stx.positive_definite),
     )
 
 
@@ -225,9 +225,9 @@ def test_work_cancellation_preserves_sequential_normalization(zero_class):
 
 
 def test_cached_goal_equality_and_ignored_fields():
-    a = Structure(sx.identity(3), "numpy")
-    b = Structure(sx.identity(3), "numpy")
-    different = Structure(sx.identity(4), "numpy")
+    a = Structure(stx.identity(3), "numpy")
+    b = Structure(stx.identity(3), "numpy")
+    different = Structure(stx.identity(4), "numpy")
     assert a == a == b and hash(a) == hash(b)
     assert a != different and a != object()
     left, right = Operand(a, ()), Operand(b, ())
@@ -263,7 +263,7 @@ def test_large_structured_cost_is_linear_and_accurate():
         a = hss(*args)
         n = len(matrix)
         start = perf_counter()
-        plan = sx.plan((sx.solve(a, np.ones(n)), sx.slogdet(a)), rules=RULES, limits=LIMITS)
+        plan = stx.plan((stx.solve(a, np.ones(n)), stx.slogdet(a)), rules=RULES, limits=LIMITS)
         cost = plan.cost()
         elapsed = perf_counter() - start
     assert elapsed < 30, f"structured planning and cost took {elapsed:.2f}s"

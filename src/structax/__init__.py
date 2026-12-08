@@ -3,14 +3,18 @@
 Describe a matrix by how it is built, ask for quantities of it, and Structax finds a
 way to compute them together:
 
-    K = sx.kron(A, B) + sx.kron(C, D)
-    x, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+    K = stx.kron(A, B) + stx.kron(C, D)
+    x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
 
 The names fall into five groups: operators, properties, queries, methods and the entry
-points. `sx.rules` is the extension interface.
+points. `stx.rules` is the extension interface.
 """
 
-from . import ir, rules
+from importlib import import_module as _import_module
+from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
+from importlib.metadata import version as _version
+
+from . import rules
 from .answers import Diagnostics, Result, Status, ok, status
 from .api import (
     Batch,
@@ -20,7 +24,6 @@ from .api import (
     calibrate_target,
     compute,
     cost,
-    default_rules,
     explain,
     factor,
     inspect,
@@ -28,12 +31,13 @@ from .api import (
     to_dense,
     unwrap,
 )
+from .api import (
+    default_rules as default_rules,
+)
 from .backends import register_kinds, use_backend
 from .diagnostics import StructureReport, diagnose_structure
 from .errors import NumericalError, PlanningError, SearchBudgetExceeded, StructaxError, Unsupported
 from .functions.matrix_functions import (
-    LanczosFunction,
-    TaylorExp,
     chebyshev_poly,
     chebyshev_polys,
     cos,
@@ -45,9 +49,10 @@ from .functions.matrix_functions import (
     sinh,
     tanh,
 )
-from .functions.spectral import Arnoldi, eigenpairs, krylov_projection, singular_triplets
+from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .limits import Limits, TargetProfile
 from .methods import (
+    ADI,
     CG,
     GMRES,
     LOBPCG,
@@ -55,21 +60,27 @@ from .methods import (
     MINRES,
     SLQ,
     Approx,
+    Arnoldi,
     BiCGSTAB,
     BlockCG,
     BlockGMRES,
     Chebyshev,
+    CirculantEmbedding,
+    CyclicReduction,
     FlexibleCG,
     FlexibleGMRES,
+    GraphProbing,
     HagerHigham,
     Hutchinson,
     HutchPP,
     Lanczos,
+    LanczosFunction,
     Method,
     Nystrom,
     PivotedCholesky,
     QRCholesky,
     RandomizedSVD,
+    TaylorExp,
     XDiag,
     XTrace,
 )
@@ -81,12 +92,14 @@ from .operators import (
     block,
     block_diag,
     circulant,
+    cosine,
     dense,
     diag,
     direct_sum,
     exp,
     fourier,
     hadamard,
+    hankel,
     hessian,
     identity,
     identity_like,
@@ -105,6 +118,7 @@ from .operators import (
     positive,
     power,
     product,
+    reflective_tridiagonal,
     select,
     sine,
     sparse,
@@ -113,18 +127,13 @@ from .operators import (
     triangular,
     tridiagonal_toeplitz,
 )
-from .operators.builders import hankel
 from .preconditioning import (
-    ADI,
-    GraphProbing,
     adaptive_nystrom,
     block_jacobi_preconditioner,
     block_schur_preconditioner,
     chan_preconditioner,
-    color_graph,
     ic0_preconditioner,
     kronecker_nearest_preconditioner,
-    probe_sparse,
     strang_preconditioner,
 )
 from .properties import (
@@ -147,6 +156,8 @@ from .properties import (
 from .queries import (
     Query,
     apply,
+    cond,
+    det_poly,
     diagonal,
     eigvals,
     entries,
@@ -157,15 +168,16 @@ from .queries import (
     matrix,
     norm,
     quad,
+    rcond,
     root,
     sample,
+    shifted_solves,
     slogdet,
     solve,
     svdvals,
     trace,
 )
 from .rules import Rules
-from .rules.condition import cond, rcond
 from .rules.factor_updates import (
     downdate_cholesky,
     update_cholesky,
@@ -178,17 +190,13 @@ from .rules.randnla import (
     nystrom_operator,
     randomized_svd_operator,
 )
-from .rules.shifted_spectral import cosine, det_poly, reflective_tridiagonal, shifted_solves
 from .serialization import (
     load_operator,
     load_plan,
-    plan_summary,
     save_operator,
     save_plan,
-    save_plan_metadata,
 )
 from .structures.block_banded import (
-    CyclicReduction,
     block_banded,
     block_bidiagonal,
     block_tridiagonal,
@@ -209,9 +217,6 @@ from .structures.semiseparable import (
     semiseparable_triangular,
 )
 from .structures.sparse_direct import (
-    SparseAnalysis,
-    SparseOrdering,
-    SparseQRAnalysis,
     analyze_sparse,
     analyze_sparse_qr,
     selected_inverse_entries,
@@ -227,44 +232,26 @@ from .structures.tensor_train import (
     tensor_train_vector,
 )
 from .structures.tiled import convolve, tiled_kernel
-from .structures.toeplitz import (
-    CirculantEmbedding,
-    bccb,
-    bccb_preconditioner,
-    block_circulant,
-    block_toeplitz,
-    bttb,
-)
+from .structures.toeplitz import bccb, bccb_preconditioner, block_circulant, block_toeplitz, bttb
 
-# Package initialization also runs for "from structax.rules import default_rules".
-# Bind the public extension collection only after the API has assembled it.
-rules.default_rules = default_rules
-rules.ask = ir.ask
-rules.check = ir.check
-rules.guard = ir.guard
-rules.measure = ir.measure
-rules.norm_witness = ir.norm_witness
-rules.verify = ir.verify
+try:
+    __version__ = _version("structax")
+except _PackageNotFoundError:
+    __version__ = "0.2.0"
 
-__version__ = "0.1.0"
 
 # Register after every kind is defined so operators, queries and answers cross backend
 # transformations. JAX is ready at import and other backends register on first use.
 register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
-    "Batch",
-    "batch",
+    # Operators and builders
     "hankel",
     "loewner",
-    # Operators
     "Operator",
     "Factored",
     "PositiveScalar",
     "positive",
-    "SparseAnalysis",
-    "SparseOrdering",
-    "SparseQRAnalysis",
     "analyze_sparse_qr",
     "dense",
     "diag",
@@ -343,6 +330,22 @@ __all__ = [
     "tensor_train_add",
     "tensor_train_matmul",
     "tensor_train_round",
+    "block_jacobi_preconditioner",
+    "kronecker_nearest_preconditioner",
+    "ic0_preconditioner",
+    "randomized_svd_operator",
+    "nystrom_operator",
+    "interpolative_decomposition",
+    "cur_decomposition",
+    "strang_preconditioner",
+    "chan_preconditioner",
+    "bccb_preconditioner",
+    "block_schur_preconditioner",
+    "update_cholesky",
+    "downdate_cholesky",
+    "update_qr",
+    "update_factor",
+    "adaptive_nystrom",
     # Properties
     "Property",
     "assume",
@@ -418,24 +421,6 @@ __all__ = [
     "Nystrom",
     "PivotedCholesky",
     "RandomizedSVD",
-    "block_jacobi_preconditioner",
-    "kronecker_nearest_preconditioner",
-    "ic0_preconditioner",
-    "randomized_svd_operator",
-    "nystrom_operator",
-    "interpolative_decomposition",
-    "cur_decomposition",
-    "strang_preconditioner",
-    "chan_preconditioner",
-    "bccb_preconditioner",
-    "block_schur_preconditioner",
-    "update_cholesky",
-    "downdate_cholesky",
-    "update_qr",
-    "update_factor",
-    "adaptive_nystrom",
-    "color_graph",
-    "probe_sparse",
     "HagerHigham",
     "Hutchinson",
     "HutchPP",
@@ -443,6 +428,8 @@ __all__ = [
     "XDiag",
     "SLQ",
     # Entry points and what they return
+    "Batch",
+    "batch",
     "compute",
     "calibrate_target",
     "diagnose_structure",
@@ -460,8 +447,6 @@ __all__ = [
     "load_operator",
     "save_plan",
     "load_plan",
-    "plan_summary",
-    "save_plan_metadata",
     "use_backend",
     "InspectionReport",
     "Plan",
@@ -478,3 +463,18 @@ __all__ = [
     "SearchBudgetExceeded",
     "Unsupported",
 ]
+
+
+_LAZY_MODULES = frozenset({"implicit", "riccati", "distributions", "curvature", "interop"})
+
+
+def __getattr__(name: str):
+    if name in _LAZY_MODULES:
+        module = _import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | _LAZY_MODULES)

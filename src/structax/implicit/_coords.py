@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 from array_api_compat import is_torch_array
 
-from .backends import canonical_dtype
+from ..backends import canonical_dtype
 
 
 class Coordinates:

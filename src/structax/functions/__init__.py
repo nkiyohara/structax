@@ -1,11 +1,10 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
+from ..methods import Arnoldi, LanczosFunction, TaylorExp
 from . import matrix_functions, spectral
 from .matrix_functions import (
     ChebyshevPolynomial,
-    LanczosFunction,
     PhiAction,
-    TaylorExp,
     chebyshev_poly,
     chebyshev_polys,
     cos,
@@ -19,7 +18,6 @@ from .matrix_functions import (
     taylor_exp_action,
 )
 from .spectral import (
-    Arnoldi,
     Eigenpairs,
     KrylovProjection,
     SingularTriplets,

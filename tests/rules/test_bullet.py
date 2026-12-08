@@ -5,7 +5,7 @@ import pytest
 from support.cases import representative_cases
 from support.slicing import CASES, operators
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.errors import Unsupported
 from structax.ir import Region
@@ -28,7 +28,7 @@ def test_cotangent_status_is_isolated_by_rhs_column(failure):
     rules = Rules((positive_inputs, derivatives.apply_pullback))
 
     def apply(matrix, rhs):
-        return sx.compute(sx.apply(sx.dense(matrix), rhs), rules=rules).value
+        return stx.compute(stx.apply(stx.dense(matrix), rhs), rules=rules).value
 
     a = jnp.array([[2.0, 0.5], [0.1, 3.0]])
     b = jnp.array([[1.0, 2.0, 0.5], [0.5, 1.0, 4.0]])
@@ -54,8 +54,8 @@ def test_nested_square_root_derivatives_at_a_scaled_identity():
     seed = jnp.array([0.5, -1.0])
 
     def value(a):
-        root = sx.sqrt(sx.dense(a, sx.positive_definite))
-        return sx.compute(sx.apply(root @ sx.dense(factor), vector)).value
+        root = stx.sqrt(stx.dense(a, stx.positive_definite))
+        return stx.compute(stx.apply(root @ stx.dense(factor), vector)).value
 
     _, tangent = jax.jvp(value, (matrix,), (direction,))
     _, pullback = jax.vjp(value, matrix)
@@ -74,8 +74,8 @@ def test_dense_solve_and_logdet_under_jit_and_reverse_mode():
     weight = jnp.array([-0.3, 0.8])
 
     def structured(a, b):
-        operator = sx.dense(a, sx.positive_definite)
-        x, ell = sx.compute((sx.solve(operator, b), sx.logdet(operator)))
+        operator = stx.dense(a, stx.positive_definite)
+        x, ell = stx.compute((stx.solve(operator, b), stx.logdet(operator)))
         return x.value, ell.value
 
     def reference(a, b):
@@ -97,8 +97,8 @@ def test_dense_solve_and_logdet_under_jit_and_reverse_mode():
         for got, wanted in zip(gradients(matrix, rhs), targets(matrix, rhs), strict=True):
             np.testing.assert_allclose(got, wanted, rtol=1e-12, atol=1e-12)
 
-    operator = sx.dense(matrix, sx.positive_definite)
-    plan = sx.plan((sx.solve(operator, rhs), sx.logdet(operator)))
+    operator = stx.dense(matrix, stx.positive_definite)
+    plan = stx.plan((stx.solve(operator, rhs), stx.logdet(operator)))
     forward = [instruction.op for instruction in plan.program.body]
     backward = [instruction.op for instruction in plan.reverse.scalar_program.body]
     assert forward.count("cholesky") == 1
@@ -115,9 +115,9 @@ def test_complex_quad_pullbacks_agree_with_real_directional_differences():
     for inverse in (False, True):
 
         def loss(a, b):
-            operator = sx.dense(a)
-            q = sx.quad(sx.inv(operator) if inverse else operator, b)
-            return jnp.real(jnp.conj(weight) * sx.compute(q).value)
+            operator = stx.dense(a)
+            q = stx.quad(stx.inv(operator) if inverse else operator, b)
+            return jnp.real(jnp.conj(weight) * stx.compute(q).value)
 
         def reference(a, b):
             x = jnp.linalg.solve(a, b) if inverse else a @ b
@@ -134,18 +134,18 @@ def test_complex_quad_pullbacks_agree_with_real_directional_differences():
 
 
 def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
-    a = sx.diag(jnp.array([2.0, 3.0, 5.0]), sx.positive_definite)
-    preconditioner = sx.dense(jnp.diag(jnp.array([4.0, 1.0, 1.0])), sx.positive_definite)
+    a = stx.diag(jnp.array([2.0, 3.0, 5.0]), stx.positive_definite)
+    preconditioner = stx.dense(jnp.diag(jnp.array([4.0, 1.0, 1.0])), stx.positive_definite)
     b = jnp.array([[1.0, 1.0], [0.0, 1.0], [0.0, 1.0]])
-    query = sx.solve(
-        a, b, method=sx.CG(rtol=1e-12, max_iterations=1, preconditioner=preconditioner)
+    query = stx.solve(
+        a, b, method=stx.CG(rtol=1e-12, max_iterations=1, preconditioner=preconditioner)
     )
-    planned = sx.plan(query)
+    planned = stx.plan(query)
     root, _ = planned.graph.roots[0]
     trips = [int(times) for _, _, _, _, times in planned.choice[root].holes]
     assert trips == [4, 2]  # One iteration per column, plus a final action per column.
     answer = planned(query)
-    np.testing.assert_array_equal(answer.status, [sx.Status.OK, sx.Status.NOT_CONVERGED])
+    np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     np.testing.assert_allclose(answer.value[:, 0], [0.5, 0.0, 0.0])
     assert np.isnan(answer.value[:, 1]).all()
     instructions = planned.program.body
@@ -173,30 +173,30 @@ def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_i
     examples = operators()
     if name in CASES:
         a, reference = examples.cases[name]()
-        queries = (sx.solve(a, np.ones(reference.shape[0])), sx.slogdet(a))
+        queries = (stx.solve(a, np.ones(reference.shape[0])), stx.slogdet(a))
     elif name in ("weighted quadratic", "structured quadratic", "CG"):
         scale = jnp.asarray(0.7) if name != "structured quadratic" else 1
-        a = sx.kron(examples.A, examples.B) + scale * sx.kron(examples.C, examples.D)
+        a = stx.kron(examples.A, examples.B) + scale * stx.kron(examples.C, examples.D)
         rhs = np.ones(a.shape[0])
         if name == "CG":
-            queries = sx.solve(
-                sx.assume(a, sx.positive_definite),
+            queries = stx.solve(
+                stx.assume(a, stx.positive_definite),
                 rhs,
-                method=sx.CG(rtol=1e-12, preconditioner=None),
+                method=stx.CG(rtol=1e-12, preconditioner=None),
             )
         else:
-            queries = (sx.quad(sx.inv(a), rhs), sx.logdet(a))
+            queries = (stx.quad(stx.inv(a), rhs), stx.logdet(a))
     elif name == "low-rank logdet":
         update = np.arange(examples.A.shape[0], dtype=float)[:, None] / 5
-        queries = sx.logdet(examples.A + sx.low_rank(update))
+        queries = stx.logdet(examples.A + stx.low_rank(update))
     else:
-        h = sx.dense(jnp.array([[3 + 0j, 1j], [-1j, 2 + 0j]]), sx.positive_definite)
+        h = stx.dense(jnp.array([[3 + 0j, 1j], [-1j, 2 + 0j]]), stx.positive_definite)
         if name == "complex Hermitian":
-            queries = (sx.quad(sx.inv(h), jnp.ones(2)), sx.logdet(h))
+            queries = (stx.quad(stx.inv(h), jnp.ones(2)), stx.logdet(h))
         else:
-            queries = (sx.diagonal(sx.inv(h)), sx.trace(sx.inv(h)))
+            queries = (stx.diagonal(stx.inv(h)), stx.trace(stx.inv(h)))
 
-    plan = sx.plan(queries)
+    plan = stx.plan(queries)
     scalar = plan.reverse.scalar_program
     varied = set(scalar.inputs[-len(plan.program.inputs) :])
     _check_instructions(scalar.body, varied)
@@ -249,18 +249,20 @@ def test_pullback_rejects_a_factorization_inside_a_map_and_selects_a_valid_trace
         return kernels.sum(rows)
 
     a = jnp.array([[3.0, 0.5], [0.5, 2.0]])
-    q = sx.trace(sx.dense(a, sx.positive_definite))
-    only_cholesky = sx.rules.Rules((trace_by_mapped_cholesky, sx.rules.derivatives.trace_pullback))
+    q = stx.trace(stx.dense(a, stx.positive_definite))
+    only_cholesky = stx.rules.Rules(
+        (trace_by_mapped_cholesky, stx.rules.derivatives.trace_pullback)
+    )
     with pytest.raises(Unsupported, match=r"Trace\(Dense\).*cholesky"):
-        sx.plan(q, rules=only_cholesky).reverse.scalar_program
+        stx.plan(q, rules=only_cholesky).reverse.scalar_program
 
     safe = only_cholesky.extend(trace_by_map)
-    program = sx.plan(q, rules=safe).reverse.scalar_program
+    program = stx.plan(q, rules=safe).reverse.scalar_program
     (mapped,) = [ins for ins in program.body if ins.op == "map"]
     assert "cholesky" not in [ins.op for ins in mapped.inputs[0].body]
     grad = jax.grad(
         lambda matrix: (
-            sx.compute(sx.trace(sx.dense(matrix, sx.positive_definite)), rules=safe).value
+            stx.compute(stx.trace(stx.dense(matrix, stx.positive_definite)), rules=safe).value
         )
     )
     np.testing.assert_allclose(grad(a), np.eye(2))
@@ -271,17 +273,17 @@ def test_unused_factorization_in_a_map_with_a_subquery_is_pruned():
     def mapped_trace(a: Dense):
         def traced(matrix):
             kernels.cholesky(matrix)
-            product = sx.rules.ask(sx.apply(sx.identity(a.shape[0]), matrix))
+            product = stx.rules.ask(stx.apply(stx.identity(a.shape[0]), matrix))
             return kernels.sum(kernels.diagonal(product))
 
         matrices = kernels.reshape(a.matrix, shape=(1, *a.shape))
         return kernels.sum(kernels.map(traced, matrices, count=1))
 
-    rules = sx.rules.Rules((mapped_trace, sx.rules.closure.apply_leaf))
-    rules = rules.extend(sx.rules.derivatives.trace_pullback)
+    rules = stx.rules.Rules((mapped_trace, stx.rules.closure.apply_leaf))
+    rules = rules.extend(stx.rules.derivatives.trace_pullback)
     matrix = jnp.array([[2.0, 0.2], [0.2, 3.0]])
-    query = sx.trace(sx.dense(matrix))
-    plan = sx.plan(query, rules=rules)
+    query = stx.trace(stx.dense(matrix))
+    plan = stx.plan(query, rules=rules)
     for program in (plan.program, plan.reverse.scalar_program):
         (mapped,) = (ins for ins in program.body if ins.op == "map")
         assert all(ins.op != "cholesky" for ins in mapped.inputs[0].body)
@@ -299,21 +301,21 @@ def test_pullback_verifier_refuses_cholesky_on_a_subquery_right_hand_side():
 
     @reduction(Trace)
     def trace_via_identity(a: Dense):
-        image = sx.rules.ask(sx.apply(sx.identity(a.shape[0]), a.matrix))
+        image = stx.rules.ask(stx.apply(stx.identity(a.shape[0]), a.matrix))
         return kernels.sum(kernels.diagonal(image))
 
-    rules = sx.rules.Rules(
-        (identity_by_solve, trace_via_identity, sx.rules.derivatives.trace_pullback)
+    rules = stx.rules.Rules(
+        (identity_by_solve, trace_via_identity, stx.rules.derivatives.trace_pullback)
     )
     matrix = jnp.array([[1.0, 2.0], [-0.5, 3.0]])
-    query = sx.trace(sx.dense(matrix))
-    plan = sx.plan(query, rules=rules)
+    query = stx.trace(stx.dense(matrix))
+    plan = stx.plan(query, rules=rules)
     np.testing.assert_allclose(plan(query).value, np.trace(matrix))
     message = r"No admissible derivative for Trace\(Dense\): varied inputs reach cholesky"
     with pytest.raises(Unsupported, match=message):
         _ = plan.reverse.scalar_program
     with pytest.raises(Unsupported, match=message):
-        jax.grad(lambda a: sx.compute(sx.trace(sx.dense(a)), rules=rules).value)(matrix)
+        jax.grad(lambda a: stx.compute(stx.trace(stx.dense(a)), rules=rules).value)(matrix)
 
 
 @pytest.mark.parametrize("quantity", ["apply", "solve", "logdet"])
@@ -324,11 +326,11 @@ def test_hadamard_pullbacks_use_linear_form_producers(quantity):
     weight = jnp.array([-0.6, 0.8])
 
     def structured(x, y):
-        operator = sx.assume(sx.hadamard(sx.dense(x), sx.dense(y)), sx.positive_definite)
+        operator = stx.assume(stx.hadamard(stx.dense(x), stx.dense(y)), stx.positive_definite)
         if quantity == "logdet":
-            return sx.compute(sx.logdet(operator)).value
-        query = sx.solve(operator, rhs) if quantity == "solve" else sx.apply(operator, rhs)
-        return weight @ sx.compute(query).value
+            return stx.compute(stx.logdet(operator)).value
+        query = stx.solve(operator, rhs) if quantity == "solve" else stx.apply(operator, rhs)
+        return weight @ stx.compute(query).value
 
     def reference(x, y):
         matrix = x * y
@@ -342,25 +344,25 @@ def test_hadamard_pullbacks_use_linear_form_producers(quantity):
 
 
 def test_pullback_checks_a_dense_form_reached_through_a_rewrite():
-    @sx.rules.rewrite()
+    @stx.rules.rewrite()
     def store_sum(a: Sum):
-        yield sx.dense(
+        yield stx.dense(
             sum(w * t.matrix for w, t in zip(a.weights, a.terms, strict=True)), *a.properties
         )
 
     @reduction(
         Trace,
-        when=sx.positive_definite,
-        forms=lambda a: (sx.rules.shapes.Request(a, sx.rules.shapes.dense),),
+        when=stx.positive_definite,
+        forms=lambda a: (stx.rules.shapes.Request(a, stx.rules.shapes.dense),),
     )
     def trace_from_lower(a: Dense, forms):
         lower = kernels.cholesky(forms[0].matrix)
         return kernels.sum(lower * lower)
 
-    rules = sx.rules.Rules((store_sum, trace_from_lower, sx.rules.derivatives.trace_pullback))
-    a, b = sx.dense(np.eye(2)), sx.dense(np.diag([2.0, 3.0]))
-    query = sx.trace(sx.assume(a + b, sx.positive_definite))
-    graph = search(split(query)[0], rules, sx.Limits(), check=False, varied=(0,))
+    rules = stx.rules.Rules((store_sum, trace_from_lower, stx.rules.derivatives.trace_pullback))
+    a, b = stx.dense(np.eye(2)), stx.dense(np.diag([2.0, 3.0]))
+    query = stx.trace(stx.assume(a + b, stx.positive_definite))
+    graph = search(split(query)[0], rules, stx.Limits(), check=False, varied=(0,))
     root, _ = graph.roots[0]
     assert not graph.candidates[root]
     assert any(r.rule is trace_from_lower and "cholesky" in r.reason for r in graph.refusals[root])
@@ -371,8 +373,8 @@ def test_logabsdet_pullback_matches_the_magnitude_of_a_complex_determinant(inver
     matrix = jnp.array([[1.0 + 2.0j, 0.5j], [-0.3, -2.0 + 0.1j]])
 
     def loss(x):
-        a = sx.dense(x)
-        return sx.compute(logabsdet(sx.inv(a) if inverse else a)).value
+        a = stx.dense(x)
+        return stx.compute(logabsdet(stx.inv(a) if inverse else a)).value
 
     expected = jax.grad(lambda x: jnp.linalg.slogdet(jnp.linalg.inv(x) if inverse else x)[1])
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(matrix), expected(matrix), rtol=1e-12)

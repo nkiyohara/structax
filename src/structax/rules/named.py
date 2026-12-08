@@ -25,6 +25,7 @@ from ..backends import working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import Builder, ask, check, guard, hold, measure, norm_witness
+from ..ir.statistics import sample_mean
 from ..ir.trace import current
 from ..kernels.loops import iterative_solve, shifted_gmres, warm_lsmr
 from ..methods import (
@@ -569,23 +570,6 @@ def sign_probes(a, key, count):
     return kernels.rademacher(key, shape=(a.shape[1], count), dtype=working_precision(a))
 
 
-def _mean(samples):
-    """The mean of the samples along the last axis, with its standard error measured."""
-    count = int(samples.shape[-1])
-    mean = kernels.sum(samples / count, axis=-1)
-    if count == 1:
-        error = kernels.abs(mean) * float("nan")
-    else:
-        scale = kernels.max(kernels.abs(samples), axis=-1)
-        safe = kernels.where(scale > 0, scale, 1)
-        centered = samples / safe[..., None] - (mean / safe)[..., None]
-        deviations = kernels.abs(centered)
-        squares = kernels.sum(deviations * deviations, axis=-1)
-        error = scale * kernels.sqrt(squares / count / (count - 1))
-    measure("standard_error", error)
-    return mean
-
-
 @reduction(
     Trace,
     method=Hutchinson,
@@ -597,7 +581,9 @@ def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
     """tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over
     the probes."""
     probes = sign_probes(a, key, method.probes)
-    return _mean(kernels.sum(kernels.conj(probes) * operator_product(a, method)(probes), axis=0))
+    return sample_mean(
+        kernels.sum(kernels.conj(probes) * operator_product(a, method)(probes), axis=0)
+    )
 
 
 @reduction(
@@ -622,7 +608,7 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
             return values
     probes = sign_probes(a, key, method.probes)
     images = operator_product(a, method)(probes)
-    return _mean(diagonal_probe_samples(query, probes, images))
+    return sample_mean(diagonal_probe_samples(query, probes, images))
 
 
 def diagonal_probe_samples(query, probes, images):
@@ -654,7 +640,7 @@ def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
     probes = sign_probes(a, remainder_key, count)
     residual = probes - basis @ (kernels.conj(basis).T @ probes)
     samples = kernels.sum(kernels.conj(residual) * action(residual), axis=0)
-    return exact + _mean(samples)
+    return exact + sample_mean(samples)
 
 
 XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1–23 (2024)"
@@ -693,7 +679,7 @@ def exchangeable_samples(probes, images, basis, projectors, projected, *, diagon
 def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
     """Estimate tr A from exchangeable leave-one-out range projectors."""
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
-    return _mean(
+    return sample_mean(
         exchangeable_samples(
             probes,
             images,
@@ -716,7 +702,7 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
         raise Unsupported("XDiag needs a square operator; use Hutchinson for rectangular diagonals")
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
     adjoint = a if hermitian in properties_of(a) else a.H
-    return _mean(
+    return sample_mean(
         exchangeable_samples(
             probes,
             images,
@@ -749,7 +735,7 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
         )
         magnitude = _log_quadrature(tridiagonal, n)
     else:
-        magnitude = _mean(kernels.sum(kernels.real(probes), axis=0))
+        magnitude = sample_mean(kernels.sum(kernels.real(probes), axis=0))
     if isinstance(query, SLogDet):
         return kernels.constant(value=1, dtype=working_precision(a)), magnitude
     return magnitude
@@ -760,7 +746,7 @@ def _log_quadrature(tridiagonal, n):
     valid = kernels.isfinite(nodes) & (nodes > 0)
     logs = kernels.log(kernels.where(valid, nodes, float("nan")))
     samples = n * kernels.sum(weights * logs, axis=0)
-    return guard(_mean(samples), check(kernels.all(valid), Status.UNRESOLVED))
+    return guard(sample_mean(samples), check(kernels.all(valid), Status.UNRESOLVED))
 
 
 def _stored_coefficient(operator):

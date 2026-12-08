@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.ir import Region
 from structax.ir.trace import variation
@@ -33,7 +33,7 @@ KINDS = (
 
 N = 6
 
-LIMITS = sx.Limits(form=9)
+LIMITS = stx.Limits(form=9)
 
 
 @pytest.fixture(autouse=True)
@@ -49,11 +49,11 @@ def operator(kind, t):
     v = jnp.ones((N, 1)) * 0.1
     lower = jnp.tril(u @ v.T, -1)
     if kind == "diagonal":
-        return sx.diag(d, sx.positive_definite), jnp.diag(d)
+        return stx.diag(d, stx.positive_definite), jnp.diag(d)
     if kind == "semiseparable_triangular":
         return semiseparable_triangular(d, u, v), jnp.diag(d) + lower
     if kind == "semiseparable":
-        return sx.assume(semiseparable(d, u, v), sx.positive_definite), jnp.diag(
+        return stx.assume(semiseparable(d, u, v), stx.positive_definite), jnp.diag(
             d
         ) + lower + lower.T
     if kind == "lti":
@@ -61,11 +61,11 @@ def operator(kind, t):
         col = 0.08 * 0.3 ** jnp.arange(N) + jnp.eye(N)[0] * (3 + t)
         offsets = jnp.arange(N)[:, None] - jnp.arange(N)
         dense = jnp.where(offsets >= 0, col[jnp.maximum(offsets, 0)], 0)
-        return lti_ssm(sx.diag(lam), b, c, length=N, d=3 + t), dense
+        return lti_ssm(stx.diag(lam), b, c, length=N, d=3 + t), dense
     if kind == "hodlr":
         blocks = jnp.diag(d[:3]), jnp.diag(d[3:])
         cross = u[:3] @ v[3:].T
-        return hodlr(blocks, (((u[:3], v[3:]),),), sx.positive_definite), jnp.block(
+        return hodlr(blocks, (((u[:3], v[3:]),),), stx.positive_definite), jnp.block(
             [[blocks[0], cross], [cross.T, blocks[1]]]
         )
     if kind in ("block_banded", "block_bidiagonal"):
@@ -74,31 +74,31 @@ def operator(kind, t):
         below = jnp.kron(jnp.eye(3, k=-1), off[0])
         if kind == "block_bidiagonal":
             return BlockBidiagonal(blocks, off), jnp.diag(d) + below
-        return block_banded((off, blocks, off), (-1, 0, 1), sx.positive_definite), jnp.diag(
+        return block_banded((off, blocks, off), (-1, 0, 1), stx.positive_definite), jnp.diag(
             d
         ) + below + below.T
     if kind == "toeplitz":
         col = jnp.concatenate((d[:1], jnp.array([0.1, 0.04, 0.02, 0.01, 0.005])))
         offsets = jnp.abs(jnp.arange(N)[:, None] - jnp.arange(N))
-        return sx.toeplitz(col, sx.positive_definite), col[offsets]
+        return stx.toeplitz(col, stx.positive_definite), col[offsets]
     if kind == "banded":
         off = jnp.ones(N - 1) * (0.1 + t / 100)
-        return sx.banded((off, d, off), (-1, 0, 1), sx.positive_definite), jnp.diag(d) + jnp.diag(
+        return stx.banded((off, d, off), (-1, 0, 1), stx.positive_definite), jnp.diag(d) + jnp.diag(
             off, -1
         ) + jnp.diag(off, 1)
     if kind == "low_rank":
-        return sx.diag(d, sx.positive_definite) + sx.low_rank(u), jnp.diag(d) + u @ u.T
+        return stx.diag(d, stx.positive_definite) + stx.low_rank(u), jnp.diag(d) + u @ u.T
     if kind == "kronecker":
         a = jnp.array([[2.0 + t, 0.1], [0.1, 3.0]])
-        return sx.kron(
-            sx.dense(a, sx.positive_definite), sx.diag(d[:3], sx.positive_definite)
+        return stx.kron(
+            stx.dense(a, stx.positive_definite), stx.diag(d[:3], stx.positive_definite)
         ), jnp.kron(a, jnp.diag(d[:3]))
     if kind == "sum":
         a, m = operator("semiseparable", t)
-        return a + sx.diag(d, sx.positive_definite) + sx.low_rank(u), m + jnp.diag(d) + u @ u.T
+        return a + stx.diag(d, stx.positive_definite) + stx.low_rank(u), m + jnp.diag(d) + u @ u.T
     if kind == "product":
         a, m = operator("semiseparable_triangular", t)
-        return sx.assume(a @ a.H, sx.positive_definite), m @ m.T
+        return stx.assume(a @ a.H, stx.positive_definite), m @ m.T
     raise AssertionError(kind)
 
 
@@ -169,7 +169,7 @@ def test_nested_action(left_kind, kind, side):
     def query(t):
         a, _ = operator(left_kind, t / 2)
         b, _ = operator(kind, t)
-        return (a @ sx.inv(b) if side == "right" else sx.inv(b) @ a) @ rhs
+        return (a @ stx.inv(b) if side == "right" else stx.inv(b) @ a) @ rhs
 
     def reference(t):
         _, a = operator(left_kind, t / 2)
@@ -177,7 +177,7 @@ def test_nested_action(left_kind, kind, side):
         return a @ jnp.linalg.solve(b, rhs) if side == "right" else jnp.linalg.solve(b, a @ rhs)
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=LIMITS)
+    plan = stx.plan(query(t), limits=LIMITS)
     assert np.all(plan(query(t)).ok)
     function = jax.jit(lambda t: plan(query(t)).value)
     compare(function, reference, t, jnp.array(0.7))
@@ -213,14 +213,14 @@ def test_nested_quantities(kind, quantity):
     def query(t):
         a, _ = operator("semiseparable_triangular", t / 2)
         b, _ = operator(kind, t)
-        c = a @ sx.inv(b)
+        c = a @ stx.inv(b)
         return {
-            "quad": lambda: sx.quad(c, rhs),
-            "diagonal": lambda: sx.diagonal(c),
-            "trace": lambda: sx.trace(c),
-            "logabsdet": lambda: sx.logabsdet(c),
-            "slogdet": lambda: sx.slogdet(c),
-            "solve": lambda: sx.solve(c, rhs),
+            "quad": lambda: stx.quad(c, rhs),
+            "diagonal": lambda: stx.diagonal(c),
+            "trace": lambda: stx.trace(c),
+            "logabsdet": lambda: stx.logabsdet(c),
+            "slogdet": lambda: stx.slogdet(c),
+            "solve": lambda: stx.solve(c, rhs),
         }[quantity]()
 
     def reference(t):
@@ -237,7 +237,7 @@ def test_nested_quantities(kind, quantity):
         }[quantity]()
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=LIMITS)
+    plan = stx.plan(query(t), limits=LIMITS)
     assert np.all(plan(query(t)).ok)
     compare(lambda t: plan(query(t)).value, reference, t, jnp.array(0.7))
     no_factor_derivatives(plan)
@@ -261,11 +261,11 @@ def test_joint_factorization(kind, determinant, nested):
     a, dense_a = operator("semiseparable_triangular", t / 2)
     b, dense_b = operator(kind, t)
     if determinant == "logdet":
-        b = sx.assume(b, sx.positive_definite)
-    action = a @ sx.inv(b) @ rhs if nested else sx.solve(b, rhs)
-    queries = action, getattr(sx, determinant)(b)
-    plan = sx.plan(queries, limits=LIMITS)
-    with sx.inspect() as report:
+        b = stx.assume(b, stx.positive_definite)
+    action = a @ stx.inv(b) @ rhs if nested else stx.solve(b, rhs)
+    queries = action, getattr(stx, determinant)(b)
+    plan = stx.plan(queries, limits=LIMITS)
+    with stx.inspect() as report:
         results = plan(queries)
     assert report.duplicate_factorizations == ()
     assert all(np.all(result.ok) for result in results)
@@ -280,7 +280,7 @@ def test_joint_factorization(kind, determinant, nested):
     )
     for got, want in zip(jax.tree.leaves(results[1].value), jax.tree.leaves(expected), strict=True):
         np.testing.assert_allclose(got, want, rtol=2e-10)
-    single = sx.plan(sx.solve(b, rhs), limits=LIMITS)
+    single = stx.plan(stx.solve(b, rhs), limits=LIMITS)
 
     def factors(p):
         return [
@@ -306,13 +306,15 @@ def test_mixed_sum_inverse_and_joint_derivatives(base):
         if base == "semiseparable":
             bands, dense_bands = operator("banded", t / 3)
             b, matrix = b + bands, matrix + dense_bands
-        b = sx.assume(b + sx.diag(d, sx.positive_definite) + sx.low_rank(u), sx.positive_definite)
+        b = stx.assume(
+            b + stx.diag(d, stx.positive_definite) + stx.low_rank(u), stx.positive_definite
+        )
         return b, matrix + jnp.diag(d) + u @ u.T
 
     def query(t):
         a, _ = operator("semiseparable_triangular", t / 2)
         b, _ = build(t)
-        return a @ sx.inv(b) @ rhs, sx.logdet(b), sx.slogdet(b), sx.logabsdet(b)
+        return a @ stx.inv(b) @ rhs, stx.logdet(b), stx.slogdet(b), stx.logabsdet(b)
 
     def reference(t):
         _, a = operator("semiseparable_triangular", t / 2)
@@ -321,8 +323,8 @@ def test_mixed_sum_inverse_and_joint_derivatives(base):
         return a @ jnp.linalg.solve(b, rhs), logdet, (sign, logdet), logdet
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=LIMITS)
-    with sx.inspect() as report:
+    plan = stx.plan(query(t), limits=LIMITS)
+    with stx.inspect() as report:
         results = plan(query(t))
     assert all(np.all(result.ok) for result in results)
     assert report.duplicate_factorizations == ()
@@ -342,20 +344,20 @@ def test_congruent_nested_inverse_plus_diagonal(quantity):
         d = jnp.arange(3.0, 6.0) + t
         left = jnp.sin(0.2 * jnp.arange(18.0).reshape(N, 3) ** 2 + t) / 4
         # Use a smaller structured coefficient inside a rectangular congruence.
-        b = sx.diag(d, sx.positive_definite) + sx.low_rank(jnp.ones((3, 1)) * t)
+        b = stx.diag(d, stx.positive_definite) + stx.low_rank(jnp.ones((3, 1)) * t)
         matrix = jnp.diag(d) + t * t * jnp.ones((3, 3))
-        a = sx.dense(left)
-        result = a @ sx.inv(b) @ a.H + sx.diag(jnp.linspace(2.0, 3.0, N), sx.positive_definite)
-        return sx.assume(result, sx.positive_definite), left @ jnp.linalg.solve(
+        a = stx.dense(left)
+        result = a @ stx.inv(b) @ a.H + stx.diag(jnp.linspace(2.0, 3.0, N), stx.positive_definite)
+        return stx.assume(result, stx.positive_definite), left @ jnp.linalg.solve(
             matrix, left.T
         ) + jnp.diag(jnp.linspace(2.0, 3.0, N))
 
     def query(t):
         a, _ = build(t)
         return (
-            getattr(sx, quantity)(a, rhs)
+            getattr(stx, quantity)(a, rhs)
             if quantity in ("apply", "solve", "quad")
-            else getattr(sx, quantity)(a)
+            else getattr(stx, quantity)(a)
         )
 
     def reference(t):
@@ -372,7 +374,7 @@ def test_congruent_nested_inverse_plus_diagonal(quantity):
         }[quantity]()
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=LIMITS)
+    plan = stx.plan(query(t), limits=LIMITS)
     compare(lambda t: plan(query(t)).value, reference, t, jnp.array(0.7))
     no_factor_derivatives(plan)
 
@@ -385,11 +387,11 @@ def test_nested_congruence_samples(kind):
     # Sampling differentiates the selected root, the explicit Contract 5 exception.
     def query(t):
         b, _ = operator(kind, t)
-        a = sx.diag(jnp.linspace(1.0, 2.0, N))
-        return sx.sample(sx.assume(a @ sx.inv(b) @ a.H, sx.positive_definite), key, count=3)
+        a = stx.diag(jnp.linspace(1.0, 2.0, N))
+        return stx.sample(stx.assume(a @ stx.inv(b) @ a.H, stx.positive_definite), key, count=3)
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=LIMITS)
+    plan = stx.plan(query(t), limits=LIMITS)
 
     def function(t):
         return plan(query(t)).value
@@ -422,14 +424,14 @@ def test_jit_vmap_and_grad_of_a_shared_plan():
     def query(t):
         a, _ = operator("semiseparable_triangular", t / 2)
         b, _ = operator("banded", t)
-        return a @ sx.inv(b) @ rhs, sx.logdet(b)
+        return a @ stx.inv(b) @ rhs, stx.logdet(b)
 
     def reference(t):
         _, a = operator("semiseparable_triangular", t / 2)
         _, b = operator("banded", t)
         return jnp.sum(a @ jnp.linalg.solve(b, rhs)) + jnp.linalg.slogdet(b)[1]
 
-    plan = sx.plan(query(jnp.array(0.2)), limits=LIMITS)
+    plan = stx.plan(query(jnp.array(0.2)), limits=LIMITS)
 
     def function(t):
         values = plan(query(t))
@@ -460,15 +462,15 @@ def test_torch_nested_queries_and_shared_derivatives(kind):
         v = torch.ones((N, 1), dtype=t.dtype) * 0.1
         matrix = torch.diag(d)
         if kind == "diagonal":
-            b = sx.diag(d, sx.positive_definite)
+            b = stx.diag(d, stx.positive_definite)
         elif kind == "banded":
             off = torch.ones(N - 1, dtype=t.dtype) * (0.1 + t / 100)
-            b = sx.banded((off, d, off), (-1, 0, 1), sx.positive_definite)
+            b = stx.banded((off, d, off), (-1, 0, 1), stx.positive_definite)
             matrix = matrix + torch.diag(off, -1) + torch.diag(off, 1)
         elif kind.startswith("semiseparable"):
             lower = torch.tril(u @ v.T, -1)
             if kind == "semiseparable":
-                b = sx.assume(semiseparable(d, u, v), sx.positive_definite)
+                b = stx.assume(semiseparable(d, u, v), stx.positive_definite)
                 matrix = matrix + lower + lower.T
             else:
                 b = semiseparable_triangular(d, u, v)
@@ -476,27 +478,27 @@ def test_torch_nested_queries_and_shared_derivatives(kind):
         elif kind == "hodlr":
             blocks = torch.diag(d[:3]), torch.diag(d[3:])
             cross = u[:3] @ v[3:].T
-            b = hodlr(blocks, (((u[:3], v[3:]),),), sx.positive_definite)
+            b = hodlr(blocks, (((u[:3], v[3:]),),), stx.positive_definite)
             matrix = torch.cat(
                 (torch.cat((blocks[0], cross), dim=1), torch.cat((cross.T, blocks[1]), dim=1))
             )
         else:
-            b = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
+            b = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
             matrix = matrix + u @ u.T
         left = torch.diag(d / 2) + torch.tril(u @ v.T, -1)
         return semiseparable_triangular(d / 2, u, v), b, left, matrix
 
     def query(t):
         a, b, _, _ = build(t)
-        c = a @ sx.inv(b)
-        return c @ rhs, sx.logabsdet(b), sx.quad(c, rhs), sx.diagonal(c), sx.trace(c)
+        c = a @ stx.inv(b)
+        return c @ rhs, stx.logabsdet(b), stx.quad(c, rhs), stx.diagonal(c), stx.trace(c)
 
     def reference(t):
         _, _, a, b = build(t)
         c = torch.linalg.solve(b.T, a.T).T
         return c @ rhs, torch.linalg.slogdet(b)[1], rhs @ c @ rhs, torch.diag(c), torch.trace(c)
 
-    plan = sx.plan(query(t), limits=LIMITS)
+    plan = stx.plan(query(t), limits=LIMITS)
 
     def function(t):
         return tuple(r.value for r in plan(query(t)))
@@ -531,14 +533,14 @@ def test_complex_nested_diagonal_and_quad(offset):
     da, db = jnp.cos(a), jnp.sin(b)
 
     def query(t):
-        operator = sx.dense(a + t * da) @ sx.inv(sx.dense(b + t * db))
-        return sx.diagonal(operator, offset=offset), sx.quad(operator, rhs)
+        operator = stx.dense(a + t * da) @ stx.inv(stx.dense(b + t * db))
+        return stx.diagonal(operator, offset=offset), stx.quad(operator, rhs)
 
     def reference(t):
         matrix = jnp.linalg.solve((b + t * db).T, (a + t * da).T).T
         return jnp.diag(matrix, k=offset), rhs.conj() @ matrix @ rhs
 
-    plan = sx.plan(query(jnp.array(0.2)), limits=sx.Limits(form=0))
+    plan = stx.plan(query(jnp.array(0.2)), limits=stx.Limits(form=0))
     compare(
         lambda t: tuple(r.value for r in plan(query(t))), reference, jnp.array(0.2), jnp.array(0.7)
     )
@@ -546,18 +548,20 @@ def test_complex_nested_diagonal_and_quad(offset):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("quantity", [sx.apply, sx.quad, lambda a, b: sx.diagonal(a)])
+@pytest.mark.parametrize("quantity", [stx.apply, stx.quad, lambda a, b: stx.diagonal(a)])
 def test_nested_failure_masks_primal_and_derivatives(quantity):
     def query(t):
         off = jnp.ones(2) / 10
-        b = sx.banded((off, jnp.array([1.0, -1.0, 2.0]) + t, off), (-1, 0, 1), sx.positive_definite)
-        a = sx.dense(jnp.array([[2.0, 0.1, 0.0], [0.0, 3.0, 0.2], [0.1, 0.0, 4.0]]))
-        return quantity(a @ sx.inv(b), jnp.ones(3))
+        b = stx.banded(
+            (off, jnp.array([1.0, -1.0, 2.0]) + t, off), (-1, 0, 1), stx.positive_definite
+        )
+        a = stx.dense(jnp.array([[2.0, 0.1, 0.0], [0.0, 3.0, 0.2], [0.1, 0.0, 4.0]]))
+        return quantity(a @ stx.inv(b), jnp.ones(3))
 
     t = jnp.array(0.0)
-    plan = sx.plan(query(t), limits=sx.Limits(form=0))
+    plan = stx.plan(query(t), limits=stx.Limits(form=0))
     result = plan(query(t))
-    assert result.status == sx.Status.VIOLATED
+    assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
     def function(t):
@@ -575,10 +579,10 @@ def test_diagonal_plus_bands_preserves_orientation(adjoint):
     rhs = jnp.array([0.1, 0.2, 0.3])
 
     def query(t):
-        diagonal = sx.diag(d + t)
-        band = sx.banded((bands + t / 10,), (1,))
+        diagonal = stx.diag(d + t)
+        band = stx.banded((bands + t / 10,), (1,))
         coefficient = diagonal.H + band.H if adjoint else diagonal + band
-        return sx.solve(coefficient, rhs), sx.logabsdet(coefficient)
+        return stx.solve(coefficient, rhs), stx.logabsdet(coefficient)
 
     def reference(t):
         matrix = jnp.diag(d + t) + jnp.diag(bands + t / 10, 1)
@@ -587,7 +591,7 @@ def test_diagonal_plus_bands_preserves_orientation(adjoint):
         return jnp.linalg.solve(matrix, rhs), jnp.linalg.slogdet(matrix)[1]
 
     t = jnp.array(0.2)
-    plan = sx.plan(query(t), limits=sx.Limits(form=0))
+    plan = stx.plan(query(t), limits=stx.Limits(form=0))
     compare(lambda t: tuple(r.value for r in plan(query(t))), reference, t, jnp.array(0.7))
     no_factor_derivatives(plan)
 
@@ -686,7 +690,7 @@ def test_complex_nested_diagonal_and_quad_smoke(offset):
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("quantity", [sx.apply, sx.quad, lambda a, b: sx.diagonal(a)]))
+    *representative_cases(("quantity", [stx.apply, stx.quad, lambda a, b: stx.diagonal(a)]))
 )
 def test_nested_failure_masks_primal_and_derivatives_smoke(quantity):
     test_nested_failure_masks_primal_and_derivatives(quantity)

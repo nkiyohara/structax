@@ -14,7 +14,7 @@ never imports an adapter, and each one needs only its own library.
 | Flax NNX | `interop.flax.space(model)`, `interop.flax.linear(module, x)` | The same for an `nnx.Module`, with `state(vector)` for `nnx.update` | `structax[flax]` |
 | Equinox | `interop.equinox.space(model, filter_spec)`, `interop.equinox.linear(module, x)` | The same for an `eqx.Module`, selected by an Equinox filter | `structax[equinox]` |
 | PyTorch | Tensors directly; `interop.torch.space(model)`, `interop.torch.linear(module, x)`, `interop.torch.from_torch_sparse(t)` | Plans that run on PyTorch with `torch.autograd`; parameter coordinates of an `nn.Module`; sparse tensors as operators | `structax[torch]` |
-| NumPy | `with sx.use_backend("numpy"):` | Eager plans on NumPy arrays, returning NumPy arrays; no derivatives | `structax` |
+| NumPy | `with stx.use_backend("numpy"):` | Eager plans on NumPy arrays, returning NumPy arrays; no derivatives | `structax` |
 | SciPy | `interop.scipy.from_scipy(m)`, `interop.scipy.to_scipy(a)` | A SciPy sparse matrix as an operator, and back | `structax` |
 | Lineax | `interop.lineax.from_lineax(op)`, `interop.lineax.to_lineax(K)` | Lineax operators as Structax operators, and Structax plans as Lineax operators | `structax[lineax]` |
 
@@ -34,21 +34,21 @@ TPUs are untested.
 
 To keep part of a program on the CPU, for example a function of a non-Hermitian matrix
 on a JAX GPU, create its arrays and run it under `jax.default_device`. A factorization
-kept with `sx.factor` stays on the CPU with its arrays:
+kept with `stx.factor` stays on the CPU with its arrays:
 
 ```python
 import jax
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 cpu = jax.devices("cpu")[0]
 with jax.default_device(cpu):
-    A = sx.dense(jnp.array([[2.0, 1.0], [0.0, 3.0]]))
-    F = sx.factor(A, serve=(sx.solve,))
-    x = sx.compute(sx.solve(F, jnp.ones(2)))
-    E = sx.compute(sx.apply(sx.exp(A), jnp.ones(2)))
+    A = stx.dense(jnp.array([[2.0, 1.0], [0.0, 3.0]]))
+    F = stx.factor(A, serve=(stx.solve,))
+    x = stx.compute(stx.solve(F, jnp.ones(2)))
+    E = stx.compute(stx.apply(stx.exp(A), jnp.ones(2)))
 print(x.status_name, E.status_name, x.value.devices() == {cpu})
 ```
 
@@ -62,7 +62,7 @@ Move a result to another device with `jax.device_put`.
 
 - **The arrays choose the backend.** JAX arrays plan and run with JAX, PyTorch tensors
   with PyTorch. A NumPy array is taken as a JAX input, except inside
-  `sx.use_backend("numpy")`.
+  `stx.use_backend("numpy")`.
 - **One backend per plan.** An expression that mixes arrays of two backends is
   refused with "Cannot mix array backends".
 - **Precision is yours.** JAX computes in float32 unless you enable
@@ -76,21 +76,21 @@ Move a result to another device with `jax.device_put`.
 
 ### NumPy
 
-Inside `sx.use_backend("numpy")`, operators built from NumPy arrays are planned and run
+Inside `stx.use_backend("numpy")`, operators built from NumPy arrays are planned and run
 eagerly with NumPy, and the values come back as NumPy arrays.
 
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 rng = np.random.default_rng(0)
 g = rng.standard_normal((6, 6))
 a, b = g @ g.T + 6 * np.eye(6), rng.standard_normal(6)
 
-with sx.use_backend("numpy"):
-    A = sx.dense(a, sx.positive_definite)
-    x, logdet = sx.compute((sx.solve(A, b), sx.logdet(A)))
+with stx.use_backend("numpy"):
+    A = stx.dense(a, stx.positive_definite)
+    x, logdet = stx.compute((stx.solve(A, b), stx.logdet(A)))
 
 np.testing.assert_allclose(x.value, np.linalg.solve(a, b), rtol=1e-12)
 np.testing.assert_allclose(logdet.value, np.linalg.slogdet(a)[1], rtol=1e-12)
@@ -114,7 +114,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-import structax as sx
+import structax as stx
 from structax.interop.scipy import from_scipy
 
 jax.config.update("jax_enable_x64", True)
@@ -123,10 +123,10 @@ T = sp.diags([-np.ones(n - 1), 2 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
 L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()  # 900 x 900, 4,380 entries
 b = np.random.default_rng(0).standard_normal(n * n)
 
-iterative = from_scipy(L, sx.positive_definite)
-direct = from_scipy(L, sx.positive_definite, static_pattern=True)
-x_cg = sx.compute(sx.solve(iterative, b, method=sx.CG(rtol=1e-10)))
-x_chol, logdet = sx.compute((sx.solve(direct, b), sx.logdet(direct)))
+iterative = from_scipy(L, stx.positive_definite)
+direct = from_scipy(L, stx.positive_definite, static_pattern=True)
+x_cg = stx.compute(stx.solve(iterative, b, method=stx.CG(rtol=1e-10)))
+x_chol, logdet = stx.compute((stx.solve(direct, b), stx.logdet(direct)))
 
 expected = spla.spsolve(L.tocsc(), b)
 np.testing.assert_allclose(x_cg.value, expected, rtol=1e-7)
@@ -140,14 +140,14 @@ OK OK
 ```
 
 `from_scipy` builds JAX arrays by default. To stay in NumPy, pass `asarray=np.asarray`
-inside `sx.use_backend("numpy")`; without it, the operator holds JAX arrays and the
+inside `stx.use_backend("numpy")`; without it, the operator holds JAX arrays and the
 plan refuses to mix them with NumPy ones. Pass `asarray=torch.as_tensor` for PyTorch.
 
 ```python
 import numpy as np
 import scipy.sparse as sp
 
-import structax as sx
+import structax as stx
 from structax.interop.scipy import from_scipy
 
 n = 30
@@ -155,9 +155,9 @@ T = sp.diags([-np.ones(n - 1), 2 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
 L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()
 b = np.random.default_rng(0).standard_normal(n * n)
 
-with sx.use_backend("numpy"):
-    A = from_scipy(L, sx.positive_definite, static_pattern=True, asarray=np.asarray)
-    x, logdet = sx.compute((sx.solve(A, b), sx.logdet(A)))
+with stx.use_backend("numpy"):
+    A = from_scipy(L, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+    x, logdet = stx.compute((stx.solve(A, b), stx.logdet(A)))
 
 np.testing.assert_allclose(L @ x.value, b, atol=1e-10)
 print(type(x.value).__name__, x.status_name, logdet.status_name)
@@ -186,7 +186,7 @@ between PyTrees, with its adjoint from `jax.linear_transpose`.
 import jax
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 from structax.interop.jax import linear, space
 
 jax.config.update("jax_enable_x64", True)
@@ -199,9 +199,9 @@ def loss(p, target):
 
 
 target = jnp.array([1.0, 2.0])
-H = sx.assume(coords.hessian(loss, target), sx.positive_definite)
+H = stx.assume(coords.hessian(loss, target), stx.positive_definite)
 g = jax.grad(lambda v: loss(coords.unravel(v), target))(coords.vector)
-step = sx.compute(sx.solve(H, g, method=sx.CG(rtol=1e-12)), limits=sx.Limits(form=0))
+step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-12)), limits=stx.Limits(form=0))
 updated = coords.unravel(coords.vector - step.unwrap())
 
 A = linear(
@@ -209,7 +209,7 @@ A = linear(
     {"a": jnp.zeros(2), "b": jnp.zeros(2)},
     jnp.array(2.0),
 )
-y = sx.compute(sx.solve(A, jnp.ones(4), method=sx.GMRES(rtol=1e-12)), limits=sx.Limits(form=0))
+y = stx.compute(stx.solve(A, jnp.ones(4), method=stx.GMRES(rtol=1e-12)), limits=stx.Limits(form=0))
 print(updated["tag"], step.status_name, y.status_name)
 ```
 
@@ -235,7 +235,7 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-import structax as sx
+import structax as stx
 from structax import curvature
 from structax.interop.flax import space
 
@@ -263,7 +263,7 @@ coords = space(model)  # every nnx.Param, as one vector of 81 coordinates
 J = coords.jacobian(lambda m, X: m(X), X)  # 40 x 81, known only by its products
 H = curvature.gauss_newton(J, damping=1.0)
 g = coords.ravel(nnx.grad(loss)(model, X, y))
-step = sx.compute(sx.solve(H, g, method=sx.CG(rtol=1e-10)), limits=sx.Limits(form=0))
+step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-10)), limits=stx.Limits(form=0))
 
 before = loss(model, X, y)
 nnx.update(model, coords.state(coords.vector - step.unwrap()))
@@ -299,7 +299,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.interop.equinox import linear
 
 jax.config.update("jax_enable_x64", True)
@@ -308,7 +308,7 @@ layer = eqx.tree_at(lambda m: m.weight, layer, jnp.array([[[-1.0, 4.0, -1.0]]]))
 C = linear(layer, jnp.zeros((1, 20)))  # 20 x 20, applied by the layer
 b = jnp.asarray(np.random.default_rng(0).standard_normal(20))
 
-x = sx.compute(sx.solve(C, b, method=sx.GMRES(rtol=1e-12)))
+x = stx.compute(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
 np.testing.assert_allclose(layer(x.value.reshape(1, 20)).ravel(), b, rtol=1e-10)
 print(C.shape, x.status_name)
 ```
@@ -333,7 +333,7 @@ action.
 ```python
 import torch
 
-import structax as sx
+import structax as stx
 from structax.interop.torch import linear
 
 torch.manual_seed(0)
@@ -343,7 +343,7 @@ with torch.no_grad():
 C = linear(layer, torch.zeros(1, 20, dtype=torch.float64))  # 20 x 20, applied by the layer
 b = torch.randn(20, dtype=torch.float64)
 
-x = sx.compute(sx.solve(C, b, method=sx.GMRES(rtol=1e-12)))
+x = stx.compute(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
 torch.testing.assert_close(layer(x.value.reshape(1, 20)).ravel(), b)
 print(C.shape, x.status_name)
 ```
@@ -384,7 +384,7 @@ wraps 2D COO, CSR and CSC tensors and keeps their device, dtype and gradients; p
     `self.f = lambda x: self.scale * x` would keep the original module alive and read
     its current `scale`. Structax refuses a copy that still shares a callback's closure
     with the source. Put the calculation in a method, rebuild the callback in the
-    module's `__setstate__`, or pass the coefficient as an explicit input to `sx.linear`.
+    module's `__setstate__`, or pass the coefficient as an explicit input to `stx.linear`.
 
 ## Lineax
 
@@ -400,19 +400,19 @@ import jax.numpy as jnp
 import lineax as lx
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.interop.lineax import to_lineax
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 g, h = rng.standard_normal((30, 30)), rng.standard_normal((20, 20))
 a, c = g @ g.T + 30 * np.eye(30), h @ h.T + 20 * np.eye(20)
-B, b = sx.dense(c, sx.positive_definite), jnp.asarray(rng.standard_normal(600))
+B, b = stx.dense(c, stx.positive_definite), jnp.asarray(rng.standard_normal(600))
 
 
 def solution(t):
-    K = sx.kron(sx.dense(a + t * jnp.eye(30), sx.positive_definite), B)
-    operator = to_lineax(K, limits=sx.Limits(form=0))  # 600 x 600, never formed
+    K = stx.kron(stx.dense(a + t * jnp.eye(30), stx.positive_definite), B)
+    operator = to_lineax(K, limits=stx.Limits(form=0))  # 600 x 600, never formed
     return lx.linear_solve(operator, b, lx.CG(rtol=1e-12, atol=1e-12)).value
 
 

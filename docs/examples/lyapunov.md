@@ -16,9 +16,9 @@ Schur form of $A$ when $A$ is dense, or by ADI with banded solves when $A$ is ba
 Over a finite horizon, the Gramian is an integral of matrix exponentials, which Van
 Loan's block construction turns into a single exponential.
 
-**You'll use:** `sx.kron_sum`, `sx.dense`, `sx.banded`, `sx.block`, `sx.exp` and
-`sx.ADI` ([Operators and queries](../guide/operators-and-queries.md)), and `sx.explain`
-and `sx.cost` ([Planning and limits](../guide/planning-and-limits.md)).
+**You'll use:** `stx.kron_sum`, `stx.dense`, `stx.banded`, `stx.block`, `stx.exp` and
+`stx.ADI` ([Operators and queries](../guide/operators-and-queries.md)), and `stx.explain`
+and `stx.cost` ([Planning and limits](../guide/planning-and-limits.md)).
 
 ## A dense system: Bartels–Stewart
 
@@ -30,7 +30,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -38,13 +38,13 @@ n, m = 200, 2
 A = rng.standard_normal((n, n)) / np.sqrt(n) - 2 * np.eye(n)
 B = rng.standard_normal((n, m))
 
-a = sx.dense(A)
-K = sx.kron_sum(a, a)
-query = sx.solve(K, jnp.asarray(-B @ B.T).reshape(-1))
-result = sx.compute(query, limits=sx.Limits(form=0))
+a = stx.dense(A)
+K = stx.kron_sum(a, a)
+query = stx.solve(K, jnp.asarray(-B @ B.T).reshape(-1))
+result = stx.compute(query, limits=stx.Limits(form=0))
 X = result.unwrap().reshape(n, n)
-print(sx.explain(query, limits=sx.Limits(form=0), brief=True))
-print(sx.cost(query, limits=sx.Limits(form=0)))
+print(stx.explain(query, limits=stx.Limits(form=0), brief=True))
+print(stx.cost(query, limits=stx.Limits(form=0)))
 ```
 
 ```text
@@ -87,7 +87,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
@@ -95,15 +95,15 @@ n = 1000
 main, off = np.full(n, -4.0), np.full(n - 1, 1.0)  # eigenvalues in (-6, -2)
 B = rng.standard_normal((n, 2))
 
-a = sx.banded((off, main, off), (-1, 0, 1))
-K = sx.kron_sum(a, a)
+a = stx.banded((off, main, off), (-1, 0, 1))
+K = stx.kron_sum(a, a)
 spectrum = (-6.0, -2.0)
-adi = sx.ADI(bounds=(spectrum, spectrum), rtol=1e-10)
+adi = stx.ADI(bounds=(spectrum, spectrum), rtol=1e-10)
 
 
 @jax.jit
 def gramian(c):
-    return sx.compute(sx.solve(K, c, method=adi), limits=sx.Limits(form=0))
+    return stx.compute(stx.solve(K, c, method=adi), limits=stx.Limits(form=0))
 
 
 result = gramian(jnp.asarray(-B @ B.T).reshape(-1))
@@ -148,7 +148,7 @@ spring, pushed by a force, over $t = 2$.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 stiffness, damping, t = 4.0, 0.5, 2.0
@@ -156,11 +156,11 @@ A = np.array([[0.0, 1.0], [-stiffness, -damping]])  # state: position, velocity
 B = np.array([[0.0], [1.0]])  # the force moves the velocity
 Q = B @ B.T
 
-a, q = sx.dense(A), sx.dense(Q)
-M = sx.block([[a, q], [None, -a.H]])
-top, bottom = sx.select(np.arange(2), 4), sx.select(np.arange(2, 4), 4)
-query = top @ sx.exp(t * M) @ bottom.H @ sx.exp(t * a.H) @ np.eye(2)
-W = sx.compute(query, limits=sx.Limits(form=16)).unwrap()
+a, q = stx.dense(A), stx.dense(Q)
+M = stx.block([[a, q], [None, -a.H]])
+top, bottom = stx.select(np.arange(2), 4), stx.select(np.arange(2, 4), 4)
+query = top @ stx.exp(t * M) @ bottom.H @ stx.exp(t * a.H) @ np.eye(2)
+W = stx.compute(query, limits=stx.Limits(form=16)).unwrap()
 print(np.round(W, 6))
 ```
 

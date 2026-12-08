@@ -7,9 +7,9 @@ oscillations gives a Hankel matrix of low rank, whose leading singular triplets
 separate signal from noise. Structax works with both from their generators, at the cost
 of FFTs, without forming either matrix.
 
-**You'll use:** `sx.toeplitz`, `sx.permutation` and `sx.select` to build Toeplitz and
-Hankel operators, `sx.singular_triplets` with `sx.RandomizedSVD`
-([Operators and queries](../guide/operators-and-queries.md)), and `sx.explain`
+**You'll use:** `stx.toeplitz`, `stx.permutation` and `stx.select` to build Toeplitz and
+Hankel operators, `stx.singular_triplets` with `stx.RandomizedSVD`
+([Operators and queries](../guide/operators-and-queries.md)), and `stx.explain`
 ([Planning and limits](../guide/planning-and-limits.md)).
 
 ## Reconstruction from nonuniform Fourier samples
@@ -32,7 +32,7 @@ nonuniform FFT does that step.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -45,11 +45,11 @@ samples = np.exp(-1j * np.outer(omega, j)) @ signal / np.sqrt(S)
 
 moments = np.exp(1j * np.outer(j, omega)) @ weights / S
 rhs = np.exp(1j * np.outer(j, omega)) @ (weights * samples) / np.sqrt(S)
-gram = sx.toeplitz(moments, sx.positive_semidefinite, row=moments.conj())
-A = sx.assume(gram + lam * sx.identity(n), sx.positive_definite)
-query = sx.solve(A, rhs)
-c = sx.compute(query, limits=sx.Limits(form=0))
-print(sx.explain(query, limits=sx.Limits(form=0), brief=True))
+gram = stx.toeplitz(moments, stx.positive_semidefinite, row=moments.conj())
+A = stx.assume(gram + lam * stx.identity(n), stx.positive_definite)
+query = stx.solve(A, rhs)
+c = stx.compute(query, limits=stx.Limits(form=0))
+print(stx.explain(query, limits=stx.Limits(form=0), brief=True))
 ```
 
 ```text
@@ -90,7 +90,7 @@ signal has two modes.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(68)
@@ -100,11 +100,11 @@ k = np.arange(2 * p - 1)
 h = (0.999 * np.exp(0.37j)) ** k + (0.5 + 0.4j) * (0.998 * np.exp(-1.2j)) ** k
 h += 1e-3 * (rng.normal(size=k.size) + 1j * rng.normal(size=k.size))
 
-reverse = sx.permutation(np.arange(p - 1, -1, -1))
-square = sx.toeplitz(h[p - 1 :], row=h[p - 1 :: -1]) @ reverse  # entries h[i + j]
-H = sx.select(np.arange(m), p) @ square @ sx.select(np.arange(n), p).H
-svd = sx.singular_triplets(H, k=2, method=sx.RandomizedSVD(oversampling=8), key=jax.random.key(2))
-left, values, right = sx.compute(svd, limits=sx.Limits(form=0)).unwrap()
+reverse = stx.permutation(np.arange(p - 1, -1, -1))
+square = stx.toeplitz(h[p - 1 :], row=h[p - 1 :: -1]) @ reverse  # entries h[i + j]
+H = stx.select(np.arange(m), p) @ square @ stx.select(np.arange(n), p).H
+svd = stx.singular_triplets(H, k=2, method=stx.RandomizedSVD(oversampling=8), key=jax.random.key(2))
+left, values, right = stx.compute(svd, limits=stx.Limits(form=0)).unwrap()
 print(np.round(values, 6))
 ```
 

@@ -5,9 +5,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name
-from structax.implicit import find_root
+from structax.implicit import _solvers, find_root
 
 jax.config.update("jax_enable_x64", True)
 
@@ -40,14 +40,14 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
     def solve(p):
         def jacobian(x, p):
             diagonal = torch.diag(0.3 * x**2) if backend == "torch" else jnp.diag(0.3 * x**2)
-            return sx.dense(matrix + diagonal)
+            return stx.dense(matrix + diagonal)
 
         return find_root(
             lambda x, p: matrix @ x + 0.1 * x**3 - p,
             initial,
             p,
             jacobian=jacobian,
-            limits=sx.Limits(form=4),
+            limits=stx.Limits(form=4),
             atol=1e-12,
         )
 
@@ -61,7 +61,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
         value.block_until_ready()
         jax.effects_barrier()
         forward_count = len(factorizations)
-        with sx.inspect() as report:
+        with stx.inspect() as report:
             first = pullback(jnp.ones(2))[0]
             second = pullback(jnp.array([2.0, -1.0]))[0]
         jax.block_until_ready((first, second))
@@ -80,12 +80,12 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
         np.testing.assert_allclose(dx, np.linalg.solve(reference_matrix, np.ones(2)))
         np.testing.assert_allclose(first, np.linalg.solve(reference_matrix.T, np.ones(2)))
     else:
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             rhs.requires_grad_()
             answer = solve(rhs)
             iterations = answer.diagnostics.iterations
             forward_count = len(factorizations)
-            with sx.inspect() as report:
+            with stx.inspect() as report:
                 first = torch.autograd.grad(
                     answer.value, rhs, torch.ones_like(rhs), retain_graph=True
                 )[0]
@@ -117,16 +117,16 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     else:
         array = jnp.asarray
     observed = []
-    original = sx.solve
+    original = _solvers.linear_solve
 
     def solve_query(operator, rhs, **kwargs):
         observed.append(kwargs.get("method"))
         return original(operator, rhs, **kwargs)
 
-    monkeypatch.setattr(sx, "solve", solve_query)
+    monkeypatch.setattr(_solvers, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0, 5.0])
     p = array([1.0, 2.0, 3.0])
-    derivative_method = sx.GMRES(rtol=0.5, preconditioner=None)
+    derivative_method = stx.GMRES(rtol=0.5, preconditioner=None)
 
     def solve(p):
         return find_root(
@@ -146,7 +146,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
         _, tangent = jax.jvp(solve, (p,), (jnp.ones_like(p),))
         np.testing.assert_allclose(tangent, 1 / np.asarray(diagonal), atol=1e-12)
     else:
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             p.requires_grad_()
             value = solve(p)
             forward_methods = observed.copy()
@@ -157,7 +157,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     assert forward_methods and all(method is None for method in forward_methods)
     selected = [method for method in observed if method is not None]
     assert selected and all(
-        isinstance(method, sx.GMRES) and method.rtol == 1e-12 for method in selected
+        isinstance(method, stx.GMRES) and method.rtol == 1e-12 for method in selected
     )
     assert derivative_method.rtol == 0.5  # The caller's method is immutable.
 
@@ -178,7 +178,7 @@ def test_derivative_failure_preserves_primal_status(backend):
             array([1.0, 1.0, 1.0]),
             p,
             unused,
-            derivative_method=sx.GMRES(max_iterations=1, restart=1, preconditioner=None),
+            derivative_method=stx.GMRES(max_iterations=1, restart=1, preconditioner=None),
             derivative_rtol=1e-14,
         )
 
@@ -188,7 +188,7 @@ def test_derivative_failure_preserves_primal_status(backend):
         tangent = jax.jvp(lambda p: solve(p, unused).value, (p,), (jnp.ones_like(p),))[1]
         assert all(np.isnan(value).all() for value in (*grads, tangent))
     else:
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             p.requires_grad_()
             unused.requires_grad_()
             answer = solve(p, unused)
@@ -216,16 +216,16 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
     else:
         array = jnp.asarray
     methods = []
-    original = sx.solve
+    original = _solvers.linear_solve
 
     def solve_query(operator, rhs, **kwargs):
         methods.append(kwargs.get("method"))
         return original(operator, rhs, **kwargs)
 
-    monkeypatch.setattr(sx, "solve", solve_query)
+    monkeypatch.setattr(_solvers, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0])
     parameter = array([1.0, -2.0])
-    forward_method = sx.GMRES(rtol=1e-12, preconditioner=None)
+    forward_method = stx.GMRES(rtol=1e-12, preconditioner=None)
 
     def solve(p):
         return find_root(
@@ -234,11 +234,11 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
             p,
             linear_method=forward_method,
             derivative_method="direct",
-            limits=sx.Limits(form=4),
+            limits=stx.Limits(form=4),
             atol=1e-12,
         ).value
 
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         if backend == "jax":
             value, pullback = jax.vjp(solve, parameter)
             assert any(method is forward_method for method in methods)

@@ -25,7 +25,7 @@ from support.support_matrix import jax_cpu as jax_cpu
 from support.support_matrix import torch_compile as torch_compile
 from support.support_matrix import torch_cpu as torch_cpu
 
-import structax as sx
+import structax as stx
 from structax.planner.structure import split
 
 
@@ -50,7 +50,7 @@ from structax.planner.structure import split
 )
 def test_solve_matrix(backend, dtype, case, rule, form):
     query, matrix, rhs = _problem(backend, dtype, case)
-    plan = sx.plan(query, limits=sx.Limits(form=form))
+    plan = stx.plan(query, limits=stx.Limits(form=form))
     assert rule in {selected.name for selected in plan.rules_used}
     result = plan(query)
     solution = _value(result, backend, dtype)
@@ -74,21 +74,21 @@ def test_queries(backend, dtype):
     general[0, 0] = _entries(dtype, -4, 0.75)
     rect = general[:, :3].copy()
     rhs = _rhs(dtype, len(d))
-    spd = sx.dense(backend.array(hermitian, dtype), sx.positive_definite)
-    general_op = sx.dense(backend.array(general, dtype))
-    rect_op = sx.dense(backend.array(rect, dtype))
+    spd = stx.dense(backend.array(hermitian, dtype), stx.positive_definite)
+    general_op = stx.dense(backend.array(general, dtype))
+    rect_op = stx.dense(backend.array(rect, dtype))
     b = backend.array(rhs, dtype)
     queries = dict(
-        logdet=sx.logdet(spd),
-        slogdet=sx.slogdet(general_op),
-        inverse_diagonal=sx.diagonal(sx.inv(spd)),
-        trace=sx.trace(spd),
-        quad=sx.quad(sx.inv(spd), b),
-        least_squares=sx.lstsq(rect_op, b),
-        eigenvalues=sx.eigvals(spd),
-        singular_values=sx.svdvals(rect_op),
+        logdet=stx.logdet(spd),
+        slogdet=stx.slogdet(general_op),
+        inverse_diagonal=stx.diagonal(stx.inv(spd)),
+        trace=stx.trace(spd),
+        quad=stx.quad(stx.inv(spd), b),
+        least_squares=stx.lstsq(rect_op, b),
+        eigenvalues=stx.eigvals(spd),
+        singular_values=stx.svdvals(rect_op),
     )
-    results = sx.compute(queries)
+    results = stx.compute(queries)
     a, general, rect, rhs = map(_wide, (hermitian, general, rect, rhs))
     real_dtype = np.empty((), dtype).real.dtype
     expected = dict(
@@ -115,27 +115,27 @@ def test_queries(backend, dtype):
 def test_sample_matches_the_chosen_root(backend, dtype):
     d, lower, _ = _band_data(dtype)
     matrix = _band_matrix(d, lower, lower.conj())
-    operator = sx.dense(backend.array(matrix, dtype), sx.positive_definite)
+    operator = stx.dense(backend.array(matrix, dtype), stx.positive_definite)
     key = backend.key(123)
-    query = sx.sample(operator, key, count=3)
-    plan = sx.plan(query)
+    query = stx.sample(operator, key, count=3)
+    plan = stx.plan(query)
     assert "cholesky" in plan.explain()
     draws = _value(plan(query), backend, dtype)
     noise = backend.host(backend.normal(key, draws.shape, dtype))
     _close(draws, np.linalg.cholesky(_wide(matrix)) @ _wide(noise), dtype)
     np.testing.assert_array_equal(draws, _value(plan(query), backend, dtype))
-    rekeyed = sx.sample(operator, backend.key(124), count=3)
+    rekeyed = stx.sample(operator, backend.key(124), count=3)
     assert not np.array_equal(draws, _value(plan(rekeyed), backend, dtype))
 
 
 @pytest.mark.parametrize(
     ("case", "expected"),
     [
-        ("singular", sx.Status.UNRESOLVED),
-        ("non_spd", sx.Status.VIOLATED),
-        ("violated_hermitian", sx.Status.VIOLATED),
-        ("unresolved_pivot", sx.Status.UNRESOLVED),
-        ("iteration_limit", sx.Status.NOT_CONVERGED),
+        ("singular", stx.Status.UNRESOLVED),
+        ("non_spd", stx.Status.VIOLATED),
+        ("violated_hermitian", stx.Status.VIOLATED),
+        ("unresolved_pivot", stx.Status.UNRESOLVED),
+        ("iteration_limit", stx.Status.NOT_CONVERGED),
     ],
 )
 def test_failed_solves_mask_every_rhs(backend, dtype, case, expected):
@@ -144,25 +144,27 @@ def test_failed_solves_mask_every_rhs(backend, dtype, case, expected):
     if case == "singular":
         matrix = _band_matrix(d, lower, upper)
         matrix[-1] = 0
-        operator = sx.dense(backend.array(matrix, dtype))
+        operator = stx.dense(backend.array(matrix, dtype))
     elif case == "non_spd":
         d[-1] *= -1
-        operator = sx.dense(backend.array(np.diag(d), dtype), sx.positive_definite)
+        operator = stx.dense(backend.array(np.diag(d), dtype), stx.positive_definite)
     elif case == "violated_hermitian":
         column = _entries(dtype, [4, 0.5, -0.25, 0.125], [0, 0, 0, 0.25])
-        operator = sx.circulant(backend.array(column, dtype), sx.positive_definite)
+        operator = stx.circulant(backend.array(column, dtype), stx.positive_definite)
     elif case == "unresolved_pivot":
         d[-1] = np.finfo(dtype).eps / 16
         matrix = _band_matrix(d, lower, upper)
-        operator = sx.triangular(backend.array(matrix, dtype))
+        operator = stx.triangular(backend.array(matrix, dtype))
     else:
-        operator = sx.dense(backend.array(_band_matrix(d, lower, upper), dtype))
-        method = sx.GMRES(max_iterations=0, preconditioner=None)
+        operator = stx.dense(backend.array(_band_matrix(d, lower, upper), dtype))
+        method = stx.GMRES(max_iterations=0, preconditioner=None)
     rhs = _rhs(dtype, len(d))
-    query = sx.solve(operator, backend.array(np.column_stack((rhs, 2 * rhs)), dtype), method=method)
-    plan = sx.plan(query)
+    query = stx.solve(
+        operator, backend.array(np.column_stack((rhs, 2 * rhs)), dtype), method=method
+    )
+    plan = stx.plan(query)
     if case == "violated_hermitian":
-        assert sx.hermitian in {prop for _, prop in plan.verified}
+        assert stx.hermitian in {prop for _, prop in plan.verified}
     result = plan(query)
     np.testing.assert_array_equal(backend.host(result.status), [expected, expected])
     value = backend.host(result.value)
@@ -231,7 +233,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     eager_value = _value(eager, torch_cpu, dtype)
     compiled = torch_compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*arrays)
-    assert status == sx.Status.OK
+    assert status == stx.Status.OK
     assert value.dtype == eager.value.dtype and value.device == eager.value.device
     _close(torch_cpu.host(value), eager_value, dtype)
 
@@ -253,12 +255,12 @@ def test_torch_refuses_unsupported_whole_plan_transforms(torch_cpu, transform):
         return plan(request(a, b)).value
 
     if transform == "vmap":
-        with pytest.raises(sx.Unsupported, match="batched transforms of a plan.*torch"):
+        with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
             torch.func.vmap(value)(*(torch.stack((x, 2 * x)) for x in inputs))
     else:
         differentiable = tuple(x.requires_grad_() for x in inputs)
         bars = torch.autograd.grad(value(*differentiable).sum(), differentiable, create_graph=True)
-        with pytest.raises(sx.Unsupported, match="second derivatives of a Structax plan"):
+        with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
             torch.autograd.grad(sum(bar.sum() for bar in bars), differentiable)
 
 
@@ -268,29 +270,29 @@ def test_pickle_and_plan_reuse(backend, dtype):
     rhs = _rhs(dtype, len(d))
 
     def query(a, b):
-        return sx.solve(sx.dense(backend.array(a, dtype)), backend.array(b, dtype))
+        return stx.solve(stx.dense(backend.array(a, dtype)), backend.array(b, dtype))
 
     first = query(matrix, rhs)
     second = query(2 * matrix, -rhs)
     singular = query(np.zeros_like(matrix), rhs)
-    limits = sx.Limits(form=0)
+    limits = stx.Limits(form=0)
     assert pickle.loads(pickle.dumps(limits)) == limits
-    for status in sx.Status:
+    for status in stx.Status:
         assert pickle.loads(pickle.dumps(status)) is status
-    plan = sx.plan(first, limits=limits)
-    assert sx.plan(second, limits=limits) is sx.plan(singular, limits=limits) is plan
+    plan = stx.plan(first, limits=limits)
+    assert stx.plan(second, limits=limits) is stx.plan(singular, limits=limits) is plan
     assert first.vector is not second.vector
     _close(_value(plan(first), backend, dtype), np.linalg.solve(_wide(matrix), _wide(rhs)), dtype)
     second_result = plan(second)
     solution = _value(second_result, backend, dtype)
     _close(solution, np.linalg.solve(2 * _wide(matrix), -_wide(rhs)), dtype)
     failure = plan(singular)
-    assert failure.status == sx.Status.UNRESOLVED
+    assert failure.status == stx.Status.UNRESOLVED
     assert np.isnan(backend.host(failure.value)).all()
 
     for result in (second_result, failure):
         restored = pickle.loads(pickle.dumps(result))
-        assert isinstance(restored, sx.Result)
+        assert isinstance(restored, stx.Result)
         for original, copy in (
             (result.value, restored.value),
             (result.status, restored.status),
@@ -322,17 +324,17 @@ def test_jax_export_bytes(jax_cpu, dtype):
         for actual, expected in zip(restored.call(d, b), compiled.call(d, b), strict=True):
             np.testing.assert_array_equal(actual, expected)
     value, status, _ = restored.call(*inputs)
-    assert status == sx.Status.OK
+    assert status == stx.Status.OK
     _close(value, inputs[1] / inputs[0], dtype)
     value, status, _ = restored.call(inputs[0].at[0].set(0), inputs[1])
-    assert status == sx.Status.UNRESOLVED
+    assert status == stx.Status.UNRESOLVED
     assert np.isnan(value).all()
 
 
 def test_float16_diagonal_solve(backend):
     d = backend.array([3, 5, 7], "float16")
     b = backend.array([1, -2, 1], "float16")
-    result = sx.compute(sx.solve(sx.diag(d), b))
+    result = stx.compute(stx.solve(stx.diag(d), b))
     solution = _value(result, backend, "float16")
     expected = _wide(backend.host(b)) / _wide(backend.host(d))
     _close(solution, expected, "float16", eps_multiple=1)
@@ -343,25 +345,25 @@ def test_float16_diagonal_solve(backend):
 def test_float16_dense_factorization_refused(backend, spd):
     a = backend.array([[4, 1], [1, 3]], "float16")
     b = backend.array([1, -2], "float16")
-    operator = sx.dense(a, sx.positive_definite) if spd else sx.dense(a)
-    query = sx.solve(operator, b)
+    operator = stx.dense(a, stx.positive_definite) if spd else stx.dense(a)
+    query = stx.solve(operator, b)
     if backend.name == "jax":
         with pytest.raises(
             (TypeError, NotImplementedError), match=r"(does not accept|Unsupported) dtype float16"
         ):
-            sx.compute(query)
+            stx.compute(query)
     else:
-        with pytest.raises(sx.PlanningError, match="float32 or higher"):
-            sx.plan(query)
+        with pytest.raises(stx.PlanningError, match="float32 or higher"):
+            stx.plan(query)
 
 
 def test_bfloat16_arithmetic_refused(backend):
     d = backend.array([3, 5], "bfloat16")
     b = backend.array([1, -2], "float32")
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):
-        sx.diag(d)
+        stx.diag(d)
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):
-        sx.solve(sx.diag(b), d)
+        stx.solve(stx.diag(b), d)
 
 
 @pytest.mark.parametrize(

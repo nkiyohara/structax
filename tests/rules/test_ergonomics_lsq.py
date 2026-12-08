@@ -5,7 +5,7 @@ import pytest
 from scipy.linalg import block_diag
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.rules import default_rules
 from structax.structures.tensor_train import TensorTrain
 
@@ -16,13 +16,13 @@ RULES = default_rules
 
 def test_default_positive_definite_factor_serves_later_queries():
     matrix = np.array([[4.0, 1.0], [1.0, 2.0]])
-    p = sx.dense(jnp.asarray(matrix), sx.positive_definite)
-    f = sx.factor(p)
-    inverse = sx.inv(f)
+    p = stx.dense(jnp.asarray(matrix), stx.positive_definite)
+    f = stx.factor(p)
+    inverse = stx.inv(f)
     rhs = jnp.array([1.0, 3.0])
     key = jax.random.key(0)
-    queries = sx.solve(f, rhs), sx.logdet(f), sx.diagonal(inverse), sx.sample(inverse, key)
-    plan = sx.plan(queries, rules=RULES, limits=sx.Limits(form=0))
+    queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
+    plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
     assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan.program.body)
     solved, determinant, diagonal, sampled = (result.unwrap() for result in plan(queries))
     np.testing.assert_allclose(solved, np.linalg.solve(matrix, rhs))
@@ -35,19 +35,19 @@ def test_default_positive_definite_factor_serves_later_queries():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", [None, sx.CG(rtol=1e-12, max_iterations=16)])
+@pytest.mark.parametrize("method", [None, stx.CG(rtol=1e-12, max_iterations=16)])
 def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     d = jnp.arange(2.0, 10.0)
     u = jnp.linspace(0.0, 1.0, 8)[:, None]
-    p = sx.diag(d, sx.positive_definite) + sx.low_rank(u)
+    p = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
     matrix = np.diag(d) + np.asarray(u @ u.T)
     key = jax.random.key(5)
-    query = sx.sample(sx.inv(p), key, count=3, method=method)
+    query = stx.sample(stx.inv(p), key, count=3, method=method)
     selected = RULES.without("root_inverse", "sample_inverse_whitened_update")
-    plan = sx.plan(query, rules=selected, limits=sx.Limits(form=2))
+    plan = stx.plan(query, rules=selected, limits=stx.Limits(form=2))
     assert "sample_precision" in plan.explain(brief=True)
     assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan.program.body if ins.outputs)
-    rhs = sx.compute(sx.sample(p, key, count=3), rules=selected).unwrap()
+    rhs = stx.compute(stx.sample(p, key, count=3), rules=selected).unwrap()
     answer = plan(query).unwrap()
     np.testing.assert_allclose(matrix @ answer, rhs, atol=2e-12, rtol=2e-12)
     np.testing.assert_array_equal(answer, plan(query).unwrap())
@@ -55,14 +55,14 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
 
 def test_perturb_and_map_propagates_a_failed_precision_solve():
     d = jnp.array([1.0, 2.0, 4.0])
-    p = sx.diag(d, sx.positive_definite) + sx.low_rank(jnp.ones((3, 1)))
-    query = sx.sample(
-        sx.inv(p),
+    p = stx.diag(d, stx.positive_definite) + stx.low_rank(jnp.ones((3, 1)))
+    query = stx.sample(
+        stx.inv(p),
         jax.random.key(1),
-        method=sx.CG(rtol=1e-12, max_iterations=1),
+        method=stx.CG(rtol=1e-12, max_iterations=1),
     )
-    result = sx.compute(query, rules=RULES, limits=sx.Limits(form=0))
-    assert result.status == sx.Status.NOT_CONVERGED
+    result = stx.compute(query, rules=RULES, limits=stx.Limits(form=0))
+    assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(result.value).all()
 
 
@@ -75,14 +75,14 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     if complex_values:
         blocks = blocks + 1j * rng.normal(size=blocks.shape)
         rhs = rhs + 1j * rng.normal(size=rhs.shape)
-    a = sx.direct_sum(lambda b: sx.dense(b, sx.full_column_rank), jnp.asarray(blocks))
+    a = stx.direct_sum(lambda b: stx.dense(b, stx.full_column_rank), jnp.asarray(blocks))
     matrix = block_diag(*blocks)
     rhs = jnp.asarray(rhs)
-    query = sx.lstsq(a, rhs)
-    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=6))
+    query = stx.lstsq(a, rhs)
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=6))
     assert "lstsq_stack" in plan.explain(brief=True)
     assert "qr" in plan.explain(brief=True)
-    fit = jax.jit(lambda b: plan(sx.lstsq(a, b)))(rhs)
+    fit = jax.jit(lambda b: plan(stx.lstsq(a, b)))(rhs)
     assert fit.status.shape == (3,)
     expected = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
     np.testing.assert_allclose(fit.unwrap(), expected, atol=3e-13, rtol=3e-13)
@@ -90,9 +90,9 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     np.testing.assert_allclose(residual, rhs - matrix @ expected, atol=3e-13)
     np.testing.assert_allclose(matrix.conj().T @ residual, 0, atol=3e-13)
     # One bad right-hand side only affects its own column.
-    invalid = plan(sx.lstsq(a, rhs.at[0, 1].set(jnp.nan)))
+    invalid = plan(stx.lstsq(a, rhs.at[0, 1].set(jnp.nan)))
     np.testing.assert_array_equal(
-        invalid.status, [sx.Status.OK, sx.Status.UNRESOLVED, sx.Status.OK]
+        invalid.status, [stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.OK]
     )
     assert np.isnan(invalid.value[:, 1]).all()
 
@@ -100,20 +100,20 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
 @pytest.mark.parametrize("options", [{"rtol": 1e-3}, {"rank": 1}])
 def test_stack_cutoff_and_rank_are_global(options):
     blocks = np.array([[[1.0], [0.0]], [[1e-6], [0.0]]])
-    a = sx.direct_sum(lambda b: sx.dense(b, sx.full_column_rank), blocks)
-    query = sx.lstsq(a, np.ones(4), **options)
+    a = stx.direct_sum(lambda b: stx.dense(b, stx.full_column_rank), blocks)
+    query = stx.lstsq(a, np.ones(4), **options)
     if "rank" in options:
         # Full rank contradicts this promise at a precision that resolves both singular values.
-        assert not sx.compute(query, rules=RULES, limits=sx.Limits(form=8)).ok
+        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=8)).ok
     else:
         np.testing.assert_allclose(
-            sx.compute(query, rules=RULES, limits=sx.Limits(form=8)).unwrap(), [1.0, 0.0]
+            stx.compute(query, rules=RULES, limits=stx.Limits(form=8)).unwrap(), [1.0, 0.0]
         )
     if "rank" in options:
-        assert not sx.compute(query, rules=RULES, limits=sx.Limits(form=2)).ok
+        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=2)).ok
     else:
         np.testing.assert_allclose(
-            sx.compute(query, rules=RULES, limits=sx.Limits(form=2)).unwrap(), [1.0, 0.0]
+            stx.compute(query, rules=RULES, limits=stx.Limits(form=2)).unwrap(), [1.0, 0.0]
         )
 
 
@@ -133,12 +133,12 @@ def _coupled_design(complex_values, stacked, deficient=None):
     if deficient == "shared":
         shared[:, 1] = shared[:, 0]
     parts = (
-        sx.direct_sum(sx.dense, jnp.asarray(local))
+        stx.direct_sum(stx.dense, jnp.asarray(local))
         if stacked
-        else sx.block_diag(*(sx.dense(jnp.asarray(part)) for part in local))
+        else stx.block_diag(*(stx.dense(jnp.asarray(part)) for part in local))
     )
     return (
-        sx.block([[sx.dense(jnp.asarray(shared)), parts]]),
+        stx.block([[stx.dense(jnp.asarray(shared)), parts]]),
         np.column_stack((shared, block_diag(*local))),
         jnp.asarray(rhs),
     )
@@ -149,12 +149,12 @@ def _coupled_design(complex_values, stacked, deficient=None):
 @pytest.mark.parametrize("stacked", [False, True])
 def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
     a, matrix, rhs = _coupled_design(complex_values, stacked)
-    query = sx.lstsq(a, rhs)
-    plan = sx.plan(query, rules=RULES, limits=sx.Limits(form=60))
+    query = stx.lstsq(a, rhs)
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=60))
     assert "lstsq_coupled_qr" in plan.explain(brief=True)
     assert "form_matrix" not in plan.explain(brief=True)
-    direct_query = sx.lstsq(sx.dense(jnp.asarray(matrix), sx.full_column_rank), rhs)
-    direct_plan = sx.plan(direct_query)
+    direct_query = stx.lstsq(stx.dense(jnp.asarray(matrix), stx.full_column_rank), rhs)
+    direct_plan = stx.plan(direct_query)
     assert "qr" in direct_plan.explain(brief=True)
     assert plan.program.work.flops < direct_plan.program.work.flops
     assert plan.program.work.memory < direct_plan.program.work.memory
@@ -171,19 +171,19 @@ def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
 @pytest.mark.parametrize("deficient", ["local", "shared"])
 def test_coupled_qr_refuses_unresolved_rank(deficient):
     a, _, rhs = _coupled_design(True, True, deficient)
-    fit = sx.compute(sx.lstsq(a, rhs), rules=RULES, limits=sx.Limits(form=60))
-    np.testing.assert_array_equal(fit.status, sx.Status.UNRESOLVED)
+    fit = stx.compute(stx.lstsq(a, rhs), rules=RULES, limits=stx.Limits(form=60))
+    np.testing.assert_array_equal(fit.status, stx.Status.UNRESOLVED)
     assert np.isnan(fit.value).all()
 
 
 def test_tensor_train_vector_uses_the_existing_tensor_train_operator():
     first = jnp.arange(6.0).reshape(1, 3, 2)
     last = jnp.arange(4.0).reshape(2, 2, 1)
-    column = sx.tensor_train_vector((first, last))
+    column = stx.tensor_train_vector((first, last))
     assert isinstance(column, TensorTrain)
     assert column.shape == (6, 1)
     np.testing.assert_allclose(
-        sx.compute(column @ jnp.ones(1)).unwrap(), (first[0] @ last[..., 0]).reshape(-1)
+        stx.compute(column @ jnp.ones(1)).unwrap(), (first[0] @ last[..., 0]).reshape(-1)
     )
 
 
@@ -197,12 +197,12 @@ def precision():
 def test_block_least_squares_matches_dense_reference():
     blocks = np.array([[[1.0], [2.0]], [[3.0], [-1.0]]])
     matrix = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 3.0], [0.0, -1.0]])
-    operator = sx.direct_sum(
-        lambda block: sx.dense(block, sx.full_column_rank), jnp.asarray(blocks)
+    operator = stx.direct_sum(
+        lambda block: stx.dense(block, stx.full_column_rank), jnp.asarray(blocks)
     )
     rhs = jnp.arange(1.0, 5.0)
-    query = sx.lstsq(operator, rhs)
-    plan = sx.plan(query, limits=sx.Limits(form=2))
+    query = stx.lstsq(operator, rhs)
+    plan = stx.plan(query, limits=stx.Limits(form=2))
     assert "lstsq_stack" in plan.explain()
     np.testing.assert_allclose(
         plan(query).unwrap(), np.linalg.lstsq(matrix, rhs, rcond=None)[0], atol=1e-12
@@ -217,7 +217,7 @@ def test_coupled_qr_eliminates_local_columns_smoke(complex_values, stacked):
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("method", [None, sx.CG(rtol=1e-12, max_iterations=16)]))
+    *representative_cases(("method", [None, stx.CG(rtol=1e-12, max_iterations=16)]))
 )
 def test_perturb_and_map_uses_the_same_key_and_original_precision_smoke(method):
     test_perturb_and_map_uses_the_same_key_and_original_precision(method)

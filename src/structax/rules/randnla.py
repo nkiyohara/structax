@@ -1,6 +1,9 @@
 """Matrix-free randomized builders and shared stochastic estimators."""
 
+from __future__ import annotations
+
 from numbers import Integral, Real
+from typing import Any
 
 import numpy as np
 
@@ -54,7 +57,9 @@ def _settings(a, rank, key, oversampling, power_iterations=0):
     return min(rank + oversampling, max(rank, min(a.shape) - 1))
 
 
-def randomized_svd_operator(a: Operator, rank, *, key, oversampling=8, power_iterations=1):
+def randomized_svd_operator(
+    a: Operator, rank: int, *, key: Any, oversampling: int = 8, power_iterations: int = 1
+) -> Operator:
     """Approximate A by U diag(s) Vᴴ using only thin operator products.
 
     Halko, Martinsson and Tropp (2011), Algorithms 4.4 and 5.1.
@@ -73,7 +78,9 @@ def randomized_svd_operator(a: Operator, rank, *, key, oversampling=8, power_ite
     return orthonormal(u) @ diag(s) @ orthonormal(k.conj(vh).T).H
 
 
-def nystrom_operator(a: Operator, rank, *, key, oversampling=8, shift=0.0):
+def nystrom_operator(
+    a: Operator, rank: int, *, key: Any, oversampling: int = 8, shift: float = 0.0
+) -> Operator:
     """A PSD rank-r Nyström approximation, truncating the oversampled factor.
 
     ``shift`` regularizes the small Gram inverse; zero gives the Moore–Penrose
@@ -125,7 +132,9 @@ def _pinv(matrix):
     return thin_pseudoinverse(matrix, ops=k, epsilon=float(np.finfo(canonical_dtype(matrix)).eps))
 
 
-def interpolative_decomposition(a: Operator, rank, *, key, oversampling=8):
+def interpolative_decomposition(
+    a: Operator, rank: int, *, key: Any, oversampling: int = 8
+) -> Operator:
     """Return A[:, J] P with columns selected by a randomized row sketch.
 
     P = C⁺ A is computed by an adjoint action, without forming A.
@@ -141,7 +150,7 @@ def interpolative_decomposition(a: Operator, rank, *, key, oversampling=8):
     return a @ selection.H @ dense(interpolation)
 
 
-def cur_decomposition(a: Operator, rank, *, key, oversampling=8):
+def cur_decomposition(a: Operator, rank: int, *, key: Any, oversampling: int = 8) -> Operator:
     """Return C U R, U = C⁺ A R⁺, using independently sketched columns and rows.
 
     Algebra: Structax.RandNLA.cur_projection_exact.

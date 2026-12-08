@@ -34,15 +34,16 @@ from ..operators import Dense, Factored, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
+    Joint,
     LeastSquares,
     Query,
+    ResidualAction,
     diagonal,
     promoted_working_dtype,
     working_precision,
 )
 from ..rules import Rules, infer, shapes
-from ..rules.closure import ResidualAction, as_original, original_action
-from ..rules.core import Joint
+from ..rules.closure import as_original, original_action
 from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
 from ..rules.soundness import verify_promises

@@ -16,9 +16,8 @@ from .answers import Diagnostics, Result, Status
 from .api import compute, factor
 from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .fields import Structured, array_leaves, static
-from .functions import LanczosFunction
 from .limits import Limits
-from .methods import SLQ, Hutchinson, HutchPP, Lanczos, Method, XDiag, XTrace
+from .methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from .operators import (
     Diagonal,
     Factored,

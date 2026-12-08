@@ -25,9 +25,10 @@ import jax.numpy as jnp
 import lineax as lx
 from jax.flatten_util import ravel_pytree
 
-from ..api import Limits, compute
+from ..api import compute
 from ..backends import by_name
 from ..kernels import resolve_dtype
+from ..limits import Limits
 from ..operators import Operator, banded, dense, diag, identity, linear
 from ..planner.structure import Structure, join, split, strong_arrays
 from ..properties import assume, hermitian, positive_semidefinite, symmetric

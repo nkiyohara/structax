@@ -7,13 +7,13 @@ import pytest
 from scipy.linalg import expm
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.backends import by_name, canonical_dtype, use_backend
 from structax.backends.semisep_mimo import register_semisep_mimo
 from structax.structures.lti_ssm import lti_ssm, zoh_step
 from structax.structures.semiseparable import BlockSemiseparable, causal_ssm, semiseparable
 
-LIMITS = sx.Limits(form=0)
+LIMITS = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=True)
@@ -51,8 +51,8 @@ def close(actual, expected, tol=2e-11):
 
 def value(query, *, rules=None):
     options = {} if rules is None else {"rules": rules}
-    answer = sx.compute(query, limits=LIMITS, **options)
-    assert np.all(host(answer.status) == sx.Status.OK), answer
+    answer = stx.compute(query, limits=LIMITS, **options)
+    assert np.all(host(answer.status) == stx.Status.OK), answer
     return answer.value
 
 
@@ -91,13 +91,13 @@ def test_general_qr_all_orientations(arrays, complex_):
     matrix = generator_matrix(d, u, v, a, p, q, z)
     rhs = draw(rng, (n, 2), complex_)
     for current, reference in ((op, matrix), (op.T, matrix.T), (op.H, matrix.conj().T)):
-        close(value(sx.solve(current, array(rhs))), np.linalg.solve(reference, rhs))
-        sign, log = value(sx.slogdet(current))
+        close(value(stx.solve(current, array(rhs))), np.linalg.solve(reference, rhs))
+        sign, log = value(stx.slogdet(current))
         expected_sign, expected_log = np.linalg.slogdet(reference)
         close(sign, expected_sign)
         close(log, expected_log)
-        close(value(sx.diagonal(sx.inv(current))), np.diag(np.linalg.inv(reference)))
-        close(value(sx.trace(sx.inv(current))), np.trace(np.linalg.inv(reference)))
+        close(value(stx.diagonal(stx.inv(current))), np.diag(np.linalg.inv(reference)))
+        close(value(stx.trace(stx.inv(current))), np.trace(np.linalg.inv(reference)))
 
 
 @pytest.mark.slow
@@ -111,16 +111,16 @@ def test_zero_leading_pivots_and_singularity(arrays, kind):
     op = semiseparable(array(d), array(u), array(u), upper_u=array(p), upper_v=array(u))
     matrix = np.diag(d) + np.tril(u @ u.T, -1) + np.triu(p @ u.T, 1)
     rhs = np.arange(1.0, n + 1)
-    answer = sx.compute(sx.solve(op, array(rhs)), limits=LIMITS)
+    answer = stx.compute(stx.solve(op, array(rhs)), limits=LIMITS)
     if kind == "singular":
-        assert np.all(host(answer.status) == sx.Status.UNRESOLVED)
+        assert np.all(host(answer.status) == stx.Status.UNRESOLVED)
         assert np.isnan(host(answer.value)).all()
-        det = sx.compute(sx.slogdet(op), limits=LIMITS)
-        assert np.all(host(det.status) == sx.Status.UNRESOLVED)
+        det = stx.compute(stx.slogdet(op), limits=LIMITS)
+        assert np.all(host(det.status) == stx.Status.UNRESOLVED)
     else:
-        assert np.all(host(answer.status) == sx.Status.OK)
+        assert np.all(host(answer.status) == stx.Status.OK)
         close(answer.value, np.linalg.solve(matrix, rhs))
-        close(value(sx.slogdet(op))[1], np.linalg.slogdet(matrix)[1])
+        close(value(stx.slogdet(op))[1], np.linalg.slogdet(matrix)[1])
 
 
 def test_generator_closure(arrays):
@@ -138,24 +138,24 @@ def test_generator_closure(arrays):
     )
     u, v = draw(rng, (n, 1), True), draw(rng, (n, 1), True)
     middle = np.array([[0.7 + 0.2j]])
-    update = sx.dense(array(u)) @ sx.dense(array(middle)) @ sx.dense(array(v)).H
+    update = stx.dense(array(u)) @ stx.dense(array(middle)) @ stx.dense(array(v)).H
     for expression, rank in ((2 * a.H - 0.3 * b.T, 3), (a + update, 2)):
         matrix = host(expression.matvec(array(np.eye(n))))
-        query = sx.apply(expression, array(np.eye(n)))
-        planned = sx.plan(query, rules=sx.rules.default_rules.without("apply_sum"), limits=LIMITS)
+        query = stx.apply(expression, array(np.eye(n)))
+        planned = stx.plan(query, rules=stx.rules.default_rules.without("apply_sum"), limits=LIMITS)
         assert "combine_semiseparable_generators" in {r.name for r in planned.rules_used}
-        saved = sx.factor(
+        saved = stx.factor(
             expression,
-            serve=sx.apply,
-            rules=sx.rules.default_rules.without("apply_sum"),
+            serve=stx.apply,
+            rules=stx.rules.default_rules.without("apply_sum"),
             limits=LIMITS,
         )
         assert saved.form.u.shape == (n, rank)
         close(planned(query).value, matrix)
-        close(value(sx.solve(expression, array(np.ones(n)))), np.linalg.solve(matrix, np.ones(n)))
-        close(value(sx.diagonal(expression)), np.diag(matrix))
-        close(value(sx.trace(expression)), np.trace(matrix))
-        close(value(sx.slogdet(expression))[1], np.linalg.slogdet(matrix)[1])
+        close(value(stx.solve(expression, array(np.ones(n)))), np.linalg.solve(matrix, np.ones(n)))
+        close(value(stx.diagonal(expression)), np.diag(matrix))
+        close(value(stx.trace(expression)), np.trace(matrix))
+        close(value(stx.slogdet(expression))[1], np.linalg.slogdet(matrix)[1])
 
 
 def block_matrix(a, b, c, d):
@@ -186,29 +186,29 @@ def test_mimo_actions_solves_and_diagonals(arrays, complex_, time_varying):
         op = causal_ssm(*map(array, (a, b, c, d)))
     else:
         a, b, c, d = [np.broadcast_to(x[0], x.shape) for x in (a, b, c, d)]
-        op = lti_ssm(sx.dense(array(a[0])), array(b[0]), array(c[0]), length=n, d=array(d[0]))
+        op = lti_ssm(stx.dense(array(a[0])), array(b[0]), array(c[0]), length=n, d=array(d[0]))
     assert isinstance(op, BlockSemiseparable)
     matrix = block_matrix(a, b, c, d)
     rhs = draw(rng, (n * p, 2), complex_)
     for current, reference in ((op, matrix), (op.T, matrix.T), (op.H, matrix.conj().T)):
         close(current.matvec(array(rhs[:, 0])), reference @ rhs[:, 0])
-        close(value(sx.apply(current, array(rhs))), reference @ rhs)
-        close(value(sx.solve(current, array(rhs))), np.linalg.solve(reference, rhs))
-        close(value(sx.diagonal(current)), np.diag(reference))
-        close(value(sx.trace(current)), np.trace(reference))
-        close(value(sx.diagonal(sx.inv(current))), np.diag(np.linalg.inv(reference)))
-        close(value(sx.trace(sx.inv(current))), np.trace(np.linalg.inv(reference)))
-        sign, log = value(sx.slogdet(current))
+        close(value(stx.apply(current, array(rhs))), reference @ rhs)
+        close(value(stx.solve(current, array(rhs))), np.linalg.solve(reference, rhs))
+        close(value(stx.diagonal(current)), np.diag(reference))
+        close(value(stx.trace(current)), np.trace(reference))
+        close(value(stx.diagonal(stx.inv(current))), np.diag(np.linalg.inv(reference)))
+        close(value(stx.trace(stx.inv(current))), np.trace(np.linalg.inv(reference)))
+        sign, log = value(stx.slogdet(current))
         expected_sign, expected_log = np.linalg.slogdet(reference)
         close(sign, expected_sign)
         close(log, expected_log)
         assert host(current.norm_bound()) >= np.linalg.norm(reference, 2) * (1 - 1e-12)
-    close(value(sx.apply(op.H @ op, array(rhs))), matrix.conj().T @ matrix @ rhs)
+    close(value(stx.apply(op.H @ op, array(rhs))), matrix.conj().T @ matrix @ rhs)
 
 
 def test_mimo_rectangular_empty_and_singular(arrays):
     _, array = arrays
-    a = sx.diag(array(np.array([0.2, 0.3])))
+    a = stx.diag(array(np.array([0.2, 0.3])))
     op = lti_ssm(a, array(np.ones((2, 1))), array(np.ones((3, 2))), length=3)
     matrix = block_matrix(
         np.broadcast_to(np.diag([0.2, 0.3]), (3, 2, 2)),
@@ -217,15 +217,15 @@ def test_mimo_rectangular_empty_and_singular(arrays):
         np.zeros((3, 3, 1)),
     )
     assert op.shape == (9, 3) and op.H.shape == (3, 9)
-    close(value(sx.apply(op, array(np.ones(3)))), matrix @ np.ones(3))
-    close(value(sx.apply(op.H, array(np.ones(9)))), matrix.T @ np.ones(9))
+    close(value(stx.apply(op, array(np.ones(3)))), matrix @ np.ones(3))
+    close(value(stx.apply(op.H, array(np.ones(9)))), matrix.T @ np.ones(9))
     empty = lti_ssm(a, array(np.ones((2, 2))), array(np.ones((2, 2))), length=0, d=1)
-    close(value(sx.apply(empty, array(np.empty(0)))), np.empty(0))
+    close(value(stx.apply(empty, array(np.empty(0)))), np.empty(0))
     singular = lti_ssm(
         a, array(np.ones((2, 2))), array(np.ones((2, 2))), length=3, d=array(np.zeros((2, 2)))
     )
-    result = sx.compute(sx.solve(singular, array(np.ones(6))), limits=LIMITS)
-    assert np.all(host(result.status) == sx.Status.UNRESOLVED)
+    result = stx.compute(stx.solve(singular, array(np.ones(6))), limits=LIMITS)
+    assert np.all(host(result.status) == stx.Status.UNRESOLVED)
     assert np.isnan(host(result.value)).all()
 
 
@@ -243,9 +243,9 @@ def test_zoh_singular_dense_and_dplr(arrays, kind, complex_, singular):
         np.array([[0.0], [0.2], [-0.1]], dtype=diagonal.dtype),
     )
     matrix = np.diag(diagonal) if kind == "diagonal" else np.diag(diagonal) + u @ v.conj().T
-    transition = sx.dense(array(matrix)) if kind == "dense" else sx.diag(array(diagonal))
+    transition = stx.dense(array(matrix)) if kind == "dense" else stx.diag(array(diagonal))
     if kind == "dplr":
-        transition = transition + sx.low_rank(array(u), array(v))
+        transition = transition + stx.low_rank(array(u), array(v))
     b = draw(rng, (3, 2), complex_)
     for inputs in (b, b[:, 0]):
         ad, bd = zoh_step(transition, array(inputs), 0.17)
@@ -261,15 +261,15 @@ def test_parallel_inverse_uses_logarithmic_depth(arrays):
     _, array = arrays
     n = 17
     op = lti_ssm(
-        sx.diag(array(np.array([0.1, 0.2]))),
+        stx.diag(array(np.array([0.1, 0.2]))),
         array(np.array([0.2, 0.3])),
         array(np.array([0.4, 0.1])),
         length=n,
         d=2,
     )
-    rules = sx.rules.default_rules.without("solve_lti_scan", "query_lti_toeplitz")
-    query = sx.solve(op, array(np.ones(n)))
-    planned = sx.plan(query, limits=LIMITS, rules=rules)
+    rules = stx.rules.default_rules.without("solve_lti_scan", "query_lti_toeplitz")
+    query = stx.solve(op, array(np.ones(n)))
+    planned = stx.plan(query, limits=LIMITS, rules=rules)
     assert "solve_lti_parallel" in {r.name for r in planned.rules_used}
     matrix = host(op.matvec(array(np.eye(n))))
     close(planned(query).value, np.linalg.solve(matrix, np.ones(n)))
@@ -288,7 +288,7 @@ def test_jax_solve_forward_reverse_and_jit():
 
     def solve(diagonal, rhs):
         op = semiseparable(diagonal, u, u, upper_u=-u, upper_v=u)
-        return sx.compute(sx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
 
     matrix = np.diag(d) + np.tril(np.asarray(u @ u.T), -1) - np.triu(np.asarray(u @ u.T), 1)
     x, dx = jax.jvp(jax.jit(solve), (d, rhs), (jnp.ones_like(d), jnp.ones_like(rhs)))
@@ -302,7 +302,7 @@ def test_torch_mimo_solve_forward_reverse():
     torch = pytest.importorskip("torch")
 
     dtype = torch.float64
-    transition = sx.diag(torch.tensor([0.1, 0.2], dtype=dtype))
+    transition = stx.diag(torch.tensor([0.1, 0.2], dtype=dtype))
     b = torch.tensor([[0.2, 0.3], [0.1, -0.2]], dtype=dtype)
     c = torch.tensor([[0.1, 0.2], [0.3, -0.1]], dtype=dtype)
     d = torch.tensor([[2.0, 0.1], [-0.1, 3.0]], dtype=dtype)
@@ -310,7 +310,7 @@ def test_torch_mimo_solve_forward_reverse():
 
     def solve(d, rhs):
         op = lti_ssm(transition, b, c, length=3, d=d)
-        return sx.compute(sx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
 
     matrix = host(lti_ssm(transition, b, c, length=3, d=d).matvec(torch.eye(6, dtype=dtype)))
     x, dx = torch.func.jvp(solve, (d, rhs), (torch.ones_like(d), torch.ones_like(rhs)))
@@ -329,12 +329,12 @@ def test_saved_general_factor_reuses_rotations(arrays):
         array(1j * np.arange(4)), array(u), array(u), upper_u=array(-u), upper_v=array(u)
     )
     matrix = np.diag(1j * np.arange(4)) + np.tril(u @ u.T, -1) - np.triu(u @ u.T, 1)
-    saved = sx.factor(op, serve=(sx.solve, sx.slogdet), limits=LIMITS)
+    saved = stx.factor(op, serve=(stx.solve, stx.slogdet), limits=LIMITS)
     assert saved.form.__class__.__name__ == "SemiseparableQR"
     rhs = np.arange(4.0)
     for current, reference in ((saved, matrix), (saved.T, matrix.T), (saved.H, matrix.conj().T)):
-        query = sx.solve(current, array(rhs))
-        planned = sx.plan(query, limits=LIMITS)
+        query = stx.solve(current, array(rhs))
+        planned = stx.plan(query, limits=LIMITS)
         assert all(i.op != "semisep_banded_qr" for i in planned.program.body)
         close(planned(query).value, np.linalg.solve(reference, rhs))
 
@@ -352,12 +352,12 @@ def test_parallel_triangular_solve(arrays):
     matrix = generator_matrix(d, u, v, t, zero, zero, t)
     op = semiseparable_triangular(*map(array, (d, u, v, t)))
     rhs = np.arange(n, dtype=float)
-    rules = sx.rules.default_rules.without(
+    rules = stx.rules.default_rules.without(
         "solve_semiseparable_triangular", "substitute_semiseparable_triangular"
     )
     for current, reference in ((op, matrix), (op.T, matrix.T)):
-        query = sx.solve(current, array(rhs))
-        planned = sx.plan(query, rules=rules, limits=LIMITS)
+        query = stx.solve(current, array(rhs))
+        planned = stx.plan(query, rules=rules, limits=LIMITS)
         assert "solve_semiseparable_parallel" in {r.name for r in planned.rules_used}
         close(planned(query).value, np.linalg.solve(reference, rhs))
 
@@ -366,14 +366,14 @@ def test_positive_block_logdet(arrays):
     _, array = arrays
     d = np.array([[2.0, 0.2], [0.2, 3.0]])
     op = lti_ssm(
-        sx.diag(array(np.array([0.1, 0.2]))),
+        stx.diag(array(np.array([0.1, 0.2]))),
         array(np.zeros((2, 2))),
         array(np.zeros((2, 2))),
         length=3,
         d=array(d),
     )
-    op = sx.assume(op, sx.positive_definite)
-    close(value(sx.logdet(op)), 3 * np.linalg.slogdet(d)[1])
+    op = stx.assume(op, stx.positive_definite)
+    close(value(stx.logdet(op)), 3 * np.linalg.slogdet(d)[1])
 
 
 def test_jax_mimo_parameter_derivatives():
@@ -384,8 +384,8 @@ def test_jax_mimo_parameter_derivatives():
     rhs = jnp.arange(1.0, 7.0) + 0.2j
 
     def solve(a, b, c, d):
-        op = lti_ssm(sx.dense(a), b, c, length=3, d=d)
-        return sx.compute(sx.solve(op, rhs), limits=LIMITS).value
+        op = lti_ssm(stx.dense(a), b, c, length=3, d=d)
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
 
     def reference(a, b, c, d):
         zero = jnp.zeros_like(d)
@@ -417,7 +417,7 @@ def test_torch_general_equation_derivatives():
 
     def solve(d):
         op = semiseparable(d, u, u, upper_u=-u, upper_v=u)
-        return sx.compute(sx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
 
     matrix = np.diag(host(d)) + np.tril(host(u @ u.T), -1) - np.triu(host(u @ u.T), 1)
     x, dx = torch.func.jvp(solve, (d,), (torch.ones_like(d),))

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.boundary import convolution_matrix
 
-import structax as sx
+import structax as stx
 from structax.backends import use_backend
 
 
@@ -35,28 +35,28 @@ def test_exact_queries(backend, boundary, shape, complex_values):
     if complex_values:
         kernel = kernel * (1 + 0.2j)
     dense = convolution_matrix(kernel, shape, boundary)
-    a = sx.convolve(cast(kernel), shape, boundary=boundary)
+    a = stx.convolve(cast(kernel), shape, boundary=boundary)
     rhs = np.arange(dense.shape[0] * 2).reshape(-1, 2) / dense.shape[0]
     if complex_values:
         rhs = rhs * (1 - 0.4j)
     inverse = np.linalg.inv(dense)
     queries = (
-        sx.apply(a, cast(rhs)),
-        sx.apply(a.H, cast(rhs)),
-        sx.solve(a, cast(rhs)),
-        sx.diagonal(sx.inv(a)),
+        stx.apply(a, cast(rhs)),
+        stx.apply(a.H, cast(rhs)),
+        stx.solve(a, cast(rhs)),
+        stx.diagonal(stx.inv(a)),
     )
-    answers = sx.compute(queries, limits=sx.Limits(form=0))
+    answers = stx.compute(queries, limits=stx.Limits(form=0))
     expected = (dense @ rhs, dense.conj().T @ rhs, inverse @ rhs, np.diag(inverse))
     for result, wanted in zip(answers, expected, strict=True):
         assert result.ok, result
         np.testing.assert_allclose(array(result.value), wanted, rtol=3e-12, atol=3e-12)
-    text = sx.plan(queries[-1], limits=sx.Limits(form=0)).explain()
+    text = stx.plan(queries[-1], limits=stx.Limits(form=0)).explain()
     assert "diagonal_boundary_sandwich" in text
     assert "diagonal_by_columns" not in text
     if not complex_values:
-        a = sx.assume(a, sx.positive_definite)
-        result = sx.compute(sx.logdet(a), limits=sx.Limits(form=0))
+        a = stx.assume(a, stx.positive_definite)
+        result = stx.compute(stx.logdet(a), limits=stx.Limits(form=0))
         assert result.ok
         np.testing.assert_allclose(array(result.value), np.linalg.slogdet(dense)[1], atol=3e-12)
 
@@ -66,8 +66,8 @@ def test_wide_kernel_aliases(backend, boundary):
     _, cast = backend
     taps = np.array([0.1, 0.2, 0.3, 0.4, 4, 0.4, 0.3, 0.2, 0.1])
     shape = (2,)
-    a = sx.convolve(cast(taps), shape, boundary=boundary)
-    result = sx.compute(sx.apply(a, cast(np.eye(2))))
+    a = stx.convolve(cast(taps), shape, boundary=boundary)
+    result = stx.compute(stx.apply(a, cast(np.eye(2))))
     assert result.ok
     np.testing.assert_allclose(
         array(result.value), convolution_matrix(taps, shape, boundary), atol=2e-12
@@ -77,19 +77,19 @@ def test_wide_kernel_aliases(backend, boundary):
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 def test_runtime_symmetry_validation(backend, boundary):
     _, cast = backend
-    valid = sx.convolve(cast(np.array([1.0, 4.0, 1.0])), (5,), boundary=boundary)
-    query = sx.solve(valid, cast(np.ones(5)))
-    plan = sx.plan(query)
-    invalid = sx.convolve(cast(np.array([1.0, 4.0, 2.0])), (5,), boundary=boundary)
-    answer = plan(sx.solve(invalid, cast(np.ones(5))))
-    assert answer.status == sx.Status.VIOLATED
+    valid = stx.convolve(cast(np.array([1.0, 4.0, 1.0])), (5,), boundary=boundary)
+    query = stx.solve(valid, cast(np.ones(5)))
+    plan = stx.plan(query)
+    invalid = stx.convolve(cast(np.array([1.0, 4.0, 2.0])), (5,), boundary=boundary)
+    answer = plan(stx.solve(invalid, cast(np.ones(5))))
+    assert answer.status == stx.Status.VIOLATED
     assert np.isnan(array(answer.value)).all()
     # Central symmetry alone is insufficient in several dimensions.
     taps = np.array([[1.0, 0.0, 2.0], [0.0, 5.0, 0.0], [2.0, 0.0, 1.0]])
-    answer = sx.compute(
-        sx.apply(sx.convolve(cast(taps), (2, 2), boundary=boundary), cast(np.ones(4)))
+    answer = stx.compute(
+        stx.apply(stx.convolve(cast(taps), (2, 2), boundary=boundary), cast(np.ones(4)))
     )
-    assert answer.status == sx.Status.VIOLATED
+    assert answer.status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
@@ -97,9 +97,9 @@ def test_runtime_symmetry_validation(backend, boundary):
 def test_sample_covariance(backend, boundary, complex_dtype):
     name, cast = backend
     taps = np.array([0.2, 2.0, 0.2], dtype=complex if complex_dtype else float)
-    a = sx.convolve(cast(taps), (4,), sx.positive_definite, boundary=boundary)
+    a = stx.convolve(cast(taps), (4,), stx.positive_definite, boundary=boundary)
     key = jax.random.key(31) if name == "jax" else cast(np.array(31, dtype=np.int64))
-    samples = sx.compute(sx.sample(a, key=key, count=12000), limits=sx.Limits(form=0))
+    samples = stx.compute(stx.sample(a, key=key, count=12000), limits=stx.Limits(form=0))
     assert samples.ok
     x = array(samples.value)
     np.testing.assert_allclose(
@@ -112,10 +112,10 @@ def test_jax_derivatives(boundary):
     with jax.enable_x64(), use_backend("jax"):
 
         def objective(x):
-            a = sx.convolve(
-                jnp.stack((x, x * 0 + 4, x)), (5,), sx.positive_definite, boundary=boundary
+            a = stx.convolve(
+                jnp.stack((x, x * 0 + 4, x)), (5,), stx.positive_definite, boundary=boundary
             )
-            answer = sx.compute(sx.solve(a, jnp.arange(5.0, dtype=jnp.float64)))
+            answer = stx.compute(stx.solve(a, jnp.arange(5.0, dtype=jnp.float64)))
             return jnp.sum(answer.value)
 
         value, tangent = jax.jvp(objective, (jnp.array(0.2),), (jnp.array(1.0),))
@@ -139,10 +139,10 @@ def test_torch_derivative():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):
         x = torch.tensor(0.2, dtype=torch.float64, requires_grad=True)
-        a = sx.convolve(
-            torch.stack((x, x * 0 + 4, x)), (5,), sx.positive_definite, boundary="reflect"
+        a = stx.convolve(
+            torch.stack((x, x * 0 + 4, x)), (5,), stx.positive_definite, boundary="reflect"
         )
-        value = sx.compute(sx.logdet(a)).value
+        value = stx.compute(stx.logdet(a)).value
         (gradient,) = torch.autograd.grad(value, (x,))
         dense = convolution_matrix(np.array([0.2, 4.0, 0.2]), (5,), "reflect")
         variation = convolution_matrix(np.array([1.0, 0.0, 1.0]), (5,), "reflect")
@@ -153,7 +153,7 @@ def test_torch_derivative():
 
 def test_invalid_kernel_shape():
     with pytest.raises(ValueError, match="odd"):
-        sx.convolve(np.ones(2), (4,), boundary="reflect")
+        stx.convolve(np.ones(2), (4,), boundary="reflect")
 
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
@@ -161,9 +161,9 @@ def test_inverse_diagonal_fft_cost(boundary):
     with use_backend("numpy"):
         totals = []
         for n in (128, 256):
-            a = sx.convolve(np.array([0.2, 2.0, 0.2]), (n,), boundary=boundary)
-            query = sx.diagonal(sx.inv(a))
-            plan = sx.plan(query, limits=sx.Limits(form=0, column_loops=0))
+            a = stx.convolve(np.array([0.2, 2.0, 0.2]), (n,), boundary=boundary)
+            query = stx.diagonal(stx.inv(a))
+            plan = stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
             cost = plan.cost()
             totals.append(
                 float(
@@ -182,8 +182,8 @@ def test_complex_jax_derivative(boundary):
         b = jnp.arange(4.0) + 0.2j
 
         def objective(x):
-            a = sx.convolve(jnp.stack((x, x * 0 + 3, x)), (4,), boundary=boundary)
-            return sx.compute(sx.solve(a, b)).value
+            a = stx.convolve(jnp.stack((x, x * 0 + 3, x)), (4,), boundary=boundary)
+            return stx.compute(stx.solve(a, b)).value
 
         z, dz = jnp.array(0.2 + 0.1j), jnp.array(0.3 - 0.2j)
         value, tangent = jax.jvp(objective, (z,), (dz,))
@@ -196,9 +196,9 @@ def test_complex_jax_derivative(boundary):
 def test_singularity_and_nonfinite_taps(backend, boundary):
     _, cast = backend
     for taps in (np.zeros(3), np.array([0.2, np.nan, 0.2])):
-        a = sx.convolve(cast(taps), (4,), boundary=boundary)
-        answer = sx.compute(sx.solve(a, cast(np.ones(4))), check=False)
-        assert answer.status == sx.Status.UNRESOLVED
+        a = stx.convolve(cast(taps), (4,), boundary=boundary)
+        answer = stx.compute(stx.solve(a, cast(np.ones(4))), check=False)
+        assert answer.status == stx.Status.UNRESOLVED
         assert np.isnan(array(answer.value)).all()
 
 
@@ -208,8 +208,8 @@ def test_complex_torch_derivative():
         z = torch.tensor(0.2 + 0.1j, dtype=torch.complex128, requires_grad=True)
         rhs = torch.arange(4.0, dtype=torch.float64).to(torch.complex128) + 0.2j
         taps = torch.stack((z, z * 0 + 3, z))
-        a = sx.convolve(taps, (4,), boundary="dirichlet")
-        result = sx.compute(sx.solve(a, rhs))
+        a = stx.convolve(taps, (4,), boundary="dirichlet")
+        result = stx.compute(stx.solve(a, rhs))
         (gradient,) = torch.autograd.grad(result.value.real.sum(), (z,))
         matrix = convolution_matrix(np.array([0.2 + 0.1j, 3.0, 0.2 + 0.1j]), (4,), "dirichlet")
         variation = convolution_matrix(np.array([1.0, 0.0, 1.0]), (4,), "dirichlet")
@@ -224,8 +224,8 @@ def test_single_precision_boundary(backend, dtype, boundary):
     taps = np.array([0.2, 2.0, 0.2], dtype=dtype)
     if dtype == np.complex64:
         taps *= 1 + 0.2j
-    a = sx.convolve(cast(taps), (8,), boundary=boundary)
-    result = sx.compute(sx.diagonal(sx.inv(a)), limits=sx.Limits(form=0, column_loops=0))
+    a = stx.convolve(cast(taps), (8,), boundary=boundary)
+    result = stx.compute(stx.diagonal(stx.inv(a)), limits=stx.Limits(form=0, column_loops=0))
     assert result.ok, result
     assert array(result.value).dtype == np.dtype(dtype)
     expected = np.diag(np.linalg.inv(convolution_matrix(taps, (8,), boundary)))

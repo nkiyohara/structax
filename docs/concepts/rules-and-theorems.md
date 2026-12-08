@@ -1,7 +1,7 @@
 # Rules and theorems
 
 Structax has 642 default rules, each one fact of numerical linear algebra,
-and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
+and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
 row of this page. Each rule cites a Lean 4 theorem: 629 cite one of the
 462 theorems in the Structax library under `lean/`, and 13 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
@@ -116,6 +116,15 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `apply_taylor_exp` | reduction | Apply exp(A) with scaled Taylor steps and only actions of A. | `Structax.SpectralExtra.exp_action` |
 | `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
 
+## `structax.functions.probing`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `inverse_graph_pullback` | derivative | Pair the same colored inverse probes with -A⁻¹ dA A⁻¹. | `Structax.Preconditioning.probe_inverse_pullback` |
+| `diagonal_graph` | reduction | Exact diagonal under the supplied sparsity promise, with one product per color. | `Structax.Preconditioning.probe_sparse` |
+| `diagonal_inverse_graph` | reduction | Approximate the inverse diagonal by probing the coefficient's graph. | `Structax.Preconditioning.probe_inverse` |
+| `inverse_graph_tangent` | tangent | Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves. | `Structax.Preconditioning.probe_inverse_pullback` |
+
 ## `structax.functions.spectral`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -143,11 +152,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `adi_pullback` | derivative | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
-| `inverse_graph_pullback` | derivative | Pair the same colored inverse probes with -A⁻¹ dA A⁻¹. | `Structax.Preconditioning.probe_inverse_pullback` |
-| `diagonal_graph` | reduction | Exact diagonal under the supplied sparsity promise, with one product per color. | `Structax.Preconditioning.probe_sparse` |
-| `diagonal_inverse_graph` | reduction | Approximate the inverse diagonal by probing the coefficient's graph. | `Structax.Preconditioning.probe_inverse` |
 | `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
-| `inverse_graph_tangent` | tangent | Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves. | `Structax.Preconditioning.probe_inverse_pullback` |
 
 ## `structax.rules.banded_spectral`
 

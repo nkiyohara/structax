@@ -10,9 +10,9 @@ from ..ir import Builder, Instruction, Output, Program, Region, Value, check, gu
 from ..ir.program import column_loops
 from ..ir.trace import current
 from ..operators import Factored, Stack, coefficient, operators_in
-from ..queries import Apply, LeastSquares, promoted_working_dtype
+from ..queries import Apply, Joint, LeastSquares, promoted_working_dtype
 from ..rules import infer, shapes
-from ..rules.core import Joint, Rule
+from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
 from .goals import Candidate, Form, Goal, Graph, answer_call, make_query, operand, query_leaves
 from .structure import join, slots, split
@@ -27,7 +27,7 @@ class Assembled:
     form goal, the operator's structure and the positions of its arrays among those results.
     `requested_forms` are the forms the answers asked for, as instantiated, including
     those hoisted out of loops. When a stronger form serves a request, it is the one
-    recorded, and forms used only to build it are not. These are what `sx.factor` keeps
+    recorded, and forms used only to build it are not. These are what `stx.factor` keeps
     and what `cost` charges to its factor row.
     `held` gives the producer and residual positions for each root and each call to
     which its differential delegates, identified by the path of delegating differential rules.

@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.operators import Block, Inverse, Kronecker, Product, Sum
 from structax.rules import Rules, default_rules, reduction
@@ -257,28 +257,28 @@ def lean():
 def woodbury_plan(rules=default_rules):
     rng = np.random.default_rng(2)
     u = jnp.asarray(rng.standard_normal((6, 2)))
-    K = sx.diag(jnp.arange(1.0, 7.0)) + sx.low_rank(u)
-    query = sx.solve(K, jnp.ones(6)), sx.slogdet(K)
-    return sx.plan(query, rules=rules, limits=sx.Limits(form=4))
+    K = stx.diag(jnp.arange(1.0, 7.0)) + stx.low_rank(u)
+    query = stx.solve(K, jnp.ones(6)), stx.slogdet(K)
+    return stx.plan(query, rules=rules, limits=stx.Limits(form=4))
 
 
-def test_the_library_declares_the_first_theorems():
+def test_the_library_declares_core_algebra_theorems():
     assert FIRST <= lean().theorems(LEAN)
 
 
-def test_the_library_declares_the_tier_one_theorems():
+def test_the_library_declares_spectral_and_factorization_theorems():
     assert TIER_ONE | TIER_ONE_SLICE_TWO <= lean().theorems(LEAN)
 
 
-def test_the_library_declares_the_tier_two_theorems():
+def test_the_library_declares_structured_operator_theorems():
     assert TIER_TWO_SLICE_ONE | TIER_TWO_SLICE_TWO <= lean().theorems(LEAN)
 
 
-def test_the_library_declares_the_tier_two_and_three_theorems():
+def test_the_library_declares_structured_calculus_theorems():
     assert TIER_TWO_AND_THREE <= lean().theorems(LEAN)
 
 
-def test_the_library_declares_the_wave_two_to_four_theorems():
+def test_the_library_declares_extended_structured_theorems():
     assert WAVES_TWO_TO_FOUR <= lean().theorems(LEAN)
 
 
@@ -350,7 +350,7 @@ SPECTRAL_EXTRA = {
 }
 
 
-def test_the_library_declares_the_wave_five_theorems():
+def test_the_library_declares_krylov_and_separable_theorems():
     assert WAVE_FIVE | KRON_BLOCK | SSM_WAVE | WAVE_SIX | SPECTRAL_EXTRA <= lean().theorems(LEAN)
     assert {
         "Structax.Krylov.minres_rotation",
@@ -473,10 +473,10 @@ REWRITE_CASES = (
 
 def rewrite_plan(case, rules=default_rules):
     def matrix(rows, columns):
-        return sx.dense(np.arange(rows * columns, dtype=np.float32).reshape(rows, columns))
+        return stx.dense(np.arange(rows * columns, dtype=np.float32).reshape(rows, columns))
 
     def apply(operator):
-        return sx.apply(operator, np.ones(operator.shape[1], dtype=np.float32))
+        return stx.apply(operator, np.ones(operator.shape[1], dtype=np.float32))
 
     if case == "ProductLeft":
         a, b, c = matrix(5, 2), matrix(2, 7), matrix(2, 7)
@@ -486,22 +486,22 @@ def rewrite_plan(case, rules=default_rules):
         query = apply(0.5 * (a @ c) - 2 * (b @ c))
     elif case == "KronAdd":
         a, b, c, d = matrix(4, 4), matrix(3, 3), matrix(3, 3), matrix(2, 2)
-        query = apply(0.5 * sx.kron(a, b, d) - 2 * sx.kron(a, c, d))
+        query = apply(0.5 * stx.kron(a, b, d) - 2 * stx.kron(a, c, d))
     elif case in ("KronMul", "MixedKronMul"):
-        a = sx.kron(matrix(4, 4), matrix(3, 3), matrix(2, 2))
-        b = sx.kron(matrix(4, 4), matrix(3, 3), matrix(2, 2))
+        a = stx.kron(matrix(4, 4), matrix(3, 3), matrix(2, 2))
+        b = stx.kron(matrix(4, 4), matrix(3, 3), matrix(2, 2))
         if case == "KronMul":
-            query = sx.trace(a @ b)
+            query = stx.trace(a @ b)
         else:
             outer = matrix(24, 24)
-            query = sx.slogdet(outer @ a @ b @ outer)
+            query = stx.slogdet(outer @ a @ b @ outer)
     else:
         off_diagonal = matrix(4, 3)
         if case == "BlockUpper":
             off_diagonal = 0.5 * off_diagonal + (3 - 0.25j) * matrix(4, 3)
-        upper = sx.block(((sx.identity(4), off_diagonal), (None, sx.identity(3))))
-        query = apply(sx.inv(upper if case == "BlockUpper" else upper.T))
-    return sx.plan(query, rules=rules, limits=sx.Limits(form=30))
+        upper = stx.block(((stx.identity(4), off_diagonal), (None, stx.identity(3))))
+        query = apply(stx.inv(upper if case == "BlockUpper" else upper.T))
+    return stx.plan(query, rules=rules, limits=stx.Limits(form=30))
 
 
 @pytest.mark.parametrize(("case", "rule"), REWRITE_CASES)
@@ -520,11 +520,11 @@ def test_the_proof_records_the_selected_algebraic_rewrite(case, rule):
 
 
 def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
-    a = sx.sine(4)
-    b = sx.dense(np.ones((3, 3), dtype=np.float32))
-    c = sx.dense(np.full((3, 3), 2, dtype=np.float32))
-    operator = sx.kron(a, b) + sx.kron(a, c)
-    plan = sx.plan(sx.apply(operator, np.ones(12, dtype=np.float32)))
+    a = stx.sine(4)
+    b = stx.dense(np.ones((3, 3), dtype=np.float32))
+    c = stx.dense(np.full((3, 3), 2, dtype=np.float32))
+    operator = stx.kron(a, b) + stx.kron(a, c)
+    plan = stx.plan(stx.apply(operator, np.ones(12, dtype=np.float32)))
     (step,) = plan.rewrite_steps
     generated = lean().proof(plan, LEAN)
     assert step.rule is factor_out_kronecker
@@ -545,23 +545,23 @@ BLOCK_CASES = (
 
 def block_query(case):
     m, n = (4, 2) if case == "UpperLeft" else (2, 4)
-    a = sx.dense(np.eye(m, dtype=np.float32))
+    a = stx.dense(np.eye(m, dtype=np.float32))
     d = (
-        sx.diag(np.arange(1, n + 1, dtype=np.float32))
+        stx.diag(np.arange(1, n + 1, dtype=np.float32))
         if case == "UpperLeft"
-        else sx.dense(np.eye(n, dtype=np.float32))
+        else stx.dense(np.eye(n, dtype=np.float32))
     )
     b = c = None
     if case not in ("LowerTriangular", "BlockDiagonal"):
-        b = sx.dense(np.arange(m * n, dtype=np.float32).reshape(m, n) / 10)
+        b = stx.dense(np.arange(m * n, dtype=np.float32).reshape(m, n) / 10)
     if case not in ("UpperTriangular", "BlockDiagonal"):
-        c = sx.dense(np.arange(m * n, dtype=np.float32).reshape(n, m) / 10)
-    return sx.slogdet(sx.block(((a, b), (c, d))))
+        c = stx.dense(np.arange(m * n, dtype=np.float32).reshape(n, m) / 10)
+    return stx.slogdet(stx.block(((a, b), (c, d))))
 
 
 @pytest.mark.parametrize(("case", "pivot"), BLOCK_CASES)
 def test_the_proof_records_block_elimination(case, pivot):
-    plan = sx.plan(block_query(case), limits=sx.Limits(form=4))
+    plan = stx.plan(block_query(case), limits=stx.Limits(form=4))
     (step,) = plan.rewrite_steps
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
@@ -582,7 +582,7 @@ def test_the_proof_records_block_elimination(case, pivot):
 @pytest.mark.slow
 @pytest.mark.parametrize(("case", "pivot"), BLOCK_CASES)
 def test_lean_checks_block_elimination(case, pivot, lean_library, tmp_path):
-    plan = sx.plan(block_query(case), limits=sx.Limits(form=4))
+    plan = stx.plan(block_query(case), limits=stx.Limits(form=4))
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
     assert [p.name for p in validation.premises] == ([] if pivot is None else [pivot])
@@ -600,8 +600,8 @@ def test_lean_checks_rectangular_woodbury_with_smaller_left_inner_dim(lean_libra
     weight = 0.5 - 0.25j
     b = rng.normal(size=6) + 1j * rng.normal(size=6)
     with jax.enable_x64():
-        query = sx.solve(sx.diag(d) + weight * (sx.dense(u) @ sx.dense(c) @ sx.dense(v).H), b)
-        plan = sx.plan(query, limits=sx.Limits(form=4))
+        query = stx.solve(stx.diag(d) + weight * (stx.dense(u) @ stx.dense(c) @ stx.dense(v).H), b)
+        plan = stx.plan(query, limits=stx.Limits(form=4))
         actual = plan(query)
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
@@ -632,7 +632,7 @@ def test_lean_rejects_block_elimination_with_the_wrong_schur_sign(lean_library, 
 
     mutated = replace(eliminate_block, body=add_correction)
     rules = default_rules.without(mutated.name).extend(mutated)
-    plan = sx.plan(block_query("UpperLeft"), rules=rules, limits=sx.Limits(form=4))
+    plan = stx.plan(block_query("UpperLeft"), rules=rules, limits=stx.Limits(form=4))
     assert calls
     count = len(calls)
     generated = lean().proof(plan, LEAN)
@@ -650,14 +650,14 @@ def test_lean_rejects_block_elimination_with_the_wrong_schur_sign(lean_library, 
 
 
 def chain_query():
-    a = sx.dense(np.eye(4, dtype=np.float32))
-    b, c, d = (sx.dense(i * np.eye(3, dtype=np.float32)) for i in (1, 2, 3))
-    operator = sx.kron(a, b) + sx.kron(a, c) + sx.kron(a, d)
-    return sx.apply(operator, np.ones(12, dtype=np.float32))
+    a = stx.dense(np.eye(4, dtype=np.float32))
+    b, c, d = (stx.dense(i * np.eye(3, dtype=np.float32)) for i in (1, 2, 3))
+    operator = stx.kron(a, b) + stx.kron(a, c) + stx.kron(a, d)
+    return stx.apply(operator, np.ones(12, dtype=np.float32))
 
 
 def test_the_proof_records_a_composed_rewrite_chain():
-    plan = sx.plan(chain_query())
+    plan = stx.plan(chain_query())
     generated = lean().proof(plan, LEAN)
     first, second = plan.rewrite_steps
     assert first.result is second.source
@@ -670,7 +670,7 @@ def test_the_proof_records_a_composed_rewrite_chain():
 
 
 def test_composition_stays_within_a_single_goal():
-    plan = sx.plan((chain_query(), chain_query()))
+    plan = stx.plan((chain_query(), chain_query()))
     generated = lean().proof(plan, LEAN)
     first, second = generated.compositions
     assert first.validations == generated.validations[:2]
@@ -679,7 +679,7 @@ def test_composition_stays_within_a_single_goal():
 
 @pytest.mark.slow
 def test_lean_checks_a_composed_rewrite_chain(lean_library, tmp_path):
-    generated = lean().proof(sx.plan(chain_query()), LEAN)
+    generated = lean().proof(stx.plan(chain_query()), LEAN)
     (composition,) = generated.compositions
     source = generated.source + f"\n#check @{composition.declaration}\n"
     result = check_lean(replace(generated, source=source), tmp_path / "Chain.lean")
@@ -688,11 +688,11 @@ def test_lean_checks_a_composed_rewrite_chain(lean_library, tmp_path):
 
 
 def inverse_chain_plan(rules=default_rules):
-    selection = sx.select(np.array([1, 0, 2, 3], dtype=np.int32), 4).H
-    b, c, d = (sx.dense(i * np.eye(3, dtype=np.float32)) for i in (1, 2, 3))
-    operator = 0.5 * sx.kron(selection, b) - 2 * sx.kron(selection, c) + sx.kron(selection, d)
-    query = sx.solve(operator, np.ones(12, dtype=np.float32))
-    return sx.plan(query, rules=rules.without(woodbury.name), limits=sx.Limits(form=16))
+    selection = stx.select(np.array([1, 0, 2, 3], dtype=np.int32), 4).H
+    b, c, d = (stx.dense(i * np.eye(3, dtype=np.float32)) for i in (1, 2, 3))
+    operator = 0.5 * stx.kron(selection, b) - 2 * stx.kron(selection, c) + stx.kron(selection, d)
+    query = stx.solve(operator, np.ones(12, dtype=np.float32))
+    return stx.plan(query, rules=rules.without(woodbury.name), limits=stx.Limits(form=16))
 
 
 def test_the_proof_records_rewrites_under_an_inverse():
@@ -722,12 +722,12 @@ def test_lean_checks_a_rewrite_chain_under_an_inverse(lean_library, tmp_path):
 
 def woodbury_chain_plan():
     n = 6
-    left = sx.diag(np.ones(n))
-    right = sx.diag(np.arange(1.0, n + 1))
+    left = stx.diag(np.ones(n))
+    right = stx.diag(np.arange(1.0, n + 1))
     rng = np.random.default_rng(2)
-    u, v = (sx.dense(rng.standard_normal((n, 2))) for _ in range(2))
+    u, v = (stx.dense(rng.standard_normal((n, 2))) for _ in range(2))
     operator = left @ right + u @ u.H + u @ v.H
-    return sx.plan(sx.solve(operator, np.ones(n)), limits=sx.Limits(form=4))
+    return stx.plan(stx.solve(operator, np.ones(n)), limits=stx.Limits(form=4))
 
 
 def test_the_proof_composes_inverse_context_and_outer_woodbury_rewrites():
@@ -753,10 +753,10 @@ def test_lean_checks_inverse_context_and_outer_woodbury_rewrites(lean_library, t
 
 @pytest.mark.slow
 def test_lean_checks_inverse_normalization_after_kronecker_factoring(lean_library, tmp_path):
-    a = sx.diag(np.ones(2))
-    b, c = (sx.diag(np.arange(i, i + 3, dtype=np.float32)) for i in (1, 3))
-    combined = sx.kron(a, b) + sx.kron(a, c)
-    plan = sx.plan(sx.diagonal(sx.inv(combined)), limits=sx.Limits(form=4))
+    a = stx.diag(np.ones(2))
+    b, c = (stx.diag(np.arange(i, i + 3, dtype=np.float32)) for i in (1, 3))
+    combined = stx.kron(a, b) + stx.kron(a, c)
+    plan = stx.plan(stx.diagonal(stx.inv(combined)), limits=stx.Limits(form=4))
     generated = lean().proof(plan, LEAN)
     (composition,) = generated.compositions
     (validation,) = composition.inverse_steps
@@ -769,7 +769,7 @@ def test_lean_checks_inverse_normalization_after_kronecker_factoring(lean_librar
 @pytest.mark.slow
 def test_lean_checks_inverse_normalization_after_block_elimination(lean_library, tmp_path):
     operator = block_query("UpperLeft").operator
-    plan = sx.plan(sx.solve(operator, np.ones(operator.shape[0])), limits=sx.Limits(form=4))
+    plan = stx.plan(stx.solve(operator, np.ones(operator.shape[0])), limits=stx.Limits(form=4))
     generated = lean().proof(plan, LEAN)
     (composition,) = generated.compositions
     (block,) = composition.validations
@@ -983,9 +983,9 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
     assert np.linalg.matrix_rank(core) == 2
 
     with jax.enable_x64():
-        update = sx.dense(u) @ sx.dense(c) @ sx.dense(v).H
-        query = sx.solve(weight * update + sx.diag(d), b)
-        plan = sx.plan(query, limits=sx.Limits(form=4))
+        update = stx.dense(u) @ stx.dense(c) @ stx.dense(v).H
+        query = stx.solve(weight * update + stx.diag(d), b)
+        plan = stx.plan(query, limits=stx.Limits(form=4))
         actual = plan(query)
     proof = lean().proof(plan, LEAN)
     (validation,) = proof.validations
@@ -1001,12 +1001,12 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
 
 
 def congruence_plan(rules=default_rules):
-    x = sx.dense(jnp.arange(6.0).reshape((3, 2)))
-    d = sx.diag(jnp.array([1.0, 2.0]), sx.positive_semidefinite)
-    matrix = x @ d @ x.H + sx.identity(3)
-    return sx.plan(
-        sx.solve(matrix, jnp.ones(3), method=sx.CG(preconditioner=None)),
-        limits=sx.Limits(form=0),
+    x = stx.dense(jnp.arange(6.0).reshape((3, 2)))
+    d = stx.diag(jnp.array([1.0, 2.0]), stx.positive_semidefinite)
+    matrix = x @ d @ x.H + stx.identity(3)
+    return stx.plan(
+        stx.solve(matrix, jnp.ones(3), method=stx.CG(preconditioner=None)),
+        limits=stx.Limits(form=0),
         rules=rules,
     )
 
@@ -1015,9 +1015,9 @@ def congruence_plan(rules=default_rules):
 def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monkeypatch):
     rules = default_rules
     facts = (
-        sx.rules.facts.identity_is_positive_definite,
-        sx.rules.facts.positive_semidefinite_congruence,
-        sx.rules.facts.positive_definite_sum,
+        stx.rules.facts.identity_is_positive_definite,
+        stx.rules.facts.positive_semidefinite_congruence,
+        stx.rules.facts.positive_definite_sum,
     )
     if reverse_facts:
         rules = rules.without(*(fact.name for fact in facts)).extend(*reversed(facts))
@@ -1054,7 +1054,7 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
 
     @reduction(Trace, proof=name)
     def sum_diagonal(a: Diagonal):
-        return kernels.sum(ask(sx.diagonal(a)))
+        return kernels.sum(ask(stx.diagonal(a)))
 
     (tmp_path / "Structax.lean").write_text("import Structax.Algebra\n", encoding="utf-8")
     modules = tmp_path / "Structax"
@@ -1070,7 +1070,7 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
         "theorem Structax.Other.unrelated : True := trivial\n", encoding="utf-8"
     )
     assert lean().theorems(tmp_path) == {name}
-    plan = sx.plan(sx.trace(sx.diag(np.ones(2))), rules=Rules((sum_diagonal, read_diagonal)))
+    plan = stx.plan(stx.trace(stx.diag(np.ones(2))), rules=Rules((sum_diagonal, read_diagonal)))
     generated = lean().proof(plan, tmp_path)
     assert plan.rules_used == (sum_diagonal, read_diagonal)
     assert generated.theorems == (name,)

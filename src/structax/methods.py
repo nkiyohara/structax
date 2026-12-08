@@ -2,8 +2,8 @@
 
 By default Structax answers a query exactly, up to rounding. A method from this module
 is used only when you attach it to a query: an iteration, as in
-`sx.solve(K, b, method=sx.CG())`, answers to a tolerance you give; an estimator, as in
-`sx.trace(K, method=sx.Hutchinson(100), key=key)`, answers from random probes drawn from
+`stx.solve(K, b, method=stx.CG())`, answers to a tolerance you give; an estimator, as in
+`stx.trace(K, method=stx.Hutchinson(100), key=key)`, answers from random probes drawn from
 your key and reports its standard error.
 
 An iteration's `rtol` defaults to max(10⁻⁸, 100 ε) for the precision it works in, so
@@ -16,12 +16,14 @@ from dataclasses import field as dataclass_field
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from inspect import isroutine
 from math import isfinite
-from numbers import Integral, Real
+from numbers import Integral, Number, Real
+from operator import index
 from sys import modules
 from typing import Any, ClassVar, Literal
 
 import numpy as np
 
+from . import kernels
 from .backends import canonical_dtype
 from .fields import Structured, array_leaves, key_field, static
 from .operators import Operator
@@ -63,7 +65,7 @@ class Method(Structured):
 
     def describe(self) -> str:
         """This method as code you can paste, the way `explain` and failures print it:
-        Structax's own methods as `sx.CG(...)`, nested methods alike, and only the
+        Structax's own methods as `stx.CG(...)`, nested methods alike, and only the
         settings that differ from their defaults."""
         settings = []
         for field in fields(self):
@@ -86,7 +88,7 @@ class Method(Structured):
         kind = type(self)
         namespace = vars(modules[__package__])
         public = kind.__name__ in namespace.get("__all__", ())
-        prefix = "sx." if public and namespace.get(kind.__name__) is kind else ""
+        prefix = "stx." if public and namespace.get(kind.__name__) is kind else ""
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
 
 
@@ -140,22 +142,28 @@ def _check_preconditioner(method, *extra):
 
 
 class _Iteration(Method):
+    _minimum_iterations: ClassVar[int] = 0
+    _optional_rtol: ClassVar[bool] = True
+
     def __post_init__(self):
-        if self.rtol is not None:
+        if not self._optional_rtol or getattr(self, "rtol", None) is not None:
             self._real("rtol")
-        if self.max_iterations is not None:
-            self._count("max_iterations", 0)
+        if getattr(self, "max_iterations", None) is not None:
+            self._count("max_iterations", self._minimum_iterations)
         if hasattr(self, "atol"):
             self._real("atol")
 
 
 @dataclass(frozen=True)
-class Approx(Method):
+class Approx(_Iteration):
     """Allow the planner to choose an exact rule or a suitable approximate method.
 
     If a log determinant uses SLQ, its derivative estimates Jacobi's trace on
     the same probes, using this policy for the solves.
     """
+
+    _minimum_iterations: ClassVar[int] = 1
+    _optional_rtol: ClassVar[bool] = False
 
     rtol: float = static(default=1e-6)
     atol: float = static(default=0.0)
@@ -166,12 +174,9 @@ class Approx(Method):
     restart: int = static(default=30)
 
     def __post_init__(self):
-        for name in ("rtol", "atol"):
-            self._real(name)
+        super().__post_init__()
         for name in ("probes", "steps", "restart"):
             self._count(name)
-        if self.max_iterations is not None:
-            self._count("max_iterations")
         _check_preconditioner(self)
 
 
@@ -473,7 +478,7 @@ class Hutchinson(Method):
     C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007).
 
     With `solve`, a product with an inverse is a solve by that method, as in
-    `sx.trace(sx.inv(K) @ dK, method=sx.Hutchinson(32, solve=sx.CG()), key=key)`;
+    `stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, solve=stx.CG()), key=key)`;
     without it, such a solve is exact.
     """
 
@@ -584,3 +589,189 @@ class HagerHigham(Method):
     Five Hager iterations with Higham's alternating-vector safeguard. This is an
     estimate, not an exact condition number or a certified forward-error bound.
     """
+
+
+def shift_sequence_length(values):
+    if hasattr(values, "shape"):
+        return int(values.shape[0]) if len(values.shape) == 1 else None
+    return len(values) if isinstance(values, tuple) else None
+
+
+def _shift_sequence(values):
+    if hasattr(values, "shape"):
+        if len(values.shape) > 1 or canonical_dtype(values).kind not in "iufc":
+            raise ValueError("ADI shift arrays must be numeric scalars or one-dimensional")
+        return values
+    if isinstance(values, (tuple, list)):
+        values = tuple(_shift_sequence(x) for x in values)
+        if any(not isinstance(x, (int, float, complex)) for x in values):
+            raise ValueError("ADI shifts must be scalars or one-dimensional sequences")
+        return values
+    if isinstance(values, Number) and np.isfinite(values):
+        return values.item() if isinstance(values, np.generic) else values
+    raise ValueError("ADI shifts must be finite real or complex numbers")
+
+
+def _interval(interval):
+    lo, hi = interval
+    if not all(isinstance(x, Real) and isfinite(x) for x in (lo, hi)) or lo > hi:
+        raise ValueError("ADI bounds must be finite, ordered real intervals")
+    return float(lo), float(hi)
+
+
+@dataclass(frozen=True)
+class ADI(_Iteration):
+    """Solve a weighted Kronecker sum by alternating direction implicit iteration.
+
+    Give (p, q) shifts for AX + XBᵀ = C, or bounds on the spectra of the
+    two weighted axes A and B. The intervals for A and -B must be disjoint.
+    Scalar shifts repeat up to max_iterations. Arrays supply one shift per step.
+    """
+
+    _minimum_iterations: ClassVar[int] = 1
+
+    shifts: Any = None
+    bounds: tuple[tuple[float, float], tuple[float, float]] | None = static(default=None)
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.shifts is not None and self.bounds is not None:
+            raise ValueError("ADI shifts and bounds are mutually exclusive")
+        if self.bounds is not None:
+            left, right = map(_interval, self.bounds)
+            if left[1] >= -right[1] and left[0] <= -right[0]:
+                raise ValueError("ADI needs disjoint intervals for the spectra of A and -B")
+            object.__setattr__(self, "bounds", (left, right))
+        elif self.shifts is not None:
+            p, q = map(_shift_sequence, self.shifts)
+            lengths = {shift_sequence_length(x) for x in (p, q)} - {None}
+            if 0 in lengths or len(lengths) > 1:
+                raise ValueError("ADI shift arrays must be nonempty and have equal lengths")
+            object.__setattr__(self, "shifts", (p, q))
+
+    def _adjoint(self):
+        def conjugate(values):
+            if isinstance(values, tuple):
+                return tuple(x.conjugate() for x in values)
+            if hasattr(values, "shape"):
+                return kernels.conj(values)
+            return values.conjugate()
+
+        if self.shifts is None:
+            return self
+        return replace(self, shifts=tuple(map(conjugate, self.shifts)))
+
+
+@dataclass(frozen=True)
+class Arnoldi(_Iteration):
+    """Keyed Arnoldi, with thick restarts when more than one cycle is requested.
+
+    The subspace defaults to min(n, max(20, 2k + 1)). Each cycle keeps a leading Schur block
+    of at least k directions for the next. The residual tolerance is relative to the largest
+    magnitude in the projected spectrum. Selection is by magnitude.
+    """
+
+    subspace: int | None = static(default=None)
+    restarts: int = static(default=1)
+    rtol: float | None = static(default=None)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("restarts")
+        if self.subspace is not None:
+            self._count("subspace")
+
+
+@dataclass(frozen=True)
+class LanczosFunction(_Iteration):
+    """Hermitian Krylov action with full reorthogonalization.
+
+    Compare successive projections against a relative tolerance `rtol`. An invariant
+    Krylov space gives the exact action up to rounding.
+    """
+
+    steps: int = static(default=30)
+    rtol: float | None = static(default=None)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("steps")
+
+
+@dataclass(frozen=True)
+class TaylorExp(_Iteration):
+    """Scaled Taylor action with at most max_terms terms at each of scale substeps.
+
+    With a structural norm bound the geometric tail controls each substep.
+    Otherwise two consecutive Taylor terms provide the stopping estimate.
+    """
+
+    rtol: float | None = static(default=None)
+    max_terms: int = static(default=40)
+    scale: int = static(default=1)
+
+    def __post_init__(self):
+        super().__post_init__()
+        for name in ("max_terms", "scale"):
+            self._count(name)
+
+
+@dataclass(frozen=True)
+class CyclicReduction(_Iteration):
+    """Solve a block tridiagonal system in logarithmically many stages."""
+
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+
+
+@dataclass(frozen=True)
+class CirculantEmbedding(Method):
+    """Verified embedding of order ``2*m``; m defaults to the Toeplitz order.
+
+    Larger sizes zero-pad the unknown lags; they do not extend a covariance
+    function. No size is guaranteed to have a positive embedding for every PD
+    Toeplitz matrix. Use default sampling for an exact innovations root instead.
+    """
+
+    exact: ClassVar[bool] = True
+    m: int | None = static(default=None)
+
+    def __post_init__(self):
+        if self.m is not None:
+            self._count("m")
+
+
+@dataclass(frozen=True)
+class GraphProbing(Method):
+    """Use static sparsity to probe a main diagonal with one product per color.
+
+    Exact for a direct operator under the supplied sparsity promise. For
+    inv(A), supply A's graph for a Tang–Saad approximation. Use distance=2
+    to separate vertices within two steps, and solve= for the probe solves.
+    """
+
+    rows: tuple[int, ...] = static()
+    cols: tuple[int, ...] = static()
+    distance: int = static(default=2)
+    solve: Method | None = None
+
+    def __post_init__(self):
+        rows, cols = tuple(map(index, self.rows)), tuple(map(index, self.cols))
+        if len(rows) != len(cols):
+            raise ValueError("rows and cols must have the same length")
+        if self.distance not in (1, 2):
+            raise ValueError("distance must be 1 or 2")
+        object.__setattr__(self, "rows", rows)
+        object.__setattr__(self, "cols", cols)
+
+    def describe(self):
+        if len(self.rows) <= 12:
+            return super().describe()
+        solve = f", solve={self.solve.describe()}" if self.solve is not None else ""
+        return f"stx.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"

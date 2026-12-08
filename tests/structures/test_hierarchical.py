@@ -12,7 +12,7 @@ from support.arrays import host, native
 from support.cases import representative_cases
 from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_array
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.backends import by_name, canonical_dtype
 from structax.backends.hierarchical import register_hierarchical
@@ -37,9 +37,9 @@ def double_precision():
 @pytest.fixture(autouse=False)
 def solvable_shapes(monkeypatch):
     # Standalone extension tests use the same whitelist entries as the Wave Gate.
-    if all(rule in sx.rules.default_rules.rules for rule in hierarchical_rules):
+    if all(rule in stx.rules.default_rules.rules for rule in hierarchical_rules):
         return
-    shapes = sx.rules.shapes
+    shapes = stx.rules.shapes
     original = shapes._solvable
 
     def solvable(a):
@@ -50,11 +50,11 @@ def solvable_shapes(monkeypatch):
 
 
 def compute(q):
-    return sx.compute(q, limits=LIMITS, rules=RULES)
+    return stx.compute(q, limits=LIMITS, rules=RULES)
 
 
 def plan(q):
-    return sx.plan(q, limits=LIMITS, rules=RULES)
+    return stx.plan(q, limits=LIMITS, rules=RULES)
 
 
 def close(got, want):
@@ -81,7 +81,7 @@ def test_actions(constructor, data, levels, dtype, nonuniform, general):
     assert a.dtype == matrix.dtype
     for orient, ref_orient in ORIENTATIONS:
         op, dense = orient(a), ref_orient(matrix)
-        answers = compute((sx.apply(op, rhs), sx.diagonal(op), sx.trace(op)))
+        answers = compute((stx.apply(op, rhs), stx.diagonal(op), stx.trace(op)))
         assert all(ans.ok for ans in answers)
         close(answers[0].value, dense @ rhs)
         close(op.matvec(rhs[:, 0]), dense @ rhs[:, 0])
@@ -110,15 +110,15 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     rhs = random_array(np.random.default_rng(3), (len(matrix), 2), np.complex128)
     key = jax.random.key(34)
     q = (
-        sx.solve(a, rhs),
-        sx.logdet(a),
-        sx.slogdet(a),
-        sx.sample(a, key, count=3),
-        sx.sample(sx.inv(a), key, count=3),
+        stx.solve(a, rhs),
+        stx.logdet(a),
+        stx.slogdet(a),
+        stx.sample(a, key, count=3),
+        stx.sample(stx.inv(a), key, count=3),
     )
     planned = plan(q)
     assert "hodlr_cholesky" in planned.explain()
-    assert {sx.hermitian, sx.positive_definite} <= {prop for _, prop in planned.verified}
+    assert {stx.hermitian, stx.positive_definite} <= {prop for _, prop in planned.verified}
     solve, logdet, slogdet, sample, inverse_sample = planned(q)
     assert all(np.all(x.ok) for x in (solve, logdet, slogdet, sample, inverse_sample))
     close(solve.value, np.linalg.solve(matrix, rhs))
@@ -126,15 +126,15 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     close(logdet.value, np.linalg.slogdet(matrix)[1])
     close(slogdet.value, np.linalg.slogdet(matrix))
 
-    factored = sx.factor(a, serve=(sx.solve, sx.logdet, sx.sample), limits=LIMITS, rules=RULES)
-    (root,) = sx.rules.shapes.root.parts(factored.form)
+    factored = stx.factor(a, serve=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES)
+    (root,) = stx.rules.shapes.root.parts(factored.form)
     assert isinstance(root, HODLRFactor)
     root_matrix = root.matvec(np.eye(len(matrix), dtype=matrix.dtype))
     close(root_matrix @ root_matrix.conj().T, matrix)
     normal = kernels.normal(key, shape=(len(matrix), 3), dtype=matrix.dtype)
     close(sample.value, root_matrix @ normal)
     close(inverse_sample.value, np.linalg.solve(root_matrix.conj().T, normal))
-    transposed = compute(sx.solve(a.T, rhs))
+    transposed = compute(stx.solve(a.T, rhs))
     assert transposed.ok
     close(transposed.value, np.linalg.solve(matrix.T, rhs))
 
@@ -148,7 +148,7 @@ def test_ulv_solve_and_det(general, dtype):
     args, matrix = make_hss(3, dtype, general=general, nonuniform=general)
     a = hss(*args)
     rhs = random_array(np.random.default_rng(8), (len(matrix), 2), dtype)
-    q = (sx.solve(a, rhs), sx.slogdet(a), sx.logabsdet(a))
+    q = (stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a))
     planned = plan(q)
     assert "hss_ulv" in planned.explain()
     solve, slogdet, logabsdet = planned(q)
@@ -158,11 +158,11 @@ def test_ulv_solve_and_det(general, dtype):
     close(slogdet.value, np.linalg.slogdet(matrix))
     close(logabsdet.value, np.linalg.slogdet(matrix)[1])
 
-    factored = sx.factor(a, serve=(sx.solve, sx.slogdet), limits=LIMITS, rules=RULES)
+    factored = stx.factor(a, serve=(stx.solve, stx.slogdet), limits=LIMITS, rules=RULES)
     assert isinstance(factored.form, HSSULV)
     for orient, ref_orient in ORIENTATIONS:
         op, dense = orient(factored.form), ref_orient(matrix)
-        solve, determinant = compute((sx.solve(op, rhs), sx.slogdet(op)))
+        solve, determinant = compute((stx.solve(op, rhs), stx.slogdet(op)))
         assert np.all(solve.ok) and determinant.ok
         close(solve.value, np.linalg.solve(dense, rhs))
         close(determinant.value, np.linalg.slogdet(dense))
@@ -173,27 +173,27 @@ def test_ulv_solve_and_det(general, dtype):
 def test_failed_factors():
     block = np.eye(2)
     u = np.ones((2, 1))
-    indefinite = hodlr((block, block), (((u, u),),), sx.positive_definite)
+    indefinite = hodlr((block, block), (((u, u),),), stx.positive_definite)
     empty = u[:, :0]
-    bad_promise = hodlr((block, block), ((((empty, empty), (u, u)),),), sx.positive_definite)
+    bad_promise = hodlr((block, block), ((((empty, empty), (u, u)),),), stx.positive_definite)
     for a in (indefinite, bad_promise):
-        for ans in compute((sx.solve(a, np.ones(4)), sx.logdet(a))):
-            assert ans.status == sx.Status.VIOLATED
+        for ans in compute((stx.solve(a, np.ones(4)), stx.logdet(a))):
+            assert ans.status == stx.Status.VIOLATED
             assert np.isnan(ans.value).all()
 
     zeros = np.zeros_like(block)
     singular = hss((block, zeros), (u, u), None, ((np.zeros((1, 1)),),))
     solve, slogdet, logabsdet = compute(
-        (sx.solve(singular, np.ones(4)), sx.slogdet(singular), sx.logabsdet(singular))
+        (stx.solve(singular, np.ones(4)), stx.slogdet(singular), stx.logabsdet(singular))
     )
-    assert all(answer.status == sx.Status.UNRESOLVED for answer in (solve, slogdet, logabsdet))
+    assert all(answer.status == stx.Status.UNRESOLVED for answer in (solve, slogdet, logabsdet))
     assert all(np.isnan(v).all() for v in (solve.value, *slogdet.value, logabsdet.value))
 
     negative = hss((-block, -block), (u, u), None, ((np.zeros((1, 1)),),))
-    positive_phase = compute(sx.slogdet(negative))
+    positive_phase = compute(stx.slogdet(negative))
     assert positive_phase.ok and positive_phase.value[0] == 1
-    logdet = compute(sx.logdet(sx.assume(negative, sx.positive_definite)))
-    assert logdet.status == sx.Status.VIOLATED and np.isnan(logdet.value)
+    logdet = compute(stx.logdet(stx.assume(negative, stx.positive_definite)))
+    assert logdet.status == stx.Status.VIOLATED and np.isnan(logdet.value)
 
 
 @pytest.mark.usefixtures("double_precision")
@@ -211,7 +211,7 @@ def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
         [[block, np.zeros_like(block)], [np.zeros_like(block), block.conj().T + 1j * np.eye(2)]]
     )
     b = np.arange(4.0) + 1j
-    solve, determinant = compute((sx.solve(a, b), sx.slogdet(a)))
+    solve, determinant = compute((stx.solve(a, b), stx.slogdet(a)))
     assert solve.ok and determinant.ok
     close(solve.value, np.linalg.solve(ref, b))
     close(determinant.value, np.linalg.slogdet(ref))
@@ -223,10 +223,10 @@ def test_uncompressed_ulv_root_respects_form_limit():
     block = np.array([[2.0]])
     basis = np.array([[1.0]])
     a = hss((block, block), (basis, basis), None, ((basis,),))
-    q = sx.solve(a, np.ones(2))
-    with pytest.raises(sx.PlanningError, match="the limit is 0"):
+    q = stx.solve(a, np.ones(2))
+    with pytest.raises(stx.PlanningError, match="the limit is 0"):
         plan(q)
-    result = sx.compute(q, rules=RULES, limits=sx.Limits(form=4))
+    result = stx.compute(q, rules=RULES, limits=stx.Limits(form=4))
     assert result.ok
     close(result.value, np.full(2, 1 / 3))
 
@@ -243,17 +243,17 @@ def test_jax_derivatives(kind):
 
     def structured(u):
         if kind == "hodlr":
-            a = hodlr((d, e), (((u, v),),), sx.positive_definite)
+            a = hodlr((d, e), (((u, v),),), stx.positive_definite)
         else:
             a = hss((d, e), (u, v), None, ((jnp.ones((1, 1)),),))
-        positive = sx.assume(a, sx.positive_definite)
+        positive = stx.assume(a, stx.positive_definite)
         results = compute(
             (
-                sx.apply(a, rhs),
-                sx.solve(a, rhs),
-                sx.logdet(positive),
-                sx.slogdet(a),
-                sx.quad(sx.inv(a), rhs),
+                stx.apply(a, rhs),
+                stx.solve(a, rhs),
+                stx.logdet(positive),
+                stx.slogdet(a),
+                stx.quad(stx.inv(a), rhs),
             )
         )
         apply, solve, logdet, slogdet, quad = (answer.value for answer in results)
@@ -288,7 +288,7 @@ def test_structured_cost(constructor, data):
     args, matrix = data(6, np.float64, leaf_size=8)
     a = constructor(*args)
     n = len(matrix)
-    planned = plan((sx.solve(a, np.ones(n)), sx.slogdet(a)))
+    planned = plan((stx.solve(a, np.ones(n)), stx.slogdet(a)))
     cost = planned.cost()
     work = (cost.factor, *cost.queries.values(), cost.checks)
     assert sum(w.flops for w in work) < n**3 / 3
@@ -302,7 +302,7 @@ def test_structured_cost(constructor, data):
 def test_uniform_hodlr_action_batches_each_level():
     levels = 4
     args, matrix = make_hodlr(levels, np.float64)
-    planned = plan(sx.apply(hodlr(*args), np.ones(len(matrix))))
+    planned = plan(stx.apply(hodlr(*args), np.ones(len(matrix))))
     products = [ins for ins in planned.program.body if ins.op == "matmul"]
     assert len(products) <= 4 * levels + 1
     assert any(len(ins.outputs[0].shape) == 3 for ins in products)
@@ -322,7 +322,7 @@ def test_torch_cpu():
 
         a = constructor(*torch_array(args))
         rhs = torch.ones((len(matrix), 2), dtype=torch.complex128)
-        q = (sx.apply(a, rhs), sx.solve(a, rhs), sx.slogdet(a))
+        q = (stx.apply(a, rhs), stx.solve(a, rhs), stx.slogdet(a))
         apply, solve, det = compute(q)
         assert bool(torch.all(apply.ok)) and bool(torch.all(solve.ok)) and bool(det.ok)
         close(apply.value.numpy(), matrix @ rhs.numpy())
@@ -335,7 +335,7 @@ def hierarchical_backends():
     for name in ("numpy", "jax", "torch"):
         try:
             backend = by_name(name)
-        except (ImportError, sx.Unsupported):
+        except (ImportError, stx.Unsupported):
             continue
         register_hierarchical(backend, canonical_dtype)
     with jax.enable_x64():
@@ -343,7 +343,7 @@ def hierarchical_backends():
 
 
 def _hierarchical_compute(query):
-    return sx.compute(query, limits=sx.Limits(form=0))
+    return stx.compute(query, limits=stx.Limits(form=0))
 
 
 @pytest.mark.slow
@@ -353,10 +353,15 @@ def _hierarchical_compute(query):
 def test_selected_inverse(kind, dtype):
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
     args, dense = data(3, dtype)
-    op = sx.assume(builder(*args), sx.positive_definite)
+    op = stx.assume(builder(*args), stx.positive_definite)
     rhs = np.ones(len(dense), dtype=dtype)
-    queries = (sx.solve(op, rhs), sx.logdet(op), sx.diagonal(sx.inv(op)), sx.trace(sx.inv(op)))
-    plan = sx.plan(queries, limits=sx.Limits(form=0))
+    queries = (
+        stx.solve(op, rhs),
+        stx.logdet(op),
+        stx.diagonal(stx.inv(op)),
+        stx.trace(stx.inv(op)),
+    )
+    plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert "column_loop" not in plan.explain()
     results = plan(queries)
     assert all(np.all(x.ok) for x in results)
@@ -372,16 +377,16 @@ def test_selected_inverse(kind, dtype):
 @pytest.mark.usefixtures("hierarchical_backends")
 def test_hss_root_samples():
     args, dense = make_hss(2, np.complex128)
-    op = sx.assume(hss(*args), sx.positive_definite)
-    factor = sx.factor(op, serve=(sx.solve, sx.logdet, sx.sample), limits=sx.Limits(form=0))
-    (root,) = sx.rules.shapes.root.parts(factor.form)
+    op = stx.assume(hss(*args), stx.positive_definite)
+    factor = stx.factor(op, serve=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(form=0))
+    (root,) = stx.rules.shapes.root.parts(factor.form)
     matrix = np.asarray(root.matvec(np.eye(len(dense), dtype=dense.dtype)))
     np.testing.assert_allclose(matrix @ matrix.conj().T, dense, atol=1e-11)
-    determinant = _hierarchical_compute(sx.slogdet(root))
+    determinant = _hierarchical_compute(stx.slogdet(root))
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=1e-11)
     queries = (
-        sx.sample(op, jax.random.key(8), count=4),
-        sx.sample(sx.inv(op), jax.random.key(8), count=4),
+        stx.sample(op, jax.random.key(8), count=4),
+        stx.sample(stx.inv(op), jax.random.key(8), count=4),
     )
     for result in _hierarchical_compute(queries):
         assert result.ok
@@ -397,12 +402,12 @@ def test_general_hss_selected(general, backend):
         pytest.importorskip("torch")
     op = hss(*native(args, backend))
     q = (
-        sx.solve(op, native(np.ones(len(dense), dtype=complex), backend)),
-        sx.slogdet(op),
-        sx.diagonal(sx.inv(op)),
-        sx.trace(sx.inv(op)),
+        stx.solve(op, native(np.ones(len(dense), dtype=complex), backend)),
+        stx.slogdet(op),
+        stx.diagonal(stx.inv(op)),
+        stx.trace(stx.inv(op)),
     )
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         results = _hierarchical_compute(q)
     assert all(np.all(host(x.ok)) for x in results)
     inverse = np.linalg.inv(dense)
@@ -447,26 +452,26 @@ def test_arbitrary_leaves_and_compression(count, kind):
     x = np.arange(n, dtype=float)
     dense = 4 * np.eye(n) + np.exp(-abs(x[:, None] - x[None, :]) / 5)
     builder = hodlr_compress if kind == "hodlr" else hss_compress
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         op = builder(
-            sx.dense(dense, sx.hermitian),
+            stx.dense(dense, stx.hermitian),
             splits=(3,) * count,
             rank=2,
             key=np.array(4),
             oversampling=2,
         )
         np.testing.assert_allclose(op.matvec(np.eye(n)), dense, atol=1e-10)
-        positive = sx.assume(op, sx.positive_definite)
-        shifted = sx.assume(positive + sx.diag(np.ones(n)), sx.positive_definite)
+        positive = stx.assume(op, stx.positive_definite)
+        shifted = stx.assume(positive + stx.diag(np.ones(n)), stx.positive_definite)
         for a, ref in ((positive, dense), (shifted, dense + np.eye(n))):
             queries = (
-                sx.solve(a, np.ones(n)),
-                sx.logdet(a),
-                sx.slogdet(a),
-                sx.diagonal(a),
-                sx.diagonal(sx.inv(a)),
-                sx.trace(sx.inv(a)),
-                sx.sample(a, np.array(5), count=2),
+                stx.solve(a, np.ones(n)),
+                stx.logdet(a),
+                stx.slogdet(a),
+                stx.diagonal(a),
+                stx.diagonal(stx.inv(a)),
+                stx.trace(stx.inv(a)),
+                stx.sample(a, np.array(5), count=2),
             )
             results = _hierarchical_compute(queries)
             assert all(x.ok for x in results)
@@ -493,17 +498,17 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
     args, dense = data(1, dtype)
     key = jax.random.key(42) if backend == "jax" else native(np.array(42), backend)
-    with sx.use_backend(backend):
-        op = sx.assume(builder(*native(args, backend)), sx.positive_definite)
+    with stx.use_backend(backend):
+        op = stx.assume(builder(*native(args, backend)), stx.positive_definite)
         rhs = native(np.ones(len(dense), dtype=dtype), backend)
         q = (
-            sx.solve(op, rhs),
-            sx.logdet(op),
-            sx.diagonal(sx.inv(op)),
-            sx.sample(op, key, count=12000),
-            sx.sample(sx.inv(op), key, count=12000),
+            stx.solve(op, rhs),
+            stx.logdet(op),
+            stx.diagonal(stx.inv(op)),
+            stx.sample(op, key, count=12000),
+            stx.sample(stx.inv(op), key, count=12000),
         )
-        planned = sx.plan(q, limits=sx.Limits(form=0))
+        planned = stx.plan(q, limits=stx.Limits(form=0))
         text = planned.explain()
         assert "column_loop" not in text
         results = planned(q)
@@ -530,7 +535,7 @@ def test_selected_derivative(kind, backend, complex_values):
         import jax.numpy as xp
     else:
         xp = pytest.importorskip("torch")
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         d = native(np.array([[3.0, 0.2], [0.2, 2.0]]), backend)
         v = native(np.array([[0.1], [0.3]]) + (0.07j if complex_values else 0), backend)
         u = native(np.array([[0.2], [-0.1]]) + (0.04j if complex_values else 0), backend)
@@ -539,12 +544,12 @@ def test_selected_derivative(kind, backend, complex_values):
 
         def function(u):
             if kind == "hodlr":
-                op = hodlr((d, d), (((u, v),),), sx.positive_definite)
+                op = hodlr((d, d), (((u, v),),), stx.positive_definite)
             else:
                 op = hss((d, d), (u, v), None, ((native(np.ones((1, 1)), backend),),))
                 if kind == "hss":
-                    op = sx.assume(op, sx.positive_definite)
-            return _hierarchical_compute(sx.diagonal(sx.inv(op))).value.real.sum()
+                    op = stx.assume(op, stx.positive_definite)
+            return _hierarchical_compute(stx.diagonal(stx.inv(op))).value.real.sum()
 
         def reference(u):
             upper = u @ v.conj().T
@@ -575,16 +580,16 @@ def test_selected_derivative(kind, backend, complex_values):
 def test_hss_false_pd_promise(backend):
     if backend == "torch":
         pytest.importorskip("torch")
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         d = native(-np.eye(3), backend)
         u = native(np.ones((3, 1)), backend)
         b = native(np.zeros((1, 1)), backend)
-        op = sx.assume(hss((d, d), (u, u), None, ((b,),)), sx.positive_definite)
+        op = stx.assume(hss((d, d), (u, u), None, ((b,),)), stx.positive_definite)
         key = jax.random.key(0) if backend == "jax" else native(np.array(0), backend)
         for result in _hierarchical_compute(
-            (sx.logdet(op), sx.diagonal(sx.inv(op)), sx.sample(op, key))
+            (stx.logdet(op), stx.diagonal(stx.inv(op)), stx.sample(op, key))
         ):
-            assert int(host(result.status)) in (sx.Status.VIOLATED, sx.Status.UNRESOLVED)
+            assert int(host(result.status)) in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
             assert np.isnan(host(result.value)).all()
 
 
@@ -605,7 +610,7 @@ def test_matrix_free_compression_determinism(kind, backend):
         + phase[:, None] * np.exp(-abs(x[:, None] - x[None, :]) / 5) * phase.conj()[None, :]
     )
     builder = hodlr_compress if kind == "hodlr" else hss_compress
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         matrix = native(dense, backend)
         key = jax.random.key(9) if backend == "jax" else native(np.array(9), backend)
         calls = []
@@ -615,7 +620,7 @@ def test_matrix_free_compression_determinism(kind, backend):
             assert len(x.shape) == 1 or x.shape[1] < n
             return matrix @ x
 
-        op = sx.linear(action, (n, n), np.complex128, sx.hermitian, adjoint=action)
+        op = stx.linear(action, (n, n), np.complex128, stx.hermitian, adjoint=action)
         first = builder(op, splits=(6, 6, 6), rank=2, key=key, oversampling=2)
         second = builder(op, splits=(6, 6, 6), rank=2, key=key, oversampling=2)
         identity = native(np.eye(n, dtype=complex), backend)
@@ -630,25 +635,25 @@ def test_matrix_free_compression_determinism(kind, backend):
 def test_shared_factor_and_cost_scaling(kind):
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
     costs = []
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         for depth in (3, 4):
             args, dense = data(depth, np.float64, leaf_size=6)
-            op = sx.assume(builder(*args), sx.positive_definite)
-            base = (sx.solve(op, np.ones(len(dense))), sx.logdet(op))
+            op = stx.assume(builder(*args), stx.positive_definite)
+            base = (stx.solve(op, np.ones(len(dense))), stx.logdet(op))
             joint = (
                 *base,
-                sx.diagonal(sx.inv(op)),
-                sx.trace(sx.inv(op)),
-                sx.sample(op, np.array(4)),
+                stx.diagonal(stx.inv(op)),
+                stx.trace(stx.inv(op)),
+                stx.sample(op, np.array(4)),
             )
-            base_plan = sx.plan(base, limits=sx.Limits(form=0))
-            joint_plan = sx.plan(joint, limits=sx.Limits(form=0))
+            base_plan = stx.plan(base, limits=stx.Limits(form=0))
+            joint_plan = stx.plan(joint, limits=stx.Limits(form=0))
             for primitive in ("cholesky", "qr", "lu"):
                 assert sum(i.op == primitive for i in base_plan.program.body) == sum(
                     i.op == primitive for i in joint_plan.program.body
                 )
-            assert "column_loop" not in sx.explain(joint, limits=sx.Limits(form=0))
-            cost = sx.cost(joint, limits=sx.Limits(form=0))
+            assert "column_loop" not in stx.explain(joint, limits=stx.Limits(form=0))
+            cost = stx.cost(joint, limits=stx.Limits(form=0))
             total = sum(part.flops for part in (cost.factor, *cost.queries.values(), cost.checks))
             costs.append(total)
             assert total < len(dense) ** 3
@@ -667,12 +672,12 @@ def test_general_unbalanced_hss(count):
     u = (rng.normal(size=(n, 2)) + 1j * rng.normal(size=(n, 2))) / 20
     v = (rng.normal(size=(n, 2)) + 1j * rng.normal(size=(n, 2))) / 20
     dense = 3 * np.eye(n) + u @ v.conj().T
-    with sx.use_backend("numpy"):
-        op = hss_compress(sx.dense(dense), splits=(6,) * count, rank=2, key=np.array(8))
+    with stx.use_backend("numpy"):
+        op = hss_compress(stx.dense(dense), splits=(6,) * count, rank=2, key=np.array(8))
         np.testing.assert_allclose(op.matvec(np.eye(n)), dense, atol=1e-11)
         for a, matrix in ((op, dense), (op.T, dense.T), (op.H, dense.conj().T)):
             diagonal, trace, solve = _hierarchical_compute(
-                (sx.diagonal(sx.inv(a)), sx.trace(sx.inv(a)), sx.solve(a, np.ones(n)))
+                (stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a)), stx.solve(a, np.ones(n)))
             )
             assert diagonal.ok and trace.ok and solve.ok
             inverse = np.linalg.inv(matrix)
@@ -725,7 +730,7 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
         upper = u @ v.conj().T
         dense = np.block([[left, upper], [upper.conj().T, right]])
         if kind == "hodlr":
-            operator = hodlr((left, right), (((u, v),),), sx.positive_definite)
+            operator = hodlr((left, right), (((u, v),),), stx.positive_definite)
         else:
             operator = hss(
                 (left, right),
@@ -734,13 +739,13 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
                 ((np.ones((1, 1)),),),
                 (),
                 None,
-                sx.positive_definite,
+                stx.positive_definite,
             )
         rhs = np.arange(1.0, 5.0) if columns is None else np.arange(1.0, 9.0).reshape(4, 2)
         if complex_entries:
             rhs = rhs + 0.3j
-        queries = (sx.solve(operator, rhs), sx.logdet(operator), sx.slogdet(operator))
-        planned = sx.plan(queries, limits=sx.Limits(form=0))
+        queries = (stx.solve(operator, rhs), stx.logdet(operator), stx.slogdet(operator))
+        planned = stx.plan(queries, limits=stx.Limits(form=0))
         assert (
             "hodlr_cholesky" in planned.explain()
             if kind == "hodlr"

@@ -9,26 +9,26 @@ twice. [How it works](../concepts/how-it-works.md) explains how the planner sear
 
 Two operators with the same structure and promises get the same plan, whatever their
 entries. A different promise is a different structure. The plan is cached, so
-`sx.compute` inside `jax.jit` or a loop plans once.
+`stx.compute` inside `jax.jit` or a loop plans once.
 
 ```python
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 n = 100
 
 
 def gram(seed, *properties):
     G = np.random.default_rng(seed).standard_normal((n, n))
-    return sx.dense(G @ G.T + n * np.eye(n), *properties)
+    return stx.dense(G @ G.T + n * np.eye(n), *properties)
 
 
 y = jnp.ones(n)
-first = sx.plan(sx.solve(gram(1, sx.positive_definite), y))
-second = sx.plan(sx.solve(gram(2, sx.positive_definite), y))
-unpromised = sx.plan(sx.solve(gram(1), y))
+first = stx.plan(stx.solve(gram(1, stx.positive_definite), y))
+second = stx.plan(stx.solve(gram(2, stx.positive_definite), y))
+unpromised = stx.plan(stx.solve(gram(1), y))
 print(first is second, first is unpromised)
 print(first.explain(brief=True))
 print(unpromised.explain(brief=True))
@@ -57,27 +57,27 @@ It never inspects the matrix to find out that it is positive definite.
 ### Starting from an array
 
 The planner never reads entries, so it cannot discover structure in a matrix you
-already have. `sx.diagnose_structure(array)` can: it inspects a concrete 2D array once,
+already have. `stx.diagnose_structure(array)` can: it inspects a concrete 2D array once,
 reports the properties it observes, and suggests builders and promises. It is a hint for
 you to check, not an input to the planner.
 
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 n = 6
 a = 4 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-print(sx.diagnose_structure(a))
+print(stx.diagnose_structure(a))
 ```
 
 ```text
 StructureReport(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
 Observed: symmetric, hermitian, positive_definite
 Suggestions (check before promising):
-  sx.toeplitz(..., sx.positive_definite)
-  sx.banded(..., ..., sx.positive_definite)
-  sx.dense(..., sx.positive_definite)
+  stx.toeplitz(..., stx.positive_definite)
+  stx.banded(..., ..., stx.positive_definite)
+  stx.dense(..., stx.positive_definite)
 ```
 
 Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
@@ -87,7 +87,7 @@ observation.
 
 ## Derivative plans and column loops
 
-Pass `derivative="reverse"` or `derivative="forward"` to `sx.explain`, `sx.cost`,
+Pass `derivative="reverse"` or `derivative="forward"` to `stx.explain`, `stx.cost`,
 `Plan.explain`, or `Plan.cost` to compile and inspect derivative work before running
 any arrays. Reports separate primal and derivative work and identify retained factors
 and contractions. Reverse arithmetic uses a conservative three-times estimate for
@@ -106,20 +106,20 @@ terms together. Reordering a sum therefore does not change which subset is chose
 
 `plan.explain()` prints the rule tree, then each rule's statement and source, then the
 promises: those the plan verifies as a side effect of its own work, and those it relies
-on unverified. The cost table comes last. `sx.explain(queries, names={...})` labels
+on unverified. The cost table comes last. `stx.explain(queries, names={...})` labels
 operands by your names instead of their paths.
 
 ```python
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 n = 100
 G = np.random.default_rng(0).standard_normal((n, n))
-K = sx.dense(G @ G.T + n * np.eye(n), sx.positive_definite)
+K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y = jnp.ones(n)
-print(sx.explain((sx.solve(K, y), sx.logdet(K)), names={K: "K"}))
+print(stx.explain((stx.solve(K, y), stx.logdet(K)), names={K: "K"}))
 ```
 
 ```text
@@ -159,26 +159,26 @@ refute it; the plan reads only the lower triangle, so Hermitian symmetry is reli
 
 ## Cost before it runs
 
-`sx.cost` evaluates the plan's program symbolically. Name the sizes of stored operands
+`stx.cost` evaluates the plan's program symbolically. Name the sizes of stored operands
 to get a formula in those names; `plan.cost()` gives the same table in numbers.
 
 ```python
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 rng = np.random.default_rng(0)
 m, n = 40, 64
 G = rng.standard_normal((m, m))
-A = sx.dense(G @ G.T + m * np.eye(m), sx.positive_definite)
+A = stx.dense(G @ G.T + m * np.eye(m), stx.positive_definite)
 c = np.zeros(n)
 c[[0, 1, -1]] = 3.0, -1.0, -1.0
-C = sx.circulant(c, sx.positive_definite)
-K = sx.kron(A, C)
-queries = (sx.solve(K, jnp.ones(m * n)), sx.logdet(K))
-print(sx.cost(queries, names={A: "m", C: "n"}))
-print(sx.plan(queries).cost())
+C = stx.circulant(c, stx.positive_definite)
+K = stx.kron(A, C)
+queries = (stx.solve(K, jnp.ones(m * n)), stx.logdet(K))
+print(stx.cost(queries, names={A: "m", C: "n"}))
+print(stx.plan(queries).cost())
 ```
 
 ```text
@@ -203,7 +203,7 @@ pair with the highest flop count (breaking ties by stored entries), or `None` fo
 empty plan.
 
 Some convenience builders compute their representation when you call them, before
-any plan exists: `sx.convolve`, for example, transforms its kernel once. That work is
+any plan exists: `stx.convolve`, for example, transforms its kernel once. That work is
 not part of the plan's cost.
 
 ### Ranking by estimated time
@@ -222,7 +222,7 @@ views have zero depth. Arithmetic is partitioned into immutable `kernel_flops` p
 `TargetProfile.kernel_rates` supplies rates for GEMM, GEMV, FFT, TRSM and elementwise
 work, falling back to `flops_per_second` for other classes.
 
-`sx.calibrate_target(device="cpu")` measures deterministic GEMM, GEMV, FFT, triangular
+`stx.calibrate_target(device="cpu")` measures deterministic GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch workloads. It warms up and synchronizes each operation
 and returns immutable device/dtype metadata. An omitted device uses the backend's
 active default. PyTorch also accepts `"cuda:0"` or `torch.device(...)`; JAX accepts a
@@ -232,14 +232,14 @@ never changes the backend, its device, or a global planner setting.
 ```python
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
-K = sx.diag(jnp.arange(1.0, 9.0, dtype=jnp.float32), sx.positive_definite)
-query = sx.solve(K, jnp.ones(8, dtype=jnp.float32))
+K = stx.diag(jnp.arange(1.0, 9.0, dtype=jnp.float32), stx.positive_definite)
+query = stx.solve(K, jnp.ones(8, dtype=jnp.float32))
 
-measured = sx.plan(query, limits=sx.Limits(target=sx.calibrate_target()))
-target = sx.TargetProfile("gpu", flops_per_second=1e13, bytes_per_second=1e12)
-plan = sx.plan(query, limits=sx.Limits(target=target))
+measured = stx.plan(query, limits=stx.Limits(target=stx.calibrate_target()))
+target = stx.TargetProfile("gpu", flops_per_second=1e13, bytes_per_second=1e12)
+plan = stx.plan(query, limits=stx.Limits(target=target))
 print([line for line in plan.explain().splitlines() if line.startswith("objective")])
 ```
 
@@ -254,7 +254,7 @@ before. To rank with a cost model of your own, see
 
 ### Explicit measurement-based tuning
 
-`sx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+`stx.plan(query, tune=True)` measures the top feasible candidate policies on the input
 arrays' active backend and device, then selects the smallest synchronized median.
 `tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
 controls repetitions after warmup (default 5). Every candidate must satisfy `Limits`
@@ -274,11 +274,11 @@ than inferred from the whole-program measurement. Neither record retains input a
 
 ## Limits
 
-`sx.Limits` caps what a plan may use.
+`stx.Limits` caps what a plan may use.
 
 | Field | Meaning |
 |---|---|
-| `form` | The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array (`sx.to_dense` defaults to 1,000,000 entries when `limits` is omitted). |
+| `form` | The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array (`stx.to_dense` defaults to 1,000,000 entries when `limits` is omitted). |
 | `flops` | The plan's flop count, evaluated at the input sizes |
 | `memory` | The plan's stored entries, evaluated at the input sizes |
 | `budget` | Maximum count in each search stage: expanded goals, proposed fusions, extraction assignments and candidate policies checked against work limits |
@@ -292,15 +292,15 @@ admit the plan.
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 n = 100
 G = np.random.default_rng(0).standard_normal((n, n))
-K = sx.dense(G @ G.T + n * np.eye(n), sx.positive_definite)
-queries = (sx.solve(K, jnp.ones(n)), sx.logdet(K))
+K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
+queries = (stx.solve(K, jnp.ones(n)), stx.logdet(K))
 try:
-    sx.plan(queries, limits=sx.Limits(flops=100_000), names={K: "K"})
-except sx.PlanningError as error:
+    stx.plan(queries, limits=stx.Limits(flops=100_000), names={K: "K"})
+except stx.PlanningError as error:
     print(error)
 ```
 
@@ -308,12 +308,12 @@ except sx.PlanningError as error:
 cannot answer  solve(K, y), logdet(K)
   at       K
   missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 17 input[1].shape[0] + 71 = 447404.3333333333, limit 100000
-  options  limits=sx.Limits(flops=447405)
+  options  limits=stx.Limits(flops=447405)
 ```
 
 The `missing` line gives the cost as a formula and its value. `input[i]` is the `i`-th
 array the queries read, in order of appearance: here `input[0]` is the matrix of `K` and
-`input[1]` is the right-hand side. `sx.cost` with `names=` gives the same formula in your
+`input[1]` is the right-hand side. `stx.cost` with `names=` gives the same formula in your
 own names.
 
 ## When there is no plan
@@ -327,17 +327,17 @@ option it lists has been tried.
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 m = 20
 T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
 L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
 rows, cols = np.nonzero(L)
-A = sx.sparse(L[rows, cols], rows, cols, L.shape)
+A = stx.sparse(L[rows, cols], rows, cols, L.shape)
 b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
 try:
-    sx.plan(sx.solve(A, b), names={A: "A"})
-except sx.PlanningError as error:
+    stx.plan(stx.solve(A, b), names={A: "A"})
+except stx.PlanningError as error:
     print(error)
 ```
 
@@ -345,16 +345,16 @@ except sx.PlanningError as error:
 cannot answer  solve(A, y)
   at       A
   missing  lu: forming the matrix needs 160000 entries; the limit is 1920
-  options  limits=sx.Limits(form=160000)
-           sx.solve(A, y, method=sx.BiCGSTAB())
-           sx.assume(A, sx.positive_definite) with method=sx.Chebyshev()
-           sx.assume(A, sx.positive_definite) with method=sx.FlexibleCG()
-           sx.solve(A, y, method=sx.FlexibleGMRES())
-           sx.assume(A, sx.positive_definite) with method=sx.BlockCG()
-           sx.solve(A, y, method=sx.BlockGMRES())
-           sx.assume(A, sx.positive_definite) with method=sx.CG()
-           sx.assume(A, sx.hermitian) with method=sx.MINRES()
-           sx.solve(A, y, method=sx.GMRES())
+  options  limits=stx.Limits(form=160000)
+           stx.solve(A, y, method=stx.BiCGSTAB())
+           stx.assume(A, stx.positive_definite) with method=stx.Chebyshev()
+           stx.assume(A, stx.positive_definite) with method=stx.FlexibleCG()
+           stx.solve(A, y, method=stx.FlexibleGMRES())
+           stx.assume(A, stx.positive_definite) with method=stx.BlockCG()
+           stx.solve(A, y, method=stx.BlockGMRES())
+           stx.assume(A, stx.positive_definite) with method=stx.CG()
+           stx.assume(A, stx.hermitian) with method=stx.MINRES()
+           stx.solve(A, y, method=stx.GMRES())
 ```
 
 The second option promises that $A$ is positive definite, which a graph Laplacian plus
@@ -365,16 +365,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 m = 20
 T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
 L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
 rows, cols = np.nonzero(L)
-A = sx.assume(sx.sparse(L[rows, cols], rows, cols, L.shape), sx.positive_definite)
+A = stx.assume(stx.sparse(L[rows, cols], rows, cols, L.shape), stx.positive_definite)
 b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
-x = sx.compute(sx.solve(A, b, method=sx.CG(rtol=1e-10)))
+x = stx.compute(stx.solve(A, b, method=stx.CG(rtol=1e-10)))
 
 np.testing.assert_allclose(x.value, np.linalg.solve(L, b), rtol=1e-7)
 print(x.status_name)
@@ -384,52 +384,52 @@ print(x.status_name)
 OK
 ```
 
-For a fixed sparsity pattern, `sx.static_sparse` gives a sparse Cholesky factorization
+For a fixed sparsity pattern, `stx.static_sparse` gives a sparse Cholesky factorization
 instead; see the [sparse matrices example](../examples/sparse-matrices.md) and
 [SciPy sparse matrices](frameworks-and-backends.md#scipy-sparse-matrices).
 
 ## Finding and reusing repeated work
 
-A plan shares work only among the queries passed to one `sx.compute`. Queries made
+A plan shares work only among the queries passed to one `stx.compute`. Queries made
 later on the same values factor again unless you keep the factorization. Two tools
 help:
 
-- `with sx.inspect() as report:` records every plan that runs inside the block.
+- `with stx.inspect() as report:` records every plan that runs inside the block.
   `report.duplicate_factorizations` lists the factorizations of the same arrays that ran
   more than once, each with a remedy, and `print(report)` lists every call with its
   location, its cost and the promises it relied on.
-- `sx.factor(K, serve=...)` factors once and returns an operator that holds the factors.
+- `stx.factor(K, serve=...)` factors once and returns an operator that holds the factors.
 
 ```python
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 n = 200
 G = rng.standard_normal((n, n))
-K = sx.dense(G @ G.T + n * np.eye(n), sx.positive_definite)
+K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y1, y2 = jnp.asarray(rng.standard_normal((2, n)))
 
-with sx.inspect() as report:
-    sx.compute(sx.solve(K, y1))
-    sx.compute(sx.solve(K, y2))
+with stx.inspect() as report:
+    stx.compute(stx.solve(K, y1))
+    stx.compute(stx.solve(K, y2))
 for repeat in report.duplicate_factorizations:
     print(repeat.form, len(repeat.locations), repeat.remedy)
 
-F = sx.factor(K, serve=(sx.solve, sx.logdet))
-with sx.inspect() as report:
-    x1 = sx.compute(sx.solve(F, y1))
-    x2, logdet = sx.compute((sx.solve(F, y2), sx.logdet(F)))
+F = stx.factor(K, serve=(stx.solve, stx.logdet))
+with stx.inspect() as report:
+    x1 = stx.compute(stx.solve(F, y1))
+    x2, logdet = stx.compute((stx.solve(F, y2), stx.logdet(F)))
 print(len(report.duplicate_factorizations))
-print(sx.plan(sx.solve(F, y1)).explain(brief=True))
+print(stx.plan(stx.solve(F, y1)).explain(brief=True))
 ```
 
 ```text
-root 2 Combine in one sx.compute((q1, q2)) or reuse F = sx.factor(K, serve=...).
+root 2 Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, serve=...).
 0
 solve(K, y)
   apply_product  (K)
@@ -437,7 +437,7 @@ solve(K, y)
     solve_triangular  (within K)
 ```
 
-`F` is an operator like any other. `F + sx.low_rank(U)` is solved by the Woodbury
+`F` is an operator like any other. `F + stx.low_rank(U)` is solved by the Woodbury
 identity around the kept factor, and solves on `F` still measure their backward error
 against `K` as written.
 
@@ -452,17 +452,17 @@ on the operator as written.
 import jax
 import jax.numpy as jnp
 
-import structax as sx
+import structax as stx
 
 d = jnp.linspace(2.0, 3.0, 64)
-K = sx.diag(d, sx.positive_definite)
+K = stx.diag(d, stx.positive_definite)
 b = jnp.ones_like(d)
-cg = sx.CG.from_spectrum(K, (2.0, 3.0), rtol=1e-5)
+cg = stx.CG.from_spectrum(K, (2.0, 3.0), rtol=1e-5)
 queries = (
-    sx.solve(K, b, method=cg),
-    sx.logdet(K, method=sx.SLQ(probes=8, steps=12), key=jax.random.key(0)),
+    stx.solve(K, b, method=cg),
+    stx.logdet(K, method=stx.SLQ(probes=8, steps=12), key=jax.random.key(0)),
 )
-solution, logdet = sx.compute(queries, limits=sx.Limits(form=0))
+solution, logdet = stx.compute(queries, limits=stx.Limits(form=0))
 residual = jnp.linalg.norm(b - d * solution.value) / jnp.linalg.norm(b)
 print(solution.status_name, logdet.status_name, bool(residual <= cg.rtol))
 ```
@@ -471,7 +471,7 @@ print(solution.status_name, logdet.status_name, bool(residual <= cg.rtol))
 OK OK True
 ```
 
-CG solves and SLQ estimates on the same operator in one `sx.compute` share their products
+CG solves and SLQ estimates on the same operator in one `stx.compute` share their products
 with the operator. Each keeps its own preconditioner, stopping test and probes, and when
 their budgets differ the longer recurrence finishes on its own. Sharing stores several
 Lanczos bases at once; a `memory` limit makes the planner choose independent calls that
@@ -480,4 +480,4 @@ reports the standard error across probes, and finite Lanczos quadrature can add 
 even when every probe agrees.
 
 Rule authors can declare their own shared computations and offer methods to
-`sx.Approx`; see [Extending Structax](extending.md).
+`stx.Approx`; see [Extending Structax](extending.md).

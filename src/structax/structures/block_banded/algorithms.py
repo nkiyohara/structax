@@ -14,6 +14,7 @@ from ...kernels.scans import (
     semiseparable_scan,
     structured_bidiagonal_scan,
 )
+from ...methods import CyclicReduction
 from ...operators import (
     Array,
     Banded,
@@ -39,7 +40,6 @@ from .operators import (
     BandedQ,
     BlockBanded,
     BlockBidiagonal,
-    CyclicReduction,
     _adjoint,
     _band_length,
     _cast,

@@ -13,9 +13,9 @@ and every one of them comes from the same Cholesky factor of $P$. Ask for them i
 call and Structax factors $P$ once, reads the variances off the factor by selected
 inversion, and never forms $P^{-1}$.
 
-**You'll use:** `sx.banded`, the queries `sx.solve`, `sx.diagonal(sx.inv(...))`,
-`sx.sample` and `sx.logdet` ([Operators and queries](../guide/operators-and-queries.md)),
-shared factors in `sx.explain` ([Planning and limits](../guide/planning-and-limits.md)),
+**You'll use:** `stx.banded`, the queries `stx.solve`, `stx.diagonal(stx.inv(...))`,
+`stx.sample` and `stx.logdet` ([Operators and queries](../guide/operators-and-queries.md)),
+shared factors in `stx.explain` ([Planning and limits](../guide/planning-and-limits.md)),
 and `structax.implicit.minimize` ([Derivatives](../guide/derivatives.md)).
 
 ## A smoothing spline in precision form
@@ -29,7 +29,7 @@ $P$ is pentadiagonal.
 import jax
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -43,15 +43,20 @@ w = observed / sigma**2
 d0 = tau * np.r_[1, 5, np.full(n - 4, 6), 5, 1] + w
 d1 = tau * np.r_[-2, np.full(n - 3, -4), -2]
 d2 = tau * np.ones(n - 2)
-P = sx.banded((d2, d1, d0, d1, d2), (-2, -1, 0, 1, 2), sx.positive_definite)
+P = stx.banded((d2, d1, d0, d1, d2), (-2, -1, 0, 1, 2), stx.positive_definite)
 b = w * y
 key = jax.random.key(0)
 
-queries = sx.solve(P, b), sx.diagonal(sx.inv(P)), sx.sample(sx.inv(P), key, count=3), sx.logdet(P)
-results = sx.compute(queries, limits=sx.Limits(form=0))
+queries = (
+    stx.solve(P, b),
+    stx.diagonal(stx.inv(P)),
+    stx.sample(stx.inv(P), key, count=3),
+    stx.logdet(P),
+)
+results = stx.compute(queries, limits=stx.Limits(form=0))
 mean, variance, centered, logdet = (result.unwrap() for result in results)
 draws = mean[:, None] + centered
-print(sx.explain(queries, names={P: "P"}, limits=sx.Limits(form=0), brief=True))
+print(stx.explain(queries, names={P: "P"}, limits=stx.Limits(form=0), brief=True))
 ```
 
 ```text
@@ -130,7 +135,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-import structax as sx
+import structax as stx
 from structax.implicit import minimize
 
 jax.config.update("jax_enable_x64", True)
@@ -142,7 +147,7 @@ main, off = jnp.full(n, 2.05), jnp.full(n - 1, -1.0)  # the prior precision Q
 
 
 def precision(diagonal):
-    return sx.banded((off, diagonal, off), (-1, 0, 1), sx.positive_definite)
+    return stx.banded((off, diagonal, off), (-1, 0, 1), stx.positive_definite)
 
 
 def objective(z, y):
@@ -155,12 +160,17 @@ def hessian(z, y):
     return precision(main + p * (1 - p))
 
 
-limits = sx.Limits(form=0)
+limits = stx.Limits(form=0)
 mode = minimize(objective, jnp.zeros(n), y, hessian=hessian, limits=limits).unwrap()
 Q, P = precision(main), hessian(mode, y)
 key = jax.random.key(4)
-queries = sx.diagonal(sx.inv(P)), sx.sample(sx.inv(P), key, count=3), sx.logdet(P), sx.logdet(Q)
-variance, centered, logdet_p, logdet_q = (r.unwrap() for r in sx.compute(queries, limits=limits))
+queries = (
+    stx.diagonal(stx.inv(P)),
+    stx.sample(stx.inv(P), key, count=3),
+    stx.logdet(P),
+    stx.logdet(Q),
+)
+variance, centered, logdet_p, logdet_q = (r.unwrap() for r in stx.compute(queries, limits=limits))
 log_evidence = -objective(mode, y) + (logdet_q - logdet_p) / 2
 draws = mode[:, None] + centered
 print(f"log evidence ≈ {log_evidence:.4f}")

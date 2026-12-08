@@ -20,8 +20,8 @@ K is n × n, but Structax works with the m × m core I + Φ̃ᵀΦ̃ through the
 identity and the matrix determinant lemma, at O(n m²) cost, and differentiates both
 terms with further solves on that core rather than through the factorization.
 
-**You will use:** `sx.identity` and `sx.low_rank`, `sx.solve` and `sx.logdet` in one
-`sx.compute`, inside `jax.value_and_grad` or `torch.autograd`, and the NumPy backend.
+**You will use:** `stx.identity` and `stx.low_rank`, `stx.solve` and `stx.logdet` in one
+`stx.compute`, inside `jax.value_and_grad` or `torch.autograd`, and the NumPy backend.
 
 === "JAX"
 
@@ -31,7 +31,7 @@ terms with further solves on that core rather than through the factorization.
     import numpy as np
     from scipy.optimize import minimize
 
-    import structax as sx
+    import structax as stx
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(0)
@@ -44,8 +44,8 @@ terms with further solves on that core rather than through the factorization.
     def nll(log_hypers):
         lengthscale, amplitude, noise = jnp.exp(log_hypers)
         Phi = amplitude * jnp.sqrt(2 / m) * jnp.cos(jnp.outer(x / lengthscale, w) + b)
-        K = sx.identity(n) + sx.low_rank(Phi / noise)
-        alpha, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+        K = stx.identity(n) + stx.low_rank(Phi / noise)
+        alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
         normalizer = n * jnp.log(2 * jnp.pi * noise**2)
         return (y @ alpha.value / noise**2 + logdet.value + normalizer) / 2
 
@@ -89,7 +89,7 @@ terms with further solves on that core rather than through the factorization.
     import numpy as np
     import torch
 
-    import structax as sx
+    import structax as stx
 
     rng = np.random.default_rng(0)
     n, m = 10_000, 64
@@ -102,8 +102,8 @@ terms with further solves on that core rather than through the factorization.
     def nll(log_hypers):
         lengthscale, amplitude, noise = log_hypers.exp()
         Phi = amplitude * (2 / m) ** 0.5 * torch.cos(torch.outer(x / lengthscale, w) + b)
-        K = sx.identity(n) + sx.low_rank(Phi / noise)
-        alpha, logdet = sx.compute((sx.solve(K, y), sx.logdet(K)))
+        K = stx.identity(n) + stx.low_rank(Phi / noise)
+        alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
         normalizer = n * torch.log(2 * torch.pi * noise**2)
         return (y @ alpha.value / noise**2 + logdet.value + normalizer) / 2
 
@@ -153,7 +153,7 @@ terms with further solves on that core rather than through the factorization.
     ```python
     import numpy as np
 
-    import structax as sx
+    import structax as stx
 
     rng = np.random.default_rng(0)
     n, m = 10_000, 64
@@ -164,8 +164,8 @@ terms with further solves on that core rather than through the factorization.
 
     def nll(lengthscale, amplitude, noise):
         Phi = amplitude * np.sqrt(2 / m) * np.cos(np.outer(x / lengthscale, w) + b)
-        K = sx.identity(n) + sx.low_rank(Phi / noise)
-        alpha, logdet = sx.unwrap(sx.compute((sx.solve(K, y), sx.logdet(K))))
+        K = stx.identity(n) + stx.low_rank(Phi / noise)
+        alpha, logdet = stx.unwrap(stx.compute((stx.solve(K, y), stx.logdet(K))))
         return (y @ alpha / noise**2 + logdet + n * np.log(2 * np.pi * noise**2)) / 2
 
 
@@ -175,7 +175,7 @@ terms with further solves on that core rather than through the factorization.
         for amplitude in (0.5, 1.0)
         for noise in (0.05, 0.1, 0.2)
     ]
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         values = [nll(*hypers) for hypers in grid]
     lengthscale, amplitude, noise = grid[int(np.argmin(values))]
     print(f"lengthscale {lengthscale:.2f}, amplitude {amplitude:.2f}, noise {noise:.3f}")
@@ -213,13 +213,13 @@ shapes shows it without any data:
 ```python
 import numpy as np
 
-import structax as sx
+import structax as stx
 
 n, m = 10_000, 64
-K = sx.identity(n) + sx.low_rank(np.zeros((n, m)))
-queries = (sx.solve(K, np.zeros(n)), sx.logdet(K))
-print(sx.explain(queries, names={K: "K"}, brief=True))
-print(sx.cost(queries))
+K = stx.identity(n) + stx.low_rank(np.zeros((n, m)))
+queries = (stx.solve(K, np.zeros(n)), stx.logdet(K))
+print(stx.explain(queries, names={K: "K"}, brief=True))
+print(stx.cost(queries))
 ```
 
 ```text
@@ -265,7 +265,7 @@ d log det K = tr(K⁻¹ dK), so no factorization is differentiated.
 
 The noise is factored out of K, so the identity carries no promise and the derivative
 reaches σ through Φ̃ alone. To write σ²I + ΦΦᵀ directly with a differentiated σ, use
-`sx.diag(jnp.full(n, noise**2), sx.positive_definite)`, not `noise**2 * sx.identity(n)`:
+`stx.diag(jnp.full(n, noise**2), stx.positive_definite)`, not `noise**2 * stx.identity(n)`:
 a traced scale carries no promise of definiteness, and the determinant lemma needs one.
 See [results and failures](../guide/results-and-failures.md).
 

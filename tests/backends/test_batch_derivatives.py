@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from support.batches import FAMILIES, close, problem
 
-import structax as sx
+import structax as stx
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -15,7 +15,7 @@ def test_joint_derivatives(backend, family):
     if backend == "torch":
         torch = pytest.importorskip("torch")
         torch.set_num_threads(1)
-    with jax.enable_x64(), sx.use_backend(backend):
+    with jax.enable_x64(), stx.use_backend(backend):
         inputs, _, queries, _ = problem(family, shape=(2,))
         if backend == "jax":
             arrays = tuple(map(jnp.asarray, inputs))
@@ -23,13 +23,13 @@ def test_joint_derivatives(backend, family):
             arrays = tuple(torch.tensor(a, requires_grad=True) for a in inputs)
 
         def actual(*args):
-            x, ld, diagonal = sx.compute(sx.batch(queries, *args))
+            x, ld, diagonal = stx.compute(stx.batch(queries, *args))
             return (x.value**2).sum() + ld.value.sum() + diagonal.value.sum()
 
         def loop(*args):
             total = 0
             for i in range(2):
-                x, ld, diagonal = sx.compute(queries(*(a[i] for a in args)))
+                x, ld, diagonal = stx.compute(queries(*(a[i] for a in args)))
                 total = total + (x.value**2).sum() + ld.value + diagonal.value.sum()
             return total
 
@@ -68,7 +68,7 @@ def test_joint_derivatives(backend, family):
 def test_shared_parameter_gradient(backend):
     if backend == "torch":
         torch = pytest.importorskip("torch")
-    with jax.enable_x64(), sx.use_backend(backend):
+    with jax.enable_x64(), stx.use_backend(backend):
         d, b = np.arange(2.0, 6), np.arange(24.0).reshape(2, 3, 4) / 10
         if backend == "jax":
             d, b = jnp.asarray(d), jnp.asarray(b)
@@ -76,8 +76,8 @@ def test_shared_parameter_gradient(backend):
             d, b = torch.tensor(d, requires_grad=True), torch.tensor(b)
 
         def objective(d):
-            query = sx.batch(lambda d, b: sx.solve(sx.diag(d), b), d, b, ndims=(0, 2))
-            return sx.compute(query).value.sum()
+            query = stx.batch(lambda d, b: stx.solve(stx.diag(d), b), d, b, ndims=(0, 2))
+            return stx.compute(query).value.sum()
 
         gradient = (
             jax.grad(objective)(d) if backend == "jax" else torch.autograd.grad(objective(d), d)[0]
@@ -89,11 +89,11 @@ def test_shared_parameter_gradient(backend):
 def test_empty_derivatives(backend):
     if backend == "torch":
         torch = pytest.importorskip("torch")
-    with jax.enable_x64(), sx.use_backend(backend):
+    with jax.enable_x64(), stx.use_backend(backend):
 
         def objective(d, b):
-            return sx.compute(
-                sx.batch(lambda d, b: sx.solve(sx.diag(d), b), d, b, ndims=(0, 1))
+            return stx.compute(
+                stx.batch(lambda d, b: stx.solve(stx.diag(d), b), d, b, ndims=(0, 1))
             ).value.sum()
 
         d, b = np.ones(4), np.empty((0, 4))
@@ -111,11 +111,11 @@ def test_empty_derivatives(backend):
 
 def test_torch_functional_forward():
     torch = pytest.importorskip("torch")
-    with sx.use_backend("torch"):
+    with stx.use_backend("torch"):
         d = torch.tensor([[2.0, 3], [4, 5]], dtype=torch.float64)
 
         def objective(d):
-            return sx.compute(sx.batch(lambda d: sx.logdet(sx.diag(d)), d)).value.sum()
+            return stx.compute(stx.batch(lambda d: stx.logdet(stx.diag(d)), d)).value.sum()
 
         with pytest.warns(RuntimeWarning, match="leading-batch forward mode"):
             _, tangent = torch.func.jvp(objective, (d,), (torch.ones_like(d),))
@@ -126,12 +126,14 @@ def test_torch_functional_forward():
 def test_failed_neighbor_gradient(backend):
     if backend == "torch":
         torch = pytest.importorskip("torch")
-    with jax.enable_x64(), sx.use_backend(backend):
+    with jax.enable_x64(), stx.use_backend(backend):
         d = np.array([[2.0, 3], [-1, 2], [4, 5]])
         d = jnp.asarray(d) if backend == "jax" else torch.tensor(d, requires_grad=True)
 
         def objective(d):
-            result = sx.compute(sx.batch(lambda d: sx.logdet(sx.diag(d, sx.positive_definite)), d))
+            result = stx.compute(
+                stx.batch(lambda d: stx.logdet(stx.diag(d, stx.positive_definite)), d)
+            )
             return result.value[0]
 
         gradient = (

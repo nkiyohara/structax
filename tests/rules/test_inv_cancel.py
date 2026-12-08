@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax.ir import Builder, Value
 from structax.operators import Factored, Inverse, Product, same
 from structax.planner.search import _Search
@@ -36,7 +36,7 @@ def arrays(complex_values=False):
     return a, b
 
 
-def expression(a, kind, inverse=sx.inv):
+def expression(a, kind, inverse=stx.inv):
     return {
         "inverse_left": lambda: inverse(a) @ a,
         "inverse_right": lambda: a @ inverse(a),
@@ -75,10 +75,10 @@ def test_dense_values_and_plan(backend, complex_values, kind):
     if backend == "torch":
         pytest.importorskip("torch")
     a, b = arrays(complex_values)
-    with sx.use_backend(backend):
-        operator = sx.dense(convert(backend, a), sx.invertible)
-        query = sx.apply(expression(operator, kind), convert(backend, b))
-        plan = sx.plan(query, rules=RULES)
+    with stx.use_backend(backend):
+        operator = stx.dense(convert(backend, a), stx.invertible)
+        query = stx.apply(expression(operator, kind), convert(backend, b))
+        plan = stx.plan(query, rules=RULES)
         answer = plan(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13, rtol=2e-13)
@@ -98,11 +98,11 @@ def test_dense_values_and_plan(backend, complex_values, kind):
 @pytest.mark.parametrize("canonical", [False, True])
 def test_triangular_root_uses_one_substitution(kind, canonical):
     a, b = arrays(True)
-    with sx.use_backend("numpy"):
-        operator = sx.assume(sx.triangular(a, lower=True), sx.invertible)
-        inverse = sx.inv if canonical else Inverse
-        query = sx.apply(expression(operator, kind, inverse), b)
-        plan = sx.plan(query, rules=RULES)
+    with stx.use_backend("numpy"):
+        operator = stx.assume(stx.triangular(a, lower=True), stx.invertible)
+        inverse = stx.inv if canonical else Inverse
+        query = stx.apply(expression(operator, kind, inverse), b)
+        plan = stx.plan(query, rules=RULES)
         answer = plan(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13)
@@ -120,11 +120,11 @@ def test_singular_factors_never_succeed(backend, complex_values, kind, promised,
         pytest.importorskip("torch")
     a, b = arrays(complex_values)
     a[-1] = 0
-    with sx.use_backend(backend):
-        operator = sx.dense(convert(backend, a), *((sx.invertible,) if promised else ()))
-        query = sx.apply(expression(operator, kind), convert(backend, b))
-        result = sx.compute(query, rules=RULES, check=check)
-    assert np.all(np.isin(result.status, [sx.Status.UNRESOLVED, sx.Status.VIOLATED]))
+    with stx.use_backend(backend):
+        operator = stx.dense(convert(backend, a), *((stx.invertible,) if promised else ()))
+        query = stx.apply(expression(operator, kind), convert(backend, b))
+        result = stx.compute(query, rules=RULES, check=check)
+    assert np.all(np.isin(result.status, [stx.Status.UNRESOLVED, stx.Status.VIOLATED]))
     assert not result.ok
 
 
@@ -137,8 +137,8 @@ def test_gradients(backend, complex_values, kind):
     b = convert(backend, b)
 
     def structured(x):
-        operator = sx.dense(x, sx.invertible)
-        value = sx.compute(sx.apply(expression(operator, kind), b), rules=RULES).value
+        operator = stx.dense(x, stx.invertible)
+        value = stx.compute(stx.apply(expression(operator, kind), b), rules=RULES).value
         return (value.conj() * value).real.sum()
 
     if backend == "jax":
@@ -159,7 +159,7 @@ def test_gradients(backend, complex_values, kind):
     else:
         torch = pytest.importorskip("torch")
         x = torch.tensor(a, requires_grad=True)
-        with sx.use_backend("torch"):
+        with stx.use_backend("torch"):
             result = structured(x)
         actual = torch.autograd.grad(result, x)[0]
         dense_value = reference(x, b, kind, torch)
@@ -169,12 +169,12 @@ def test_gradients(backend, complex_values, kind):
 
 def test_surrounding_factors_and_multiple_pairs():
     a, b = arrays(True)
-    with sx.use_backend("numpy"):
-        operator = sx.dense(a, sx.invertible)
-        left, right = sx.diag(np.arange(1.0, 5)), sx.diag(np.arange(2.0, 6))
-        product = left @ sx.inv(operator) @ operator @ operator @ sx.inv(operator) @ right
-        query = sx.apply(product, b)
-        plan = sx.plan(query, rules=RULES)
+    with stx.use_backend("numpy"):
+        operator = stx.dense(a, stx.invertible)
+        left, right = stx.diag(np.arange(1.0, 5)), stx.diag(np.arange(2.0, 6))
+        product = left @ stx.inv(operator) @ operator @ operator @ stx.inv(operator) @ right
+        query = stx.apply(product, b)
+        plan = stx.plan(query, rules=RULES)
         answer = plan(query)
     assert answer.ok
     np.testing.assert_allclose(
@@ -185,10 +185,10 @@ def test_surrounding_factors_and_multiple_pairs():
 
 def test_inferred_promise_and_general_operator():
     a, b = arrays()
-    with sx.use_backend("numpy"):
-        operator = sx.assume(sx.dense(a @ a.T) + sx.identity(4), sx.positive_definite)
-        query = sx.apply(sx.inv(operator) @ operator, b)
-        plan = sx.plan(query, rules=RULES)
+    with stx.use_backend("numpy"):
+        operator = stx.assume(stx.dense(a @ a.T) + stx.identity(4), stx.positive_definite)
+        query = stx.apply(stx.inv(operator) @ operator, b)
+        plan = stx.plan(query, rules=RULES)
         result = plan(query)
     assert result.ok
     np.testing.assert_allclose(result.value, b, atol=2e-13)
@@ -198,14 +198,14 @@ def test_inferred_promise_and_general_operator():
 def test_factored_equality_matches_without_array_comparisons():
     matrix = Value((4, 4), np.dtype("complex128"))
     status = Value((), np.dtype("int32"))
-    root = sx.dense(matrix, sx.invertible)
-    original = sx.dense(Value((4, 4), np.dtype("complex128")), sx.positive_definite)
+    root = stx.dense(matrix, stx.invertible)
+    original = stx.dense(Value((4, 4), np.dtype("complex128")), stx.positive_definite)
     factored = Factored(original, root @ root.H, status)
     product = Product((Inverse(factored), root))
     with Builder((matrix, status), properties=lambda a: infer(a, RULES)):
         rewritten = tuple(cancellation.cancel_inverse_root_factor.body(product))
     assert len(rewritten) == 1
-    assert same(rewritten[0].terms[0], sx.inv(root).H)
+    assert same(rewritten[0].terms[0], stx.inv(root).H)
     assert status in rewritten[0].weights[0].guards
 
 
@@ -214,7 +214,7 @@ def test_factored_equality_matches_without_array_comparisons():
 def test_lowrank_expansions_do_not_increase(k, monkeypatch):
     from support.lowrank import operator, problem
 
-    from structax.api import _compile
+    from structax.api.plan import _compile
 
     counts = []
     expand = _Search.expand
@@ -225,14 +225,14 @@ def test_lowrank_expansions_do_not_increase(k, monkeypatch):
 
     monkeypatch.setattr(_Search, "expand", counted)
     diagonal, factors, rhs = problem(30, k)
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         a = operator(diagonal, factors)
-        queries = sx.solve(a, rhs), sx.logdet(a)
-        for limits in (sx.Limits(), sx.Limits(form=k * k)):
+        queries = stx.solve(a, rhs), stx.logdet(a)
+        for limits in (stx.Limits(), stx.Limits(form=k * k)):
             for rules in (default_rules, RULES):
                 _compile.cache_clear()
                 counts.append(0)
-                plan = sx.plan(queries, rules=rules, limits=limits)
+                plan = stx.plan(queries, rules=rules, limits=limits)
                 solution, determinant = plan(queries)
                 assert solution.ok and determinant.ok
             assert counts[-1] == counts[-2] > 0
@@ -267,64 +267,66 @@ def test_retained_factored_root_cancels_in_plan():
     # Search currently guards only the copy inside the Factored coefficient,
     # so same() cannot see the retained equality when cancellation rules run.
     a, b = arrays()
-    with sx.use_backend("numpy"):
-        coefficient = sx.dense(a @ a.T, sx.positive_definite)
-        retained = sx.factor(coefficient)
+    with stx.use_backend("numpy"):
+        coefficient = stx.dense(a @ a.T, stx.positive_definite)
+        retained = stx.factor(coefficient)
         root = retained.form.factors[0]
-        query = sx.apply(sx.inv(retained) @ root, b)
-        plan = sx.plan(query, rules=RULES)
+        query = stx.apply(stx.inv(retained) @ root, b)
+        plan = stx.plan(query, rules=RULES)
         answer = plan(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan.program.body) == 1
 
 
-@pytest.mark.parametrize("status", [sx.Status.OK, sx.Status.VIOLATED, sx.Status.UNRESOLVED])
+@pytest.mark.parametrize("status", [stx.Status.OK, stx.Status.VIOLATED, stx.Status.UNRESOLVED])
 def test_factored_status_survives_queries(status):
     a, b = arrays()
-    with sx.use_backend("numpy"):
-        root = sx.assume(sx.triangular(a, lower=True), sx.invertible)
-        coefficient = sx.dense(a @ a.T, sx.positive_definite)
+    with stx.use_backend("numpy"):
+        root = stx.assume(stx.triangular(a, lower=True), stx.invertible)
+        coefficient = stx.dense(a @ a.T, stx.positive_definite)
         retained = Factored(coefficient, root @ root.H, np.asarray(status, dtype=np.int32))
-        query = sx.apply(sx.inv(retained) @ root, b)
-        answer = sx.compute(query, rules=RULES)
+        query = stx.apply(stx.inv(retained) @ root, b)
+        answer = stx.compute(query, rules=RULES)
     np.testing.assert_array_equal(answer.status, status)
-    if status == sx.Status.OK:
+    if status == stx.Status.OK:
         np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
 
 
 @pytest.mark.parametrize("kind", ["diagonal", "triangular", "permutation"])
 def test_runtime_certificates_keep_leaf_checks(kind):
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         if kind == "diagonal":
-            operator = sx.diag(np.array([1.0, 0.0]), sx.invertible)
+            operator = stx.diag(np.array([1.0, 0.0]), stx.invertible)
         elif kind == "triangular":
-            operator = sx.assume(sx.triangular(np.array([[1.0, 0.0], [2.0, 0.0]])), sx.invertible)
+            operator = stx.assume(
+                stx.triangular(np.array([[1.0, 0.0], [2.0, 0.0]])), stx.invertible
+            )
         else:
-            operator = sx.permutation(np.array([0, 0]))
-        query = sx.apply(Product((Inverse(operator), operator)), np.ones(2))
-        result = sx.compute(query, rules=RULES, check=False)
+            operator = stx.permutation(np.array([0, 0]))
+        query = stx.apply(Product((Inverse(operator), operator)), np.ones(2))
+        result = stx.compute(query, rules=RULES, check=False)
     assert not result.ok
 
 
 @pytest.mark.parametrize("unit", [False, True])
 def test_triangular_certificate_ignores_unused_storage(unit):
-    with sx.use_backend("numpy"):
+    with stx.use_backend("numpy"):
         a = np.array([[2.0, np.nan], [3.0, 4.0]])
         if unit:
             np.fill_diagonal(a, np.nan)
-        operator = sx.assume(sx.triangular(a, lower=True, unit=unit), sx.invertible)
-        query = sx.apply(sx.inv(operator) @ operator, np.ones(2))
-        result = sx.compute(query, rules=RULES, check=False)
+        operator = stx.assume(stx.triangular(a, lower=True, unit=unit), stx.invertible)
+        query = stx.apply(stx.inv(operator) @ operator, np.ones(2))
+        result = stx.compute(query, rules=RULES, check=False)
     assert result.ok
     np.testing.assert_allclose(result.value, np.ones(2))
 
 
 def test_matching_uses_shared_sources_and_requires_square_roots():
     dtype = np.dtype("float64")
-    left = sx.dense(Value((4, 4), dtype), sx.invertible)
-    unrelated = sx.dense(Value((4, 4), dtype), sx.invertible)
-    rectangular = sx.dense(Value((4, 2), dtype))
+    left = stx.dense(Value((4, 4), dtype), stx.invertible)
+    unrelated = stx.dense(Value((4, 4), dtype), stx.invertible)
+    rectangular = stx.dense(Value((4, 2), dtype))
     expressions = (
         Product((Inverse(left), unrelated)),
         Product((Inverse(left @ left.H), unrelated)),

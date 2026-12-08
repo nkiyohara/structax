@@ -9,20 +9,20 @@ import pytest
 from scipy import ndimage, signal
 from support.cases import representative_cases
 
-import structax as sx
+import structax as stx
 from structax import kernels
 from structax.operators import bounded
 from structax.structures import tiled
 from structax.structures.sparse_direct import StaticSparse
 from structax.structures.tiled import TiledKernel, convolve, tiled_kernel
 
-NO_FORM = sx.Limits(form=0)
+NO_FORM = stx.Limits(form=0)
 
-RULES = sx.rules.default_rules
+RULES = stx.rules.default_rules
 
 
 def plan(query):
-    return sx.plan(query, rules=RULES, limits=NO_FORM)
+    return stx.plan(query, rules=RULES, limits=NO_FORM)
 
 
 def value(query):
@@ -32,7 +32,7 @@ def value(query):
 
 
 def _offsets(operator):
-    return tuple(sx.diagonal(operator, offset) for offset in (-2, 0, 1, 20))
+    return tuple(stx.diagonal(operator, offset) for offset in (-2, 0, 1, 20))
 
 
 def _asymmetric(x, y, weight):
@@ -71,7 +71,7 @@ def test_tiled_actions_and_matched_diagonals(tile_size, shape):
             assert answer.ok
             np.testing.assert_array_equal(answer.value, np.diagonal(dense, query.offset))
         if m == n:
-            q = sx.trace(a)
+            q = stx.trace(a)
             assert {r.name for r in plan(q).rules_used} & {
                 "trace_from_diagonal",
                 "trace_tiled_kernel",
@@ -98,11 +98,11 @@ def test_kernel_calls_stay_tiled_and_diagonal_uses_single_pairs():
     assert p is plan(changed)
     assert p.cost() == plan(changed).cost()
     np.testing.assert_allclose(p(q).value, (x[:, None] * y) @ q.vector)
-    apply = jax.jit(lambda op, b: sx.compute(op @ b, rules=RULES, limits=NO_FORM).value)
+    apply = jax.jit(lambda op, b: stx.compute(op @ b, rules=RULES, limits=NO_FORM).value)
     np.testing.assert_allclose(apply(a, q.vector), p(q).value)
 
     a = tiled_kernel(single_pair, x, y, dtype=np.complex64, tile_size=3)
-    np.testing.assert_array_equal(value(sx.diagonal(a, 1)), x[:4] + 1j * y[1:])
+    np.testing.assert_array_equal(value(stx.diagonal(a, 1)), x[:4] + 1j * y[1:])
 
 
 def test_paired_trace_fits_a_limit_that_cannot_store_the_diagonal():
@@ -113,11 +113,11 @@ def test_paired_trace_fits_a_limit_that_cannot_store_the_diagonal():
         return x[:, None] + y[None, :]
 
     operator = tiled_kernel(single_pair, points, tile_size=8)
-    query = sx.trace(operator)
-    limits = sx.Limits(form=0, memory=200)
-    with pytest.raises(sx.PlanningError):
-        sx.plan(query, rules=RULES.without("trace_tiled_kernel"), limits=limits)
-    plan = sx.plan(query, limits=limits)
+    query = stx.trace(operator)
+    limits = stx.Limits(form=0, memory=200)
+    with pytest.raises(stx.PlanningError):
+        stx.plan(query, rules=RULES.without("trace_tiled_kernel"), limits=limits)
+    plan = stx.plan(query, limits=limits)
     assert "trace_tiled_kernel" in {rule.name for rule in plan.rules_used}
     assert plan(query).unwrap() == 1024 * 1023
 
@@ -136,7 +136,7 @@ def test_tiled_empty_axes_and_empty_rhs(shape):
         assert result.shape == (m, width)
         np.testing.assert_array_equal(result, 0)
     if 0 in shape:
-        np.testing.assert_array_equal(value(sx.diagonal(operator)), jnp.empty(0))
+        np.testing.assert_array_equal(value(stx.diagonal(operator)), jnp.empty(0))
 
 
 def test_tiled_selected_points_and_sparse_entries_only():
@@ -155,19 +155,19 @@ def test_tiled_selected_points_and_sparse_entries_only():
     answer = p(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, matrix @ query.vector, atol=3e-6)
-    np.testing.assert_allclose(value(sx.diagonal(selected.H, 1)), np.diagonal(matrix.T, 1))
+    np.testing.assert_allclose(value(stx.diagonal(selected.H, 1)), np.diagonal(matrix.T, 1))
 
     for part in (
-        sx.select(jnp.array(rows), len(x)) @ operator,
-        operator @ sx.select(jnp.array(cols), len(y)).H,
+        stx.select(jnp.array(rows), len(x)) @ operator,
+        operator @ stx.select(jnp.array(cols), len(y)).H,
     ):
         assert plan(part @ jnp.ones(part.shape[1]))
-    one_column = sx.product(operator, sx.identity(len(y)), sx.select(jnp.array([1]), len(y)).H)
+    one_column = stx.product(operator, stx.identity(len(y)), stx.select(jnp.array([1]), len(y)).H)
     np.testing.assert_allclose(one_column.matvec(jnp.ones(1))[3], matrix[1, 1])
     repeated = operator[[3] * 7, [1] * 8]
     np.testing.assert_allclose(value(repeated @ jnp.ones(8)), 8 * matrix[1, 1])
-    row_select = sx.select(jnp.asarray(rows), len(x)).astype(np.complex64)
-    col_select = sx.select(jnp.asarray(cols), len(y)).astype(np.complex64)
+    row_select = stx.select(jnp.asarray(rows), len(x)).astype(np.complex64)
+    col_select = stx.select(jnp.asarray(cols), len(y)).astype(np.complex64)
     typed = row_select @ operator @ col_select.H
     answer = value(typed @ jnp.ones(len(cols), dtype=x.dtype))
     assert answer.dtype == typed.dtype == np.complex64
@@ -177,13 +177,13 @@ def test_tiled_selected_points_and_sparse_entries_only():
     sparse_rows = jnp.array([1, 1, 3, 5, 5])
     sparse_cols = jnp.array([1, 1, 3, 5, 1])
     weights = jnp.array([2.0, -0.5, 0.25, -3.0, 1.0])
-    sparse = sx.sparse(weights, sparse_rows, sparse_cols, operator.shape)
+    sparse = stx.sparse(weights, sparse_rows, sparse_cols, operator.shape)
     expected = np.zeros(operator.shape)
     entries = np.log(x[sparse_rows]) + np.sqrt(y[sparse_cols])
     np.add.at(expected, (sparse_rows, sparse_cols), entries * weights)
     for a, ref in (
-        (sx.hadamard(operator, sparse), expected),
-        (sx.hadamard(sparse.H, operator.H), expected.T),
+        (stx.hadamard(operator, sparse), expected),
+        (stx.hadamard(sparse.H, operator.H), expected.T),
     ):
         query = a @ jnp.arange(a.shape[1], dtype=x.dtype)
         p = plan(query)
@@ -191,7 +191,7 @@ def test_tiled_selected_points_and_sparse_entries_only():
         answer = p(query)
         assert answer.ok
         np.testing.assert_allclose(answer.value, ref @ query.vector, atol=2e-6)
-        np.testing.assert_allclose(value(sx.diagonal(a)), np.diagonal(ref), atol=2e-6)
+        np.testing.assert_allclose(value(stx.diagonal(a)), np.diagonal(ref), atol=2e-6)
 
 
 def test_principal_point_restriction_preserves_facts_and_obeys_formation_limits():
@@ -200,23 +200,23 @@ def test_principal_point_restriction_preserves_facts_and_obeys_formation_limits(
     def gram(x, y):
         return kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :])
 
-    base = tiled_kernel(gram, points, None, sx.positive_semidefinite)
-    rows = sx.select(jnp.array([1, 2, 1, 2]), 3)
+    base = tiled_kernel(gram, points, None, stx.positive_semidefinite)
+    rows = stx.select(jnp.array([1, 2, 1, 2]), 3)
     selected = rows @ base @ rows.H
-    assert sx.positive_semidefinite in sx.rules.infer(selected, RULES)
-    other = sx.select(jnp.array([1, 2, 2, 1]), 3)
-    assert sx.positive_semidefinite not in sx.rules.infer(rows @ base @ other.H, RULES)
+    assert stx.positive_semidefinite in stx.rules.infer(selected, RULES)
+    other = stx.select(jnp.array([1, 2, 2, 1]), 3)
+    assert stx.positive_semidefinite not in stx.rules.infer(rows @ base @ other.H, RULES)
     with pytest.raises(ValueError, match="incompatible product"):
-        sx.select(jnp.array([1]), 4) @ base
+        stx.select(jnp.array([1]), 4) @ base
     with pytest.raises(ValueError, match="incompatible product"):
-        base @ sx.select(jnp.array([1]), 4).H
+        base @ stx.select(jnp.array([1]), 4).H
 
-    with pytest.raises(sx.PlanningError):
-        sx.plan(sx.matrix(selected), limits=NO_FORM)
-    formed = sx.compute(sx.matrix(selected), limits=sx.Limits(form=16)).unwrap()
+    with pytest.raises(stx.PlanningError):
+        stx.plan(stx.matrix(selected), limits=NO_FORM)
+    formed = stx.compute(stx.matrix(selected), limits=stx.Limits(form=16)).unwrap()
     kept = np.array([2.0, 3.0, 2.0, 3.0])
     np.testing.assert_allclose(formed, np.outer(kept, kept))
-    query = sx.solve(selected + sx.identity(4), jnp.ones(4), method=sx.CG())
+    query = stx.solve(selected + stx.identity(4), jnp.ones(4), method=stx.CG())
     np.testing.assert_allclose(
         value(query), np.linalg.solve(formed + np.eye(4), np.ones(4)), atol=2e-5
     )
@@ -225,13 +225,13 @@ def test_principal_point_restriction_preserves_facts_and_obeys_formation_limits(
 def test_typed_identity_on_either_side_of_a_pick_preserves_the_restricted_domain():
     points = jnp.array([-1.0, 4.0], dtype=jnp.float32)
     kernel = tiled_kernel(lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), points)
-    identity = sx.identity(2, dtype=np.complex64)
-    pick = sx.select(jnp.array([1]), 2)
+    identity = stx.identity(2, dtype=np.complex64)
+    pick = stx.select(jnp.array([1]), 2)
     for op in (
-        sx.product(pick, identity, kernel, pick.H),
-        sx.product(pick, kernel, identity, pick.H),
+        stx.product(pick, identity, kernel, pick.H),
+        stx.product(pick, kernel, identity, pick.H),
     ):
-        result = sx.compute(op @ jnp.ones(1, dtype=jnp.float32), limits=NO_FORM).unwrap()
+        result = stx.compute(op @ jnp.ones(1, dtype=jnp.float32), limits=NO_FORM).unwrap()
         assert result.dtype == op.dtype == np.complex64
         np.testing.assert_array_equal(result, [4.0])
 
@@ -239,29 +239,29 @@ def test_typed_identity_on_either_side_of_a_pick_preserves_the_restricted_domain
 def test_typed_identity_preserves_index_map_promises_and_accumulates_at_product_precision():
     with jax.enable_x64():
         indices = jnp.array([0, 0, 0])
-        pick = sx.assume(sx.select(indices, 1), sx.full_column_rank)
-        identity = sx.identity(3, dtype=np.float64)
+        pick = stx.assume(stx.select(indices, 1), stx.full_column_rank)
+        identity = stx.identity(3, dtype=np.float64)
         promoted = identity @ pick
         assert promoted.properties == pick.properties
         vector = jnp.array([2**24, 1, -(2**24)], dtype=jnp.float32)
-        for op in (promoted.H, sx.identity(1, dtype=np.float64) @ pick.H):
-            result = sx.compute(op @ vector, limits=NO_FORM).unwrap()
+        for op in (promoted.H, stx.identity(1, dtype=np.float64) @ pick.H):
+            result = stx.compute(op @ vector, limits=NO_FORM).unwrap()
             assert result.dtype == np.float64
             np.testing.assert_array_equal(result, [1.0])
 
-        perm = sx.permutation(jnp.array([1, 0]))
-        exact = sx.identity(2, dtype=np.int64) @ perm
+        perm = stx.permutation(jnp.array([1, 0]))
+        exact = stx.identity(2, dtype=np.int64) @ perm
         data = jnp.array([2**54 + 1, 2**54 + 3], dtype=np.int64)
-        np.testing.assert_array_equal(sx.compute(exact @ data).unwrap(), data[::-1])
+        np.testing.assert_array_equal(stx.compute(exact @ data).unwrap(), data[::-1])
 
 
 def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientations():
     from structax.operators import Hadamard, Product
 
     kernel = tiled_kernel(_gram, jnp.ones((3, 2)), jnp.ones((4, 2)))
-    mask = sx.sparse(jnp.ones(2), jnp.array([1, 2]), jnp.array([2, 3]), (3, 4))
-    pick = sx.select(jnp.array([0, 2]), 3)
-    weighted = sx.hadamard(kernel, mask)
+    mask = stx.sparse(jnp.ones(2), jnp.array([1, 2]), jnp.array([2, 3]), (3, 4))
+    pick = stx.select(jnp.array([0, 2]), 3)
+    weighted = stx.hadamard(kernel, mask)
     for restricted, reference in (
         (weighted, Hadamard(kernel, mask)),
         (weighted.H, Hadamard(kernel.H, mask.H)),
@@ -274,8 +274,8 @@ def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientation
 
 
 def test_kernel_restrictions_differentiate_on_their_domains():
-    picks = sx.select(jnp.array([1, 2, 1]), 3)
-    mask = sx.sparse(
+    picks = stx.select(jnp.array([1, 2, 1]), 3)
+    mask = stx.sparse(
         jnp.array([2.0, -1.0, 3.0]), jnp.array([1, 2, 1]), jnp.array([2, 1, 2]), (3, 3)
     )
     points = jnp.array([-1.0, 4.0, 9.0])
@@ -283,8 +283,8 @@ def test_kernel_restrictions_differentiate_on_their_domains():
     def outputs(p):
         kernel = tiled_kernel(lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), p)
         return (
-            sx.compute((picks @ kernel @ picks.H) @ jnp.ones(3), limits=NO_FORM).unwrap(),
-            sx.compute(sx.hadamard(mask, kernel) @ jnp.ones(3), limits=NO_FORM).unwrap(),
+            stx.compute((picks @ kernel @ picks.H) @ jnp.ones(3), limits=NO_FORM).unwrap(),
+            stx.compute(stx.hadamard(mask, kernel) @ jnp.ones(3), limits=NO_FORM).unwrap(),
         )
 
     def reference(p):
@@ -302,17 +302,17 @@ def test_kernel_restrictions_differentiate_on_their_domains():
 
 
 def test_nested_coordinate_support_keeps_only_common_entries_and_their_derivatives():
-    r = sx.select(jnp.array([1, 1]), 3)
-    outer = sx.sparse(jnp.array([2.0, 3.0]), jnp.array([1, 0]), jnp.array([1, 0]), (3, 3))
+    r = stx.select(jnp.array([1, 1]), 3)
+    outer = stx.sparse(jnp.array([2.0, 3.0]), jnp.array([1, 0]), jnp.array([1, 0]), (3, 3))
 
     def evaluate(points, weights):
         base = tiled_kernel(
             lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), points
         )
-        mask = sx.sparse(weights, jnp.array([1, 1, 1]), jnp.array([0, 1, 1]), (3, 3))
-        masked = sx.hadamard(base, mask)
-        return sx.compute(
-            (sx.hadamard(masked, outer) @ jnp.ones(3), (r @ masked @ r.H) @ jnp.ones(2)),
+        mask = stx.sparse(weights, jnp.array([1, 1, 1]), jnp.array([0, 1, 1]), (3, 3))
+        masked = stx.hadamard(base, mask)
+        return stx.compute(
+            (stx.hadamard(masked, outer) @ jnp.ones(3), (r @ masked @ r.H) @ jnp.ones(2)),
             limits=NO_FORM,
         )
 
@@ -338,28 +338,28 @@ def test_disjoint_empty_and_invalid_sparse_supports(backend):
     if xp is None:
         xp = pytest.importorskip("torch")
     make = xp.asarray
-    with sx.use_backend(backend):
+    with stx.use_backend(backend):
         kernel = tiled_kernel(
             lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), make([-1.0, 4.0, 9.0])
         )
 
         def masked(rows, cols):
             weights = xp.ones(len(rows))
-            return sx.sparse(
+            return stx.sparse(
                 weights, make(rows, dtype=xp.int32), make(cols, dtype=xp.int32), (3, 3)
             )
 
-        first = sx.hadamard(kernel, masked([1], [0]))
+        first = stx.hadamard(kernel, masked([1], [0]))
 
         def query(rows):
-            return sx.hadamard(first, masked(rows, [2] * len(rows))) @ xp.ones(3)
+            return stx.hadamard(first, masked(rows, [2] * len(rows))) @ xp.ones(3)
 
         q = query([0])
-        plan = sx.plan(q, limits=NO_FORM)
-        for result in (plan(q), sx.compute(query([]), limits=NO_FORM)):
+        plan = stx.plan(q, limits=NO_FORM)
+        for result in (plan(q), stx.compute(query([]), limits=NO_FORM)):
             np.testing.assert_array_equal(result.unwrap(), [0, 0, 0])
         invalid = plan(query([3]))
-        assert invalid.status == sx.Status.VIOLATED
+        assert invalid.status == stx.Status.VIOLATED
         assert np.isnan(np.asarray(invalid.value)).all()
 
 
@@ -368,11 +368,11 @@ def test_sparse_coordinate_intersection_does_not_pack_indices_into_an_int32_key(
     kernel = tiled_kernel(lambda x, y: x[:, None] + y[None, :], jnp.ones(rows), jnp.ones(cols))
 
     def mask(i):
-        return sx.sparse(jnp.ones(1), jnp.array([i]), jnp.array([3]), (rows, cols))
+        return stx.sparse(jnp.ones(1), jnp.array([i]), jnp.array([3]), (rows, cols))
 
     # Both flattened addresses are 3 modulo 2**32.
-    masked = sx.hadamard(sx.hadamard(kernel, mask(0)), mask(65536))
-    result = sx.compute(masked @ jnp.ones(cols), limits=NO_FORM)
+    masked = stx.hadamard(stx.hadamard(kernel, mask(0)), mask(65536))
+    result = stx.compute(masked @ jnp.ones(cols), limits=NO_FORM)
     np.testing.assert_array_equal(result.unwrap(), np.zeros(rows))
 
 
@@ -382,7 +382,7 @@ def test_tiled_coordinate_checks_and_plan_reuse():
     rhs = jnp.ones(7)
 
     def query(picks):
-        return (sx.select(jnp.asarray(picks), 5) @ operator) @ rhs
+        return (stx.select(jnp.asarray(picks), 5) @ operator) @ rhs
 
     original = query([0, 4])
     p = plan(original)
@@ -390,12 +390,12 @@ def test_tiled_coordinate_checks_and_plan_reuse():
     assert p is plan(changed)
     np.testing.assert_allclose(p(changed).value, [49, 63])
     invalid = p(query([0, 5]))
-    assert invalid.status == sx.Status.VIOLATED
+    assert invalid.status == stx.Status.VIOLATED
     assert np.isnan(invalid.value).all()
 
-    sparse = sx.sparse(jnp.ones(2), jnp.array([1, 7]), jnp.array([2, 1]), operator.shape)
-    query = sx.hadamard(operator, sparse) @ rhs
-    assert plan(query)(query).status == sx.Status.VIOLATED
+    sparse = stx.sparse(jnp.ones(2), jnp.array([1, 7]), jnp.array([2, 1]), operator.shape)
+    query = stx.hadamard(operator, sparse) @ rhs
+    assert plan(query)(query).status == stx.Status.VIOLATED
 
 
 def _gram(x, y):
@@ -408,14 +408,14 @@ def test_tiled_cg_nystrom_and_randomized_svd():
     rng = np.random.default_rng(4)
     with jax.enable_x64():
         points = jnp.asarray(rng.normal(size=(11, 3)))
-        kernel = tiled_kernel(_gram, points, None, sx.positive_semidefinite, tile_size=3)
+        kernel = tiled_kernel(_gram, points, None, stx.positive_semidefinite, tile_size=3)
         assert kernel.left is kernel.right
-        a = sx.assume(kernel + 0.75 * sx.identity(11), sx.positive_definite)
+        a = stx.assume(kernel + 0.75 * stx.identity(11), stx.positive_definite)
         rhs = jnp.linspace(-1.0, 1.0, 11)
         expected = np.linalg.solve(points @ points.T + 0.75 * np.eye(11), rhs)
-        for preconditioner in (None, sx.Nystrom(4, key=jax.random.key(2))):
-            method = sx.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
-            query = sx.solve(a, rhs, method=method)
+        for preconditioner in (None, stx.Nystrom(4, key=jax.random.key(2))):
+            method = stx.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
+            query = stx.solve(a, rhs, method=method)
             p = plan(query)
             if preconditioner is not None:
                 assert "Nystrom" in p.explain()
@@ -425,11 +425,11 @@ def test_tiled_cg_nystrom_and_randomized_svd():
 
         others = jnp.asarray(rng.normal(size=(9, 3)))
         rectangular = tiled_kernel(_gram, points, others, tile_size=3)
-        query = sx.svdvals(
-            rectangular, k=3, method=sx.RandomizedSVD(oversampling=2), key=jax.random.key(3)
+        query = stx.svdvals(
+            rectangular, k=3, method=stx.RandomizedSVD(oversampling=2), key=jax.random.key(3)
         )
         p = plan(query)
-        assert p.methods == (sx.RandomizedSVD,)
+        assert p.methods == (stx.RandomizedSVD,)
         answer = p(query)
         assert answer.ok
         np.testing.assert_allclose(
@@ -478,7 +478,7 @@ def test_convolution_actions_adjoint_transpose_and_diagonals(
                     value(query), np.diagonal(dense, query.offset), atol=3e-14
                 )
         if matrix.shape[0] == matrix.shape[1]:
-            np.testing.assert_allclose(value(sx.trace(operator)), np.trace(matrix), atol=3e-14)
+            np.testing.assert_allclose(value(stx.trace(operator)), np.trace(matrix), atol=3e-14)
 
 
 @pytest.mark.parametrize("boundary", ["periodic", "valid"])
@@ -505,9 +505,9 @@ def test_periodic_convolution_exact_solve_and_logdet(complex_weights):
         shape = (4, 5)
     matrix = _convolution_reference(weights, shape, "periodic")
     with jax.enable_x64():
-        operator = sx.assume(convolve(jnp.asarray(weights), shape), sx.positive_definite)
+        operator = stx.assume(convolve(jnp.asarray(weights), shape), stx.positive_definite)
         rhs = jnp.linspace(-1, 1, prod(shape))
-        query = (sx.solve(operator, rhs), sx.logdet(operator))
+        query = (stx.solve(operator, rhs), stx.logdet(operator))
         p = plan(query)
         assert {"solve_diagonal", "logdet_periodic_convolution", "apply_kron"} <= {
             rule.name for rule in p.rules_used
@@ -516,10 +516,10 @@ def test_periodic_convolution_exact_solve_and_logdet(complex_weights):
         assert solve.ok and logdet.ok
         np.testing.assert_allclose(solve.value, np.linalg.solve(matrix, rhs), atol=2e-14)
         np.testing.assert_allclose(logdet.value, np.linalg.slogdet(matrix)[1], atol=2e-14)
-        bad = convolve(-jnp.asarray(weights), shape, sx.positive_definite)
-        query = sx.logdet(bad)
+        bad = convolve(-jnp.asarray(weights), shape, stx.positive_definite)
+        query = stx.logdet(bad)
         answer = plan(query)(query)
-        assert answer.status == sx.Status.VIOLATED
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value)
 
 
@@ -529,13 +529,13 @@ def test_finite_convolution_lsmr_and_cg():
         x = jnp.linspace(-1, 1, 9)
         full = convolve(weights, (9,), boundary="full")
         y = value(full @ x)
-        method = sx.LSMR(rtol=1e-11, max_iterations=30)
-        np.testing.assert_allclose(value(sx.lstsq(full, y, method=method)), x, atol=2e-10)
+        method = stx.LSMR(rtol=1e-11, max_iterations=30)
+        np.testing.assert_allclose(value(stx.lstsq(full, y, method=method)), x, atol=2e-10)
 
-        same = convolve(weights, (9,), sx.positive_definite, boundary="same")
-        method = sx.CG(rtol=1e-11, max_iterations=30, preconditioner=None)
+        same = convolve(weights, (9,), stx.positive_definite, boundary="same")
+        method = stx.CG(rtol=1e-11, max_iterations=30, preconditioner=None)
         np.testing.assert_allclose(
-            value(sx.solve(same, value(same @ x), method=method)), x, atol=2e-10
+            value(stx.solve(same, value(same @ x), method=method)), x, atol=2e-10
         )
 
 
@@ -558,9 +558,9 @@ def test_jax_kernel_weights_and_points_jit_grad_and_jvp(boundary):
 
     def actual(left, scale, weights):
         a = tiled_kernel(_asymmetric, left, y, parameters=(scale,), tile_size=2)
-        result = sx.compute(a @ rhs, rules=RULES, limits=NO_FORM).value
+        result = stx.compute(a @ rhs, rules=RULES, limits=NO_FORM).value
         operator = convolve(weights, (5,), boundary=boundary)
-        return kernels.real(sx.compute(operator @ result, rules=RULES, limits=NO_FORM).value)
+        return kernels.real(stx.compute(operator @ result, rules=RULES, limits=NO_FORM).value)
 
     def reference(left, scale, weights):
         return (weights @ basis.reshape(3, -1)).reshape(basis.shape[1:]) @ (
@@ -601,7 +601,7 @@ def test_torch_cpu_actions_and_autograd():
     kernel_matrix = _asymmetric(left, right, scale)
     expected = (weights @ basis.reshape(3, -1)).reshape(7, 7) @ (kernel_matrix.T @ rhs)
     torch.testing.assert_close(output, expected)
-    torch.testing.assert_close(value(sx.diagonal(operator, 1)), kernel_matrix.diagonal(1))
+    torch.testing.assert_close(value(stx.diagonal(operator, 1)), kernel_matrix.diagonal(1))
     arguments = (left, right, scale, weights)
     gradients = torch.autograd.grad(output.square().sum(), arguments)
     expected_gradients = torch.autograd.grad(expected.square().sum(), arguments)
@@ -626,7 +626,7 @@ def test_tiled_and_convolution_input_validation():
 @jax.enable_x64()
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
-def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
+def test_cross_lane_default_rules_and_scipy_static_pattern():
     from scipy.sparse import csc_matrix
 
     from structax.interop.scipy import from_scipy
@@ -634,11 +634,11 @@ def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
     # 1. from_scipy(..., static_pattern=True) plans sparse direct Cholesky + SelInv at form=0
     n = 6
     tri = 4.0 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-    op = from_scipy(csc_matrix(tri), sx.positive_definite, static_pattern=True)
+    op = from_scipy(csc_matrix(tri), stx.positive_definite, static_pattern=True)
     assert isinstance(op, StaticSparse)
     rhs = jnp.ones(n, dtype=jnp.float64)
-    sol, ld, inv_diag = sx.compute(
-        (sx.solve(op, rhs), sx.logdet(op), sx.diagonal(sx.inv(op))),
+    sol, ld, inv_diag = stx.compute(
+        (stx.solve(op, rhs), stx.logdet(op), stx.diagonal(stx.inv(op))),
         limits=NO_FORM,
     )
     assert sol.ok and ld.ok and inv_diag.ok
@@ -653,13 +653,15 @@ def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
         diff = x[:, None] - y[None, :]
         return jnp.exp(-0.5 * diff * diff)
 
-    k_tiled = sx.assume(
-        sx.tiled_kernel(rbf, pts, tile_size=4) + 0.2 * sx.identity(10, dtype=np.float64),
-        sx.positive_definite,
+    k_tiled = stx.assume(
+        stx.tiled_kernel(rbf, pts, tile_size=4) + 0.2 * stx.identity(10, dtype=np.float64),
+        stx.positive_definite,
     )
     b = jnp.linspace(0.5, 1.5, 10, dtype=jnp.float64)
-    ans = sx.compute(
-        sx.solve(k_tiled, b, method=sx.CG(rtol=1e-10, preconditioner=sx.PivotedCholesky(rank=5))),
+    ans = stx.compute(
+        stx.solve(
+            k_tiled, b, method=stx.CG(rtol=1e-10, preconditioner=stx.PivotedCholesky(rank=5))
+        ),
         limits=NO_FORM,
     )
     assert ans.ok
@@ -669,23 +671,23 @@ def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
     # 3. Block-tridiagonal & semiseparable both compose through default rules + shapes.root
     d_blocks = jnp.broadcast_to(4.0 * jnp.eye(2, dtype=jnp.float64), (4, 2, 2))
     l_blocks = jnp.broadcast_to(-0.4 * jnp.eye(2, dtype=jnp.float64), (3, 2, 2))
-    bt = sx.block_tridiagonal(d_blocks, l_blocks, sx.positive_definite, upper=None)
-    ss = sx.semiseparable(
+    bt = stx.block_tridiagonal(d_blocks, l_blocks, stx.positive_definite, upper=None)
+    ss = stx.semiseparable(
         jnp.full((8,), 3.0, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),
         jnp.full((7, 1), 0.7, dtype=jnp.float64),
-        sx.positive_definite,
+        stx.positive_definite,
         chunk_size=4,
     )
     key = jax.random.key(11)
     for structured in (bt, ss):
-        s_res, l_res, d_res, z_res = sx.compute(
+        s_res, l_res, d_res, z_res = stx.compute(
             (
-                sx.solve(structured, jnp.ones(8, dtype=jnp.float64)),
-                sx.logdet(structured),
-                sx.diagonal(sx.inv(structured)),
-                sx.sample(structured, key),
+                stx.solve(structured, jnp.ones(8, dtype=jnp.float64)),
+                stx.logdet(structured),
+                stx.diagonal(stx.inv(structured)),
+                stx.sample(structured, key),
             ),
             limits=NO_FORM,
         )
@@ -701,29 +703,31 @@ def test_periodic_convolution_accepts_rounding_and_checks_genuine_asymmetry():
         weights[0, 0] = np.nextafter(weights[0, 0], np.inf)
         assert 0 < np.max(np.abs(weights - weights[::-1, ::-1])) < 1e-15
         shape = (11, 12)
-        symmetric = convolve(jnp.asarray(weights), shape, sx.positive_definite)
-        query = sx.logdet(symmetric)
+        symmetric = convolve(jnp.asarray(weights), shape, stx.positive_definite)
+        query = stx.logdet(symmetric)
         answer = plan(query)(query)
         assert answer.ok
         expected = np.linalg.slogdet(_convolution_reference(weights, shape, "periodic"))[1]
         np.testing.assert_allclose(answer.value, expected, rtol=2e-14, atol=2e-14)
         weights[0, 0] += 0.01
-        asymmetric = convolve(jnp.asarray(weights), shape, sx.positive_definite)
-        query = sx.logdet(asymmetric)
+        asymmetric = convolve(jnp.asarray(weights), shape, stx.positive_definite)
+        query = stx.logdet(asymmetric)
         answer = plan(query)(query)
-        assert answer.status == sx.Status.VIOLATED
+        assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value)
 
 
 def test_circulant_logdet_rounding_tolerance_preserves_its_action():
     with jax.enable_x64():
         column = np.array([3.0, 0.2, 0.5, np.nextafter(0.2, np.inf)])
-        circulant = sx.circulant(jnp.asarray(column), sx.positive_definite)
+        circulant = stx.circulant(jnp.asarray(column), stx.positive_definite)
         expected = np.stack([np.roll(column, i) for i in range(4)], axis=1)
-        np.testing.assert_allclose(value(sx.logdet(circulant)), np.linalg.slogdet(expected)[1])
+        np.testing.assert_allclose(value(stx.logdet(circulant)), np.linalg.slogdet(expected)[1])
         np.testing.assert_allclose(value(circulant @ jnp.arange(4.0)), expected @ np.arange(4.0))
-        query = sx.logdet(sx.circulant(jnp.asarray(column + [0, 0.01, 0, 0]), sx.positive_definite))
-        assert plan(query)(query).status == sx.Status.VIOLATED
+        query = stx.logdet(
+            stx.circulant(jnp.asarray(column + [0, 0.01, 0, 0]), stx.positive_definite)
+        )
+        assert plan(query)(query).status == stx.Status.VIOLATED
 
 
 def test_tiled_kernel_apply_and_diagonal():
@@ -736,8 +740,8 @@ def test_tiled_kernel_apply_and_diagonal():
     operator = tiled.tiled_kernel(block, points, tile_size=2)
     assert type(operator).__module__ == "structax.structures.tiled"
     matrix = 1 + points[:, None] * points[None, :]
-    queries = (operator @ points, sx.diagonal(operator))
-    answers = sx.compute(queries, limits=sx.Limits(form=0))
+    queries = (operator @ points, stx.diagonal(operator))
+    answers = stx.compute(queries, limits=stx.Limits(form=0))
     assert all(answer.ok for answer in answers)
     np.testing.assert_allclose(answers[0].value, matrix @ points)
     np.testing.assert_allclose(answers[1].value, np.diag(matrix))

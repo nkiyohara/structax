@@ -111,10 +111,10 @@ def _first_sentence(text):
 
 def rules_page():
     """The rules page, from the default rules and the Lean library."""
-    import structax as sx
+    import structax as stx
     from structax.interop import lean
 
-    rules = list(sx.rules.default_rules)
+    rules = list(stx.rules.default_rules)
     theorems = lean.theorems(ROOT / "lean")
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
@@ -128,7 +128,7 @@ def rules_page():
         "# Rules and theorems",
         "",
         f"Structax has {len(rules)} default rules, each one fact of numerical linear algebra,",
-        "and the planner combines them. Every name in a plan tree printed by `sx.explain` is a",
+        "and the planner combines them. Every name in a plan tree printed by `stx.explain` is a",
         f"row of this page. Each rule cites a Lean 4 theorem: {local} cite one of the",
         f"{len(theorems)} theorems in the Structax library under `lean/`, and {mathlib} cite",
         "Mathlib directly. The library has no `sorry` and no new axioms; see",

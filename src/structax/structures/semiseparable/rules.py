@@ -576,7 +576,7 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
             )
             main = main + weight * values
         else:
-            left, center, right = shapes._update_parts(term)
+            left, center, right = shapes.update_parts(term)
             u = _cast(left.oriented(left.matrix), dtype)
             v = _cast(right.oriented(right.matrix), dtype)
             if not isinstance(center, Identity):

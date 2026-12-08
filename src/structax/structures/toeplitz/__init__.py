@@ -11,7 +11,8 @@ BlockToeplitz and BTTB use the existing explicit CG/MINRES/GMRES methods and the
 existing dense fallback subject to Limits; no implicit approximate solve is used.
 """
 
-from .algorithms import CirculantEmbedding, bccb_preconditioner
+from ...methods import CirculantEmbedding
+from .algorithms import bccb_preconditioner
 from .operators import (
     BCCB,
     BTTB,

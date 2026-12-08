@@ -104,31 +104,31 @@ def diagnose_structure(matrix: Any, *, rtol: float = 1e-8) -> StructureReport:
     circulant = square and close(normalized[1:], np.roll(normalized[:-1], 1, axis=1))
     density = len(rows) / array.size if array.size else 0.0
     promise = (
-        ", sx.positive_definite"
+        ", stx.positive_definite"
         if positive
-        else ", sx.unitary"
+        else ", stx.unitary"
         if unitary
-        else ", sx.hermitian"
+        else ", stx.hermitian"
         if hermitian
-        else ", sx.symmetric"
+        else ", stx.symmetric"
         if symmetric
         else ""
     )
     suggestions = []
     if diagonal and square:
-        suggestions.append(f"sx.diag(...{promise})")
+        suggestions.append(f"stx.diag(...{promise})")
     if circulant and n:
-        suggestions.append(f"sx.circulant(...{promise})")
+        suggestions.append(f"stx.circulant(...{promise})")
     if toeplitz and square and n:
         row = "" if hermitian else ", row=..."
-        suggestions.append(f"sx.toeplitz(...{promise}{row})")
+        suggestions.append(f"stx.toeplitz(...{promise}{row})")
     if square and lower + upper + 1 < n:
-        suggestions.append(f"sx.banded(..., ...{promise})")
+        suggestions.append(f"stx.banded(..., ...{promise})")
     if triangular and square:
-        suggestions.append(f"sx.triangular(..., lower={triangular == 'lower'})")
+        suggestions.append(f"stx.triangular(..., lower={triangular == 'lower'})")
     if density < 0.25:
-        suggestions.append(f"sx.static_sparse(..., ..., ..., {array.shape}{promise})")
-    suggestions.append(f"sx.dense(...{promise})")
+        suggestions.append(f"stx.static_sparse(..., ..., ..., {array.shape}{promise})")
+    suggestions.append(f"stx.dense(...{promise})")
     return StructureReport(
         array.shape,
         array.dtype,

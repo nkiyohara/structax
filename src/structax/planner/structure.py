@@ -186,7 +186,7 @@ class Structure:
 class Batch(Structured):
     """Independent queries with explicit leading axes and one scalar structure.
 
-    Construct with ``sx.batch``. Batch extents and input broadcasting belong to
+    Construct with ``stx.batch``. Batch extents and input broadcasting belong to
     execution, never to the structural cache key. This is not a linear operator.
     """
 
