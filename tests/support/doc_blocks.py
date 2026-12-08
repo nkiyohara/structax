@@ -113,12 +113,16 @@ def blocks(path: Path):
     parsed = _parse(text)
     if text.startswith(GENERATED):
         if any(b.tab is not None for b in parsed):
-            # Tabbed notebook: untabbed prelude + per-tab shared namespaces.
+            # Tabbed notebook: untabbed prelude + per-tab shared namespaces;
+            # untabbed blocks after tabs follow the primary tab, matching execute().
             prelude: list[tuple[str, str | None]] = []
             by_tab: dict[str, list[tuple[str, str | None]]] = {}
             for b in parsed:
                 if b.tab is None:
-                    prelude.append((b.code, b.output))
+                    if not by_tab:
+                        prelude.append((b.code, b.output))
+                    else:
+                        by_tab[next(iter(by_tab))].append((b.code, b.output))
                 else:
                     by_tab.setdefault(b.tab, list(prelude)).append((b.code, b.output))
             for tab_name, segs in by_tab.items():

@@ -238,7 +238,10 @@ import sys
 import urllib.request
 
 if importlib.util.find_spec("structax") is None:
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "{package}"], check=True)
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", "{package}"],
+        check=True,
+    )
 if importlib.util.find_spec("svgplot") is None and not pathlib.Path("svgplot.py").exists():
     urllib.request.urlretrieve(
         "https://raw.githubusercontent.com/{repository}/{branch}/notebooks/svgplot.py",
