@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Krylov approximations of the exponential action against the subspace dimension">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Krylov approximations of the exponential action against the subspace dimension</text>
+<text class="subtitle" x="24" y="52">24 × 24 grid, t = 0.2; D is diffusion, A is upwind advection–diffusion</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻¹⁶</text>
+<line class="grid" x1="72.0" x2="740.0" y1="273.8" y2="273.8"/>
+<text class="tick" x="64.0" y="277.8" text-anchor="end">10⁻¹³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="239.6" y2="239.6"/>
+<text class="tick" x="64.0" y="243.6" text-anchor="end">10⁻¹⁰</text>
+<line class="grid" x1="72.0" x2="740.0" y1="205.4" y2="205.4"/>
+<text class="tick" x="64.0" y="209.4" text-anchor="end">10⁻⁷</text>
+<line class="grid" x1="72.0" x2="740.0" y1="171.2" y2="171.2"/>
+<text class="tick" x="64.0" y="175.2" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="137.0" y2="137.0"/>
+<text class="tick" x="64.0" y="141.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="102.8" y2="102.8"/>
+<text class="tick" x="64.0" y="106.8" text-anchor="end">10²</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">5</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">15</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">20</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">Krylov dimension m</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative error of exp(tM) u₀</text>
+<clipPath id="stiff-pdes-krylov-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#stiff-pdes-krylov-clip-0)">
+<polyline class="line s-blue" points="138.8,144.3 205.6,165.0 272.4,186.2 339.2,208.4 406.0,231.8 472.8,256.3 539.6,281.6 606.4,296.3"/>
+<circle class="dot f-blue" cx="138.8" cy="144.3" r="3.5"/>
+<circle class="dot f-blue" cx="205.6" cy="165.0" r="3.5"/>
+<circle class="dot f-blue" cx="272.4" cy="186.2" r="3.5"/>
+<circle class="dot f-blue" cx="339.2" cy="208.4" r="3.5"/>
+<circle class="dot f-blue" cx="406.0" cy="231.8" r="3.5"/>
+<circle class="dot f-blue" cx="472.8" cy="256.3" r="3.5"/>
+<circle class="dot f-blue" cx="539.6" cy="281.6" r="3.5"/>
+<circle class="dot f-blue" cx="606.4" cy="296.3" r="3.5"/>
+<polyline class="line s-orange" points="138.8,125.9 205.6,128.3 272.4,132.0 339.2,137.1 406.0,143.3 472.8,150.4 539.6,158.6 606.4,167.8"/>
+<circle class="dot f-orange" cx="138.8" cy="125.9" r="3.5"/>
+<circle class="dot f-orange" cx="205.6" cy="128.3" r="3.5"/>
+<circle class="dot f-orange" cx="272.4" cy="132.0" r="3.5"/>
+<circle class="dot f-orange" cx="339.2" cy="137.1" r="3.5"/>
+<circle class="dot f-orange" cx="406.0" cy="143.3" r="3.5"/>
+<circle class="dot f-orange" cx="472.8" cy="150.4" r="3.5"/>
+<circle class="dot f-orange" cx="539.6" cy="158.6" r="3.5"/>
+<circle class="dot f-orange" cx="606.4" cy="167.8" r="3.5"/>
+<polyline class="line s-green" points="138.8,134.4 205.6,147.4 272.4,162.6 339.2,179.5 406.0,197.9 472.8,217.3 539.6,237.9 606.4,259.5"/>
+<circle class="dot f-green" cx="138.8" cy="134.4" r="3.5"/>
+<circle class="dot f-green" cx="205.6" cy="147.4" r="3.5"/>
+<circle class="dot f-green" cx="272.4" cy="162.6" r="3.5"/>
+<circle class="dot f-green" cx="339.2" cy="179.5" r="3.5"/>
+<circle class="dot f-green" cx="406.0" cy="197.9" r="3.5"/>
+<circle class="dot f-green" cx="472.8" cy="217.3" r="3.5"/>
+<circle class="dot f-green" cx="539.6" cy="237.9" r="3.5"/>
+<circle class="dot f-green" cx="606.4" cy="259.5" r="3.5"/>
+</g>
+<rect class="legend-box" x="578.0" y="86.0" width="156.0" height="59.0" rx="4"/>
+<text class="legend" x="612.0" y="102.0">Lanczos, t D</text>
+<line class="line s-blue" x1="586.0" x2="604.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="612.0" y="119.0">Arnoldi, t A</text>
+<line class="line s-orange" x1="586.0" x2="604.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="612.0" y="136.0">Arnoldi, (t/4) A</text>
+<line class="line s-green" x1="586.0" x2="604.0" y1="132.0" y2="132.0"/>
+</svg>

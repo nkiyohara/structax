@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Eigenvalues of the damped chain&#x27;s pencil (A, E)">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Eigenvalues of the damped chain&#x27;s pencil (A, E)</text>
+<text class="subtitle" x="24" y="52">From stx.pencil_eigenpairs; the fourth spring stiffened by 30% moves every mode</text>
+<line class="grid" x1="72.0" x2="740.0" y1="270.0" y2="270.0"/>
+<text class="tick" x="64.0" y="274.0" text-anchor="end">-10</text>
+<line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="740.0" y1="118.0" y2="118.0"/>
+<text class="tick" x="64.0" y="122.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">-0.8</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">-0.6</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">-0.4</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">-0.2</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">0</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">Re λ (1/s)</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">Im λ (rad/s)</text>
+<clipPath id="dynamical-pencil-spectrum-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#dynamical-pencil-spectrum-clip-0)">
+<line class="ref" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<circle class="dot f-blue" cx="171.4" cy="111.2" r="4.5"/>
+<circle class="dot f-blue" cx="171.4" cy="276.8" r="4.5"/>
+<circle class="dot f-blue" cx="276.5" cy="123.5" r="4.5"/>
+<circle class="dot f-blue" cx="378.4" cy="134.4" r="4.5"/>
+<circle class="dot f-blue" cx="590.9" cy="148.6" r="4.5"/>
+<circle class="dot f-blue" cx="559.3" cy="165.8" r="4.5"/>
+<circle class="dot f-blue" cx="276.5" cy="264.5" r="4.5"/>
+<circle class="dot f-blue" cx="378.4" cy="253.6" r="4.5"/>
+<circle class="dot f-blue" cx="590.9" cy="239.4" r="4.5"/>
+<circle class="dot f-blue" cx="559.3" cy="222.2" r="4.5"/>
+<circle class="dot f-blue" cx="687.4" cy="185.2" r="4.5"/>
+<circle class="dot f-blue" cx="687.4" cy="202.8" r="4.5"/>
+<circle class="dot f-orange" cx="132.6" cy="109.9" r="3.0"/>
+<circle class="dot f-orange" cx="290.3" cy="119.8" r="3.0"/>
+<circle class="dot f-orange" cx="397.5" cy="134.1" r="3.0"/>
+<circle class="dot f-orange" cx="588.8" cy="147.4" r="3.0"/>
+<circle class="dot f-orange" cx="132.6" cy="278.1" r="3.0"/>
+<circle class="dot f-orange" cx="571.2" cy="165.4" r="3.0"/>
+<circle class="dot f-orange" cx="290.3" cy="268.2" r="3.0"/>
+<circle class="dot f-orange" cx="397.5" cy="253.9" r="3.0"/>
+<circle class="dot f-orange" cx="588.8" cy="240.6" r="3.0"/>
+<circle class="dot f-orange" cx="571.2" cy="222.6" r="3.0"/>
+<circle class="dot f-orange" cx="683.6" cy="185.0" r="3.0"/>
+<circle class="dot f-orange" cx="683.6" cy="203.0" r="3.0"/>
+</g>
+<rect class="legend-box" x="543.0" y="86.0" width="191.0" height="42.0" rx="4"/>
+<text class="legend" x="577.0" y="102.0">nominal chain</text>
+<circle class="dot f-blue" cx="560.0" cy="98.0" r="3.5"/>
+<text class="legend" x="577.0" y="119.0">stiffer fourth spring</text>
+<circle class="dot f-orange" cx="560.0" cy="115.0" r="3.5"/>
+</svg>

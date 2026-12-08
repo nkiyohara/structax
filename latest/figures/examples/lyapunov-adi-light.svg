@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="ADI converges geometrically, faster with tighter spectral bounds">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">ADI converges geometrically, faster with tighter spectral bounds</text>
+<text class="subtitle" x="24" y="52">AX + XAᵀ + BBᵀ = 0 with tridiagonal A, n = 1000; bounds on the spectrum of A</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻¹⁶</text>
+<line class="grid" x1="72.0" x2="740.0" y1="270.0" y2="270.0"/>
+<text class="tick" x="64.0" y="274.0" text-anchor="end">10⁻¹³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="232.0" y2="232.0"/>
+<text class="tick" x="64.0" y="236.0" text-anchor="end">10⁻¹⁰</text>
+<line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">10⁻⁷</text>
+<line class="grid" x1="72.0" x2="740.0" y1="156.0" y2="156.0"/>
+<text class="tick" x="64.0" y="160.0" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="118.0" y2="118.0"/>
+<text class="tick" x="64.0" y="122.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10²</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">20</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">30</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">40</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">ADI steps</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative residual ‖AX + XAᵀ + BBᵀ‖ / ‖BBᵀ‖</text>
+<clipPath id="lyapunov-adi-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#lyapunov-adi-clip-0)">
+<polyline class="line s-blue" points="122.1,167.8 138.8,190.2 172.2,234.4 188.9,256.1 205.6,278.3 239.0,306.0"/>
+<circle class="dot f-blue" cx="122.1" cy="167.8" r="3.5"/>
+<circle class="dot f-blue" cx="138.8" cy="190.2" r="3.5"/>
+<circle class="dot f-blue" cx="172.2" cy="234.4" r="3.5"/>
+<circle class="dot f-blue" cx="188.9" cy="256.1" r="3.5"/>
+<circle class="dot f-blue" cx="205.6" cy="278.3" r="3.5"/>
+<circle class="dot f-blue" cx="239.0" cy="306.0" r="3.5"/>
+<polyline class="line s-orange" points="172.2,167.5 205.6,186.6 239.0,207.9 289.1,240.1 322.5,262.2 355.9,283.6"/>
+<circle class="dot f-orange" cx="172.2" cy="167.5" r="3.5"/>
+<circle class="dot f-orange" cx="205.6" cy="186.6" r="3.5"/>
+<circle class="dot f-orange" cx="239.0" cy="207.9" r="3.5"/>
+<circle class="dot f-orange" cx="289.1" cy="240.1" r="3.5"/>
+<circle class="dot f-orange" cx="322.5" cy="262.2" r="3.5"/>
+<circle class="dot f-orange" cx="355.9" cy="283.6" r="3.5"/>
+<polyline class="line s-violet" points="322.5,185.8 389.3,209.0 472.8,236.6 539.6,258.6 623.1,286.9 689.9,299.7"/>
+<circle class="dot f-violet" cx="322.5" cy="185.8" r="3.5"/>
+<circle class="dot f-violet" cx="389.3" cy="209.0" r="3.5"/>
+<circle class="dot f-violet" cx="472.8" cy="236.6" r="3.5"/>
+<circle class="dot f-violet" cx="539.6" cy="258.6" r="3.5"/>
+<circle class="dot f-violet" cx="623.1" cy="286.9" r="3.5"/>
+<circle class="dot f-violet" cx="689.9" cy="299.7" r="3.5"/>
+</g>
+<rect class="legend-box" x="536.0" y="86.0" width="198.0" height="59.0" rx="4"/>
+<text class="legend" x="570.0" y="102.0">bounds (−6, −2), tight</text>
+<line class="line s-blue" x1="544.0" x2="562.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="570.0" y="119.0">bounds (−20, −0.5)</text>
+<line class="line s-orange" x1="544.0" x2="562.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="570.0" y="136.0">bounds (−200, −0.05)</text>
+<line class="line s-violet" x1="544.0" x2="562.0" y1="132.0" y2="132.0"/>
+</svg>

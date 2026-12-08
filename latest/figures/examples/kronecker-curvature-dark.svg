@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Softmax regression trained with three step directions">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Softmax regression trained with three step directions</text>
+<text class="subtitle" x="24" y="52">N = 512 examples, 20 features, 5 classes; damping λ = 0.001</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻⁵</text>
+<line class="grid" x1="72.0" x2="740.0" y1="270.0" y2="270.0"/>
+<text class="tick" x="64.0" y="274.0" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="232.0" y2="232.0"/>
+<text class="tick" x="64.0" y="236.0" text-anchor="end">10⁻³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">10⁻²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="156.0" y2="156.0"/>
+<text class="tick" x="64.0" y="160.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="118.0" y2="118.0"/>
+<text class="tick" x="64.0" y="122.0" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="294.7" x2="294.7" y1="80.0" y2="308.0"/>
+<text class="tick" x="294.7" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="517.3" x2="517.3" y1="80.0" y2="308.0"/>
+<text class="tick" x="517.3" y="326.0" text-anchor="middle">20</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">30</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">step</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">training loss</text>
+<clipPath id="kronecker-curvature-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#kronecker-curvature-clip-0)">
+<polyline class="line s-muted" points="72.0,110.1 94.3,143.8 116.5,152.1 138.8,158.2 161.1,163.3 183.3,167.7 205.6,171.4 227.9,174.3 250.1,176.6 272.4,178.4 294.7,179.9 316.9,181.2 339.2,182.4 361.5,183.5 383.7,184.5 406.0,185.5 428.3,186.4 450.5,187.2 472.8,188.0 495.1,188.8 517.3,189.5 539.6,190.2 561.9,190.8 584.1,191.4 606.4,192.0 628.7,192.6 650.9,193.2 673.2,193.7 695.5,194.2 717.7,194.7 740.0,195.2"/>
+<polyline class="line s-orange" points="72.0,110.1 94.3,148.4 116.5,175.2 138.8,180.7 161.1,184.3 183.3,187.0 205.6,189.3 227.9,191.2 250.1,192.9 272.4,194.4 294.7,195.8 316.9,197.0 339.2,198.1 361.5,199.2 383.7,200.1 406.0,201.1 428.3,201.9 450.5,202.7 472.8,203.5 495.1,204.2 517.3,204.9 539.6,205.5 561.9,206.1 584.1,206.7 606.4,207.3 628.7,207.9 650.9,208.4 673.2,208.9 695.5,209.4 717.7,209.9 740.0,210.3"/>
+<polyline class="line s-blue" points="72.0,110.1 94.3,121.1 116.5,138.3 138.8,178.6 161.1,190.4 183.3,197.3 205.6,206.2 227.9,217.0 250.1,232.3 272.4,264.5 294.7,264.5 316.9,286.0 339.2,289.2 361.5,290.6 383.7,291.6 406.0,292.6 428.3,293.4 450.5,294.1 472.8,294.8 495.1,295.4 517.3,296.0 539.6,296.6 561.9,297.1 584.1,297.6 606.4,298.1 628.7,298.6 650.9,299.0 673.2,299.5 695.5,299.9 717.7,300.3 740.0,300.7"/>
+</g>
+<rect class="legend-box" x="536.0" y="86.0" width="198.0" height="59.0" rx="4"/>
+<text class="legend" x="570.0" y="102.0">gradient descent</text>
+<line class="line s-muted" x1="544.0" x2="562.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="570.0" y="119.0">Kronecker-factored</text>
+<line class="line s-orange" x1="544.0" x2="562.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="570.0" y="136.0">exact empirical Fisher</text>
+<line class="line s-blue" x1="544.0" x2="562.0" y1="132.0" y2="132.0"/>
+</svg>

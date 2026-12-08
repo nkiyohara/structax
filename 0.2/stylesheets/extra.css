@@ -1,0 +1,101 @@
+/* Wide enough for a 100-column code line beside both sidebars. */
+.md-grid {
+  max-width: 84rem;
+}
+
+/* Tables: full width, readable size, rows that are easy to follow. */
+.md-typeset table:not([class]) {
+  display: table;
+  width: 100%;
+  font-size: 0.74rem;
+}
+.md-typeset table:not([class]) th {
+  white-space: nowrap;
+}
+/* A name in a narrow column wraps between words, never inside one. */
+.md-typeset table:not([class]) code {
+  word-break: normal;
+}
+.md-typeset table:not([class]) tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--md-default-fg-color) 3%, transparent);
+}
+
+/* Output blocks read as output: quieter than the code that printed them. */
+.md-typeset .language-text.highlight pre > code {
+  border-left: 3px solid var(--md-default-fg-color--lighter);
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset img[src$=".svg"] {
+  display: block;
+  max-width: 100%;
+  margin: 1.2em 0;
+}
+
+/* Reference pages: separate one documented object from the next. */
+.md-typeset .doc-object.doc-function,
+.md-typeset .doc-object.doc-class {
+  padding-top: 0.8em;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+}
+
+/* Tighten the top-left navbar lockup so the icon sits close to the title. */
+.md-header__button.md-logo {
+  margin-right: 0;
+  padding-right: 0.2rem;
+}
+.md-header__button.md-logo img {
+  height: 1.35rem;
+}
+.md-header__title {
+  margin-left: 0.1rem;
+}
+
+/* Home page title: icon sits beside the wordmark, balanced with the letters. */
+.md-typeset h1:has(.hero-icon) {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.md-typeset .hero-icon {
+  height: 1.3em;
+  width: 1.3em;
+  margin: 0;
+  vertical-align: middle;
+}
+
+/* The header logo follows the colour scheme, as the icon on the home page does. */
+[data-md-color-scheme="slate"] .md-header .md-logo img {
+  content: url("../assets/icon-dark.svg");
+}
+
+/* Notebook pages: Open in Colab and Download .ipynb, in one row below the title. */
+.md-typeset .notebook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: -0.4rem 0 1.6rem;
+}
+.md-typeset .notebook-actions p {
+  display: contents;
+}
+.md-typeset .notebook-actions .md-button {
+  margin: 0;
+  padding: 0.35em 1em;
+  font-size: 0.72rem;
+  border-radius: 0.4rem;
+}
+.md-typeset .notebook-actions .notebook-colab::before {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  background: #f9ab00;
+  vertical-align: 0.05em;
+}
+.md-typeset .notebook-actions .notebook-download::before {
+  content: "↓";
+  margin-right: 0.4em;
+}
