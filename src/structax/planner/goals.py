@@ -210,7 +210,7 @@ class Graph:
     placeholders: dict[Form, Operator]
     default_dtype: Any
     saved_inputs: frozenset[Value] = frozenset()
-    residuals: dict[tuple[int, bool], Answer] = field(default_factory=dict)
+    residuals: dict[tuple[int, bool | None], Answer] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
