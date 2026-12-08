@@ -29,6 +29,7 @@ from .api import compute, factor
 from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error_metrics, column_norm, tolerance
 from .fields import Structured, array_leaves, copy_structure, static
+from .functions.matrix_functions.scalar import _psd_eigenvalue_floor
 from .limits import Limits
 from .methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from .operators import (
@@ -295,7 +296,7 @@ def _checked_stored(operator, limits, *, semidefinite=False):
     safe = _stop_gradient(kernels.astype(values, dtype=dtype))
     if semidefinite:
         spectrum, _ = kernels.eigh(safe)
-        positive = kernels.all(spectrum >= 0)
+        positive = kernels.all(spectrum >= _psd_eigenvalue_floor(spectrum))
     else:
         positive = kernels.all(kernels.isfinite(kernels.cholesky(safe)))
     status = kernels.where(positive, status, int(Status.VIOLATED))
@@ -385,8 +386,12 @@ def _key(key, like):
     return random.key(key) if isinstance(key, int) else key
 
 
-def _noise_root(weight):
-    """A zero-safe diagonal noise root, retaining the positivity check."""
+def _noise_whitener(weight):
+    """Return a whitening map R such that Rᴴ R is the observation precision."""
+    saved = isinstance(weight, Factored)
+    gram = shapes.gram_factor(weight.form if saved else weight)
+    if gram is not None:
+        return gram.H, weight.status if saved else None
     if not isinstance(weight, Diagonal):
         return sqrt(weight), None
     values = weight.oriented(weight.values)
@@ -1014,20 +1019,24 @@ class Gaussian(Structured):
             if status is None and positive_semidefinite not in infer(value, self._rules):
                 raise ValueError("noise_precision must have declared positive semidefiniteness")
             return assume(value, positive_semidefinite), status
+        strict = noise is not None or isinstance(value, PositiveScalar)
         if isinstance(value, PositiveScalar):
             value = value.value
-        if isinstance(value, Real) and not (np.isfinite(value) and value > 0):
-            raise ValueError("noise must be positive and finite")
+        if isinstance(value, Real) and not hasattr(value, "dtype"):
+            if not (np.isfinite(value) and (value > 0 if strict else value >= 0)):
+                if strict:
+                    raise ValueError("noise must be positive and finite")
+                raise ValueError("noise_precision must be nonnegative and finite")
         if getattr(value, "shape", ()) != ():
             raise ValueError("noise must be an operator or a scalar")
         value = value * kernels.ones((), dtype=working_precision(self.operator, like), like=like)
-        valid = kernels.isfinite(value) & (kernels.real(value) > 0)
-        status = _promise_status(kernels.isfinite(value), valid & (kernels.imag(value) == 0))
+        real = kernels.real(value)
+        sign = real > 0 if strict else real >= 0
+        status = _promise_status(kernels.isfinite(value), sign & (kernels.imag(value) == 0))
         value = kernels.where(status == Status.OK, value, 1)
         weight = 1 / value if noise is not None else value
-        return diag(
-            weight * kernels.ones((rows,), dtype=value.dtype, like=like), positive_definite
-        ), status
+        promise = positive_definite if strict else positive_semidefinite
+        return diag(weight * kernels.ones((rows,), dtype=value.dtype, like=like), promise), status
 
     def condition(
         self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
@@ -1046,8 +1055,8 @@ class Gaussian(Structured):
             noise: The covariance of ε, a positive definite operator or a positive
                 scalar. Exclusive with `noise_precision`. With neither, the
                 observation is exact.
-            noise_precision: The precision of ε, a positive semidefinite operator;
-                a zero eigenvalue ignores that direction of y.
+            noise_precision: The precision of ε, a nonnegative scalar or positive
+                semidefinite operator. A zero eigenvalue ignores that direction of y.
             rank: For exact conditioning, the rank of H on the prior support.
                 Defaults to the smaller dimension; supply the exact rank for
                 redundant observations.
@@ -1103,11 +1112,11 @@ class Gaussian(Structured):
             if rows < cols:
                 # Keep the narrow weighted map as a block through normalization.
                 # A Gram with identity center also avoids inversion of masked W.
-                noise_root, root_status = _noise_root(weight)
+                whitener, root_status = _noise_whitener(weight)
                 if root_status is not None:
                     status = root_status if status is None else kernels.maximum(status, root_status)
-                B = block(((noise_root @ B,),))
-                update = B.H @ noise_root
+                B = block(((whitener @ B,),))
+                update = B.H @ whitener
                 inner = identity(cols, dtype=L.dtype) + B.H @ B
             else:
                 update = B.H @ weight
@@ -1149,6 +1158,69 @@ class Gaussian(Structured):
         )
         return _replace(self, operator=posterior, _parameter=linear, _form="canonical")
 
+    def _center_exact_prior(self, observation, basis, design, prior, rank):
+        """Choose an equivalent prior location by eliminating its observed directions.
+
+        Translating the prior by Σ Hᴴ u leaves the conditional mean unchanged.
+        Pivot on independent columns of Σ Hᴴ and zero one prior coordinate at
+        each step. This keeps a large, fully observed component out of the final
+        update without subtracting a shift computed from rounded singular vectors.
+        """
+        # Pivoted Gram-Schmidt on the rows of H L selects independent observations.
+        # Only the discrete pivot choices depend on these residuals.
+        rows = _stop_gradient(design)
+        scale = kernels.max(kernels.abs(rows))
+        rows = rows / kernels.where(scale > 0, scale, 1)
+        indices = kernels.arange(rows, n=rows.shape[0])
+        # A stored observation and covariance can supply their original entries.
+        # Otherwise use L (H L)ᴴ, which needs only the prior factor's forward action.
+        stored = (
+            self._form == "covariance"
+            and isinstance(self.operator, (Dense, Diagonal))
+            and isinstance(observation, Dense)
+        )
+        cross = self.operator @ observation.H if stored else basis @ dense(design).H
+        dtype = working_precision(cross, prior)
+        # Accumulate the affine shift with guard digits when the backend supports
+        # them, then return to the model's public precision for the rank checks.
+        wider = working_dtype(dtype, np.float64)
+        backend = backend_of(prior).name
+        if backend == "jax":
+            from jax.dtypes import canonicalize_dtype
+
+            wider = canonicalize_dtype(wider)
+        elif backend == "torch" and prior.device.type == "mps":
+            wider = dtype
+        prior = kernels.astype(prior, dtype=wider)
+        columns = []
+        parts = []
+        for _ in range(rank):
+            norms = kernels.sum(kernels.abs(rows) ** 2, axis=1)
+            index = kernels.argsort(norms)[-1]
+            row = kernels.gather(rows, index)
+            norm = kernels.gather(norms, index)
+            unit = row / kernels.sqrt(kernels.where(norm > 0, norm, 1))
+            rows = rows - (rows @ kernels.conj(unit))[:, None] * unit
+
+            select_column = kernels.astype(indices == index, dtype=wider if stored else dtype)
+            column = self._compute(apply(cross, select_column))
+            parts.append(column)
+            direction = kernels.astype(column.value, dtype=wider)
+            for pivot, previous, entry in columns:
+                direction = direction - previous * (kernels.gather(direction, pivot) / entry)
+            pivot = kernels.argsort(kernels.abs(direction))[-1]
+            # Scale by an exact power of two. Dividing the entire column by its
+            # pivot would round its direction before multiplying by the large mean.
+            _, exponent = kernels.frexp(kernels.component_abs(kernels.gather(direction, pivot)))
+            direction = kernels.ldexp(direction, 1 - exponent)
+            entry = kernels.gather(direction, pivot)
+            entry = kernels.where(kernels.abs(entry) > 0, entry, 1)
+            columns.append((pivot, direction, entry))
+            multiplier = kernels.gather(prior, pivot) / entry
+            direction, _ = _align_outputs(direction, prior)
+            prior = prior - direction * multiplier
+        return kernels.astype(prior, dtype=dtype), parts
+
     def _condition_noiseless(self, observation, value, rank):
         rows, cols = observation.shape
         observed = value if isinstance(value, Result) else _result(value)
@@ -1165,18 +1237,37 @@ class Gaussian(Structured):
             zero = kernels.sum(empty, axis=0)
             location = _result(prior + zero, mean, observed, *root_parts)
             return self._with_support(basis, location, self.rank)
-        projected, buffer = self._compute((apply(observation, mean.value), matrix(design)))
-        target, previous = _align_outputs(observed.value, projected.value)
-        innovation = target - previous
+        buffer = self._compute(matrix(design))
         materialized = dense(buffer.value)
         if rank == 0 and basis.shape[1]:
             root_parts += self._check_zero_image(observation, basis, buffer)
             materialized = Zero(design.shape, design.dtype)
         inverse = pinv(materialized, rank=rank)
-        coordinates, unfit = self._compute(
-            (apply(inverse, innovation), apply(null_space(materialized.H, rank=rank), innovation))
+        centered = mean.value
+        parts = (mean, observed, *root_parts, buffer)
+        if rank == cols:
+            # The observation fixes the point regardless of its prior location.
+            centered = kernels.zeros(centered.shape, dtype=centered.dtype, like=centered)
+        elif rank and self._parameter is not None:
+            centered, shifts = self._center_exact_prior(
+                observation, basis, buffer.value, centered, rank
+            )
+            # Remove the remaining homogeneous correction before introducing y.
+            # Its observed coordinates can still be large when the prior also has
+            # a large component in the posterior support.
+            offset = self._compute(apply(observation, centered))
+            shift = self._compute(apply(basis @ inverse, offset.value))
+            centered = centered - shift.value
+            parts += (*shifts, offset, shift)
+        projected = self._compute(apply(observation, centered))
+        target, previous = _align_outputs(observed.value, projected.value)
+        innovation = target - previous
+        correction, unfit = self._compute(
+            (
+                apply(basis @ inverse, innovation),
+                apply(null_space(materialized.H, rank=rank), innovation),
+            )
         )
-        correction = self._compute(apply(basis, coordinates.value))
         rtol = tolerance(max(1, *design.shape), canonical_dtype(unfit.value))
         zero = kernels.zeros(innovation.shape, dtype=innovation.dtype, like=innovation)
         scale = kernels.maximum(kernels.abs(innovation), kernels.abs(target))
@@ -1190,29 +1281,19 @@ class Gaussian(Structured):
             origin="exact observation consistency",
             outside=Status.VIOLATED,
         )
-        prior, shift = _align_outputs(mean.value, correction.value)
-        updated = prior + shift
-        image = self._compute(apply(observation, updated))
-        verification = _residual_result(
-            *backward_error_metrics(image.value, updated, target, observation.norm_bound()),
-            rtol,
-            origin="exact observation mean",
-            outside=Status.UNRESOLVED,
-        )
+        centered, delta = _align_outputs(centered, correction.value)
+        updated = centered + delta
+        parts += (projected, correction, unfit, consistent)
         remaining = self.rank - rank
-        parts = (
-            mean,
-            observed,
-            *root_parts,
-            projected,
-            buffer,
-            coordinates,
-            unfit,
-            correction,
-            consistent,
-            image,
-            verification,
-        )
+        if self.check:
+            image = self._compute(apply(observation, updated))
+            verification = _residual_result(
+                *backward_error_metrics(image.value, updated, target, observation.norm_bound()),
+                rtol,
+                origin="exact observation mean",
+                outside=Status.UNRESOLVED,
+            )
+            parts += (image, verification)
         if not remaining:
             support = Zero((cols, 0), basis.dtype)
         elif not rank:
@@ -1220,8 +1301,8 @@ class Gaussian(Structured):
         else:
             projector = null_space(materialized, rank=rank)
             support = basis @ projector
-            # Evaluate (H L')ᴴ on the observation columns. This avoids forming
-            # the square projector or materializing L' in the ambient space.
+        if self.check and remaining and rank:
+            # Evaluate (H L')ᴴ without forming the square projector or L'.
             adjoint = _adjoint(buffer.value)
             support_image = self._compute(apply(projector.H, adjoint))
             zero = kernels.zeros(adjoint.shape, dtype=adjoint.dtype, like=adjoint)
