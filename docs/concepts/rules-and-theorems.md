@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 639 default rules, each one fact of numerical linear algebra,
+Structax has 640 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 626 cite one of the
-459 theorems in the Structax library under `lean/`, and 13 cite
+row of this page. Each rule cites a Lean 4 theorem: 627 cite one of the
+460 theorems in the Structax library under `lean/`, and 13 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -13,7 +13,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|
 | `rewrite` | 28 | Offers an equal expression to choose from |
 | `factorization` | 108 | Computes an equal operator of a named form |
-| `reduction` | 345 | Answers a query from smaller queries |
+| `reduction` | 346 | Answers a query from smaller queries |
 | `fact` | 66 | Infers a property |
 | `derivative` | 47 | Gives the cotangent of a query |
 | `tangent` | 45 | Gives the tangent of a query |
@@ -35,7 +35,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Displacement` | 8 |
 | `Structax.Estimators` | 3 |
 | `Structax.FactorUpdates` | 3 |
-| `Structax.Functions` | 11 |
+| `Structax.Functions` | 12 |
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
 | `Structax.InverseCancellation` | 2 |
@@ -82,6 +82,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `matrix_function_pullback` | derivative | Transpose the Fréchet action with the spectral data held fixed. | `Structax.Derivatives.function` |
 | `matrix_function_quad_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_trace_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
+| `apply_function_variation` | reduction | Apply the upper-right block of f([A,E;0,A]), composing E recursively. | `Structax.Functions.frechet_horner` |
 | `matrix_function_diagonal_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_quad_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_tangent` | tangent | Apply the Fréchet derivative, with the spectral data held fixed. | `Structax.Derivatives.function` |

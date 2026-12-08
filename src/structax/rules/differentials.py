@@ -56,10 +56,13 @@ def pseudoinverse_rank_checks(a):
 
 
 def require_apply(a):
-    """A spectral inverse or projector is differentiated in its own application query."""
-    if any(isinstance(part, (Pseudoinverse, NullSpace)) for part in operators_in(a)):
+    """Nested exact spectral inverses compose; cutoffs need their own application rule."""
+    if any(
+        isinstance(part, (Pseudoinverse, NullSpace)) and part.rtol is not None
+        for part in operators_in(a)
+    ):
         raise Unsupported(
-            "differentiate the pseudoinverse or null-space projector in its own Apply"
+            "differentiate a truncated pseudoinverse or null-space projector in its own Apply"
         )
 
 

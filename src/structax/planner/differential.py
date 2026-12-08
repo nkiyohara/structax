@@ -19,7 +19,16 @@ from .. import kernels
 from ..errors import Unsupported
 from ..fields import array_leaves, map_nodes
 from ..ir.trace import live, variation
-from ..operators import Applied, Factored, Inverse, Operator, inverse_operand, operators_in
+from ..operators import (
+    Applied,
+    Factored,
+    Inverse,
+    NullSpace,
+    Operator,
+    Pseudoinverse,
+    inverse_operand,
+    operators_in,
+)
 from ..queries import Eigvals, LeastSquares, LogAbsDet, LogDet, SLogDet, SVDvals
 from ..rules import shapes
 from .assemble import Fragments, components
@@ -103,15 +112,29 @@ class Held:
             extra["delegate"] = delegate
         return rule.body(fixed, *arguments, **extra)
 
-    def _fixed(self, operator, held, shape=None):
+    def _fixed(self, operator, held, shape=None, *, preserve=False):
+        """Bind primal leaves and the selected factors without varying those factors.
+
+        A shape request normally returns that form directly for spectral rules.
+        Composed variations additionally need the defining expression, so their
+        shape requests set ``preserve`` and carry both through ``Factored``.
+        """
         if isinstance(operator, tuple):
             return tuple(self._fixed(v, held) for v in operator)
         if not isinstance(operator, Operator):
             return operator
         if isinstance(operator, Applied) and shape is None:
             base = operator.operand
-            form = None if isinstance(base, Applied) else shapes.eigen
-            return replace(operator, operand=self._fixed(base, held, form))
+            fixed = self._fixed(base, held, shapes.eigen, preserve=True)
+            source = fixed.form if isinstance(fixed, Factored) else fixed
+            if shapes.eigen.parts(source) is None:
+                fixed = self._fixed(base, held, shapes.schur, preserve=True)
+            return replace(operator, operand=fixed)
+        if isinstance(operator, (Pseudoinverse, NullSpace)) and shape is None:
+            return replace(
+                operator,
+                operand=self._fixed(operator.operand, held, shapes.isometric, preserve=True),
+            )
         subject = operand(operator, self.graph.structure.backend)
         # Prefer the final form over matrices formed only to build it.
         saved = next(
@@ -122,11 +145,32 @@ class Held:
             ),
             None,
         )
+        orientation = None
+        if saved is None and shape in (shapes.eigen, shapes.schur, shapes.isometric):
+            # A cyclic contraction may have retained the factors of Aᴴ instead
+            # of A. These describe the same fixed coefficient after orientation.
+            for orient in (lambda a: a.H, lambda a: a.T, lambda a: a.T.H):
+                view = operand(orient(operator), self.graph.structure.backend)
+                saved = next(
+                    (
+                        v
+                        for f, v in reversed(self.forms.items())
+                        if f.operators == view and f.shape == shape
+                    ),
+                    None,
+                )
+                if saved is not None:
+                    orientation = orient
+                    break
         if saved is not None:
             structure, positions = saved
             form = join(structure, tuple(held[i] for i in positions))
-            # A requested spectral shape must remain directly readable as that form.
-            if shape is None and any(isinstance(part, Inverse) for part in operators_in(operator)):
+            if orientation is not None:
+                form = orientation(form)
+            if (shape is None or preserve) and any(
+                isinstance(part, (Inverse, Applied, Pseudoinverse, NullSpace))
+                for part in operators_in(operator)
+            ):
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return Factored(
@@ -161,7 +205,7 @@ class Held:
         elif coefficient is not None:
             a = Inverse(self._fixed(coefficient, held))
         elif isinstance(query, (LeastSquares, SVDvals)):
-            a = self._fixed(a, held, shapes.isometric)
+            a = self._fixed(a, held, shapes.isometric, preserve=isinstance(query, LeastSquares))
         elif uses_whole or isinstance(a, Applied):
             a = self._fixed(a, held)
         else:

@@ -14,6 +14,7 @@ public import Structax.Displacement
 public import Structax.Estimators
 public import Structax.FactorUpdates
 public import Structax.Functions
+public import Structax.Frechet
 public import Structax.Hierarchical
 public import Structax.HierarchicalSelected
 public import Structax.InverseCancellation

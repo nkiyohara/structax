@@ -47,7 +47,7 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
         ):
             reason += (
                 "; differentiating a matrix function inside a larger expression needs a saved "
-                "unitary eigenbasis, or ask for the function query on its own"
+                "unitary eigenbasis or Schur form for its exact Fréchet action"
             )
             break
         with Builder(graph.inputs, default_dtype=graph.default_dtype):

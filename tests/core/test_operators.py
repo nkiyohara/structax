@@ -1237,6 +1237,8 @@ def test_bound_availability_for_every_operator_kind():
         Applied,
         BandedLU,
         Factored,
+        FixedExpression,
+        FunctionVariation,
         MatrixFunction,
         Operator,
         ToeplitzLevinson,
@@ -1360,6 +1362,7 @@ def test_bound_availability_for_every_operator_kind():
         sx.null_space(a),
         Factored(a, lu, np.int32(0)),
         Applied(a, MatrixFunction("exp")),
+        FunctionVariation(FixedExpression(sx.exp(a)), sx.exp(a)),
         sx.kron(unknown, a),
         sx.stack(
             lambda m: sx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),
