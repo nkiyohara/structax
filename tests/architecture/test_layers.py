@@ -34,6 +34,7 @@ LAYERS = (
             "curvature",
             "implicit",
             "riccati",
+            "state_space",
             "interop",
         ),
         ("api",),

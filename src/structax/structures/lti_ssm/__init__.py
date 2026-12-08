@@ -1,6 +1,6 @@
 """Causal linear time-invariant state-space maps."""
 
-from .algorithms import bilinear_step, zoh_step
+from .algorithms import bilinear_step, van_loan_step, zoh_step
 from .operators import LTIStateSpace, lti_ssm
 from .rules import (
     apply_lti_scan,
@@ -22,6 +22,7 @@ __all__ = [
     "lti_ssm",
     "bilinear_step",
     "zoh_step",
+    "van_loan_step",
     "apply_lti_scan",
     "diagonal_lti",
     "trace_lti",
