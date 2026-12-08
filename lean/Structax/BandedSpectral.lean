@@ -111,6 +111,26 @@ theorem selected_variation (A H : Matrix n n R) (hA : IsUnit A) :
     neg_add_cancel]
 
 
+/-- Jacobi's formula needs only inverse entries paired with nonzero band directions.
+The selected entries may be recovered by the block cyclic reverse recurrence. -/
+theorem selected_logdet_variation (A H S : Matrix n n ℂ)
+    (hreal : A.det.im = 0) (hpos : 0 < A.det.re)
+    (hselected : ∀ i j, H j i ≠ 0 → S i j = A⁻¹ i j) :
+    HasDerivAt (fun t : ℝ ↦ Real.log (A + t • H).det.re) (S * H).trace.re 0 := by
+  have heq : (S * H).trace = (A⁻¹ * H).trace := by
+    unfold Matrix.trace Matrix.diag
+    apply Finset.sum_congr rfl
+    intro i _
+    simp only [Matrix.mul_apply]
+    apply Finset.sum_congr rfl
+    intro j _
+    by_cases h : H j i = 0
+    · simp [h]
+    · rw [hselected i j h]
+  rw [heq]
+  exact Structax.Derivatives.logdet A H hreal hpos
+
+
 omit [DecidableEq n] in
 /-- Eigenvalue derivatives follow the spectral equation, not numerical iterations. -/
 theorem spectral_variation {𝕜 : Type*} [RCLike 𝕜]

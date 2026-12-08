@@ -25,9 +25,10 @@ from ..operators import (
     identity,
     inv,
     kron,
+    same,
 )
 from ..operators.builders import permutation_from_bijection
-from ..properties import hermitian, positive_definite, positive_semidefinite
+from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     Apply,
     Diag,
@@ -36,10 +37,13 @@ from ..queries import (
     Query,
     Sample,
     SLogDet,
+    Trace,
     apply,
     diagonal,
+    matrix,
     sample,
     slogdet,
+    trace,
     working_precision,
 )
 from . import core, shapes
@@ -414,14 +418,93 @@ def diagonal_inverse_kron_multi(a: Inverse, forms: Any, offset: int):
         raise Unsupported("tensor inverse diagonal requires offset zero")
     n = a.shape[0]
     indices = kernels.arange(n=n)
-    entries = []
-    for i in range(int(n)):
+
+    def entry(i):
         rhs = kernels.astype(kernels.eq(indices, i), dtype=a.dtype)
-        entries.append(_solve_multi(a, forms, rhs)[i][None])
-    return kernels.concatenate(tuple(entries))
+        return kernels.gather(_solve_multi(a, forms, rhs), i)
+
+    return kernels.map(entry, indices, count=n, column_loop=True)
+
+
+def _inverse_sum(a):
+    parts = kron_axes(a.operand)
+    return (
+        parts is not None
+        and not parts[3]
+        and any(hermitian in properties_of(axis) for axis in parts[0])
+    )
+
+
+def _inverse_sum_forms(a):
+    axes, _, _, _ = kron_axes(a.operand)
+    for axis in axes:
+        if hermitian in properties_of(axis):
+            yield (shapes.Request(axis, shapes.eigen),)
+
+
+def _inverse_sum_blocks(a, forms, requests):
+    axes, weights, shift, _ = kron_axes(a.operand)
+    selected = next(i for i, axis in enumerate(axes) if same(axis, requests[0].operators))
+    basis, eigenvalues = shapes.eigen.parts(forms[0])
+    if unitary not in properties_of(basis):
+        raise Unsupported("the separated eigenbasis must be unitary")
+    values = weights[selected] * _diagonal_values(eigenvalues) + shift
+    remaining = axes[:selected] + axes[selected + 1 :]
+    other_weights = weights[:selected] + weights[selected + 1 :]
+    sizes = tuple(axis.shape[0] for axis in remaining)
+    terms = tuple(
+        kron(*(axis if i == j else identity(size, a.dtype) for j, size in enumerate(sizes)))
+        for i, axis in enumerate(remaining)
+    )
+    count = basis.shape[0]
+    batched = map_leaves(terms, lambda _, x: kernels.broadcast_to(x, shape=(count, *x.shape)))
+    properties = properties_of(a.operand).intersection(
+        (hermitian, positive_semidefinite, positive_definite)
+    )
+    batched_weights = tuple(
+        kernels.broadcast_to(w, shape=(count,)) if hasattr(w, "shape") else w for w in other_weights
+    )
+    block = Sum(
+        (*batched_weights, values),
+        (*batched, identity(int(a.shape[0]) // int(count), a.dtype)),
+        properties=properties,
+    )
+    return selected, basis, Stack(block, count), tuple(axis.shape[0] for axis in axes)
+
+
+@reduction(
+    Diag,
+    where=_inverse_sum,
+    forms=_inverse_sum_forms,
+    proof="Structax.KronMulti.unitary_block_diagonal",
+)
+def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: Any):
+    """Mix shifted inverse diagonals by squared unitary eigenvector magnitudes."""
+    if offset:
+        raise Unsupported("the unitary block contraction requires the main diagonal")
+    axis, basis, blocks, sizes = _inverse_sum_blocks(a, forms, requests)
+    entries = kernels.reshape(ask(diagonal(inv(blocks))), shape=(basis.shape[0], -1))
+    q = ask(matrix(basis))
+    values = (kernels.real(q * kernels.conj(q))) @ entries
+    values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
+    return kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
+
+
+@reduction(
+    Trace,
+    where=_inverse_sum,
+    forms=_inverse_sum_forms,
+    proof="Structax.KronMulti.unitary_block_trace",
+)
+def trace_inverse_kron_sum(a: Inverse, forms: Any, *, requests: Any):
+    """Unitary similarity preserves the sum of the shifted block inverse traces."""
+    _, _, blocks, _ = _inverse_sum_blocks(a, forms, requests)
+    return ask(trace(inv(blocks)))
 
 
 rules = (
+    diagonal_inverse_kron_sum,
+    trace_inverse_kron_sum,
     solve_kron_multi,
     slogdet_kron_multi,
     logdet_kron_multi,
