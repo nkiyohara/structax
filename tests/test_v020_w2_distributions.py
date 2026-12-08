@@ -17,7 +17,7 @@ jax.config.update("jax_enable_x64", True)
 def backend(request):
     name = request.param
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         def convert(x):
             return torch.as_tensor(np.asarray(x).copy())
@@ -218,7 +218,7 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
     equal(g.variance().unwrap(), 7 / 5 * np.diag(K))
     key = np.random.default_rng(31) if name == "numpy" else 31
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         key = torch.Generator().manual_seed(31)
     draws = host(g.sample(key, count=24000).unwrap())
@@ -292,7 +292,7 @@ def test_jit_promises_and_student_condition_gradient():
 
 
 def test_torch_autograd():
-    import torch
+    torch = pytest.importorskip("torch")
 
     with sx.use_backend("torch"):
         entries = torch.tensor([1.3, 2.1, 1.7], dtype=torch.float64, requires_grad=True)

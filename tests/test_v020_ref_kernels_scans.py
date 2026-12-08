@@ -1,6 +1,7 @@
 """Backend initialization must be complete before rules and plans use it."""
 
 import ast
+import importlib.util
 import inspect
 import itertools
 import json
@@ -98,7 +99,8 @@ def test_backend_initialization_order_in_subprocesses():
 
 def test_where_predicates_never_mutate_backend_tables():
     """Exercise every predicate, including predicates given nonmatching structures."""
-    backends = [by_name(name) for name in ("numpy", "jax", "torch")]
+    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
+    backends = [by_name(name) for name in names]
     with use_backend("numpy"):
         diagonal = sx.diag(np.array([2.0, 3.0, 4.0]))
         toeplitz = sx.toeplitz(np.array([3.0, 0.2, 0.1]), sx.positive_definite)
@@ -143,9 +145,13 @@ def test_where_predicates_never_mutate_backend_tables():
         assert evaluated == {rule.name for rule in default_rules.rules if rule.where is not None}
 
 
-@pytest.mark.parametrize("module", ["block_banded", "lti_ssm"])
+@pytest.mark.parametrize("module", ["block_banded"])
 def test_shared_scans_do_not_import_semiseparable(module):
-    for path in sorted((ROOT / "structures" / module).rglob("*.py")):
+    for path in (
+        ROOT / "backends" / "scans.py",
+        ROOT / "kernels" / "scans.py",
+        *sorted((ROOT / "structures" / module).rglob("*.py")),
+    ):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):

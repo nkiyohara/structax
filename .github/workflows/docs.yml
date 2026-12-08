@@ -114,7 +114,7 @@ jobs:
           git add .
           if ! git diff --cached --quiet; then
             git commit -m "Publish versioned documentation"
-            git push origin HEAD:gh-pages
+            git push origin HEAD:refs/heads/gh-pages
           fi
       - uses: actions/upload-pages-artifact@v3
         with:

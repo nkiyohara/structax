@@ -19,7 +19,7 @@ jax.config.update("jax_enable_x64", True)
 def backend(request):
     name = request.param
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         def convert(value):
             return torch.as_tensor(np.asarray(value).copy())
@@ -235,7 +235,7 @@ def test_jax_derivatives(kind):
 
 @pytest.mark.parametrize("kind", ["solve", "logdet", "quad", "qr", "root"])
 def test_torch_backward(kind):
-    import torch
+    torch = pytest.importorskip("torch")
 
     u, b = torch.as_tensor(U), torch.as_tensor(B)
     w = torch.tensor([1.3, 0.7], dtype=torch.float64, requires_grad=True)

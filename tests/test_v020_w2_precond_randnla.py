@@ -38,14 +38,14 @@ def flops(plan):
 
 @pytest.fixture(params=["numpy", "jax", "torch"])
 def backend(request):
+    if request.param == "torch":
+        torch = pytest.importorskip("torch")
     with jax.enable_x64(), sx.use_backend(request.param):
         if request.param == "numpy":
             yield np.asarray, lambda seed: np.asarray(seed, dtype=np.int64)
         elif request.param == "jax":
             yield jnp.asarray, jax.random.key
         else:
-            import torch
-
             yield torch.as_tensor, lambda seed: torch.tensor(seed, dtype=torch.int64)
 
 
@@ -248,7 +248,7 @@ def test_cost_aware_selection_and_term_order(backend):
     with Builder((value,)):
         a = sx.toeplitz(value, sx.positive_definite)
         factory, _ = planned.choose(a, lambda f, m: True, limits=sx.Limits(form=0), iterations=20)
-        assert factory is planned.jacobi
+        assert factory is planned.chan
         terms = (sx.diag(value, sx.positive_definite), a, sx.identity(8))
         choices = []
         for order in permutations(terms):
@@ -258,8 +258,9 @@ def test_cost_aware_selection_and_term_order(backend):
             )
             choices.append(factory)
         assert len(set(choices)) == 1
+        assert choices[0] is planned.leading_terms
     target = sx.TargetProfile("test", flops_per_second=100.0, bytes_per_second=1000.0)
-    score = planned.estimated_work(a, planned.jacobi, 20, sx.Limits(target=target))
+    score = planned.estimated_work(a, planned.chan, 20, sx.Limits(target=target))
     assert score[0] > 0
 
 
@@ -324,7 +325,7 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
 
 
 def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
-    import torch
+    torch = pytest.importorskip("torch")
 
     fixed = torch.diag(torch.arange(2.0, 9.0, dtype=torch.float64))
     direction = torch.diag(torch.arange(1.0, 8.0, dtype=torch.float64))
@@ -580,14 +581,14 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     a = sx.toeplitz(array(np.exp(-np.arange(9.0))), sx.positive_definite)
     query = sx.solve(a, array(np.ones(9)), method=sx.CG(rtol=1e-9, max_iterations=20))
     plan = sx.plan(query, limits=limits)
-    assert "jacobi" in plan.explain()
+    assert "chan" in plan.explain()
     assert plan(query).ok
     with pytest.raises(sx.PlanningError):
         sx.plan(query, limits=sx.Limits(form=0, memory=0, target=target))
 
 
 def test_torch_factories_infer_backend_without_context():
-    import torch
+    torch = pytest.importorskip("torch")
 
     data = torch.diag(torch.arange(1.0, 13.0, dtype=torch.float64))
     a = sx.dense(data, sx.positive_definite)

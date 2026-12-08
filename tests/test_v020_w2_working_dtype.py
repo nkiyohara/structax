@@ -16,9 +16,10 @@ WIDE = sx.Limits(working_dtype="float64")
 @pytest.fixture(params=("numpy", "jax", "torch"))
 def backend(request):
     name = request.param
+    if name == "torch":
+        torch = pytest.importorskip("torch")
     with jax.enable_x64(), sx.use_backend(name):
         if name == "torch":
-            torch = pytest.importorskip("torch")
             yield name, torch.tensor
         else:
             yield name, np.asarray if name == "numpy" else jnp.asarray
@@ -89,6 +90,8 @@ def test_wider_inputs_and_explicit_complex_precision(backend, target):
 @pytest.mark.parametrize("name", ("jax", "torch"))
 @pytest.mark.parametrize("complex", (False, True))
 def test_both_ad_directions_retain_unrounded_answers(name, complex):
+    if name == "torch":
+        torch = pytest.importorskip("torch")
     a, b, x = problem(complex)
     rng = np.random.default_rng(13)
     da = (rng.normal(size=a.shape) * 1e-5).astype(a.dtype)
@@ -115,7 +118,6 @@ def test_both_ad_directions_retain_unrounded_answers(name, complex):
                 lambda a, b: jnp.real(jnp.vdot(seed, jnp.linalg.solve(a, b))), (0, 1)
             )(jnp.asarray(a64), jnp.asarray(b64))
         else:
-            torch = pytest.importorskip("torch")
             inputs = tuple(torch.tensor(v, requires_grad=True) for v in (a, b))
             directions = tuple(torch.tensor(v) for v in (da, db))
             value, tangent = torch.func.jvp(solve, inputs, directions)
@@ -252,6 +254,8 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
 
 @pytest.mark.parametrize("name", ("jax", "torch"))
 def test_real_derivatives_with_explicit_complex_working_dtype(name):
+    if name == "torch":
+        torch = pytest.importorskip("torch")
     limits = sx.Limits(working_dtype="complex128")
 
     def loss(d):
@@ -263,7 +267,6 @@ def test_real_derivatives_with_explicit_complex_working_dtype(name):
             gradient = jax.grad(loss)(d)
             value, tangent = jax.jvp(loss, (d,), (jnp.ones_like(d),))
         else:
-            torch = pytest.importorskip("torch")
             d = torch.tensor([2, 3], dtype=torch.float32, requires_grad=True)
             value, tangent = torch.func.jvp(loss, (d,), (torch.ones_like(d),))
             loss(d).backward()

@@ -25,17 +25,17 @@ from structax.structures.toeplitz import (
     block_toeplitz,
     bttb,
 )
-from structax.structures.toeplitz import (
-    rules as toeplitz_rules,
-)
 
-RULES = default_rules.extend(*toeplitz_rules)
+RULES = default_rules
 LIMITS = sx.Limits(form=0)
 
 
 @pytest.fixture(scope="module", autouse=True)
 def register_backends():
-    for name in ("numpy", "jax", "torch"):
+    import importlib.util
+
+    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
+    for name in names:
         register_toeplitz(by_name(name), canonical_dtype)
     with jax.enable_x64():
         yield
@@ -45,7 +45,7 @@ def register_backends():
 def backend(request):
     name = request.param
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         convert = torch.as_tensor
         key = torch.tensor(42)
@@ -325,7 +325,7 @@ def test_jax_jit_grad_vmap():
 
 
 def test_torch_autograd():
-    import torch
+    torch = pytest.importorskip("torch")
 
     with use_backend("torch"):
         c = torch.tensor([3.0, 0.2, 0.1], dtype=torch.float64, requires_grad=True)

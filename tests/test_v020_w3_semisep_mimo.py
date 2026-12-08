@@ -17,8 +17,11 @@ LIMITS = sx.Limits(form=0)
 
 @pytest.fixture(autouse=True)
 def registered():
+    import importlib.util
+
+    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
     with jax.enable_x64():
-        for name in ("numpy", "jax", "torch"):
+        for name in names:
             register_semisep_mimo(by_name(name), canonical_dtype)
         yield
 
@@ -27,7 +30,7 @@ def registered():
 def arrays(request):
     name = request.param
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         def convert(x):
             return torch.as_tensor(np.array(x))
@@ -292,7 +295,7 @@ def test_jax_solve_forward_reverse_and_jit():
 
 
 def test_torch_mimo_solve_forward_reverse():
-    import torch
+    torch = pytest.importorskip("torch")
 
     dtype = torch.float64
     transition = sx.diag(torch.tensor([0.1, 0.2], dtype=dtype))
@@ -402,7 +405,7 @@ def test_jax_mimo_parameter_derivatives():
 
 
 def test_torch_general_equation_derivatives():
-    import torch
+    torch = pytest.importorskip("torch")
 
     d = torch.tensor([-0.7, 0.8, 1.2, -0.9], dtype=torch.float64)
     u = torch.tensor([[0.2], [0.3], [0.1], [-0.2]], dtype=torch.float64)

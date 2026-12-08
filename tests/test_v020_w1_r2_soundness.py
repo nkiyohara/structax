@@ -154,8 +154,8 @@ def test_general_eigvals_from_schur(array, entries):
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
 def test_ssa_dead_intermediates_released_before_last_step(backend, monkeypatch):
+    array = np.asarray if backend == "numpy" else pytest.importorskip("torch").as_tensor
     with use_backend(backend):
-        array = np.asarray if backend == "numpy" else pytest.importorskip("torch").as_tensor
         x = Value((4,), np.dtype("float64"))
         with Builder((x,)) as builder:
             y = x

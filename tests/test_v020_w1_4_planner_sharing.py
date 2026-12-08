@@ -23,7 +23,7 @@ def backend(request):
 
         return jnp.asarray
     if request.param == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         return torch.as_tensor
     return np.asarray
@@ -139,8 +139,9 @@ def test_column_loop_limit_validation(value):
 
 
 def test_column_loop_limit_and_inspection(backend):
-    operator = sx.toeplitz(backend(np.exp(-np.arange(8.0))), sx.positive_definite)
-    query = sx.diagonal(sx.inv(operator))
+    scale = backend(np.array(4.0, dtype=np.float32))
+    operator = sx.linear(lambda x, s: s * x, (8, 8), np.dtype("float32"), inputs=(scale,))
+    query = sx.diagonal(operator)
     plan = sx.plan(query)
     assert column_loops(plan.program) == 1
     assert "O(n^2)" in plan.explain()
@@ -207,7 +208,7 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
 
 
 def test_torch_woodbury_gradient_matches_dense():
-    import torch
+    torch = pytest.importorskip("torch")
 
     rng = np.random.default_rng(5)
     d = torch.tensor(2 + rng.random(10), requires_grad=True)
@@ -355,7 +356,7 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
 
         actual = jax.grad(loss)(jnp.asarray(diagonal))
     else:
-        import torch
+        torch = pytest.importorskip("torch")
 
         rhs = torch.as_tensor(data)
         d = torch.tensor(diagonal, requires_grad=True)

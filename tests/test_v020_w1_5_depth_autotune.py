@@ -90,6 +90,8 @@ def test_target_class_rates_are_immutable_and_canonical():
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_explicit_cpu_calibration(backend):
+    if backend == "torch":
+        pytest.importorskip("torch")
     profile = sx.calibrate_target(
         backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
     )
@@ -108,7 +110,7 @@ def test_explicit_cpu_calibration(backend):
 
 
 def test_calibration_device_objects_and_active_default(monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
 
     seen = []
     original = torch.as_tensor
@@ -131,7 +133,7 @@ def test_calibration_device_objects_and_active_default(monkeypatch):
 
 
 def test_torch_cuda_calibration_and_tuning():
-    import torch
+    torch = pytest.importorskip("torch")
 
     if not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable or disabled for this CPU test run")
@@ -148,6 +150,8 @@ def test_torch_cuda_calibration_and_tuning():
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_tuning_selects_measured_fastest_feasible_policy(backend, record_property):
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
     with sx.use_backend(backend):
         values = np.arange(1, 9, dtype=np.float32)
         update = np.ones((8, 2), dtype=np.float32) / 8
@@ -155,8 +159,6 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         if backend == "jax":
             values, update, rhs = map(jnp.asarray, (values, update, rhs))
         elif backend == "torch":
-            import torch
-
             values, update, rhs = map(torch.as_tensor, (values, update, rhs))
         query = sx.solve(sx.diag(values, sx.positive_definite) + sx.low_rank(update), rhs)
         target = sx.calibrate_target(

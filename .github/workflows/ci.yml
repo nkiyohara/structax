@@ -5,6 +5,16 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -17,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv run pytest -q
+      - run: uv run pytest -n auto --dist worksteal -q
       - run: uvx ruff check .
       - run: uvx ruff format --check .
 
@@ -30,7 +40,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
-      - run: uv run --no-sync pytest -q -k torch
+      - run: uv run --no-sync pytest -n auto --dist worksteal -q -k torch
 
   docs:
     name: docs (every example, with every integration)
@@ -44,9 +54,9 @@ jobs:
       - run: uv sync --extra lineax --extra equinox --extra flax
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
-        run: uv run --no-sync pytest -q tests/test_docs.py tests/test_readme.py
+        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/test_docs.py tests/test_readme.py
       - name: Test the Flax integration
-        run: uv run --no-sync pytest -q tests/test_flax_interop.py
+        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/test_flax_interop.py
 
   lean:
     name: lean (experimental proofs)
@@ -66,7 +76,5 @@ jobs:
           lake build
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
-      - name: Run the fast suite with Lineax
-        run: uv run --extra lineax pytest -q
-      - name: Compile the Lean source emitted for a plan
-        run: uv run --extra lineax pytest -q -m slow tests/test_lean.py
+      - name: Run Lean, Lineax and layer verification
+        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/test_lean.py tests/test_lineax.py tests/test_layers.py

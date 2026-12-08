@@ -26,7 +26,7 @@ def precision():
 def backend(request):
     name = request.param
     if name == "torch":
-        import torch
+        torch = pytest.importorskip("torch")
 
         convert = lambda a: torch.from_numpy(np.array(a, copy=True))  # noqa: E731
     else:
@@ -236,7 +236,7 @@ def test_planner_rule(backend):
     a, _, u, lower = lower_case(convert, n=7)
     old = Factored(dense(convert(a)), lower @ lower.H, convert(np.array(0, dtype=np.int32)))
     expression = old - 0.25 * sx.low_rank(convert(u[:, :1]))
-    rules = default_rules.extend(*updates.rules)
+    rules = default_rules
     key = jax.random.key(5) if backend[0] == "jax" else convert(np.array(5, dtype=np.int64))
     query = sx.sample(expression, key)
     plan = sx.plan(query, rules=rules, limits=sx.Limits(form=0))
@@ -282,7 +282,7 @@ def test_torch_autograd(backend):
     name, convert = backend
     if name != "torch":
         return
-    import torch
+    torch = pytest.importorskip("torch")
 
     _, lower_array, u, _ = lower_case(convert)
     x = convert(u).requires_grad_()
@@ -318,7 +318,7 @@ def test_qr_planner_and_banded_fit(backend):
     u, v = rng.normal(size=(9, 1)) * 0.1, rng.normal(size=(4, 1))
     form = orthonormal(convert(q)) @ triangular(convert(r), lower=False)
     old = Factored(dense(convert(q @ r)), form, convert(np.array(0, dtype=np.int32)))
-    rules = default_rules.extend(*updates.rules)
+    rules = default_rules
     query = sx.lstsq(old + sx.low_rank(convert(u), convert(v)), convert(np.ones(9)))
     plan = sx.plan(query, rules=rules, limits=sx.Limits(form=0))
     assert any(rule.name == "updated_qr" for rule in plan.rules_used)

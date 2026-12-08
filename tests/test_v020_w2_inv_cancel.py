@@ -70,6 +70,8 @@ def convert(backend, value):
 @pytest.mark.parametrize("complex_values", [False, True])
 @pytest.mark.parametrize("kind", KINDS)
 def test_dense_values_and_plan(backend, complex_values, kind):
+    if backend == "torch":
+        pytest.importorskip("torch")
     a, b = arrays(complex_values)
     with sx.use_backend(backend):
         operator = sx.dense(convert(backend, a), sx.invertible)
@@ -112,6 +114,8 @@ def test_triangular_root_uses_one_substitution(kind, canonical):
 @pytest.mark.parametrize("promised", [False, True])
 @pytest.mark.parametrize("check", [False, True])
 def test_singular_factors_never_succeed(backend, complex_values, kind, promised, check):
+    if backend == "torch":
+        pytest.importorskip("torch")
     a, b = arrays(complex_values)
     a[-1] = 0
     with sx.use_backend(backend):
