@@ -17,6 +17,7 @@ from ..methods import LOBPCG, Approx, Arnoldi, Lanczos, Method, RandomizedSVD, t
 from ..operators import (
     Array,
     Dense,
+    Diagonal,
     Fourier,
     Identity,
     Operator,
@@ -25,7 +26,7 @@ from ..operators import (
     identity,
     inv,
 )
-from ..properties import Property, assume, hermitian, normal, positive_definite
+from ..properties import Property, hermitian, normal, positive_definite
 from ..queries import (
     Query,
     apply,
@@ -79,7 +80,7 @@ class Eigenpairs(Query):
     @property
     def metric(self):
         """The metric of the generalized eigenproblem, when supplied."""
-        return self.operator.metric if isinstance(self.operator, _Pencil) else None
+        return self.operator.b if isinstance(self.operator, _Pencil) else None
 
     def result(self, properties: frozenset[Property]):
         n = self.operator.shape[0]
@@ -142,8 +143,8 @@ def eigenpairs(
 
 def singular_triplets(
     a: Operator,
-    k: int | None = None,
     *,
+    k: int | None = None,
     left_metric: Operator | None = None,
     right_metric: Operator | None = None,
     method: Method | None = None,
@@ -151,8 +152,9 @@ def singular_triplets(
 ) -> SingularTriplets:
     """Return (U, s, V) in decreasing singular-value order.
 
-    With SPD metrics M and N the bases satisfy Uᴴ M U = Vᴴ N V = I,
-    A V = U diag(s), and Aᴴ M U = N V diag(s). An omitted metric is identity.
+    Metrics M and N must be declared or inferred positive definite. The bases satisfy
+    Uᴴ M U = Vᴴ N V = I, A V = U diag(s), and Aᴴ M U = N V diag(s).
+    An omitted metric is identity.
     With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.
 
     Exact triplets have first derivatives at separated, positive singular values
@@ -166,7 +168,7 @@ def singular_triplets(
                 metric = identity(size, dtype=a.dtype)
             if metric.shape != (size, size):
                 raise ValueError(f"expected a square metric of shape {(size, size)}")
-            metrics.append(assume(metric, positive_definite))
+            metrics.append(metric)
         a = _MetricMap(a, *metrics)
     k = spectral_count(k, min(a.shape, key=int), method)
     return SingularTriplets(operator=a, k=k, method=method, key=key)
@@ -220,7 +222,11 @@ def _hermitian_basis(a, basis):
     # The conjugate Fourier columns of a real Hermitian circulant share an
     # eigenvalue. Take their real cosine and sine combinations.
     vectors = matrix_array(basis, complex_dtype(a))
-    n = basis.shape[1]
+    return _real_fourier_columns(vectors)
+
+
+def _real_fourier_columns(vectors):
+    n = vectors.shape[1]
     frequency = kernels.arange(vectors, n=n)
     edge = kernels.where(kernels.eq(frequency, 0), True, kernels.eq(2 * frequency, int(n)))
     real = kernels.where(2 * frequency > int(n), vectors.imag, vectors.real)
@@ -289,16 +295,16 @@ class _Pencil(Operator):
     serializable: ClassVar[bool] = False
     bounded = False
 
-    stiffness: Operator
-    metric: Operator
+    a: Operator
+    b: Operator
 
     @property
     def shape(self):
-        return self.stiffness.shape
+        return self.a.shape
 
     @property
     def dtype(self):
-        return working_dtype(self.stiffness.dtype, self.metric.dtype)
+        return working_dtype(self.a.dtype, self.b.dtype)
 
 
 _positive_metric = Property("positive_metric")
@@ -307,13 +313,13 @@ _positive_metric = Property("positive_metric")
 @fact(hermitian, when=hermitian, proof="Structax.SpectralExtra.pencil")
 def hermitian_pencil(a: _Pencil):
     """Both members of a Hermitian pencil are Hermitian."""
-    return a.stiffness, a.metric
+    return a.a, a.b
 
 
 @fact(_positive_metric, when=positive_definite, proof="Structax.SpectralExtra.pencil")
 def positive_pencil_metric(a: _Pencil):
     """A definite pencil has a positive definite metric."""
-    return (a.metric,)
+    return (a.b,)
 
 
 def _ordinary(a):
@@ -321,7 +327,7 @@ def _ordinary(a):
 
 
 def _pencil_forms(a):
-    return (shapes.Request((a.metric, a.stiffness), shapes.separated),)
+    return (shapes.Request((a.b, a.a), shapes.separated),)
 
 
 def _projection_scale(operator, vectors, images):
@@ -334,17 +340,17 @@ def _projection_scale(operator, vectors, images):
 
 
 def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
-    kx = _action(a.stiffness, vectors)
+    kx = _action(a.a, vectors)
     if mx is None:
-        mx = _action(a.metric, vectors)
+        mx = _action(a.b, vectors)
     target = mx * values
     gram = _adjoint(vectors) @ mx
     projected = _adjoint(vectors) @ kx
     rounding = _rounding(a, vectors.dtype)
     identity = kernels.eye(n=vectors.shape[1], dtype=vectors.dtype)
     if full:
-        scale = kernels.maximum(1, _projection_scale(a.metric, vectors, mx))
-        accurate = _accurate(a.stiffness, kx, vectors, target, rtol)
+        scale = kernels.maximum(1, _projection_scale(a.b, vectors, mx))
+        accurate = _accurate(a.a, kx, vectors, target, rtol)
     else:
         scale = 1
         accurate = kernels.all(
@@ -358,7 +364,7 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
             Status.UNRESOLVED if full else Status.NOT_CONVERGED,
         )
     ]
-    for operand, local, images in ((a.stiffness, projected, kx), (a.metric, gram, mx)):
+    for operand, local, images in ((a.a, projected, kx), (a.b, gram, mx)):
         if isinstance(operand, Dense):
             local = operand.matrix
             allowed = rounding * kernels.max(kernels.abs(local))
@@ -392,7 +398,7 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     vectors = ask(solve(basis.H, kernels.eye(n=a.shape[0], dtype=dtype)))
     if not int(a.shape[0]):
         return values, vectors
-    mx = _action(a.metric, vectors)
+    mx = _action(a.b, vectors)
     norms = kernels.real(kernels.sum(vectors.conj() * mx, axis=0))
     normalizable = kernels.all(kernels.isfinite(norms) & (norms > 0))
     rescale = _phase(vectors) / kernels.sqrt(kernels.where(norms > 0, norms, 1))
@@ -454,8 +460,8 @@ def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG
     rtol = tolerance(method, start.dtype)
     precondition = apply_preconditioner(method)
     values, vectors, steps = generalized_lobpcg(
-        lambda x: _action(a.stiffness, x),
-        lambda x: _action(a.metric, x),
+        lambda x: _action(a.a, x),
+        lambda x: _action(a.b, x),
         start,
         *((precondition,) if precondition else ()),
         largest=which == "largest",
@@ -646,6 +652,12 @@ class _MetricMap(Operator):
         return working_dtype(self.coefficient.dtype, self.left.dtype, self.right.dtype)
 
 
+@fact(_positive_metric, when=positive_definite, proof="Structax.PolarSVD.metric_equivalence")
+def positive_singular_metrics(a: _MetricMap):
+    """Both inner products must be positive definite."""
+    return a.left, a.right
+
+
 def _metric_forms(a):
     return tuple(shapes.Request(metric, shapes.root) for metric in (a.left, a.right))
 
@@ -687,7 +699,56 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
     return left[:, :k], guard(values[:k], valid, residual, *symmetry), right[:, :k]
 
 
-@reduction(SingularTriplets, forms=_metric_forms, proof="Structax.PolarSVD.metric_equivalence")
+@reduction(
+    SingularTriplets,
+    when=_positive_metric,
+    where=lambda a: all(
+        isinstance(part, (Diagonal, Identity)) for part in (a.coefficient, a.left, a.right)
+    ),
+    proof="Structax.PolarSVD.metric_equivalence",
+)
+def diagonal_metric_triplets(a: _MetricMap, k):
+    """Whiten the diagonal entries and normalize the coordinate vectors in each metric."""
+    entries, left, right = (ask(diagonal(x)) for x in (a.coefficient, a.left, a.right))
+
+    def metric_scale(values, subject):
+        finite = _finite(values)
+        positive = kernels.all((values.real > 0) & kernels.eq(values.imag, 0))
+        valid = verify(positive_definite, subject, kernels.where(finite, positive, True))
+        return guard(
+            kernels.sqrt(kernels.where(values.real > 0, values.real, 1)), check(finite), valid
+        )
+
+    c, d = metric_scale(left, a.left), metric_scale(right, a.right)
+    magnitudes = kernels.abs(entries)
+    phase = kernels.where(magnitudes > 0, entries / _nonzero(magnitudes), 1)
+    # Compute |a| c / d with a shared binary scale so either intermediate
+    # product can exceed the working range while the final value is finite.
+    ma, ea = kernels.frexp(magnitudes)
+    mc, ec = kernels.frexp(c)
+    md, ed = kernels.frexp(d)
+    values = kernels.ldexp(ma * mc / md, ea + ec - ed)
+    order = kernels.argsort(-values)
+    eye = kernels.eye(n=a.shape[0], dtype=working_precision(a))
+    u = _columns(eye * (phase / c), order)
+    v = _columns(eye / d, order)
+    s = kernels.gather(values, order)
+    for name, item in (
+        ("left", u),
+        ("values", s),
+        ("right", v),
+        ("mu", _columns(eye * (phase * c), order)),
+    ):
+        hold(name, item)
+    return u[:, :k], guard(s[:k], check(_finite(u, s, v))), v[:, :k]
+
+
+@reduction(
+    SingularTriplets,
+    when=_positive_metric,
+    forms=_metric_forms,
+    proof="Structax.PolarSVD.metric_equivalence",
+)
 def metric_singular_triplets(a: _MetricMap, forms, k):
     """Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves."""
     c, d = (shapes.root.parts(form)[0].H for form in forms)
@@ -701,6 +762,8 @@ def metric_singular_triplets(a: _MetricMap, forms, k):
 @reduction(
     SingularTriplets,
     forms=_metric_forms,
+    when=_positive_metric,
+    reference=_HALKO,
     method=RandomizedSVD,
     proof="Structax.PolarSVD.metric_equivalence",
 )
@@ -708,7 +771,7 @@ def randomized_metric_triplets(a: _MetricMap, forms, k, method, key):
     """Sketch the transformed operator and verify the triplets in the original metrics."""
     c, d = (shapes.root.parts(form)[0].H for form in forms)
     transformed = c @ a.coefficient @ inv(d)
-    u, values, v = ask(singular_triplets(transformed, k, method=method, key=key))
+    u, values, v = ask(singular_triplets(transformed, k=k, method=method, key=key))
     return _metric_result(a, ask(solve(c, u)), values, ask(solve(d, v)), k, approximate=True)
 
 
@@ -729,10 +792,22 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
     (form,) = forms
     if requests[0].shape == shapes.isometric:
         left, values, right = singular_parts(form)
-        if int(values.shape[0]) != min(map(int, a.shape)):
+        requested = min(map(int, a.shape)) if k is None else k
+        if int(values.shape[0]) < requested:
             raise Unsupported("thin triplets need a complete basis for the zero singular values")
         dtype = working_precision(a)
-        left, right = matrix_array(left, dtype), matrix_array(right, dtype)
+        if dtype == real_dtype(a) and isinstance(right, Fourier):
+            # The phase-shifted left columns and the right Fourier columns
+            # are conjugate pairs, including for nonsymmetric real circulants.
+            left, right = (
+                _real_fourier_columns(matrix_array(b, complex_dtype(a))) for b in (left, right)
+            )
+        elif dtype == real_dtype(a) and any(
+            working_precision(b) != real_dtype(b) for b in (left, right)
+        ):
+            raise Unsupported("the real SVD needs a real singular basis")
+        else:
+            left, right = matrix_array(left, dtype), matrix_array(right, dtype)
         if int(values.shape[0]):
             order = kernels.argsort(-values)
             left, values, right = (
@@ -1235,7 +1310,7 @@ def singular_triplets_pullback(query: SingularTriplets, value, cotangent, *, hel
 
 @tangent(
     SingularTriplets,
-    producers=(metric_singular_triplets,),
+    producers=(metric_singular_triplets, diagonal_metric_triplets),
     specializes=singular_triplets_tangent,
     proof="Structax.PolarSVD.metric_velocity",
 )
@@ -1249,7 +1324,7 @@ def metric_triplets_tangent(query: SingularTriplets, value, d, *, held):
 
 @derivative(
     SingularTriplets,
-    producers=(metric_singular_triplets,),
+    producers=(metric_singular_triplets, diagonal_metric_triplets),
     specializes=singular_triplets_pullback,
     proof="Structax.PolarSVD.metric_velocity",
 )
@@ -1271,6 +1346,8 @@ rules = (
     hermitian_eigenpairs,
     general_eigenpairs,
     exact_singular_triplets,
+    positive_singular_metrics,
+    diagonal_metric_triplets,
     metric_singular_triplets,
     randomized_metric_triplets,
     metric_triplets_tangent,

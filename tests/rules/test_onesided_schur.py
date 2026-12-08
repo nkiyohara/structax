@@ -422,3 +422,19 @@ def test_jax_determinant_derivatives(kind):
             strict=True,
         ):
             np.testing.assert_allclose(actual, expected, rtol=2e-12, atol=2e-12)
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_larger_triangular_axis_under_zero_formation(backend, reverse):
+    _, array = backend
+    matrix = np.triu(np.arange(16.0).reshape(4, 4) / 20) + np.eye(4)
+    a = stx.triangular(array(matrix), lower=False)
+    b, dense = _large("banded", array, n=3)
+    q = _coefficient(a, b, "shift", reverse)
+    rhs = np.arange(12.0)
+    result = stx.compute(stx.solve(q, array(rhs)), limits=stx.Limits(form=0, column_loops=0))
+    np.testing.assert_allclose(
+        result.unwrap(),
+        np.linalg.solve(_reference(matrix, dense, "shift", reverse), rhs),
+        atol=2e-12,
+    )

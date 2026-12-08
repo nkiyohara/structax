@@ -43,7 +43,7 @@ class SparseSketch(Leaf):
 
     def norm_bound(self):
         # Each column has unit norm, so the Frobenius norm bounds the action.
-        return sqrt(self.size[1])
+        return kernels.constant(value=sqrt(self.size[1]), dtype="real")
 
     def matvec(self, x):
         x = action_input(self, x)
@@ -78,7 +78,7 @@ def _seed(key):
     raise TypeError("sparse_sketch needs an integer seed or a single backend random key")
 
 
-def sparse_sketch(rows: int, cols: int, *, key, sparsity: int = 1, dtype=None) -> Operator:
+def sparse_sketch(shape: tuple[int, int], *, key, sparsity: int = 1, dtype=None) -> Operator:
     """Build a reusable sketch with ``sparsity`` uniformly chosen buckets per column.
 
     Each column samples without replacement and has independent signs of magnitude
@@ -87,6 +87,7 @@ def sparse_sketch(rows: int, cols: int, *, key, sparsity: int = 1, dtype=None) -
     The stored arrays follow the key's backend or the selected backend for an integer
     seed. With ``sparsity=1`` this is CountSketch.
     """
+    rows, cols = shape
     rows = static_size(rows, "sketch rows")
     cols = static_size(cols, "sketch columns")
     sparsity = static_size(sparsity, "sketch sparsity")

@@ -8,6 +8,8 @@ import pytest
 import structax as stx
 from structax import kernels
 from structax.properties import implied
+from structax.structures.sketch import SparseSketch
+from structax.structures.wavelet import Wavelet
 
 NO_FORM = stx.Limits(form=0)
 
@@ -88,7 +90,7 @@ def _sketch_matrix(operator, backend):
 )
 def test_periodic_wavelet_reconstruction(backend, family, size, levels):
     w = stx.wavelet(size, family=family, dtype=np.float64)
-    assert isinstance(w, stx.Wavelet)
+    assert isinstance(w, Wavelet)
     assert w.levels == levels
     assert {stx.unitary, stx.invertible, stx.normal} <= implied(w.properties)
     expected = _wavelet_matrix(size, family, levels)
@@ -146,7 +148,7 @@ def test_wavelet_levels_and_dtype(backend):
         np.testing.assert_array_equal(actual, x)
     with pytest.raises(ValueError, match="family"):
         stx.wavelet(16, family="db3")
-    with pytest.raises(ValueError, match="boundary"):
+    with pytest.raises(TypeError, match="boundary"):
         stx.wavelet(16, boundary="reflect")
     with pytest.raises(ValueError, match="filter length"):
         stx.wavelet(7, family="db4")
@@ -159,10 +161,10 @@ def test_wavelet_levels_and_dtype(backend):
 @pytest.mark.parametrize("sparsity", [1, 2, 4])
 def test_sparse_sketch_columns_actions_and_adjoint(backend, sparsity):
     key = backend.key(9)
-    s = stx.sparse_sketch(7, 19, key=key, sparsity=sparsity, dtype=np.float64)
-    replay = stx.sparse_sketch(7, 19, key=key, sparsity=sparsity)
-    other = stx.sparse_sketch(7, 19, key=backend.key(10), sparsity=sparsity)
-    assert isinstance(s, stx.SparseSketch)
+    s = stx.sparse_sketch((7, 19), key=key, sparsity=sparsity, dtype=np.float64)
+    replay = stx.sparse_sketch((7, 19), key=key, sparsity=sparsity)
+    other = stx.sparse_sketch((7, 19), key=backend.key(10), sparsity=sparsity)
+    assert isinstance(s, SparseSketch)
     matrix = _sketch_matrix(s, backend)
     np.testing.assert_array_equal(matrix, _sketch_matrix(replay, backend))
     assert not np.array_equal(matrix, _sketch_matrix(other, backend))
@@ -184,7 +186,7 @@ def test_sparse_sketch_norm_preservation(sparsity):
         x = np.random.default_rng(18).normal(size=512)
         squared_norms = []
         for seed in range(32):
-            s = stx.sparse_sketch(128, len(x), key=seed, sparsity=sparsity)
+            s = stx.sparse_sketch((128, len(x)), key=seed, sparsity=sparsity)
             sx = s.matvec(x)
             squared_norms.append(np.vdot(sx, sx) / np.vdot(x, x))
         np.testing.assert_allclose(np.mean(squared_norms), 1, atol=0.06)
@@ -192,19 +194,19 @@ def test_sparse_sketch_norm_preservation(sparsity):
 
 
 def test_sparse_sketch_key_and_empty_columns(backend):
-    s = stx.sparse_sketch(4, 0, key=backend.key(3), sparsity=4)
+    s = stx.sparse_sketch((4, 0), key=backend.key(3), sparsity=4)
     np.testing.assert_array_equal(backend.host(_apply(s, backend.array(np.empty(0)))), np.zeros(4))
     assert _apply(s.H, backend.array(np.zeros(4))).shape == (0,)
     for rows, cols, sparsity in [(0, 2, 1), (4, -1, 1), (4, 2, 0), (4, 2, 5)]:
         with pytest.raises(ValueError):
-            stx.sparse_sketch(rows, cols, key=backend.key(3), sparsity=sparsity)
+            stx.sparse_sketch((rows, cols), key=backend.key(3), sparsity=sparsity)
     with pytest.raises(TypeError, match="key|seed"):
-        stx.sparse_sketch(4, 2, key=None)
+        stx.sparse_sketch((4, 2), key=None)
 
 
 def test_sparse_sketch_composite_queries(backend):
     rng = np.random.default_rng(12)
-    s = stx.sparse_sketch(7, 13, key=backend.key(6), sparsity=2)
+    s = stx.sparse_sketch((7, 13), key=backend.key(6), sparsity=2)
     matrix = _sketch_matrix(s, backend)
     a = rng.normal(size=(13, 13))
     operator = stx.dense(backend.array(a))
@@ -227,7 +229,7 @@ def test_sparse_sketch_composite_queries(backend):
 def test_sparse_sketch_randomized_svd(backend):
     rng = np.random.default_rng(23)
     a = rng.normal(size=(13, 3)) @ rng.normal(size=(3, 11))
-    s = stx.sparse_sketch(7, 13, key=backend.key(17), sparsity=4)
+    s = stx.sparse_sketch((7, 13), key=backend.key(17), sparsity=4)
     matrix = _sketch_matrix(s, backend)
     compressed = s @ stx.dense(backend.array(a))
     key = backend.key(18)
@@ -246,7 +248,7 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
         matrix = _wavelet_matrix(16, "db2", 2)
     else:
         sparsity = {"countsketch": 1, "osnap2": 2, "osnap4": 4}[kind]
-        operator = stx.sparse_sketch(7, 16, key=backend.key(8), sparsity=sparsity)
+        operator = stx.sparse_sketch((7, 16), key=backend.key(8), sparsity=sparsity)
         matrix = _sketch_matrix(operator, backend)
 
     def action(op, x):
@@ -281,7 +283,7 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
 
 
 def test_sparse_sketch_composite_derivatives(backend):
-    s = stx.sparse_sketch(7, 12, key=backend.key(4), sparsity=4)
+    s = stx.sparse_sketch((7, 12), key=backend.key(4), sparsity=4)
     matrix = _sketch_matrix(s, backend)
     rng = np.random.default_rng(14)
     x, y = rng.normal(size=(2, 7))
@@ -310,3 +312,20 @@ def test_sparse_sketch_composite_derivatives(backend):
         return
     np.testing.assert_allclose(backend.host(tangent), expected_tangent)
     np.testing.assert_allclose(backend.host(gradient), expected_gradient, atol=3e-15)
+
+
+def test_haar_pair_and_transform_determinants(backend):
+    pair = stx.wavelet(n=2, levels=1)
+    np.testing.assert_allclose(backend.host(stx.to_dense(pair)), _wavelet_matrix(2, "haar", 1))
+    for op in (pair, stx.wavelet(4), stx.cosine(5)):
+        phase, magnitude = stx.compute(stx.slogdet(op), limits=stx.Limits(form=25)).unwrap()
+        sign, _ = np.linalg.slogdet(backend.host(stx.to_dense(op)))
+        np.testing.assert_allclose(backend.host(phase), sign)
+        np.testing.assert_allclose(backend.host(magnitude), 0, atol=1e-6)
+
+
+def test_batched_axis_permutation(backend):
+    values = np.arange(8.0).reshape(2, 4)
+    op = stx.axis_permutation((2, 2), (1, 0))
+    result = stx.compute(stx.batch(lambda x: stx.apply(op, x), backend.array(values)))
+    np.testing.assert_array_equal(backend.host(result.unwrap()), values[:, [0, 2, 1, 3]])

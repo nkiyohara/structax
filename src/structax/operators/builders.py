@@ -36,6 +36,7 @@ from .expressions import (
     NullSpace,
     Product,
     Pseudoinverse,
+    SingularValueMap,
     Stack,
     Sum,
     _factors,
@@ -71,6 +72,7 @@ from .leaves import (
     Selection,
     Sine,
     Sparse,
+    SymplecticForm,
     Toeplitz,
     Triangular,
     Zero,
@@ -747,3 +749,22 @@ def reflective_tridiagonal(
     if any(canonical_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
         raise ValueError("the symmetric reflective stencil needs real coefficients")
     return assume(ReflectiveTridiagonal(diagonal, off_diagonal, n), *properties)
+
+
+def symplectic_form(m: int, *, dtype: DType = None) -> Operator:
+    """Return the canonical real 2m × 2m form, mapping (q, p) to (p, −q)."""
+    size = static_size(m, "symplectic form half-order")
+    if dtype not in (None, "real"):
+        dtype = arithmetic_dtype(dtype)
+        if dtype.kind not in "fi":
+            raise ValueError("symplectic form dtype must be signed and real")
+    return SymplecticForm(size, dtype, properties=frozenset((unitary,)))
+
+
+def polar(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
+    """Build the polar factor Uᵣ Vᵣᴴ on the resolved singular subspace.
+
+    By default the input must have full rank. Supply its exact rank or a
+    relative singular-value cutoff to select the retained subspace.
+    """
+    return SingularValueMap(a, rank=spectral_rank(a, rtol, rank), rtol=rtol)

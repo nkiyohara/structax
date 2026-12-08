@@ -1,6 +1,9 @@
 """Exact exponential actions on inverse, direct-sum and thin-product expressions."""
 
 from dataclasses import replace
+from math import log
+
+import numpy as np
 
 from ... import kernels
 from ...checks import tolerance
@@ -86,6 +89,21 @@ def _thin_factors(a, sign):
     return u, phi, w
 
 
+def _dense_exponential(entries):
+    """Remove a real scalar shift before scaling and squaring near a scalar matrix."""
+    if not int(entries.shape[0]):
+        return entries
+    shift = entries[0, 0].real
+    eye = kernels.eye(n=entries.shape[0], dtype=entries.dtype)
+    centered = entries - shift * eye
+    # Both exponentials must be representable separately. Outside this range,
+    # preserve the backend's scaling policy for the original matrix.
+    bound = 0.5 * log(np.finfo(entries.dtype).max)
+    radius = kernels.max(kernels.sum(kernels.abs(centered), axis=1))
+    shift = kernels.where((radius < kernels.abs(shift)) & (kernels.abs(shift) < bound), shift, 0)
+    return kernels.exp(shift) * matrix_exponential(entries - shift * eye)
+
+
 def _form(a, sign, *, differentiate=False):
     if _blocks(a):
         return block_diag(*(_form(p, sign, differentiate=differentiate) for p in a.blocks))
@@ -114,7 +132,7 @@ def _form(a, sign, *, differentiate=False):
                 <= tolerance(a.shape[0], entries.dtype) * scale
             )
             entries = guard(entries, verify(hermitian, a, kernels.all(matches)))
-        value = matrix_exponential(sign * entries) if int(a.shape[0]) else entries
+        value = _dense_exponential(sign * entries)
         return dense(guard(value, check(kernels.all(kernels.isfinite(value)))))
     return exp(a if sign == 1 else -a)
 

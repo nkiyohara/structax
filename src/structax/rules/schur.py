@@ -418,8 +418,8 @@ def _one_sided_forms(coefficient):
         not shift or _stein_axis(coefficient) is not None
     ):
         return
-    for i, axis in enumerate(axes):
-        if 0 < int(axis.shape[0]) <= int(axes[1 - i].shape[0]):
+    for axis in axes:
+        if int(axis.shape[0]) > 0:
             yield (shapes.Request(axis, _triangular_schur),)
 
 

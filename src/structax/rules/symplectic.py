@@ -1,11 +1,6 @@
 """Real symplectic operators in position-then-momentum coordinate order."""
 
-from dataclasses import dataclass, replace
-from typing import ClassVar
-
 from .. import checks, kernels
-from ..backends import arithmetic_dtype
-from ..fields import static
 from ..ir import ask, guard, verify
 from ..operators import (
     Applied,
@@ -15,63 +10,17 @@ from ..operators import (
     Operator,
     Product,
     Sum,
+    SymplecticForm,
     identity,
     operators_in,
     product,
 )
 from ..operators.expressions import is_real
-from ..operators.helpers import DType, static_size
 from ..properties import hermitian, invertible, skew_hermitian, symplectic, unitary
 from ..queries import Apply, LogAbsDet, SLogDet, action_dtype, apply, logabsdet, slogdet
 from .core import fact, properties_of, reduction
 
 _PROOF = "Structax.SymplecticAngles."
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class SymplecticForm(Operator):
-    """The symplectic form J with upper-right block I and lower-left block −I."""
-
-    serializable: ClassVar[bool] = True
-
-    m: int = static()
-    scalar_type: DType = static(default="real")
-    transposed: bool = static(default=False)
-
-    @property
-    def shape(self):
-        return (2 * self.m, 2 * self.m)
-
-    @property
-    def dtype(self):
-        return self.scalar_type
-
-    def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
-
-    def _transform(self, adjoint):
-        return replace(self, transposed=not self.transposed)
-
-    def matvec(self, x):
-        return _form_action(x, self.m, action_dtype(self, x), self.transposed)
-
-
-def symplectic_form(m: int, *, dtype: DType = "real") -> Operator:
-    """Return the canonical real 2m × 2m form, mapping (q, p) to (p, −q)."""
-    size = static_size(m, "symplectic form half-order")
-    if dtype not in (None, "real"):
-        dtype = arithmetic_dtype(dtype)
-        if dtype.kind not in "fi":
-            raise ValueError("symplectic form dtype must be signed and real")
-    return SymplecticForm(size, dtype, properties=frozenset((unitary,)))
-
-
-def _form_action(x, m, dtype, transpose=False):
-    x = x if x.dtype == dtype else kernels.astype(x, dtype=dtype)
-    if not m:
-        return x
-    q, p = x[:m], x[m:]
-    return kernels.concatenate((-p, q)) if transpose else kernels.concatenate((p, -q))
 
 
 def _real_even_square(a):
@@ -139,13 +88,12 @@ def symplectic_form_transpose(a: SymplecticForm):
 
 @fact(
     symplectic,
-    when=symplectic,
     where=lambda a: a.transposed,
     proof=_PROOF + "symplectic_transpose",
 )
 def transpose_symplectic_form(a: SymplecticForm):
     """Over the reals, transposing the standard form preserves symplecticity."""
-    return (a.T,)
+    return ()
 
 
 def _hamiltonian_factor(a):
@@ -187,7 +135,7 @@ def _verify_dense(a):
         return verify(symplectic, a, kernels.all(kernels.isfinite(entries)))
     # The two diagonal blocks of J are zero. In the off-diagonal blocks the
     # signed diagonal entries are +1 and −1, in coordinate order.
-    j_entries = _form_action(entries, m, entries.dtype)
+    j_entries = SymplecticForm.action(entries, m)
     gram = entries.T @ j_entries
     row = kernels.arange(entries, n=2 * m)[:, None]
     column = kernels.arange(entries, n=2 * m)
@@ -240,8 +188,11 @@ def solve_symplectic(a: Inverse, vector):
     elif not m:
         result = kernels.astype(vector, dtype=dtype)
     else:
-        image = ask(apply(a.operand.T, _form_action(vector, m, dtype)), columns=True)
-        result = _form_action(image, m, dtype, transpose=True)
+        image = ask(
+            apply(a.operand.T, SymplecticForm.action(kernels.astype(vector, dtype=dtype), m)),
+            columns=True,
+        )
+        result = SymplecticForm.action(image, m, transpose=True)
     return guard(result, *_certificates(a.operand))
 
 

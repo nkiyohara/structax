@@ -100,11 +100,10 @@ class Wavelet(Leaf):
 
 
 def wavelet(
-    size: int,
+    n: int,
     *,
     family: _Family = "haar",
     levels: int | None = None,
-    boundary: Literal["periodic"] = "periodic",
     dtype=None,
 ) -> Operator:
     """Analyze a periodic signal using Haar, Daubechies-2, or Daubechies-4 filters.
@@ -112,28 +111,28 @@ def wavelet(
     At each level, output j uses taps on samples 2j + k modulo the current length.
     Coefficients are packed as the coarsest approximation followed by details from
     coarse to fine. The default uses the deepest cascade whose coarsest length is
-    at least the filter length. The size must be divisible by 2**levels, and a
-    zero-level transform is the identity.
+    at least the filter length. The signal length must be divisible by 2**levels. Haar
+    also permits an explicit final level on a pair. Zero levels give the identity.
     """
-    size = static_size(size, "wavelet size")
+    n = static_size(n, "wavelet length")
     if family not in _LOW_PASS:
         raise ValueError("wavelet family must be 'haar', 'db2', or 'db4'")
-    if boundary != "periodic":
-        raise ValueError("wavelet boundary must be 'periodic'")
     length = len(_LOW_PASS[family])
-    if size < length:
-        raise ValueError(f"wavelet size must be at least the filter length ({length})")
+    if n < length:
+        raise ValueError(f"wavelet length must be at least the filter length ({length})")
     maximum = 0
-    width = size
+    width = n
     while width % 2 == 0 and width // 2 >= length:
         maximum += 1
         width //= 2
     levels = maximum if levels is None else static_size(levels, "wavelet levels")
+    if family == "haar" and width == 2:
+        maximum += 1
     if levels > maximum:
         raise ValueError(
-            f"wavelet levels must be at most {maximum} for size {size} and family {family!r}"
+            f"wavelet levels must be at most {maximum} for length {n} and family {family!r}"
         )
     scalar_type = "real" if dtype is None else arithmetic_dtype(dtype)
     if scalar_type != "real" and scalar_type.kind not in "fc":
         raise TypeError("wavelet dtype must be floating or complex")
-    return Wavelet(size, family, levels, scalar_type=scalar_type)
+    return Wavelet(n, family, levels, scalar_type=scalar_type)

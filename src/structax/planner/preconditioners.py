@@ -290,7 +290,7 @@ AUTOMATIC: Sequence[Factory] = (
     nearest_kronecker,
     incomplete_cholesky,
 )
-"""The factories tried for "auto", in order."""
+"""The candidate factories for automatic preconditioning."""
 
 
 def choose(
@@ -303,14 +303,12 @@ def choose(
 ) -> tuple[Factory, Operator] | None:
     """The least estimated-work admissible factory, or None.
 
-    Pass limits and an iteration budget to rank setup plus repeated solves.
-    Omitting both retains the legacy factory order for existing direct callers.
+    The iteration budget prices setup plus repeated solves for each candidate.
     `accept` remains responsible for proving requirements and compiling an
     exact inverse within the limits. Equal structural terms stay together.
     """
     if a.shape[0] != a.shape[1]:
         return None
-    ranked = limits is not None or iterations is not None
     count = max(1, 10 * int(a.shape[0])) if iterations is None else iterations
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError("iterations must be a positive integer")
@@ -321,15 +319,14 @@ def choose(
             if not isinstance(a, Sum):
                 continue
             for candidate in _prefixes(a):
-                estimate = _price_work(_inverse_work(candidate), a, count, limits) if ranked else 0
+                estimate = _price_work(_inverse_work(candidate), a, count, limits)
                 trials.append((estimate, factory, candidate))
         else:
-            estimate = estimated_work(a, factory, count, limits)[0] if ranked else 0
+            estimate = estimated_work(a, factory, count, limits)[0]
             trials.append((estimate, factory, None))
-    if ranked:
-        # Rank structured preconditioners ahead of scalar diagonal fallback, then by
-        # estimated work. Stable ties retain the canonical structural grouping.
-        trials.sort(key=lambda trial: (1 if trial[1] is jacobi else 0, trial[0], trial[1].__name__))
+    # Rank structured preconditioners ahead of scalar diagonal fallback, then by
+    # estimated work. Stable ties retain the canonical structural grouping.
+    trials.sort(key=lambda trial: (1 if trial[1] is jacobi else 0, trial[0], trial[1].__name__))
     for _, factory, candidate in trials:
         if candidate is None:
             candidate = factory(a, source_properties=source_properties)

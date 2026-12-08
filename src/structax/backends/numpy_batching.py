@@ -36,8 +36,13 @@ def batch_kernel(table, name, arrays, shapes, options, count):
         return np.broadcast_to(value, (count, *shape))
     if name == "moveaxis":
         rank = len(shapes[0])
+
+        def core_axes(axis):
+            axes = axis if isinstance(axis, tuple) else (axis,)
+            return tuple(a % rank + 1 for a in axes)
+
         return np.moveaxis(
-            arrays[0], options["source"] % rank + 1, options["destination"] % rank + 1
+            arrays[0], core_axes(options["source"]), core_axes(options["destination"])
         )
     if name == "concatenate":
         return np.concatenate(arrays, axis=options.get("axis", 0) % len(shapes[0]) + 1)

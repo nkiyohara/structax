@@ -17,7 +17,7 @@ from ..backends import canonical_dtype, working_dtype
 from ..fields import static
 from ..kernels.array import check, guard
 from ..properties import Property, unitary
-from .base import Leaf
+from .base import Leaf, Operator
 from .helpers import (
     Array,
     DType,
@@ -872,3 +872,38 @@ class ReflectiveTridiagonal(Leaf):
 
     def _transform(self, adjoint):
         return self
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SymplecticForm(Operator):
+    """The symplectic form J with upper-right block I and lower-left block −I."""
+
+    serializable: ClassVar[bool] = True
+
+    m: int = static()
+    scalar_type: DType = static(default=None)
+    transposed: bool = static(default=False)
+
+    @property
+    def shape(self):
+        return (2 * self.m, 2 * self.m)
+
+    @property
+    def dtype(self):
+        return self.scalar_type
+
+    def norm_bound(self):
+        return kernels.constant(value=1, dtype="real")
+
+    def _transform(self, adjoint):
+        return replace(self, transposed=not self.transposed)
+
+    def matvec(self, x):
+        return self.action(action_input(self, x), self.m, self.transposed)
+
+    @staticmethod
+    def action(x, m, transpose=False):
+        if not m:
+            return x
+        q, p = x[:m], x[m:]
+        return kernels.concatenate((-p, q)) if transpose else kernels.concatenate((p, -q))

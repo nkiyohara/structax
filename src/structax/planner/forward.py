@@ -24,6 +24,7 @@ from ..ir import Builder, Value, guard, run
 from ..ir.trace import current, live, variation
 from ..rules import infer
 from ..rules.closure import as_original
+from ..rules.polar_wy import linearize_nested_singular_maps
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
@@ -72,6 +73,9 @@ class Forward:
                 trace = self._builder(params)
                 with trace:
                     query = varied_query(goal, args)
+                    query = linearize_nested_singular_maps(
+                        query, dict(zip(params, points, strict=True))
+                    )
                     expression = function(query)
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:

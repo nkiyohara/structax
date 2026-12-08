@@ -13,7 +13,7 @@ from typing import ClassVar, Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import canonical_dtype
+from ..backends import canonical_dtype, working_dtype
 from ..errors import Unsupported
 from ..fields import (
     LiteralFields,
@@ -860,3 +860,29 @@ def component(a, imaginary):
             )
         return imag if imaginary else real
     return Component(a, imaginary)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SingularValueMap(Operator):
+    """A polar factor or a scalar map evaluated in paired singular bases."""
+
+    operand: Operator
+    function: MatrixFunction | None = static(default=None)
+    rank: int | None = static(default=None)
+    rtol: float | None = static(default=None)
+    bounded = False
+
+    @property
+    def shape(self):
+        return self.operand.shape
+
+    @property
+    def dtype(self):
+        return working_dtype(self.operand.dtype)
+
+    def _transform(self, adjoint):
+        return replace(
+            self,
+            operand=self.operand.H if adjoint else self.operand.T,
+            properties=transposed_properties(self.properties),
+        )

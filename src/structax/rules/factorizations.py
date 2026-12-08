@@ -49,9 +49,9 @@ from ..properties import (
     positive_semidefinite,
     unitary,
 )
-from ..queries import apply, entry_dtype, working_precision
+from ..queries import Root, apply, entry_dtype, working_precision
 from . import core, shapes
-from .core import factorization
+from .core import factorization, reduction
 
 working_dense = shapes.Shape(
     "dense in working precision",
@@ -70,6 +70,24 @@ def _stored(a: Operator) -> Any:
         else shapes.dense
     )
     return (shapes.Request(a, shape),)
+
+
+@reduction(
+    Root,
+    where=lambda a: isinstance(shapes.gram_factor(a), Dense),
+    proof="Structax.SelectionLowRank.root_read",
+)
+def root_stored_gram(a: Product):
+    """Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint."""
+    factor = shapes.gram_factor(a)
+    u = kernels.astype(factor.oriented(factor.matrix), dtype=working_precision(a))
+    if int(u.shape[1]) > int(u.shape[0]):
+        _, r = kernels.qr(u.conj().T)
+        root = r.conj().T
+    else:
+        padding = kernels.zeros((u.shape[0], u.shape[0] - u.shape[1]), dtype=u.dtype, like=u)
+        root = kernels.concatenate((u, padding), axis=1)
+    return guard(root, check(kernels.all(kernels.isfinite(root))))
 
 
 @factorization(
@@ -569,6 +587,7 @@ def matrix_action(a, dtype):
 
 
 rules = (
+    root_stored_gram,
     root_diagonal,
     root_kron,
     root_block_diagonal,

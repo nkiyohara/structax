@@ -47,6 +47,7 @@ def test_symplectic_form(backend, m):
     j = stx.symplectic_form(m, dtype="float64")
     assert {stx.skew_hermitian, stx.symplectic, stx.unitary, stx.invertible} <= _infer(j)
     assert same(j.H, j.T) and same(stx.inv(j), j.T)
+    assert stx.symplectic in _infer(j.T)
     assert stx.symplectic in _infer(-j)
     assert stx.symplectic in _infer(stx.identity(2 * m))
     assert stx.symplectic not in _infer(stx.identity(2 * m + 1))
@@ -237,3 +238,24 @@ def test_principal_angles_derivatives(backend, complex_frames):
     dx, dy = np.array([0.7, -0.2, 0.9]), np.array([-0.3, 0.6, 0.1])
     change = _derivatives(name, array, f, (x, y), (dx, dy), np.array([0.3, -0.8, 0.7]))
     np.testing.assert_allclose(change, (dy - dx)[[0, 2, 1]], atol=2e-9, rtol=2e-8)
+
+
+def test_full_space_angles_and_nonfinite_frames(backend):
+    _, array = backend
+    wavelet = stx.wavelet(8)
+    answer = stx.compute(stx.principal_angles(u=wavelet, v=stx.identity(8)), limits=LIMITS)
+    np.testing.assert_array_equal(answer.unwrap(), np.zeros(8))
+    for entry, status in [(np.nan, stx.Status.UNRESOLVED), (2.0, stx.Status.VIOLATED)]:
+        frame = np.eye(8, 2)
+        frame[0, 0] = entry
+        assert (
+            stx.compute(
+                stx.principal_angles(wavelet, stx.orthonormal(array(frame))), limits=LIMITS
+            ).status
+            == status
+        )
+        ordinary = stx.principal_angles(array(frame), array(np.eye(8, 2)))
+        assert stx.compute(ordinary).status == status
+    structured = stx.diag(array(np.ones(8)))
+    with pytest.raises(stx.PlanningError):
+        stx.plan(stx.principal_angles(structured, structured), limits=LIMITS)

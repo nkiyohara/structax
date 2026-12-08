@@ -6,8 +6,8 @@ from .. import checks, kernels
 from ..backends import register_kinds
 from ..ir import ask, check, guard, verify
 from ..kernels.declare import kernel
-from ..operators import Dense, Diagonal, Identity, inv
-from ..properties import hermitian
+from ..operators import Dense, Diagonal, Identity, Operator, inv
+from ..properties import Property, hermitian
 from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
 from ..rules import shapes
 from ..rules.core import properties_of, reduction
@@ -28,8 +28,8 @@ _PROOF = "Structax.CompatibleQZ.pencil"
 @reduction(
     Eigenpairs,
     when=_positive_metric,
-    where=lambda a: hermitian not in properties_of(a.stiffness),
-    forms=lambda a: (shapes.Request(a.metric, shapes.root),) if int(a.shape[0]) else (),
+    where=lambda a: hermitian not in properties_of(a.a),
+    forms=lambda a: (shapes.Request(a.b, shapes.root),) if int(a.shape[0]) else (),
     proof="Structax.CompatibleQZ.metric",
 )
 def metric_eigenpairs(a: _Pencil, forms, k, which):
@@ -38,46 +38,48 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
     if not int(a.shape[0]):
         return kernels.zeros((0,), dtype=dtype), kernels.zeros((0, 0), dtype=dtype)
     (root,) = shapes.root.parts(forms[0])
-    if isinstance(a.stiffness, Dense):
-        left = ask(solve(root, matrix_array(a.stiffness, working_precision(a))))
+    if isinstance(a.a, Dense):
+        left = ask(solve(root, matrix_array(a.a, working_precision(a))))
         whitened = Dense(ask(solve(root, left.conj().T)).conj().T)
     else:
         inverse = inv(root)
-        whitened = inverse @ a.stiffness @ inverse.H
+        whitened = inverse @ a.a @ inverse.H
     values, w = ask(eigenpairs(whitened, k=k, which=which))
     values = kernels.astype(values, dtype=dtype)
     v = ask(solve(root.H, kernels.astype(w, dtype=dtype)))
     v = v * _phase(v)
-    av, mv = (ask(apply(x, v)) for x in (a.stiffness, a.metric))
+    av, mv = (ask(apply(x, v)) for x in (a.a, a.b))
     tol = checks.tolerance(a.shape[0], dtype, c=64)
     norms = kernels.sum(v.conj() * mv, axis=0)
-    error = checks.backward_error(av, v, mv * values, a.stiffness.norm_bound())
+    error = checks.backward_error(av, v, mv * values, a.a.norm_bound())
     valid = (
         _finite(values, v, mv)
         & kernels.all(kernels.abs(norms - 1) <= tol)
         & kernels.all(error <= tol)
     )
     statuses = [check(valid)]
-    if isinstance(a.metric, Dense):
-        entries = a.metric.matrix
+    if isinstance(a.b, Dense):
+        entries = a.b.matrix
         symmetric = kernels.all(
             kernels.abs(entries - entries.conj().T) <= tol * kernels.max(kernels.abs(entries))
         )
-        statuses.append(
-            verify(hermitian, a.metric, kernels.where(_finite(entries), symmetric, True))
-        )
+        statuses.append(verify(hermitian, a.b, kernels.where(_finite(entries), symmetric, True)))
     return guard(values, *statuses), v
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
 class GeneralizedSchur(Query):
-    def result(self, properties):
+    """The full complex generalized Schur decomposition of a square pencil."""
+
+    def result(self, properties: frozenset[Property]):
         return ((self.operator.shape, complex_dtype(self.operator)),) * 4
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
 class PencilEigenpairs(Query):
-    def result(self, properties):
+    """The full homogeneous spectrum and right eigenvectors of a square pencil."""
+
+    def result(self, properties: frozenset[Property]):
         a = self.operator
         return ((2, a.shape[0]), complex_dtype(a)), (a.shape, complex_dtype(a))
 
@@ -89,7 +91,7 @@ def _pencil(a, b):
     return _Pencil(a, b)
 
 
-def generalized_schur(a, b):
+def generalized_schur(a: Operator, b: Operator) -> GeneralizedSchur:
     """Return complex triangular S, T and unitary Q, Z with A=Q S Zᴴ, B=Q T Zᴴ.
 
     Uses SciPy LAPACK on CPU, a JAX host callback, or eager CPU PyTorch.
@@ -97,7 +99,7 @@ def generalized_schur(a, b):
     return GeneralizedSchur(operator=_pencil(a, b))
 
 
-def pencil_eigenpairs(a, b):
+def pencil_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
     """Return ((alpha, beta), V) in LAPACK order with unit right eigenvectors.
 
     The first result has shape (2, n). Its columns satisfy β A v = α B v.
@@ -129,7 +131,23 @@ def pencil_vectors(s, t):
 
 @reduction(
     GeneralizedSchur,
-    forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.stiffness, a.metric)),
+    where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
+    proof=_PROOF,
+)
+def diagonal_qz(a: _Pencil):
+    """A diagonal pencil is already in triangular coordinates."""
+    dtype = complex_dtype(a)
+    eye = kernels.eye(n=a.shape[0], dtype=dtype)
+    alpha, beta = (kernels.astype(ask(diagonal(x)), dtype=dtype) for x in (a.a, a.b))
+    magnitude = kernels.abs(beta)
+    phase = kernels.where(magnitude > 0, beta / kernels.where(magnitude > 0, magnitude, 1), 1)
+    s, t = eye * (phase.conj() * alpha), eye * magnitude
+    return guard(s, check(_finite(s, t))), t, eye * phase, eye
+
+
+@reduction(
+    GeneralizedSchur,
+    forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.a, a.b)),
     proof=_PROOF,
     reference=_QZ,
 )
@@ -143,7 +161,7 @@ def dense_qz(a: _Pencil, forms):
         eye = kernels.eye(n=a.shape[0], dtype=dtype)
         for base in (q, z):
             valid = valid & kernels.all(kernels.abs(base.conj().T @ base - eye) <= tol)
-        for op, core in ((a.stiffness, s), (a.metric, t)):
+        for op, core in ((a.a, s), (a.b, t)):
             az = ask(apply(op, z))
             scale = kernels.max(kernels.abs(az))
             target = q @ core
@@ -156,13 +174,13 @@ def dense_qz(a: _Pencil, forms):
 
 @reduction(
     PencilEigenpairs,
-    where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.stiffness, a.metric)),
+    where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
     proof=_PROOF,
 )
 def diagonal_pencil_eigenpairs(a: _Pencil):
     """The stored homogeneous diagonal pairs already have coordinate eigenvectors."""
     dtype = complex_dtype(a)
-    alpha, beta = (kernels.astype(ask(diagonal(op)), dtype=dtype) for op in (a.stiffness, a.metric))
+    alpha, beta = (kernels.astype(ask(diagonal(op)), dtype=dtype) for op in (a.a, a.b))
     pairs = kernels.concatenate((alpha[None, :], beta[None, :]))
     valid = _finite(pairs) & kernels.all(
         kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True)
@@ -182,7 +200,7 @@ def homogeneous_eigenpairs(a: _Pencil):
         alpha, beta = pairs[0], pairs[1]
         # Separate binary scales for A, B, alpha and beta. Compare both
         # products in common units without forming either potentially huge product.
-        av, bv = (ask(apply(x, v)) for x in (a.stiffness, a.metric))
+        av, bv = (ask(apply(x, v)) for x in (a.a, a.b))
         tol = checks.tolerance(a.shape[0], v.dtype, c=64)
         size_s, size_t = (kernels.max(kernels.component_abs(core)) for core in (s, t))
         # An unresolved common zero in the Schur diagonals makes the spectrum
@@ -217,6 +235,12 @@ def homogeneous_eigenpairs(a: _Pencil):
     return guard(pairs, status, check(valid)), v
 
 
-rules = (metric_eigenpairs, dense_qz, diagonal_pencil_eigenpairs, homogeneous_eigenpairs)
+rules = (
+    metric_eigenpairs,
+    diagonal_qz,
+    dense_qz,
+    diagonal_pencil_eigenpairs,
+    homogeneous_eigenpairs,
+)
 
 register_kinds()
