@@ -265,7 +265,9 @@ def test_continuous_irregular_matern_covariance(order):
         + (y.T @ np.linalg.solve(observation_cov, y)).item()
     )
     with stx.use_backend("numpy"):
-        model = LinearGaussianSSM.from_continuous(a, q, times, h, np.array([[0.2]]), init_cov=p)
+        model = LinearGaussianSSM.from_continuous(
+            a, q, times, h, np.array([[0.2]]), initial_covariance=p
+        )
         for result in (model.smooth(y), model.filter(y), model.filter(y, parallel=True)):
             assert result.ok, result
             # The third-order precision has a much larger condition number than
@@ -355,6 +357,7 @@ def test_singleton_invariant_operators_and_validation():
             stx.diag(np.array([0.3, 0.2])),
             stx.identity(2),
             stx.diag(np.array([0.4, 0.3])),
+            limits=stx.Limits(form=4),
         )
         assert invariant.smooth(np.zeros((4, 2))).ok
         assert invariant.sample(1).value[0].shape == (1, 2)
@@ -501,12 +504,12 @@ def test_linear_primal_forward_and_reverse_work():
     assert np.all((ratios > 1.8) & (ratios < 2.2)), volumes
 
 
-def test_smoothing_shares_one_root_without_registering_global_rules(monkeypatch):
+def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
     import structax.state_space as module
     from structax.structures.block_banded import InverseBlocks
 
     original, seen = module.compute, []
-    global_rules = stx.rules.default_rules
+    global_rules = stx.default_rules
 
     def record(queries, **options):
         if isinstance(queries, tuple) and any(isinstance(q, InverseBlocks) for q in queries):
@@ -521,10 +524,10 @@ def test_smoothing_shares_one_root_without_registering_global_rules(monkeypatch)
         queries, options = seen[0]
         assert len(queries) == 4
         explanation = str(stx.explain(queries, **options))
-        assert "_inverse_blocks_from_root" in explanation
+        assert options["rules"] is global_rules
+        assert "inverse_blocks_from_root" in explanation
         assert "block_tridiagonal_cholesky" in explanation
-    assert stx.rules.default_rules is global_rules
-    assert all(rule.name != "_inverse_blocks_from_root" for rule in global_rules)
+    assert sum(rule.name == "inverse_blocks_from_root" for rule in global_rules) == 1
 
 
 def test_tightly_spaced_matern_precision_roundoff():
@@ -537,7 +540,7 @@ def test_tightly_spaced_matern_precision_roundoff():
     y = np.array([[0.3], [-0.2], [0.4], [0.1], [-0.1]])
     with stx.use_backend("numpy"):
         model = LinearGaussianSSM.from_continuous(
-            a, q, times, np.array([[1.0, 0.0, 0.0]]), np.array([[0.2]]), init_cov=p
+            a, q, times, np.array([[1.0, 0.0, 0.0]]), np.array([[0.2]]), initial_covariance=p
         )
         smooth = model.smooth(y)
         sequential = model.filter(y)
@@ -549,3 +552,72 @@ def test_tightly_spaced_matern_precision_roundoff():
         np.testing.assert_allclose(
             parallel.value.log_likelihood, sequential.value.log_likelihood, rtol=0, atol=1e-14
         )
+
+
+@pytest.mark.parametrize(
+    "method", ["filter", "smooth", "log_likelihood", "start", "end", "start_noise", "end_noise"]
+)
+def test_real_model_rejects_complex_observations_and_boundaries(method):
+    with stx.use_backend("numpy"):
+        unit = np.eye(1)
+        model = LinearGaussianSSM(unit, unit, unit, unit)
+        with pytest.raises(TypeError, match="complex"):
+            if method in ("filter", "smooth", "log_likelihood"):
+                getattr(model, method)(1j * unit)
+            else:
+                boundary = dict(start=unit[0], end=unit[0])
+                boundary[method] = 1j * (unit if "noise" in method else unit[0])
+                model.bridge(**boundary, length=2)
+
+
+@pytest.mark.parametrize(
+    "times,diffusion,status",
+    [
+        (np.array([2, 1], dtype=np.uint8), np.eye(2), stx.Status.VIOLATED),
+        (np.array([1, 2], dtype=np.uint8), np.eye(2), stx.Status.OK),
+        (np.array([0.0, 1.0]), np.array([[1.0, 0.9], [-0.9, 1.0]]), stx.Status.VIOLATED),
+        (np.array([0.0, 1.0]), np.diag([1.0, -1.0]), stx.Status.VIOLATED),
+        (np.array([0.0, 1.0]), np.diag([1.0, np.nan]), stx.Status.UNRESOLVED),
+    ],
+)
+def test_continuous_input_status_precedes_discretization(times, diffusion, status):
+    with stx.use_backend("numpy"):
+        unit = np.eye(2)
+        model = LinearGaussianSSM.from_continuous(-16 * unit, diffusion, times, unit, unit)
+        assert model.filter(np.zeros((2, 2))).status == status
+
+
+@pytest.mark.parametrize("position", [0, 5])
+def test_formation_requires_explicit_caller_budget(position):
+    with stx.use_backend("numpy"):
+        args = [np.eye(4)] * 4 + [np.zeros(4), np.eye(4)]
+        args[position] = stx.diag(np.ones(4))
+        for options in ({}, {"limits": stx.Limits()}):
+            with pytest.raises(stx.PlanningError):
+                LinearGaussianSSM(*args, **options)
+        assert LinearGaussianSSM(*args, limits=stx.Limits(form=16)).transitions.shape == (4, 4)
+
+
+def test_checked_discretization_propagates_status(monkeypatch):
+    from structax import state_space
+
+    with stx.use_backend("numpy"):
+        unit = np.eye(1)
+
+        def checked_step(drift, diffusion, intervals):
+            pair = np.broadcast_to(unit, (len(intervals), 1, 1))
+            return stx.Result((pair, pair), stx.Status.UNRESOLVED, stx.Diagnostics())
+
+        monkeypatch.setattr(state_space, "van_loan_step", checked_step)
+        model = LinearGaussianSSM.from_continuous(unit, unit, np.arange(2), unit, unit)
+        assert model.filter(np.ones((2, 1))).status == stx.Status.UNRESOLVED
+
+
+def test_numpy_generator_supplies_reproducible_independent_draws():
+    with stx.use_backend("numpy"):
+        unit = np.eye(1)
+        model = LinearGaussianSSM(unit, unit, unit, unit)
+        key = np.random.default_rng(1234)
+        first = model.sample(key).value[0]
+        np.testing.assert_array_equal(first, model.sample(np.random.default_rng(1234)).value[0])
+        assert not np.array_equal(first, model.sample(key).value[0])

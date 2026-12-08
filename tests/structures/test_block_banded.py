@@ -633,6 +633,7 @@ RULE_NAMES = (
     "selected_inverse_entries",
     "inverse_blocks_tangent",
     "inverse_blocks_pullback",
+    "inverse_blocks_from_root",
     "selected_inverse_blocks",
     "solve_block_cyclic_auto",
     "slogdet_block_cyclic",
@@ -694,7 +695,7 @@ def test_exports_and_rule_inventory_are_preserved():
     assert rules is import_module(f"{PACKAGE}.rules").rules
     assert tuple(rule.name for rule in rules) == RULE_NAMES
     assert Counter(rule.kind for rule in rules) == {
-        "reduction": 22,
+        "reduction": 23,
         "factorization": 11,
         "tangent": 4,
         "derivative": 4,

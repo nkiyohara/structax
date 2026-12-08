@@ -124,7 +124,7 @@ def test_zero_residual_is_not_a_stability_certificate():
 
 
 def test_tangent_plan_is_one_matrix_equation():
-    from structax.riccati import equation_operator
+    from structax._domain import equation_operator
 
     closed = jnp.array([[-1.0, 0.3], [0.1, -1.5]])
     for discrete, rule in ((False, "solve_sylvester_"), (True, "solve_stein_schur")):
@@ -155,7 +155,7 @@ def test_failure_status_and_derivative(solver):
 def test_single_precision_and_initial_guess_derivative(solver):
     one = jnp.ones((2, 2), dtype=jnp.float32)
     a, q, r = -0.5 * jnp.eye(2, dtype=jnp.float32), one, jnp.eye(2, dtype=jnp.float32)
-    result = solver(a, one * 0.1, q, r, atol=1e-5)
+    result = solver(a, one * 0.1, q, r)
     assert result.ok
     assert result.value.dtype == jnp.float32
     derivative = jax.grad(lambda t: solver(a, one * 0.1, q, r, x0=t * q, atol=1e-5).value.sum())(
@@ -223,3 +223,18 @@ def test_split_riccati_derivative_controls(solver):
 def test_numpy_riccati_requires_an_autodiff_backend():
     with stx.use_backend("numpy"), pytest.raises(stx.Unsupported, match="JAX or PyTorch"):
         care(-np.eye(1), np.eye(1), np.eye(1), np.eye(1))
+
+
+def test_domain_modules_import_without_jax():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\nsys.modules['jax'] = None\nsys.modules['jaxlib'] = None\n"
+            "from structax import riccati, state_space",
+        ],
+        check=True,
+    )

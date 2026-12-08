@@ -7,6 +7,7 @@ from ... import kernels as k
 from ...errors import Unsupported
 from ...fields import array_leaves
 from ...ir import ask, check, guard
+from ...kernels.scans import semiseparable_scan
 from ...methods import CyclicReduction
 from ...operators import (
     Array,
@@ -337,7 +338,49 @@ def selected_inverse_block_cyclic(a: Inverse, offset: int) -> Array:
 
 
 @reduction(
-    InverseBlocks, proof="Structax.BandedSpectral.block_cyclic_selected", reference=_SELECTED
+    InverseBlocks,
+    when=positive_definite,
+    where=_is_tridiagonal,
+    forms=lambda a: (shapes.Request(a, shapes.root),),
+    proof="Structax.BlockBanded.selected_inverse",
+    reference=_SELECTED,
+)
+def inverse_blocks_from_root(a: BlockBanded, forms: Any, offset: int):
+    """Recover selected covariances from the shared bidiagonal Cholesky root.
+
+    Each backward update preserves PSD by `Structax.ControlGramians.propagate_posSemidef`.
+    """
+    (root,) = shapes.root.parts(forms[0])
+    if not isinstance(root, BlockBidiagonal) or root.structured or abs(offset) > 1:
+        raise Unsupported("selected covariance recurrence requires a bidiagonal array root")
+    pivots, below = root.diagonal, root.off_diagonal
+    width = pivots.shape[-1]
+    unit = k.eye(n=width, dtype=pivots.dtype)
+
+    def step(next_cov, pivot, off):
+        inverse = k.solve_triangular(pivot, unit, lower=True)
+        gain = -k.conj(k.transpose(k.matmul(off, inverse)))
+        cross = k.matmul(gain, next_cov)
+        covariance = k.matmul(k.conj(k.transpose(inverse)), inverse) + k.matmul(
+            cross, k.conj(k.transpose(gain))
+        )
+        return covariance, covariance, cross
+
+    zero = k.zeros((width, width), dtype=pivots.dtype, like=pivots)
+    _, covariance, cross = semiseparable_scan(
+        step, zero, k.flip(pivots), k.flip(k.pad(below, after=1))
+    )
+    if offset == 0:
+        return k.flip(covariance)
+    upper = k.flip(cross)[:-1]
+    return upper if offset == 1 else k.conj(k.moveaxis(upper, source=-1, destination=-2))
+
+
+@reduction(
+    InverseBlocks,
+    where=lambda a: not (_is_tridiagonal(a) and positive_definite in properties_of(a)),
+    proof="Structax.BandedSpectral.block_cyclic_selected",
+    reference=_SELECTED,
 )
 def selected_inverse_blocks(a: BlockBanded, offset: int) -> Array:
     """Return every inverse block on a requested diagonal of the band envelope."""
@@ -703,6 +746,7 @@ rules = (
     selected_inverse_entries,
     inverse_blocks_tangent,
     inverse_blocks_pullback,
+    inverse_blocks_from_root,
     selected_inverse_blocks,
     solve_block_cyclic_auto,
     slogdet_block_cyclic,
