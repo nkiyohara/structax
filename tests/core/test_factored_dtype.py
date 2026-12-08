@@ -336,7 +336,7 @@ def test_distribution_boundaries(backend, family):
         assert_answer(model.mean(), np.zeros(4))
         assert_answer(model.sample(0))
         assert_answer(model.log_prob(x))
-        conditional = model.condition([0], x[:1])
+        conditional = model.condition_on([0], x[:1])
         assert_answer(conditional.mean())
         assert_answer(conditional.sample(1))
 
