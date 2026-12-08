@@ -16,6 +16,9 @@ some directions of the state much more easily than others. This notebook follows
 such chain from its modes to an optimal controller. Each step is a structured
 computation, and each is checked against SciPy or against a finite difference.
 
+**Hardware:** CPU. A GPU is optional (JAX runs QZ and Schur steps on CPU, while the
+LQR rollout and weight tuning run on GPU).
+
 **You will use:** `stx.pencil_eigenpairs`, `stx.generalized_schur`,
 `stx.principal_angles`, `stx.symplectic_form`, the `stx.symplectic` property,
 `stx.riccati.lyapunov_factor` and `stx.riccati.finite_horizon_lqr`

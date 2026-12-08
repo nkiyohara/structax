@@ -26,6 +26,36 @@ downloads as a Jupyter notebook; the page and the notebook come from one source.
     derivative, natural-gradient steps with a row-wise Kronecker Fisher against a
     Kronecker-factored one, and a long recurrence streamed in chunks.
 
+-   **[Stiff PDEs and exponential integrators](stiff-pdes.md)**
+
+    *Numerical PDEs.* Exponential and $\varphi$-function steps for a 2D
+    advection–diffusion–reaction equation, non-normal Arnoldi vs Lanczos Krylov
+    actions, exact sine-basis flows and parameter gradients.
+
+-   **[Optimal transport and Bures–Wasserstein geometry](optimal-transport-bures.md)**
+
+    *Applied probability.* Sinkhorn scaling with a Kronecker Gibbs kernel that is never
+    formed, implicit derivatives of the entropic cost, Bures–Wasserstein geodesics and
+    exact noiseless conditioning on marginals.
+
+-   **[Dynamical systems, generalized pencils and differentiable LQR](dynamical-systems-lqr.md)**
+
+    *Control and mechanics.* Damped modes of a mass–spring chain from its generalized
+    pencil, modal subspace principal angles, certified symplectic flows, Gramian factors
+    and LQR weight tuning with `jax.grad`.
+
+-   **[Wavelets, sparse sketches and randomized trace estimation](wavelets-and-sketching.md)**
+
+    *Signal processing and RandNLA.* Wavelet-domain Besov denoising tuned by Stein's
+    unbiased risk estimate, sketched least squares through a sparse embedding, and
+    Hutchinson, Hutch++ and XTrace on a GMRF covariance trace.
+
+-   **[Partial traces and tensor unfoldings](tensor-contractions.md)**
+
+    *Multilinear algebra and physics.* Reduced density operators of a 40-site spin chain
+    (order $3^{40}$) via `stx.partial_trace`, entanglement spectra and entropy, plus
+    matrix-free CP and Tucker unfoldings with `jax.grad` and `stx.batch`.
+
 </div>
 
 ## With your framework

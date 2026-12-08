@@ -10,6 +10,15 @@ nav = [
   { "Get started" = "getting-started.md" },
   { "Examples" = [
     "examples/index.md",
+    { "Notebooks" = [
+      { "State-space Gaussian processes" = "examples/state-space-gp.md" },
+      { "Polar steps and Kronecker curvature" = "examples/structured-optimization.md" },
+      { "Stiff PDEs and exponential integrators" = "examples/stiff-pdes.md" },
+      { "Optimal transport and Bures–Wasserstein" = "examples/optimal-transport-bures.md" },
+      { "Dynamical systems and LQR" = "examples/dynamical-systems-lqr.md" },
+      { "Wavelets and randomized estimation" = "examples/wavelets-and-sketching.md" },
+      { "Partial traces and tensor unfoldings" = "examples/tensor-contractions.md" },
+    ] },
     { "With your framework" = [
       { "GP hyperparameters" = "examples/gp-hyperparameters.md" },
       { "Second-order training" = "examples/second-order-training.md" },
