@@ -74,6 +74,7 @@ from . import (
     soundness,
     spectral,
     structured,
+    symplectic,
     tangents,
     unitary_algebra,
 )
@@ -116,6 +117,7 @@ core_rules = Rules(
     + lowrank.rules
     + norms.rules
     + soundness.rules
+    + symplectic.rules
     + cancellation.rules
     + condition.rules
     + randnla.rules

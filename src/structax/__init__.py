@@ -52,6 +52,7 @@ from .functions.matrix_functions import (
 )
 from .functions.pencils import generalized_schur, pencil_eigenpairs
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
+from .functions.subspaces import principal_angles
 from .limits import Limits, TargetProfile
 from .methods import (
     ADI,
@@ -155,6 +156,7 @@ from .properties import (
     positive_semidefinite,
     skew_hermitian,
     symmetric,
+    symplectic,
     unitary,
 )
 from .queries import (
@@ -194,6 +196,7 @@ from .rules.randnla import (
     nystrom_operator,
     randomized_svd_operator,
 )
+from .rules.symplectic import symplectic_form
 from .serialization import (
     load_operator,
     load_plan,
@@ -263,6 +266,7 @@ __all__ = [
     "diag",
     "identity",
     "identity_like",
+    "symplectic_form",
     "direct_sum",
     "triangular",
     "orthonormal",
@@ -364,6 +368,7 @@ __all__ = [
     "assume",
     "hermitian",
     "symmetric",
+    "symplectic",
     "normal",
     "invertible",
     "full_column_rank",
@@ -401,6 +406,7 @@ __all__ = [
     "pencil_eigenpairs",
     "krylov_projection",
     "singular_triplets",
+    "principal_angles",
     "chebyshev_poly",
     "chebyshev_polys",
     "phi_action",
