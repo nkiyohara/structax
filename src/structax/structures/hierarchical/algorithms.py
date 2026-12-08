@@ -800,3 +800,44 @@ def selected_general_hss(factor):
     incoming = k.zeros((node.u.shape[1], node.v.shape[1]), dtype=factor.dtype, like=node.lu)
     values = descend(node, incoming)
     return k.conj(values) if factor.orientation in ("adjoint", "conjugate") else values
+
+
+def add_hodlr(terms, weights, dtype):
+    """Add matching trees by concatenating their oriented sibling factors exactly."""
+    blocks = tuple(
+        sum(w * _cast(a.oriented(d), dtype) for a, w, d in zip(terms, weights, leaves, strict=True))
+        for leaves in zip(*(a.diagonal_blocks for a in terms), strict=True)
+    )
+    real_weights = all(
+        canonical_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in weights
+    )
+
+    def oriented(a, node):
+        upper, lower = node
+        lower = upper[::-1] if lower is None else lower
+        if a.orientation in ("transpose", "adjoint"):
+            upper, lower = lower[::-1], upper[::-1]
+
+        def convert(x):
+            return _cast(k.conj(x) if _conjugated_action(a) else x, dtype)
+
+        return tuple(map(convert, upper)), tuple(map(convert, lower))
+
+    levels = []
+    for nodes in zip(*(a.off_diagonal for a in terms), strict=True):
+        level = []
+        for siblings in zip(*nodes, strict=True):
+            pairs = tuple(oriented(a, node) for a, node in zip(terms, siblings, strict=True))
+
+            def combine(side):
+                return (
+                    _join(
+                        (w * pair[side][0] for w, pair in zip(weights, pairs, strict=True)), axis=1
+                    ),
+                    _join((pair[side][1] for pair in pairs), axis=1),
+                )
+
+            implicit = real_weights and all(node[1] is None for node in siblings)
+            level.append((combine(0), None if implicit else combine(1)))
+        levels.append(tuple(level))
+    return HODLR(blocks, tuple(levels))

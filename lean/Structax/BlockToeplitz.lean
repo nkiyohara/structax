@@ -1,6 +1,7 @@
 module
 
 public import Structax.Toeplitz
+public import Mathlib.Analysis.Matrix.Order
 public import Structax.Spectral
 public import Structax.SamplingLsq
 public import Mathlib.LinearAlgebra.Matrix.Charpoly.Basic
@@ -18,7 +19,7 @@ representation proved below; the Hermitian specialization is also available in
 `Structax.Toeplitz`.
 -/
 
-open scoped Matrix BigOperators
+open scoped Matrix BigOperators ComplexOrder
 
 namespace Structax.BlockToeplitz
 
@@ -357,5 +358,37 @@ theorem fourier_product {R n : Type*} [CommRing R] [StarRing R]
   calc
     (Fᴴ * A * F) * (Fᴴ * B * F) = Fᴴ * A * (F * Fᴴ) * B * F := by simp [Matrix.mul_assoc]
     _ = Fᴴ * (A * B) * F := by rw [hFF]; simp [Matrix.mul_assoc]
+
+/-- Entrywise multiplication multiplies signed Toeplitz lag coordinates. -/
+theorem hadamard_toeplitz {R : Type*} [Mul R] (c d : ℤ → R) (n : ℕ) :
+    (Structax.toeplitzMatrix c n) ⊙ (Structax.toeplitzMatrix d n) =
+      Structax.toeplitzMatrix (fun lag ↦ c lag * d lag) n := rfl
+
+/-- Any common lag map, including signed and modular multilevel block lags,
+commutes with entrywise multiplication. -/
+theorem hadamard_lags {R m n L : Type*} [Mul R]
+    (lag : m → n → L) (c d : L → R) :
+    (Matrix.of fun i j ↦ c (lag i j)) ⊙ (Matrix.of fun i j ↦ d (lag i j)) =
+      Matrix.of (fun i j ↦ c (lag i j) * d (lag i j)) := rfl
+
+/-- Transpose symmetry is preserved by entrywise multiplication. -/
+theorem hadamard_symmetric {R n : Type*} [Mul R] (A B : Matrix n n R)
+    (hA : A.IsSymm) (hB : B.IsSymm) : (A ⊙ B).IsSymm := by
+  change (A ⊙ B)ᵀ = A ⊙ B
+  rw [Matrix.transpose_hadamard, hA.eq, hB.eq]
+
+/-- The Schur product theorem: a Hadamard product is a principal submatrix
+of the Kronecker product along the diagonal coordinate embedding. -/
+theorem hadamard_posSemidef {𝕜 n : Type*} [RCLike 𝕜]
+    (A B : Matrix n n 𝕜) (hA : A.PosSemidef) (hB : B.PosSemidef) :
+    (A ⊙ B).PosSemidef := by
+  exact (hA.kronecker hB).submatrix (fun i ↦ (i, i))
+
+/-- The same coordinate embedding is injective, preserving strict positivity. -/
+theorem hadamard_posDef {𝕜 n : Type*} [RCLike 𝕜]
+    (A B : Matrix n n 𝕜) (hA : A.PosDef) (hB : B.PosDef) :
+    (A ⊙ B).PosDef := by
+  exact (hA.kronecker hB).submatrix (e := fun i : n ↦ (i, i))
+    (fun _ _ h ↦ congrArg Prod.fst h)
 
 end Structax.BlockToeplitz
