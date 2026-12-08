@@ -92,12 +92,42 @@ diagonal entries), it implies positive definiteness. Dense, diagonal, banded
 and static sparse storage check these diagonal promises in time proportional
 to stored entries. Transpose does not generally preserve row dominance.
 
+`stx.khatri_rao(left, right)` stores two arrays with N rows and represents
+row i as `left[i] ⊗ right[i]`. Its shape is `(N, d1 * d2)`, with the right
+column varying fastest. Forward and adjoint actions contract reshaped arguments;
+they do not construct the score matrix. Gram actions `R.H @ W @ R` and diagonals
+of `R @ R.H`, `R.H @ W @ R`, and `Q.H @ R.H @ W @ R @ Q` use these factors
+(with diagonal W and a two-factor Kronecker Q) and support `Limits(form=0)`.
+
+For an isometric U, `sigma * identity(n) + U @ diag(d) @ U.H` solves, computes
+log determinants and inverse diagonals, and samples using the thin basis and
+an analytic scalar orthogonal complement. Log determinants, sampling, and positive
+definite promises require positive sigma and positive `sigma + d`; solves and
+inverse diagonals also accept nonzero signed or complex shifted spectra. Dynamic
+values are checked. These routes require no square
+matrix formation. Stored thin bases cost O(nr) per vector action or diagonal,
+and the log determinant costs O(r).
+
+When A is known invertible, keep a low-rank right-hand side symbolic to select
+the stable push-through identity: `stx.inv(A + U @ C @ U.H) @ U @ b`. The planner solves the small
+`I + C @ U.H @ inv(A) @ U` system and checks the result against the original
+updated operator. An eagerly computed array, such as `X.T @ y`, no longer
+retains that algebraic provenance; write `U = stx.dense(X.T)` and keep `U @ y`
+in the operator product for this closure.
+
+`Gaussian.expected_quad(quadratic, linear=None, offset=None)` returns a checked
+`Result` for E[(A x - b)ᴴ Q (A x - b)], with identity A and zero b by default.
+It supports covariance, precision and canonical parameterizations, complex
+values, and multiple mean columns. One planned query bundle shares factors
+between projected means and the covariance trace and merges their statuses
+and diagnostics.
+
 ::: structax.operators
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, direct_sum, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
+      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, khatri_rao, KhatriRao, block, block_diag, direct_sum, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
 
 ::: structax.operators.builders
     options:

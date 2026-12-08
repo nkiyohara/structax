@@ -39,7 +39,7 @@ from . import core, shapes
 from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
 from .forwarding import as_original
-from .lowrank import thin_parts
+from .lowrank import push_through_choices, thin_parts
 
 
 @reduction(ResidualAction, proof="Matrix.mulVec")
@@ -98,7 +98,9 @@ def apply_sum(a: Sum, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: len(a.factors) <= 2 or not any(_column_choices(a)),
+    where=lambda a: (
+        not any(push_through_choices(a)) and (len(a.factors) <= 2 or not any(_column_choices(a)))
+    ),
     proof="Structax.Closure.mul_mulVec",
 )
 def apply_product(a: Product, vector: Array) -> Array:
@@ -110,6 +112,8 @@ def apply_product(a: Product, vector: Array) -> Array:
 
 
 def _column_choices(a):
+    if any(push_through_choices(a)):
+        return
     for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
         stored = weighted_dense_parts(right)
         if (

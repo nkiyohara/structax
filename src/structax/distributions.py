@@ -530,6 +530,50 @@ class Gaussian(Structured):
         parts = (self._parameter,) if isinstance(self._parameter, Result) else ()
         return _result(kernels.real(answer.value), answer, *parts, status=status)
 
+    def expected_quad(self, quadratic, linear=None, offset=None) -> Result[Any]:
+        """Return E[(A x - b)ᴴ Q (A x - b)] in one shared query bundle.
+
+        ``quadratic`` is Q, ``linear`` is A (identity by default), and
+        ``offset`` is b (zero by default). Multiple mean columns return one
+        expectation per column. Complex values use conjugate inner products.
+        """
+        if not isinstance(quadratic, Operator):
+            raise TypeError("quadratic must be an operator")
+        n = self.operator.shape[0]
+        linear = identity(n, dtype=self.operator.dtype) if linear is None else linear
+        if not isinstance(linear, Operator):
+            raise TypeError("linear must be an operator")
+        m = linear.shape[0]
+        if linear.shape[1] != n or quadratic.shape != (m, m):
+            raise ValueError("quadratic and linear shapes must match the Gaussian event size")
+        parameter = self._parameter_result()
+        location = linear @ self._covariance if self._form == "canonical" else linear
+        queries = (
+            apply(location, parameter.value),
+            apply(quadratic @ location, parameter.value),
+            trace(quadratic @ linear @ self._covariance @ linear.H),
+        )
+        offset_result = None
+        if offset is not None:
+            offset = _vector(offset, m)
+            offset_result = offset if isinstance(offset, Result) else _result(offset)
+            queries += (apply(quadratic, offset_result.value),)
+        if self._form == "canonical":
+            # A root solve retains its original-coefficient residual diagnostics;
+            # its factorization is shared with the projected actions and trace.
+            queries += (self._mean_query(parameter),)
+        answers = self._compute(queries)
+        projected, weighted, spread = answers[:3]
+        centered, image = projected.value, weighted.value
+        parts = (*answers, parameter)
+        if offset_result is not None:
+            centered, shift = _align_outputs(centered, offset_result.value)
+            image, weighted_shift = _align_outputs(image, answers[3].value)
+            centered, image = centered - shift, image - weighted_shift
+            parts += (offset_result,)
+        value = kernels.sum(kernels.conj(centered) * image, axis=0) + spread.value
+        return _result(value, *parts)
+
     def _density_queries(self, x, parameter, batch):
         determinant = logdet(self.operator)
         if self._form == "canonical":

@@ -3,25 +3,30 @@
 from dataclasses import replace
 
 from .. import kernels
+from ..checks import backward_error_metrics, tolerance
 from ..fields import literal_one
-from ..ir import ask
+from ..ir import ask, check, guard, measure
 from ..operators import (
     Identity,
     Inverse,
+    Product,
     Sum,
     Zero,
     identity,
     inv,
+    product,
 )
-from ..queries import Apply, Diag, apply
+from ..queries import Apply, Diag, ResidualAction, apply, solve
 from . import derivatives, shapes, tangents
 from .core import (
     Pullback,
     derivative,
+    reduction,
     rewrite,
     tangent,
 )
 from .forwarding import as_original
+from .lowrank import push_through_choices
 from .schur import _without_properties
 
 _COMPLEMENT = "Structax.AlgebraExtra.lowrank_inverse_complement"
@@ -130,7 +135,41 @@ def lowrank_complement_diagonal_pullback(query: Diag, value, cotangent):
     return Pullback({}, lambda a: rule.scalar(_inner_inverse(a)))
 
 
+@reduction(
+    Apply,
+    batchable=True,
+    choices=push_through_choices,
+    proof="Structax.PushThrough.inverse_update",
+)
+def apply_push_through(a: Product, vector, *, choice):
+    """(A + U C Uᴴ)⁻¹ U b = A⁻¹ U (I + C Uᴴ A⁻¹ U)⁻¹ b.
+
+    Keep the range factor symbolic to avoid subtracting two large inverse
+    actions. Check the resulting solution against the original updated matrix.
+    """
+    i, stop, base, basis, middle, right, weight = choice
+    if stop < len(a.factors):
+        vector = ask(apply(product(*a.factors[stop:]), vector), columns=True)
+    small = shapes.lowrank_core(base, basis, middle @ right, weight, a.dtype)
+    coordinates = ask(solve(small, vector), columns=True)
+    value = ask(apply(inv(base) @ basis, coordinates), columns=True)
+    coefficient = a.factors[i].operand
+    rhs = ask(apply(basis, vector), columns=True)
+    restored = ask(ResidualAction(operator=coefficient, vector=value), columns=True)
+    error, residual, rhs_norm = backward_error_metrics(
+        restored, value, rhs, coefficient.norm_bound()
+    )
+    measure("backward_error", error)
+    measure("residual_norm", residual)
+    measure("rhs_norm", rhs_norm)
+    value = guard(
+        value, check(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
+    )
+    return ask(apply(product(*a.factors[:i]), value), columns=True) if i else value
+
+
 rules = (
+    apply_push_through,
     lowrank_inverse_complement,
     lowrank_complement_tangent,
     lowrank_complement_pullback,
