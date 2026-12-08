@@ -35,6 +35,7 @@ LAYERS = (
             "implicit",
             "riccati",
             "state_space",
+            "scaling",
             "interop",
         ),
         ("api",),
