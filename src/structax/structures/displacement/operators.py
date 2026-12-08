@@ -1,6 +1,7 @@
 """Displacement operators and their direct numerical actions."""
 
 from dataclasses import dataclass
+from math import prod
 from typing import ClassVar
 
 import numpy as np
@@ -14,6 +15,7 @@ from ...operators import (
     Leaf,
     Operator,
 )
+from ...operators.expressions import column_norm_product
 from ...operators.helpers import array_input
 from ...properties import Property, assume
 
@@ -24,13 +26,6 @@ _CONJUGATED = ("conjugate", "adjoint")
 def _dtype(*arrays):
     dtype = working_dtype(*(canonical_dtype(x) for x in arrays))
     return np.dtype(np.float32) if dtype == np.dtype(np.float16) else dtype
-
-
-def _vector_length(x):
-    values = k.abs(x)
-    scale = k.max(values) if all(x.shape) else k.sum(values)
-    units = values / k.where(scale > 0, scale, 1)
-    return scale * k.sqrt(k.sum(units * units))
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -93,9 +88,8 @@ class CauchyLike(Leaf):
 
         nearest = k.map(nearest_to_row, k.arange(omega, n=m), count=m)
         separation = -k.max(-nearest)
-        left, right = _vector_length(u), _vector_length(v)
-        large, small = k.maximum(left, right), k.where(left >= right, right, left)
-        bound = (large / k.where(separation > 0, separation, 1)) * small
+        generators = (k.reshape(x, shape=(prod(x.shape),)) for x in (u, v))
+        bound = column_norm_product(generators, divisor=k.where(separation > 0, separation, 1))
         valid = (separation > 0) & k.isfinite(separation) & k.isfinite(bound)
         return k.where(valid, bound, float("inf"))
 

@@ -6,7 +6,7 @@ from operator import add
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...checks import backward_error, resolved, tolerance
+from ...checks import resolved, tolerance
 from ...fields import array_leaves
 from ...ir import ask, check, guard, verify
 from ...kernels.scans import (
@@ -385,9 +385,7 @@ def solve_cyclic_reduction(
     rhs = k.reshape(_cast(vector, dtype), shape=(*diagonal.shape[:2], prod(vector.shape[1:])))
     value, valid = _cyclic_reduction(lower, diagonal, upper, rhs)
     value = k.reshape(value, shape=vector.shape)
-    error = backward_error(coefficient.matvec(value), value, vector, coefficient.norm_bound())
-    accurate = error <= tolerance(coefficient.shape[0], value.dtype)
-    return guard(value, check(valid), check(accurate, per_column=True))
+    return guard(value, check(valid))
 
 
 def _plane_rotation(pair):

@@ -36,6 +36,7 @@ from ..queries import (
     Apply,
     Joint,
     LeastSquares,
+    Norm,
     Query,
     ResidualAction,
     diagonal,
@@ -48,6 +49,7 @@ from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
 from ..rules.soundness import verify_promises
 from .compile import automatic_preconditioner
+from .extract import assemble_feasible, extract
 from .fusion import ColumnAgreement, bind_projections, delegated_calls
 from .goals import (
     Answer,
@@ -144,7 +146,12 @@ def search(
         frozenset(engine.saved_inputs),
         residuals,
     )
-    return engine.fuse(graph) if varied is None and graph.complete and len(roots) > 1 else graph
+    if varied is None and graph.complete and len(roots) > 1:
+        graph = engine.fuse(graph)
+    if check and graph.complete:
+        with engine.context:
+            graph = engine.coefficient_norms(graph)
+    return graph
 
 
 @lru_cache(maxsize=256)
@@ -850,6 +857,38 @@ class _Search:
                     ),
                 ),
             )
+
+    def coefficient_norms(self, graph):
+        """Try norm helpers only after all mandatory expansion and fusion is complete."""
+        for index, (root, values) in enumerate(graph.roots):
+            if root.query not in (Apply, LeastSquares):
+                continue
+            query = make_query(root, values)
+            if isinstance(query, LeastSquares):
+                if query.rtol is not None:
+                    continue
+                coefficient = query.operator
+            else:
+                coefficient = operators.coefficient(query.operator)
+            if coefficient is None or coefficient.norm_bound() is not None:
+                continue
+            goal, _ = answer_call(Norm(operator=coefficient), self.backend)
+            # None designates the norm shared by the forward and adjoint checks.
+            try:
+                if not self.expand(goal) or not self.complete:
+                    continue
+                trial = replace(graph, residuals={**graph.residuals, (index, None): goal})
+                choice = extract(trial)
+                limits = graph.limits
+                if any(
+                    cap is not None for cap in (limits.flops, limits.memory, limits.column_loops)
+                ):
+                    assemble_feasible(trial, choice)
+            except PlanningError:
+                # A helper may exceed the search or the combined execution budget.
+                continue
+            graph = trial
+        return graph
 
     def residuals(self, roots):
         """Plan missing component actions in the same graph as the checked solve."""

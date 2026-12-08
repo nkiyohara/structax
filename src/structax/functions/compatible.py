@@ -7,6 +7,7 @@ from .. import checks, kernels
 from ..answers import Status
 from ..backends import register_kinds, working_dtype
 from ..ir import ask, check, guard
+from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, tolerance
 from ..operators import Array, Dense, Diagonal, Operator
 from ..properties import Property, hermitian, positive_definite, positive_semidefinite
@@ -207,7 +208,6 @@ def _verify_solution(a, vector, x, method):
     rounding = checks.tolerance(a.shape[0], x.dtype)
     bound = a.coefficient.norm_bound()
     # Without a norm bound, a measured action supplies a conservative scale.
-    ax = _act(a.coefficient, x)
     scale = bound
     if scale is None:
         probe = kernels.astype(kernels.arange(n=a.shape[0]) + 1, dtype=x.dtype)
@@ -243,13 +243,16 @@ def _verify_solution(a, vector, x, method):
         )
     )
     if method is None:
-        accurate = checks.backward_error(ax, x, vector, bound) <= rounding
         cutoff, failure = rounding, Status.UNRESOLVED
+        if current().check:
+            accurate = checks.backward_error(_act(a.coefficient, x), x, vector, bound) <= cutoff
+            statuses.append(check(accurate, failure, per_column=True))
     else:
         cutoff, failure = max(rounding, tolerance(method, x.dtype)), Status.NOT_CONVERGED
-        accurate = checks.within_tolerance(ax, vector, cutoff, method.atol)
+        accurate = checks.within_tolerance(_act(a.coefficient, x), vector, cutoff, method.atol)
+        statuses.append(check(accurate, failure, per_column=True))
     gauged = checks.column_norm(_act(basis.H, x)) <= cutoff * checks.column_norm(x)
-    return guard(x, *statuses, check(accurate & gauged, failure, per_column=True))
+    return guard(x, *statuses, check(gauged, failure, per_column=True))
 
 
 def _bordered(query, kernel, f):

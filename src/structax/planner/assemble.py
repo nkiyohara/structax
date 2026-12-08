@@ -10,7 +10,7 @@ from ..ir import Builder, Instruction, Output, Program, Region, Value, check, gu
 from ..ir.program import column_loops
 from ..ir.trace import current
 from ..operators import Factored, Stack, coefficient, operators_in
-from ..queries import Apply, Joint, LeastSquares, promoted_working_dtype
+from ..queries import Apply, Joint, LeastSquares, Norm, promoted_working_dtype
 from ..rules import infer, shapes
 from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
@@ -463,6 +463,14 @@ class Fragments:
                     ("provide a coefficient with a direct action, or pass check=False",),
                 ) from error
 
+        def coefficient_norm():
+            bound = a.norm_bound()
+            goal = self.graph.residuals.get((index, None))
+            if bound is None and goal is not None:
+                _, args = answer_call(Norm(operator=a), self.graph.structure.backend)
+                return self.instantiate(self.choice[goal], args).value
+            return bound
+
         ax = action(a, result.value)
         b = query.vector
         if least_squares and query.rtol is not None:
@@ -476,10 +484,12 @@ class Fragments:
             error = checks.projected_error(projected, result.value, b, maximum)
         elif least_squares:
             normal_residual = action(a.H, b - ax, adjoint=True)
-            error = checks.least_squares_error(ax, normal_residual, result.value, b, a.norm_bound())
+            error = checks.least_squares_error(
+                ax, normal_residual, result.value, b, coefficient_norm()
+            )
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
-                ax, result.value, b, a.norm_bound()
+                ax, result.value, b, coefficient_norm()
             )
         diagnostics = (*result.diagnostics, ("backward_error", error))
         if not least_squares:

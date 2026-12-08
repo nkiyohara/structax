@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .. import kernels as k
 from ..backends import canonical_dtype, working_dtype
 from .base import Leaf
+from .expressions import column_norm_product
 from .helpers import Array, array_input, promote_dtypes
 
 
@@ -31,10 +32,8 @@ class RowwiseKron(Leaf):
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
         left, right = k.astype(self.left, dtype=dtype), k.astype(self.right, dtype=dtype)
-        rows = k.sum(k.real(k.conj(left) * left), axis=1) * k.sum(
-            k.real(k.conj(right) * right), axis=1
-        )
-        return k.sqrt(k.sum(rows))
+        rows = column_norm_product((k.transpose(left), k.transpose(right)))
+        return column_norm_product((rows,))
 
     def matvec(self, x):
         left, right = self.left, self.right

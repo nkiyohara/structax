@@ -40,6 +40,7 @@ from ..operators import (
     same,
     select,
 )
+from ..operators.expressions import column_norm_product
 from ..operators.helpers import action_input, array_input, promote_dtypes, static_size
 from ..operators.rowwise_kron import rowwise_kron
 from ..properties import (
@@ -417,14 +418,9 @@ class CPUnfold(Leaf):
         factors = self.row_factors + self.column_factors
         if not self.rank:
             return kernels.real(kernels.constant(value=0, dtype=dtype))
-        scales = None
-        for factor in factors:
-            arr = kernels.astype(factor, dtype=dtype)
-            col_norms = kernels.sqrt(kernels.sum(kernels.real(kernels.conj(arr) * arr), axis=0))
-            scales = col_norms if scales is None else scales * col_norms
         if self.weights is not None:
-            scales = scales * kernels.abs(kernels.astype(self.weights, dtype=dtype))
-        return kernels.sum(scales)
+            factors += (self.weights[None, :],)
+        return kernels.sum(column_norm_product(kernels.astype(f, dtype=dtype) for f in factors))
 
     def _oriented_factors(self):
         left, right = self.row_factors, self.column_factors

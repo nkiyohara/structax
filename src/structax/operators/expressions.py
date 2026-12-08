@@ -44,6 +44,66 @@ from .leaves import Dense, Diagonal, Fourier, Identity, Permutation, Selection, 
 from .positive import PositiveScalar, checked_positive
 
 
+def _binary_parts(value):
+    """A mantissa and binary exponent for real or complex entries."""
+    if hasattr(value, "dtype") and canonical_dtype(value).kind == "c":
+        _, exponent = kernels.frexp(kernels.component_abs(value))
+        return kernels.ldexp(value, -exponent), exponent
+    return kernels.frexp(value)
+
+
+def _scaled_product(values, *, exponent=0, divisor=None):
+    """Multiply broadcastable factors, postponing their combined binary scale."""
+    values = iter(values)
+    fraction, power = _binary_parts(next(values))
+    exponent = exponent + power
+    for value in values:
+        part, power = _binary_parts(value)
+        fraction, shift = _binary_parts(fraction * part)
+        exponent = exponent + power + shift
+    if divisor is not None:
+        part, power = _binary_parts(divisor)
+        fraction = fraction / part
+        exponent = exponent - power
+    return kernels.ldexp(fraction, exponent)
+
+
+def column_norm_product(columns, *, divisor=None):
+    """Product of column lengths with their scales kept outside the sums of squares."""
+    lengths = []
+    exponent = 0
+    for array in columns:
+        magnitude = kernels.component_abs(array)
+        largest = (kernels.max if int(array.shape[0]) else kernels.sum)(magnitude, axis=0)
+        _, power = kernels.frexp(largest)
+        unit = kernels.ldexp(array, -power)
+        # A long sum of unit-sized squares can exceed half precision's range.
+        widen = canonical_dtype(unit) == np.float16
+        squares = kernels.sum_squares(kernels.astype(unit, dtype=np.float32) if widen else unit)
+        zero = kernels.eq(squares, 0)
+        # The zero column contributes zero with a finite zero subgradient.
+        length = kernels.where(zero, 0, kernels.sqrt(kernels.where(zero, 1, squares)))
+        if widen:
+            length, shift = kernels.frexp(length)
+            length = kernels.astype(length, dtype=np.float16)
+            power = power + shift
+        lengths.append(length)
+        exponent = exponent + power
+    return _scaled_product(lengths, exponent=exponent, divisor=divisor)
+
+
+def _product_bound(bounds):
+    # A single multiply cannot overflow before its final result.
+    if len(bounds) <= 2:
+        return prod(bounds)
+    # Static multiplicities must become IR constants before binary decomposition.
+    dtype = next((canonical_dtype(b) for b in bounds if hasattr(b, "dtype")), "real")
+    return _scaled_product(
+        kernels.constant(value=float(b), dtype=getattr(b, "dtype", dtype)) if np.isscalar(b) else b
+        for b in bounds
+    )
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Sum(Operator):
     """`weights[0] * terms[0] + weights[1] * terms[1] + …`."""
@@ -137,8 +197,8 @@ class Product(ProductExpression):
                 # Each selection has at most as many copies of an index as it has picks.
                 bound = grid.norm_bound()
                 picks = int(left.shape[0]) * int(right.shape[1])
-                bounds.append(None if bound is None else scalar_sqrt(picks) * bound)
-        return None if any(bound is None for bound in bounds) else prod(bounds)
+                bounds.extend((scalar_sqrt(picks), bound))
+        return None if any(bound is None for bound in bounds) else _product_bound(bounds)
 
     def apply_parts(self, x, action):
         for group in reversed(tuple(self._action_groups())):
@@ -182,7 +242,27 @@ class Kronecker(Operator):
         return promote_dtypes(*(part.dtype for part in self.factors))
 
     def norm_bound(self):
-        return _combine_bounds(self.factors, prod)
+        return _combine_bounds(self.factors, _product_bound)
+
+    def matvec(self, x):
+        if not all(isinstance(p, Diagonal) for p in self.factors):
+            return super().matvec(x)
+        dtype = promote_dtypes(self.dtype, canonical_dtype(x))
+        if dtype.kind not in "fc":
+            return super().matvec(x)
+        # Diagonal axes multiply independently at each grid point. Balance the
+        # factors with the RHS so a finite residual action stays representable.
+        dims = tuple(p.shape[0] for p in self.factors)
+        grid = kernels.reshape(kernels.astype(x, dtype=dtype), shape=(*dims, *x.shape[1:]))
+        entries = []
+        for axis, part in enumerate(self.factors):
+            values = kernels.astype(part.checked_values(), dtype=dtype)
+            if part.orientation in ("adjoint", "conjugate"):
+                values = kernels.conj(values)
+            shape = [1] * grid.ndim
+            shape[axis] = dims[axis]
+            entries.append(kernels.reshape(values, shape=tuple(shape)))
+        return kernels.reshape(_scaled_product((grid, *entries)), shape=x.shape)
 
     def apply_parts(self, vector, action):
         """The operator applied to `vector`, given `action(part, x)` for applying one part:

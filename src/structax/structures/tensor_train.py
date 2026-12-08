@@ -13,6 +13,7 @@ from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, workin
 from ..errors import Unsupported
 from ..ir import ask
 from ..operators import Array, Leaf, Product, Sum
+from ..operators.expressions import column_norm_product
 from ..operators.helpers import array_input, promote_dtypes, static_size
 from ..properties import Property, assume
 from ..queries import Apply, Diag, Query, Trace
@@ -77,7 +78,9 @@ class TensorTrain(Leaf):
         dtype = working_dtype(self.dtype)
         if 0 in self.shape:
             return kernels.zeros((), dtype="real", like=self.cores[0])
-        return reduce(kernels.mul, (_frobenius(_cast(core, dtype)) for core in self.cores))
+        return column_norm_product(
+            kernels.reshape(_cast(core, dtype), shape=(prod(core.shape),)) for core in self.cores
+        )
 
     def matvec(self, x):
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
@@ -131,14 +134,6 @@ def tensor_train_vector(cores: Sequence[Array], *properties: Property) -> Tensor
 
 def _cast(x, dtype):
     return x if canonical_dtype(x) == dtype else kernels.astype(x, dtype=dtype)
-
-
-def _frobenius(core):
-    absolute = kernels.abs(core)
-    scale = kernels.max(absolute)
-    divisor = kernels.where(kernels.eq(scale, 0), 1, scale)
-    unit = kernels.div(absolute, divisor)
-    return kernels.mul(scale, kernels.sqrt(kernels.sum(kernels.mul(unit, unit))))
 
 
 def _prefix_products(sizes):
