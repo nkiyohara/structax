@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 380" width="820" height="380" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Fitting the process noise by the gradient of log p(y)">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="819" height="379" rx="8"/>
+<text class="title" x="24" y="32">Fitting the process noise by the gradient of log p(y)</text>
+<text class="subtitle" x="24" y="52">log p(y) through one block Cholesky factor per q; the tangent at q = 0.15 is jax.grad of the same plan</text>
+<line class="grid" x1="72.0" x2="800.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="64.0" y="332.0" text-anchor="end">-2950</text>
+<line class="grid" x1="72.0" x2="800.0" y1="266.0" y2="266.0"/>
+<text class="tick" x="64.0" y="270.0" text-anchor="end">-2900</text>
+<line class="grid" x1="72.0" x2="800.0" y1="204.0" y2="204.0"/>
+<text class="tick" x="64.0" y="208.0" text-anchor="end">-2850</text>
+<line class="grid" x1="72.0" x2="800.0" y1="142.0" y2="142.0"/>
+<text class="tick" x="64.0" y="146.0" text-anchor="end">-2800</text>
+<line class="grid" x1="72.0" x2="800.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">-2750</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="72.0" y="346.0" text-anchor="middle">0</text>
+<line class="grid" x1="254.0" x2="254.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="254.0" y="346.0" text-anchor="middle">0.2</text>
+<line class="grid" x1="436.0" x2="436.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="436.0" y="346.0" text-anchor="middle">0.4</text>
+<line class="grid" x1="618.0" x2="618.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="618.0" y="346.0" text-anchor="middle">0.6</text>
+<line class="grid" x1="800.0" x2="800.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="800.0" y="346.0" text-anchor="middle">0.8</text>
+<rect class="frame" x="72.0" y="80.0" width="728.0" height="248.0"/>
+<text class="axis-label" x="436.0" y="366.0" text-anchor="middle">process-noise variance q</text>
+<text class="axis-label" x="22.0" y="204.0" text-anchor="middle" transform="rotate(-90 22.0 204.0)">log p(y)</text>
+<clipPath id="kalman-likelihood-clip-0"><rect x="72.0" y="80.0" width="728.0" height="248.0"/></clipPath>
+<g clip-path="url(#kalman-likelihood-clip-0)">
+<polyline class="line s-blue" points="163.0,283.9 168.6,267.7 174.5,252.6 180.8,238.4 187.4,225.3 194.5,213.1 202.0,201.9 209.9,191.7 218.4,182.4 227.3,174.1 236.8,166.8 246.9,160.3 257.6,154.9 269.0,150.3 281.1,146.7 293.9,144.0 307.4,142.2 321.9,141.3 337.1,141.3 353.4,142.2 370.6,144.0 388.9,146.7 408.3,150.4 428.9,154.9 450.7,160.3 473.9,166.6 498.5,173.9 524.6,182.0 552.3,191.1 581.7,201.1 612.9,212.0 646.0,223.9 681.1,236.7 718.4,250.4 758.0,265.1 800.0,280.8"/>
+<polyline class="line s-orange dashed" points="163.0,249.0 272.2,115.6"/>
+<circle class="dot f-orange" cx="208.5" cy="193.4" r="4"/>
+<circle class="dot f-green" cx="329.1" cy="141.2" r="4"/>
+<line class="ref" x1="345.0" x2="345.0" y1="80.0" y2="328.0"/>
+</g>
+<rect class="legend-box" x="603.0" y="86.0" width="191.0" height="76.0" rx="4"/>
+<text class="legend" x="637.0" y="102.0">log p(y)</text>
+<line class="line s-blue" x1="611.0" x2="629.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="637.0" y="119.0">tangent from jax.grad</text>
+<line class="line s-orange" x1="611.0" x2="629.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="637.0" y="136.0">L-BFGS maximum</text>
+<circle class="dot f-green" cx="620.0" cy="132.0" r="3.5"/>
+<text class="legend" x="637.0" y="153.0">true q = 0.3</text>
+<line class="ref" x1="611.0" x2="629.0" y1="149.0" y2="149.0"/>
+</svg>

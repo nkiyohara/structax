@@ -1499,10 +1499,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#reconstruction-from-nonuniform-fourier-samples" class="md-nav__link">
+  <a href="#fourier-samples-at-irregular-frequencies" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Reconstruction from nonuniform Fourier samples
+        Fourier samples at irregular frequencies
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-normal-matrix-is-toeplitz" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The normal matrix is Toeplitz
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-much-to-regularize" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How much to regularize
       </span>
     </span>
   </a>
@@ -1514,6 +1536,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Low-rank structure in a Hankel matrix
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-off-the-frequencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading off the frequencies
       </span>
     </span>
   </a>
@@ -2770,10 +2803,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#reconstruction-from-nonuniform-fourier-samples" class="md-nav__link">
+  <a href="#fourier-samples-at-irregular-frequencies" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Reconstruction from nonuniform Fourier samples
+        Fourier samples at irregular frequencies
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-normal-matrix-is-toeplitz" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The normal matrix is Toeplitz
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-much-to-regularize" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How much to regularize
       </span>
     </span>
   </a>
@@ -2785,6 +2840,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Low-rank structure in a Hankel matrix
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-off-the-frequencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading off the frequencies
       </span>
     </span>
   </a>
@@ -2936,137 +3002,269 @@
   
 
 
+<!-- generated-from: notebooks/signals.py -->
+
 <h1 id="signals-nonuniform-fourier-reconstruction-and-hankel-spectral-analysis">Signals: nonuniform Fourier reconstruction and Hankel spectral analysis<a class="headerlink" href="#signals-nonuniform-fourier-reconstruction-and-hankel-spectral-analysis" title="Permanent link">&para;</a></h1>
-<p>Two classic structures in signal processing come from sums of complex exponentials.
-Fourier samples at nonuniform frequencies give a normal matrix that is Toeplitz, so a
-regularized reconstruction is a Toeplitz solve. A signal made of a few damped
-oscillations gives a Hankel matrix of low rank, whose leading singular triplets
-separate signal from noise. Structax works with both from their generators, at the cost
-of FFTs, without forming either matrix.</p>
-<p><strong>You'll use:</strong> <code>stx.toeplitz</code>, <code>stx.permutation</code> and <code>stx.select</code> to build Toeplitz and
-Hankel operators, <code>stx.singular_triplets</code> with <code>stx.RandomizedSVD</code>
-(<a href="../../guide/operators-and-queries/">Operators and queries</a>), and <code>stx.explain</code>
-(<a href="../../guide/planning-and-limits/">Planning and limits</a>).</p>
-<h2 id="reconstruction-from-nonuniform-fourier-samples">Reconstruction from nonuniform Fourier samples<a class="headerlink" href="#reconstruction-from-nonuniform-fourier-samples" title="Permanent link">&para;</a></h2>
-<p>Let <span class="arithmatex">\(F_{sj} = e^{-i\omega_s j} / \sqrt{S}\)</span> sample a signal <span class="arithmatex">\(c\)</span> of length <span class="arithmatex">\(n\)</span> at <span class="arithmatex">\(S\)</span> real
-frequencies <span class="arithmatex">\(\omega_s\)</span>, with weights <span class="arithmatex">\(w_s\)</span>. Weighted, regularized least squares,</p>
+<div class="notebook-actions">
+<p><a class="md-button md-button--primary notebook-colab" href="https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/signals.ipynb" rel="noopener" target="_blank">Open in Colab</a>
+<a class="md-button notebook-download" download="signals.ipynb" href="https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/signals.ipynb">Download .ipynb</a></p>
+</div>
+<p>Two classic structures in signal processing come from sums of complex exponentials.</p>
+<p>An MRI scanner, a radio telescope or a radar does not sample a signal directly; it
+measures Fourier coefficients of it, at frequencies set by the hardware and rarely
+on a uniform grid. Fitting a signal to such samples by least squares leads to a
+normal matrix whose entry <span class="arithmatex">\((j, k)\)</span> depends only on <span class="arithmatex">\(j - k\)</span>: a <strong>Toeplitz</strong> matrix,
+defined by one sequence of <span class="arithmatex">\(2n - 1\)</span> numbers instead of <span class="arithmatex">\(n^2\)</span>.</p>
+<p>A signal made of a few damped oscillations, <span class="arithmatex">\(h_k = \sum_{q=1}^{r} a_q z_q^k\)</span>, fills
+its <strong>Hankel</strong> matrix <span class="arithmatex">\(H_{ij} = h_{i+j}\)</span> with a matrix of rank <span class="arithmatex">\(r\)</span>, because each
+oscillation contributes the outer product of <span class="arithmatex">\((z_q^i)_i\)</span> and <span class="arithmatex">\((z_q^j)_j\)</span>. With noise,
+the top <span class="arithmatex">\(r\)</span> singular vectors still carry the oscillations, and their shift
+structure gives away the frequencies.</p>
+<p>Structax builds both matrices from their generating sequences and applies them by
+FFT, so the solve and the singular value decomposition below never form either
+matrix. You will see a profile recovered from irregular samples, why it needs
+regularization, and two hidden frequencies read off from a noisy signal.</p>
+<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger grids or higher dimensions.</p>
+<p><strong>You'll use:</strong> <code>stx.toeplitz</code>, <code>stx.hankel</code> and <code>stx.assume</code>
+(<a href="../../reference/operators/">Operators</a>), <code>stx.RandomizedSVD</code>
+(<a href="../../reference/methods/">Methods</a>), and <code>stx.solve</code>, <code>stx.singular_triplets</code> and
+<code>stx.explain</code> (<a href="../../reference/queries/">Queries</a>).</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">NO_FORM</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="fourier-samples-at-irregular-frequencies">Fourier samples at irregular frequencies<a class="headerlink" href="#fourier-samples-at-irregular-frequencies" title="Permanent link">&para;</a></h2>
+<p>The unknown is a real profile <span class="arithmatex">\(c\)</span> of length <span class="arithmatex">\(n = 1024\)</span>: a plateau, a smooth bump and
+an oscillating patch. A scanner measures <span class="arithmatex">\(S = 3000\)</span> of its Fourier coefficients,</p>
+<div class="arithmatex">\[
+s_\ell = \frac{1}{\sqrt{S}} \sum_{j=0}^{n-1} c_j\, e^{-i\omega_\ell j} + e_\ell,
+\]</div>
+<p>at frequencies <span class="arithmatex">\(\omega_\ell\)</span> drawn densely near zero and sparsely near <span class="arithmatex">\(\pm\pi\)</span>, as
+a spiral or radial MRI trajectory would, with complex noise <span class="arithmatex">\(e_\ell\)</span> of size
+<span class="arithmatex">\(10^{-2}\)</span>. Each sample gets a density-compensation weight <span class="arithmatex">\(w_\ell\)</span>, the width of the
+band of frequencies it is the nearest sample to, scaled to average one. The weighted,
+regularized least-squares problem is</p>
 <div class="arithmatex">\[
 \min_c\ \lVert W^{1/2}(Fc - s)\rVert^2 + \lambda \lVert c\rVert^2
 \quad\Longleftrightarrow\quad
 (F^\mathsf{H} W F + \lambda I)\, c = F^\mathsf{H} W s,
+\qquad F_{\ell j} = e^{-i\omega_\ell j}/\sqrt{S}.
 \]</div>
-<p>has a Toeplitz normal matrix: entry <span class="arithmatex">\((j, k)\)</span> of <span class="arithmatex">\(F^\mathsf{H} W F\)</span> is the moment
-<span class="arithmatex">\(c_{j-k} = \sum_s w_s e^{i\omega_s (j-k)} / S\)</span>. Here <span class="arithmatex">\(S = 3000\)</span> and <span class="arithmatex">\(n = 1024\)</span>. The
-moments and the right-hand side are computed directly in <span class="arithmatex">\(O(Sn)\)</span>; in practice a
-nonuniform FFT does that step.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">S</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">lam</span> <span class="o">=</span> <span class="mi">3000</span><span class="p">,</span> <span class="mi">1024</span><span class="p">,</span> <span class="mf">1e-3</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">omega</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">,</span> <span class="n">S</span><span class="p">))</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">weights</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="n">S</span><span class="p">)</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">j</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="n">signal</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="n">samples</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">omega</span><span class="p">,</span> <span class="n">j</span><span class="p">))</span> <span class="o">@</span> <span class="n">signal</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">moments</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">omega</span><span class="p">))</span> <span class="o">@</span> <span class="n">weights</span> <span class="o">/</span> <span class="n">S</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">rhs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">omega</span><span class="p">))</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">samples</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">gram</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">toeplitz</span><span class="p">(</span><span class="n">moments</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_semidefinite</span><span class="p">,</span> <span class="n">row</span><span class="o">=</span><span class="n">moments</span><span class="o">.</span><span class="n">conj</span><span class="p">())</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">assume</span><span class="p">(</span><span class="n">gram</span> <span class="o">+</span> <span class="n">lam</span> <span class="o">*</span> <span class="n">stx</span><span class="o">.</span><span class="n">identity</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">rhs</span><span class="p">)</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="n">c</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">S</span><span class="p">,</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">3000</span><span class="p">,</span> <span class="mi">1024</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">u</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">S</span><span class="p">)</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">omega</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">u</span><span class="p">)</span> <span class="o">*</span> <span class="n">u</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([[</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">],</span> <span class="p">(</span><span class="n">omega</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">+</span> <span class="n">omega</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="p">,</span> <span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">]])</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">edges</span><span class="p">)</span> <span class="o">*</span> <span class="n">S</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">profile</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="mf">1.0</span> <span class="o">*</span> <span class="p">((</span><span class="n">t</span> <span class="o">&gt;</span> <span class="mf">0.15</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">t</span> <span class="o">&lt;</span> <span class="mf">0.35</span><span class="p">))</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="o">+</span> <span class="mf">0.6</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(((</span><span class="n">t</span> <span class="o">-</span> <span class="mf">0.6</span><span class="p">)</span> <span class="o">/</span> <span class="mf">0.05</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">))</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="o">+</span> <span class="mf">0.2</span> <span class="o">*</span> <span class="p">((</span><span class="n">t</span> <span class="o">&gt;</span> <span class="mf">0.75</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">t</span> <span class="o">&lt;</span> <span class="mf">0.9</span><span class="p">))</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sin</span><span class="p">(</span><span class="mi">20</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">t</span><span class="p">))</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="p">)</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">noise</span> <span class="o">=</span> <span class="mf">1e-2</span> <span class="o">*</span> <span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">S</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">S</span><span class="p">))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">samples</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">omega</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)))</span> <span class="o">@</span> <span class="n">profile</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span> <span class="o">+</span> <span class="n">noise</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">S</span><span class="si">}</span><span class="s2"> samples, </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2"> unknowns; mean weight </span><span class="si">{</span><span class="n">weights</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"sample spacing near ω = 0: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">omega</span><span class="p">)[</span><span class="n">S</span><span class="w"> </span><span class="o">//</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">5</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">S</span><span class="w"> </span><span class="o">//</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">5</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">", near ω = π: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">omega</span><span class="p">)[</span><span class="o">-</span><span class="mi">10</span><span class="p">:]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>solve(K, y)
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>  through_a_form  (K)
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    through_combined_leaf  (K)
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>      combine_terms  (K)
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>      superfast_toeplitz  (the combination of K)
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    solve_toeplitz  (the factorization of K)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>3000 samples, 1024 unknowns; mean weight 1.00
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>sample spacing near ω = 0: 1e-04, near ω = π: 4e-03
 </code></pre></div>
-<p><strong>What Structax did.</strong> It combined the Toeplitz Gram and <span class="arithmatex">\(\lambda I\)</span> into a single
-Toeplitz matrix (<code>combine_terms</code>) and factored that by the superfast Schur algorithm,
-then solved with the factor: <span class="arithmatex">\(O(n \log^2 n)\)</span> after the moments, instead of <span class="arithmatex">\(O(n^3)\)</span>
-for a dense solve or <span class="arithmatex">\(O(n^2)\)</span> per iteration for CG with a dense Gram.</p>
+<h2 id="the-normal-matrix-is-toeplitz">The normal matrix is Toeplitz<a class="headerlink" href="#the-normal-matrix-is-toeplitz" title="Permanent link">&para;</a></h2>
+<p>Entry <span class="arithmatex">\((j, k)\)</span> of <span class="arithmatex">\(F^\mathsf{H} W F\)</span> is the moment</p>
+<div class="arithmatex">\[
+m_{j-k} = \frac{1}{S}\sum_\ell w_\ell\, e^{i\omega_\ell (j-k)},
+\]</div>
+<p>a Riemann sum for <span class="arithmatex">\(\frac{1}{2\pi}\int_{-\pi}^{\pi} e^{i\omega (j-k)}\,d\omega\)</span>, which
+is one on the diagonal and zero off it. Density compensation makes the normal matrix
+close to the identity; the moments <span class="arithmatex">\(m_1, m_2, \dots\)</span> measure how far from it the
+irregular sampling leaves it. The moments and the right-hand side
+<span class="arithmatex">\(F^\mathsf{H} W s\)</span> are computed directly here, in <span class="arithmatex">\(O(Sn)\)</span>; in practice a nonuniform
+FFT does that step in <span class="arithmatex">\(O(S + n \log n)\)</span>.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">lags</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">moments</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">lags</span><span class="p">,</span> <span class="n">omega</span><span class="p">))</span> <span class="o">@</span> <span class="n">weights</span> <span class="o">/</span> <span class="n">S</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">rhs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">lags</span><span class="p">,</span> <span class="n">omega</span><span class="p">))</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">samples</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"m₀ = </span><span class="si">{</span><span class="n">moments</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, largest |mₖ| off the diagonal: </span><span class="si">{</span><span class="nb">abs</span><span class="p">(</span><span class="n">moments</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="k">def</span><span class="w"> </span><span class="nf">normal_operator</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="n">gram</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">toeplitz</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">moments</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_semidefinite</span><span class="p">,</span> <span class="n">row</span><span class="o">=</span><span class="n">moments</span><span class="o">.</span><span class="n">conj</span><span class="p">())</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">assume</span><span class="p">(</span><span class="n">gram</span> <span class="o">+</span> <span class="n">lam</span> <span class="o">*</span> <span class="n">stx</span><span class="o">.</span><span class="n">identity</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">normal_operator</span><span class="p">(</span><span class="mf">1e-2</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rhs</span><span class="p">)),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">,</span> <span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>m₀ = 1.000, largest |mₖ| off the diagonal: 0.05
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>solve(K, y)
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>  through_a_form  (K)
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    through_combined_leaf  (K)
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>      combine_terms  (K)
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>      superfast_toeplitz  (the combination of K)
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    solve_toeplitz  (the factorization of K)
+</code></pre></div>
+<p><strong>What Structax did.</strong> It combined the Toeplitz Gram and <span class="arithmatex">\(\lambda I\)</span> into one
+Toeplitz matrix (<code>combine_terms</code>), factored it by the superfast Schur algorithm, and
+solved with the factor: <span class="arithmatex">\(O(n \log^2 n)\)</span> after the moments, instead of <span class="arithmatex">\(O(n^3)\)</span> for a
+dense solve or <span class="arithmatex">\(O(n^2)\)</span> per iteration for CG with a dense Gram.</p>
+<h2 id="how-much-to-regularize">How much to regularize<a class="headerlink" href="#how-much-to-regularize" title="Permanent link">&para;</a></h2>
+<p><span class="arithmatex">\(\lambda\)</span> enters the plan as an array, so <code>jax.jit</code> compiles the superfast solve
+once and <code>jax.vmap</code> runs it for a grid of values.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">vmap</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="k">def</span><span class="w"> </span><span class="nf">reconstruct</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">normal_operator</span><span class="p">(</span><span class="n">lam</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rhs</span><span class="p">)),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">lams</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">([</span><span class="mf">1e-6</span><span class="p">,</span> <span class="mf">1e-4</span><span class="p">,</span> <span class="mf">1e-3</span><span class="p">,</span> <span class="mf">1e-2</span><span class="p">,</span> <span class="mf">1e-1</span><span class="p">])</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">answers</span> <span class="o">=</span> <span class="n">reconstruct</span><span class="p">(</span><span class="n">lams</span><span class="p">)</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="n">errors</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">answers</span><span class="o">.</span><span class="n">value</span><span class="p">)</span> <span class="o">-</span> <span class="n">profile</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">profile</span><span class="p">)</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"statuses:"</span><span class="p">,</span> <span class="nb">sorted</span><span class="p">({</span><span class="n">stx</span><span class="o">.</span><span class="n">Status</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">s</span><span class="p">))</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">answers</span><span class="o">.</span><span class="n">status</span><span class="p">)}))</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="k">for</span> <span class="n">value</span><span class="p">,</span> <span class="n">error</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">lams</span><span class="p">),</span> <span class="n">errors</span><span class="p">):</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"λ = </span><span class="si">{</span><span class="n">value</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2">: relative error </span><span class="si">{</span><span class="n">error</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="n">best</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmin</span><span class="p">(</span><span class="n">errors</span><span class="p">))</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"best λ on the grid: </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">lams</span><span class="p">[</span><span class="n">best</span><span class="p">])</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>statuses: ['OK']
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>λ = 1e-06: relative error 0.215
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>λ = 1e-04: relative error 0.129
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>λ = 1e-03: relative error 0.067
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>λ = 1e-02: relative error 0.044
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>λ = 1e-01: relative error 0.097
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>best λ on the grid: 1e-02
+</code></pre></div>
 <details class="success">
 <summary>Checked against a dense computation</summary>
-<p>At <span class="arithmatex">\(n = 1024\)</span> the dense Gram is cheap.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">F</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">omega</span><span class="p">,</span> <span class="n">j</span><span class="p">))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">dense</span> <span class="o">=</span> <span class="n">F</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">F</span><span class="p">)</span> <span class="o">+</span> <span class="n">lam</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="k">assert</span> <span class="n">c</span><span class="o">.</span><span class="n">ok</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">c</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">dense</span><span class="p">,</span> <span class="n">F</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">samples</span><span class="p">)))</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">F</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">omega</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">)</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">gram</span> <span class="o">=</span> <span class="n">F</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">F</span><span class="p">)</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"moments match the dense Gram:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">gram</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">moments</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)))</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">lam</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">lams</span><span class="p">)):</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">dense</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">gram</span> <span class="o">+</span> <span class="n">lam</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">F</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">samples</span><span class="p">))</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">close</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">answers</span><span class="o">.</span><span class="n">value</span><span class="p">[</span><span class="n">k</span><span class="p">],</span> <span class="n">dense</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-8</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">dense</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"λ = </span><span class="si">{</span><span class="n">lam</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2"> matches a dense solve:"</span><span class="p">,</span> <span class="n">close</span><span class="p">)</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">eigenvalues</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">gram</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>moments match the dense Gram: True
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>λ = 1e-06 matches a dense solve: True
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>λ = 1e-04 matches a dense solve: True
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>λ = 1e-03 matches a dense solve: True
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>λ = 1e-02 matches a dense solve: True
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>λ = 1e-01 matches a dense solve: True
 </code></pre></div>
 </details>
+<p>Without regularization, the eigenvalues of <span class="arithmatex">\(F^\mathsf{H} W F\)</span> that are close to zero
+belong to patterns the irregular samples barely see, and the solve amplifies the
+noise along them. <span class="arithmatex">\(\lambda\)</span> lifts every eigenvalue to at least <span class="arithmatex">\(\lambda\)</span>: patterns
+with eigenvalue above it are recovered, and the rest are damped towards zero.</p>
+<p><img alt="A profile from 3000 Fourier samples at irregular frequencies" src="../../figures/examples/signals-nonuniform-light.svg#only-light" />
+<img alt="A profile from 3000 Fourier samples at irregular frequencies" src="../../figures/examples/signals-nonuniform-dark.svg#only-dark" /></p>
 <h2 id="low-rank-structure-in-a-hankel-matrix">Low-rank structure in a Hankel matrix<a class="headerlink" href="#low-rank-structure-in-a-hankel-matrix" title="Permanent link">&para;</a></h2>
-<p>A Hankel matrix <span class="arithmatex">\(H_{ij} = h_{i+j}\)</span> of a signal that is a sum of <span class="arithmatex">\(r\)</span> damped complex
-exponentials has rank <span class="arithmatex">\(r\)</span>; with noise, the top <span class="arithmatex">\(r\)</span> singular triplets carry the signal.
-This is the first step of singular spectrum analysis and of subspace methods such as
-ESPRIT. Reversing the columns of a Toeplitz matrix gives a Hankel matrix, and selecting
-rows and columns gives the rectangle. Here the rectangle is <span class="arithmatex">\(1200 \times 800\)</span> and the
-signal has two modes.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">68</span><span class="p">)</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">m</span><span class="p">,</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">1200</span><span class="p">,</span> <span class="mi">800</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">p</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">k</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">p</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">h</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.999</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mf">0.37</span><span class="n">j</span><span class="p">))</span> <span class="o">**</span> <span class="n">k</span> <span class="o">+</span> <span class="p">(</span><span class="mf">0.5</span> <span class="o">+</span> <span class="mf">0.4</span><span class="n">j</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mf">0.998</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">1.2</span><span class="n">j</span><span class="p">))</span> <span class="o">**</span> <span class="n">k</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">h</span> <span class="o">+=</span> <span class="mf">1e-3</span> <span class="o">*</span> <span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">k</span><span class="o">.</span><span class="n">size</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">k</span><span class="o">.</span><span class="n">size</span><span class="p">))</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">reverse</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">permutation</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">p</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">))</span>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">square</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">toeplitz</span><span class="p">(</span><span class="n">h</span><span class="p">[</span><span class="n">p</span> <span class="o">-</span> <span class="mi">1</span> <span class="p">:],</span> <span class="n">row</span><span class="o">=</span><span class="n">h</span><span class="p">[</span><span class="n">p</span> <span class="o">-</span> <span class="mi">1</span> <span class="p">::</span> <span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">@</span> <span class="n">reverse</span>  <span class="c1"># entries h[i + j]</span>
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">m</span><span class="p">),</span> <span class="n">p</span><span class="p">)</span> <span class="o">@</span> <span class="n">square</span> <span class="o">@</span> <span class="n">stx</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">p</span><span class="p">)</span><span class="o">.</span><span class="n">H</span>
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">svd</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">singular_triplets</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">RandomizedSVD</span><span class="p">(</span><span class="n">oversampling</span><span class="o">=</span><span class="mi">8</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">2</span><span class="p">))</span>
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="n">left</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">svd</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span><span class="o">.</span><span class="n">unwrap</span><span class="p">()</span>
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="nb">print</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="mi">6</span><span class="p">))</span>
+<p>The second signal is a sum of two damped complex oscillations,</p>
+<div class="arithmatex">\[
+h_k = z_1^k + (0.5 + 0.4i)\, z_2^k + e_k,
+\qquad z_1 = 0.999\, e^{0.37 i}, \quad z_2 = 0.998\, e^{-1.2 i},
+\]</div>
+<p>with complex noise <span class="arithmatex">\(e_k\)</span> of size <span class="arithmatex">\(10^{-3}\)</span>, sampled at <span class="arithmatex">\(k = 0, \dots, 1998\)</span>. Its
+<span class="arithmatex">\(1200 \times 800\)</span> Hankel matrix has rank two up to the noise. This is the first step
+of singular spectrum analysis and of subspace methods such as ESPRIT.</p>
+<p><code>stx.hankel(column, row=row)</code> takes the first column and the last row. Internally a
+Hankel matrix is a Toeplitz matrix with its rows reversed, so a product with it, or
+with its adjoint, is one FFT-based Toeplitz product, <span class="arithmatex">\(O(p \log p)\)</span> for
+<span class="arithmatex">\(p = 1200\)</span>. The randomized SVD sketches the range of <span class="arithmatex">\(H\)</span> with ten random vectors and
+refines it with two power iterations.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">m</span><span class="p">,</span> <span class="n">n_cols</span> <span class="o">=</span> <span class="mi">1200</span><span class="p">,</span> <span class="mi">800</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">k</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">m</span> <span class="o">+</span> <span class="n">n_cols</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">z1</span><span class="p">,</span> <span class="n">z2</span> <span class="o">=</span> <span class="mf">0.999</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="mf">0.37</span><span class="n">j</span><span class="p">),</span> <span class="mf">0.998</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">1.2</span><span class="n">j</span><span class="p">)</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="n">noise</span> <span class="o">=</span> <span class="mf">1e-3</span> <span class="o">*</span> <span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">k</span><span class="o">.</span><span class="n">size</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">k</span><span class="o">.</span><span class="n">size</span><span class="p">))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">h</span> <span class="o">=</span> <span class="n">z1</span><span class="o">**</span><span class="n">k</span> <span class="o">+</span> <span class="p">(</span><span class="mf">0.5</span> <span class="o">+</span> <span class="mf">0.4</span><span class="n">j</span><span class="p">)</span> <span class="o">*</span> <span class="n">z2</span><span class="o">**</span><span class="n">k</span> <span class="o">+</span> <span class="n">noise</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">hankel</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">h</span><span class="p">[:</span><span class="n">m</span><span class="p">]),</span> <span class="n">row</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">h</span><span class="p">[</span><span class="n">m</span> <span class="o">-</span> <span class="mi">1</span> <span class="p">:]))</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">top_triplets</span><span class="p">(</span><span class="n">key</span><span class="p">):</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">svd</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">singular_triplets</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">RandomizedSVD</span><span class="p">(</span><span class="n">oversampling</span><span class="o">=</span><span class="mi">8</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">key</span><span class="p">)</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">svd</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span><span class="o">.</span><span class="n">unwrap</span><span class="p">()</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="n">left</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">top_triplets</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">2</span><span class="p">))</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"shape:"</span><span class="p">,</span> <span class="n">H</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="s2">"| top two singular values:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">values</span><span class="p">),</span> <span class="mi">3</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>[426.238579 156.281778]
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>shape: (1200, 800) | top two singular values: [426.215 156.308]
 </code></pre></div>
-<p><strong>What Structax did.</strong> The randomized SVD sketches the range of <span class="arithmatex">\(H\)</span> with ten random
-vectors and two power iterations. Each product with <span class="arithmatex">\(H\)</span> or <span class="arithmatex">\(H^\mathsf{H}\)</span> is a Toeplitz
-product by FFT, <span class="arithmatex">\(O(p \log p)\)</span>, through the reversal and the two selections; the
-<span class="arithmatex">\(1200 \times 800\)</span> matrix is never formed. The third singular value is at the noise
-level, three orders of magnitude below the second, so two triplets capture the signal.</p>
 <details class="success">
 <summary>Checked against a dense SVD</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">dense</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">m</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)]</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">singular_values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">svd</span><span class="p">(</span><span class="n">dense</span><span class="p">,</span> <span class="n">compute_uv</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">singular_values</span><span class="p">[:</span><span class="mi">2</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">dense</span> <span class="o">@</span> <span class="n">right</span><span class="p">,</span> <span class="n">left</span> <span class="o">*</span> <span class="n">values</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">dense</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">*</span> <span class="n">values</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="k">assert</span> <span class="n">singular_values</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1e-3</span> <span class="o">*</span> <span class="n">singular_values</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">dense</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">m</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n_cols</span><span class="p">)]</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">singular_values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">svd</span><span class="p">(</span><span class="n">dense</span><span class="p">,</span> <span class="n">compute_uv</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"values match a dense SVD to 1e-8:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">singular_values</span><span class="p">[:</span><span class="mi">2</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">))</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"H V = U Σ:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">dense</span> <span class="o">@</span> <span class="n">right</span><span class="p">,</span> <span class="n">left</span> <span class="o">*</span> <span class="n">values</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">))</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"Hᴴ U = V Σ:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">dense</span><span class="o">.</span><span class="n">conj</span><span class="p">()</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">*</span> <span class="n">values</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">))</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"third value below 10⁻³ of the second:"</span><span class="p">,</span> <span class="n">singular_values</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1e-3</span> <span class="o">*</span> <span class="n">singular_values</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>values match a dense SVD to 1e-8: True
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>H V = U Σ: True
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>Hᴴ U = V Σ: True
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>third value below 10⁻³ of the second: True
 </code></pre></div>
 </details>
+<h2 id="reading-off-the-frequencies">Reading off the frequencies<a class="headerlink" href="#reading-off-the-frequencies" title="Permanent link">&para;</a></h2>
+<p>The left singular vectors <span class="arithmatex">\(U\)</span> span the same space as the two columns
+<span class="arithmatex">\((z_q^i)_{i}\)</span>. Shifting a column down by one row multiplies it by <span class="arithmatex">\(z_q\)</span>, so
+<span class="arithmatex">\(U\)</span> without its first row equals <span class="arithmatex">\(U\)</span> without its last row times a <span class="arithmatex">\(2 \times 2\)</span>
+matrix whose eigenvalues are <span class="arithmatex">\(z_1\)</span> and <span class="arithmatex">\(z_2\)</span>. This is ESPRIT: two singular vectors
+and a <span class="arithmatex">\(2 \times 2\)</span> eigenvalue problem give the damping and the frequency of each
+oscillation.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">U</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">left</span><span class="p">)</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">shift</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">lstsq</span><span class="p">(</span><span class="n">U</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">U</span><span class="p">[</span><span class="mi">1</span><span class="p">:],</span> <span class="n">rcond</span><span class="o">=</span><span class="kc">None</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">poles</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvals</span><span class="p">(</span><span class="n">shift</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">angle</span><span class="p">,</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">pole</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">((</span><span class="s2">"z₁"</span><span class="p">,</span> <span class="s2">"z₂"</span><span class="p">),</span> <span class="n">poles</span><span class="p">):</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: modulus </span><span class="si">{</span><span class="nb">abs</span><span class="p">(</span><span class="n">pole</span><span class="p">)</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">, frequency </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">angle</span><span class="p">(</span><span class="n">pole</span><span class="p">)</span><span class="si">:</span><span class="s2">+.4f</span><span class="si">}</span><span class="s2"> rad per sample"</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>z₁: modulus 0.9990, frequency +0.3700 rad per sample
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>z₂: modulus 0.9980, frequency -1.2000 rad per sample
+</code></pre></div>
+<p>Both moduli and frequencies come back to the four digits printed. On the left, the
+periodogram of the signal has two peaks, broadened by the damping, and the ESPRIT
+frequencies sit on them. On the right, the singular values tell the same story: two
+stand far above the rest, and the remaining 798 sit at the noise level, three orders
+of magnitude lower.</p>
+<p><img alt="Two damped oscillations hidden in a noisy signal" src="../../figures/examples/signals-hankel-light.svg#only-light" />
+<img alt="Two damped oscillations hidden in a noisy signal" src="../../figures/examples/signals-hankel-dark.svg#only-dark" /></p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
 <li>J. A. Fessler, S. Lee, V. T. Olafsson, H. R. Shi and D. C. Noll, <em>Toeplitz-based
   iterative image reconstruction for MRI with correction for magnetic field
-  inhomogeneity</em>, IEEE Transactions on Signal Processing 2005.
+  inhomogeneity</em>, IEEE Trans. Signal Process. 53 (2005).
   <a href="https://doi.org/10.1109/TSP.2005.853152">doi:10.1109/TSP.2005.853152</a></li>
+<li>J. G. Pipe and P. Menon, <em>Sampling density compensation in MRI: rationale and an
+  iterative numerical solution</em>, Magn. Reson. Med. 41 (1999).</li>
 <li>T. Strohmer, <em>A Levinson–Galerkin algorithm for regularized trigonometric
-  approximation</em>, SIAM Journal on Scientific Computing 2000.
+  approximation</em>, SIAM J. Sci. Comput. 22 (2000).
   <a href="https://doi.org/10.1137/S1064827597329254">doi:10.1137/S1064827597329254</a></li>
+<li>G. S. Ammar and W. B. Gragg, <em>Superfast solution of real positive definite Toeplitz
+  systems</em>, SIAM J. Matrix Anal. Appl. 9 (1988).</li>
+<li>R. Roy and T. Kailath, <em>ESPRIT—estimation of signal parameters via rotational
+  invariance techniques</em>, IEEE Trans. Acoust. Speech Signal Process. 37 (1989).</li>
 <li>N. Halko, P.-G. Martinsson and J. A. Tropp, <em>Finding structure with randomness:
-  Probabilistic algorithms for constructing approximate matrix decompositions</em>, SIAM
-  Review 2011. <a href="https://doi.org/10.1137/090771806">doi:10.1137/090771806</a></li>
-<li>A. Korobeynikov, <em>Computation- and space-efficient implementation of SSA</em>, Statistics
-  and Its Interface 2010. <a href="https://arxiv.org/abs/0911.4498">arXiv:0911.4498</a></li>
+  Probabilistic algorithms for constructing approximate matrix decompositions</em>,
+  SIAM Rev. 53 (2011). <a href="https://doi.org/10.1137/090771806">doi:10.1137/090771806</a></li>
+<li>N. Golyandina, V. Nekrutkin and A. Zhigljavsky, <em>Analysis of Time Series Structure:
+  SSA and Related Techniques</em>, Chapman &amp; Hall/CRC (2001).</li>
+<li>A. Korobeynikov, <em>Computation- and space-efficient implementation of SSA</em>,
+  Stat. Interface 3 (2010). <a href="https://arxiv.org/abs/0911.4498">arXiv:0911.4498</a></li>
 </ul>
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="../deblurring/">Deblurring</a>: two-dimensional convolutions diagonalized by the FFT.</li>
 <li><a href="../gaussian-processes/">Gaussian processes</a>: Toeplitz covariances and the superfast
   factor in a likelihood.</li>
-<li><a href="../structured-layers/">Structured layers</a>: Hadamard, Monarch and other fast transforms
-  inside a model.</li>
+<li><a href="../structured-layers/">Structured layers</a>: Hadamard, Monarch and other fast
+  transforms inside a model.</li>
 </ul>
 
 
