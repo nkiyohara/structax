@@ -3087,7 +3087,7 @@ them against dense JAX.</p>
 <a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">tangent</span><span class="p">,</span> <span class="n">jax</span><span class="o">.</span><span class="n">jvp</span><span class="p">(</span><span class="n">dense_loss</span><span class="p">,</span> <span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">),</span> <span class="n">direction</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
 </code></pre></div>
 <p>A plan depends only on structure, so the same plan serves the primal and both
-derivatives, and <code>stx.compute</code> can sit inside <code>jax.jit</code>. A weight written as a Python
+derivatives, and <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a> can sit inside <code>jax.jit</code>. A weight written as a Python
 number, as in <code>2.0 * A</code>, is part of the structure; pass a weight you differentiate
 with respect to as an array.</p>
 <p>A failed answer stays failed under differentiation. When a result is not <code>OK</code>, its
@@ -3185,7 +3185,7 @@ through the same triangular factors, and no factorization is differentiated.</p>
 <a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>        diagonal_structured  (the basis of B)
 <a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>        logabsdet_leaf  (within the basis of B)
 </code></pre></div>
-<p>A matrix function of a Hermitian operator, such as <code>stx.exp</code> or <code>stx.sqrt</code>, is
+<p>A matrix function of a Hermitian operator, such as <a class="autorefs autorefs-internal" title="            exp" href="../../reference/functions/#structax.operators.exp"><code>stx.exp</code></a> or <a class="autorefs autorefs-internal" title="            sqrt" href="../../reference/functions/#structax.operators.sqrt"><code>stx.sqrt</code></a>, is
 differentiated through its unitary eigenbasis with divided differences of the function
 (the Daleckii–Krein formula; see <a href="https://doi.org/10.1137/1.9780898717778">Higham, <em>Functions of Matrices</em>, SIAM 2008,
 §3.2</a>), also when it is one factor of a
@@ -3226,7 +3226,7 @@ transposes on any direction.</p>
 </code></pre></div>
 <p>The derivative is planned before execution and reuses the saved eigen or Schur form.
 Only first derivatives are available; a second derivative of a plan raises
-<code>stx.Unsupported</code>.</p>
+<a class="autorefs autorefs-internal" title="            Unsupported" href="../../reference/planning/#structax.errors.Unsupported"><code>stx.Unsupported</code></a>.</p>
 <p>Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of <a href="https://doi.org/10.1137/0710036">Golub and Pereyra, <em>The Differentiation of Pseudo-Inverses and Nonlinear
 Least Squares Problems Whose Variables Separate</em>, SIAM J. Numer. Anal. 1973</a>,
@@ -3234,7 +3234,17 @@ written as further least-squares queries with the operator held fixed.</p>
 <h2 id="derivatives-of-krylov-and-taylor-actions">Derivatives of Krylov and Taylor actions<a class="headerlink" href="#derivatives-of-krylov-and-taylor-actions" title="Permanent link">&para;</a></h2>
 <p>A named method that evaluates <span class="arithmatex">\(f(A)\,b\)</span> approximately has the derivative of its own
 approximation, which is planned like any other query.</p>
-<p><code>LanczosFunction</code> and <code>ArnoldiFunction</code> build an orthonormal Krylov basis <span class="arithmatex">\(Q_k\)</span> and
+<p><a class="autorefs autorefs-internal" title="            LanczosFunction
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.LanczosFunction"><code>LanczosFunction</code></a> and <a class="autorefs autorefs-internal" title="            ArnoldiFunction
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.ArnoldiFunction"><code>ArnoldiFunction</code></a> build an orthonormal Krylov basis <span class="arithmatex">\(Q_k\)</span> and
 return <span class="arithmatex">\(Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b\)</span>. The derivative holds <span class="arithmatex">\(Q_k\)</span>
 fixed and differentiates that expression, with Fréchet divided differences of <span class="arithmatex">\(f\)</span> on
 the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
@@ -3244,8 +3254,13 @@ the directions outside the subspace are projected out; at early breakdown, and f
 zero right-hand side, whose held subspace is empty, that loss can be large. Primal
 convergence alone does not certify that the derivative has converged: when you need
 derivatives in more directions, take more steps. The small projection may be formed
-under <code>Limits(form=0)</code>; <span class="arithmatex">\(A\)</span> never is.</p>
-<p><code>phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))</code> differentiates through the
+under <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a>; <span class="arithmatex">\(A\)</span> never is.</p>
+<p><a class="autorefs autorefs-internal" title="            phi_action" href="../../reference/functions/#structax.functions.matrix_functions.phi_action"><code>phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))</code></a> differentiates through the
 block Fréchet identity</p>
 <div class="arithmatex">\[
 \mathrm{d}\big(\varphi_j(A)\big)\,B = \big[\varphi_j(\mathcal A)\big]_{12}\,B,\qquad
@@ -3257,7 +3272,7 @@ the adaptive stopping choices are held fixed; raise <code>max_terms</code> or <c
 derivative needs more accuracy than the value. Complex inputs use real-Hilbert
 pullbacks.</p>
 <h2 id="samples-and-estimators">Samples and estimators<a class="headerlink" href="#samples-and-estimators" title="Permanent link">&para;</a></h2>
-<p><code>stx.sample(K, key)</code> returns <span class="arithmatex">\(L z\)</span>, where <span class="arithmatex">\(z\)</span> is drawn from <code>key</code> and <span class="arithmatex">\(L L^{H} = K\)</span> is the
+<p><a class="autorefs autorefs-internal" title="            sample" href="../../reference/queries/#structax.queries.sample"><code>stx.sample(K, key)</code></a> returns <span class="arithmatex">\(L z\)</span>, where <span class="arithmatex">\(z\)</span> is drawn from <code>key</code> and <span class="arithmatex">\(L L^{H} = K\)</span> is the
 square root the plan chose. A draw is defined by that factor, so its derivative is the
 derivative of the factor: for a dense positive definite <span class="arithmatex">\(K\)</span> the plan takes the Cholesky
 factor, and the derivative is that of the Cholesky factorization with <span class="arithmatex">\(z\)</span> held fixed.
@@ -3301,15 +3316,30 @@ each draw, while the distribution of the draws is the same.</p>
 <p>The same key gives the same <span class="arithmatex">\(z\)</span> in the primal and in both derivatives, which is the
 reparameterization gradient.</p>
 <p>A named estimator likewise gives the derivative of its own estimate from the same key.
-<code>stx.Hutchinson</code> differentiates its probe average. HutchPP, XTrace and XDiag hold their
+<a class="autorefs autorefs-internal" title="            Hutchinson
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Hutchinson"><code>stx.Hutchinson</code></a> differentiates its probe average. HutchPP, XTrace and XDiag hold their
 sketch bases fixed, so their derivatives estimate <span class="arithmatex">\(\operatorname{tr}(\mathrm{d}A)\)</span> or
 <span class="arithmatex">\(\operatorname{diag}(\mathrm{d}A)\)</span> without differentiating a QR factorization or an
 inverse iteration. These estimates are unbiased, and forward and reverse mode are
 transposes on every direction.</p>
 <h3 id="slq-log-determinants">SLQ log determinants<a class="headerlink" href="#slq-log-determinants" title="Permanent link">&para;</a></h3>
-<p><code>stx.SLQ(probes, steps=k)</code> by default differentiates the value it returns: the finite
+<p><a class="autorefs autorefs-internal" title="            SLQ
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.SLQ"><code>stx.SLQ(probes, steps=k)</code></a> by default differentiates the value it returns: the finite
 Gauss quadrature for that key and those <span class="arithmatex">\(k\)</span> Lanczos steps. For an operator of order <span class="arithmatex">\(n\)</span>
-the derivative stores <span class="arithmatex">\(O(nk)\)</span> entries per probe and works under <code>Limits(form=0)</code>.</p>
+the derivative stores <span class="arithmatex">\(O(nk)\)</span> entries per probe and works under <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a>.</p>
 <details class="info">
 <summary>Why this is the derivative</summary>
 <p>For a nonzero probe <span class="arithmatex">\(z\)</span>, let <span class="arithmatex">\(\theta_i,w_i\)</span> be the <span class="arithmatex">\(r\)</span> active Gauss nodes and weights
@@ -3331,7 +3361,12 @@ See <a href="https://tropp.caltech.edu/notes/Tro22-Matrix-Analysis-LN.pdf">Tropp
 <code>solve=None</code> this uses Jacobi's formula
 <span class="arithmatex">\(\mathrm{d}\log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)\)</span> exactly; with
 <code>solve=method</code> it estimates that trace on the same probes. For a single probe, the two
-gradients can have opposite signs. When <code>stx.Approx</code> selects SLQ, it sets
+gradients can have opposite signs. When <a class="autorefs autorefs-internal" title="            Approx
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Approx"><code>stx.Approx</code></a> selects SLQ, it sets
 <code>derivative="logdet"</code> and supplies the solve method.</p>
 <p>The solve method and the derivative mode are independent:</p>
 <table>
@@ -3365,11 +3400,11 @@ gradients can have opposite signs. When <code>stx.Approx</code> selects SLQ, it 
 </tr>
 </tbody>
 </table>
-<p>When K has no inverse terms, <code>solve</code> does no work in the primal <code>logdet(K)</code>.
+<p>When K has no inverse terms, <code>solve</code> does no work in the primal <a class="autorefs autorefs-internal" title="            logdet" href="../../reference/queries/#structax.queries.logdet"><code>logdet(K)</code></a>.
 For <code>logdet(inv(K))</code>, it evaluates the inverse actions used by Lanczos. In either derivative mode,
 inverse variations use mathematical solve identities; no iteration is differentiated.</p>
 <h2 id="roots-and-optima">Roots and optima<a class="headerlink" href="#roots-and-optima" title="Permanent link">&para;</a></h2>
-<p>Both <code>find_root</code> and <code>minimize</code> accept <code>atol=1e-10</code> and <code>max_iterations=50</code>. The tolerance
+<p>Both <a class="autorefs autorefs-internal" title="            find_root" href="../../reference/implicit/#structax.implicit.find_root"><code>find_root</code></a> and <a class="autorefs autorefs-internal" title="            minimize" href="../../reference/implicit/#structax.implicit.minimize"><code>minimize</code></a> accept <code>atol=1e-10</code> and <code>max_iterations=50</code>. The tolerance
 bounds the absolute residual norm for <code>find_root</code> and the gradient norm for <code>minimize</code>.</p>
 <p><code>structax.implicit.find_root(residual, x0, *args, jacobian=...)</code> solves
 <span class="arithmatex">\(F(x, \theta) = 0\)</span> by damped Newton steps, each a Structax solve with the Jacobian you
@@ -3480,13 +3515,23 @@ receives the same derivative rules as JAX.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>OK OK
 </code></pre></div>
-<p><code>find_root(..., linear_method=stx.GMRES())</code> selects the Newton linear solver.
-<code>minimize(..., method=None, linear_method=stx.CG())</code> uses Newton steps, while
-<code>method=BFGS()</code> or <code>method=LBFGS(history_size=10)</code> selects a quasi-Newton optimizer.
+<p><a class="autorefs autorefs-internal" title="            find_root" href="../../reference/implicit/#structax.implicit.find_root"><code>find_root(..., linear_method=stx.GMRES())</code></a> selects the Newton linear solver.
+<a class="autorefs autorefs-internal" title="            minimize" href="../../reference/implicit/#structax.implicit.minimize"><code>minimize(..., method=None, linear_method=stx.CG())</code></a> uses Newton steps, while
+<a class="autorefs autorefs-internal" title="            BFGS
+
+
+  
+      dataclass
+  " href="../../reference/implicit/#structax.implicit.BFGS"><code>method=BFGS()</code></a> or <a class="autorefs autorefs-internal" title="            LBFGS
+
+
+  
+      dataclass
+  " href="../../reference/implicit/#structax.implicit.LBFGS"><code>method=LBFGS(history_size=10)</code></a> selects a quasi-Newton optimizer.
 <code>derivative_method=</code> controls implicit differentiation independently; <code>"direct"</code>
 selects exact solves with the same default formation budget as an unspecified
 direct derivative. <code>ndims=</code> identifies independent leading batch axes for
-<code>find_root</code>, <code>minimize</code>, and <code>fixed_point</code>.</p>
+<code>find_root</code>, <code>minimize</code>, and <a class="autorefs autorefs-internal" title="            fixed_point" href="../../reference/implicit/#structax.implicit.fixed_point"><code>fixed_point</code></a>.</p>
 
 
 

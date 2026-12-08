@@ -3137,12 +3137,17 @@
 
 
 <h1 id="results-and-failures">Results and failures<a class="headerlink" href="#results-and-failures" title="Permanent link">&para;</a></h1>
-<p>Every query returns a <code>Result</code>: the <code>value</code>, a <code>status</code>, and <code>diagnostics</code> such as the
+<p>Every query returns a <a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.answers.Result"><code>Result</code></a>: the <code>value</code>, a <code>status</code>, and <code>diagnostics</code> such as the
 backward error of a solve or the iteration count of a named method. A failure never
 raises inside a computation and never returns a plausible wrong number: its value is
 NaN, and its status says what went wrong.</p>
 <h2 id="status">Status<a class="headerlink" href="#status" title="Permanent link">&para;</a></h2>
-<p><code>stx.Status</code> has four values, ordered by severity. An answer built from several parts
+<p><a class="autorefs autorefs-internal" title="            Status" href="../../reference/planning/#structax.answers.Status"><code>stx.Status</code></a> has four values, ordered by severity. An answer built from several parts
 takes the worst status of its parts.</p>
 <table>
 <thead>
@@ -3178,9 +3183,19 @@ takes the worst status of its parts.</p>
 <p>A value that is not <code>OK</code> is NaN for floating-point and complex results, zero for
 integers and false for booleans. The same holds for its derivatives.</p>
 <h2 id="reading-a-result">Reading a result<a class="headerlink" href="#reading-a-result" title="Permanent link">&para;</a></h2>
-<p><code>result.ok</code> is true when every entry of the status is <code>OK</code>, and <code>result.status_name</code>
-gives the name of a scalar status. <code>result.unwrap()</code> returns the value, or raises with
-the status, the diagnostics and a remedy. <code>stx.unwrap</code> does the same for a tuple, list or
+<p><a class="autorefs autorefs-internal" title="            ok
+
+
+  
+      property
+  " href="../../reference/planning/#structax.answers.Result.ok"><code>result.ok</code></a> is true when every entry of the status is <code>OK</code>, and <a class="autorefs autorefs-internal" title="            status_name
+
+
+  
+      property
+  " href="../../reference/planning/#structax.answers.Result.status_name"><code>result.status_name</code></a>
+gives the name of a scalar status. <a class="autorefs autorefs-internal" title="            unwrap" href="../../reference/planning/#structax.answers.Result.unwrap"><code>result.unwrap()</code></a> returns the value, or raises with
+the status, the diagnostics and a remedy. <a class="autorefs autorefs-internal" title="            unwrap" href="../../reference/planning/#structax.api.unwrap"><code>stx.unwrap</code></a> does the same for a tuple, list or
 mapping of results.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3204,12 +3219,12 @@ mapping of results.</p>
 </code></pre></div>
 <p>By default a direct solve checks that its backward error
 <span class="arithmatex">\(\lVert b - K x \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)\)</span> is at the
-level of rounding, with <span class="arithmatex">\(K\)</span> applied as you wrote it. Pass <code>check=False</code> to <code>stx.compute</code>
-or <code>stx.plan</code> to skip that independent check; the status then reports the checks the
+level of rounding, with <span class="arithmatex">\(K\)</span> applied as you wrote it. Pass <code>check=False</code> to <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a>
+or <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>stx.plan</code></a> to skip that independent check; the status then reports the checks the
 kernels make anyway, such as a Cholesky breakdown.</p>
 <h2 id="inside-jit-vmap-and-grad">Inside <code>jit</code>, <code>vmap</code> and <code>grad</code><a class="headerlink" href="#inside-jit-vmap-and-grad" title="Permanent link">&para;</a></h2>
 <p>Inside <code>jax.jit</code> the status is an array, so read <code>result.status</code> and <code>result.value</code> and
-decide on the device, or return both. <code>unwrap()</code> still works under JAX transformations:
+decide on the device, or return both. <a class="autorefs autorefs-internal" title="            unwrap" href="../../reference/planning/#structax.answers.Result.unwrap"><code>unwrap()</code></a> still works under JAX transformations:
 the check runs when the program executes. Under <code>vmap</code> over a <code>lax.cond</code>, carry the
 result through the conditional and call <code>unwrap()</code> on the batch, so JAX checks only the
 lanes that ran. PyTorch's eager <code>torch.func.grad</code> and <code>torch.func.jvp</code> also check the
@@ -3280,10 +3295,25 @@ conjugate gradients on a 20 × 20 system does not reach the default tolerance.</
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>NOT_CONVERGED 1
 </code></pre></div>
 <h2 id="promises">Promises<a class="headerlink" href="#promises" title="Permanent link">&para;</a></h2>
-<p>A property such as <code>stx.positive_definite</code> is a promise about values the planner never
-reads. Pass it when you build a leaf, as in <code>stx.dense(M, stx.positive_definite)</code>, or add
-it to any expression with <code>stx.assume(K, ...)</code>. A plan reports which promises it checks
-and which it uses unchecked: <code>plan.verified</code> and <code>plan.relied_on</code> are tuples of
+<p>A property such as <a class="autorefs autorefs-internal" title="            positive_definite
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_definite"><code>stx.positive_definite</code></a> is a promise about values the planner never
+reads. Pass it when you build a leaf, as in <a class="autorefs autorefs-internal" title="            dense" href="../../reference/operators/#structax.operators.dense"><code>stx.dense(M, stx.positive_definite)</code></a>, or add
+it to any expression with <a class="autorefs autorefs-internal" title="            assume" href="../../reference/properties/#structax.properties.assume"><code>stx.assume(K, ...)</code></a>. A plan reports which promises it checks
+and which it uses unchecked: <a class="autorefs autorefs-internal" title="            verified
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.Plan.verified"><code>plan.verified</code></a> and <a class="autorefs autorefs-internal" title="            relied_on
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.Plan.relied_on"><code>plan.relied_on</code></a> are tuples of
 <code>(path, property)</code> pairs.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3311,27 +3341,97 @@ and which it uses unchecked: <code>plan.verified</code> and <code>plan.relied_on
 <a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>relied on (('K', hermitian),)
 </code></pre></div>
 <p>The Cholesky factorization confirms definiteness given that the matrix is Hermitian, so
-<code>positive_definite</code> is verified and <code>hermitian</code> stays relied on. <code>stx.explain</code> prints the
-same two lists below the rule tree, and <code>stx.inspect()</code> collects <code>relied_on</code> across every
+<code>positive_definite</code> is verified and <a class="autorefs autorefs-internal" title="            hermitian
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.hermitian"><code>hermitian</code></a> stays relied on. <a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the
+same two lists below the rule tree, and <a class="autorefs autorefs-internal" title="            inspect" href="../../reference/planning/#structax.api.inspect"><code>stx.inspect()</code></a> collects <a class="autorefs autorefs-internal" title="            relied_on
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.InspectionReport.relied_on"><code>relied_on</code></a> across every
 plan run inside its block.</p>
-<p>The properties are <code>hermitian</code>, <code>skew_hermitian</code>, <code>symmetric</code>, <code>normal</code>, <code>invertible</code>,
-<code>diagonally_dominant</code>, <code>positive_diagonal</code>, <code>full_column_rank</code>, <code>full_row_rank</code>,
-<code>isometry</code>, <code>unitary</code>, <code>symplectic</code>, <code>positive_semidefinite</code> and <code>positive_definite</code>;
+<p>The properties are <code>hermitian</code>, <a class="autorefs autorefs-internal" title="            skew_hermitian
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.skew_hermitian"><code>skew_hermitian</code></a>, <a class="autorefs autorefs-internal" title="            symmetric
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.symmetric"><code>symmetric</code></a>, <a class="autorefs autorefs-internal" title="            normal
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.normal"><code>normal</code></a>, <a class="autorefs autorefs-internal" title="            invertible
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.invertible"><code>invertible</code></a>,
+<a class="autorefs autorefs-internal" title="            diagonally_dominant
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.diagonally_dominant"><code>diagonally_dominant</code></a>, <a class="autorefs autorefs-internal" title="            positive_diagonal
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_diagonal"><code>positive_diagonal</code></a>, <a class="autorefs autorefs-internal" title="            full_column_rank
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.full_column_rank"><code>full_column_rank</code></a>, <a class="autorefs autorefs-internal" title="            full_row_rank
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.full_row_rank"><code>full_row_rank</code></a>,
+<a class="autorefs autorefs-internal" title="            isometry
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.isometry"><code>isometry</code></a>, <a class="autorefs autorefs-internal" title="            unitary
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.unitary"><code>unitary</code></a>, <a class="autorefs autorefs-internal" title="            symplectic
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.symplectic"><code>symplectic</code></a>, <a class="autorefs autorefs-internal" title="            positive_semidefinite
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_semidefinite"><code>positive_semidefinite</code></a> and <code>positive_definite</code>;
 the <a href="../../reference/properties/">properties reference</a> states each one and what it
 implies.</p>
 <p>A promise belongs to the operator it is attached to. A weight that is a traced array,
 as in <code>s * stx.identity(n)</code> inside <code>jax.grad</code>, carries no sign, so the sum it sits in is
 not known to be positive definite. Write such a term as
-<code>stx.diag(jnp.full(n, s), stx.positive_definite)</code> to promise it.
+<a class="autorefs autorefs-internal" title="            diag" href="../../reference/operators/#structax.operators.diag"><code>stx.diag(jnp.full(n, s), stx.positive_definite)</code></a> to promise it.
 <a href="../curvature/#damping-you-differentiate">Damping you differentiate</a> shows the refusal
 this avoids.</p>
 <p>If you start from a concrete dense array and want to know which structure and promises
-fit it, <code>stx.diagnose_structure(array)</code> inspects its entries and suggests builders for you
+fit it, <a class="autorefs autorefs-internal" title="            diagnose_structure" href="../../reference/planning/#structax.diagnostics.diagnose_structure"><code>stx.diagnose_structure(array)</code></a> inspects its entries and suggests builders for you
 to check; see <a href="../planning-and-limits/#starting-from-an-array">starting from an array</a>.
 The planner itself never inspects entries.</p>
 <h2 id="types">Types<a class="headerlink" href="#types" title="Permanent link">&para;</a></h2>
 <h3 id="static-result-types">Static result types<a class="headerlink" href="#static-result-types" title="Permanent link">&para;</a></h3>
-<p><code>stx.compute</code> and <code>Plan.__call__</code> are typed by the shape of the queries, so a type
+<p><a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a> and <code>Plan.__call__</code> are typed by the shape of the queries, so a type
 checker knows how many results come back and in what container:</p>
 <table>
 <thead>
@@ -3343,7 +3443,12 @@ checker knows how many results come back and in what container:</p>
 <tbody>
 <tr>
 <td>One query</td>
-<td><code>Result</code></td>
+<td><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.answers.Result"><code>Result</code></a></td>
 </tr>
 <tr>
 <td>A tuple of up to four queries</td>
@@ -3386,7 +3491,17 @@ checker knows how many results come back and in what container:</p>
 <p><code>assert_type</code> does nothing at run time; mypy and pyright check it. A misspelled
 attribute such as <code>x.stauts</code> is reported by the checker before the code runs.</p>
 <h3 id="shapes-at-run-time">Shapes at run time<a class="headerlink" href="#shapes-at-run-time" title="Permanent link">&para;</a></h3>
-<p>An operator has a <code>shape</code> and a <code>dtype</code>, so <code>jaxtyping</code> annotations such as
+<p>An operator has a <a class="autorefs autorefs-internal" title="            shape
+
+
+  
+      property
+  " href="../../reference/operators/#structax.operators.Operator.shape"><code>shape</code></a> and a <a class="autorefs autorefs-internal" title="            dtype
+
+
+  
+      property
+  " href="../../reference/operators/#structax.operators.Operator.dtype"><code>dtype</code></a>, so <code>jaxtyping</code> annotations such as
 <code>Shaped[stx.Operator, "n n"]</code> describe it as they describe an array. Inside a function
 decorated with <code>jaxtyped</code>, dimension names are bound once per call, and <code>isinstance</code>
 tests check them. See the

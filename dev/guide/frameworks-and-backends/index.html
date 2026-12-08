@@ -3165,43 +3165,43 @@ never imports an adapter, and each one needs only its own library.</p>
 <tbody>
 <tr>
 <td>JAX PyTrees, Flax Linen</td>
-<td><code>interop.jax.space(tree)</code>, <code>interop.jax.linear(fn, x)</code></td>
+<td><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.jax.space"><code>interop.jax.space(tree)</code></a>, <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.jax.linear"><code>interop.jax.linear(fn, x)</code></a></td>
 <td>Flat coordinates for any PyTree of parameters (Linen's <code>variables["params"]</code> included), Jacobians and Hessians as operators, linear maps with exact adjoints</td>
 <td><code>structax</code></td>
 </tr>
 <tr>
 <td>Flax NNX</td>
-<td><code>interop.flax.space(model)</code>, <code>interop.flax.linear(module, x)</code></td>
-<td>The same for an <code>nnx.Module</code>, with <code>state(vector)</code> for <code>nnx.update</code></td>
+<td><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.flax.space"><code>interop.flax.space(model)</code></a>, <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.flax.linear"><code>interop.flax.linear(module, x)</code></a></td>
+<td>The same for an <code>nnx.Module</code>, with <a class="autorefs autorefs-internal" title="            state" href="../../reference/interop/#structax.interop.flax.Space.state"><code>state(vector)</code></a> for <code>nnx.update</code></td>
 <td><code>structax[flax]</code></td>
 </tr>
 <tr>
 <td>Equinox</td>
-<td><code>interop.equinox.space(model, filter_spec)</code>, <code>interop.equinox.linear(module, x)</code></td>
+<td><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.equinox.space"><code>interop.equinox.space(model, filter_spec)</code></a>, <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.equinox.linear"><code>interop.equinox.linear(module, x)</code></a></td>
 <td>The same for an <code>eqx.Module</code>, selected by an Equinox filter</td>
 <td><code>structax[equinox]</code></td>
 </tr>
 <tr>
 <td>PyTorch</td>
-<td>Tensors directly; <code>interop.torch.space(model)</code>, <code>interop.torch.linear(module, x)</code>, <code>interop.torch.from_torch_sparse(t)</code></td>
+<td>Tensors directly; <a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.torch.space"><code>interop.torch.space(model)</code></a>, <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.torch.linear"><code>interop.torch.linear(module, x)</code></a>, <a class="autorefs autorefs-internal" title="            from_torch_sparse" href="../../reference/interop/#structax.interop.torch.from_torch_sparse"><code>interop.torch.from_torch_sparse(t)</code></a></td>
 <td>Plans that run on PyTorch with <code>torch.autograd</code>; parameter coordinates of an <code>nn.Module</code>; sparse tensors as operators</td>
 <td><code>structax[torch]</code></td>
 </tr>
 <tr>
 <td>NumPy</td>
-<td><code>with stx.use_backend("numpy"):</code></td>
+<td><a class="autorefs autorefs-internal" title="            use_backend" href="../../reference/planning/#structax.backends.use_backend"><code>with stx.use_backend("numpy"):</code></a></td>
 <td>Eager plans on NumPy arrays, returning NumPy arrays; no derivatives</td>
 <td><code>structax</code></td>
 </tr>
 <tr>
 <td>SciPy</td>
-<td><code>interop.scipy.from_scipy(m)</code>, <code>interop.scipy.to_scipy(a)</code>, <code>from_scipy_linear_operator</code>, <code>to_scipy_linear_operator</code></td>
+<td><a class="autorefs autorefs-internal" title="            from_scipy" href="../../reference/interop/#structax.interop.scipy.from_scipy"><code>interop.scipy.from_scipy(m)</code></a>, <a class="autorefs autorefs-internal" title="            to_scipy" href="../../reference/interop/#structax.interop.scipy.to_scipy"><code>interop.scipy.to_scipy(a)</code></a>, <a class="autorefs autorefs-internal" title="            from_scipy_linear_operator" href="../../reference/interop/#structax.interop.scipy.from_scipy_linear_operator"><code>from_scipy_linear_operator</code></a>, <a class="autorefs autorefs-internal" title="            to_scipy_linear_operator" href="../../reference/interop/#structax.interop.scipy.to_scipy_linear_operator"><code>to_scipy_linear_operator</code></a></td>
 <td>A SciPy sparse matrix or <code>LinearOperator</code> as an operator, and back</td>
 <td><code>structax</code></td>
 </tr>
 <tr>
 <td>Lineax</td>
-<td><code>interop.lineax.from_lineax(op)</code>, <code>interop.lineax.to_lineax(K)</code></td>
+<td><a class="autorefs autorefs-internal" title="            from_lineax" href="../../reference/interop/#structax.interop.lineax.from_lineax"><code>interop.lineax.from_lineax(op)</code></a>, <a class="autorefs autorefs-internal" title="            to_lineax" href="../../reference/interop/#structax.interop.lineax.to_lineax"><code>interop.lineax.to_lineax(K)</code></a></td>
 <td>Lineax operators as Structax operators, and Structax plans as Lineax operators</td>
 <td><code>structax[lineax]</code></td>
 </tr>
@@ -3220,7 +3220,7 @@ non-Hermitian matrices and Bartels–Stewart Sylvester and Lyapunov solves do no
 TPUs are untested.</p>
 <p>To keep part of a program on the CPU, for example a function of a non-Hermitian matrix
 on a JAX GPU, create its arrays and run it under <code>jax.default_device</code>. A factorization
-kept with <code>stx.factor</code> stays on the CPU with its arrays:</p>
+kept with <a class="autorefs autorefs-internal" title="            factor" href="../../reference/planning/#structax.api.factor.factor"><code>stx.factor</code></a> stays on the CPU with its arrays:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
@@ -3242,7 +3242,7 @@ kept with <code>stx.factor</code> stays on the CPU with its arrays:</p>
 <ul>
 <li><strong>The arrays choose the backend.</strong> JAX arrays plan and run with JAX, PyTorch tensors
   with PyTorch. A NumPy array is taken as a JAX input, except inside
-  <code>stx.use_backend("numpy")</code>.</li>
+  <a class="autorefs autorefs-internal" title="            use_backend" href="../../reference/planning/#structax.backends.use_backend"><code>stx.use_backend("numpy")</code></a>.</li>
 <li><strong>One backend per plan.</strong> An expression that mixes arrays of two backends is
   refused with "Cannot mix array backends".</li>
 <li><strong>Precision is yours.</strong> JAX computes in float32 unless you enable
@@ -3255,7 +3255,7 @@ kept with <code>stx.factor</code> stays on the CPU with its arrays:</p>
   <a href="../derivatives/">Derivatives</a>). NumPy has no derivatives.</li>
 </ul>
 <h3 id="numpy">NumPy<a class="headerlink" href="#numpy" title="Permanent link">&para;</a></h3>
-<p>Inside <code>stx.use_backend("numpy")</code>, operators built from NumPy arrays are planned and run
+<p>Inside <a class="autorefs autorefs-internal" title="            use_backend" href="../../reference/planning/#structax.backends.use_backend"><code>stx.use_backend("numpy")</code></a>, operators built from NumPy arrays are planned and run
 eagerly with NumPy, and the values come back as NumPy arrays.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
@@ -3276,9 +3276,9 @@ eagerly with NumPy, and the values come back as NumPy arrays.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>ndarray OK
 </code></pre></div>
 <h3 id="scipy-sparse-matrices">SciPy sparse matrices<a class="headerlink" href="#scipy-sparse-matrices" title="Permanent link">&para;</a></h3>
-<p><code>from_scipy</code> wraps a SciPy sparse matrix by its coordinate entries without forming it.
+<p><a class="autorefs autorefs-internal" title="            from_scipy" href="../../reference/interop/#structax.interop.scipy.from_scipy"><code>from_scipy</code></a> wraps a SciPy sparse matrix by its coordinate entries without forming it.
 By default the result is applied entry by entry, which suits a named iteration. With
-<code>static_pattern=True</code> it becomes a <code>static_sparse</code> operator, whose fixed pattern allows a
+<code>static_pattern=True</code> it becomes a <a class="autorefs autorefs-internal" title="            static_sparse" href="../../reference/structures/#structax.structures.sparse_direct.static_sparse"><code>static_sparse</code></a> operator, whose fixed pattern allows a
 symbolic analysis and a sparse Cholesky factorization.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3308,7 +3308,7 @@ symbolic analysis and a sparse Cholesky factorization.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>OK OK
 </code></pre></div>
 <p><code>from_scipy</code> builds JAX arrays by default. To stay in NumPy, pass <code>asarray=np.asarray</code>
-inside <code>stx.use_backend("numpy")</code>; without it, the operator holds JAX arrays and the
+inside <a class="autorefs autorefs-internal" title="            use_backend" href="../../reference/planning/#structax.backends.use_backend"><code>stx.use_backend("numpy")</code></a>; without it, the operator holds JAX arrays and the
 plan refuses to mix them with NumPy ones. Pass <code>asarray=torch.as_tensor</code> for PyTorch.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">scipy.sparse</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sp</span>
@@ -3331,16 +3331,21 @@ plan refuses to mix them with NumPy ones. Pass <code>asarray=torch.as_tensor</co
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>ndarray OK OK
 </code></pre></div>
 <p>Without JAX x64, <code>from_scipy</code> refuses float64 values rather than round them.
-<code>to_scipy(a, format="coo")</code> exports a <code>Sparse</code> or <code>StaticSparse</code> operator back to a
+<a class="autorefs autorefs-internal" title="            to_scipy" href="../../reference/interop/#structax.interop.scipy.to_scipy"><code>to_scipy(a, format="coo")</code></a> exports a <code>Sparse</code> or <a class="autorefs autorefs-internal" title="            StaticSparse
+
+
+  
+      dataclass
+  " href="../../reference/structures/#structax.structures.sparse_direct.StaticSparse"><code>StaticSparse</code></a> operator back to a
 SciPy <code>coo_array</code>, <code>csr_array</code> or <code>csc_array</code> without forming a dense matrix. The
 <a href="../../examples/sparse-matrices/">sparse matrices example</a> solves, takes log
 determinants and computes variances on a sparse matrix with each backend.</p>
 <h2 id="jax-pytrees-and-flax-linen">JAX PyTrees and Flax Linen<a class="headerlink" href="#jax-pytrees-and-flax-linen" title="Permanent link">&para;</a></h2>
 <p><code>structax.interop.jax</code> works with ordinary JAX PyTrees (dicts, lists, tuples,
-NamedTuples and registered dataclasses) and needs no other library. <code>space(tree)</code>
+NamedTuples and registered dataclasses) and needs no other library. <a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.jax.space"><code>space(tree)</code></a>
 flattens the inexact leaves into one parameter vector, gives Jacobians and Hessians in
-those coordinates as operators, and <code>unravel(vector)</code> restores the tree, with
-non-array leaves left as they were. <code>linear(fn, in_example, *args)</code> wraps a linear map
+those coordinates as operators, and <a class="autorefs autorefs-internal" title="            unravel" href="../../reference/interop/#structax.interop.jax.Space.unravel"><code>unravel(vector)</code></a> restores the tree, with
+non-array leaves left as they were. <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.jax.linear"><code>linear(fn, in_example, *args)</code></a> wraps a linear map
 between PyTrees, with its adjoint from <code>jax.linear_transpose</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3378,10 +3383,10 @@ here, rather than closing over them, so that they stay inputs of the plan. For F
 Linen, pass <code>space(variables["params"])</code> and call <code>model.apply({"params": p}, x)</code> in
 the function.</p>
 <h2 id="flax-nnx">Flax NNX<a class="headerlink" href="#flax-nnx" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.flax.space(model)</code> selects a module's <code>nnx.Param</code>s (or any NNX
-filter) as flat coordinates. <code>space.jacobian(f, *args)</code> is the Jacobian of
+<p><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.flax.space"><code>structax.interop.flax.space(model)</code></a> selects a module's <code>nnx.Param</code>s (or any NNX
+filter) as flat coordinates. <a class="autorefs autorefs-internal" title="            jacobian" href="../../reference/interop/#structax.interop.flax.Space.jacobian"><code>space.jacobian(f, *args)</code></a> is the Jacobian of
 <code>f(model, *args)</code> in those coordinates, known only by its products, and
-<code>space.state(vector)</code> gives the state to pass to <code>nnx.update</code>. Here it takes one damped
+<a class="autorefs autorefs-internal" title="            state" href="../../reference/interop/#structax.interop.flax.Space.state"><code>space.state(vector)</code></a> gives the state to pass to <code>nnx.update</code>. Here it takes one damped
 Gauss–Newton step for a small regression network.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3433,11 +3438,11 @@ Gauss–Newton step for a small regression network.</p>
 </code></pre></div>
 </details>
 <p>The parameters are float64 because CG is held to its tolerance: with float32 parameters
-a tight <code>rtol</code> cannot be met and the status says <code>NOT_CONVERGED</code>. <code>interop.flax.linear</code>
+a tight <code>rtol</code> cannot be met and the status says <code>NOT_CONVERGED</code>. <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.flax.linear"><code>interop.flax.linear</code></a>
 wraps a linear NNX module, such as an <code>nnx.Conv</code> or an <code>nnx.Linear</code> with
 <code>use_bias=False</code>, as an operator.</p>
 <h2 id="equinox">Equinox<a class="headerlink" href="#equinox" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.equinox.linear</code> wraps a linear Equinox module.</p>
+<p><a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.equinox.linear"><code>structax.interop.equinox.linear</code></a> wraps a linear Equinox module.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">equinox</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">eqx</span>
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3458,13 +3463,13 @@ wraps a linear NNX module, such as an <code>nnx.Conv</code> or an <code>nnx.Line
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>(20, 20) OK
 </code></pre></div>
-<p><code>structax.interop.equinox.space(model, filter_spec)</code> selects parameters with an Equinox
+<p><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.equinox.space"><code>structax.interop.equinox.space(model, filter_spec)</code></a> selects parameters with an Equinox
 filter and gives their Jacobians and Hessians as operators. The
 <a href="../../examples/second-order-training/">second-order training example</a> trains a model
 with it.</p>
 <h2 id="pytorch">PyTorch<a class="headerlink" href="#pytorch" title="Permanent link">&para;</a></h2>
 <p>Operators built from PyTorch tensors plan and run with PyTorch, and their derivatives
-go through <code>torch.autograd</code>. <code>structax.interop.torch.linear(module, in_example)</code> wraps a
+go through <code>torch.autograd</code>. <a class="autorefs autorefs-internal" title="            linear" href="../../reference/interop/#structax.interop.torch.linear"><code>structax.interop.torch.linear(module, in_example)</code></a> wraps a
 linear module as an operator in flattened coordinates; its parameters and buffers are
 inputs of the plan. Here a convolution is inverted with GMRES, which needs only its
 action.</p>
@@ -3486,11 +3491,11 @@ action.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>(20, 20) OK
 </code></pre></div>
-<p><code>structax.interop.torch.space(model)</code> gives flat parameter coordinates for an
-<code>nn.Module</code>, with <code>vector</code>, <code>ravel</code>, <code>unravel</code>, and Jacobians and Hessians as
+<p><a class="autorefs autorefs-internal" title="            space" href="../../reference/interop/#structax.interop.torch.space"><code>structax.interop.torch.space(model)</code></a> gives flat parameter coordinates for an
+<code>nn.Module</code>, with <code>vector</code>, <a class="autorefs autorefs-internal" title="            ravel" href="../../reference/interop/#structax.interop.torch.Space.ravel"><code>ravel</code></a>, <a class="autorefs autorefs-internal" title="            unravel" href="../../reference/interop/#structax.interop.torch.Space.unravel"><code>unravel</code></a>, and Jacobians and Hessians as
 operators. The PyTorch tab of the
 <a href="../../examples/second-order-training/">second-order training example</a> takes
-Gauss–Newton steps with its Jacobian. <code>from_torch_sparse(tensor, *properties)</code>
+Gauss–Newton steps with its Jacobian. <a class="autorefs autorefs-internal" title="            from_torch_sparse" href="../../reference/interop/#structax.interop.torch.from_torch_sparse"><code>from_torch_sparse(tensor, *properties)</code></a>
 wraps 2D COO, CSR and CSC tensors and keeps their device, dtype and gradients; pass
 <code>static_pattern=True</code> for sparse direct plans.</p>
 <details class="warning">
@@ -3517,12 +3522,12 @@ Python copies a function by reference, so a callback such as
 <code>self.f = lambda x: self.scale * x</code> would keep the original module alive and read
 its current <code>scale</code>. Structax refuses a copy that still shares a callback's closure
 with the source. Put the calculation in a method, rebuild the callback in the
-module's <code>__setstate__</code>, or pass the coefficient as an explicit input to <code>stx.linear</code>.</p>
+module's <code>__setstate__</code>, or pass the coefficient as an explicit input to <a class="autorefs autorefs-internal" title="            linear" href="../../reference/operators/#structax.operators.linear"><code>stx.linear</code></a>.</p>
 </details>
 <h2 id="lineax">Lineax<a class="headerlink" href="#lineax" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.lineax.from_lineax</code> keeps the structure of Lineax matrices,
+<p><a class="autorefs autorefs-internal" title="            from_lineax" href="../../reference/interop/#structax.interop.lineax.from_lineax"><code>structax.interop.lineax.from_lineax</code></a> keeps the structure of Lineax matrices,
 diagonals, tridiagonals and their sums, products and scalings, and turns the symmetric
-and positive semidefinite tags into promises. <code>to_lineax</code> goes the other way: a Lineax
+and positive semidefinite tags into promises. <a class="autorefs autorefs-internal" title="            to_lineax" href="../../reference/interop/#structax.interop.lineax.to_lineax"><code>to_lineax</code></a> goes the other way: a Lineax
 solver applies the Structax plan for <code>K @ x</code>, never forms <code>K</code> beyond <code>limits</code>, and
 works under <code>jax.grad</code>. The result carries tags from the promises on <code>K</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3564,9 +3569,14 @@ an existing GPU/TPU installation untouched).</p>
 <p>Two structural advantages become especially pronounced on GPU:</p>
 <ul>
 <li><strong>VRAM bounds.</strong> Dense float64 matrices exhaust 48 GB VRAM around <span class="arithmatex">\(n \approx 75{,}000\)</span>.
-  With <code>Limits(form=0)</code> (or a small core cap), Structax never forms the ambient matrix.</li>
+  With <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a> (or a small core cap), Structax never forms the ambient matrix.</li>
 <li><strong>Parallel scans.</strong> Associative prefix scans such as
-  <code>LinearGaussianSSM.filter(y, parallel=True)</code> reduce depth from <span class="arithmatex">\(O(T)\)</span> to <span class="arithmatex">\(O(\log T)\)</span>
+  <a class="autorefs autorefs-internal" title="            filter" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.filter"><code>LinearGaussianSSM.filter(y, parallel=True)</code></a> reduce depth from <span class="arithmatex">\(O(T)\)</span> to <span class="arithmatex">\(O(\log T)\)</span>
   and saturate GPU cores.</li>
 </ul>
 <p>Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
@@ -3606,13 +3616,18 @@ an existing GPU/TPU installation untouched).</p>
 <td>1,351 ms (dense JAX, 2.1 GB)</td>
 </tr>
 <tr>
-<td>2D 5-point Laplacian solve (<code>Limits(form=0)</code>)</td>
+<td>2D 5-point Laplacian solve (<a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a>)</td>
 <td><span class="arithmatex">\(n = 1{,}000{,}000\)</span> (<span class="arithmatex">\(1000^2\)</span>)</td>
 <td>3.5 ms (exact DST)</td>
 <td>141 ms (matrix-free CG)</td>
 </tr>
 <tr>
-<td><code>LinearGaussianSSM.filter</code> (<span class="arithmatex">\(d = 4\)</span>, <code>parallel=True</code>)</td>
+<td><a class="autorefs autorefs-internal" title="            filter" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.filter"><code>LinearGaussianSSM.filter</code></a> (<span class="arithmatex">\(d = 4\)</span>, <code>parallel=True</code>)</td>
 <td><span class="arithmatex">\(T = 32{,}768\)</span></td>
 <td>9.0 ms</td>
 <td>3,891 ms (sequential scan, 430×)</td>

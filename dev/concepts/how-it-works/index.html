@@ -3051,8 +3051,13 @@ solve and a log determinant. This picture is the whole story.</p>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>Apply(inv((Diagonal(200×200, float64, positive_definite) + (Dense(200×5, float64) @ Dense(5×200, float64, adjoint)))) [200×200, float64], vector=(200,) float64)
 </code></pre></div>
 <p><code>K</code> is a sum of a diagonal and a product of a 200 × 5 matrix with its adjoint.
-<code>solve(K, y)</code> is the product of <code>inv(K)</code> with a vector. The diagonal carries the
-promise <code>positive_definite</code>, which you made and Structax takes on trust.</p>
+<a class="autorefs autorefs-internal" title="            solve" href="../../reference/queries/#structax.queries.solve"><code>solve(K, y)</code></a> is the product of <a class="autorefs autorefs-internal" title="            inv" href="../../reference/operators/#structax.operators.inv"><code>inv(K)</code></a> with a vector. The diagonal carries the
+promise <a class="autorefs autorefs-internal" title="            positive_definite
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_definite"><code>positive_definite</code></a>, which you made and Structax takes on trust.</p>
 <p>Expressions use a common normal form for simplifications that always apply: nested
 products are flattened, weights sit on sum terms, and adjoints move to leaves. Other
 equal expressions remain choices for rewrite rules.</p>
@@ -3086,7 +3091,7 @@ surveys its history, from Woodbury's 1950 report onwards):</p>
 </code></pre></div>
 <p>It applies to the inverse of a sum, once for each term that could be the low-rank
 update, and returns another expression for the same matrix. It does not compute
-anything. The new expression contains <code>inv(base)</code> and the inverse of a small matrix,
+anything. The new expression contains <a class="autorefs autorefs-internal" title="            inv" href="../../reference/operators/#structax.operators.inv"><code>inv(base)</code></a> and the inverse of a small matrix,
 and other rules answer those.</p>
 <p>Rules come in six kinds.</p>
 <table>
@@ -3099,39 +3104,39 @@ and other rules answer those.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>rewrite</code></td>
+<td><a class="autorefs autorefs-internal" title="            rewrite" href="../../reference/planning/#structax.rules.rewrite"><code>rewrite</code></a></td>
 <td>Offers an equal expression</td>
 <td>Woodbury, block elimination</td>
 </tr>
 <tr>
-<td><code>factorization</code></td>
+<td><a class="autorefs autorefs-internal" title="            factorization" href="../../reference/planning/#structax.rules.factorization"><code>factorization</code></a></td>
 <td>Computes an equal operator of a named form</td>
 <td>Cholesky, LU, eigendecomposition</td>
 </tr>
 <tr>
-<td><code>reduction</code></td>
+<td><a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>reduction</code></a></td>
 <td>Answers a query from smaller queries</td>
 <td><code>(A B) x = A (B x)</code>, <code>diag(d)⁻¹ x = x / d</code></td>
 </tr>
 <tr>
-<td><code>fact</code></td>
+<td><a class="autorefs autorefs-internal" title="            fact" href="../../reference/planning/#structax.rules.fact"><code>fact</code></a></td>
 <td>Infers a property</td>
 <td><code>X Xᴴ</code> is positive semidefinite</td>
 </tr>
 <tr>
-<td><code>derivative</code></td>
+<td><a class="autorefs autorefs-internal" title="            derivative" href="../../reference/planning/#structax.rules.derivative"><code>derivative</code></a></td>
 <td>Gives the cotangent of a query</td>
 <td>The adjoint solve for a solve</td>
 </tr>
 <tr>
-<td><code>tangent</code></td>
+<td><a class="autorefs autorefs-internal" title="            tangent" href="../../reference/planning/#structax.rules.tangent"><code>tangent</code></a></td>
 <td>Gives the tangent of a query</td>
 <td><code>d log det K = tr(K⁻¹ dK)</code></td>
 </tr>
 </tbody>
 </table>
-<p>The planner starts from two goals, one per query: answer <code>solve</code> on K, and answer
-<code>logdet</code> on K. For each goal it collects every rule whose conditions hold. A rule that
+<p>The planner starts from two goals, one per query: answer <a class="autorefs autorefs-internal" title="            solve" href="../../reference/queries/#structax.queries.solve"><code>solve</code></a> on K, and answer
+<a class="autorefs autorefs-internal" title="            logdet" href="../../reference/queries/#structax.queries.logdet"><code>logdet</code></a> on K. For each goal it collects every rule whose conditions hold. A rule that
 applies usually needs something else: Woodbury needs a solve with the diagonal and a
 solve with the small matrix; a solve with the small matrix needs it factored. Each need
 is a new goal of one of two kinds:</p>
@@ -3141,7 +3146,7 @@ is a new goal of one of two kinds:</p>
 </ul>
 <p>The search continues until every goal has been expanded, and records the result as a
 graph of goals and the rules that could meet them. <code>Limits.budget</code> bounds its size; an
-expression with too many alternatives is refused with <code>SearchBudgetExceeded</code> and is
+expression with too many alternatives is refused with <a class="autorefs autorefs-internal" title="            SearchBudgetExceeded" href="../../reference/planning/#structax.errors.SearchBudgetExceeded"><code>SearchBudgetExceeded</code></a> and is
 never silently given a worse plan.</p>
 <h2 id="3-one-rule-per-goal">3. One rule per goal<a class="headerlink" href="#3-one-rule-per-goal" title="Permanent link">&para;</a></h2>
 <p>Most goals can be met in more than one way. K itself could be formed as a 200 × 200
@@ -3150,14 +3155,24 @@ routines its body calls, and each routine declares its cost, so every way has a 
 flops and memory that is known from the shapes alone.</p>
 <p>The planner minimizes the declared candidate cost, counting explicit shared work once.
 When shared and independent iterations compete, coefficient-action calls come first;
-ties use FLOPs, stored entries and instruction count. A <code>TargetProfile</code> passed through
-<code>Limits(target=...)</code> instead ranks by estimated seconds. Because a factorization shared
+ties use FLOPs, stored entries and instruction count. A <a class="autorefs autorefs-internal" title="            TargetProfile
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.TargetProfile"><code>TargetProfile</code></a> passed through
+<a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(target=...)</code></a> instead ranks by estimated seconds. Because a factorization shared
 by several goals is counted once, the solve and log determinant below share the same
 5 × 5 Cholesky factorization, where planning each query alone could have chosen
 differently. Choosing a program by searching over rewrites and kernels with a cost
 follows <a href="https://doi.org/10.1145/3446632">Barthels, Psarras and Bientinesi, <em>Linnea: Automatic Generation of Efficient
 Linear Algebra Programs</em>, ACM TOMS 2021</a>.</p>
-<p><code>stx.explain</code> prints the choice as a tree. Each line is a rule and, in parentheses, the
+<p><a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3201,7 +3216,7 @@ part of the expression it applies to.</p>
 <a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>      logdet_congruent  (within K)
 <a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>        logabsdet_leaf  (within K)
 </code></pre></div>
-<p>Read the first tree from the top: <code>solve(K, y)</code> is answered by <code>woodbury</code>, which turns
+<p>Read the first tree from the top: <a class="autorefs autorefs-internal" title="            solve" href="../../reference/queries/#structax.queries.solve"><code>solve(K, y)</code></a> is answered by <code>woodbury</code>, which turns
 the inverse into a sum (<code>apply_sum</code>) of a diagonal solve and a correction. The
 correction is a product (<code>apply_product</code>) that contains the inverse of the small
 matrix, and that inverse is answered through a Cholesky factorization. The line marked
@@ -3245,11 +3260,11 @@ duplicates merged, are the program.</p>
 <td>The program is executed with the kernels of the backend: JAX, NumPy or PyTorch</td>
 </tr>
 <tr>
-<td><code>stx.cost</code></td>
+<td><a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>stx.cost</code></a></td>
 <td>The sum of the costs the kernels declare, as a formula in the input sizes</td>
 </tr>
 <tr>
-<td><code>stx.explain</code></td>
+<td><a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a></td>
 <td>The rules whose calls are in the program</td>
 </tr>
 <tr>
@@ -3263,7 +3278,7 @@ duplicates merged, are the program.</p>
 </tbody>
 </table>
 <p>A plan depends only on the structure of the queries, so it is cached. Calling
-<code>stx.compute</code> again with new numbers, or inside <code>jax.jit</code> and <code>jax.grad</code>, reuses it.</p>
+<a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a> again with new numbers, or inside <code>jax.jit</code> and <code>jax.grad</code>, reuses it.</p>
 <h2 id="5-run-and-check">5. Run and check<a class="headerlink" href="#5-run-and-check" title="Permanent link">&para;</a></h2>
 <p>By default, a direct solve applies the original K to the answer and compares the
 product with the right-hand side. The solve is <code>OK</code> only when this backward error
@@ -3296,11 +3311,11 @@ shows how to read and handle each status.</p>
 </code></pre></div>
 <h2 id="derivatives">Derivatives<a class="headerlink" href="#derivatives" title="Permanent link">&para;</a></h2>
 <p>Derivatives are rules too. The derivative of a query is written as further queries on
-the same operator: the cotangent of <code>solve(K, b)</code> is a solve with the adjoint of K, and
-the tangent of <code>logdet(K)</code> is <code>trace(inv(K) @ dK)</code>. These queries are planned like any
+the same operator: the cotangent of <a class="autorefs autorefs-internal" title="            solve" href="../../reference/queries/#structax.queries.solve"><code>solve(K, b)</code></a> is a solve with the adjoint of K, and
+the tangent of <a class="autorefs autorefs-internal" title="            logdet" href="../../reference/queries/#structax.queries.logdet"><code>logdet(K)</code></a> is <a class="autorefs autorefs-internal" title="            trace" href="../../reference/queries/#structax.queries.trace"><code>trace(inv(K) @ dK)</code></a>. These queries are planned like any
 others and reuse the factorizations the plan already holds, so <code>jax.grad</code> never
 differentiates through a Cholesky factorization or the iterations of CG. The one
-exception is <code>sample</code>, whose derivative differentiates the root the plan chose.
+exception is <a class="autorefs autorefs-internal" title="            sample" href="../../reference/queries/#structax.queries.sample"><code>sample</code></a>, whose derivative differentiates the root the plan chose.
 <a href="../../guide/derivatives/">Derivatives</a> has examples.</p>
 <h2 id="your-own-rules">Your own rules<a class="headerlink" href="#your-own-rules" title="Permanent link">&para;</a></h2>
 <p>A rule you write joins the search like the built-in ones.

@@ -2961,7 +2961,7 @@ directly. The library is built on Mathlib, covers real and complex matrices, and
   <a href="https://doi.org/10.1145/3372885.3373824">doi:10.1145/3372885.3373824</a></li>
 </ul>
 <h2 id="the-library">The library<a class="headerlink" href="#the-library" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.lean.theorems</code> lists the theorems the library declares. The examples
+<p><a class="autorefs autorefs-internal" title="            theorems" href="../../reference/interop/#structax.interop.lean.theorems"><code>structax.interop.lean.theorems</code></a> lists the theorems the library declares. The examples
 on this page run from a checkout of the repository, where <code>lean/</code> is the library.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
@@ -2972,8 +2972,13 @@ on this page run from a checkout of the repository, where <code>lean/</code> is 
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>529
 </code></pre></div>
 <h2 id="the-theorems-behind-a-plan">The theorems behind a plan<a class="headerlink" href="#the-theorems-behind-a-plan" title="Permanent link">&para;</a></h2>
-<p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
-<code>stx.explain</code> prints the same names under the rule tree.</p>
+<p><a class="autorefs autorefs-internal" title="            rules_used
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.Plan.rules_used"><code>plan.rules_used</code></a> gives each rule of a plan with its theorem and its published source.
+<a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the same names under the rule tree.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -2997,7 +3002,7 @@ on this page run from a checkout of the repository, where <code>lean/</code> is 
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>logabsdet_leaf     Structax.Closure.logabsdet_leaf
 </code></pre></div>
 <h2 id="a-plan-as-lean-source">A plan as Lean source<a class="headerlink" href="#a-plan-as-lean-source" title="Permanent link">&para;</a></h2>
-<p><code>lean.proof(plan, Path("lean"))</code> writes Lean source for a plan. It has a <code>#check</code> for
+<p><a class="autorefs autorefs-internal" title="            proof" href="../../reference/interop/#structax.interop.lean.proof"><code>lean.proof(plan, Path("lean"))</code></a> writes Lean source for a plan. It has a <code>#check</code> for
 each library theorem that the plan's rules cite. For the rewrites it supports, which are
 Woodbury, block LDU and the algebraic simplifications, it also states the identity for
 the matrices and shapes of your problem and proves it from the library theorem.</p>

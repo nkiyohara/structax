@@ -3144,41 +3144,46 @@ explains how to propose one for the library.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>rewrite</code></td>
+<td><a class="autorefs autorefs-internal" title="            rewrite" href="../../reference/planning/#structax.rules.rewrite"><code>rewrite</code></a></td>
 <td>Offers an equal expression to choose from</td>
 <td>Woodbury, block elimination</td>
 </tr>
 <tr>
-<td><code>factorization</code></td>
+<td><a class="autorefs autorefs-internal" title="            factorization" href="../../reference/planning/#structax.rules.factorization"><code>factorization</code></a></td>
 <td>Computes an equal operator of a named form</td>
 <td>Cholesky, LU, eigendecomposition</td>
 </tr>
 <tr>
-<td><code>reduction</code></td>
+<td><a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>reduction</code></a></td>
 <td>Answers a query from smaller queries</td>
 <td><span class="arithmatex">\((A B) x = A (B x)\)</span></td>
 </tr>
 <tr>
-<td><code>fact</code></td>
+<td><a class="autorefs autorefs-internal" title="            fact" href="../../reference/planning/#structax.rules.fact"><code>fact</code></a></td>
 <td>Infers a property</td>
 <td><span class="arithmatex">\(X X^{\mathsf H}\)</span> is positive semidefinite</td>
 </tr>
 <tr>
-<td><code>derivative</code></td>
+<td><a class="autorefs autorefs-internal" title="            derivative" href="../../reference/planning/#structax.rules.derivative"><code>derivative</code></a></td>
 <td>Gives the cotangent of a query</td>
 <td>The adjoint solve for a solve</td>
 </tr>
 <tr>
-<td><code>tangent</code></td>
+<td><a class="autorefs autorefs-internal" title="            tangent" href="../../reference/planning/#structax.rules.tangent"><code>tangent</code></a></td>
 <td>Gives the tangent of a query</td>
 <td><span class="arithmatex">\(\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)\)</span></td>
 </tr>
 </tbody>
 </table>
 <p><code>when=</code> lists every property the rule assumes, and <code>proof=</code> names the Lean theorem for
-its identity. Rules are values: a <code>Rules</code> set is passed to <code>stx.plan</code> or <code>stx.compute</code>,
-and nothing is registered globally. <code>rules.default_rules.extend(rule)</code> adds a rule, and
-<code>.without("name")</code> removes one.</p>
+its identity. Rules are values: a <a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.rules.core.Rules"><code>Rules</code></a> set is passed to <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>stx.plan</code></a> or <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a>,
+and nothing is registered globally. <a class="autorefs autorefs-internal" title="            extend" href="../../reference/planning/#structax.rules.core.Rules.extend"><code>rules.default_rules.extend(rule)</code></a> adds a rule, and
+<a class="autorefs autorefs-internal" title="            without" href="../../reference/planning/#structax.rules.core.Rules.without"><code>.without("name")</code></a> removes one.</p>
 <table>
 <thead>
 <tr>
@@ -3199,19 +3204,24 @@ and nothing is registered globally. <code>rules.default_rules.extend(rule)</code
 <td>Records a diagnostic, such as <code>iterations</code>, on the answer</td>
 </tr>
 <tr>
-<td><code>@fusion(groups, producers=...)</code></td>
+<td><a class="autorefs autorefs-internal" title="            fusion" href="../../reference/planning/#structax.rules.fusion"><code>@fusion(groups, producers=...)</code></a></td>
 <td><code>structax.rules</code></td>
 <td>Answers several queries with one computation</td>
 </tr>
 <tr>
-<td><code>@reduction(..., batchable=True)</code></td>
+<td><a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>@reduction(..., batchable=True)</code></a></td>
 <td><code>structax.rules</code></td>
 <td>Lets independent vector actions be packed into one</td>
 </tr>
 <tr>
-<td><code>@reduction(..., offer=...)</code></td>
+<td><a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>@reduction(..., offer=...)</code></a></td>
 <td><code>structax.rules</code></td>
-<td>Proposes a named method to <code>stx.Approx</code></td>
+<td>Proposes a named method to <a class="autorefs autorefs-internal" title="            Approx
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Approx"><code>stx.Approx</code></a></td>
 </tr>
 <tr>
 <td><code>hold(name, value)</code>, <code>held</code></td>
@@ -3230,13 +3240,18 @@ and nothing is registered globally. <code>rules.default_rules.extend(rule)</code
 </tr>
 <tr>
 <td><code>estimate(flops, operand_bytes, instructions)</code></td>
-<td>A <code>Limits(target=...)</code> object</td>
+<td>A <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(target=...)</code></a> object</td>
 <td>Ranks plans by your own cost model</td>
 </tr>
 </tbody>
 </table>
 <h2 id="a-fact">A fact<a class="headerlink" href="#a-fact" title="Permanent link">&para;</a></h2>
-<p>A <code>fact</code> infers a property of an operator from properties of the parts its body
+<p>A <a class="autorefs autorefs-internal" title="            fact" href="../../reference/planning/#structax.rules.fact"><code>fact</code></a> infers a property of an operator from properties of the parts its body
 returns. This minimal example has no <code>proof=</code>; a rule contributed to Structax must
 name a proved Lean theorem, as the reduction below does.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3259,7 +3274,7 @@ name a proved Lean theorem, as the reduction below does.</p>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>False
 </code></pre></div>
 <h2 id="a-reduction">A reduction<a class="headerlink" href="#a-reduction" title="Permanent link">&para;</a></h2>
-<p>A <code>reduction</code> answers a query from smaller queries. Its body takes the operator, matched
+<p>A <a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>reduction</code></a> answers a query from smaller queries. Its body takes the operator, matched
 by the type annotation, asks for sub-answers with <code>ask</code>, and combines them through array
 operations that are recorded, not run. This one restates
 <span class="arithmatex">\(\operatorname{tr}(A \otimes B) = \operatorname{tr} A \cdot \operatorname{tr} B\)</span> in place
@@ -3300,11 +3315,11 @@ of the built-in <code>trace_kron</code>.</p>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>      diagonal_stored  (K.factors[1])
 </code></pre></div>
 <p>The body runs once, on symbolic values, when the plan is built. What it does is recorded
-as a program, so the rule runs on every backend, its cost is counted, and <code>explain</code> names
+as a program, so the rule runs on every backend, its cost is counted, and <a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>explain</code></a> names
 it. A body may not branch on array values, and does numerical work only through
 <code>structax.kernels</code>.</p>
 <h2 id="several-queries-in-one-computation">Several queries in one computation<a class="headerlink" href="#several-queries-in-one-computation" title="Permanent link">&para;</a></h2>
-<p>A <code>fusion</code> rule answers a group of queries together. Its matcher,
+<p>A <a class="autorefs autorefs-internal" title="            fusion" href="../../reference/planning/#structax.rules.fusion"><code>fusion</code></a> rule answers a group of queries together. Its matcher,
 <code>groups(queries, identify)</code>, reads only structure and yields pairs of a common operator
 and the queries it can answer; <code>identify(operator)</code> tells operators that share their
 inputs apart. The body receives the operator and the group and returns one answer per
@@ -3376,13 +3391,13 @@ the matrix once beats reading it twice.</p>
 </code></pre></div>
 <p>By default the matcher sees only the queries you asked. With
 <code>producers=(rule1, rule2)</code>, it also sees the calls those reductions make inside other
-queries. For example, <code>quad(inv(K), b, method=cg)</code> asks for a solve and then takes an
+queries. For example, <a class="autorefs autorefs-internal" title="            quad" href="../../reference/queries/#structax.queries.quad"><code>quad(inv(K), b, method=cg)</code></a> asks for a solve and then takes an
 inner product with <code>b</code>; naming the solve's reduction as a producer lets that solve share
 a CG recurrence with another right-hand side, while the quadratic form still computes
 its own inner product. A query can belong to several proposed groups; the planner
 compares them with the independent reductions and keeps the cheapest.</p>
 <h3 id="packing-independent-actions">Packing independent actions<a class="headerlink" href="#packing-independent-actions" title="Permanent link">&para;</a></h3>
-<p>A reduction declared with <code>@reduction(Apply, batchable=True)</code> promises that applying it
+<p>A reduction declared with <a class="autorefs autorefs-internal" title="            reduction" href="../../reference/planning/#structax.rules.reduction"><code>@reduction(Apply, batchable=True)</code></a> promises that applying it
 to a matrix of columns gives the same values as applying it to each column, with checks
 that depend only on the coefficient. The planner may then pack the products of several
 solves and estimates, as the built-in shared Krylov reduction does for CG and SLQ. The
@@ -3391,7 +3406,12 @@ including in their subqueries. When several producers can implement an action, t
 planner compares the shared plans with the independent ones, and only the calls that
 run count toward the cost.</p>
 <h2 id="offering-a-method-to-stxapprox">Offering a method to <code>stx.Approx</code><a class="headerlink" href="#offering-a-method-to-stxapprox" title="Permanent link">&para;</a></h2>
-<p>A reduction for a named method can declare <code>offer=f</code>. When a caller uses <code>stx.Approx</code>,
+<p>A reduction for a named method can declare <code>offer=f</code>. When a caller uses <a class="autorefs autorefs-internal" title="            Approx
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Approx"><code>stx.Approx</code></a>,
 the planner calls <code>f(query)</code>, which reads only shapes, promises and policy settings and
 returns a method with settings for this query, or <code>None</code> outside its domain. A reduction
 that forwards its method to a child query can return that child query instead, to offer
@@ -3405,7 +3425,7 @@ needs. To reuse a value the forward computation already has:</p>
 <li>A derivative or tangent body with a keyword parameter <code>held</code> receives an immutable
   mapping of those values, such as <code>held["nodes"]</code>; it is empty when the reduction kept
   nothing.</li>
-<li><code>producers=(reduction,)</code> on the <code>@derivative</code> or <code>@tangent</code> limits it to calls
+<li><code>producers=(reduction,)</code> on the <a class="autorefs autorefs-internal" title="            derivative" href="../../reference/planning/#structax.rules.derivative"><code>@derivative</code></a> or <a class="autorefs autorefs-internal" title="            tangent" href="../../reference/planning/#structax.rules.tangent"><code>@tangent</code></a> limits it to calls
   answered by that reduction, so <code>held</code> has what it expects. The polar derivative, for
   instance, uses the singular vectors saved by the polar action.</li>
 <li>With <code>via=child_query</code>, the body can call <code>delegate(value, cotangent)</code> (or
@@ -3418,19 +3438,34 @@ custom least-squares reduction calls <code>stx.rules.norm_witness(v)</code> with
 right-hand side; the check applies the original coefficient to those directions to
 bound its norm from below. Renaming or replacing a reduction keeps that check.</p>
 <h2 id="a-custom-target">A custom target<a class="headerlink" href="#a-custom-target" title="Permanent link">&para;</a></h2>
-<p><code>stx.TargetProfile</code> estimates seconds from arithmetic rates, bandwidth and latency (see
+<p><a class="autorefs autorefs-internal" title="            TargetProfile
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.TargetProfile"><code>stx.TargetProfile</code></a> estimates seconds from arithmetic rates, bandwidth and latency (see
 <a href="../planning-and-limits/#ranking-by-estimated-time">ranking by estimated time</a>). Any
 object with a <code>name</code> and a method <code>estimate(flops, operand_bytes, instructions)</code> that
-returns a nonnegative duration can take its place in <code>stx.Limits(target=...)</code>, as
+returns a nonnegative duration can take its place in <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>stx.Limits(target=...)</code></a>, as
 <code>MemoryBound</code> does above. The planner calls it for each fragment of a candidate plan and
 adds the estimates. Make the target immutable and hashable, since plans are cached on
-their limits; a frozen dataclass with serializable fields also lets <code>stx.serialization.plan_summary</code>
+their limits; a frozen dataclass with serializable fields also lets <a class="autorefs autorefs-internal" title="            plan_summary" href="../../reference/planning/#structax.serialization.plan_summary"><code>stx.serialization.plan_summary</code></a>
 record it.</p>
 <h2 id="updating-a-sparse-factor-step-by-step">Updating a sparse factor step by step<a class="headerlink" href="#updating-a-sparse-factor-step-by-step" title="Permanent link">&para;</a></h2>
 <p>Some building blocks work on factors directly rather than on operators. When a
-rank-one change arrives at each step, as in a sequential filter, <code>stx.sparse_cholesky_update</code>
+rank-one change arrives at each step, as in a sequential filter, <a class="autorefs autorefs-internal" title="            sparse_cholesky_update" href="../../reference/queries/#structax.structures.sparse_direct.sparse_cholesky_update"><code>stx.sparse_cholesky_update</code></a>
 updates the lower-triangular factor of a fixed sparsity pattern, given as a
-<code>structax.structures.sparse_direct.SparseTriangular</code>, instead of factoring again. Its plan depends
+<a class="autorefs autorefs-internal" title="            SparseTriangular
+
+
+  
+      dataclass
+  " href="../../reference/structures/#structax.structures.sparse_direct.SparseTriangular"><code>structax.structures.sparse_direct.SparseTriangular</code></a>, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside <code>lax.scan</code>, carrying the factor's values.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>

@@ -3011,22 +3011,22 @@ and derivatives of that map are planned like any other. As <strong>models</stron
 page also covers <code>structax.scaling</code>, which balances a structured positive kernel. The
 domain modules are imported on their own; core Structax never imports them.</p>
 <h2 id="causal-recurrences-as-operators">Causal recurrences as operators<a class="headerlink" href="#causal-recurrences-as-operators" title="Permanent link">&para;</a></h2>
-<p><code>stx.causal_ssm(a, b, c, d)</code> is the linear map <span class="arithmatex">\(u \mapsto y\)</span> defined by</p>
+<p><a class="autorefs autorefs-internal" title="            causal_ssm" href="../../reference/structures/#structax.structures.semiseparable.causal_ssm"><code>stx.causal_ssm(a, b, c, d)</code></a> is the linear map <span class="arithmatex">\(u \mapsto y\)</span> defined by</p>
 <div class="arithmatex">\[
 h_{t+1} = A_t h_t + B_t u_t, \qquad y_t = C_t h_{t+1} + D_t u_t, \qquad h_0 = 0,
 \]</div>
 <p>with diagonal transitions given as a <code>(T, r)</code> array. Every causal builder uses this
-convention: the state is updated, then read. <code>stx.block_causal_ssm</code> takes vector
+convention: the state is updated, then read. <a class="autorefs autorefs-internal" title="            block_causal_ssm" href="../../reference/structures/#structax.structures.semiseparable.block_causal_ssm"><code>stx.block_causal_ssm</code></a> takes vector
 inputs and outputs and transitions given as operators, such as
-<code>stx.diagonal_low_rank</code>, <code>stx.householder_transitions</code> or
-<code>stx.compact_wy_transitions</code>, and <code>stx.lti_ssm(transition, b, c, length=L)</code> is the
+<a class="autorefs autorefs-internal" title="            diagonal_low_rank" href="../../reference/structures/#structax.structures.semiseparable.diagonal_low_rank"><code>stx.diagonal_low_rank</code></a>, <a class="autorefs autorefs-internal" title="            householder_transitions" href="../../reference/structures/#structax.structures.semiseparable.householder_transitions"><code>stx.householder_transitions</code></a> or
+<a class="autorefs autorefs-internal" title="            compact_wy_transitions" href="../../reference/structures/#structax.structures.semiseparable.compact_wy_transitions"><code>stx.compact_wy_transitions</code></a>, and <a class="autorefs autorefs-internal" title="            lti_ssm" href="../../reference/structures/#structax.structures.lti_ssm.lti_ssm"><code>stx.lti_ssm(transition, b, c, length=L)</code></a> is the
 time-invariant case, a causal convolution. As a matrix, the map is lower triangular and
 semiseparable: entry <span class="arithmatex">\((t, s)\)</span> is <span class="arithmatex">\(C_t A_t \cdots A_{s+1} B_s\)</span> for <span class="arithmatex">\(s &lt; t\)</span>. A product
 costs one scan, and a solve with an invertible direct term is a substitution, never a
 dense factorization. The <a href="../../examples/state-space-layers/">state-space layers example</a>
 trains such layers with each framework.</p>
 <h2 id="streaming-a-recurrence-in-chunks">Streaming a recurrence in chunks<a class="headerlink" href="#streaming-a-recurrence-in-chunks" title="Permanent link">&para;</a></h2>
-<p><code>stx.state_response(op, u, initial_state=h0)</code> asks for the outputs and the terminal
+<p><a class="autorefs autorefs-internal" title="            state_response" href="../../reference/structures/#structax.structures.semiseparable.state_response"><code>stx.state_response(op, u, initial_state=h0)</code></a> asks for the outputs and the terminal
 state together, from one scan. Passing the terminal state of one chunk as the initial
 state of the next processes a long sequence piece by piece, with the same result as one
 pass:</p>
@@ -3065,7 +3065,12 @@ pass:</p>
 </code></pre></div>
 <p>Each chunk must hold all of its transitions; empty chunks return the incoming state,
 and with several right-hand-side columns the state has shape <code>(state_size, columns)</code>.
-The query supports <code>compute</code>, <code>plan</code>, <code>explain</code> and <code>cost</code> under <code>Limits(form=0)</code>, and
+The query supports <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>compute</code></a>, <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>plan</code></a>, <a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>explain</code></a> and <a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>cost</code></a> under <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a>, and
 initial and terminal states take part in forward and reverse differentiation.</p>
 <h2 id="discretizing-a-linear-sde">Discretizing a linear SDE<a class="headerlink" href="#discretizing-a-linear-sde" title="Permanent link">&para;</a></h2>
 <p>For <span class="arithmatex">\(\mathrm{d}x = A x\,\mathrm{d}t + \mathrm{d}w\)</span> with
@@ -3075,8 +3080,13 @@ interval <span class="arithmatex">\(\Delta t\)</span> is</p>
 F = e^{A \Delta t}, \qquad
 Q_{\Delta t} = \int_0^{\Delta t} e^{A s} Q e^{A^{\mathsf H} s}\, \mathrm{d}s .
 \]</div>
-<p><code>stx.van_loan_step(A, Q, dt)</code> computes both from one block exponential
-(<a href="https://doi.org/10.1109/TAC.1978.1101743">Van Loan, 1978</a>) and returns a <code>Result</code>
+<p><a class="autorefs autorefs-internal" title="            van_loan_step" href="../../reference/structures/#structax.structures.lti_ssm.van_loan_step"><code>stx.van_loan_step(A, Q, dt)</code></a> computes both from one block exponential
+(<a href="https://doi.org/10.1109/TAC.1978.1101743">Van Loan, 1978</a>) and returns a <a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.answers.Result"><code>Result</code></a>
 holding <code>(F, Q_dt)</code>. <span class="arithmatex">\(Q\)</span> is the instantaneous covariance, not its square root, and must
 be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
 status per interval. Stiff steps are evaluated on a shorter interval and composed by
@@ -3101,10 +3111,15 @@ covariance doubling; pass <code>scaling="none"</code> for the literal block expo
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>True (2, 2, 2) (2, 2, 2)
 </code></pre></div>
-<p><code>stx.bilinear_step</code> and <code>stx.zoh_step</code> discretize <span class="arithmatex">\(\dot h = A h + B u\)</span> for a
+<p><a class="autorefs autorefs-internal" title="            bilinear_step" href="../../reference/structures/#structax.structures.lti_ssm.bilinear_step"><code>stx.bilinear_step</code></a> and <a class="autorefs autorefs-internal" title="            zoh_step" href="../../reference/structures/#structax.structures.lti_ssm.zoh_step"><code>stx.zoh_step</code></a> discretize <span class="arithmatex">\(\dot h = A h + B u\)</span> for a
 deterministic input, by the bilinear transform and by zero-order hold.</p>
 <h2 id="linear-gaussian-state-space-models">Linear-Gaussian state-space models<a class="headerlink" href="#linear-gaussian-state-space-models" title="Permanent link">&para;</a></h2>
-<p><code>LinearGaussianSSM(F, Q, H, R, initial_mean, initial_covariance)</code> is the model</p>
+<p><a class="autorefs autorefs-internal" title="            LinearGaussianSSM
+
+
+  
+      dataclass
+  " href="../../reference/state_space/#structax.state_space.LinearGaussianSSM"><code>LinearGaussianSSM(F, Q, H, R, initial_mean, initial_covariance)</code></a> is the model</p>
 <div class="arithmatex">\[
 x_0 \sim \mathcal N(m_0, P_0), \qquad
 x_{t+1} = F_t x_t + w_t,\; w_t \sim \mathcal N(0, Q_t), \qquad
@@ -3147,20 +3162,40 @@ dense Gaussian over <span class="arithmatex">\(y\)</span>:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>OK OK
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>(50, 1) (50, 1, 1)
 </code></pre></div>
-<p><code>filter(y)</code> returns a <code>FilteringState</code> with the filtered moments and <span class="arithmatex">\(\log p(y)\)</span>;
+<p><a class="autorefs autorefs-internal" title="            filter" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.filter"><code>filter(y)</code></a> returns a <a class="autorefs autorefs-internal" title="            FilteringState
+
+
+  
+      dataclass
+  " href="../../reference/state_space/#structax.state_space.FilteringState"><code>FilteringState</code></a> with the filtered moments and <span class="arithmatex">\(\log p(y)\)</span>;
 <code>filter(y, parallel=True)</code> runs the same filter as an associative scan of depth
-<span class="arithmatex">\(O(\log T)\)</span>. <code>smooth(y)</code> returns a <code>SmoothingState</code> whose <code>cross_covariances[t]</code> is
+<span class="arithmatex">\(O(\log T)\)</span>. <a class="autorefs autorefs-internal" title="            smooth" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.smooth"><code>smooth(y)</code></a> returns a <a class="autorefs autorefs-internal" title="            SmoothingState
+
+
+  
+      dataclass
+  " href="../../reference/state_space/#structax.state_space.SmoothingState"><code>SmoothingState</code></a> whose <code>cross_covariances[t]</code> is
 <span class="arithmatex">\(\operatorname{Cov}(x_t, x_{t+1} \mid y)\)</span>. A boolean <code>mask</code> of shape <code>(T,)</code> or
 <code>(T, m)</code> marks observed entries with <code>True</code>; missing entries, NaNs included, are
-marginalized. <code>sample(key, count=None)</code> draws <code>(states, observations)</code>, and
-<code>bridge(start, end, length=...)</code> conditions a trajectory on both of its endpoints.
-<code>LinearGaussianSSM.from_continuous(A, Q, times, H, R)</code> discretizes a linear SDE at
-strictly increasing sample times with <code>van_loan_step</code>. Every plan inside honors the
+marginalized. <a class="autorefs autorefs-internal" title="            sample" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.sample"><code>sample(key, count=None)</code></a> draws <code>(states, observations)</code>, and
+<a class="autorefs autorefs-internal" title="            bridge" href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.bridge"><code>bridge(start, end, length=...)</code></a> conditions a trajectory on both of its endpoints.
+<a class="autorefs autorefs-internal" title="            from_continuous
+
+
+  
+      classmethod
+  " href="../../reference/state_space/#structax.state_space.LinearGaussianSSM.from_continuous"><code>LinearGaussianSSM.from_continuous(A, Q, times, H, R)</code></a> discretizes a linear SDE at
+strictly increasing sample times with <a class="autorefs autorefs-internal" title="            van_loan_step" href="../../reference/structures/#structax.structures.lti_ssm.van_loan_step"><code>van_loan_step</code></a>. Every plan inside honors the
 model's <code>limits</code> and <code>rules</code>. The <a href="../../examples/kalman-smoothing/">Kalman smoothing example</a>
 works through a larger model.</p>
 <h2 id="lyapunov-and-riccati-equations">Lyapunov and Riccati equations<a class="headerlink" href="#lyapunov-and-riccati-equations" title="Permanent link">&para;</a></h2>
 <p><code>structax.riccati</code> solves the matrix equations of linear control. Each answer is a
-checked <code>Result</code>, its residual is measured against the equation as written, and first
+checked <a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.answers.Result"><code>Result</code></a>, its residual is measured against the equation as written, and first
 derivatives come from one more linear matrix equation at the solution, not from the
 iteration.</p>
 <table>
@@ -3172,15 +3207,15 @@ iteration.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>lyapunov_factor(A, B)</code></td>
+<td><a class="autorefs autorefs-internal" title="            lyapunov_factor" href="../../reference/riccati/#structax.riccati.lyapunov_factor"><code>lyapunov_factor(A, B)</code></a></td>
 <td><span class="arithmatex">\(A P + P A^{\mathsf H} + B B^{\mathsf H} = 0\)</span>, returning <span class="arithmatex">\(Z\)</span> with <span class="arithmatex">\(P = Z Z^{\mathsf H}\)</span>; <code>continuous=False</code> for <span class="arithmatex">\(P - A P A^{\mathsf H} = B B^{\mathsf H}\)</span></td>
 </tr>
 <tr>
-<td><code>care(A, B, Q, R)</code></td>
+<td><a class="autorefs autorefs-internal" title="            care" href="../../reference/riccati/#structax.riccati.care"><code>care(A, B, Q, R)</code></a></td>
 <td><span class="arithmatex">\(A^{\mathsf H} X + X A - X B R^{-1} B^{\mathsf H} X + Q = 0\)</span></td>
 </tr>
 <tr>
-<td><code>dare(A, B, Q, R)</code></td>
+<td><a class="autorefs autorefs-internal" title="            dare" href="../../reference/riccati/#structax.riccati.dare"><code>dare(A, B, Q, R)</code></a></td>
 <td><span class="arithmatex">\(X = A^{\mathsf H} X A - A^{\mathsf H} X B (R + B^{\mathsf H} X B)^{-1} B^{\mathsf H} X A + Q\)</span></td>
 </tr>
 </tbody>
@@ -3217,7 +3252,7 @@ a Lyapunov or Stein solve; an unstable <span class="arithmatex">\(A\)</span> nee
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>OK OK OK (6, 6)
 </code></pre></div>
-<p><code>finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)</code> minimizes
+<p><a class="autorefs autorefs-internal" title="            finite_horizon_lqr" href="../../reference/riccati/#structax.riccati.finite_horizon_lqr"><code>finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)</code></a> minimizes
 <span class="arithmatex">\(\sum_t x_t^{\mathsf H} Q x_t + u_t^{\mathsf H} R u_t\)</span> plus a terminal cost, subject
 to <span class="arithmatex">\(x_{t+1} = A_t x_t + B_t u_t\)</span>, by the backward Riccati recursion. Cross, linear and
 offset terms are optional keywords. The result holds the value matrices, the feedback
@@ -3248,12 +3283,12 @@ states, controls and cost:</p>
 Gramians of large structured systems without forming the <span class="arithmatex">\(n^2 \times n^2\)</span> equation.</p>
 <h2 id="matrix-scaling">Matrix scaling<a class="headerlink" href="#matrix-scaling" title="Permanent link">&para;</a></h2>
 <p>Given a positive kernel <span class="arithmatex">\(K\)</span> and positive marginals <span class="arithmatex">\(r\)</span> and <span class="arithmatex">\(c\)</span> of equal total mass,
-<code>structax.scaling.matrix_scaling</code> finds <span class="arithmatex">\(u, v &gt; 0\)</span> such that
+<a class="autorefs autorefs-internal" title="            matrix_scaling" href="../../reference/scaling/#structax.scaling.matrix_scaling"><code>structax.scaling.matrix_scaling</code></a> finds <span class="arithmatex">\(u, v &gt; 0\)</span> such that
 <span class="arithmatex">\(P = \operatorname{diag}(u)\, K \operatorname{diag}(v)\)</span> has row sums <span class="arithmatex">\(r\)</span> and column
 sums <span class="arithmatex">\(c\)</span>, by alternating normalization in the log domain (Sinkhorn–Knopp). With a Gibbs
 kernel <span class="arithmatex">\(K_{ij} = e^{-\lVert x_i - y_j \rVert^2 / \varepsilon}\)</span>, <span class="arithmatex">\(P\)</span> is the entropic
 optimal transport plan between the two point clouds. The kernel may be any operator
-with an action, such as a <code>tiled_kernel</code> that is never stored, stored log entries, or a
+with an action, such as a <a class="autorefs autorefs-internal" title="            tiled_kernel" href="../../reference/structures/#structax.structures.tiled.tiled_kernel"><code>tiled_kernel</code></a> that is never stored, stored log entries, or a
 callable that evaluates blocks of log entries:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3284,8 +3319,13 @@ callable that evaluates blocks of log entries:</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>OK True
 </code></pre></div>
-<p>The <code>ScalingSolution</code> holds the log potentials, normalized so that <span class="arithmatex">\(\log v_0 = 0\)</span>, and
-the balanced kernel's action; <code>entropic_cost(epsilon)</code> evaluates the transport cost.
+<p>The <a class="autorefs autorefs-internal" title="            ScalingSolution
+
+
+  
+      dataclass
+  " href="../../reference/scaling/#structax.scaling.ScalingSolution"><code>ScalingSolution</code></a> holds the log potentials, normalized so that <span class="arithmatex">\(\log v_0 = 0\)</span>, and
+the balanced kernel's action; <a class="autorefs autorefs-internal" title="            entropic_cost" href="../../reference/scaling/#structax.scaling.ScalingSolution.entropic_cost"><code>entropic_cost(epsilon)</code></a> evaluates the transport cost.
 Derivatives with respect to the marginals and the kernel parameters solve one linear
 system at the solution, with CG by default.</p>
 

@@ -2916,7 +2916,7 @@ solve against K as written.</p>
 <p><img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-light.svg#only-light" />
 <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-dark.svg#only-dark" /></p>
 <p>Change the expression for K, and Structax chooses different rules while the
-<code>stx.compute</code> call stays the same. With n from 10³ to 10⁶:</p>
+<a class="autorefs autorefs-internal" title="            compute" href="reference/planning/#structax.api.compute"><code>stx.compute</code></a> call stays the same. With n from 10³ to 10⁶:</p>
 <p><img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-light.svg#only-light" />
 <img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-dark.svg#only-dark" /></p>
 <h2 id="what-you-get">What you get<a class="headerlink" href="#what-you-get" title="Permanent link">&para;</a></h2>
@@ -2930,7 +2930,7 @@ and tensor-train operators, and their sums, products, blocks and inverses.
 </li>
 <li>
 <p><strong>The plan before it runs</strong></p>
-<p><code>stx.explain</code> prints the rules chosen and <code>stx.cost</code> their work. A plan over your
+<p><a class="autorefs autorefs-internal" title="            explain" href="reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the rules chosen and <a class="autorefs autorefs-internal" title="            cost" href="reference/planning/#structax.api.cost"><code>stx.cost</code></a> their work. A plan over your
 limits is refused with the options that would work.
 <a href="guide/planning-and-limits/">Planning and limits</a></p>
 </li>

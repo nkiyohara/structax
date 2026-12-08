@@ -3075,9 +3075,14 @@ draws and conditioning become queries on that operator, so they get the plan its
 structure allows: a diagonal plus low-rank covariance is never formed, and a Kronecker
 precision is factored one factor at a time. Core Structax never imports this module.</p>
 <h2 id="gaussian-densities">Gaussian densities<a class="headerlink" href="#gaussian-densities" title="Permanent link">&para;</a></h2>
-<p><code>Gaussian.from_covariance(K, mean=None)</code> takes any square real or complex operator as the
+<p><a class="autorefs autorefs-internal" title="            from_covariance
+
+
+  
+      classmethod
+  " href="../../reference/distributions/#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance(K, mean=None)</code></a> takes any square real or complex operator as the
 covariance and defaults to zero mean.
-<code>log_prob</code> asks for <span class="arithmatex">\((x - \mu)^\mathsf{T} K^{-1} (x - \mu)\)</span> and <span class="arithmatex">\(\log\det K\)</span> in one
+<a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a> asks for <span class="arithmatex">\((x - \mu)^\mathsf{T} K^{-1} (x - \mu)\)</span> and <span class="arithmatex">\(\log\det K\)</span> in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
 with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.</p>
@@ -3109,18 +3114,33 @@ with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.</p>
 </code></pre></div>
 <p>An event is a vector of length <span class="arithmatex">\(n\)</span>. Several events can be the columns of an
 <span class="arithmatex">\((n, m)\)</span> array or the rows of an array of shape <span class="arithmatex">\((\ldots, n)\)</span>; for a square array,
-columns take precedence. <code>log_prob_queries(x)</code> returns the queries, so
-<code>stx.plan(model.log_prob_queries(x)).explain()</code> shows the plan before it runs.</p>
-<p><code>from_covariance</code> and <code>from_precision</code> promise the operator positive definite unless
+columns take precedence. <a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries(x)</code></a> returns the queries, so
+<a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.Plan.explain"><code>stx.plan(model.log_prob_queries(x)).explain()</code></a> shows the plan before it runs.</p>
+<p><code>from_covariance</code> and <a class="autorefs autorefs-internal" title="            from_precision
+
+
+  
+      classmethod
+  " href="../../reference/distributions/#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a> promise the operator positive definite unless
 the rules already infer it. The promise is the user's (see
 <a href="../../concepts/contracts/">contracts</a>): a covariance that is not positive
 definite gives <code>VIOLATED</code> and NaN where a Cholesky factorization confirms it.</p>
 <h2 id="precision-form-and-factor-reuse">Precision form and factor reuse<a class="headerlink" href="#precision-form-and-factor-reuse" title="Permanent link">&para;</a></h2>
-<p><code>Gaussian.from_precision(P, mean=mu)</code> takes a precision, and
+<p><a class="autorefs autorefs-internal" title="            from_precision
+
+
+  
+      classmethod
+  " href="../../reference/distributions/#structax.distributions.Gaussian.from_precision"><code>Gaussian.from_precision(P, mean=mu)</code></a> takes a precision, and
 <code>Gaussian.from_precision(P, h)</code> the canonical form with linear term <span class="arithmatex">\(h = P\mu\)</span>.
-<code>factor()</code> factors the operator once and returns a new <code>Gaussian</code> that holds the
+<a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor()</code></a> factors the operator once and returns a new <a class="autorefs autorefs-internal" title="            Gaussian
+
+
+  
+      dataclass
+  " href="../../reference/distributions/#structax.distributions.Gaussian"><code>Gaussian</code></a> that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
-again, as <code>stx.inspect()</code> shows.</p>
+again, as <a class="autorefs autorefs-internal" title="            inspect" href="../../reference/planning/#structax.api.inspect"><code>stx.inspect()</code></a> shows.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3161,9 +3181,9 @@ again, as <code>stx.inspect()</code> shows.</p>
 precision, and <code>stx.inspect()</code> reports the repeat with a remedy. With it, they share the
 kept factors.</p>
 <p><code>factor(serve=...)</code> names the kinds of query to keep factors for, as in core
-<code>stx.factor</code>.</p>
+<a class="autorefs autorefs-internal" title="            factor" href="../../reference/planning/#structax.api.factor.factor"><code>stx.factor</code></a>.</p>
 <h2 id="conditioning-on-linear-observations">Conditioning on linear observations<a class="headerlink" href="#conditioning-on-linear-observations" title="Permanent link">&para;</a></h2>
-<p><code>condition(H, y, noise=R)</code> returns the posterior given <span class="arithmatex">\(y = H x + \varepsilon\)</span>,
+<p><a class="autorefs autorefs-internal" title="            condition" href="../../reference/distributions/#structax.distributions.Gaussian.condition"><code>condition(H, y, noise=R)</code></a> returns the posterior given <span class="arithmatex">\(y = H x + \varepsilon\)</span>,
 <span class="arithmatex">\(\varepsilon \sim \mathcal{N}(0, R)\)</span>, in information form:</p>
 <div class="arithmatex">\[
 P_{\text{post}} = P + H^\mathsf{T} R^{-1} H, \qquad
@@ -3232,7 +3252,7 @@ support.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>OK 1.0
 </code></pre></div>
 <h2 id="draws">Draws<a class="headerlink" href="#draws" title="Permanent link">&para;</a></h2>
-<p><code>sample(key, count=m)</code> returns <span class="arithmatex">\(m\)</span> draws as columns. The square root is the one the plan
+<p><a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=m)</code></a> returns <span class="arithmatex">\(m\)</span> draws as columns. The square root is the one the plan
 chooses for the covariance. For a fixed model, plan and count, the same key gives the
 same draws.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3259,14 +3279,19 @@ same draws.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>(3, 100000) True
 </code></pre></div>
 <h2 id="expectations-and-distances">Expectations and distances<a class="headerlink" href="#expectations-and-distances" title="Permanent link">&para;</a></h2>
-<p><code>expected_quad(Q, linear=A, offset=b)</code> is</p>
+<p><a class="autorefs autorefs-internal" title="            expected_quad" href="../../reference/distributions/#structax.distributions.Gaussian.expected_quad"><code>expected_quad(Q, linear=A, offset=b)</code></a> is</p>
 <div class="arithmatex">\[
 \mathbb E\big[(A x - b)^{\mathsf H} Q (A x - b)\big]
 = (A\mu - b)^{\mathsf H} Q (A\mu - b) + \operatorname{tr}(Q A K A^{\mathsf H}),
 \]</div>
 <p>asked as one bundle of queries that shares its factors. Pass <code>key=</code> and <code>method=</code>,
-such as <code>method=stx.Hutchinson(64)</code>, to estimate the trace instead.
-<code>wasserstein2_squared(other)</code> is the squared 2-Wasserstein distance between real
+such as <a class="autorefs autorefs-internal" title="            Hutchinson
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Hutchinson"><code>method=stx.Hutchinson(64)</code></a>, to estimate the trace instead.
+<a class="autorefs autorefs-internal" title="            wasserstein2_squared" href="../../reference/distributions/#structax.distributions.Gaussian.wasserstein2_squared"><code>wasserstein2_squared(other)</code></a> is the squared 2-Wasserstein distance between real
 positive definite Gaussians,</p>
 <div class="arithmatex">\[
 W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr} K_2
@@ -3308,8 +3333,18 @@ root of a product is formed.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>OK OK
 </code></pre></div>
 <h2 id="student-t">Student-t<a class="headerlink" href="#student-t" title="Permanent link">&para;</a></h2>
-<p><code>StudentT.from_scale(df, scale, loc=loc)</code> takes the positive definite
-scale matrix <span class="arithmatex">\(S\)</span>. Use <code>StudentT.from_inverse_scale(df, inverse_scale, loc=loc)</code> when
+<p><a class="autorefs autorefs-internal" title="            from_scale
+
+
+  
+      classmethod
+  " href="../../reference/distributions/#structax.distributions.StudentT.from_scale"><code>StudentT.from_scale(df, scale, loc=loc)</code></a> takes the positive definite
+scale matrix <span class="arithmatex">\(S\)</span>. Use <a class="autorefs autorefs-internal" title="            from_inverse_scale
+
+
+  
+      classmethod
+  " href="../../reference/distributions/#structax.distributions.StudentT.from_inverse_scale"><code>StudentT.from_inverse_scale(df, inverse_scale, loc=loc)</code></a> when
 you have <span class="arithmatex">\(S^{-1}\)</span>. Both constructors default to zero location. The density reuses
 the Gaussian quadratic and log determinant queries. The gamma functions and
 chi-square draws use the selected NumPy, JAX or PyTorch backend.</p>
@@ -3340,54 +3375,64 @@ chi-square draws use the selected NumPy, JAX or PyTorch backend.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>OK OK
 </code></pre></div>
 <p>For <code>df &gt; 1</code>, the mean equals the location. For <code>df &gt; 2</code>, the covariance is
-<span class="arithmatex">\(\frac{\mathrm{df}}{\mathrm{df}-2} S\)</span>. Calling <code>mean()</code> or <code>variance()</code> below or at
+<span class="arithmatex">\(\frac{\mathrm{df}}{\mathrm{df}-2} S\)</span>. Calling <a class="autorefs autorefs-internal" title="            mean" href="../../reference/distributions/#structax.distributions.StudentT.mean"><code>mean()</code></a> or <a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.StudentT.variance"><code>variance()</code></a> below or at
 its threshold returns <code>VIOLATED</code>.</p>
 <table>
 <thead>
 <tr>
-<th><code>Gaussian</code> / <code>StudentT</code></th>
+<th><a class="autorefs autorefs-internal" title="            Gaussian
+
+
+  
+      dataclass
+  " href="../../reference/distributions/#structax.distributions.Gaussian"><code>Gaussian</code></a> / <a class="autorefs autorefs-internal" title="            StudentT
+
+
+  
+      dataclass
+  " href="../../reference/distributions/#structax.distributions.StudentT"><code>StudentT</code></a></th>
 <th>Returns</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>mean()</code></td>
+<td><a class="autorefs autorefs-internal" title="            mean" href="../../reference/distributions/#structax.distributions.Gaussian.mean"><code>mean()</code></a></td>
 <td>The mean, using a solve for a Gaussian in canonical form</td>
 </tr>
 <tr>
-<td><code>variance()</code></td>
+<td><a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.Gaussian.variance"><code>variance()</code></a></td>
 <td>The diagonal of the covariance</td>
 </tr>
 <tr>
-<td><code>log_prob(x)</code></td>
+<td><a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob(x)</code></a></td>
 <td>Log density of each event</td>
 </tr>
 <tr>
-<td><code>log_prob_queries(x)</code></td>
-<td>The queries <code>log_prob</code> asks, for <code>stx.plan</code></td>
+<td><a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries(x)</code></a></td>
+<td>The queries <code>log_prob</code> asks, for <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>stx.plan</code></a></td>
 </tr>
 <tr>
-<td><code>sample(key, count=None)</code></td>
+<td><a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=None)</code></a></td>
 <td>One draw, or <code>count</code> draws as columns</td>
 </tr>
 <tr>
-<td><code>factor(serve=None)</code></td>
+<td><a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor(serve=None)</code></a></td>
 <td>A copy that holds the factors of its operator</td>
 </tr>
 <tr>
-<td><code>condition(H, y, noise=R)</code></td>
+<td><a class="autorefs autorefs-internal" title="            condition" href="../../reference/distributions/#structax.distributions.Gaussian.condition"><code>condition(H, y, noise=R)</code></a></td>
 <td>The posterior <code>Gaussian</code> given <span class="arithmatex">\(y = Hx + \varepsilon\)</span>; exact with <code>noise=None</code> (Gaussian only)</td>
 </tr>
 <tr>
-<td><code>expected_quad(Q, linear=A, offset=b, key=None, method=None)</code></td>
+<td><a class="autorefs autorefs-internal" title="            expected_quad" href="../../reference/distributions/#structax.distributions.Gaussian.expected_quad"><code>expected_quad(Q, linear=A, offset=b, key=None, method=None)</code></a></td>
 <td><span class="arithmatex">\(\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]\)</span> (Gaussian only)</td>
 </tr>
 <tr>
-<td><code>kl_divergence(other)</code>, <code>wasserstein2_squared(other)</code></td>
+<td><a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence(other)</code></a>, <a class="autorefs autorefs-internal" title="            wasserstein2_squared" href="../../reference/distributions/#structax.distributions.Gaussian.wasserstein2_squared"><code>wasserstein2_squared(other)</code></a></td>
 <td><span class="arithmatex">\(\mathrm{KL}(p \Vert q)\)</span>; <span class="arithmatex">\(W_2^2(p, q)\)</span> (Gaussian only)</td>
 </tr>
 <tr>
-<td><code>condition_on(indices, values)</code></td>
+<td><a class="autorefs autorefs-internal" title="            condition_on" href="../../reference/distributions/#structax.distributions.StudentT.condition_on"><code>condition_on(indices, values)</code></a></td>
 <td>The conditional of the other coordinates (Student-t only)</td>
 </tr>
 </tbody>
@@ -3398,29 +3443,64 @@ lists every method.</p>
 <h2 id="configuration-and-event-layout">Configuration and event layout<a class="headerlink" href="#configuration-and-event-layout" title="Permanent link">&para;</a></h2>
 <p>Both Gaussian constructors and both Student-t constructors accept <code>limits</code>, <code>check</code>,
 <code>working_dtype</code>, <code>method</code>, and <code>event_axis</code>. <code>working_dtype="float64"</code> sets the core
-working-precision policy through <code>Limits</code>; it does not modify the supplied arrays.
+working-precision policy through <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits</code></a>; it does not modify the supplied arrays.
 <code>check=False</code> disables optional solve residual checks, while numerical failures and
 violated promises still produce a non-OK status and NaN.</p>
 <p>The default event axis is the first axis when it has length <code>n</code>, otherwise the last
 axis. Set <code>event_axis=0</code> for columns or <code>event_axis=-1</code> for rows, including square
-<code>(n, n)</code> inputs. <code>log_prob</code>, <code>whiten</code>, and <code>unwhiten</code> also accept an override.
+<code>(n, n)</code> inputs. <a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a>, <a class="autorefs autorefs-internal" title="            whiten" href="../../reference/distributions/#structax.distributions.Gaussian.whiten"><code>whiten</code></a>, and <a class="autorefs autorefs-internal" title="            unwhiten" href="../../reference/distributions/#structax.distributions.Gaussian.unwhiten"><code>unwhiten</code></a> also accept an override.
 The density result has the input shape with the event axis removed. Whitening
 preserves the entire input layout.</p>
 <p>A mean, canonical linear term, or Student-t location can have shape <code>(n, D)</code>.
 The <code>D</code> columns describe independent output channels sharing one covariance or scale.
 After removing the event axis, the first remaining axis must have size <code>D</code>; any
 following axes enumerate repeated observations. Thus <code>log_prob</code> of <code>(n, D, count)</code>
-returns <code>(D, count)</code>, and <code>sample(key, count=count)</code> returns <code>(n, D, count)</code>.
+returns <code>(D, count)</code>, and <a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=count)</code></a> returns <code>(n, D, count)</code>.
 Without <code>count</code>, sampling returns the same shape as the mean. Marginal variance is
 reported once as <code>(n,)</code>, since every channel shares it.</p>
 <p><code>method</code> accepts a method or a mapping from query classes to methods, for example
 <code>{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(32),
 stx.queries.Diag: stx.XDiag(32)}</code>. Solves use the application policy, determinants use
 the determinant policy, and variances use the diagonal policy. Randomized query
-policies require an explicit caller <code>key=</code> on <code>log_prob</code>, <code>log_prob_queries</code>,
-<code>variance</code>, and <code>kl_divergence</code>; sampling also requires a key. Reusing a key reproduces
-the estimate. A single <code>CG</code>, <code>MINRES</code>, or <code>GMRES</code> configures solves, <code>SLQ</code> configures determinants, and
-<code>XDiag</code> configures variances. <code>Lanczos</code> configures sampling and whitening through
+policies require an explicit caller <code>key=</code> on <code>log_prob</code>, <a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries</code></a>,
+<a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.Gaussian.variance"><code>variance</code></a>, and <a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence</code></a>; sampling also requires a key. Reusing a key reproduces
+the estimate. A single <a class="autorefs autorefs-internal" title="            CG
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.CG"><code>CG</code></a>, <a class="autorefs autorefs-internal" title="            MINRES
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.MINRES"><code>MINRES</code></a>, or <a class="autorefs autorefs-internal" title="            GMRES
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.GMRES"><code>GMRES</code></a> configures solves, <a class="autorefs autorefs-internal" title="            SLQ
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.SLQ"><code>SLQ</code></a> configures determinants, and
+<a class="autorefs autorefs-internal" title="            XDiag
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.XDiag"><code>XDiag</code></a> configures variances. <a class="autorefs autorefs-internal" title="            Lanczos
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Lanczos"><code>Lanczos</code></a> configures sampling and whitening through
 core matrix-function actions; its <code>max_iterations</code> sets the projection size (at most
 30 by default). Unconfigured quantities use the core's exact planner.</p>
 <h2 id="complex-gaussians">Complex Gaussians<a class="headerlink" href="#complex-gaussians" title="Permanent link">&para;</a></h2>
@@ -3434,35 +3514,35 @@ complex normal. Its density is</p>
 uses the corresponding complex formula without the real Gaussian's factor of one
 half. Student-t distributions use real scales and locations.</p>
 <h2 id="transformations-and-fusion">Transformations and fusion<a class="headerlink" href="#transformations-and-fusion" title="Permanent link">&para;</a></h2>
-<p><code>pushforward(A, offset=None)</code> returns the law of <code>A x + offset</code>.
-<code>marginal(indices)</code> selects coordinates in the requested order.
-<code>predict(H, noise=R, offset=None)</code> includes independent observation noise; it also
-accepts <code>noise_precision=W</code>. <code>cross_covariance(A, B)</code> returns the operator
+<p><a class="autorefs autorefs-internal" title="            pushforward" href="../../reference/distributions/#structax.distributions.Gaussian.pushforward"><code>pushforward(A, offset=None)</code></a> returns the law of <code>A x + offset</code>.
+<a class="autorefs autorefs-internal" title="            marginal" href="../../reference/distributions/#structax.distributions.Gaussian.marginal"><code>marginal(indices)</code></a> selects coordinates in the requested order.
+<a class="autorefs autorefs-internal" title="            predict" href="../../reference/distributions/#structax.distributions.Gaussian.predict"><code>predict(H, noise=R, offset=None)</code></a> includes independent observation noise; it also
+accepts <code>noise_precision=W</code>. <a class="autorefs autorefs-internal" title="            cross_covariance" href="../../reference/distributions/#structax.distributions.Gaussian.cross_covariance"><code>cross_covariance(A, B)</code></a> returns the operator
 <code>A @ covariance @ B.H</code>, and omitting <code>B</code> returns <code>A @ covariance</code>.
 These expressions preserve structure and remain usable with core queries.</p>
-<p><code>whiten(x)</code> maps to unit covariance coordinates and <code>unwhiten(z)</code> reverses the map.
-<code>kl_divergence(other)</code> returns <code>KL(self || other)</code>.
-<code>multiply(other)</code> returns <code>(fused, log_Z)</code>, with
+<p><a class="autorefs autorefs-internal" title="            whiten" href="../../reference/distributions/#structax.distributions.Gaussian.whiten"><code>whiten(x)</code></a> maps to unit covariance coordinates and <a class="autorefs autorefs-internal" title="            unwhiten" href="../../reference/distributions/#structax.distributions.Gaussian.unwhiten"><code>unwhiten(z)</code></a> reverses the map.
+<a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence(other)</code></a> returns <code>KL(self || other)</code>.
+<a class="autorefs autorefs-internal" title="            multiply" href="../../reference/distributions/#structax.distributions.Gaussian.multiply"><code>multiply(other)</code></a> returns <code>(fused, log_Z)</code>, with
 <code>self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)</code>.</p>
 <p>Noisy conditioning takes one of <code>noise</code> and <code>noise_precision</code>, and needs a positive
 definite prior; with neither, conditioning is exact. Either can be an operator, a
-positive scalar, or <code>stx.positive(s)</code>.
+positive scalar, or <a class="autorefs autorefs-internal" title="            positive" href="../../reference/operators/#structax.operators.positive.positive"><code>stx.positive(s)</code></a>.
 A precision operator may have zero diagonal weights to omit observations.
 When the covariance exposes a square root <code>L</code>, conditioning uses
 <code>L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H</code>; other cases retain the
 structured information-form update. Formation limits apply to every query.</p>
-<p>For sequential JAX updates, call <code>state = prior.to_precision_dense()</code> before
-<code>jax.lax.scan</code>, then use <code>state.condition_step(H, y, noise=R)</code> inside its body.
+<p>For sequential JAX updates, call <a class="autorefs autorefs-internal" title="            to_precision_dense" href="../../reference/distributions/#structax.distributions.Gaussian.to_precision_dense"><code>state = prior.to_precision_dense()</code></a> before
+<code>jax.lax.scan</code>, then use <a class="autorefs autorefs-internal" title="            condition_step" href="../../reference/distributions/#structax.distributions.Gaussian.condition_step"><code>state.condition_step(H, y, noise=R)</code></a> inside its body.
 This explicit materialization respects <code>limits.form</code> and gives a fixed dense
 precision and linear array shape throughout the scan.</p>
-<p><code>StudentT.marginal(indices)</code> preserves the degrees of freedom.
-<code>StudentT.condition_on(indices, values)</code> conditions on those coordinates and returns
+<p><a class="autorefs autorefs-internal" title="            marginal" href="../../reference/distributions/#structax.distributions.StudentT.marginal"><code>StudentT.marginal(indices)</code></a> preserves the degrees of freedom.
+<a class="autorefs autorefs-internal" title="            condition_on" href="../../reference/distributions/#structax.distributions.StudentT.condition_on"><code>StudentT.condition_on(indices, values)</code></a> conditions on those coordinates and returns
 the remaining coordinates in ascending order. It adds the observed dimension to the
 degrees of freedom and scales the Schur complement by the residual quadratic.
 Partition conditioning accepts one output, since different output channels would
 in general require different scale operators. NumPy and PyTorch samples accept
 integer seeds or their native generators; JAX accepts integer seeds or random keys.</p>
-<p>Constructors accept <code>rules=</code> for custom reductions, and <code>factor()</code> preserves that
+<p>Constructors accept <code>rules=</code> for custom reductions, and <a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor()</code></a> preserves that
 rule set unless another is supplied explicitly. Unsupported method settings fail at
 construction. The standard error reported by a real Gaussian log density is half
 the log-determinant standard error when the quadratic term is exact. When several

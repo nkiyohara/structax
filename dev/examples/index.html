@@ -2908,7 +2908,7 @@ gradients and conditional bridges.</p>
 <p><strong><a href="gaussian-processes/">Gaussian processes at scale without a dense Cholesky</a></strong></p>
 <p>Toeplitz, exact HODLR, tiled-kernel and Kronecker-plus-low-rank covariances from one
 shared factor, reading off posterior means and variances and comparing scaling with
-<code>stx.cost</code>.</p>
+<a class="autorefs autorefs-internal" title="            cost" href="../reference/planning/#structax.api.cost"><code>stx.cost</code></a>.</p>
 </li>
 <li>
 <p><strong><a href="gaussian-models/">Gaussian models: mean, variances, draws and evidence</a></strong></p>
@@ -3011,7 +3011,7 @@ GMRF covariance trace.</p>
 <li>
 <p><strong><a href="tensor-contractions/">Partial traces and tensor unfoldings</a></strong></p>
 <p>Reduce a 40-site spin-chain density operator (order <span class="arithmatex">\(3^{40}\)</span>) with
-<code>stx.partial_trace</code> to read off spectra and entropy, then fit, solve and
+<a class="autorefs autorefs-internal" title="            partial_trace" href="../reference/operators/#structax.structures.tensor_ops.partial_trace"><code>stx.partial_trace</code></a> to read off spectra and entropy, then fit, solve and
 differentiate matrix-free CP and Tucker unfoldings.</p>
 </li>
 <li>
@@ -3035,7 +3035,12 @@ your framework once and every page follows it.</p>
 <li>
 <p><strong><a href="second-order-training/">Second-order training</a></strong></p>
 <p>Train a network with matrix-free Gauss–Newton CG steps on <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span>
-under <code>stx.Limits(form=0)</code> in JAX, Flax, Equinox and PyTorch, compared against Adam.</p>
+under <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../reference/planning/#structax.limits.Limits"><code>stx.Limits(form=0)</code></a> in JAX, Flax, Equinox and PyTorch, compared against Adam.</p>
 </li>
 <li>
 <p><strong><a href="laplace-uncertainty/">Laplace uncertainty</a></strong></p>
@@ -3046,7 +3051,7 @@ the <span class="arithmatex">\(p \times p\)</span> precision.</p>
 <li>
 <p><strong><a href="state-space-layers/">State-space layers</a></strong></p>
 <p>Train a 16-state diagonal SSM layer on 4,096-step sequences in JAX, Flax, Equinox or
-PyTorch, recover its input with a scan, and stream it in chunks with <code>state_response</code>.</p>
+PyTorch, recover its input with a scan, and stream it in chunks with <a class="autorefs autorefs-internal" title="            state_response" href="../reference/structures/#structax.structures.semiseparable.state_response"><code>state_response</code></a>.</p>
 </li>
 <li>
 <p><strong><a href="sparse-matrices/">Sparse matrices</a></strong></p>
@@ -3055,7 +3060,7 @@ variance, then switch to conjugate gradients when the Cholesky factor fills in.<
 </li>
 <li>
 <p><strong><a href="lineax/">Lineax</a></strong></p>
-<p>Pass a Kronecker covariance to Lineax's CG with <code>to_lineax</code>, compare it with
+<p>Pass a Kronecker covariance to Lineax's CG with <a class="autorefs autorefs-internal" title="            to_lineax" href="../reference/interop/#structax.interop.lineax.to_lineax"><code>to_lineax</code></a>, compare it with
 Structax's direct solve, and bring a Lineax tridiagonal operator back for a log
 determinant and variances.</p>
 </li>

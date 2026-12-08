@@ -3028,9 +3028,9 @@
 <p><code>structax.curvature</code> builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: <code>stx.solve</code> for a natural-gradient
-step, <code>stx.logdet</code> for a Laplace evidence, <code>stx.diagonal(stx.inv(H))</code> for marginal
-variances and <code>stx.sample</code> for a posterior draw. Core Structax never imports this module.</p>
+returns an ordinary operator, so any query applies: <a class="autorefs autorefs-internal" title="            solve" href="../../reference/queries/#structax.queries.solve"><code>stx.solve</code></a> for a natural-gradient
+step, <a class="autorefs autorefs-internal" title="            logdet" href="../../reference/queries/#structax.queries.logdet"><code>stx.logdet</code></a> for a Laplace evidence, <a class="autorefs autorefs-internal" title="            diagonal" href="../../reference/queries/#structax.queries.diagonal"><code>stx.diagonal(stx.inv(H))</code></a> for marginal
+variances and <a class="autorefs autorefs-internal" title="            sample" href="../../reference/queries/#structax.queries.sample"><code>stx.sample</code></a> for a posterior draw. Core Structax never imports this module.</p>
 <p>The builders add no damping unless you pass <code>damping</code>. Factors given as arrays are
 promised positive semidefinite, and a positive Python number <code>damping</code> makes the damped
 result positive definite. A damping you differentiate needs one more step; see
@@ -3038,7 +3038,7 @@ result positive definite. A damping you differentiate needs one more step; see
 normalization <code>eps</code> are checked at execution: negative or non-finite values give
 <code>VIOLATED</code> and masked NaNs.</p>
 <h2 id="k-fac">K-FAC<a class="headerlink" href="#k-fac" title="Permanent link">&para;</a></h2>
-<p><code>kfac(A, G, damping=λ)</code> is <span class="arithmatex">\(A \otimes G + \lambda I\)</span> (<a href="https://arxiv.org/abs/1503.05671">Martens and Grosse,
+<p><a class="autorefs autorefs-internal" title="            kfac" href="../../reference/curvature/#structax.curvature.kfac"><code>kfac(A, G, damping=λ)</code></a> is <span class="arithmatex">\(A \otimes G + \lambda I\)</span> (<a href="https://arxiv.org/abs/1503.05671">Martens and Grosse,
 <em>Optimizing Neural Networks with Kronecker-factored Approximate Curvature</em>, ICML
 2015</a>). The
 planner diagonalizes each factor once and shares the two eigendecompositions between a
@@ -3077,16 +3077,21 @@ solve with several right-hand sides and the log determinant.</p>
 </code></pre></div>
 <p>The plan diagonalizes the 20 × 20 and 30 × 30 factors, never the 600 × 600 matrix, and
 the log determinant reuses both eigendecompositions.</p>
-<p><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code> is <span class="arithmatex">\((A + \alpha I) \otimes (G + \gamma I)\)</span>, the
+<p><a class="autorefs autorefs-internal" title="            factored_kfac" href="../../reference/curvature/#structax.curvature.factored_kfac"><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code></a> is <span class="arithmatex">\((A + \alpha I) \otimes (G + \gamma I)\)</span>, the
 damping of the original K-FAC paper, which expands to cross terms.</p>
 <h2 id="eigenvalue-corrected-k-fac">Eigenvalue-corrected K-FAC<a class="headerlink" href="#eigenvalue-corrected-k-fac" title="Permanent link">&para;</a></h2>
-<p><code>ekfac(QA, QG, s, damping=λ)</code> is <span class="arithmatex">\(Q \operatorname{diag}(s + \lambda) Q^\mathsf{H}\)</span> with
+<p><a class="autorefs autorefs-internal" title="            ekfac" href="../../reference/curvature/#structax.curvature.ekfac"><code>ekfac(QA, QG, s, damping=λ)</code></a> is <span class="arithmatex">\(Q \operatorname{diag}(s + \lambda) Q^\mathsf{H}\)</span> with
 <span class="arithmatex">\(Q = Q_A \otimes Q_G\)</span> (<a href="https://arxiv.org/abs/1806.03884">George, Laurent, Bouthillier, Ballas and Vincent, <em>Fast
 Approximate Natural Gradient Descent in a Kronecker-factored Eigenbasis</em>, NeurIPS
 2018</a>). The
 bases must be unitary and the scale nonnegative. With the eigenbasis given, solves,
 determinants, diagonals and draws need no factorization, so the plan runs under
-<code>Limits(form=0)</code>.</p>
+<a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(form=0)</code></a>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3115,12 +3120,12 @@ determinants, diagonals and draws need no factorization, so the plan runs under
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>OK OK OK
 </code></pre></div>
 <h2 id="generalized-gaussnewton">Generalized Gauss–Newton<a class="headerlink" href="#generalized-gaussnewton" title="Permanent link">&para;</a></h2>
-<p><code>gauss_newton(J, weights=W, damping=λ)</code> is <span class="arithmatex">\(J^\mathsf{H} W J + \lambda I\)</span> (<a href="https://doi.org/10.1162/08997660260028683">Schraudolph,
+<p><a class="autorefs autorefs-internal" title="            gauss_newton" href="../../reference/curvature/#structax.curvature.gauss_newton"><code>gauss_newton(J, weights=W, damping=λ)</code></a> is <span class="arithmatex">\(J^\mathsf{H} W J + \lambda I\)</span> (<a href="https://doi.org/10.1162/08997660260028683">Schraudolph,
 <em>Fast Curvature Matrix-Vector Products for Second-Order Gradient Descent</em>, Neural
 Computation 2002</a>). <code>J</code> can be
-<code>stx.jacobian(f, x)</code>, known only by its products, and <code>W</code> the Fisher metric of the
+<a class="autorefs autorefs-internal" title="            jacobian" href="../../reference/operators/#structax.operators.jacobian"><code>stx.jacobian(f, x)</code></a>, known only by its products, and <code>W</code> the Fisher metric of the
 output distribution. For softmax outputs with probabilities <span class="arithmatex">\(p\)</span> that metric is
-<code>softmax_fisher(p)</code> <span class="arithmatex">\(= \operatorname{diag}(p) - p p^\mathsf{T}\)</span>. With no matrix stored,
+<a class="autorefs autorefs-internal" title="            softmax_fisher" href="../../reference/curvature/#structax.curvature.softmax_fisher"><code>softmax_fisher(p)</code></a> <span class="arithmatex">\(= \operatorname{diag}(p) - p p^\mathsf{T}\)</span>. With no matrix stored,
 the solve is a named CG.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3154,7 +3159,7 @@ the solve is a named CG.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>OK
 </code></pre></div>
 <h2 id="empirical-fisher-and-several-right-hand-sides">Empirical Fisher and several right-hand sides<a class="headerlink" href="#empirical-fisher-and-several-right-hand-sides" title="Permanent link">&para;</a></h2>
-<p><code>empirical_fisher(U, damping=λ)</code> is <span class="arithmatex">\(U U^{\mathsf H} / m + \lambda I\)</span> for <span class="arithmatex">\(m\)</span> per-example
+<p><a class="autorefs autorefs-internal" title="            empirical_fisher" href="../../reference/curvature/#structax.curvature.empirical_fisher"><code>empirical_fisher(U, damping=λ)</code></a> is <span class="arithmatex">\(U U^{\mathsf H} / m + \lambda I\)</span> for <span class="arithmatex">\(m\)</span> per-example
 gradients in the columns of <code>U</code> (<span class="arithmatex">\(U U^\mathsf{T} / m + \lambda I\)</span> for real gradients). With <span class="arithmatex">\(m\)</span> much smaller than the dimension, the planner
 applies the Woodbury identity with one <span class="arithmatex">\(m \times m\)</span> Cholesky factor. Passing the
 directions as the columns of one right-hand side, as for influence scores
@@ -3221,11 +3226,11 @@ positive definite base to update, and a log determinant is refused when it is pl
 <a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>           limits=stx.Limits(form=90000)
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>           stx.assume(K, stx.positive_definite) with method=stx.SLQ(probes=4), key=...
 </code></pre></div>
-<p>For the exact determinant lemma, <code>stx.assume(H, stx.positive_definite)</code> on the sum does
+<p>For the exact determinant lemma, <a class="autorefs autorefs-internal" title="            assume" href="../../reference/properties/#structax.properties.assume"><code>stx.assume(H, stx.positive_definite)</code></a> on the sum does
 not help, because the rule needs
 the damping term itself to be positive definite. Write the damping as a diagonal that
 carries the promise, plus the low-rank term. <span class="arithmatex">\(G G^{\mathsf H} / m\)</span> is
-<code>stx.low_rank(G / sqrt(m))</code>:</p>
+<a class="autorefs autorefs-internal" title="            low_rank" href="../../reference/operators/#structax.operators.low_rank"><code>stx.low_rank(G / sqrt(m))</code></a>:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3255,13 +3260,13 @@ carries the promise, plus the low-rank term. <span class="arithmatex">\(G G^{\ma
 <p>The gradient is <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span>, from the same <span class="arithmatex">\(m \times m\)</span> Cholesky factor as
 the value. The promise is yours: a damping that is not positive gives <code>VIOLATED</code> and
 NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
-<code>gauss_newton</code> and <code>kfac</code> take their <code>damping</code> the same way, so a damping you
+<a class="autorefs autorefs-internal" title="            gauss_newton" href="../../reference/curvature/#structax.curvature.gauss_newton"><code>gauss_newton</code></a> and <a class="autorefs autorefs-internal" title="            kfac" href="../../reference/curvature/#structax.curvature.kfac"><code>kfac</code></a> take their <code>damping</code> the same way, so a damping you
 differentiate there also needs the sum written out. The
 <a href="../../examples/laplace-uncertainty/">Laplace uncertainty example</a> uses this form to tune
 the prior precision of a trained network, with <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span> from this
 gradient.</p>
 <h2 id="normalization-jacobians">Normalization Jacobians<a class="headerlink" href="#normalization-jacobians" title="Permanent link">&para;</a></h2>
-<p><code>layernorm_jacobian(x, eps=ε, weight=w)</code> and <code>rmsnorm_jacobian</code> are the exact Jacobians
+<p><a class="autorefs autorefs-internal" title="            layernorm_jacobian" href="../../reference/curvature/#structax.curvature.layernorm_jacobian"><code>layernorm_jacobian(x, eps=ε, weight=w)</code></a> and <a class="autorefs autorefs-internal" title="            rmsnorm_jacobian" href="../../reference/curvature/#structax.curvature.rmsnorm_jacobian"><code>rmsnorm_jacobian</code></a> are the exact Jacobians
 of layer and RMS normalization at <code>x</code>: a diagonal times the identity minus a rank-2
 (LayerNorm) or rank-1 (RMSNorm) term. They cost <span class="arithmatex">\(O(n)\)</span> to apply.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3300,33 +3305,33 @@ of layer and RMS normalization at <code>x</code>: a diagonal times the identity 
 </thead>
 <tbody>
 <tr>
-<td><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code></td>
+<td><a class="autorefs autorefs-internal" title="            factored_kfac" href="../../reference/curvature/#structax.curvature.factored_kfac"><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code></a></td>
 <td><span class="arithmatex">\((A + \alpha I) \otimes (G + \gamma I)\)</span></td>
 </tr>
 <tr>
-<td><code>softmax_jacobian(p)</code>, <code>softmax_fisher(p)</code></td>
+<td><a class="autorefs autorefs-internal" title="            softmax_jacobian" href="../../reference/curvature/#structax.curvature.softmax_jacobian"><code>softmax_jacobian(p)</code></a>, <a class="autorefs autorefs-internal" title="            softmax_fisher" href="../../reference/curvature/#structax.curvature.softmax_fisher"><code>softmax_fisher(p)</code></a></td>
 <td><span class="arithmatex">\(\operatorname{diag}(p) - p p^\mathsf{T}\)</span>, Hermitian positive semidefinite, with the ones vector in its null space</td>
 </tr>
 <tr>
-<td><code>rmsnorm_jacobian(x, eps=ε, weight=w)</code></td>
+<td><a class="autorefs autorefs-internal" title="            rmsnorm_jacobian" href="../../reference/curvature/#structax.curvature.rmsnorm_jacobian"><code>rmsnorm_jacobian(x, eps=ε, weight=w)</code></a></td>
 <td>Jacobian of <span class="arithmatex">\(w \odot x / \sqrt{\overline{x^2} + \varepsilon}\)</span></td>
 </tr>
 <tr>
-<td><code>dirichlet_fisher(α)</code></td>
+<td><a class="autorefs autorefs-internal" title="            dirichlet_fisher" href="../../reference/curvature/#structax.curvature.dirichlet_fisher"><code>dirichlet_fisher(α)</code></a></td>
 <td><span class="arithmatex">\(\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}\)</span>, positive definite for two or more concentrations</td>
 </tr>
 <tr>
-<td><code>bfgs(S, Y, scale=γ)</code></td>
+<td><a class="autorefs autorefs-internal" title="            bfgs" href="../../reference/curvature/#structax.curvature.bfgs"><code>bfgs(S, Y, scale=γ)</code></a></td>
 <td>The BFGS Hessian from <span class="arithmatex">\(m\)</span> step and gradient-change columns: <span class="arithmatex">\(\gamma I\)</span> plus an update of rank at most <span class="arithmatex">\(2m\)</span>, applied in <span class="arithmatex">\(O(nm)\)</span></td>
 </tr>
 <tr>
-<td><code>bfgs_inverse(S, Y, scale=γ)</code></td>
+<td><a class="autorefs autorefs-internal" title="            bfgs_inverse" href="../../reference/curvature/#structax.curvature.bfgs_inverse"><code>bfgs_inverse(S, Y, scale=γ)</code></a></td>
 <td>The inverse BFGS Hessian <span class="arithmatex">\(\gamma I + U V^{\mathsf T}\)</span>, the two-loop recursion as an operator</td>
 </tr>
 </tbody>
 </table>
 <p><code>softmax_fisher(p)</code> is singular. Solve with it after damping, as
-<code>H + 0.1 * stx.identity_like(H)</code>, or apply <code>stx.pinv(H, rank=len(p) - 1)</code>.</p>
+<code>H + 0.1 * stx.identity_like(H)</code>, or apply <a class="autorefs autorefs-internal" title="            pinv" href="../../reference/operators/#structax.operators.pinv"><code>stx.pinv(H, rank=len(p) - 1)</code></a>.</p>
 <p>The <a href="../../examples/second-order-training/">second-order training example</a> uses these
 builders with JAX, Flax, Equinox and PyTorch models, and the
 <a href="../../reference/curvature/">API reference</a> lists every builder.</p>
