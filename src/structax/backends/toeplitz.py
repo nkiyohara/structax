@@ -206,7 +206,12 @@ def register_toeplitz(backend, dtype_of):
             if torch
             else xp.asarray(weight, dtype=k.real(h).dtype)
         )
-        return k.sqrt(k.sum(weight[..., None, None] * k.abs(h) ** 2))
+        # Scale before squaring so a representable Frobenius norm survives in float32.
+        if not all(h.shape):
+            return k.sum(k.abs(h))
+        _, exponent = k.frexp(k.max(k.component_abs(h)))
+        unit = k.ldexp(h, -exponent)
+        return k.ldexp(k.sqrt(k.sum(weight[..., None, None] * k.abs(unit) ** 2)), exponent)
 
     def precondition(h, *, grid, method):
         # Separable averaging of all signed representatives of each periodic lag.

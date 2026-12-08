@@ -1,13 +1,15 @@
 """Equinox transformations on Structax operators and model parameters."""
 
-import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from jax.flatten_util import ravel_pytree
 
 import structax as stx
-from structax.interop import equinox as sxe
+
+eqx = pytest.importorskip("equinox")
+from structax.interop import equinox as sxe  # noqa: E402
 
 
 class Model(eqx.Module):

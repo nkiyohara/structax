@@ -68,10 +68,9 @@ def _scaled_product(values, *, exponent=0, divisor=None):
     return kernels.ldexp(fraction, exponent)
 
 
-def column_norm_product(columns, *, divisor=None):
-    """Product of column lengths with their scales kept outside the sums of squares."""
+def column_norm_product(columns, *, divisor=None, exponent=0):
+    """Product of column lengths, scaled by 2**exponent, with a shared final rescaling."""
     lengths = []
-    exponent = 0
     for array in columns:
         magnitude = kernels.component_abs(array)
         largest = (kernels.max if int(array.shape[0]) else kernels.sum)(magnitude, axis=0)

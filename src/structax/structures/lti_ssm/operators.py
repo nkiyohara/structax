@@ -5,7 +5,7 @@ need them without depending on planning rules or discretization algorithms.
 """
 
 from dataclasses import dataclass, replace
-from math import pi, prod, sqrt
+from math import frexp, pi, prod, sqrt
 
 import numpy as np
 
@@ -33,6 +33,7 @@ from ...operators import (
     Toeplitz,
     bounded,
 )
+from ...operators.expressions import column_norm_product
 from ...operators.helpers import (
     array_input,
     in_orientation,
@@ -136,12 +137,25 @@ class LTIStateSpace(Operator):
         if not hasattr(bound, "shape"):
             bound = k.add(k.zeros((), dtype="real", like=self.b), bound)
         # L · max(1, ‖A‖)^(L−1) bounds the sum of the first L powers of ‖A‖.
-        geometric = self.length * k.power(k.maximum(bound, 1), exponent=self.length - 1)
-        return (
-            geometric
-            * length(k.astype(self.b, dtype=dtype))
-            * length(k.astype(self.c, dtype=dtype))
-        ) + k.abs(_feedthrough(self, dtype))
+        width, exponent = frexp(self.length)
+        b, c = k.astype(self.b, dtype=dtype), k.astype(self.c, dtype=dtype)
+        factors = [b, c, k.ones((1,), dtype=dtype, like=b) * width]
+        max_shift = 4 * np.finfo(canonical_dtype(b)).maxexp
+        power = self.length - 1
+        base = k.maximum(bound, 1)
+        while power:
+            # Square a significand in [1, 2) and collect its binary scale separately.
+            # Beyond this exponent even two smallest subnormal channel norms cannot
+            # rescue a nonzero result. Capping the multiplier prevents integer wrap.
+            fraction, shift = k.frexp(base)
+            unit = 2 * fraction
+            exponent = exponent + (shift - 1) * min(power, max_shift)
+            if power % 2:
+                factors.append(unit[None])
+            power //= 2
+            if power:
+                base = unit * unit
+        return column_norm_product(factors, exponent=exponent) + k.abs(_feedthrough(self, dtype))
 
 
 def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None) -> Operator:

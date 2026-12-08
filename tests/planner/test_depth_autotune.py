@@ -101,25 +101,16 @@ def test_explicit_cpu_calibration(backend):
     assert hash(profile)
 
 
-def test_calibration_device_objects_and_active_default(monkeypatch):
+def test_calibration_device_objects_and_active_default():
     torch = pytest.importorskip("torch")
 
-    # Populate PyTorch's DeviceContext constructor cache before patching torch.as_tensor.
-    with torch.device("cpu"):
-        torch.as_tensor(0)
-
-    seen = []
-    original = torch.as_tensor
-
-    def capture(*args, **kwargs):
-        seen.append(kwargs["device"])
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(torch, "as_tensor", capture)
-    with torch.device("cpu"):
-        stx.calibrate_target(backend="torch", size=8, repeats=1)
-    stx.calibrate_target(backend="torch", device=torch.device("cpu"), size=8, repeats=1)
-    assert seen == [torch.device("cpu"), torch.device("cpu")]
+    # A meta default distinguishes inheritance from an explicit CPU override on CPU-only CI.
+    with torch.device("meta"):
+        default = stx.calibrate_target(backend="torch", size=8, repeats=1)
+        explicit = stx.calibrate_target(
+            backend="torch", device=torch.device("cpu"), size=8, repeats=1
+        )
+    assert (default.device, explicit.device) == ("meta", "cpu")
     with jax.default_device(jax.devices("cpu")[0]):
         profile = stx.calibrate_target(backend="jax", size=8, repeats=1)
     assert profile.device == str(jax.devices("cpu")[0])

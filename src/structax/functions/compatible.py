@@ -49,7 +49,7 @@ class _KernelShift(Operator):
     def norm_bound(self):
         # On ker(A) the eigenvalue is the shift; on its complement A is unchanged.
         bound = self.coefficient.norm_bound()
-        return None if bound is None else kernels.where(bound > 0, bound, 1)
+        return None if bound is None else kernels.where(kernels.eq(bound, 0), 1, bound)
 
     def _transform(self, adjoint):
         if adjoint:
