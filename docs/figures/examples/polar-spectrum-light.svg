@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Singular values of a gradient and of three updates built from it">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Singular values of a gradient and of three updates built from it</text>
+<text class="subtitle" x="24" y="52">A 96 × 48 gradient; the polar factor from stx.polar, the soft clip from stx.singular_value_function</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="262.4" y2="262.4"/>
+<text class="tick" x="64.0" y="266.4" text-anchor="end">10⁻³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="216.8" y2="216.8"/>
+<text class="tick" x="64.0" y="220.8" text-anchor="end">10⁻²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="171.2" y2="171.2"/>
+<text class="tick" x="64.0" y="175.2" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="125.6" y2="125.6"/>
+<text class="tick" x="64.0" y="129.6" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="205.6" x2="205.6" y1="80.0" y2="308.0"/>
+<text class="tick" x="205.6" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="339.2" x2="339.2" y1="80.0" y2="308.0"/>
+<text class="tick" x="339.2" y="326.0" text-anchor="middle">20</text>
+<line class="grid" x1="472.8" x2="472.8" y1="80.0" y2="308.0"/>
+<text class="tick" x="472.8" y="326.0" text-anchor="middle">30</text>
+<line class="grid" x1="606.4" x2="606.4" y1="80.0" y2="308.0"/>
+<text class="tick" x="606.4" y="326.0" text-anchor="middle">40</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">50</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">index of the singular value</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">singular value</text>
+<clipPath id="polar-spectrum-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#polar-spectrum-clip-0)">
+<polyline class="line s-muted" points="85.4,125.6 98.7,128.5 112.1,131.4 125.4,134.3 138.8,137.2 152.2,140.2 165.5,143.1 178.9,146.0 192.2,148.9 205.6,151.8 219.0,154.7 232.3,157.6 245.7,160.5 259.0,163.4 272.4,166.3 285.8,169.3 299.1,172.2 312.5,175.1 325.8,178.0 339.2,180.9 352.6,183.8 365.9,186.7 379.3,189.6 392.6,192.5 406.0,195.5 419.4,198.4 432.7,201.3 446.1,204.2 459.4,207.1 472.8,210.0 486.2,212.9 499.5,215.8 512.9,218.7 526.2,221.7 539.6,224.6 553.0,227.5 566.3,230.4 579.7,233.3 593.0,236.2 606.4,239.1 619.8,242.0 633.1,244.9 646.5,247.8 659.8,250.8 673.2,253.7 686.6,256.6 699.9,259.5 713.3,262.4"/>
+<polyline class="line s-orange" points="85.4,122.0 98.7,122.2 112.1,122.5 125.4,123.1 138.8,123.2 152.2,123.2 165.5,123.3 178.9,123.6 192.2,123.7 205.6,123.9 219.0,124.0 232.3,124.7 245.7,125.1 259.0,125.3 272.4,125.6 285.8,125.6 299.1,125.7 312.5,126.9 325.8,127.2 339.2,127.6 352.6,127.8 365.9,128.5 379.3,128.9 392.6,129.0 406.0,129.4 419.4,130.0 432.7,130.1 446.1,130.8 459.4,131.0 472.8,131.1 486.2,131.4 499.5,131.5 512.9,131.7 526.2,131.8 539.6,132.1 553.0,132.3 566.3,132.3 579.7,133.1 593.0,133.1 606.4,133.2 619.8,134.3 633.1,136.9 646.5,139.6 659.8,142.3 673.2,145.1 686.6,147.9 699.9,150.8 713.3,153.6"/>
+<polyline class="line s-green" points="85.4,185.9 98.7,186.0 112.1,186.2 125.4,186.4 138.8,186.6 152.2,186.9 165.5,187.2 178.9,187.5 192.2,187.9 205.6,188.3 219.0,188.8 232.3,189.4 245.7,190.0 259.0,190.7 272.4,191.5 285.8,192.3 299.1,193.3 312.5,194.3 325.8,195.5 339.2,196.7 352.6,198.1 365.9,199.6 379.3,201.1 392.6,202.8 406.0,204.6 419.4,206.5 432.7,208.5 446.1,210.5 459.4,212.7 472.8,214.9 486.2,217.2 499.5,219.6 512.9,222.0 526.2,224.5 539.6,227.1 553.0,229.7 566.3,232.3 579.7,234.9 593.0,237.6 606.4,240.4 619.8,243.1 633.1,245.9 646.5,248.7 659.8,251.5 673.2,254.3 686.6,257.1 699.9,259.9 713.3,262.8"/>
+<polyline class="line s-blue" points="85.4,125.6 98.7,125.6 112.1,125.6 125.4,125.6 138.8,125.6 152.2,125.6 165.5,125.6 178.9,125.6 192.2,125.6 205.6,125.6 219.0,125.6 232.3,125.6 245.7,125.6 259.0,125.6 272.4,125.6 285.8,125.6 299.1,125.6 312.5,125.6 325.8,125.6 339.2,125.6 352.6,125.6 365.9,125.6 379.3,125.6 392.6,125.6 406.0,125.6 419.4,125.6 432.7,125.6 446.1,125.6 459.4,125.6 472.8,125.6 486.2,125.6 499.5,125.6 512.9,125.6 526.2,125.6 539.6,125.6 553.0,125.6 566.3,125.6 579.7,125.6 593.0,125.6 606.4,125.6 619.8,125.6 633.1,125.6 646.5,125.6 659.8,125.6 673.2,125.6 686.6,125.6 699.9,125.6 713.3,125.6"/>
+</g>
+<rect class="legend-box" x="543.0" y="86.0" width="191.0" height="76.0" rx="4"/>
+<text class="legend" x="577.0" y="102.0">gradient G</text>
+<line class="line s-muted" x1="551.0" x2="569.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="577.0" y="119.0">5 Newton–Schulz steps</text>
+<line class="line s-orange" x1="551.0" x2="569.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="577.0" y="136.0">soft clip, τ = 0.05</text>
+<line class="line s-green" x1="551.0" x2="569.0" y1="132.0" y2="132.0"/>
+<text class="legend" x="577.0" y="153.0">polar factor U Vᵀ</text>
+<line class="line s-blue" x1="551.0" x2="569.0" y1="149.0" y2="149.0"/>
+</svg>

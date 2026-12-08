@@ -5,6 +5,23 @@ independent computation. Every code block runs as written; the examples that use
 PyTorch, Flax, Equinox or Lineax need the matching extra, as in
 `pip install "structax[torch]"`.
 
+## Notebooks
+
+Each notebook is a longer worked problem, run from top to bottom and checked against
+an independent computation, with figures drawn from its own results. Every one opens
+in Google Colab in one click, or downloads as a Jupyter notebook; the page and the
+notebook come from the same source.
+
+<div class="grid cards" markdown>
+
+-   **[Polar steps, Kronecker curvature and streamed recurrences](structured-optimization.md)**
+
+    *Optimization.* Orthogonalized updates through the exact polar factor and its
+    derivative, natural-gradient steps with a row-wise Kronecker Fisher against a
+    Kronecker-factored one, and a long recurrence streamed in chunks.
+
+</div>
+
 ## With your framework
 
 Each of these pages solves one task in several frameworks, in tabs. Pick your framework
