@@ -140,7 +140,56 @@ def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
     return diag(k.exp(exponent)), b * (scale[:, None] if len(b.shape) == 2 else scale)
 
 
-def van_loan_step(drift, diffusion, dt) -> tuple[Array, Array]:
+def time_scan(step, initial, arrays, *, reverse=False):
+    """One linear-work recurrence, with a compiled loop on JAX."""
+    import jax
+    from array_api_compat import array_namespace
+
+    from ...backends import backend_of
+
+    if backend_of(initial).name == "jax":
+        return jax.lax.scan(step, initial, arrays, reverse=reverse)
+    xp = array_namespace(jax.tree.leaves(initial)[0])
+    n = arrays[0].shape[0]
+    carry, rows = initial, []
+    for i in reversed(range(n)) if reverse else range(n):
+        carry, row = step(carry, tuple(a[i] for a in arrays))
+        rows.append(row)
+    if reverse:
+        rows.reverse()
+    return carry, jax.tree.map(lambda *xs: xp.stack(xs), *rows)
+
+
+def _double_covariance(pair):
+    """Compose two steps using `Structax.ControlGramians.covariance_doubling`."""
+    a, q = pair
+    q = a @ q @ k.conj(k.transpose(a)) + q
+    return a @ a, (q + k.conj(k.transpose(q))) / 2
+
+
+def _compose_doublings(pair, steps, backend):
+    if backend != "jax":
+        for _ in range(int(steps)):
+            pair = _double_covariance(pair)
+        return pair
+
+    from jax import checkpoint, lax
+
+    # Static loop bounds support reverse AD. Skip inactive groups and rematerialize
+    # active ones in the pullback. 64² covers products of finite float64 inputs.
+    def group(i, pair):
+        def active(pair):
+            def body(j, pair):
+                return lax.cond(64 * i + j < steps, _double_covariance, lambda p: p, pair)
+
+            return lax.fori_loop(0, 64, body, pair)
+
+        return lax.cond(64 * i < steps, active, lambda p: p, pair)
+
+    return lax.fori_loop(0, 64, checkpoint(group), pair)
+
+
+def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> tuple[Array, Array]:
     """Return the exact transition and integrated diffusion of a linear SDE.
 
     ``drift`` and ``diffusion`` are square arrays; diffusion is the instantaneous
@@ -154,11 +203,17 @@ def van_loan_step(drift, diffusion, dt) -> tuple[Array, Array]:
     The upper-right block is the variation-of-constants integral
     M12 = integral exp(-(dt-s) A) Q exp(s A.H) ds. Consequently F M12 is
     integral exp(s A) Q exp(s A.H) ds, which is Hermitian without projection.
-    No symmetrization, jitter, or division by dt is used, including at dt=0.
+    With scaling="auto", stiff steps are evaluated on a shorter interval, then
+    composed by covariance doubling. scaling="none" evaluates the original block
+    exponential. Small intervals retain the literal Van Loan product.
     """
-    from ...backends import canonical_dtype
+    from array_api_compat import array_namespace
+
+    from ...backends import backend_of, canonical_dtype
     from ...kernels.semisep_mimo import semisep_matrix_exponential
 
+    if scaling not in ("auto", "none"):
+        raise ValueError("scaling must be 'auto' or 'none'")
     drift, diffusion = array_input(drift, 2), array_input(diffusion, 2)
     n = drift.shape[0]
     if not n or drift.shape != (n, n) or diffusion.shape != (n, n):
@@ -171,30 +226,62 @@ def van_loan_step(drift, diffusion, dt) -> tuple[Array, Array]:
     if dtype.kind not in "fc":
         dtype = np.dtype("float64")
     drift, diffusion = k.astype(drift, dtype=dtype), k.astype(diffusion, dtype=dtype)
-    top = k.concatenate((-drift, diffusion), axis=1)
-    bottom = k.concatenate(
-        (k.zeros((n, n), dtype=dtype, like=drift), k.conj(k.transpose(drift))), axis=1
-    )
-    generator = k.concatenate((top, bottom))
+    xp = array_namespace(drift)
+    backend = backend_of(drift).name
+    if scaling == "auto":
+        magnitude = xp.max(xp.abs(drift))
+        unit = xp.where(magnitude > 0, magnitude, 1)
+        row_norm = xp.max(xp.sum(xp.abs(drift / unit), axis=1))
+        log_norm = xp.log2(unit) + xp.log2(xp.where(row_norm > 0, row_norm, 1))
+        max_diffusion = xp.max(xp.abs(diffusion))
+
     if len(dt.shape) == 1 and not dt.shape[0]:
         empty = k.zeros((0, n, n), dtype=dtype, like=drift)
         return empty, empty
 
     def step(interval):
-        exponential = semisep_matrix_exponential(k.astype(interval, dtype=dtype) * generator)
+        h = interval
+        amplitude = 1
+        if scaling == "auto":
+            # Size the drift step in logarithms: ||F|| * dt can overflow even
+            # when exp(F dt) and the covariance are both representable.
+            log_dt = xp.log2(xp.where(xp.abs(interval) > 0, xp.abs(interval), 1))
+            exponent = xp.ceil(xp.maximum(0, log_norm + log_dt))
+            steps = xp.astype(
+                xp.where((magnitude > 0) & (interval != 0) & xp.isfinite(exponent), exponent, 0),
+                xp.int32,
+            )
+            half = steps // 2
+            h = interval * xp.exp2(-xp.astype(half, xp.real(drift).dtype))
+            h = h * xp.exp2(-xp.astype(steps - half, xp.real(drift).dtype))
+            # Balance the off-diagonal block separately. Its scale is linear
+            # in the answer, including for weak drift over very long intervals.
+            load = xp.abs(h) * max_diffusion
+            exponent = xp.minimum(
+                np.finfo(dtype).maxexp - 1, xp.ceil(xp.log2(xp.maximum(load / 4, 1)))
+            )
+            amplitude = xp.exp2(exponent)
+        top = k.concatenate((-drift, diffusion / amplitude), axis=1)
+        bottom = k.concatenate(
+            (k.zeros((n, n), dtype=dtype, like=drift), k.conj(k.transpose(drift))), axis=1
+        )
+        exponential = semisep_matrix_exponential(
+            k.astype(h, dtype=dtype) * k.concatenate((top, bottom))
+        )
         transition = k.conj(k.transpose(exponential[n:, n:]))
         covariance = k.matmul(transition, exponential[:n, n:])
+        if scaling == "auto":
+            transition, covariance = _compose_doublings((transition, covariance), steps, backend)
+            covariance = covariance * amplitude
         valid = k.isfinite(interval) & (interval >= 0)
         return tuple(k.where(valid, value, float("nan")) for value in (transition, covariance))
 
     if not len(dt.shape):
         return step(dt)
     # Native batching keeps JAX's compiled program independent of the interval count.
-    from ...backends import backend_of
+    if backend == "jax":
+        from jax import lax
 
-    if backend_of(drift).name == "jax":
-        from jax import vmap
-
-        return vmap(step)(dt)
+        return lax.map(step, dt)
     rows = [step(dt[i]) for i in range(dt.shape[0])]
     return tuple(k.concatenate(tuple(row[j][None] for row in rows)) for j in (0, 1))

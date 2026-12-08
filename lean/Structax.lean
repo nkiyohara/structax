@@ -10,6 +10,7 @@ public import Structax.BlockToeplitz
 public import Structax.Boundary
 public import Structax.Closure
 public import Structax.ConditionNumber
+public import Structax.ControlGramians
 public import Structax.Dense
 public import Structax.Derivatives
 public import Structax.Diagonal
