@@ -330,8 +330,11 @@ def test_normalization_and_declared_units():
     assert same(a @ sx.identity(2), a)
     assert same(a + Zero((2, 2)), a)
     weighted = a - 2 * a + a
-    assert isinstance(weighted, Sum)
-    assert weighted.weights == (1, -2, 1) and len(weighted.terms) == 3
+    assert isinstance(weighted, Zero)
+    assert weighted.shape == a.shape and weighted.dtype == a.dtype
+    distinct_sum = a - 2 * a.T + a
+    assert isinstance(distinct_sum, Sum)
+    assert distinct_sum.weights == (2, -2) and len(distinct_sum.terms) == 2
     promised = sx.assume(a + a.H, sx.hermitian)
     assert promised.H is promised
     assert (promised + a).terms[0] is promised
@@ -439,10 +442,13 @@ def test_triangular_solve_and_determinant_use_only_selected_entries(unit):
 
 def test_dynamic_weight_aliases_and_scalar_promotion():
     a = sx.diag(np.ones(2, dtype=np.float32))
+    b = sx.diag(np.arange(1.0, 3.0, dtype=np.float32))
     assert (a + a).dtype == np.float32
     weight = np.array(0.75, np.float32)
-    structure, arrays = split(weight * a + weight * a)
-    assert len(arrays) == 2 and arrays[0] is weight
+    coalesced_structure, coalesced_arrays = split(weight * a + weight * a)
+    assert len(coalesced_arrays) == 2 and np.allclose(coalesced_arrays[0], 1.5)
+    structure, arrays = split(weight * a + weight * b)
+    assert len(arrays) == 3 and arrays[0] is weight
     assert structure.tree.weights[0] is structure.tree.weights[1]
 
 
@@ -1237,6 +1243,8 @@ def test_bound_availability_for_every_operator_kind():
         bounded,
     )
     from structax.structures.block_banded import BandedQ
+    from structax.structures.semiseparable import SemiseparableQR
+    from structax.structures.sparse_direct import SparseQR
     from structax.structures.sparse_direct.factor import _SparsePermutation
     from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
     from structax.structures.tiled import _PeriodicSpectrum
@@ -1300,6 +1308,40 @@ def test_bound_availability_for_every_operator_kind():
         ),
         lu,
         ToeplitzLevinson(entries, entries),
+        sx.block_toeplitz(np.eye(2)[None, :, :]),
+        sx.block_circulant(np.eye(2)[None, :, :]),
+        sx.bccb(np.ones((2, 2))),
+        sx.bttb(np.ones((3, 3)), shape=(2, 2)),
+        sx.block_causal_ssm(
+            np.zeros((1, 1, 1)),
+            np.ones((2, 1, 1)),
+            np.ones((2, 1, 1)),
+            np.ones((2, 1, 1)),
+        ),
+        SemiseparableQR(
+            sx.semiseparable(entries, entries[:, None], entries[:, None]),
+            np.eye(3),
+            np.ones((2, 1)),
+            np.zeros((2, 1)),
+            1,
+        ),
+        sx.factor(
+            sx.assume(
+                sx.hss(
+                    (2 * np.eye(2), 2 * np.eye(2)),
+                    (np.ones((2, 1)) * 0.1, np.ones((2, 1)) * 0.1),
+                    b_generators=((np.array([[0.1]]),),),
+                ),
+                sx.positive_definite,
+            ),
+            limits=sx.Limits(form=4),
+        ).form.factors[0],
+        SparseQR(
+            np.ones(3),
+            np.zeros(0),
+            np.zeros(0),
+            sx.analyze_sparse_qr(sx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3))),
+        ),
         sx.fourier(3),
         sx.sine(3),
         sx.cosine(3),
@@ -1327,7 +1369,11 @@ def test_bound_availability_for_every_operator_kind():
 
     def concrete_kinds(base):
         for kind in base.__subclasses__():
-            if kind.__module__.startswith("structax.") and kind.shape is not Operator.shape:
+            if (
+                kind.__module__.startswith("structax.")
+                and not kind.__module__.startswith("structax.interop.")
+                and kind.shape is not Operator.shape
+            ):
                 yield kind
             yield from concrete_kinds(kind)
 

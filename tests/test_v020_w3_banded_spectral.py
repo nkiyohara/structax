@@ -14,10 +14,9 @@ from structax.kernels.banded_spectral import (
     block_cyclic_solve,
 )
 from structax.kernels.declare import describe
-from structax.rules.banded_spectral import banded_spectral_rules
 from structax.structures.block_banded import block_banded, block_tridiagonal, inverse_blocks
 
-RULES = sx.rules.default_rules.extend(*banded_spectral_rules)
+RULES = sx.rules.default_rules
 PARALLEL = sx.TargetProfile(
     "parallel", flops_per_second=1e15, bytes_per_second=1e15, depth_seconds=1
 )
@@ -145,7 +144,7 @@ def test_scalar_reblocking_and_spectrum(backend, width):
     np.testing.assert_allclose(host(ld), np.linalg.slogdet(a)[1], atol=2e-12)
     values, _ = result(sx.eigvals(op))
     np.testing.assert_allclose(host(values), np.linalg.eigvalsh(a), atol=2e-12)
-    (values, basis), _ = result(sx.eigenpairs(op))
+    (values, basis), _ = result(sx.eigenpairs(op), form=n * n)
     values, basis = host(values), host(basis)
     np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=2e-12)
     np.testing.assert_allclose(a @ basis, basis * values, atol=2e-12)
@@ -199,13 +198,14 @@ def test_deflated_secular(backend, rho, rank):
     u[2] = 0
     dense = np.diag(d) + rho * u @ u.conj().T
     update = sx.dense(convert(u))
-    op = sx.assume(sx.diag(convert(d)) + rho * (update @ update.H), sx.hermitian)
-    values, _ = result(sx.eigvals(op))
-    np.testing.assert_allclose(host(values), np.linalg.eigvalsh(dense), atol=3e-12)
-    (values, basis), _ = result(sx.eigenpairs(op))
-    values, basis = host(values), host(basis)
-    np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=3e-12)
-    np.testing.assert_allclose(dense @ basis, basis * values, atol=3e-12)
+    for weight in (rho, convert(np.array(rho))) if rho == 0.0 else (rho,):
+        op = sx.assume(sx.diag(convert(d)) + weight * (update @ update.H), sx.hermitian)
+        values, _ = result(sx.eigvals(op))
+        np.testing.assert_allclose(host(values), np.linalg.eigvalsh(dense), atol=3e-12)
+        (values, basis), _ = result(sx.eigenpairs(op), form=n * n)
+        values, basis = host(values), host(basis)
+        np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=3e-12)
+        np.testing.assert_allclose(dense @ basis, basis * values, atol=3e-12)
 
 
 def test_rectangular_qr_and_rank_failure(backend):
@@ -327,7 +327,7 @@ def test_spectral_precision(backend, dtype):
         ((d.astype(dtype), edge, edge.conj()), (0, -1, 1)),
     ]:
         a = sx.banded(tuple(map(convert, bands)), offsets, sx.hermitian)
-        (values, basis), _ = result(sx.eigenpairs(a))
+        (values, basis), _ = result(sx.eigenpairs(a), form=25)
         assert host(basis).dtype == dtype
         assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
         np.testing.assert_allclose(host(basis).conj().T @ host(basis), np.eye(5), atol=2e-5)
@@ -335,7 +335,7 @@ def test_spectral_precision(backend, dtype):
     update = sx.dense(convert(np.ones((5, 1), dtype=dtype) * 0.2))
     a = sx.assume(sx.diag(convert(d.astype(dtype))) + update @ update.H, sx.hermitian)
     values, _ = result(sx.eigvals(a))
-    (paired_values, basis), _ = result(sx.eigenpairs(a))
+    (paired_values, basis), _ = result(sx.eigenpairs(a), form=25)
     assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
     assert host(basis).dtype == dtype
     np.testing.assert_allclose(host(values), host(paired_values), atol=2e-5)

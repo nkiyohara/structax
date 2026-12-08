@@ -65,8 +65,9 @@ def test_assembly_carries_measurements_and_api_explains_limits(resource):
 
 
 def test_column_loop_limit_is_structured_and_keeps_its_remedy():
-    a = sx.toeplitz(np.exp(-np.arange(5.0)), sx.positive_definite)
-    query = sx.diagonal(sx.inv(a))
+    values = np.arange(2.0, 7.0)
+    a = sx.linear(lambda x, d: d * x, (5, 5), values.dtype, sx.positive_definite, inputs=(values,))
+    query = sx.diagonal(a)
     plan = sx.plan(query)
     limited = replace(plan.graph, limits=sx.Limits(column_loops=0))
     with pytest.raises(LimitExceeded) as signal:

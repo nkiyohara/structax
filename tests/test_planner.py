@@ -121,22 +121,24 @@ def test_rewrite_choice_labels_name_the_chosen_factor_and_each_failed_choice():
 
 
 def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
-    u = np.arange(1.0, 6.0)[:, None] / 5
-    update = sx.low_rank(u)
-    matrix = sx.identity(5) + 2 * update - 0.1 * update
+    u1 = np.arange(1.0, 6.0)[:, None] / 5
+    u2 = np.arange(5.0, 0.0, -1.0)[:, None] / 5
+    matrix = sx.identity(5) + 2 * sx.low_rank(u1) - 0.1 * sx.low_rank(u2)
     query = sx.logdet(matrix)
     plan = sx.plan(query, limits=sx.Limits(form=1))
     root, _ = plan.graph.roots[0]
     step = plan.choice[root]
     assert step.rule is closure.logdet_lowrank_update
-    assert "logdet_lowrank_update  (K)  [update K.terms[1] or K.terms[2]]" in plan.explain()
+    assert "logdet_lowrank_update  (K)  [update K.terms[2]]" in plan.explain()
     base, core = step.needs
     assert base.query is LogDet and core.query is LogDet
     assert base.operator.read().weights == (1, 2)
     assert core.operator.read().shape == (1, 1)
     result = plan(query)
     assert result.ok
-    np.testing.assert_allclose(result.value, np.linalg.slogdet(np.eye(5) + 1.9 * u @ u.T)[1])
+    np.testing.assert_allclose(
+        result.value, np.linalg.slogdet(np.eye(5) + 2 * u1 @ u1.T - 0.1 * u2 @ u2.T)[1]
+    )
 
 
 def test_truncation_checks_small_kept_directions_in_the_original_residual():

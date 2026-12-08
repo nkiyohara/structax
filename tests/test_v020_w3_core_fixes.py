@@ -10,7 +10,7 @@ from structax.operators import Sum, Zero, same
 from structax.rules import protocols
 
 jax.config.update("jax_enable_x64", True)
-RULES = sx.rules.default_rules.extend(*protocols.rules)
+RULES = sx.rules.default_rules
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])

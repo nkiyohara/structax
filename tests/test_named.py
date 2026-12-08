@@ -31,6 +31,12 @@ def test_inverse_quadratic_offers_the_solvers_that_work_without_forming():
         "sx.quad(inv(K), y, method=sx.CG())",
         "sx.quad(inv(K), y, method=sx.MINRES())",
         "sx.quad(inv(K), y, method=sx.GMRES())",
+        "sx.quad(inv(K), y, method=sx.BiCGSTAB())",
+        "sx.quad(inv(K), y, method=sx.Chebyshev())",
+        "sx.quad(inv(K), y, method=sx.FlexibleCG())",
+        "sx.quad(inv(K), y, method=sx.FlexibleGMRES())",
+        "sx.quad(inv(K), y, method=sx.BlockCG())",
+        "sx.quad(inv(K), y, method=sx.BlockGMRES())",
     }
 
 
@@ -826,7 +832,7 @@ def test_estimators_reject_unknown_solve_specifications_on_construction(method):
 
 @pytest.mark.parametrize(
     "method,setting",
-    [(sx.CG, 1), (sx.GMRES, sx.Nystrom(1)), (sx.LOBPCG, "typo"), (sx.Approx, object())],
+    [(sx.CG, 1), (sx.GMRES, "typo"), (sx.LOBPCG, "typo"), (sx.Approx, object())],
 )
 def test_methods_reject_invalid_preconditioners_on_construction(method, setting):
     with pytest.raises(ValueError, match="preconditioner"):

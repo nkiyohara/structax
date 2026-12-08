@@ -27,7 +27,17 @@ from ..ir import ask, check, guard
 from ..ir.trace import current
 from ..limits import Limits
 from ..methods import Nystrom, PivotedCholesky
-from ..operators import Operator, Sum, Toeplitz, circulant, dense, diag, identity, inv
+from ..operators import (
+    Circulant,
+    Operator,
+    Sum,
+    Toeplitz,
+    circulant,
+    dense,
+    diag,
+    identity,
+    inv,
+)
 from ..preconditioning import (
     block_jacobi_preconditioner,
     ic0_preconditioner,
@@ -317,9 +327,9 @@ def choose(
             estimate = estimated_work(a, factory, count, limits)[0] if ranked else 0
             trials.append((estimate, factory, None))
     if ranked:
-        # Prefix candidates are ranked individually. Stable ties retain the
-        # canonical structural grouping established by _ordered_terms.
-        trials.sort(key=lambda trial: (trial[0], trial[1].__name__))
+        # Rank structured preconditioners ahead of scalar diagonal fallback, then by
+        # estimated work. Stable ties retain the canonical structural grouping.
+        trials.sort(key=lambda trial: (1 if trial[1] is jacobi else 0, trial[0], trial[1].__name__))
     for _, factory, candidate in trials:
         if candidate is None:
             candidate = factory(a, source_properties=source_properties)
@@ -339,6 +349,8 @@ def estimated_work(a, factory, iterations, limits):
     """
     n = int(a.shape[0])
     if factory is jacobi:
+        if isinstance(a, (Toeplitz, Circulant)):
+            return float("inf"), factory.__name__
         setup, step, storage, instructions = _diagonal_work(a) + n, n, n, 3
     elif factory is chan and isinstance(a, Toeplitz):
         setup, step, storage, instructions = (

@@ -159,6 +159,7 @@ class Rule:
     proof: str | None = None
     reference: str | None = None
     batchable: bool = False
+    forms_matrix: bool = False
     holds_forms: bool = True
     via: Callable[[Query], Query | None] | None = None
 
@@ -216,6 +217,7 @@ def factorization(
     forms: Callable[..., Any] | None = None,
     fallback_for: Rule | None = None,
     verifies: tuple[Property, ...] = (),
+    forms_matrix: bool = False,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
@@ -245,6 +247,7 @@ def factorization(
         forms=forms,
         fallback_for=fallback_for,
         verifies=verifies,
+        forms_matrix=forms_matrix,
         proof=proof,
         reference=reference,
     )

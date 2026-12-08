@@ -64,7 +64,18 @@ def test_no_cross_package_private_imports():
 def test_public_exports():
     operators = import_module(PACKAGE + ".operators")
     rule_module = import_module(PACKAGE + ".rules")
-    exports = {"HODLR", "HSS", "HODLRFactor", "HSSULV", "hodlr", "hss", "rules"}
+    exports = {
+        "HODLR",
+        "HSS",
+        "HODLRFactor",
+        "HSSRoot",
+        "HSSULV",
+        "hodlr",
+        "hodlr_compress",
+        "hss",
+        "hss_compress",
+        "rules",
+    }
     assert set(hierarchical.__all__) == exports
     for name in exports:
         value = getattr(hierarchical, name)
@@ -106,7 +117,11 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
             rhs = rhs + 0.3j
         queries = (sx.solve(operator, rhs), sx.logdet(operator), sx.slogdet(operator))
         planned = sx.plan(queries, limits=sx.Limits(form=0))
-        assert ("hodlr_cholesky" if kind == "hodlr" else "hss_ulv") in planned.explain()
+        assert (
+            "hodlr_cholesky" in planned.explain()
+            if kind == "hodlr"
+            else ("hss_cholesky" in planned.explain() or "hss_ulv" in planned.explain())
+        )
         solution, logdet, slogdet = planned(queries)
         assert all(np.all(answer.ok) for answer in (solution, logdet, slogdet))
         np.testing.assert_allclose(

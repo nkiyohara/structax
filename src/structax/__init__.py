@@ -148,6 +148,8 @@ from .queries import (
     apply,
     diagonal,
     eigvals,
+    entries,
+    inertia,
     logabsdet,
     logdet,
     lstsq,
@@ -163,6 +165,12 @@ from .queries import (
 )
 from .rules import Rules
 from .rules.condition import cond, rcond
+from .rules.factor_updates import (
+    downdate_cholesky,
+    update_cholesky,
+    update_factor,
+    update_qr,
+)
 from .rules.randnla import (
     cur_decomposition,
     interpolative_decomposition,
@@ -184,17 +192,24 @@ from .structures.block_banded import (
     block_bidiagonal,
     block_tridiagonal,
     bordered_block_banded,
+    inverse_blocks,
     periodic_block_tridiagonal,
 )
 from .structures.displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
-from .structures.hierarchical import hodlr, hss
+from .structures.hierarchical import hodlr, hodlr_compress, hss, hss_compress
 from .structures.lti_ssm import bilinear_step, lti_ssm, zoh_step
-from .structures.semiseparable import causal_ssm, semiseparable, semiseparable_triangular
+from .structures.semiseparable import (
+    block_causal_ssm,
+    causal_ssm,
+    semiseparable,
+    semiseparable_triangular,
+)
 from .structures.sparse_direct import (
     SparseAnalysis,
     SparseOrdering,
+    SparseQRAnalysis,
     analyze_sparse,
-    inertia,
+    analyze_sparse_qr,
     selected_inverse_entries,
     sparse_cholesky_update,
     sparse_inverse_block,
@@ -208,6 +223,14 @@ from .structures.tensor_train import (
     tensor_train_vector,
 )
 from .structures.tiled import convolve, tiled_kernel
+from .structures.toeplitz import (
+    CirculantEmbedding,
+    bccb,
+    bccb_preconditioner,
+    block_circulant,
+    block_toeplitz,
+    bttb,
+)
 
 # Package initialization also runs for "from structax.rules import default_rules".
 # Bind the public extension collection only after the API has assembled it.
@@ -235,6 +258,8 @@ __all__ = [
     "positive",
     "SparseAnalysis",
     "SparseOrdering",
+    "SparseQRAnalysis",
+    "analyze_sparse_qr",
     "dense",
     "diag",
     "identity",
@@ -264,14 +289,21 @@ __all__ = [
     "periodic_block_tridiagonal",
     "semiseparable",
     "semiseparable_triangular",
+    "block_causal_ssm",
     "causal_ssm",
     "lti_ssm",
     "bilinear_step",
     "zoh_step",
     "hodlr",
     "hss",
+    "hodlr_compress",
+    "hss_compress",
     "cauchy_like",
     "toeplitz_to_cauchy_like",
+    "bccb",
+    "bttb",
+    "block_circulant",
+    "block_toeplitz",
     "block",
     "block_diag",
     "circulant",
@@ -321,8 +353,10 @@ __all__ = [
     "positive_definite",
     # Queries
     "Query",
+    "entries",
     "cond",
     "rcond",
+    "inverse_blocks",
     "norm",
     "root",
     "apply",
@@ -371,6 +405,7 @@ __all__ = [
     "Arnoldi",
     "ADI",
     "CyclicReduction",
+    "CirculantEmbedding",
     "GraphProbing",
     "Nystrom",
     "PivotedCholesky",
@@ -384,7 +419,12 @@ __all__ = [
     "cur_decomposition",
     "strang_preconditioner",
     "chan_preconditioner",
+    "bccb_preconditioner",
     "block_schur_preconditioner",
+    "update_cholesky",
+    "downdate_cholesky",
+    "update_qr",
+    "update_factor",
     "adaptive_nystrom",
     "lazy_nystrom",
     "color_graph",

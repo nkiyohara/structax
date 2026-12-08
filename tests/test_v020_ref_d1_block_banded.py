@@ -30,6 +30,14 @@ PACKAGE = "structax.structures.block_banded"
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / "src/structax/structures/block_banded"
 RULE_NAMES = (
+    "selected_inverse_entries",
+    "inverse_blocks_tangent",
+    "inverse_blocks_pullback",
+    "selected_inverse_blocks",
+    "solve_block_cyclic_auto",
+    "slogdet_block_cyclic",
+    "logdet_block_cyclic",
+    "selected_inverse_block_cyclic",
     "diagonal_block_bidiagonal",
     "trace_block_bidiagonal",
     "diagonal_inv_block_bidiagonal",
@@ -116,8 +124,10 @@ def test_exports_and_rule_inventory_are_preserved():
     assert rules is import_module(f"{PACKAGE}.rules").rules
     assert tuple(rule.name for rule in rules) == RULE_NAMES
     assert Counter(rule.kind for rule in rules) == {
-        "reduction": 16,
+        "reduction": 22,
         "factorization": 11,
+        "tangent": 1,
+        "derivative": 1,
         "rewrite": 1,
     }
     assert all(rule in sx.default_rules for rule in rules)

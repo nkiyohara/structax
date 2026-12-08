@@ -234,10 +234,10 @@ WAVE_FIVE = {
     "Structax.Hierarchical.hodlr_cholesky",
     "Structax.Hierarchical.hodlr_root_det",
     "Structax.Hierarchical.hodlr_root_solve",
-    "Structax.Hierarchical.hss_logdet",
-    "Structax.Hierarchical.hss_ulv",
-    "Structax.Hierarchical.hss_ulv_det",
-    "Structax.Hierarchical.hss_ulv_solve",
+    "Structax.HierarchicalSelected.hss_root",
+    "Structax.HierarchicalSelected.hss_root_det",
+    "Structax.HierarchicalSelected.hss_root_solve",
+    "Structax.HierarchicalSelected.nested_factor",
     "Structax.Hierarchical.trace",
 }
 
@@ -295,7 +295,7 @@ SSM_WAVE = {
 WAVE_SIX = {
     "Structax.AlgebraExtra.unitary_cancel",
     "Structax.AlgebraExtra.unitary_shift",
-    "Structax.AlgebraExtra.exp_kronecker_sum",
+    "Structax.KronMulti.exponential",
     "Structax.AlgebraExtra.subsample_circulant",
     "Structax.AlgebraExtra.periodic_fourier_blocks",
     "Structax.AlgebraExtra.lowrank_inverse_complement",
@@ -352,7 +352,7 @@ def test_the_library_declares_the_wave_five_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 375
+    assert len(lean().theorems(LEAN)) == 445
 
 
 MATHLIB_PROOFS = {
@@ -371,7 +371,7 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 526
+    assert len(rules) == 622
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [
@@ -851,7 +851,7 @@ def test_lean_checks_every_rule_reference(lean_library, tmp_path):
 @pytest.mark.slow
 def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
     names = sorted(lean().theorems(LEAN))
-    assert len(names) == 375
+    assert len(names) == 445
     assert WAVES_TWO_TO_FOUR <= set(names)
     source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
     generated = lean().Proof((), (), source)

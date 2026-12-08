@@ -220,7 +220,7 @@ def test_unwrap_checkify_jit_and_export():
     with pytest.raises(checkify.JaxRuntimeError, match="query/guard"):
         err.throw()
     with pytest.raises(RuntimeError, match="concrete status"):
-        jax.jit(lambda code: Result(7.0, code, Diagnostics()).unwrap())(jnp.int32(0))
+        jax.jit(lambda code: Result(7.0, code, Diagnostics()).unwrap(mode="raise"))(jnp.int32(0))
     # Export a functionalized check, which has no host callback effect.
     from jax import export
 

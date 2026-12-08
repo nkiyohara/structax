@@ -106,8 +106,12 @@ def test_stack_cutoff_and_rank_are_global(options):
         np.testing.assert_allclose(
             sx.compute(query, rules=RULES, limits=sx.Limits(form=8)).unwrap(), [1.0, 0.0]
         )
-    with pytest.raises(sx.PlanningError):
-        sx.plan(query, rules=RULES, limits=sx.Limits(form=2))
+    if "rank" in options:
+        assert not sx.compute(query, rules=RULES, limits=sx.Limits(form=2)).ok
+    else:
+        np.testing.assert_allclose(
+            sx.compute(query, rules=RULES, limits=sx.Limits(form=2)).unwrap(), [1.0, 0.0]
+        )
 
 
 def _coupled_design(complex_values, stacked, deficient=None):

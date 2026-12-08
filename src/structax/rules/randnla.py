@@ -23,7 +23,6 @@ from .named import (
     diagonal_xdiag,
     exchangeable_samples,
     exchangeable_sketch,
-    logdet_slq,
     operator_product,
     sign_probes,
     trace_hutchinson,
@@ -264,6 +263,8 @@ def trace_log_slq(a: Applied, method: SLQ, key: Array) -> Array:
     """Estimate tr(log A) with the same quadrature as logdet(A)."""
     if a.function.name != "log":
         raise Unsupported("this SLQ trace rule requires log(A)")
+    if method.solve is None and method.derivative == "quadrature":
+        raise Unsupported("default SLQ trace(log(A)) uses trace_function_slq")
     return ask(LogDet(operator=a.operand, method=method, key=key))
 
 
@@ -311,7 +312,7 @@ def _slq_groups(queries, identify):
 
 @fusion(
     _slq_groups,
-    producers=(logdet_slq, trace_log_slq),
+    producers=(),
     when=positive_definite,
     proof="Structax.Spectral.logdet_slq",
     reference="Ubaru, Chen and Saad (2017), stochastic Lanczos quadrature",

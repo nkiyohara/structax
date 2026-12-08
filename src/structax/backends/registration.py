@@ -3,9 +3,15 @@
 from functools import partial
 
 from .adi import register_adi
+from .banded_spectral import register_banded_spectral
 from .core_solve import register_core_solve
 from .displacement import register_displacement
+from .factor_updates import register_factor_updates
+from .hierarchical import register_hierarchical
+from .kron_multi import register_kron_multi
 from .scans import register_scans
+from .semisep_mimo import register_semisep_mimo
+from .toeplitz import register_toeplitz
 
 
 def initialize_kernels(backend, krylov, dtype_of, *, scan):
@@ -31,3 +37,9 @@ def initialize_kernels(backend, krylov, dtype_of, *, scan):
     register_displacement(backend, dtype_of)
     register_core_solve(backend, dtype_of)
     register_adi(backend)
+    register_toeplitz(backend, dtype_of)
+    register_banded_spectral(backend, dtype_of)
+    register_semisep_mimo(backend, dtype_of)
+    register_hierarchical(backend, dtype_of)
+    register_factor_updates(backend, dtype_of)
+    register_kron_multi(backend, dtype_of)

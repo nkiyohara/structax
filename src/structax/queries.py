@@ -6,7 +6,8 @@ A query is lazy. `sx.logdet(K)` is the statement "the log determinant of K", and
 A solve is an application of `inv(K)`, and `diagonal(inv(K))` gives the inverse diagonal.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from math import isfinite
 from operator import index
 from typing import Any, Literal
 
@@ -16,7 +17,7 @@ from .backends import arithmetic_dtype, canonical_dtype, working_dtype
 from .fields import Structured, key_field, static
 from .methods import Approx, Method
 from .operators import Component, Leaf, Operator, Sum, inv
-from .operators.helpers import spectral_rank
+from .operators.helpers import array_input, spectral_rank
 from .properties import Property, hermitian
 
 Array = Any
@@ -35,21 +36,21 @@ class Query(Structured):
 
     def __repr__(self):
         parts = [repr(self.operator)]
-        for field in fields(self):
-            if field.name == "operator":
+        for item in fields(self):
+            if item.name == "operator":
                 continue
-            value = getattr(self, field.name)
+            value = getattr(self, item.name)
             if value is None:
                 continue
             if isinstance(value, Method):
                 text = value.describe()
             elif hasattr(value, "shape") and hasattr(value, "dtype"):
                 text = f"{tuple(value.shape)} {canonical_dtype(value)}"
-            elif value == field.default:
+            elif value == item.default:
                 continue
             else:
                 text = repr(value)
-            parts.append(f"{field.name}={text}")
+            parts.append(f"{item.name}={text}")
         return f"{type(self).__name__}({', '.join(parts)})"
 
     __array_priority__ = 1000
@@ -496,3 +497,54 @@ def root(a: Operator, *, method: Method | None = None) -> Root:
     """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
     is_square(a)
     return Root(operator=a, method=method)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class Entries(Query):
+    """Paired indexed entries, with runtime bounds checks (no negative indexing)."""
+
+    rows: Array = field(metadata={"coordinate": lambda q: q.operator.shape[0]})
+    cols: Array = field(metadata={"coordinate": lambda q: q.operator.shape[1]})
+
+    def result(self, properties):
+        return self.rows.shape, entry_dtype(self.operator)
+
+
+def entries(a: Operator, rows, cols) -> Entries:
+    """Ask for ``a[rows[i], cols[i]]`` without forming the full matrix.
+
+    Indices are equally sized integer vectors. Out-of-bounds indices return
+    ``VIOLATED`` at execution, including under compilation. Repeats are allowed.
+    Structured rules read stored entries; the fallback applies individual selected
+    basis vectors and obeys the plan's resource limits.
+    """
+    rows, cols = (array_input(x, 1, entries=False) for x in (rows, cols))
+    if any(canonical_dtype(x).kind not in "iu" for x in (rows, cols)):
+        raise TypeError("entries needs integer index vectors")
+    if rows.shape != cols.shape:
+        raise ValueError("entries needs equally sized row and column vectors")
+    return Entries(operator=a, rows=rows, cols=cols)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class Inertia(Query):
+    """Counts (positive, negative, zero), using an absolute eigenvalue cutoff."""
+
+    atol: float = static(default=0.0)
+
+    def result(self, properties):
+        return (3,), "index"
+
+
+def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
+    """Count Hermitian eigenvalues above ``atol``, below ``-atol``, and between.
+
+    The default zero cutoff admits congruence, scaling and Kronecker sign rules.
+    A positive cutoff uses spectral evaluation where these identities do not
+    preserve eigenvalue magnitudes. Dense spectral work remains subject to Limits.
+    """
+    if a.shape[0] != a.shape[1]:
+        raise ValueError("inertia requires a square operator")
+    if not isinstance(atol, (int, float)) or not isfinite(atol) or atol < 0:
+        raise ValueError("atol must be a finite nonnegative literal")
+    return Inertia(operator=a, atol=float(atol))

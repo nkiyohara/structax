@@ -701,6 +701,10 @@ class _Search:
                     matching[rule] = ()
                     if (
                         self._matches(rule, operator)
+                        and not (
+                            rule.forms_matrix
+                            and self._oversized(goal, rule, operator, shapes.dense)
+                        )
                         and self._promises(goal, rule, operator)
                         and not available(rule.fallback_for)
                     ):
@@ -882,6 +886,9 @@ class _Search:
 
         if isinstance(query, ResidualAction):
             yield from trials(original_action, query)
+            for rule in self.rules.reductions_for(ResidualAction):
+                if rule.query is ResidualAction:
+                    yield from trials(rule, query)
             return
 
         method_kind = type(query.method) if query.method is not None else None

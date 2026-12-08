@@ -81,7 +81,7 @@ def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it():
     explained = plan.explain()
     assert "conjugate_gradients" in explained
     assert "sx.CG(rtol=1e-06)" in explained
-    assert "preconditioner: Sum (leading_terms)" in explained
+    assert "preconditioner: Kronecker (leading_terms)" in explained
     with sx.inspect() as report:
         answer = sx.compute(query, limits=no_form)
     assert report.plans == (plan,)

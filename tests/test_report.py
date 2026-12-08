@@ -155,7 +155,13 @@ def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
     query = sx.trace(sx.inv(operator), method=sx.HutchPP(12), key=jax.random.key(3))
     with pytest.raises(sx.PlanningError) as missing:
         sx.plan(query, limits=sx.Limits(form=0))
-    assert "method=sx.HutchPP(probes=12, solve=sx.GMRES())" in missing.value.options
+    assert any(
+        option in missing.value.options
+        for option in (
+            "method=sx.HutchPP(probes=12, solve=sx.GMRES())",
+            "method=sx.HutchPP(probes=12, solve=sx.BiCGSTAB())",
+        )
+    )
     assert not any("solve=sx.CG" in text for text in missing.value.options)
     with pytest.raises(sx.PlanningError) as over_limit:
         sx.plan(query, limits=sx.Limits(form=0, flops=1))
@@ -270,8 +276,14 @@ def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_li
         "sx.assume(K.terms[0].factors[0], sx.positive_definite)",
         "sx.assume(K.terms[0].factors[1], sx.positive_definite)",
         "sx.assume(K, sx.positive_definite) with method=sx.CG()",
+        "sx.assume(K, sx.positive_definite) with method=sx.Chebyshev()",
+        "sx.assume(K, sx.positive_definite) with method=sx.FlexibleCG()",
+        "sx.assume(K, sx.positive_definite) with method=sx.BlockCG()",
         "sx.assume(K, sx.hermitian) with method=sx.MINRES()",
         "sx.solve(K, y, method=sx.GMRES())",
+        "sx.solve(K, y, method=sx.BiCGSTAB())",
+        "sx.solve(K, y, method=sx.FlexibleGMRES())",
+        "sx.solve(K, y, method=sx.BlockGMRES())",
         "limits=sx.Limits(form=36)",
     }
 
@@ -369,11 +381,11 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
 
     a, b = (part(n, sx.positive_definite) for n in (3, 2))
     c, d, e, f = (part(n, sx.positive_semidefinite) for n in (3, 2, 3, 2))
-    m = sx.kron(a, b) + sx.kron(c, d)
-    plan = sx.plan(sx.solve(m + sx.kron(e, f), np.ones(6), method=sx.CG()))
+    m = sx.kron(a, b)
+    plan = sx.plan(sx.solve(m + sx.kron(c, d) + sx.kron(e, f), np.ones(6), method=sx.CG()))
     tree = plan.explain().split("Rules")[0]
-    assert "separate_axes  (M)" in tree
-    assert "pencil  (K.terms[0].factors[0], K.terms[1].factors[0])" in tree
+    assert "preconditioner: Kronecker (leading_terms)" in tree
+    assert "cholesky  (K.terms[0].factors[0])" in tree
 
     saved = sx.factor(m, serve=(sx.solve,))
     (program,) = factor_programs
@@ -382,7 +394,7 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     assert cost.factor.memory.value == program.work.memory.value
     assert sum(cost.queries.values(), cost.checks + cost.factor) == plan.program.work
     locations = report.locations(sx.plan(sx.solve(saved, np.ones(6))).graph)
-    assert "K.original.terms[0].factors[0]" in locations
+    assert "K.original.factors[0]" in locations
     assert not any("form" in path for path in locations)
 
 

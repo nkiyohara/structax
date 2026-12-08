@@ -132,6 +132,7 @@ def eigvals_hermitian_banded(a: Banded, k: int | None, which: str) -> Array:
     shapes.eigen,
     when=hermitian,
     where=narrow,
+    forms_matrix=True,
     proof="Structax.BandedSpectral.banded_eigenbasis",
     reference=_SPECTRAL,
 )
@@ -197,6 +198,7 @@ def eigvals_secular(a: Sum, k: int | None, which: str) -> Array:
     shapes.eigen,
     when=hermitian,
     where=lambda a: secular_parts(a) is not None,
+    forms_matrix=True,
     proof="Structax.BandedSpectral.secular_eigenbasis",
     reference=_SPECTRAL,
 )

@@ -186,7 +186,9 @@ def test_weighted_dense_reader_is_shared_and_structural():
     assert stored is original
     assert weight == 2
     assert weighted_dense_parts(sx.identity(2)) is None
-    assert weighted_dense_parts(original + original) is None
+    assert weighted_dense_parts(original + original) == (original, 2)
+    other = sx.dense(np.ones((2, 3))).H
+    assert weighted_dense_parts(original + other) is None
 
 
 def test_compatibility_exports_and_registration():

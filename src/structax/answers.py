@@ -184,15 +184,17 @@ class Result(Structured, Generic[T]):
         ok = self.status == int(Status.OK)
         return ok if isinstance(ok, bool) else ok.all()
 
-    def unwrap(self, mode: str = "raise") -> T:
+    def unwrap(self, mode: str = "auto") -> T:
         """Return the value with a host, functional JAX, or backend assertion check.
 
-        ``raise`` requires concrete status. Transform ``checkify`` with
-        ``jax.experimental.checkify.checkify`` before compiling or exporting it.
-        ``assert`` uses PyTorch assertions, NumPy assertions, or a JAX debug callback.
+        ``auto`` checks concrete statuses on the host and traced statuses through the
+        active backend's runtime check. ``raise`` requires concrete status. Transform
+        ``checkify`` with ``jax.experimental.checkify.checkify`` before compiling or
+        exporting it. ``assert`` uses PyTorch assertions, NumPy assertions, or a JAX
+        debug callback.
         """
-        if mode not in ("raise", "checkify", "assert"):
-            raise ValueError("unwrap mode must be 'raise', 'checkify', or 'assert'")
+        if mode not in ("auto", "raise", "checkify", "assert"):
+            raise ValueError("unwrap mode must be 'auto', 'raise', 'checkify', or 'assert'")
         message = "Structax result failed"
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
@@ -221,6 +223,11 @@ class Result(Structured, Generic[T]):
                 assert self.ok, message
             return self.value
         if not _is_concrete(self.status):
+            if mode == "auto":
+                backend_of(self.status).check_traced_status(
+                    self.status, lambda code, d=self.diagnostics: _failed_status(code, d)
+                )
+                return self.value
             raise RuntimeError(
                 "unwrap(mode='raise') requires a concrete status; use mode='checkify' "
                 "with checkify.checkify, or mode='assert' inside a transformation"

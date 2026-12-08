@@ -60,7 +60,7 @@ private lemma continuous_kronRight : Continuous (kronRight (m := m) (n := n)) :=
   fun_prop
 
 /-- The commuting Kronecker lifts exponentiate independently. -/
-theorem Structax.AlgebraExtra.exp_kronecker_sum (A : Matrix m m ℂ) (B : Matrix n n ℂ) :
+lemma Structax.AlgebraExtra.exp_kronecker_sum (A : Matrix m m ℂ) (B : Matrix n n ℂ) :
     NormedSpace.exp (A ⊗ₖ (1 : Matrix n n ℂ) + (1 : Matrix m m ℂ) ⊗ₖ B) =
       NormedSpace.exp A ⊗ₖ NormedSpace.exp B := by
   have h : Commute (kronLeft A) (kronRight B) := by

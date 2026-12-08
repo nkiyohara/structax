@@ -35,8 +35,8 @@ from ...operators.builders import permutation_from_bijection
 from ...properties import hermitian, positive_definite
 from ...queries import (
     Apply,
+    Inertia,
     LeastSquares,
-    Query,
     SLogDet,
     diagonal,
     logabsdet,
@@ -44,6 +44,7 @@ from ...queries import (
     solve,
     working_precision,
 )
+from ...queries import inertia as inertia
 from ...rules import shapes
 from ...rules.core import (
     Pullback,
@@ -627,24 +628,11 @@ def _congruence_request(a):
     return (shapes.Request(a, shapes.congruence),)
 
 
-@dataclass(frozen=True, repr=False, kw_only=True)
-class Inertia(Query):
-    """The counts of positive, negative, and zero eigenvalues."""
-
-    def result(self, properties):
-        return (3,), "index"
-
-
-def inertia(a: Operator) -> Inertia:
-    """Ask for the inertia of a Hermitian operator that admits a congruence."""
-    if a.shape[0] != a.shape[1]:
-        raise ValueError("inertia requires a square operator")
-    return Inertia(operator=a)
-
-
 @reduction(Inertia, forms=_congruence_request, proof="Structax.Closure.inertia")
-def inertia_from_congruence(a: Operator, forms: Any) -> Array:
+def inertia_from_congruence(a: Operator, forms: Any, atol: float) -> Array:
     """A congruence with an invertible basis preserves the signs of the spectrum."""
+    if atol > 0:
+        raise Unsupported("congruence preserves exact signs, not nonzero eigenvalue cutoffs")
     basis, middle = shapes.congruence.parts(forms[0])
     # A directly provided congruence can have a singular basis. Asking for its
     # log-magnitude checks invertibility without forming the matrix.
@@ -664,6 +652,8 @@ class SparseQR(Leaf):
     A[:, permutation] = Q R. Orientations retain the same numeric factors.
     """
 
+    serializable: ClassVar[bool] = True
+
     upper: Array
     cosine: Array
     sine: Array
@@ -676,6 +666,9 @@ class SparseQR(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.upper)
+
+    def norm_bound(self):
+        return self.triangle().norm_bound()
 
     def triangle(self):
         n = self.analysis.size[1]

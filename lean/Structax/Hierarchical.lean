@@ -72,7 +72,7 @@ theorem Structax.Hierarchical.hodlr_root_det
 
 /-- The determinant of a positive-definite HSS matrix factored as `L Lᴴ` equals the
 squared modulus of the product of its hierarchical root determinants. -/
-theorem Structax.Hierarchical.hss_logdet
+lemma Structax.Hierarchical.hss_logdet
     (L1 : Matrix m m R) (K : Matrix n m R) (L2 : Matrix n n R) :
     let F := Matrix.fromBlocks L1 0 K L2
     (F * Fᴴ).det = (L1.det * star L1.det) * (L2.det * star L2.det) := by
@@ -82,7 +82,7 @@ theorem Structax.Hierarchical.hss_logdet
 
 /-- One ULV node step compresses the local basis by a unitary rotation `Q` and
 eliminates the decoupled leading block against the reduced Schur complement. -/
-theorem Structax.Hierarchical.hss_ulv
+lemma Structax.Hierarchical.hss_ulv
     (Q : Matrix (m ⊕ n) (m ⊕ n) R) (A : Matrix (m ⊕ n) (m ⊕ n) R)
     (D11 : Matrix m m R) (D12 : Matrix m n R) (D21 : Matrix n m R) (D22 : Matrix n n R)
     (hQ : Qᴴ * Q = 1) (hD11 : IsUnit D11)
@@ -113,7 +113,7 @@ theorem Structax.Hierarchical.hss_ulv
 
 /-- Applying the inverse of an HSS ULV factorization rotates by `Qᴴ`, solves the
 triangular and reduced core factors, and rotates back by `Q`. -/
-theorem Structax.Hierarchical.hss_ulv_solve
+lemma Structax.Hierarchical.hss_ulv_solve
     (Q L C U : Matrix n n R) (b : n → R)
     (hQ : Qᴴ * Q = 1) (hL : IsUnit L) (hC : IsUnit C) (hU : IsUnit U) :
     (Q * (L * C * U) * Qᴴ) *ᵥ (Q *ᵥ (U⁻¹ *ᵥ (C⁻¹ *ᵥ (L⁻¹ *ᵥ (Qᴴ *ᵥ b))))) = b := by
@@ -139,7 +139,7 @@ theorem Structax.Hierarchical.hss_ulv_solve
 
 /-- Unitary ULV rotations preserve the determinant, leaving the product of the
 decoupled diagonal block determinant and the reduced Schur complement determinant. -/
-theorem Structax.Hierarchical.hss_ulv_det
+lemma Structax.Hierarchical.hss_ulv_det
     (Q : Matrix (m ⊕ n) (m ⊕ n) R) (A : Matrix (m ⊕ n) (m ⊕ n) R)
     (D11 : Matrix m m R) (D12 : Matrix m n R) (D21 : Matrix n m R) (D22 : Matrix n n R)
     (hQ : Qᴴ * Q = 1) (hD11 : IsUnit D11)

@@ -4,17 +4,15 @@ Extend a rule collection with ``*rules`` to answer ``Entries`` and ``Inertia``
 queries with structured reductions and resource-limited fallbacks.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from functools import reduce
-from math import isfinite, prod
+from math import prod
 from operator import add
 from typing import Any
 
 from .. import kernels as k
 from ..answers import Status
-from ..backends import canonical_dtype
 from ..errors import Unsupported
-from ..fields import static
 from ..ir import ask, check, guard
 from ..operators import (
     Banded,
@@ -37,42 +35,15 @@ from ..operators import (
     product,
     same,
 )
-from ..operators.helpers import array_input, checked_index_data
+from ..operators.helpers import checked_index_data
 from ..properties import hermitian, positive_definite, positive_semidefinite
-from ..queries import Query, apply, eigvals, entry_dtype, logabsdet
+from ..queries import Entries, Inertia, apply, eigvals, entries, entry_dtype, inertia, logabsdet
 from .core import Pullback, derivative, properties_of, reduction, tangent
 from .derivatives import has_nested_action, operator_variation
 from .facts import positive_weights
 
 PROOF = "Structax.Protocols."
 Array = Any
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class Entries(Query):
-    """Paired indexed entries, with runtime bounds checks (no negative indexing)."""
-
-    rows: Array = field(metadata={"coordinate": lambda q: q.operator.shape[0]})
-    cols: Array = field(metadata={"coordinate": lambda q: q.operator.shape[1]})
-
-    def result(self, properties):
-        return self.rows.shape, entry_dtype(self.operator)
-
-
-def entries(a: Operator, rows, cols) -> Entries:
-    """Ask for ``a[rows[i], cols[i]]`` without forming the full matrix.
-
-    Indices are equally sized integer vectors. Out-of-bounds indices return
-    ``VIOLATED`` at execution, including under compilation. Repeats are allowed.
-    Structured rules read stored entries; the fallback applies individual selected
-    basis vectors and obeys the plan's resource limits.
-    """
-    rows, cols = (array_input(x, 1, entries=False) for x in (rows, cols))
-    if any(canonical_dtype(x).kind not in "iu" for x in (rows, cols)):
-        raise TypeError("entries needs integer index vectors")
-    if rows.shape != cols.shape:
-        raise ValueError("entries needs equally sized row and column vectors")
-    return Entries(operator=a, rows=rows, cols=cols)
 
 
 def _coordinates(a, rows, cols):
@@ -279,30 +250,6 @@ def entries_pullback(query: Entries, value: Array, cotangent: Array) -> Pullback
 def entries_tangent(query: Entries, value: Array, d: Any) -> Array:
     """Differentiate the requested entries with their integer coordinates fixed."""
     return d(lambda q: _entry_variation(query, q.operator))
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class Inertia(Query):
-    """Counts (positive, negative, zero), using an absolute eigenvalue cutoff."""
-
-    atol: float = static(default=0.0)
-
-    def result(self, properties):
-        return (3,), "index"
-
-
-def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
-    """Count Hermitian eigenvalues above ``atol``, below ``-atol``, and between.
-
-    The default zero cutoff admits congruence, scaling and Kronecker sign rules.
-    A positive cutoff uses spectral evaluation where these identities do not
-    preserve eigenvalue magnitudes. Dense spectral work remains subject to Limits.
-    """
-    if a.shape[0] != a.shape[1]:
-        raise ValueError("inertia requires a square operator")
-    if not isinstance(atol, (int, float)) or not isfinite(atol) or atol < 0:
-        raise ValueError("atol must be a finite nonnegative literal")
-    return Inertia(operator=a, atol=float(atol))
 
 
 def _counts(p, n, z):

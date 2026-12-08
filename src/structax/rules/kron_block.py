@@ -43,7 +43,7 @@ from ..queries import (
     working_precision,
 )
 from . import core, shapes
-from .core import factorization, reduction, rewrite
+from .core import factorization, properties_of, reduction, rewrite
 from .factorizations import _diagonal_values
 from .forwarding import as_original
 from .schur import _triangular_schur, _upper_core
@@ -391,7 +391,7 @@ def logdet_kron_multi(a: Sum, forms: Any):
 
 @reduction(
     Eigvals,
-    where=lambda a: kron_axes(a) is not None,
+    where=lambda a: kron_axes(a) is not None and hermitian not in properties_of(a),
     forms=_multi_forms,
     proof="Structax.KronMulti.spectrum",
 )

@@ -32,10 +32,12 @@ it and the IR helpers here. A rule body computes with
 """
 
 from . import (
+    banded_spectral,
     cancellation,
     closure,
     condition,
     derivatives,
+    factor_updates,
     factorizations,
     facts,
     kron_block,
@@ -47,6 +49,7 @@ from . import (
     norms,
     periodic_circulant,
     polar_wy,
+    protocols,
     randnla,
     rewrites,
     sampling,
@@ -102,6 +105,9 @@ core_rules = Rules(
     + cancellation.rules
     + condition.rules
     + randnla.rules
+    + protocols.rules
+    + banded_spectral.rules
+    + factor_updates.rules
 )
 
 __all__ = [

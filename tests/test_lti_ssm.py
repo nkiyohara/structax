@@ -207,8 +207,12 @@ def test_discretization(rank):
     )
     close(actual_b, dt * np.linalg.solve(unit - dt / 2 * full, b))
     if rank:
-        with pytest.raises(ValueError, match="diagonal"):
-            zoh_step(transition, b, dt)
+        actual, actual_b = zoh_step(transition, b, dt)
+        augmented = np.zeros((len(b) + 1, len(b) + 1), dtype=full.dtype)
+        augmented[:-1, :-1], augmented[:-1, -1] = full, b
+        expected = expm(dt * augmented)
+        close(actual.matvec(jnp.eye(len(b))), expected[:-1, :-1])
+        close(actual_b, expected[:-1, -1])
         return
     lam[:2] = [0, 1e-20]
     actual, actual_b = zoh_step(sx.diag(lam), b, dt)

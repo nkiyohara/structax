@@ -380,7 +380,7 @@ def _specialization(name, array):
                 if name.endswith("sylvester_schur")
                 else "solve_sylvester_schur"
             )
-            rules = rules.without(other)
+            rules = rules.without(other, "solve_kron_multi")
     elif name == "matrix_function_schur":
         op = sx.exp(sx.dense(array([[0.2, 0.1], [0.0, 0.3]])))
     elif name == "solve_reflective":

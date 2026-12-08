@@ -308,6 +308,7 @@ def _iterative(a, vector, method, solver):
     reference="H. A. van der Vorst, SIAM J. Sci. Stat. Comput. 13 (1992), doi:10.1137/0913035",
 )
 def solve_bicgstab(a: Operator, vector: Array, method: BiCGSTAB) -> Array:
+    """Solve a nonsymmetric linear system by preconditioned BiCGSTAB iteration."""
     return _iterative(a, vector, method, "bicgstab")
 
 
@@ -323,6 +324,7 @@ def solve_bicgstab(a: Operator, vector: Array, method: BiCGSTAB) -> Array:
     ),
 )
 def solve_chebyshev(a: Operator, vector: Array, method: Chebyshev) -> Array:
+    """Solve a positive-definite system with a Chebyshev polynomial iteration on [low, high]."""
     return _iterative(a, vector, method, "chebyshev")
 
 
@@ -338,6 +340,7 @@ def solve_chebyshev(a: Operator, vector: Array, method: Chebyshev) -> Array:
     ),
 )
 def solve_flexible_cg(a: Operator, vector: Array, method: FlexibleCG) -> Array:
+    """Solve a positive-definite system with truncated-orthogonalization flexible CG."""
     return _iterative(a, vector, method, "flexible_cg")
 
 
@@ -352,6 +355,7 @@ def solve_flexible_cg(a: Operator, vector: Array, method: FlexibleCG) -> Array:
     ),
 )
 def solve_flexible_gmres(a: Operator, vector: Array, method: FlexibleGMRES) -> Array:
+    """Solve a general linear system with right-preconditioned flexible GMRES."""
     return _iterative(a, vector, method, "flexible_gmres")
 
 
@@ -366,6 +370,7 @@ def solve_flexible_gmres(a: Operator, vector: Array, method: FlexibleGMRES) -> A
     ),
 )
 def solve_block_cg(a: Operator, vector: Array, method: BlockCG) -> Array:
+    """Solve multiple positive-definite right-hand sides jointly by block CG."""
     return _iterative(a, vector, method, "block_cg")
 
 
@@ -379,6 +384,7 @@ def solve_block_cg(a: Operator, vector: Array, method: BlockCG) -> Array:
     ),
 )
 def solve_block_gmres(a: Operator, vector: Array, method: BlockGMRES) -> Array:
+    """Solve multiple general right-hand sides jointly by restarted block GMRES."""
     return _iterative(a, vector, method, "block_gmres")
 
 

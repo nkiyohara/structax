@@ -590,16 +590,27 @@ def _combined_request(a):
     )
 
 
+@factorization(
+    (shapes.solvable, shapes.root, shapes.congruence),
+    where=_generator_sum,
+    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    proof="Structax.SemiseparableMIMO.through_generators",
+)
+def combined_semiseparable_form(a: Sum, forms: Any) -> Operator:
+    """A combined semiseparable sum retains the exact forms of its generator representation."""
+    return forms[0]
+
+
 @reduction(
     Query,
     batchable=True,
-    where=lambda q: bool(_combined_request(q.operator)),
+    where=lambda q: bool(_combined_request(q.operator)) and not isinstance(q.operator, Inverse),
     forms=lambda a: _combined_request(a),
     proof="Structax.SemiseparableMIMO.through_generators",
 )
 def through_combined_semiseparable(query: Query, forms: Any) -> Any:
     """Use the same combined generators for actions, inverses and scalar queries."""
-    return forward_query(query, inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0])
+    return forward_query(query, forms[0])
 
 
 rules += (
@@ -607,6 +618,7 @@ rules += (
     slogdet_semiseparable_general,
     diagonal_inv_semiseparable_general,
     combine_semiseparable_generators,
+    combined_semiseparable_form,
     through_combined_semiseparable,
 )
 

@@ -64,6 +64,7 @@ from .structures.hierarchical import rules as hierarchical_rules
 from .structures.lti_ssm import rules as lti_ssm_rules
 from .structures.sparse_direct import rules as sparse_direct_rules
 from .structures.tensor_train import rules as tensor_train_rules
+from .structures.toeplitz import rules as toeplitz_rules
 
 # Assemble structure-specific extensions above the rules and structure layers.
 default_rules = core_rules.extend(
@@ -78,6 +79,7 @@ default_rules = core_rules.extend(
     *preconditioning_rules,
     *tiled.rules,
     *displacement_rules,
+    *toeplitz_rules,
 )
 
 Queries: TypeAlias = Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
@@ -302,7 +304,7 @@ def compute(
     return plan(queries, rules=rules, limits=limits, check=check)(queries)
 
 
-def unwrap(results: Any, *, mode: str = "raise") -> Any:
+def unwrap(results: Any, *, mode: str = "auto") -> Any:
     """Unwrap every Result in a tuple, list or mapping, checking each status."""
     if isinstance(results, Result):
         return results.unwrap(mode=mode)

@@ -417,7 +417,13 @@ def canonical_sum(weights, terms, *, shape, dtype):
     result = Sum(weights, terms)
     # A cancelled term may have contributed a wider entry dtype.
     if not _same_dtype(result.dtype, dtype):
-        result = Sum((*weights, 1), (*terms, Zero(shape, dtype)))
+        first = weights[0]
+        if getattr(dtype, "kind", None) == "c" and isinstance(first, Number):
+            promoted = Sum((complex(first), *weights[1:]), terms)
+            if _same_dtype(promoted.dtype, dtype):
+                result = promoted
+        if not _same_dtype(result.dtype, dtype):
+            result = Sum((*weights, 1), (*terms, Zero(shape, dtype)))
     if len(result.terms) == 1 and literal_one(result.weights[0]):
         term = result.terms[0]
         if _same_dtype(term.dtype, dtype):

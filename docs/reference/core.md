@@ -122,21 +122,21 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [block_banded, block_tridiagonal, block_bidiagonal, bordered_block_banded, periodic_block_tridiagonal, BlockBanded, BlockBidiagonal]
+      members: [block_banded, block_tridiagonal, block_bidiagonal, bordered_block_banded, periodic_block_tridiagonal, BlockBanded, BlockBidiagonal, InverseBlocks, inverse_blocks]
 
 ::: structax.structures.sparse_direct
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [static_sparse, analyze_sparse, StaticSparse, SparseTriangular, SparseAnalysis, SparseOrdering]
+      members: [static_sparse, analyze_sparse, analyze_sparse_qr, StaticSparse, SparseTriangular, SparseAnalysis, SparseOrdering, SparseQR, SparseQRAnalysis]
 
 ::: structax.structures.semiseparable
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [semiseparable, semiseparable_triangular, causal_ssm, Semiseparable, SemiseparableTriangular]
+      members: [semiseparable, semiseparable_triangular, causal_ssm, block_causal_ssm, Semiseparable, SemiseparableTriangular, BlockSemiseparable, SemiseparableQR]
 
 ::: structax.structures.lti_ssm
     options:
@@ -150,7 +150,7 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [hodlr, hss, HODLR, HSS, HODLRFactor, HSSULV]
+      members: [hodlr, hss, hodlr_compress, hss_compress, HODLR, HSS, HODLRFactor, HSSULV, HSSRoot]
 
 ::: structax.structures.displacement
     options:
@@ -158,6 +158,13 @@ Operators with their own factorizations.
       show_root_toc_entry: false
       heading_level: 3
       members: [cauchy_like, loewner, toeplitz_to_cauchy_like, CauchyLike, GKOFactor]
+
+::: structax.structures.toeplitz
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: [block_toeplitz, block_circulant, bccb, bttb, BlockToeplitz, BlockCirculant, BCCB, BTTB, CirculantEmbedding, bccb_preconditioner]
 
 ::: structax.structures.tiled
     options:
@@ -211,7 +218,7 @@ Quantities of an operator. Nothing is computed until a plan runs.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Query, norm, cond, rcond, root, apply, matrix, solve, lstsq, quad, diagonal, trace, logdet, logabsdet, slogdet, eigvals, svdvals, sample]
+      members: [Query, Entries, entries, Inertia, inertia, norm, cond, rcond, root, apply, matrix, solve, lstsq, quad, diagonal, trace, logdet, logabsdet, slogdet, eigvals, svdvals, sample]
 
 ::: structax.functions.spectral
     options:
@@ -239,7 +246,14 @@ Quantities of an operator. Nothing is computed until a plan runs.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [inertia, Inertia, selected_inverse_entries, SelectedInverseEntries, sparse_inverse_block, SparseInverseBlock, sparse_cholesky_update, SparseCholeskyUpdate]
+      members: [selected_inverse_entries, SelectedInverseEntries, sparse_inverse_block, SparseInverseBlock, sparse_cholesky_update, SparseCholeskyUpdate]
+
+::: structax.rules.factor_updates
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: [update_cholesky, downdate_cholesky, update_qr, update_factor]
 
 ## Methods
 
