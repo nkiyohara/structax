@@ -370,6 +370,17 @@ def logdet_weighted(a: Sum) -> Array:
 
 
 @reduction(
+    LogAbsDet,
+    where=lambda a: a.function.name == "exp",
+    proof="Structax.ExpClosures.logabsdet_exp",
+)
+def logabsdet_exp(a: Applied) -> Array:
+    """The logarithm of the determinant magnitude of exp(A) is Re tr(A)."""
+    value = ask(trace(a.operand))
+    return guard(kernels.real(value), check(kernels.isfinite(value)))
+
+
+@reduction(
     LogDet,
     where=lambda a: a.function.name == "exp" and hermitian in core.properties_of(a.operand),
     proof="Structax.Closure.logdet_exp",
@@ -434,6 +445,7 @@ rules = (
     logdet_sum_of_inverses,
     logdet_weighted,
     logdet_exp,
+    logabsdet_exp,
     logdet_power,
     slogdet_power,
     logdet_congruent_product,

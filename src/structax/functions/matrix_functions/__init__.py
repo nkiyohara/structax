@@ -4,7 +4,8 @@ Submodules depend on scalar definitions and shared Schur–Parlett operations;
 this facade assembles the rule registry in its established order."""
 
 from ...backends import register_kinds
-from ...methods import LanczosFunction, TaylorExp
+from ...methods import ArnoldiFunction, LanczosFunction, TaylorExp
+from .arnoldi import rules as arnoldi_rules
 from .chebyshev import (
     ChebyshevPolynomial,
     chebyshev_poly,
@@ -31,6 +32,8 @@ from .exact import (
     normal_schur_eigen,
     scalar_function_of_eigen,
 )
+from .exp_closures import closure_differentials
+from .exp_closures import rules as exponential_rules
 from .kronecker import rules as kronecker_rules
 from .krylov import (
     KRYLOV,
@@ -65,7 +68,12 @@ from .taylor import (
     taylor_exp_action,
 )
 
+_entry_differentials = tuple(_query_differentials())
+
 rules = (
+    *closure_differentials(_entry_differentials),
+    *arnoldi_rules,
+    *exponential_rules,
     *kronecker_rules,
     *sparse_contraction_rules,
     shared_chebyshev,
@@ -83,7 +91,7 @@ rules = (
     apply_function_variation,
     matrix_function_pullback,
     matrix_function_tangent,
-    *_query_differentials(),
+    *_entry_differentials,
     lanczos_hermitian_domain,
     lanczos_positive_domain,
     lanczos_nonnegative_domain,
@@ -98,6 +106,7 @@ rules = (
 register_kinds()
 
 __all__ = [
+    "ArnoldiFunction",
     "ChebyshevPolynomial",
     "DALECKII_KREIN",
     "FRECHET",

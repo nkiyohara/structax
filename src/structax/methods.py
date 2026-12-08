@@ -686,6 +686,27 @@ class Arnoldi(_Iteration):
 
 
 @dataclass(frozen=True)
+class ArnoldiFunction(_Iteration):
+    """Unrestarted, twice-orthogonalized Arnoldi action for analytic functions.
+
+    Each RHS uses at most `steps` basis vectors. The stopping indicator compares
+    successive projections and the projection defect against `rtol`. It estimates
+    convergence without bounding forward error for nonnormal operators.
+
+    AD holds each basis Q fixed and differentiates Q f(Qᴴ A Q) Qᴴ b. This gives
+    the full Fréchet derivative for a complete basis. At partial dimension
+    the derivative describes the projected model, including at breakdown.
+    """
+
+    steps: int = static(default=30)
+    rtol: float | None = static(default=None)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("steps")
+
+
+@dataclass(frozen=True)
 class LanczosFunction(_Iteration):
     """Hermitian Krylov action with full reorthogonalization.
 
