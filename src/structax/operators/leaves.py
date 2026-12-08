@@ -683,7 +683,14 @@ class Fourier(Leaf):
 
     def matvec(self, x):
         if isinstance(self.scalar_type, np.dtype):
-            x = action_input(self, x)
+            source = canonical_dtype(x)
+            dtype = promote_dtypes(self.scalar_type, source)
+            # FFT supplies the complex field itself. Elevate real input precision
+            # without allocating an unnecessary complex copy first.
+            if source.kind != "c":
+                dtype = dtype.type(0).real.dtype
+            if dtype != source:
+                x = kernels.astype(x, dtype=dtype)
         return kernels.fft(x, inverse=self.orientation in ("adjoint", "conjugate"))
 
     def _transform(self, adjoint):

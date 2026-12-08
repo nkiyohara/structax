@@ -35,7 +35,7 @@ from ..operators import (
     product,
     same,
 )
-from ..operators.helpers import checked_index_data
+from ..operators.helpers import checked_index_data, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite
 from ..queries import Entries, Inertia, apply, eigvals, entries, entry_dtype, inertia, logabsdet
 from .core import Pullback, derivative, properties_of, reduction, tangent
@@ -313,8 +313,7 @@ def inertia_scale(a: Sum, atol: float) -> Array:
     if atol:
         raise Unsupported("a nonzero eigenvalue cutoff needs the scaled spectrum")
     weight = a.weights[0]
-    if not hasattr(weight, "dtype"):
-        weight = k.constant(value=weight, dtype=entry_dtype(a))
+    weight = weight_value(weight, entry_dtype(a))
     valid = check(k.isfinite(weight) & k.eq(k.imag(weight), 0), otherwise=int(Status.VIOLATED))
     counts = ask(inertia(a.terms[0]))
     real = k.real(weight)
@@ -348,8 +347,7 @@ def inertia_positive(a: Sum, atol: float) -> Array:
         raise Unsupported("positive definiteness alone does not bound eigenvalue magnitudes")
     statuses = []
     for weight, part in zip(a.weights, a.terms, strict=True):
-        if not hasattr(weight, "dtype"):
-            weight = k.constant(value=weight, dtype=entry_dtype(a))
+        weight = weight_value(weight, entry_dtype(a))
         counts = ask(inertia(part))
         valid = k.isfinite(weight) & k.eq(k.imag(weight), 0) & (k.real(weight) > 0)
         valid = valid & k.eq(counts[1], 0)

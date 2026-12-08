@@ -28,6 +28,7 @@ from ..operators import (
     Triangular,
     inv,
 )
+from ..operators.helpers import weight_value
 from ..properties import hermitian, positive_definite, unitary
 from ..queries import (
     LogAbsDet,
@@ -277,8 +278,7 @@ def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
     """det(c A) = cⁿ det A, for a sum of one term."""
     phase, magnitude = ask(slogdet(a.terms[0]))
     (weight,) = a.weights
-    if isinstance(weight, (int, float, complex)):
-        weight = kernels.constant(value=weight, dtype=a.dtype)
+    weight = weight_value(weight, working_precision(a))
     absolute = kernels.abs(weight)
     unit = weight / kernels.where(
         absolute > 0, absolute, kernels.constant(value=1, dtype=absolute.dtype)
@@ -359,8 +359,7 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
 def logdet_weighted(a: Sum) -> Array:
     """Positive real scaling adds n log(w) to the positive log determinant."""
     (weight,), (part,) = a.weights, a.terms
-    if not hasattr(weight, "dtype"):
-        weight = kernels.constant(value=weight, dtype=working_precision(a))
+    weight = weight_value(weight, working_precision(a))
     valid = (
         kernels.isfinite(weight) & kernels.eq(kernels.imag(weight), 0) & (kernels.real(weight) > 0)
     )

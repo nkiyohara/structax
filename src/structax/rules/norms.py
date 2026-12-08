@@ -27,6 +27,7 @@ from ..operators import (
     Triangular,
     Zero,
 )
+from ..operators.helpers import weight_value
 from ..queries import (
     Norm,
     norm,
@@ -127,8 +128,8 @@ def norm_scaled(a: Sum, ord: str | int) -> Any:
     """The norm of w A is |w| times the norm of A."""
     if ord != "fro" or len(a.terms) != 1:
         raise Unsupported("scaling reduction serves the Frobenius norm")
-    weight = a.weights[0]
-    magnitude = abs(weight) if isinstance(weight, (int, float, complex)) else k.abs(weight)
+    weight = weight_value(a.weights[0], a.dtype or "real")
+    magnitude = k.abs(weight)
     return magnitude * ask(norm(a.terms[0], ord=ord))
 
 

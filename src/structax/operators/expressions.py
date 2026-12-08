@@ -32,14 +32,14 @@ from .helpers import (
     _Slice,
     _square,
     _weight,
-    _weight_dtype,
     in_orientation,
     orientations,
     promote_dtypes,
     spectral_rank,
     transposed_properties,
+    weight_dtype,
 )
-from .leaves import Dense, Diagonal, Identity, Permutation, Selection, Zero
+from .leaves import Dense, Diagonal, Fourier, Identity, Permutation, Selection, Sine, Zero
 from .positive import PositiveScalar, checked_positive
 
 
@@ -61,7 +61,7 @@ class Sum(Operator):
     def dtype(self):
         return promote_dtypes(
             *(a.dtype for a in self.terms),
-            *(_weight_dtype(w) for w in self.weights),
+            *(weight_dtype(w) for w in self.weights),
         )
 
     def norm_bound(self):
@@ -690,11 +690,11 @@ class Factored(Operator):
 _part_fields = {Sum: "terms", Product: "factors", Kronecker: "factors", BlockDiagonal: "blocks"}
 
 
-_zero_one_leaves = (Identity, Selection, Permutation)
+_typeless_leaves = (Identity, Selection, Permutation, Fourier, Sine)
 
 
 def _promote_identities(operator, field_name):
-    """A typeless zero-one part takes the dtype of the operator it is part of,
+    """A typeless part takes the dtype of the operator it is part of,
     keeping its promises."""
     unread = object()
     dtype = unread
@@ -702,7 +702,7 @@ def _promote_identities(operator, field_name):
     def promote(part):
         nonlocal dtype
         nested_field = _part_fields.get(type(part))
-        if nested_field is None and not isinstance(part, _zero_one_leaves):
+        if nested_field is None and not isinstance(part, _typeless_leaves):
             return part
         current = part.dtype
         if isinstance(current, np.dtype):
@@ -711,7 +711,7 @@ def _promote_identities(operator, field_name):
             dtype = operator.dtype
         if dtype is None or isinstance(dtype, str) and current == dtype:
             return part
-        if isinstance(part, _zero_one_leaves):
+        if isinstance(part, _typeless_leaves):
             return replace(part, scalar_type=dtype)
         children = getattr(part, nested_field)
         promoted = tuple(map(promote, children))

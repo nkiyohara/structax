@@ -24,13 +24,13 @@ from ..queries import (
     apply,
     diagonal,
     logdet,
-    slogdet,
     solve,
     working_precision,
 )
 from . import core, shapes
-from .closure_parts import Array, _selected_principal, weighted_dense_parts
+from .closure_parts import Array, _selected_principal, determinant_of_part, weighted_dense_parts
 from .core import reduction
+from .forwarding import as_original
 from .shapes import (
     LowRankChoice,
     adjoint_update_bases,
@@ -54,9 +54,9 @@ def determinant_lemma(a: Sum, *, choice: LowRankChoice) -> tuple[Array, Array]:
     """det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update."""
     base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
     left, right = lowrank_factors(left, middle, right)
-    phase, magnitude = ask(slogdet(base))
+    phase, magnitude = determinant_of_part(base, a)
     core = lowrank_core(base, left, right, weight, a.dtype)
-    small_phase, small_magnitude = ask(slogdet(core))
+    small_phase, small_magnitude = determinant_of_part(core, a)
     valid = check(kernels.abs(phase) > 0)
     return guard(phase * small_phase, valid), guard(magnitude + small_magnitude, valid)
 
@@ -80,7 +80,8 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
     _require_positive_base(base, basis, right)
     small = positive_capacitance(base, basis, middle, right, weight)
-    base_magnitude = ask(logdet(base))
+    dtype = logdet(a).result(frozenset())[1]
+    base_magnitude = as_original(ask(logdet(base)), dtype)
     if small is None:
         small = hermitian_update_core(
             base,
@@ -91,8 +92,8 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
             definite=positive_definite in core.properties_of(a),
         )
     else:
-        base_magnitude = base_magnitude + ask(logdet(middle))
-    magnitude = ask(logdet(small))
+        base_magnitude = base_magnitude + as_original(ask(logdet(middle)), dtype)
+    magnitude = as_original(ask(logdet(small)), dtype)
     return guard(
         base_magnitude + magnitude,
         verify(positive_definite, a, kernels.isfinite(magnitude)),

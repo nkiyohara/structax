@@ -44,6 +44,7 @@ from ..queries import (
 )
 from . import shapes
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
+from .forwarding import as_original
 
 PROOF = "Structax.SelectionLowRank."
 
@@ -202,9 +203,11 @@ def _root_weight(weight):
     return hasattr(weight, "shape") and weight.shape == ()
 
 
-def _sqrt_weight(weight):
+def _sqrt_weight(weight, like):
     if isinstance(weight, PositiveScalar):
-        return k.sqrt(checked_positive(weight))
+        weight = checked_positive(weight, like=like)
+        if hasattr(weight, "dtype"):
+            return k.sqrt(weight)
     if type(weight) in (int, float, complex):
         return weight.real**0.5
     real = k.real(weight)
@@ -257,7 +260,7 @@ def _qr_requests(a, **_):
 def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     """QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix."""
     base, _, core, wd, wu = _qr_parts(a)
-    entries = ask(diagonal(base))
+    entries = as_original(ask(diagonal(base)), working_precision(a))
     values = k.real(entries)
     valid = verify(
         positive_semidefinite,
@@ -267,11 +270,11 @@ def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     if positive_definite in properties_of(base):
         valid = k.maximum(valid, verify(positive_definite, base, k.all(values > 0)))
     roots = k.where(values > 0, k.sqrt(k.where(values > 0, values, 1)), 0)
-    diagonal_root = (_sqrt_weight(wd) * guard(roots, valid))[:, None] * k.eye(
+    diagonal_root = (_sqrt_weight(wd, roots) * guard(roots, valid))[:, None] * k.eye(
         n=base.shape[0], dtype=working_precision(a)
     )
     basis = forms[1].oriented(forms[1].matrix)
-    upper = k.conj(k.transpose(basis)) * _sqrt_weight(wu)
+    upper = k.conj(k.transpose(basis)) * _sqrt_weight(wu, basis)
     if isinstance(core, Diagonal):
         upper = _psd_sqrt(core)[:, None] * upper
     elif not isinstance(core, Identity):
