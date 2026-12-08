@@ -955,6 +955,21 @@ def _shifted_gmres_regions(action, b, shifts, *, max_iterations, **options):
     return (RegionArgument(0, "action", ((b, b.shape),), calls),)
 
 
+def _shifted_gmres_flops(action, b, shifts, *, max_iterations, **options):
+    n, s = b.shape[0], shifts.shape[0]
+    m = min(n, max_iterations)
+    # Each step solves all s reduced systems with a padded (m+1)-by-m SVD.
+    # This currently costs O(s*m^4) over the whole iteration, plus candidate
+    # reconstruction and residual evaluation in the ambient space.
+    return (m + s) * _body_work(action).flops + (16 + 8 * s) * n * m * m + 30 * s * m**4
+
+
+def _shifted_gmres_memory(action, b, shifts, *, max_iterations, **options):
+    n, s = b.shape[0], shifts.shape[0]
+    m = min(n, max_iterations)
+    return _body_work(action).memory + 4 * n * (m + 1) + 4 * (m + 1) * m + 4 * n * s
+
+
 @kernel(
     result=lambda action, b, shifts, **kw: (
         ((b.shape[0], shifts.shape[0]), b.dtype),
@@ -963,11 +978,8 @@ def _shifted_gmres_regions(action, b, shifts, *, max_iterations, **options):
         ((), "index"),
     ),
     regions=_shifted_gmres_regions,
-    flops=lambda action, b, shifts, **kw: (
-        _shifted_gmres_regions(action, b, shifts, **kw)[0].times
-        * (_body_work(action).flops + 30 * b.shape[0] ** 3)
-    ),
-    memory=lambda action, b, shifts, **kw: 8 * b.shape[0] ** 2 + 4 * b.shape[0] * shifts.shape[0],
+    flops=_shifted_gmres_flops,
+    memory=_shifted_gmres_memory,
     kind="iteration",
 )
 def shifted_gmres(action, b, shifts, *, limits, tolerances, absolute, max_iterations):

@@ -58,10 +58,11 @@ class LBFGS(BFGS):
 class _LinearState:
     arrays: tuple
     structure: object = field(metadata={"static": True})
+    indices: tuple[int, ...] = field(metadata={"static": True})
 
     @property
     def operator(self):
-        return self.structure.unflatten(self.arrays)
+        return self.structure.unflatten(tuple(self.arrays[i] for i in self.indices))
 
 
 register_kinds(_LinearState, BFGS, LBFGS)
@@ -94,7 +95,15 @@ def _save_linear(operator, method, limits, rules):
         else operator
     )
     arrays, structure = jax.tree.flatten(saved)
-    return _LinearState(tuple(arrays), structure)
+    # AD transforms each pytree leaf independently. Store a shared array only
+    # once so reconstruction preserves Gram and adjoint identities after AD.
+    positions, unique, indices = {}, [], []
+    for array in arrays:
+        if id(array) not in positions:
+            positions[id(array)] = len(unique)
+            unique.append(array)
+        indices.append(positions[id(array)])
+    return _LinearState(tuple(unique), structure, tuple(indices))
 
 
 def _no_tangent(tree):

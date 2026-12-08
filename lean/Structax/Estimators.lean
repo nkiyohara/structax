@@ -14,6 +14,17 @@ theorem Structax.Estimators.control_variate {n R : Type*} [Fintype n]
   rw [sub_mul, one_mul]
   abel
 
+/-- An idempotent projector splits the trace into its projected part and a
+two-sided residual. Orthogonal projectors give the XTrace control variate. -/
+theorem Structax.Estimators.projected_trace {n R : Type*} [Fintype n]
+    [DecidableEq n] [CommRing R] (A P : Matrix n n R) (hP : P * P = P) :
+    (P * A).trace + ((1 - P) * A * (1 - P)).trace = A.trace := by
+  have hQ : (1 - P) * (1 - P) = 1 - P := by
+    noncomm_ring [hP]
+  have htrace : ((1 - P) * A * (1 - P)).trace = ((1 - P) * A).trace := by
+    rw [Matrix.trace_mul_comm, ← Matrix.mul_assoc, hQ]
+  rw [htrace, ← Matrix.trace_add, Structax.Estimators.control_variate]
+
 section Probes
 
 open scoped Matrix

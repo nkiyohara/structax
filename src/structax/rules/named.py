@@ -658,23 +658,26 @@ def exchangeable_sketch(a, method, key):
 
 
 def exchangeable_samples(probes, images, basis, projectors, projected, *, diagonal):
-    """Leave-one-out control variates, including the residual outside the sketch."""
+    """Leave-one-out control variates, with a two-sided residual for the trace."""
     samples = []
     for i in range(int(probes.shape[1])):
         q = basis @ projectors[i]
-        remainder = images[:, i] - q @ (kernels.conj(basis).T @ images[:, i])
         if diagonal:
+            remainder = images[:, i] - q @ (kernels.conj(basis).T @ images[:, i])
             exact = kernels.sum(q * kernels.conj(projected), axis=1)
             sample = exact + kernels.conj(probes[:, i]) * remainder
         else:
             exact = kernels.sum(kernels.conj(q) * projected)
-            sample = exact + kernels.sum(kernels.conj(probes[:, i]) * remainder)
+            coordinates = projectors[i] @ (kernels.conj(basis).T @ probes[:, i])
+            residual = probes[:, i] - basis @ coordinates
+            residual_image = images[:, i] - projected @ coordinates
+            sample = exact + kernels.sum(kernels.conj(residual) * residual_image)
         samples.append(sample)
     return kernels.concatenate(tuple(sample[..., None] for sample in samples), axis=-1)
 
 
 @reduction(
-    Trace, method=XTrace, proof="Structax.Estimators.control_variate", reference=XTRACE_REFERENCE
+    Trace, method=XTrace, proof="Structax.Estimators.projected_trace", reference=XTRACE_REFERENCE
 )
 def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
     """Estimate tr A from exchangeable leave-one-out range projectors."""

@@ -131,7 +131,9 @@ def _guard_nonnegative(operator, value):
     if type(value) in (int, float):
         return operator
     valid = kernels.isfinite(value) & (value >= 0)
-    status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
+    status = kernels.astype(
+        kernels.where(valid, int(Status.OK), int(Status.VIOLATED)), dtype=np.int32
+    )
     return Factored(operator, operator, status, properties=operator.properties)
 
 

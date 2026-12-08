@@ -9,13 +9,24 @@ import numpy as np
 
 from .. import kernels as k
 from ..answers import Status
-from ..backends import canonical_dtype
+from ..backends import backend_of, canonical_dtype
 from ..backends.sketches import pivot_columns, range_svd, thin_pseudoinverse
 from ..errors import Unsupported
-from ..ir import ask, check, guard, measure
+from ..fields import array_leaves, map_leaves
+from ..ir import Builder, Value, ask, check, guard, measure, run
 from ..ir.trace import current
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
-from ..operators import Applied, Array, Operator, Selection, dense, diag, orthonormal
+from ..operators import (
+    Applied,
+    Array,
+    Factored,
+    Operator,
+    Selection,
+    dense,
+    diag,
+    operators_in,
+    orthonormal,
+)
 from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import Diag, LogAbsDet, LogDet, SLogDet, Trace, apply, working_precision
 from .core import Pullback, derivative, fusion, properties_of, reduction, tangent
@@ -31,6 +42,7 @@ from .named import (
     trace_hutchinson,
     trace_xtrace,
 )
+from .soundness import verify_promises
 from .tangents import trace_tangent
 
 
@@ -40,6 +52,36 @@ def _action(a, vector):
     except LookupError:
         return a.matvec(vector)
     return ask(apply(a, vector))
+
+
+def _checked_approximation(a, approximation):
+    """Retain the input action's checks after discarding its storage.
+
+    Eager kernels do not transport guard metadata. Trace just the status of a
+    direct action, pruning the numerical action itself, and save that status
+    with the thin factors. Inside a rule, ask already transports the guards.
+    """
+    try:
+        current()
+    except LookupError:
+        pass
+    else:
+        return approximation
+    arrays = array_leaves(a)
+    symbols = {id(x): Value(x.shape, canonical_dtype(x)) for x in arrays}
+    symbolic = map_leaves(a, lambda _, x: symbols[id(x)])
+    with Builder(tuple(symbols.values())) as builder:
+        vector = k.zeros((a.shape[1],), dtype=working_precision(a))
+        value = verify_promises(symbolic, symbolic.matvec(vector))
+        statuses = tuple(
+            part.status for part in operators_in(symbolic) if isinstance(part, Factored)
+        )
+        status = builder.result(guard(value, *statuses)).status
+        program = builder.finish(status)
+    if all(instruction.op == "constant" for instruction in program.body):
+        return approximation
+    code = run(program, arrays, backend_of(*arrays))[0].value
+    return Factored(approximation, approximation, code, properties=approximation.properties)
 
 
 def _settings(a, rank, key, oversampling, power_iterations=0):
@@ -75,7 +117,7 @@ def randomized_svd_operator(
         power_iterations=power_iterations,
         ops=k,
     )
-    return orthonormal(u) @ diag(s) @ orthonormal(k.conj(vh).T).H
+    return _checked_approximation(a, orthonormal(u) @ diag(s) @ orthonormal(k.conj(vh).T).H)
 
 
 def nystrom_operator(
@@ -115,7 +157,7 @@ def nystrom_operator(
     else:
         s = guard(s[:rank], check(valid, Status.VIOLATED))
     basis = orthonormal(u[:, :rank])
-    return assume(basis @ diag(s * s) @ basis.H, positive_semidefinite)
+    return _checked_approximation(a, assume(basis @ diag(s * s) @ basis.H, positive_semidefinite))
 
 
 def _column_sketch(a, rank, key, oversampling):
@@ -147,7 +189,7 @@ def interpolative_decomposition(
     coordinates = k.one_hot(selection.indices, n=a.shape[1], dtype=working_precision(a))
     unit = k.one_hot(k.arange(interpolation, n=rank), n=rank, dtype=working_precision(a))
     interpolation = interpolation + (unit - selected) @ coordinates
-    return a @ selection.H @ dense(interpolation)
+    return _checked_approximation(a, dense(columns) @ dense(interpolation))
 
 
 def cur_decomposition(a: Operator, rank: int, *, key: Any, oversampling: int = 8) -> Operator:
@@ -157,11 +199,11 @@ def cur_decomposition(a: Operator, rank: int, *, key: Any, oversampling: int = 8
     """
     _settings(a, rank, key, oversampling)
     column_key, row_key = k.split_key(key, count=2)
-    columns_selection, columns = _column_sketch(a, rank, column_key, oversampling)
-    rows_selection, adjoint_rows = _column_sketch(a.H, rank, row_key, oversampling)
+    _, columns = _column_sketch(a, rank, column_key, oversampling)
+    _, adjoint_rows = _column_sketch(a.H, rank, row_key, oversampling)
     rows = k.conj(adjoint_rows).T
     middle = _pinv(columns) @ _action(a, _pinv(rows))
-    return (a @ columns_selection.H) @ dense(middle) @ (rows_selection @ a)
+    return _checked_approximation(a, dense(columns) @ dense(middle) @ dense(rows))
 
 
 def _mean(samples):

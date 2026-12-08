@@ -17,8 +17,8 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .backends import arithmetic_dtype, canonical_dtype, working_dtype
-from .fields import Structured, key_field, static
+from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
+from .fields import Structured, array_leaves, key_field, static
 from .methods import CG, Approx, HagerHigham, Method
 from .operators import Component, Leaf, Operator, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
@@ -512,6 +512,7 @@ class Entries(Query):
 
     rows: Array = field(metadata={"coordinate": lambda q: q.operator.shape[0]})
     cols: Array = field(metadata={"coordinate": lambda q: q.operator.shape[1]})
+    static_coordinates: tuple[tuple[int, ...], tuple[int, ...]] | None = static(default=None)
 
     def result(self, properties):
         return self.rows.shape, entry_dtype(self.operator)
@@ -524,13 +525,28 @@ def entries(a: Operator, rows, cols) -> Entries:
     ``VIOLATED`` at execution, including under compilation. Repeats are allowed.
     Structured rules read stored entries; the fallback applies individual selected
     basis vectors and obeys the plan's resource limits.
+    Integer tuples also supply static coordinates, allowing sparse selected
+    inversion when the requested pairs lie in the filled factor pattern.
     """
+    coordinates = (
+        (tuple(map(index, rows)), tuple(map(index, cols)))
+        if isinstance(rows, tuple)
+        and isinstance(cols, tuple)
+        and all(isinstance(i, (int, np.integer)) for i in (*rows, *cols))
+        else None
+    )
     rows, cols = (array_input(x, 1, entries=False) for x in (rows, cols))
     if any(canonical_dtype(x).kind not in "iu" for x in (rows, cols)):
         raise TypeError("entries needs integer index vectors")
     if rows.shape != cols.shape:
         raise ValueError("entries needs equally sized row and column vectors")
-    return Entries(operator=a, rows=rows, cols=cols)
+    if coordinates is not None:
+        backend = backend_of(*array_leaves(a))
+        rows, cols = (
+            backend.kernels["constant"](value=values, dtype=canonical_dtype(values))
+            for values in (rows, cols)
+        )
+    return Entries(operator=a, rows=rows, cols=cols, static_coordinates=coordinates)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
