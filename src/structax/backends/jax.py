@@ -357,13 +357,17 @@ class _Literal:
         object.__setattr__(self, "key", literal_key(self.value))
 
 
-def _map_field(function, value):
-    containers = (tuple, list, dict)
-    if not isinstance(value, containers):
-        return function((), value)
-    return jax.tree_util.tree_map_with_path(
-        function, value, is_leaf=lambda v: not isinstance(v, containers)
-    )
+def _map_field(function, value, path=()):
+    if not isinstance(value, (tuple, list, dict)):
+        return function(path, value)
+    children, tree = jax.tree_util.tree_flatten_with_path(value, is_leaf=lambda v: v is not value)
+    if children and not children[0][0]:  # An unregistered container subclass is a leaf.
+        return function(path, value)
+    mapped = [_map_field(function, child, path + suffix) for suffix, child in children]
+    # Container-valued replacements in aliased array slots must keep their identity.
+    if all(result is child for result, (_, child) in zip(mapped, children, strict=True)):
+        return value
+    return tree.unflatten(mapped)
 
 
 class JAX(Backend):
@@ -592,10 +596,15 @@ class JAX(Backend):
             )
             metadata = tuple(_Literal(getattr(node, name)) for name in static)
             if getattr(kind, "_preserve_sharing", False):
-                leaves, tree = jax.tree_util.tree_flatten(
-                    tuple(v for _, v in children), is_leaf=lambda v: v is None
-                )
-                leaves, indices = shared_leaves(leaves, getattr(node, "_sharing", None))
+                values = tuple(value for _, value in children)
+                tree = getattr(node, "_jax_tree", None)
+                if tree is None:
+                    leaves, tree = jax.tree.flatten(values, is_leaf=lambda value: value is None)
+                else:
+                    # A dynamic slot can now contain a PyTree itself (including None).
+                    leaves = tree.flatten_up_to(values)
+                indices = getattr(node, "_sharing", None) if literals is not None else None
+                leaves, indices = shared_leaves(leaves, indices)
                 children = tuple(
                     (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
                 )
@@ -610,6 +619,7 @@ class JAX(Backend):
                 metadata, tree, indices = metadata
                 leaves = tuple(children)
                 children = tree.unflatten([leaves[i] for i in indices])
+                object.__setattr__(node, "_jax_tree", tree)
                 object.__setattr__(node, "_sharing", indices)
             literals = set()
 

@@ -90,7 +90,9 @@ def copy_structure(node):
     """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
     result = copy(node)
     result.__dict__.pop("_jax_literals", None)
+    result.__dict__.pop("_jax_tree", None)
     result.__dict__.pop("_torch_literals", None)
+    result.__dict__.pop("_torch_tree", None)
     result.__dict__.pop("_sharing", None)
     return result
 

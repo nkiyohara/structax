@@ -2,8 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import wraps
 from typing import Any
+from weakref import WeakValueDictionary, ref
 
 import jax
 import jax.numpy as jnp
@@ -61,15 +62,35 @@ class _Coordinates:
         return self.tree.unflatten(leaves)
 
 
+def _cache_action(factory):
+    """Reuse actions held by operators or plans without keeping their closures alive."""
+    actions = WeakValueDictionary()
+
+    @wraps(factory)
+    def get(function, *metadata):
+        try:
+            function_key = ref(function)
+        except TypeError:
+            function_key = function  # Some built-in callables cannot be weakly referenced.
+        key = (function_key, *metadata)
+        try:
+            action = actions.get(key)
+        except TypeError:  # Unhashable callable or static metadata.
+            return factory(function, *metadata)
+        if action is None:
+            action = actions.setdefault(key, factory(function, *metadata))
+        return action
+
+    return get
+
+
+@_cache_action
 def _differential_action(f, coordinates, restore):
     def evaluate(vector, *arrays):
         frozen, args = restore(arrays)
         return f(coordinates.restore(vector, frozen), *args)
 
     return evaluate
-
-
-_cached_differential = lru_cache(maxsize=128)(_differential_action)
 
 
 @jax.tree_util.register_pytree_node_class
@@ -120,13 +141,7 @@ class Space:
 
     def _differential(self, derivative, f, args):
         restore, arrays = _split((self._frozen, args))
-        key = f, self._coordinates, restore
-        try:
-            hash(key)
-        except TypeError:
-            evaluate = _differential_action(*key)
-        else:
-            evaluate = _cached_differential(*key)
+        evaluate = _differential_action(f, self._coordinates, restore)
         return derivative(evaluate, self.vector, *arrays)
 
     def jacobian(self, f: Callable, *args: Any) -> Operator:
@@ -178,6 +193,7 @@ class _LinearAction:
     function: Callable
     restore: _Inputs
     unravel: Callable
+    size: int
     input_dtype: np.dtype
     dtype: np.dtype
 
@@ -194,19 +210,13 @@ class _LinearAction:
             result = apply(vector)
         return result.astype(jnp.result_type(self.dtype, vector.dtype))
 
-
-def _linear_actions(function, restore, unravel, size, input_dtype, dtype):
-    action = _LinearAction(function, restore, unravel, input_dtype, dtype)
-
-    def adjoint(vector, *arrays):
-        seed = jax.ShapeDtypeStruct((size,), jnp.result_type(dtype, vector.dtype))
-        transpose = jax.linear_transpose(lambda x: action(x, *arrays), seed)
+    def adjoint(self, vector, *arrays):
+        seed = jax.ShapeDtypeStruct((self.size,), jnp.result_type(self.dtype, vector.dtype))
+        transpose = jax.linear_transpose(lambda x: self(x, *arrays), seed)
         return jnp.conj(transpose(jnp.conj(vector).astype(seed.dtype))[0])
 
-    return action, adjoint
 
-
-_cached_linear = lru_cache(maxsize=128)(_linear_actions)
+_linear_action = _cache_action(_LinearAction)
 
 
 def linear(fn: Callable, in_example: Any, *args: Any) -> Operator:
@@ -233,14 +243,10 @@ def linear(fn: Callable, in_example: Any, *args: Any) -> Operator:
         raise TypeError("linear needs wholly real or wholly complex coordinates")
     codomain = jax.eval_shape(lambda x: ravel_pytree(x)[0], output)
     dtype = jnp.result_type(domain.dtype, codomain.dtype)
-    key = fn, restore, unravel, domain.size, domain.dtype, dtype
-    try:
-        hash(key)
-    except TypeError:
-        action, adjoint = _linear_actions(*key)
-    else:
-        action, adjoint = _cached_linear(*key)
-    return _linear(action, (codomain.size, domain.size), dtype, inputs=arrays, adjoint=adjoint)
+    action = _linear_action(fn, restore, unravel, domain.size, domain.dtype, dtype)
+    return _linear(
+        action, (codomain.size, domain.size), dtype, inputs=arrays, adjoint=action.adjoint
+    )
 
 
 __all__ = ["Space", "linear", "space"]

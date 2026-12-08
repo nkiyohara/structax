@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any
 
 import jax
@@ -23,15 +22,13 @@ def _require_module(model, fallback):
         )
 
 
+@_jax._cache_action
 def _differential_action(f, graphdef, unravel, restore):
     def evaluate(vector, *arrays):
         frozen, args = restore(arrays)
         return f(nnx.merge(graphdef, unravel(vector), frozen), *args)
 
     return evaluate
-
-
-_cached_differential = lru_cache(maxsize=128)(_differential_action)
 
 
 @jax.tree_util.register_pytree_node_class
@@ -95,13 +92,7 @@ class Space:
 
     def _differential(self, derivative, f, args):
         restore, arrays = _jax._split((self._frozen, args))
-        key = f, self._graphdef, self._unravel, restore
-        try:
-            hash(key)
-        except TypeError:
-            evaluate = _differential_action(*key)
-        else:
-            evaluate = _cached_differential(*key)
+        evaluate = _differential_action(f, self._graphdef, self._unravel, restore)
         return derivative(evaluate, self.vector, *arrays)
 
     def jacobian(self, f: Callable, *args: Any) -> Operator:

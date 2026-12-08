@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any
 
 import equinox as eqx
@@ -12,6 +11,7 @@ from jax.flatten_util import ravel_pytree
 
 from ..operators import Operator, hessian, jacobian
 from ..operators import linear as _linear
+from .jax import _cache_action
 
 
 @dataclass(frozen=True)
@@ -43,16 +43,13 @@ def _split(tree):
     return _Inputs(definition, tuple(static)), tuple(arrays)
 
 
+@_cache_action
 def _differential_action(f, unravel, restore):
     def evaluate(vector, *arrays):
         frozen, args = restore(arrays)
         return f(eqx.combine(unravel(vector), frozen), *args)
 
     return evaluate
-
-
-# The core identifies differential actions by callable identity.
-_cached_differential = lru_cache(maxsize=128)(_differential_action)
 
 
 class Space(eqx.Module):
@@ -92,13 +89,7 @@ class Space(eqx.Module):
 
     def _differential(self, derivative, f, args):
         restore, arrays = _split((self._frozen, args))
-        key = (f, self._unravel, restore)
-        try:
-            hash(key)
-        except TypeError:
-            evaluate = _differential_action(*key)
-        else:
-            evaluate = _cached_differential(*key)
+        evaluate = _differential_action(f, self._unravel, restore)
         return derivative(evaluate, self.vector, *arrays)
 
     def jacobian(self, f: Callable, *args: Any) -> Operator:

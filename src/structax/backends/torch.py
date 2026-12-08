@@ -937,8 +937,13 @@ class Torch(Backend):
             return
 
         def flatten(node):
-            leaves, structure = tree_flatten(tuple(getattr(node, name) for name in data))
+            values = tuple(getattr(node, name) for name in data)
             literals = getattr(node, "_torch_literals", None)
+            structure = getattr(node, "_torch_tree", None)
+            if structure is None:
+                leaves, structure = tree_flatten(values)
+            else:
+                leaves = structure.flatten_up_to(values)
             fixed, dynamic = [], []
             for i, value in enumerate(leaves):
                 if is_structure(value) and (literals is None or i in literals):
@@ -947,7 +952,8 @@ class Torch(Backend):
                     dynamic.append(value)
             indices = None
             if getattr(kind, "_preserve_sharing", False):
-                dynamic, indices = shared_leaves(dynamic, getattr(node, "_sharing", None))
+                indices = getattr(node, "_sharing", None) if literals is not None else None
+                dynamic, indices = shared_leaves(dynamic, indices)
             return dynamic, (
                 tuple(getattr(node, name) for name in static),
                 structure,
@@ -967,6 +973,7 @@ class Torch(Backend):
             node = object.__new__(kind)
             for name, value in zip((*static, *data), (*constants, *nested), strict=True):
                 object.__setattr__(node, name, value)
+            object.__setattr__(node, "_torch_tree", structure)
             object.__setattr__(node, "_torch_literals", frozenset(i for i, _ in fixed))
             if indices is not None:
                 object.__setattr__(node, "_sharing", indices)
