@@ -52,6 +52,9 @@
         <loc>https://nkiyohara.github.io/structax/dev/examples/lyapunov/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/examples/optimal-transport-bures/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/examples/poisson/</loc>
       </url>
       <url>
@@ -70,7 +73,13 @@
         <loc>https://nkiyohara.github.io/structax/dev/examples/structured-layers/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/examples/tensor-contractions/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/examples/tensor-trains/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/examples/wavelets-and-sketching/</loc>
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/getting-started/</loc>
