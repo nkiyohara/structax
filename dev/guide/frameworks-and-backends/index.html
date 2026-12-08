@@ -1690,6 +1690,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#gpu-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GPU execution
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#lean" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2686,6 +2697,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#gpu-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GPU execution
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#lean" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3199,6 +3221,74 @@ works under <code>jax.grad</code>. The result carries tags from the promises on 
 </code></pre></div>
 <p>The <a href="../../examples/lineax/">Lineax example</a> converts a Lineax tridiagonal operator and
 solves the same system with both libraries.</p>
+<h2 id="gpu-execution">GPU execution<a class="headerlink" href="#gpu-execution" title="Permanent link">&para;</a></h2>
+<p>Structax compiles plans to standard JAX and PyTorch array primitives, so the same code
+runs on CPU or GPU without changes once a CUDA-enabled JAX or PyTorch build is installed
+(for JAX, <code>pip install "jax[cuda12]" structax</code>; Structax depends only on <code>jax</code> and leaves
+an existing GPU/TPU installation untouched).</p>
+<p>Two structural advantages become especially pronounced on GPU:</p>
+<ul>
+<li><strong>VRAM bounds.</strong> Dense float64 matrices exhaust 48 GB VRAM around <span class="arithmatex">\(n \approx 75{,}000\)</span>.
+  With <code>Limits(form=0)</code> (or a small core cap), Structax never forms the ambient matrix.</li>
+<li><strong>Parallel scans.</strong> Associative prefix scans such as
+  <code>LinearGaussianSSM.filter(y, parallel=True)</code> reduce depth from <span class="arithmatex">\(O(T)\)</span> to <span class="arithmatex">\(O(\log T)\)</span>
+  and saturate GPU cores.</li>
+</ul>
+<p>Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
+15 calls, with backward-error checks included):</p>
+<table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>Size</th>
+<th>Structax</th>
+<th>Baseline on GPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Diagonal + rank-50 solve and log determinant</td>
+<td><span class="arithmatex">\(n = 16{,}384\)</span></td>
+<td>1.1 ms</td>
+<td>1,482 ms (dense JAX, 2.1 GB)</td>
+</tr>
+<tr>
+<td>Diagonal + rank-50 solve and log determinant</td>
+<td><span class="arithmatex">\(n = 100{,}000\)</span></td>
+<td>2.1 ms</td>
+<td>OOM (dense needs 80 GB)</td>
+</tr>
+<tr>
+<td>Diagonal + rank-50 solve and log determinant</td>
+<td><span class="arithmatex">\(n = 1{,}000{,}000\)</span></td>
+<td>36 ms</td>
+<td>OOM (dense needs 8 TB)</td>
+</tr>
+<tr>
+<td>Sum of two Kronecker products, solve and logdet</td>
+<td><span class="arithmatex">\(n = 16{,}384\)</span> (<span class="arithmatex">\(128^2\)</span>)</td>
+<td>11 ms</td>
+<td>1,351 ms (dense JAX, 2.1 GB)</td>
+</tr>
+<tr>
+<td>2D 5-point Laplacian solve (<code>Limits(form=0)</code>)</td>
+<td><span class="arithmatex">\(n = 1{,}000{,}000\)</span> (<span class="arithmatex">\(1000^2\)</span>)</td>
+<td>3.5 ms (exact DST)</td>
+<td>141 ms (matrix-free CG)</td>
+</tr>
+<tr>
+<td><code>LinearGaussianSSM.filter</code> (<span class="arithmatex">\(d = 4\)</span>, <code>parallel=True</code>)</td>
+<td><span class="arithmatex">\(T = 32{,}768\)</span></td>
+<td>9.0 ms</td>
+<td>3,891 ms (sequential scan, 430×)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Current JAX CUDA caveat:</strong> JAX does not yet ship CUDA lowerings for <code>schur</code> or
+<code>hessenberg</code>. Non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester
+and Lyapunov solves, and generalized Schur pencils therefore run on CPU under JAX; all
+Cholesky, Hermitian eigensolvers, Krylov iterations, sketches, transforms, sparse
+factorizations, parallel scans, sampling and derivatives run natively on GPU.</p>
 <h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
 <p><code>structax.interop.lean</code> exports the theorems a plan relies on as Lean 4 source.
 <a href="../../concepts/lean-proofs/">Lean proofs</a> shows how to check them.</p>
