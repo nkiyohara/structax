@@ -475,7 +475,7 @@ def test_direct_exports_and_rule_identity():
     assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral"
     assert mf.LanczosFunction.__module__ == "structax.methods"
     assert functions.rules == (*mf.rules, *spectral.rules)
-    assert len(mf.rules) == 25
+    assert len(mf.rules) == 34
     assert len(spectral.rules) == 17
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.rules.default_rules) == 1
@@ -498,7 +498,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax.rules import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 42
+assert len(rules) == 51
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -535,6 +535,15 @@ def test_direct_matrix_function_schur_parlett():
 
 
 EXPECTED_RULES = (
+    ("power_kronecker", "Structax.SpectralDeriv.power_kronecker"),
+    ("power_kronecker_pullback", "Structax.SpectralDeriv.power_kronecker"),
+    ("power_kronecker_tangent", "Structax.SpectralDeriv.power_kronecker"),
+    ("sparse_logdet_pullback", "Structax.Derivatives.logdet"),
+    ("sparse_logdet_tangent", "Structax.Derivatives.logdet"),
+    ("sparse_logabsdet_pullback", "Structax.Derivatives.slogdet"),
+    ("sparse_logabsdet_tangent", "Structax.Derivatives.slogdet"),
+    ("sparse_slogdet_pullback", "Structax.Derivatives.slogdet"),
+    ("sparse_slogdet_tangent", "Structax.Derivatives.slogdet"),
     ("shared_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("read_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("chebyshev_tangent", "Structax.SpectralExtra.chebyshev"),
@@ -629,7 +638,7 @@ import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
 from structax.rules import default_rules
-assert len(matrix_functions.rules) == 25
+assert len(matrix_functions.rules) == 34
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """

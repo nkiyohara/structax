@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import kernels
 from ..ir import ask, guard
+from ..methods import CirculantEmbedding
 from ..operators import Applied, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
 from ..properties import hermitian
 from ..queries import (
@@ -45,6 +46,7 @@ from .derivatives import (
     bilinear_variation,
     diagonal_variation,
     fixed_key_slq,
+    fixed_solve_operator,
     has_nested_action,
     jacobi_variation,
     matrix_subquery,
@@ -86,7 +88,14 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
             return q.vector - operator_variation(query.operator.operand, q.operator.operand, value)
 
         residual = d(rhs)
-        return ask(replace(query, vector=residual), columns=True)
+        return ask(
+            replace(
+                query,
+                operator=Inverse(fixed_solve_operator(query.operator.operand)),
+                vector=residual,
+            ),
+            columns=True,
+        )
 
     def action(q):
         if not has_nested_action(q.operator):
@@ -306,7 +315,7 @@ def slogdet_tangent(query: SLogDet, value: Array, d: Differential) -> tuple[Arra
 
 @tangent(
     Sample,
-    where=lambda query: query.method is None,
+    where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
     holds_forms=False,
     proof="Structax.Derivatives.sample",
 )

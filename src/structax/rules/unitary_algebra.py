@@ -1,18 +1,34 @@
 """Unitary cancellation and algebra in a shared diagonal basis."""
 
 from functools import reduce
+from math import pi
 from operator import matmul
 
+from .. import kernels
 from ..ir import ask
 from ..operators import (
+    Circulant,
+    Cosine,
+    Factored,
+    Fourier,
     Identity,
+    Inverse,
+    Kronecker,
     Product,
+    ReflectiveTridiagonal,
+    Sine,
     Sum,
+    Toeplitz,
+    cosine,
+    diag,
+    fourier,
     identity,
+    kron,
     same,
+    sine,
 )
 from ..properties import Property, unitary
-from ..queries import Apply, apply
+from ..queries import Apply, Diag, apply
 from . import shapes
 from .core import (
     fact,
@@ -155,6 +171,120 @@ def factor_shared_unitary_basis(a: Sum | Product, forms):
     return basis @ forms[0] @ basis.H
 
 
+def _merge_transform_bases(left, right):
+    if left is None or right is None:
+        return None
+    if left.shape != right.shape:
+        return None
+    if isinstance(left, Identity):
+        return right
+    if isinstance(right, Identity):
+        return left
+    if isinstance(left, Kronecker) and isinstance(right, Kronecker):
+        if len(left.factors) != len(right.factors):
+            return None
+        parts = tuple(
+            _merge_transform_bases(a, b) for a, b in zip(left.factors, right.factors, strict=True)
+        )
+        return kron(*parts) if all(p is not None for p in parts) else None
+    return left if same(left, right) else None
+
+
+def transform_basis(a):
+    """A basis determined by topology alone; identity axes can adopt any basis.
+
+    Leaves exposing ``unitary_basis`` and ``spectral_parts`` promise the same
+    fixed basis in both methods. No array arithmetic runs during recognition.
+    """
+    if isinstance(a, Factored):
+        return transform_basis(a.original)
+    if isinstance(a, Inverse):
+        return transform_basis(a.operand)
+    if isinstance(a, Identity):
+        return identity(a.n)
+    if isinstance(a, Circulant):
+        return fourier(a.shape[0]).H
+    if isinstance(a, ReflectiveTridiagonal):
+        return cosine(a.n).H
+    if isinstance(a, Toeplitz):
+        if a.row is None and a.dtype.kind != "c" and a.column.shape[0] <= 2:
+            return sine(a.n)
+        return None
+    if callable(getattr(a, "unitary_basis", None)):
+        return a.unitary_basis()
+    if isinstance(a, Kronecker):
+        bases = tuple(transform_basis(p) for p in a.factors)
+        return kron(*bases) if all(b is not None for b in bases) else None
+    if isinstance(a, Product) and (parts := _sandwich(a)) is not None:
+        basis = parts[0]
+        axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
+        if not all(isinstance(p, (Fourier, Cosine, Sine, Identity)) for p in axes):
+            return None
+        # Working dtypes do not change a transform's basis or mode ordering.
+        canonical = []
+        for p in axes:
+            if isinstance(p, Fourier):
+                q = fourier(p.n)
+                canonical.append(q.H if p.orientation in ("conjugate", "adjoint") else q)
+            elif isinstance(p, Cosine):
+                q = cosine(p.n)
+                canonical.append(q.H if p.orientation in ("transpose", "adjoint") else q)
+            else:
+                canonical.append(sine(p.n) if isinstance(p, Sine) else identity(p.n))
+        return kron(*canonical)
+    if isinstance(a, (Sum, Product)):
+        parts = a.terms if isinstance(a, Sum) else a.factors
+        return reduce(_merge_transform_bases, (transform_basis(p) for p in parts))
+    return None
+
+
+def transform_diagonal(a):
+    """The spectral diagonal in ``transform_basis(a)``, without a column sweep."""
+    if isinstance(a, Factored):
+        original, held = transform_basis(a.original), transform_basis(a.form)
+        source = (
+            a.form
+            if original is not None and held is not None and same(original, held)
+            else a.original
+        )
+        return transform_diagonal(source)
+    if isinstance(a, Inverse):
+        return ask(Diag(operator=Inverse(diag(transform_diagonal(a.operand)))))
+    if isinstance(a, Identity):
+        return kernels.ones((a.n,), dtype=a.dtype or "real")
+    if isinstance(a, Circulant):
+        return a.spectrum()
+    if isinstance(a, ReflectiveTridiagonal):
+        index = kernels.astype(kernels.arange(n=a.n), dtype=a.dtype)
+        return a.center + 2 * a.neighbor * kernels.cos(index * (pi / int(a.n)))
+    if isinstance(a, Toeplitz):
+        index = kernels.astype(kernels.arange(n=a.n), dtype=a.dtype) + 1
+        neighbor = a.column[1] if a.column.shape[0] > 1 else 0
+        return a.column[0] + 2 * neighbor * kernels.cos(index * (pi / (int(a.n) + 1)))
+    if callable(getattr(a, "spectral_parts", None)):
+        return a.spectral_parts()[1]
+    if isinstance(a, Kronecker):
+        return reduce(kernels.kron, (transform_diagonal(p) for p in a.factors))
+    if isinstance(a, Product):
+        if (parts := _sandwich(a)) is not None:
+            return ask(Diag(operator=parts[1]))
+        return reduce(lambda x, y: x * y, (transform_diagonal(p) for p in a.factors))
+    if isinstance(a, Sum):
+        return sum(w * transform_diagonal(p) for w, p in zip(a.weights, a.terms, strict=True))
+    return ask(Diag(operator=a))
+
+
+@factorization(
+    shapes.eigen,
+    where=lambda a: transform_basis(a) is not None,
+    proof="Structax.AlgebraExtra.unitary_shift",
+)
+def factor_transform_algebra(a: Sum | Product | Kronecker):
+    """Compose fixed unitary spectral diagonals, including identity shifts."""
+    basis = transform_basis(a)
+    return basis @ diag(transform_diagonal(a)) @ basis.H
+
+
 rules = (
     unitary_adjoint_pair,
     apply_unitary_cancellation,
@@ -162,4 +292,5 @@ rules = (
     apply_product_with_unitary_pair,
     shared_unitary_basis,
     factor_shared_unitary_basis,
+    factor_transform_algebra,
 )

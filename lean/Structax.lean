@@ -39,6 +39,7 @@ public import Structax.SoundnessExtra
 public import Structax.Sparse
 public import Structax.SparseQR
 public import Structax.Spectral
+public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
 public import Structax.TensorTrain

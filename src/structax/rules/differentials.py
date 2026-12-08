@@ -13,20 +13,27 @@ from ..methods import SLQ, Hutchinson, Lanczos
 from ..methods import tolerance as method_tolerance
 from ..operators import (
     BlockDiagonal,
+    Dense,
+    Factored,
     Identity,
     Inverse,
     Kronecker,
     NullSpace,
     Pseudoinverse,
+    Toeplitz,
+    ToeplitzLevinson,
     Triangular,
+    diag,
     inv,
     operators_in,
+    same,
 )
 from ..queries import Diag, LeastSquares, SVDvals, Trace, apply, diagonal, solve, working_precision
 from . import shapes, spectral
 from .closure import as_original
 from .named import sign_probes
 from .schur_values import magnitude_order
+from .unitary_algebra import transform_basis, transform_diagonal
 
 PSEUDOINVERSE_DERIVATIVE = (
     "G. H. Golub and V. Pereyra, SIAM J. Numer. Anal. 10 (1973); "
@@ -77,6 +84,19 @@ def jacobi_variation(query, operator):
     with K₀'s factors held, or as −tr(L₀⁻¹ L) when K = L⁻¹. SLQ's `derivative="logdet"`
     uses this trace with `solve=None`, or estimates it with `solve` on the same probes."""
     fixed = query.operator
+    if query.method is None and isinstance(operator, Dense):
+        inverse = ask(
+            solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), columns=True
+        )
+        return kernels.sum(kernels.transpose(inverse) * operator.oriented(operator.matrix))
+    if query.method is None and _shared_transform(fixed, operator) is not None:
+        return kernels.sum(transform_diagonal(operator) / transform_diagonal(fixed))
+    if query.method is None and isinstance(operator, Toeplitz) and _hermitian_toeplitz_form(fixed):
+        lags = inverse_lag_sums(fixed)
+        column, row = toeplitz_coordinates(operator)
+        return column[0] * lags[0] + kernels.sum(
+            column[1:] * kernels.conj(lags[1:]) + row[1:] * lags[1:]
+        )
     if isinstance(query.method, SLQ) and query.method.solve is not None:
         method = query.method
         probes = sign_probes(fixed, query.key, method.probes)
@@ -98,8 +118,47 @@ def trace_or_diagonal_variation(query, operator):
     it drew."""
     fixed = query.operator
     if isinstance(fixed, Inverse):
+        fast = inverse_transform_variation(query, operator)
+        if fast is not None:
+            return fast
         return -ask(replace(query, operator=fixed @ operator.operand @ fixed))
     return ask(replace(query, operator=operator))
+
+
+def inverse_transform_variation(query, operator):
+    """d f(A) in a fixed transform basis, for f(t) = 1/t."""
+    if query.method is not None or not isinstance(operator, Inverse):
+        return None
+    basis = _shared_transform(query.operator.operand, operator.operand)
+    if basis is None:
+        if (
+            isinstance(operator.operand, Toeplitz)
+            and _hermitian_toeplitz_form(query.operator.operand)
+            and (isinstance(query, Trace) or query.offset == 0)
+        ):
+            values = inverse_diagonal_variation(query.operator.operand, operator.operand)
+            return kernels.sum(values) if isinstance(query, Trace) else values
+        return None
+    values = transform_diagonal(query.operator.operand)
+    change = -transform_diagonal(operator.operand) / (values * values)
+    if isinstance(query, Trace):
+        return kernels.sum(change)
+    return ask(replace(query, operator=basis @ diag(change) @ basis.H))
+
+
+def _shared_transform(fixed, varied):
+    """Retained congruence factors need not be the original unitary eigenform."""
+    basis = transform_basis(varied)
+    held_basis = transform_basis(fixed)
+    return (
+        basis if basis is not None and held_basis is not None and same(basis, held_basis) else None
+    )
+
+
+def _hermitian_toeplitz_form(a):
+    while isinstance(a, Factored):
+        a = a.form
+    return isinstance(a, ToeplitzLevinson)
 
 
 def inverse_probe_solutions(query):
@@ -243,3 +302,71 @@ def divided_differences(function, values, f, lam, f_lam):
     near = kernels.le(kernels.abs(delta), tolerance(1, values.dtype, c=1.0) ** (1 / 3) * scale)
     quotient = (f - f_lam) / kernels.where(near, 1, delta)
     return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)
+
+
+def inverse_endpoints(a):
+    """First and last inverse columns, reusing saved Levinson generators."""
+    form = a.form if isinstance(a, Factored) else a
+    if isinstance(form, ToeplitzLevinson):
+        last = form.last / form.variances[-1]
+        if form.orientation in ("transpose", "conjugate"):
+            last = kernels.conj(last)
+        return kernels.conj(kernels.flip(last)), last
+    n = a.shape[0]
+    first = ask(solve(a, kernels.one_hot(0, n=n, dtype=a.dtype)))
+    last = ask(solve(a, kernels.one_hot(n - 1, n=n, dtype=a.dtype)))
+    return first, last
+
+
+def inverse_lag_sums(a):
+    """Lower lag sums of a Hermitian Toeplitz inverse by weighted FFT correlations.
+
+    Gohberg–Semencul gives L(x)L(x)ᴴ − L(z)L(z)ᴴ, divided by x[0].
+    Along lag h, each generator product occurs n-h-j times.
+    """
+    first, last = inverse_endpoints(a)
+    n = first.shape[0]
+    shifted = kernels.pad(last[:-1], before=1)
+    weight = int(n) - kernels.arange(first, n=n)
+
+    def correlation(x):
+        left = kernels.fft(kernels.pad(weight * x, after=n))
+        right = kernels.fft(kernels.pad(x, after=n))
+        return kernels.fft(left * kernels.conj(right), inverse=True)[:n] * int(2 * n) ** 0.5
+
+    return (correlation(first) - correlation(shifted)) / first[0]
+
+
+def inverse_diagonal_variation(fixed, varied):
+    """Differentiate the Gohberg–Semencul diagonal through two endpoint solves."""
+    first, last = inverse_endpoints(fixed)
+    dx = -ask(solve(fixed, ask(apply(varied, first))))
+    dy = -ask(solve(fixed, ask(apply(varied, last))))
+    products = first * kernels.flip(last)
+    shifted = kernels.pad(last[:-1] * kernels.flip(first[1:]), before=1)
+    changes = dx * kernels.flip(last) + first * kernels.flip(dy)
+    changes -= kernels.pad(
+        dy[:-1] * kernels.flip(first[1:]) + last[:-1] * kernels.flip(dx[1:]), before=1
+    )
+    terms = (changes - (products - shifted) * dx[0] / first[0]) / first[0]
+    n = first.shape[0]
+    prefix = Toeplitz(
+        kernels.ones((n,), dtype=terms.dtype), kernels.zeros((1,), dtype=terms.dtype), n
+    )
+    return prefix.matvec(terms)
+
+
+def toeplitz_coordinates(a: Toeplitz):
+    """The full first column and row in the operator's orientation."""
+    column = kernels.pad(kernels.astype(a.column, dtype=a.dtype), after=a.n - a.column.shape[0])
+    row = (
+        kernels.conj(column)
+        if a.row is None
+        else kernels.pad(kernels.astype(a.row, dtype=a.dtype), after=a.n - a.row.shape[0])
+    )
+    row = kernels.concatenate((column[:1], row[1:]))
+    if a.orientation in ("transpose", "adjoint"):
+        column, row = row, column
+    if a.orientation in ("conjugate", "adjoint"):
+        column, row = kernels.conj(column), kernels.conj(row)
+    return column, row

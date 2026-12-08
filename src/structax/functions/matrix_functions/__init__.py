@@ -29,6 +29,7 @@ from .exact import (
     normal_schur_eigen,
     scalar_function_of_eigen,
 )
+from .kronecker import rules as kronecker_rules
 from .krylov import (
     KRYLOV,
     QUADRATURE,
@@ -51,9 +52,12 @@ from .schur_parlett import (
     reorder,
     spectrum,
 )
+from .sparse_contractions import rules as sparse_contraction_rules
 from .taylor import PhiAction, apply_taylor_exp, augmented_phi_action, phi_action, taylor_exp_action
 
 rules = (
+    *kronecker_rules,
+    *sparse_contraction_rules,
     shared_chebyshev,
     read_chebyshev,
     chebyshev_tangent,

@@ -12,8 +12,8 @@ from typing import ClassVar
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import static
-from ...kernels.toeplitz import toeplitz_grid_apply, toeplitz_grid_frobenius
-from ...operators import Array, Leaf
+from ...kernels.toeplitz import toeplitz_grid_apply, toeplitz_grid_frobenius, toeplitz_grid_spectrum
+from ...operators import Array, Leaf, fourier, kron
 from ...operators.helpers import array_input
 from ...properties import Property, assume, hermitian, symmetric
 
@@ -54,6 +54,18 @@ class BCCB(Leaf):
 
     def norm_bound(self):
         return toeplitz_grid_frobenius(self.coordinates(), grid=self.grid, periodic=True)
+
+    def unitary_basis(self):
+        """Scalar periodic grids share a tensor product of Fourier bases."""
+        if self.block_shape != (1, 1):
+            return None
+        return kron(*(fourier(n).H for n in self.grid))
+
+    def spectral_parts(self):
+        values = toeplitz_grid_spectrum(
+            self.coordinates(), grid=self.grid, orientation=self.orientation
+        )
+        return self.unitary_basis(), k.reshape(values, shape=(prod(self.grid),))
 
 
 @dataclass(frozen=True, repr=False, eq=False)
