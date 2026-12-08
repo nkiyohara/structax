@@ -2063,17 +2063,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.condition_exact" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_exact
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#structax.distributions.Gaussian.to_precision_dense" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2311,10 +2300,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.condition" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.condition_on" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on
       </span>
     </span>
   </a>
@@ -2659,17 +2648,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.condition_exact" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_exact
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#structax.distributions.Gaussian.to_precision_dense" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2907,10 +2885,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.condition" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.condition_on" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on
       </span>
     </span>
   </a>
@@ -3458,8 +3436,13 @@ systems, such as the small system in a low-rank update.</p>
 
 <a href="#structax.distributions.Gaussian.expected_quad" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">expected_quad</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">quadratic</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">quadratic</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">offset</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -3585,7 +3568,8 @@ expectation per column. Complex values use conjugate inner products.</p>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">noise_precision</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
@@ -3595,47 +3579,12 @@ expectation per column. Complex values use conjugate inner products.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Condition on a linear observation, retaining structured precision algebra.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.condition_exact" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition_exact</span>
-
-
-<a href="#structax.distributions.Gaussian.condition_exact" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition_exact</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">observation</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
-
-
-  
-      dataclass
-   (structax.operators.Operator)" href="../core/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">value</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Condition on <code>observation @ x == value</code> in the prior's latent space.</p>
-<p><code>observation_rank</code> is the exact rank of <code>observation @ L</code> for a prior
-covariance factor <code>L</code>. It defaults to the smaller of the number of
-observations and the prior rank. Pass the rank explicitly for redundant
-observations. A failed consistency check is exposed by the returned
-law's status and moment queries.</p>
+        <p>Condition on a linear observation y of x.</p>
+<p>With no noise, the posterior lies on the affine support observation @ x = y.
+The rank of the observation on the prior support defaults to the smaller
+dimension. Supply its exact rank for redundant observations. This path forms
+the rectangular observation design within the model's limits and checks
+consistency for each observation column.</p>
 
 
     </div>
@@ -4395,12 +4344,12 @@ promised positive definite. Densities and draws use the input backend.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.StudentT.condition" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition</span>
+<h4 id="structax.distributions.StudentT.condition_on" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition_on</span>
 
 
-<a href="#structax.distributions.StudentT.condition" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition</span><span class="p">(</span><span class="n">indices</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+<a href="#structax.distributions.StudentT.condition_on" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition_on</span><span class="p">(</span><span class="n">indices</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   

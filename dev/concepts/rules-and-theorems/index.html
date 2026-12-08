@@ -3525,10 +3525,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 784 default rules, each one fact of numerical linear algebra,
+<p>Structax has 797 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by <code>stx.explain</code> is a
-row of this page. Each rule cites a Lean 4 theorem: 769 cite one of the
-526 theorems in the Structax library under <code>lean/</code>, and 15 cite
+row of this page. Each rule cites a Lean 4 theorem: 782 cite one of the
+529 theorems in the Structax library under <code>lean/</code>, and 15 cite
 Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <a href="../lean-proofs/">Lean proofs</a>.</p>
 <p>This page is generated from <code>structax.rules.default_rules</code> and the Lean library.</p>
@@ -3543,7 +3543,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tbody>
 <tr>
 <td><code>rewrite</code></td>
-<td>28</td>
+<td>30</td>
 <td>Offers an equal expression to choose from</td>
 </tr>
 <tr>
@@ -3553,12 +3553,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>398</td>
+<td>408</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>81</td>
+<td>82</td>
 <td>Infers a property</td>
 </tr>
 <tr>
@@ -3784,7 +3784,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.TensorOps</code></td>
-<td>4</td>
+<td>7</td>
 </tr>
 <tr>
 <td><code>Structax.TensorTrain</code></td>
@@ -3834,6 +3834,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Apply the projector through its two thin factors.</td>
 <td><code>Structax.CompatibleQZ.compatible</code></td>
+</tr>
+<tr>
+<td><code>diagonal_kernel_solve</code></td>
+<td>reduction</td>
+<td>Divide on the nonzero diagonal and verify the dimension and supplied null frame.</td>
+<td><code>Structax.CompatibleQZ.full_rank</code></td>
 </tr>
 <tr>
 <td><code>iterative_kernel_solve</code></td>
@@ -4416,6 +4422,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.CompatibleQZ.pencil</code></td>
 </tr>
 <tr>
+<td><code>diagonal_qz</code></td>
+<td>reduction</td>
+<td>A diagonal pencil is already in triangular coordinates.</td>
+<td><code>Structax.CompatibleQZ.pencil</code></td>
+</tr>
+<tr>
 <td><code>homogeneous_eigenpairs</code></td>
 <td>reduction</td>
 <td>Check β A v − α B v on the original operators, including infinite roots.</td>
@@ -4508,10 +4520,22 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.SpectralExtra.pencil</code></td>
 </tr>
 <tr>
+<td><code>positive_singular_metrics</code></td>
+<td>fact</td>
+<td>Both inner products must be positive definite.</td>
+<td><code>Structax.PolarSVD.metric_equivalence</code></td>
+</tr>
+<tr>
 <td><code>arnoldi_eigenpairs</code></td>
 <td>reduction</td>
 <td>Find extreme Ritz pairs by Arnoldi or thick-restarted Krylov–Schur.</td>
 <td><code>Structax.Spectral.arnoldi_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>diagonal_metric_triplets</code></td>
+<td>reduction</td>
+<td>Whiten the diagonal entries and normalize the coordinate vectors in each metric.</td>
+<td><code>Structax.PolarSVD.metric_equivalence</code></td>
 </tr>
 <tr>
 <td><code>exact_singular_triplets</code></td>
@@ -4626,6 +4650,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>frame_principal_angles</code></td>
 <td>reduction</td>
 <td>Match descending overlap singular values with ascending residual singular values.</td>
+<td><code>Structax.SymplecticAngles.principal_angles_complement</code></td>
+</tr>
+<tr>
+<td><code>full_space_angles</code></td>
+<td>reduction</td>
+<td>Every column of an orthonormal frame belongs to the full space.</td>
 <td><code>Structax.SymplecticAngles.principal_angles_complement</code></td>
 </tr>
 <tr>
@@ -5040,6 +5070,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>det [[I, 0], [C, I]] = det [[I, B], [0, I]] = 1.</td>
 <td><code>Structax.Closure.det_unit_block</code></td>
+</tr>
+<tr>
+<td><code>slogdet_unitary_form</code></td>
+<td>reduction</td>
+<td>Read the phase of a storage-free unitary transform from its budgeted dense form.</td>
+<td><code>Structax.Closure.logabsdet_unitary</code></td>
 </tr>
 <tr>
 <td><code>slogdet_weighted</code></td>
@@ -5697,6 +5733,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>A = U Σ Vᴴ with U and V of orthonormal columns and Σ diagonal, nonnegative and decreasing, for a matrix of any shape and rank.</td>
 <td><code>Structax.Dense.svd</code></td>
 </tr>
+<tr>
+<td><code>root_stored_gram</code></td>
+<td>reduction</td>
+<td>Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint.</td>
+<td><code>Structax.SelectionLowRank.root_read</code></td>
+</tr>
 </tbody>
 </table>
 <h2 id="structaxrulesfacts"><code>structax.rules.facts</code><a class="headerlink" href="#structaxrulesfacts" title="Permanent link">&para;</a></h2>
@@ -6201,7 +6243,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.SelectionLowRank.thin_svd</code></td>
 </tr>
 <tr>
-<td><code>diagonal_khatri_rao_gram</code></td>
+<td><code>diagonal_rowwise_kron_gram</code></td>
 <td>reduction</td>
 <td>Row norms or weighted feature variances, including a Kronecker basis change.</td>
 <td><code>Structax.PushThrough.khatri_rao_diagonal</code></td>
@@ -6686,6 +6728,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.PolarSVD.singular_function</code></td>
 </tr>
 <tr>
+<td><code>diagonal_singular_map</code></td>
+<td>reduction</td>
+<td>Map the magnitudes of diagonal entries while retaining their complex phases.</td>
+<td><code>Structax.PolarSVD.singular_function</code></td>
+</tr>
+<tr>
 <td><code>entries_singular_map</code></td>
 <td>reduction</td>
 <td>Gather the requested basis rows and contract their singular coordinates.</td>
@@ -6702,6 +6750,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases.</td>
 <td><code>Matrix.dotProduct_mulVec</code></td>
+</tr>
+<tr>
+<td><code>residual_singular_map</code></td>
+<td>reduction</td>
+<td>Evaluate the defining singular map on the candidate solution.</td>
+<td><code>Structax.PolarSVD.singular_function</code></td>
 </tr>
 <tr>
 <td><code>trace_singular_map</code></td>
@@ -8062,6 +8116,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.BlockBanded.selected_inverse</code></td>
 </tr>
 <tr>
+<td><code>inverse_blocks_from_root</code></td>
+<td>reduction</td>
+<td>Recover selected covariances from the shared bidiagonal Cholesky root.</td>
+<td><code>Structax.BlockBanded.selected_inverse</code></td>
+</tr>
+<tr>
 <td><code>least_squares_banded</code></td>
 <td>reduction</td>
 <td>Use thin QR for a full-column-rank fit, or thin LQ for a full-row-rank fit.</td>
@@ -8591,7 +8651,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>apply_block_semiseparable</code></td>
 <td>reduction</td>
-<td>Apply the block recurrence using associative matrix prefixes.</td>
+<td>Apply the block recurrence by state actions or stored affine prefixes.</td>
 <td><code>Structax.SemiseparableMIMO.affine_prefix</code></td>
 </tr>
 <tr>
@@ -8693,7 +8753,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>solve_block_semiseparable</code></td>
 <td>reduction</td>
-<td>Close the state feedback through D inverse before a parallel prefix.</td>
+<td>Close the state feedback through the instantaneous diagonal block.</td>
 <td><code>Structax.SemiseparableMIMO.inverse_recurrence</code></td>
 </tr>
 <tr>
@@ -9056,6 +9116,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.TensorOps.cp_gram</code></td>
 </tr>
 <tr>
+<td><code>trace_partial_trace</code></td>
+<td>reduction</td>
+<td>Tracing the retained coordinates completes the trace of the original operator.</td>
+<td><code>Structax.TensorOps.partialTrace_adjoint</code></td>
+</tr>
+<tr>
 <td><code>tucker_frobenius_norm</code></td>
 <td>reduction</td>
 <td>Isometric Tucker factors preserve the Frobenius norm of the unfolded core.</td>
@@ -9066,6 +9132,18 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Read the singular values from the unfolded core and pad to the ambient size.</td>
 <td><code>Structax.TensorOps.tucker_isometric_restriction</code></td>
+</tr>
+<tr>
+<td><code>contract_partial_trace</code></td>
+<td>rewrite</td>
+<td>Expose the contracted dense, diagonal, or tensor-train form to other queries.</td>
+<td><code>Structax.TensorOps.partialTrace_eq_sum</code></td>
+</tr>
+<tr>
+<td><code>unfold_tucker_core</code></td>
+<td>rewrite</td>
+<td>Expose the permuted core as stored entries, including for an identity basis.</td>
+<td><code>Structax.TensorOps.tucker_mode_product</code></td>
 </tr>
 <tr>
 <td><code>cp_norm_tangent</code></td>

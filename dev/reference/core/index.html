@@ -16454,10 +16454,20 @@ through the ordinary memory cost. <code>max_nnz</code> bounds the symbolic R fac
 
 <a href="#structax.structures.semiseparable.BlockSemiseparable" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">BlockSemiseparable</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">transitions</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">transitions</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">c</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">d</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">d</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">properties</span><span class="p">:</span> <span class="n"><span title="frozenset">frozenset</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Property
 
@@ -16477,10 +16487,10 @@ through the ordinary memory cost. <code>max_nnz</code> bounds the symbolic R fac
 
 
 
-        <p>Causal block map y[t] = C[t] s[t] + D[t] x[t].</p>
+        <p>Causal block map y[t] = C[t] s[t+1] + D[t] x[t].</p>
 <p>s[0] = 0 and s[t+1] = A[t] s[t] + B[t] x[t]. Coordinates are
 time-major: reshape (T*p, k) to (T, p, k), including for a single RHS.
-Unlike the historical scalar constructor, D is the entire diagonal block.</p>
+The instantaneous diagonal block is C[t] B[t] + D[t].</p>
 
 
 
@@ -16693,9 +16703,7 @@ strictly between one and n batches the local work into blocks.</p>
         <p>Build the causal state-space map with input b, output c and direct term d.</p>
 <p>Ordinary application starts at zero. The transition can include the step into
 the first row, or start with the step from row zero to row one.
-Matrix generators B:(T,r,p) and C:(T,q,r) select the pre-update
-vector recurrence documented by <code>BlockSemiseparable</code>, with D as the
-entire diagonal block. Scalar generators retain their updated-state convention.</p>
+All channel counts use the updated state for the output, y[t] = C[t] h[t+1] + D[t] u[t].</p>
 
 
     </div>
@@ -16720,9 +16728,9 @@ entire diagonal block. Scalar generators retain their updated-state convention.<
 
     <div class="doc doc-contents ">
 
-        <p>Build the pre-update vector state recurrence with time-major coordinates.</p>
-<p>A has T transitions (the final outgoing transition is unused by outputs).
-A may also have T-1 transitions, in which case the final step is zero.
+        <p>Build the post-update vector state recurrence with time-major coordinates.</p>
+<p>A may be a stationary operator or T stored transitions. For zero-boundary
+application, T-1 transitions omit the step into the first state.
 Missing D means zero; a scalar D means a scaled rectangular identity.</p>
 
 
@@ -16950,9 +16958,8 @@ Zero beta and negative eigenvalues are allowed, without division by beta.</p>
         <p>Build a length-L causal map with a zero initial state.</p>
 <p>The output vector c gives the finite state recurrence. The alternative
 c_tilde gives the output vector in the resolvent sampled on the Fourier grid.
-Both conventions use a bilinear output pairing. Matrix B and C select
-the pre-update MIMO convention y[t] = C s[t] + D x[t], with
-s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.</p>
+Both conventions use a bilinear output pairing. For all channel counts,
+s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
 
     </div>
@@ -17033,7 +17040,12 @@ s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.</p>
 <a href="#structax.structures.lti_ssm.van_loan_step" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">van_loan_step</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">drift</span><span class="p">,</span> <span class="n">diffusion</span><span class="p">,</span> <span class="n">dt</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">scaling</span><span class="o">=</span><span class="s2">"auto"</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">]</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.answers.Result)" href="./#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">]]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -17042,7 +17054,9 @@ s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.</p>
 <p><code>drift</code> and <code>diffusion</code> are square arrays; diffusion is the instantaneous
 covariance, not its square root. <code>dt</code> is a real, nonnegative scalar or a
 vector of intervals. Vector intervals add a leading axis to both outputs.
-The caller promises that diffusion is Hermitian positive semidefinite.</p>
+The result contains (transition, covariance) and one status per interval.
+Negative intervals and violations of Hermitian positive semidefiniteness
+report VIOLATED. Nonfinite inputs or outputs report UNRESOLVED.</p>
 <p>Van Loan, <em>Computing Integrals Involving the Matrix Exponential</em>, IEEE TAC
 23 (1978), https://doi.org/10.1109/TAC.1978.1101743.</p>
 <p>The upper-right block is the variation-of-constants integral
@@ -17137,10 +17151,10 @@ are marginalized, including when the observation noise has correlations.</p>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">LinearGaussianSSM</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">transitions</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">process_noise</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">observations</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">obs_noise</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">init_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">init_cov</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">observation_matrices</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_noise</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">initial_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_covariance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -17159,7 +17173,7 @@ have T-1 entries; T entries are also accepted, with entry zero unused.
 Observation matrices/noise have T entries. Initial mean/covariance default
 to zero/identity. Covariances must be positive definite; no jitter is added.
 Complex parameters describe proper complex Gaussian variables. For stable
-time-invariant dynamics, init_cov="stationary" uses the infinite-time covariance.</p>
+time-invariant dynamics, initial_covariance="stationary" uses the infinite-time covariance.</p>
 <p><code>sample</code> infers T from time-varying parameters (or <code>times</code>). An entirely
 invariant model has a one-point sampling horizon; inference takes T from y.
 <code>count</code> requests independent trajectories, with a leading sample axis.
@@ -17202,10 +17216,10 @@ Limits and rules apply to every constituent structured linear algebra plan.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">drift</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">diffusion</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">times</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observations</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">obs_noise</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">init_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">init_cov</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_matrices</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">observation_noise</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">initial_covariance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -17229,7 +17243,7 @@ Limits and rules apply to every constituent structured linear algebra plan.</p>
 
 
 <a href="#structax.state_space.LinearGaussianSSM.smooth" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">smooth</span><span class="p">(</span><span class="n">observations</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">smooth</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -17252,7 +17266,7 @@ inverse identities in this domain module.</p>
 
 
 <a href="#structax.state_space.LinearGaussianSSM.log_likelihood" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_likelihood</span><span class="p">(</span><span class="n">observations</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_likelihood</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -17272,7 +17286,7 @@ inverse identities in this domain module.</p>
 
 
 <a href="#structax.state_space.LinearGaussianSSM.filter" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">filter</span><span class="p">(</span><span class="n">observations</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parallel</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">filter</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parallel</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -17296,14 +17310,14 @@ Log densities are computed from the resulting causal innovations.</p>
 
 <a href="#structax.state_space.LinearGaussianSSM.bridge" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bridge</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x0</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">xT</span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">start</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">end</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">length</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">start_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">end_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">count</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">count</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span>
 </code></pre></div>
 
@@ -17314,7 +17328,7 @@ Log densities are computed from the resulting causal innovations.</p>
 covariance must be positive definite. The starting prior is the model's
 initial Gaussian. Set length (number of states, at least two) for invariant
 dynamics, or use the grid provided at construction. A key requests one
-sample, or count independent samples with a leading sample axis.</p>
+draw by default. Draws have shape (count, length, state dimension).</p>
 
 
     </div>
@@ -21638,8 +21652,8 @@ spectra with separated eigenvalues and a locally fixed column phase.</p>
   
       dataclass
    (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">left_metric</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -21670,8 +21684,9 @@ spectra with separated eigenvalues and a locally fixed column phase.</p>
     <div class="doc doc-contents ">
 
         <p>Return (U, s, V) in decreasing singular-value order.</p>
-<p>With SPD metrics M and N the bases satisfy Uᴴ M U = Vᴴ N V = I,
-A V = U diag(s), and Aᴴ M U = N V diag(s). An omitted metric is identity.
+<p>Metrics M and N must be declared or inferred positive definite. The bases satisfy
+Uᴴ M U = Vᴴ N V = I, A V = U diag(s), and Aᴴ M U = N V diag(s).
+An omitted metric is identity.
 With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.</p>
 <p>Exact triplets have first derivatives at separated, positive singular values
 with a locally fixed column phase. Metric derivatives include variations of
@@ -27290,13 +27305,11 @@ Initial states and terminal states participate in forward and reverse AD.</p>
     <div class="doc doc-contents ">
 
         <p>Query <code>(outputs, terminal_state)</code> together, sharing exactly one state scan.</p>
-<p>Scalar causal_ssm and finite scalar lti_ssm update h = A h + b u before
-reading y = c h + d u. Block/MIMO recurrences read y = C h + D u before
-updating h = A h + B u. Both return the state after the last update.</p>
-<p>Inputs/outputs are time-major, as in apply. For k RHS columns the boundary
-has shape (state, k); for a vector it has shape (state,). Omission means zero.
-Supply all T transitions when streaming: scalar T-1 storage implies an
-identity first transition, while block T-1 storage implies a zero last step.
+<p>Every channel count updates h = A h + B u and then reads y = C h + D u.
+The terminal state is h after all T updates. Inputs and outputs are time-major.
+For k RHS columns the boundary has shape (state, k), or (state,) for a vector.
+The initial state defaults to zero. Supply all T time-varying transitions
+for a boundary query, or specify the identity by omitting transitions.
 Empty sequences return the initial state. Transposed maps and c_tilde LTI
 resolvents do not specify this causal boundary problem.</p>
 
