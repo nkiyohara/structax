@@ -1361,6 +1361,8 @@ def test_bound_availability_for_every_operator_kind():
         stx.axis_permutation((2, 3), (1, 0)),
         stx.sine(3),
         stx.cosine(3),
+        stx.wavelet(4),
+        stx.sparse_sketch(3, 4, key=1),
         stx.reflective_tridiagonal(3),
         _Pencil(a, d),
         a + d,

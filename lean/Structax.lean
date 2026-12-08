@@ -51,6 +51,7 @@ public import Structax.TensorTrain
 public import Structax.Tiled
 public import Structax.Toeplitz
 public import Structax.Updates
+public import Structax.WaveletSketch
 
 /-!
 # Structax
