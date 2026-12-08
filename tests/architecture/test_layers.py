@@ -30,6 +30,7 @@ LAYERS = (
     (("api", "diagnostics", "serialization", "structax"), ("planner",)),
     (
         (
+            "_domain",
             "distributions",
             "curvature",
             "implicit",
@@ -142,6 +143,16 @@ def _owner(module):
     return ".".join(parts[:3] if parts[:2] == ["structax", "structures"] else parts[:2])
 
 
+def _private_layer_peer(source, target):
+    source_parts, target_parts = source.split("."), target.split(".")
+    return (
+        len(source_parts) == len(target_parts) == 2
+        and source_parts[0] == target_parts[0]
+        and _private(target_parts[1])
+        and any(source_parts[1] in peers and target_parts[1] in peers for peers, _ in LAYERS)
+    )
+
+
 def _private(name):
     return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
@@ -184,8 +195,12 @@ def _import_model():
                     imports[module].append((node.lineno, target))
                     if target in modules and target != module:
                         edges[module].add(target)
-                    if _owner(target) != _owner(module) and any(
-                        _private(part) for part in target.split(".")
+                    # Flat modules in one layer can share a package-private
+                    # module. Private symbols still belong to the declaring module.
+                    if (
+                        _owner(target) != _owner(module)
+                        and any(_private(part) for part in target.split("."))
+                        and not _private_layer_peer(module, target)
                     ):
                         private.add((module, target, symbol or "<module>"))
         private.update(_qualified_private_accesses(tree, module, bindings, modules))

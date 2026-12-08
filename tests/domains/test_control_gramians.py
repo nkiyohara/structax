@@ -79,7 +79,7 @@ def test_matrix_free_low_rank_residual_and_stability(continuous):
     n = 256
     d = -np.linspace(0.7, 1.3, n) if continuous else np.linspace(0.1, 0.55, n)
     b = np.linspace(0.1, 1, n)[:, None]
-    method = "adi" if continuous else "smith"
+    method = stx.ADI() if continuous else None
     with stx.use_backend("numpy"):
 
         def run(d, **kw):
@@ -133,14 +133,28 @@ def lqr_problem():
     R = np.eye(m) * 0.9
     S = rng.normal(size=(T, n, m)) * 0.2
     q, r, c = (rng.normal(size=s) * 0.2 for s in ((T + 1, n), (T, m), (T, n)))
-    return a, b, Q, R, dict(Q_terminal=2 * Q, S=S, q=q, r=r, c=c, x0=np.array([0.2, -0.65]))
+    return (
+        a,
+        b,
+        Q,
+        R,
+        dict(
+            q_terminal=2 * Q,
+            s=S,
+            linear_state=q[:-1],
+            terminal_linear=q[-1],
+            linear_control=r,
+            offset=c,
+            x0=np.array([0.2, -0.65]),
+        ),
+    )
 
 
 def optimal_trajectory(a, b, Q, R, terms):
     """Solve the equality-constrained quadratic program with states and controls as variables."""
     T, n, m = b.shape
     states = (T + 1) * n
-    w = block_diag(*([Q] * T), terms["Q_terminal"], *([R] * T))
+    w = block_diag(*([Q] * T), terms["q_terminal"], *([R] * T))
     constraints = np.zeros((states, len(w)))
     constraints[:n, :n] = np.eye(n)
     for t in range(T):
@@ -148,10 +162,12 @@ def optimal_trajectory(a, b, Q, R, terms):
         y = slice((t + 1) * n, (t + 2) * n)
         u = slice(states + t * m, states + (t + 1) * m)
         constraints[y, x], constraints[y, y], constraints[y, u] = -a[t], np.eye(n), -b[t]
-        w[x, u] = terms["S"][t]
-        w[u, x] = terms["S"][t].T
-    linear = np.r_[terms["q"].ravel(), terms["r"].ravel()]
-    loads = np.r_[terms["x0"], terms["c"].ravel()]
+        w[x, u] = terms["s"][t]
+        w[u, x] = terms["s"][t].T
+    linear = np.r_[
+        terms["linear_state"].ravel(), terms["terminal_linear"], terms["linear_control"].ravel()
+    ]
+    loads = np.r_[terms["x0"], terms["offset"].ravel()]
     kkt = np.block([[w, constraints.T], [constraints, np.zeros((states, states))]])
     v = np.linalg.solve(kkt, np.r_[-linear, loads])[: len(w)]
     return v[:states].reshape(-1, n), v[states:].reshape(-1, m), v @ w @ v + 2 * linear @ v
@@ -173,7 +189,9 @@ def test_time_varying_lqr_against_kkt_and_derivatives(backend):
         assert ans.ok
         value = ans.value
         for actual, expected in zip(
-            (value.x, value.u, value.cost), optimal_trajectory(a, b, Q, R, terms), strict=True
+            (value.states, value.controls, value.cost),
+            optimal_trajectory(a, b, Q, R, terms),
+            strict=True,
         ):
             np.testing.assert_allclose(actual, expected, atol=1e-13)
         step = 1e-5
@@ -204,9 +222,9 @@ def test_invariant_policy_and_indefinite_pivot():
     with stx.use_backend("numpy"):
         a, b, Q, R, _ = lqr_problem()
         sol = finite_horizon_lqr(a[0], b[0], Q, R, horizon=3)
-        assert sol.ok and sol.value.x is None and sol.value.P.shape == (4, 2, 2)
+        assert sol.ok and sol.value.states is None and sol.value.value_matrices.shape == (4, 2, 2)
         bad = finite_horizon_lqr(a[0], b[0] * 0, Q, -R)
-        assert bad.status == stx.Status.VIOLATED and np.isnan(bad.value.K).all()
+        assert bad.status == stx.Status.VIOLATED and np.isnan(bad.value.gains).all()
 
 
 @pytest.mark.parametrize("discrete", [True, False])
@@ -217,16 +235,23 @@ def test_stationary_covariance_and_marginal_mode(discrete):
 
         def model(a):
             if discrete:
-                return LinearGaussianSSM(a, q, np.eye(2), np.eye(2), init_cov="stationary")
+                return LinearGaussianSSM(
+                    a, q, np.eye(2), np.eye(2), initial_covariance="stationary"
+                )
             return LinearGaussianSSM.from_continuous(
-                a, q, np.array([0.0, 0.1, 0.45]), np.eye(2), np.eye(2), init_cov="stationary"
+                a,
+                q,
+                np.array([0.0, 0.1, 0.45]),
+                np.eye(2),
+                np.eye(2),
+                initial_covariance="stationary",
             )
 
-        p = model(drift).init_cov
+        p = model(drift).initial_covariance
         rhs = (drift @ p @ drift.T - p if discrete else drift @ p + p @ drift.T) + q
         np.testing.assert_allclose(rhs, 0, atol=3e-15)
-        with pytest.raises(ValueError, match="stable"):
-            model(np.array([[1.0 if discrete else 0.0, 1.0], [0.0, 0.0]]))
+        unstable = model(np.array([[1.0 if discrete else 0.0, 1.0], [0.0, 0.0]]))
+        assert unstable.filter(np.zeros((3, 2))).status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize(
@@ -278,11 +303,16 @@ def test_bridge_moments_and_samples_match_joint_conditioning(exact_start, exact_
     np.testing.assert_allclose(np.cov(sample, rowvar=False), cov, atol=0.032)
 
 
+def _van_loan_value(*args, **kwargs):
+    step = stx.van_loan_step(*args, **kwargs)
+    return step.value if isinstance(step, stx.Result) else step
+
+
 def test_stiff_and_integrated_wiener_covariance_doubling():
     with stx.use_backend("numpy"):
         stiff = np.diag([-1000.0, -0.5])
         q = np.array([[1.0, 0.1], [0.1, 1.0]])
-        a, cov = stx.van_loan_step(stiff, q, 2.0, scaling="auto")
+        a, cov = _van_loan_value(stiff, q, 2.0, scaling="auto")
         rates = stiff.diagonal()[:, None] + stiff.diagonal()
         np.testing.assert_allclose(cov, q * np.expm1(2 * rates) / rates, rtol=3e-13)
         np.testing.assert_allclose(a, np.diag(np.exp(2 * stiff.diagonal())), atol=3e-14)
@@ -290,7 +320,7 @@ def test_stiff_and_integrated_wiener_covariance_doubling():
         drift = np.diag(np.ones(n - 1), 1)
         q = np.zeros_like(drift)
         q[-1, -1] = 1.0
-        a, cov = stx.van_loan_step(drift, q, dt)
+        a, cov = _van_loan_value(drift, q, dt)
         order = np.arange(n - 1, -1, -1)
         coeff = np.array([dt**k / factorial(k) for k in order])
         expected = dt * np.outer(coeff, coeff) / (1 + order[:, None] + order)
@@ -302,7 +332,7 @@ def test_stiff_and_integrated_wiener_covariance_doubling():
 def test_scaled_van_loan_step_derivatives():
     a = jnp.diag(jnp.array([-800.0, -1.0]))
     q = jnp.eye(2)
-    fn = jax.jit(lambda dt: stx.van_loan_step(a, q, dt))
+    fn = jax.jit(lambda dt: _van_loan_value(a, q, dt))
     (f, _), (df, dq) = jax.jvp(fn, (jnp.array(2.0),), (jnp.array(1.0),))
     np.testing.assert_allclose(df, a @ f, atol=1e-15)
     np.testing.assert_allclose(dq, f @ q @ f.T, atol=3e-15)
@@ -366,7 +396,7 @@ def test_integrated_brownian_bridge_grid_and_two_fixed_endpoints(backend):
         np.testing.assert_allclose(bridge.value.covariances[:, 0, 0], t * (1 - t), atol=2e-14)
         pair = LinearGaussianSSM(unit, unit, unit, unit).bridge(start, end, length=2, key=3)
         assert pair.ok
-        np.testing.assert_array_equal(pair.value.samples[:, 0], [-0.4, 0.6])
+        np.testing.assert_array_equal(pair.value.samples[0, :, 0], [-0.4, 0.6])
         np.testing.assert_array_equal(pair.value.cross_covariances, np.zeros((1, 1, 1)))
 
 
@@ -376,12 +406,59 @@ def test_stationary_status_under_jit_and_long_weak_drift_step():
     @jax.jit
     def status(drift):
         model = LinearGaussianSSM.from_continuous(
-            drift, unit, jnp.array([0.0, 0.25]), unit, unit, init_cov="stationary"
+            drift, unit, jnp.array([0.0, 0.25]), unit, unit, initial_covariance="stationary"
         )
         return model.filter(jnp.zeros((2, 1))).status
 
     assert status(unit * 0) == stx.Status.VIOLATED
     assert status(-unit) == stx.Status.OK
-    f, q = jax.jit(stx.van_loan_step)(-1e-16 * unit, unit, jnp.array(1e16))
+    f, q = jax.jit(_van_loan_value)(-1e-16 * unit, unit, jnp.array(1e16))
     np.testing.assert_allclose(f, np.exp(-1), rtol=5e-15)
     np.testing.assert_allclose(q, -np.expm1(-2) / (2e-16), rtol=5e-15)
+
+
+@pytest.mark.parametrize("scale", [1e-100, 1.0, 1e100])
+def test_zero_iteration_status_is_independent_of_forcing_scale(scale):
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.array([-1.0]))
+        b = np.array([[scale]])
+        result = lyapunov_factor(a, b, max_iterations=0)
+        assert result.status == stx.Status.NOT_CONVERGED
+        np.testing.assert_allclose(result.diagnostics.residual_norm / (scale * scale), 1)
+        root = lyapunov_factor(a, b)
+        assert root.ok
+        np.testing.assert_allclose(np.abs(root.value / scale), [[2**-0.5]])
+
+
+def test_singular_gramian_rejects_unrestricted_jvp_and_vjp():
+    a = stx.dense(-jnp.eye(2))
+    b, db = jnp.ones((2, 1)), jnp.array([[1.0], [0.0]])
+
+    def pivot(b):
+        return lyapunov_factor(a, b).value[1, 1]
+
+    primal, tangent = jax.jvp(pivot, (b,), (db,))
+    assert abs(primal) < 1e-14
+    assert jnp.isnan(tangent)
+    assert jnp.isnan(jax.grad(pivot)(b)).all()
+
+
+def test_adi_requires_explicit_iterative_inner_method():
+    with stx.use_backend("numpy"):
+        a = stx.linear(lambda x: -x, (2, 2), np.float64, adjoint=lambda x: -x)
+        b = np.eye(2)
+        options = dict(method=stx.ADI(), max_iterations=1, limits=stx.Limits(form=0))
+        with pytest.raises(stx.PlanningError):
+            lyapunov_factor(a, b, **options)
+        result = lyapunov_factor(a, b, inner_method=stx.GMRES(preconditioner=None), **options)
+        assert result.ok
+        np.testing.assert_allclose(result.value @ result.value.T, b / 2, atol=1e-14)
+
+
+def test_lqr_requires_separate_terminal_linear_term_and_respects_rules():
+    with stx.use_backend("numpy"):
+        unit = np.eye(1)
+        with pytest.raises(ValueError):
+            finite_horizon_lqr(unit, unit, unit, unit, horizon=2, linear_state=np.zeros((3, 1)))
+        with pytest.raises(stx.PlanningError):
+            finite_horizon_lqr(unit, unit, unit, unit, rules=stx.Rules(()))
