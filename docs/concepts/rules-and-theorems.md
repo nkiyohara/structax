@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 666 default rules, each one fact of numerical linear algebra,
+Structax has 691 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 652 cite one of the
-469 theorems in the Structax library under `lean/`, and 14 cite
+row of this page. Each rule cites a Lean 4 theorem: 677 cite one of the
+488 theorems in the Structax library under `lean/`, and 14 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -12,11 +12,11 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `rewrite` | 28 | Offers an equal expression to choose from |
-| `factorization` | 110 | Computes an equal operator of a named form |
-| `reduction` | 350 | Answers a query from smaller queries |
-| `fact` | 66 | Infers a property |
-| `derivative` | 57 | Gives the cotangent of a query |
-| `tangent` | 55 | Gives the tangent of a query |
+| `factorization` | 111 | Computes an equal operator of a named form |
+| `reduction` | 367 | Answers a query from smaller queries |
+| `fact` | 67 | Infers a property |
+| `derivative` | 60 | Gives the cotangent of a query |
+| `tangent` | 58 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -24,6 +24,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|
 | `Structax.Algebra` | 25 |
 | `Structax.AlgebraExtra` | 5 |
+| `Structax.AxisPerm` | 7 |
 | `Structax.BandedSpectral` | 12 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.BlockBandedDeriv` | 4 |
@@ -47,9 +48,12 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Krylov` | 6 |
 | `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
+| `Structax.OneSidedSchur` | 2 |
+| `Structax.PhiDeriv` | 4 |
 | `Structax.PolarWY` | 6 |
 | `Structax.Preconditioning` | 4 |
 | `Structax.Protocols` | 15 |
+| `Structax.PushThrough` | 6 |
 | `Structax.RandNLA` | 1 |
 | `Structax.SamplingLsq` | 4 |
 | `Structax.Schur` | 6 |
@@ -81,11 +85,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `lanczos_function_pullback` | derivative | Transpose the held-subspace Fréchet action in the real Hilbert pairing. | `Structax.PhiDeriv.projected_frechet` |
 | `matrix_function_diagonal_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_pullback` | derivative | Transpose the Fréchet action with the spectral data held fixed. | `Structax.Derivatives.function` |
 | `matrix_function_quad_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_trace_pullback` | derivative | Transpose the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `apply_function_variation` | reduction | Apply the upper-right block of f([A,E;0,A]), composing E recursively. | `Structax.Functions.frechet_horner` |
+| `lanczos_function_tangent` | tangent | Differentiate the analytic action on the held Krylov subspace. | `Structax.PhiDeriv.projected_frechet` |
 | `matrix_function_diagonal_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_quad_tangent` | tangent | Take the requested entry contraction of the Fréchet derivative. | `Structax.Functions.frechet_block` |
 | `matrix_function_tangent` | tangent | Apply the Fréchet derivative, with the spectral data held fixed. | `Structax.Derivatives.function` |
@@ -134,8 +140,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `phi_action_pullback` | derivative | Transpose the matrix-free Fréchet block action, using the real Hilbert pairing. | `Structax.PhiDeriv.phi_frechet` |
 | `apply_taylor_exp` | reduction | Apply exp(A) with scaled Taylor steps and only actions of A. | `Structax.SpectralExtra.exp_action` |
 | `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
+| `phi_action_tangent` | tangent | Differentiate φ actions through the exact upper triangular Fréchet identity. | `Structax.PhiDeriv.phi_frechet` |
 
 ## `structax.functions.probing`
 
@@ -265,6 +273,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_outer` | reduction | Diagonal outer factors scale the corresponding entries of the inner diagonal. | `Structax.Closure.diagonal_outer` |
 | `diagonal_permutation_conjugate` | reduction | A permutation conjugation permutes the diagonal in the same orientation. | `Structax.Closure.diag_selected_principal` |
 | `diagonal_product_entries` | reduction | Contract each selected row and column of a product across one shared dimension. | `Matrix.mul_apply` |
+| `diagonal_retained_product` | reduction | Expose retained factors and normalize nested products, keeping every status. | `Structax.AxisPerm.retained_sandwich` |
 | `diagonal_sandwich` | reduction | diag(X D Y) = (X ∘ Yᵀ) d for a diagonal D, the inverse of one, or the identity. | `Structax.Closure.diag_sandwich` |
 | `diagonal_selected_kronecker` | reduction | Multiply the axis entries at each paired pick. | `Structax.Closure.diag_selected_kron` |
 | `diagonal_selected_principal` | reduction | Read the paired entries of A at the picks of R A Rᴴ, including repeats. | `Structax.Closure.diag_selected_principal` |
@@ -477,12 +486,17 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `qr_lowrank_root` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
 | `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
 | `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
+| `diagonal_khatri_rao_gram` | reduction | Row norms or weighted feature variances, including a Kronecker basis change. | `Structax.PushThrough.khatri_rao_diagonal` |
+| `diagonal_shifted_thin_inverse` | reduction | Contract the squared thin eigenvectors; preserve offset diagonal semantics. | `Structax.PushThrough.shifted_inverse_diagonal` |
+| `logdet_shifted_thin` | reduction | The complement contributes (n-r) log sigma without constructing a basis. | `Structax.PushThrough.shifted_logdet` |
 | `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
 | `lstsq_right_diagonal` | reduction | For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b. | `Structax.SelectionLowRank.scaled_lstsq` |
 | `root_from_form` | reduction | Read the square factor of A = S Sᴴ. | `Structax.SelectionLowRank.root_read` |
 | `root_qr` | reduction | Explicit QRCholesky selects the stacked-root QR factorization. | `Structax.SelectionLowRank.root_read` |
 | `sample_psd_contraction` | reduction | A checked PSD diagonal contraction samples through its safely scaled thin factor. | `Structax.SelectionLowRank.psd_diagonal` |
 | `sample_psd_diagonal` | reduction | A PSD diagonal samples with a safe square root, including exact zero variances. | `Structax.SelectionLowRank.psd_diagonal` |
+| `sample_shifted_thin` | reduction | Apply the principal root to one ambient standard normal draw in O(nr). | `Structax.PushThrough.shifted_root` |
+| `solve_shifted_thin` | reduction | Invert the shifted eigenvalues and the scalar orthogonal complement. | `Structax.PushThrough.shifted_inverse` |
 | `qr_root_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |
 | `root_tangent` | tangent | Differentiate the chosen square-root factorization in forward mode. | `Structax.SelectionLowRank.root_differential` |
 
@@ -492,6 +506,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `lowrank_complement_diagonal_pullback` | derivative | Send the negated diagonal cotangent to the inverse. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 | `lowrank_complement_pullback` | derivative | Pair dA with the two inverse actions, using the complement for the RHS. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
+| `apply_push_through` | reduction | (A + U C Uᴴ)⁻¹ U b = A⁻¹ U (I + C Uᴴ A⁻¹ U)⁻¹ b. | `Structax.PushThrough.inverse_update` |
 | `lowrank_inverse_complement` | rewrite | I − (I + V Vᴴ)⁻¹ = V (I + Vᴴ V)⁻¹ Vᴴ, using the smaller inverse. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 | `lowrank_complement_diagonal_tangent` | tangent | The identity contributes zero to the diagonal tangent. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 | `lowrank_complement_tangent` | tangent | d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
@@ -619,6 +634,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `stein_schur_form` | factorization | Keep both Kronecker factors in the same Schur basis for further solves. | `Structax.Schur.stein_coefficient_schur` |
 | `triangular_schur` | factorization | Use complex Schur so real conjugate eigenvalue pairs have scalar pivots. | `Structax.Schur.schur` |
 | `eigvals_from_schur` | reduction | Read the complex Schur pivots, ordered by magnitude with deterministic ties. | `Structax.SoundnessExtra.eigvals_from_schur` |
+| `logdet_one_sided_schur` | reduction | A positive definite coefficient has the log magnitude of its determinant. | `Structax.OneSidedSchur.determinant` |
+| `slogdet_one_sided_schur` | reduction | Multiply phases and add log magnitudes of the structured diagonal blocks. | `Structax.OneSidedSchur.determinant` |
+| `solve_one_sided_schur` | reduction | Triangular substitution on one Schur axis, with recursive structured solves. | `Structax.OneSidedSchur.solve` |
 | `solve_stein_schur` | reduction | Reduce the row-major Stein equation to one Schur basis. | `Structax.Schur.solve_stein_schur` |
 | `solve_sylvester_hessenberg_schur` | reduction | Hessenberg–Schur on either choice of Hessenberg axis of a Kronecker sum. | `Structax.Schur.solve_sylvester_hessenberg_schur` |
 | `solve_sylvester_schur` | reduction | Bartels–Stewart on the Schur forms of both axes of a Kronecker sum. | `Structax.Schur.solve_sylvester_schur` |
@@ -630,7 +648,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
 | `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
 | `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
+| `selected_dense_form` | factorization | Store only selected rows/columns; a Kronecker slice reads factor entries. | `Structax.AxisPerm.select_dense` |
+| `apply_sliced_kronecker` | reduction | Contract only selected Kronecker entries, with one row of workspace. | `Structax.AxisPerm.select_kronecker` |
+| `entries_selected` | reduction | Map requested entries through checked selections before reading the source. | `Structax.AxisPerm.select_entries` |
+| `query_selected_dense` | reduction | Use a selected dense form without applying the unsliced source. | `Structax.AxisPerm.select_dense` |
+| `query_selected_diagonal` | reduction | Move diagonal scaling into selection space, including repeated picks. | `Structax.AxisPerm.select_diagonal_sides` |
 | `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
+| `query_selected_stored` | reduction | Gather stored rows and columns before applying dense or thin low-rank factors. | `Structax.AxisPerm.select_dense` |
 | `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
 
 ## `structax.rules.shifted_spectral`
@@ -756,6 +780,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `axis_permutation_unitary` | fact | Reindexing tensor coordinates is an orthogonal bijection. | `Structax.AxisPerm.orthogonal` |
 | `shared_unitary_basis` | fact | A product of conjugates and any scalar shifts share the unitary basis. | `Structax.AlgebraExtra.unitary_shift` |
 | `unitary_adjoint_pair` | fact | A unitary and its adjoint are inverse factors. | `Structax.AlgebraExtra.unitary_cancel` |
 | `cancel_unitary` | factorization | A unitary times its adjoint is the identity. | `Structax.AlgebraExtra.unitary_cancel` |
@@ -763,6 +788,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `factor_transform_algebra` | factorization | Compose fixed unitary spectral diagonals, including identity shifts. | `Structax.AlgebraExtra.unitary_shift` |
 | `apply_product_with_unitary_pair` | reduction | An adjacent unitary pair in a product acts as identity. | `Structax.AlgebraExtra.unitary_cancel` |
 | `apply_unitary_cancellation` | reduction | U Uᴴ and Uᴴ U both act as identity for square unitary U. | `Structax.AlgebraExtra.unitary_cancel` |
+| `axis_permutation_slogdet` | reduction | The determinant is the exact permutation sign, with zero log magnitude. | `Structax.AxisPerm.determinant` |
 
 ## `structax.structures.block_banded.rules`
 
@@ -880,6 +906,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `logabsdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 | `logdet_semiseparable_pullback` | derivative | Pair generator variations with two linear-time Schur/adjoint sweeps. | `Structax.SemiseparableMIMO.logdet_derivative` |
 | `logdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_logdet` |
+| `recurrence_response_pullback` | derivative | Reverse the boundary recurrence and contract the operator variation. | `Structax.PhiDeriv.boundary_derivative` |
 | `slogdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 | `mirrored_semiseparable_is_hermitian` | fact | A real diagonal and adjoint strict triangles give a Hermitian matrix. | `Structax.Semiseparable.hermitian_of_mirrored` |
 | `cholesky_semiseparable` | factorization | Compute L Lᴴ by carrying the rank-sized Gram matrix of the eliminated columns. | `Structax.Semiseparable.cholesky` |
@@ -900,6 +927,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `logdet_block_semiseparable` | reduction | A positive block triangle has positive diagonal blocks. | `Structax.SemiseparableMIMO.block_logdet` |
 | `logdet_semiseparable` | reduction | Sum the logarithms of Schur pivots, retaining the original generators. | `Structax.SemiseparableMIMO.logdet_pivots` |
 | `logdet_semiseparable_triangular` | reduction | A Hermitian triangle is diagonal, with log det given by its positive pivots. | `Structax.Semiseparable.triangular_logdet` |
+| `recurrence_response` | reduction | Read the outputs and terminal boundary from the same affine state scan. | `Structax.PhiDeriv.boundary_append` |
 | `slogdet_block_semiseparable` | reduction | Multiply determinant phases and sum log magnitudes of the diagonal blocks. | `Structax.SemiseparableMIMO.block_determinant` |
 | `slogdet_semiseparable_general` | reduction | The augmented band has the same determinant as its scalar Schur complement. | `Structax.SemiseparableMIMO.orthogonal_determinant` |
 | `slogdet_semiseparable_qr` | reduction | Unit-determinant rotations leave only the upper-band pivots. | `Structax.SemiseparableMIMO.orthogonal_determinant` |
@@ -919,6 +947,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `select_semiseparable` | rewrite | Contract transition intervals between strictly ascending selected coordinates. | `Structax.SemiseparableMIMO.subsequence_contraction` |
 | `logabsdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 | `logdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_logdet` |
+| `recurrence_response_tangent` | tangent | Vary the complete recurrence, including its initial and terminal boundaries. | `Structax.PhiDeriv.boundary_derivative` |
 | `slogdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 
 ## `structax.structures.sparse_direct.analysis`

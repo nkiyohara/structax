@@ -36,7 +36,7 @@ theorem inverse_update (A : Matrix n n K) (U : Matrix n r K) (C : Matrix r r K)
         Matrix.one_mul]
 
 /-- Multiplication in a thin isometric basis includes its scalar complement. -/
-theorem shifted_mul (U : Matrix n r K) (hU : Uᴴ * U = 1)
+lemma shifted_mul (U : Matrix n r K) (hU : Uᴴ * U = 1)
     (D E : Matrix r r K) (s t : K) :
     (s • (1 : Matrix n n K) + U * D * Uᴴ) * (t • 1 + U * E * Uᴴ) =
       (s * t) • 1 + U * (s • E + t • D + D * E) * Uᴴ := by
@@ -70,7 +70,7 @@ theorem shifted_inverse (U : Matrix n r K) (hU : Uᴴ * U = 1) (s : K) (d : r �
 
 omit [Fintype n] in
 /-- Diagonal extraction of a thin correction requires only squared basis entries. -/
-theorem shifted_diagonal (U : Matrix n r K) (s : K) (d : r → K) (i : n) :
+lemma shifted_diagonal (U : Matrix n r K) (s : K) (d : r → K) (i : n) :
     (s • (1 : Matrix n n K) + U * Matrix.diagonal d * Uᴴ) i i =
       s + ∑ j, d j * (U i j * star (U i j)) := by
   rw [Matrix.add_apply, Matrix.smul_apply, Matrix.one_apply_eq, smul_eq_mul,
@@ -112,7 +112,7 @@ theorem shifted_root (U : Matrix n r K) (hU : Uᴴ * U = 1)
   rw [h]
 
 /-- Sylvester's determinant identity accounts for the scalar complement. -/
-theorem shifted_determinant (U : Matrix n r K) (hU : Uᴴ * U = 1)
+lemma shifted_determinant (U : Matrix n r K) (hU : Uᴴ * U = 1)
     (s : K) (d : r → K) (hs : s ≠ 0) :
     (s • (1 : Matrix n n K) + U * Matrix.diagonal d * Uᴴ).det =
       s ^ Fintype.card n * ∏ i, (1 + s⁻¹ * d i) := by
@@ -158,7 +158,7 @@ variable {K n r : Type*} [RCLike K]
 variable [Fintype n] [DecidableEq n] [Fintype r] [DecidableEq r]
 
 /-- Factoring out the thin eigenvalue scaling leaves precisely n-r complement modes. -/
-theorem shifted_determinant_complement (U : Matrix n r K) (hU : Uᴴ * U = 1)
+lemma shifted_determinant_complement (U : Matrix n r K) (hU : Uᴴ * U = 1)
     (s : K) (d : r → K) (hs : s ≠ 0) (hr : Fintype.card r ≤ Fintype.card n) :
     (s • (1 : Matrix n n K) + U * Matrix.diagonal d * Uᴴ).det =
       s ^ (Fintype.card n - Fintype.card r) * ∏ i, (s + d i) := by

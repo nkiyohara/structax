@@ -16,12 +16,12 @@ open scoped Matrix Kronecker
   (Equiv.piCongrLeft shape axes).symm
 
 /-- Transpose reads each input coordinate in the requested axis order. -/
-theorem Structax.AxisPerm.coordinates_apply {ι : Type*} (shape : ι → Type*)
+lemma Structax.AxisPerm.coordinates_apply {ι : Type*} (shape : ι → Type*)
     (axes : Equiv.Perm ι) (x : ∀ i, shape i) (i : ι) :
     coordinates shape axes x i = x (axes i) := rfl
 
 /-- Applying the inverse coordinate permutation undoes the transpose exactly. -/
-theorem Structax.AxisPerm.coordinates_inverse {ι : Type*} (shape : ι → Type*)
+lemma Structax.AxisPerm.coordinates_inverse {ι : Type*} (shape : ι → Type*)
     (axes : Equiv.Perm ι) (x : ∀ i, shape i) :
     (coordinates shape axes).symm (coordinates shape axes x) = x :=
   (coordinates shape axes).symm_apply_apply x
@@ -36,12 +36,12 @@ permutation. The row of the matrix names the coordinate after transposition. -/
 variable {R m n p q : Type*} [CommRing R]
 
 /-- Flattened coordinate permutations act by reindexing, without matrix formation. -/
-theorem Structax.AxisPerm.apply [Fintype n] [DecidableEq n]
+lemma Structax.AxisPerm.apply [Fintype n] [DecidableEq n]
     (σ : Equiv.Perm n) (x : n → R) :
     σ.permMatrix R *ᵥ x = x ∘ σ := Matrix.permMatrix_mulVec σ
 
 /-- The flattened matrix action agrees with reshape, tensor transpose, and flatten. -/
-theorem Structax.AxisPerm.tensor_apply {ι : Type*} {N : ℕ} (shape : ι → Type*)
+lemma Structax.AxisPerm.tensor_apply {ι : Type*} {N : ℕ} (shape : ι → Type*)
     (axes : Equiv.Perm ι) (input : Fin N ≃ (∀ i, shape i))
     (output : Fin N ≃ (∀ i, shape (axes i))) (x : Fin N → R) (i : Fin N) :
     ((flatten shape axes input output).permMatrix R *ᵥ x) i =
@@ -50,7 +50,7 @@ theorem Structax.AxisPerm.tensor_apply {ι : Type*} {N : ℕ} (shape : ι → Ty
   rfl
 
 /-- The adjoint permutation is the inverse coordinate permutation. -/
-theorem Structax.AxisPerm.adjoint [DecidableEq n] [StarRing R] (σ : Equiv.Perm n) :
+lemma Structax.AxisPerm.adjoint [DecidableEq n] [StarRing R] (σ : Equiv.Perm n) :
     (σ.permMatrix R)ᴴ = (σ⁻¹).permMatrix R := Matrix.conjTranspose_permMatrix σ
 
 /-- Axis transposition is orthogonal over either the real or complex field. -/
