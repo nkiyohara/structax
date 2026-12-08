@@ -44,6 +44,11 @@ Kronecker products together, are not part of the normal form. They are rules.
 Building an expression never touches array values, apart from arithmetic on scalar weights.
 """
 
+from dataclasses import dataclass, replace
+from numbers import Integral
+
+from ..backends import working_dtype
+from ..fields import static
 from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
 from .builders import (
     axis_permutation,
@@ -107,7 +112,7 @@ from .expressions import (
     selected_kronecker_positions,
     split_block_inputs,
 )
-from .helpers import Array, DType
+from .helpers import Array, DType, transposed_properties
 from .leaves import (
     AxisPermutation,
     Banded,
@@ -132,7 +137,50 @@ from .leaves import (
 )
 from .positive import PositiveScalar, positive
 
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SingularValueMap(Operator):
+    """A polar factor or a scalar map evaluated in paired singular bases."""
+
+    operand: Operator
+    function: MatrixFunction | None = static(default=None)
+    rank: int | None = static(default=None)
+    bounded = False
+
+    @property
+    def shape(self):
+        return self.operand.shape
+
+    @property
+    def dtype(self):
+        return working_dtype(self.operand.dtype)
+
+    def _transform(self, adjoint):
+        return replace(
+            self,
+            operand=self.operand.H if adjoint else self.operand.T,
+            properties=transposed_properties(self.properties),
+        )
+
+
+def polar(a: Operator, *, rank: int | None = None) -> Operator:
+    """Build Uᵣ Vᵣᴴ. By default all min(m,n) singular values must be positive.
+
+    A positive static rank specifies the rank of the input. Its positive
+    singular values must be separated from the numerical null space. Rank zero gives zero.
+    """
+    if rank is not None:
+        if isinstance(rank, bool) or not isinstance(rank, Integral):
+            raise TypeError("polar rank must be a static integer")
+        if not 0 <= rank <= min(a.shape):
+            raise ValueError("polar rank must lie between zero and min(m, n)")
+        rank = int(rank)
+    return SingularValueMap(a, rank=rank)
+
+
 __all__ = [
+    "polar",
+    "SingularValueMap",
     "PositiveScalar",
     "positive",
     "Component",

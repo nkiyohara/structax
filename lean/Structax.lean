@@ -33,6 +33,7 @@ public import Structax.LTI
 public import Structax.MatrixScaling
 public import Structax.OneSidedSchur
 public import Structax.PolarWY
+public import Structax.PolarSVD
 public import Structax.PhiDeriv
 public import Structax.Preconditioning
 public import Structax.Protocols

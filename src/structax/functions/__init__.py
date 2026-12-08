@@ -19,6 +19,7 @@ from .matrix_functions import (
     taylor_exp_action,
 )
 from .pencils import generalized_schur, pencil_eigenpairs
+from .polar import polar, singular_value_function
 from .spectral import (
     Eigenpairs,
     KrylovProjection,
@@ -34,6 +35,8 @@ spectral.rules += subspaces.rules
 rules = (*spectral.rules, *matrix_functions.rules, *compatible.rules, *pencils.rules)
 
 __all__ = [
+    "polar",
+    "singular_value_function",
     "Arnoldi",
     "ChebyshevPolynomial",
     "Eigenpairs",

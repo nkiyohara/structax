@@ -51,6 +51,7 @@ from .functions.matrix_functions import (
     tanh,
 )
 from .functions.pencils import generalized_schur, pencil_eigenpairs
+from .functions.polar import polar, singular_value_function
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .functions.subspaces import principal_angles
 from .limits import Limits, TargetProfile
@@ -257,6 +258,8 @@ except _PackageNotFoundError:
 register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
+    "polar",
+    "singular_value_function",
     # Operators and builders
     "hankel",
     "loewner",

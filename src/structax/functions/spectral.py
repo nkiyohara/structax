@@ -14,8 +14,18 @@ from ..fields import static
 from ..ir import ask, check, guard, hold, measure, verify
 from ..kernels.declare import RegionArgument, kernel
 from ..methods import LOBPCG, Approx, Arnoldi, Lanczos, Method, RandomizedSVD, tolerance
-from ..operators import Array, Dense, Fourier, Identity, Operator, Orthonormal, Triangular
-from ..properties import Property, hermitian, normal, positive_definite
+from ..operators import (
+    Array,
+    Dense,
+    Fourier,
+    Identity,
+    Operator,
+    Orthonormal,
+    Triangular,
+    identity,
+    inv,
+)
+from ..properties import Property, assume, hermitian, normal, positive_definite
 from ..queries import (
     Query,
     apply,
@@ -23,6 +33,7 @@ from ..queries import (
     count_arg,
     diagonal,
     is_square,
+    matrix,
     real_dtype,
     solve,
     spectral_count,
@@ -32,6 +43,7 @@ from ..queries import (
 from ..rules import shapes
 from ..rules.closure import as_original
 from ..rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
+from ..rules.derivatives import operator_variation
 from ..rules.named import apply_preconditioner, ritz_count, start_vector
 from ..rules.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from ..rules.spectral import singular_parts
@@ -130,17 +142,32 @@ def eigenpairs(
 
 def singular_triplets(
     a: Operator,
-    *,
     k: int | None = None,
+    *,
+    left_metric: Operator | None = None,
+    right_metric: Operator | None = None,
     method: Method | None = None,
     key: Array | None = None,
 ) -> SingularTriplets:
-    """Return (U, s, V) as arrays with A = U diag(s) Vᴴ for the full thin SVD.
+    """Return (U, s, V) in decreasing singular-value order.
 
-    Both bases have orthonormal columns and s is in descending order. The exact
-    SVD has first derivatives at separated, positive singular values with a
-    locally fixed column phase. RandomizedSVD triplets do not have derivative rules.
+    With SPD metrics M and N the bases satisfy Uᴴ M U = Vᴴ N V = I,
+    A V = U diag(s), and Aᴴ M U = N V diag(s). An omitted metric is identity.
+    With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.
+
+    Exact triplets have first derivatives at separated, positive singular values
+    with a locally fixed column phase. Metric derivatives include variations of
+    both inner products. RandomizedSVD triplets do not have derivative rules.
     """
+    if left_metric is not None or right_metric is not None:
+        metrics = []
+        for metric, size in zip((left_metric, right_metric), a.shape, strict=True):
+            if metric is None:
+                metric = identity(size, dtype=a.dtype)
+            if metric.shape != (size, size):
+                raise ValueError(f"expected a square metric of shape {(size, size)}")
+            metrics.append(assume(metric, positive_definite))
+        a = _MetricMap(a, *metrics)
     k = spectral_count(k, min(a.shape, key=int), method)
     return SingularTriplets(operator=a, k=k, method=method, key=key)
 
@@ -600,13 +627,102 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
     return guard(values, valid, *normality), vectors
 
 
+@dataclass(frozen=True, repr=False, eq=False)
+class _MetricMap(Operator):
+    """Bind both inner products to the coefficient for planning and differentiation."""
+
+    coefficient: Operator
+    left: Operator
+    right: Operator
+    bounded = False
+    serializable: ClassVar[bool] = False
+
+    @property
+    def shape(self):
+        return self.coefficient.shape
+
+    @property
+    def dtype(self):
+        return working_dtype(self.coefficient.dtype, self.left.dtype, self.right.dtype)
+
+
+def _metric_forms(a):
+    return tuple(shapes.Request(metric, shapes.root) for metric in (a.left, a.right))
+
+
+def _metric_result(a, left, values, right, k, *, approximate=False):
+    phase = _phase(right)
+    left, right = left * phase, right * phase
+    mu, nv = _action(a.left, left), _action(a.right, right)
+    tol = _rounding(a, left.dtype)
+    eye = kernels.eye(n=values.shape[0], dtype=left.dtype)
+    orthogonal = kernels.all(kernels.abs(_adjoint(left) @ mu - eye) <= tol) & kernels.all(
+        kernels.abs(_adjoint(right) @ nv - eye) <= tol
+    )
+    valid = check(_finite(left, values, right) & orthogonal)
+    op = a.coefficient
+    accurate = _accurate(op, _action(op, right), right, left * values, tol) & _accurate(
+        op.H, _action(op.H, mu), mu, nv * values, tol
+    )
+    residual = check(accurate, Status.NOT_CONVERGED if approximate else Status.UNRESOLVED)
+    if not approximate:
+        for name, item in (("left", left), ("values", values), ("right", right), ("mu", mu)):
+            hold(name, item)
+    symmetry = []
+    for metric in (a.left, a.right):
+        if isinstance(metric, Dense) and int(metric.shape[0]):
+            stored = metric.oriented(metric.matrix)
+            error = kernels.abs(stored - _adjoint(stored))
+            symmetry.append(
+                verify(
+                    hermitian,
+                    metric,
+                    kernels.where(
+                        _finite(stored),
+                        kernels.all(error <= tol * kernels.max(kernels.abs(stored))),
+                        True,
+                    ),
+                )
+            )
+    return left[:, :k], guard(values[:k], valid, residual, *symmetry), right[:, :k]
+
+
+@reduction(SingularTriplets, forms=_metric_forms, proof="Structax.PolarSVD.metric_equivalence")
+def metric_singular_triplets(a: _MetricMap, forms, k):
+    """Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves."""
+    c, d = (shapes.root.parts(form)[0].H for form in forms)
+    # Request the coefficient through its dense form, charging its materialization.
+    ca = _action(c, ask(matrix(a.coefficient)))
+    transformed = _adjoint(ask(solve(d.H, _adjoint(ca))))
+    u, values, vh = kernels.svd(transformed)
+    return _metric_result(a, ask(solve(c, u)), values, ask(solve(d, _adjoint(vh))), k)
+
+
+@reduction(
+    SingularTriplets,
+    forms=_metric_forms,
+    method=RandomizedSVD,
+    proof="Structax.PolarSVD.metric_equivalence",
+)
+def randomized_metric_triplets(a: _MetricMap, forms, k, method, key):
+    """Sketch the transformed operator and verify the triplets in the original metrics."""
+    c, d = (shapes.root.parts(form)[0].H for form in forms)
+    transformed = c @ a.coefficient @ inv(d)
+    u, values, v = ask(singular_triplets(transformed, k, method=method, key=key))
+    return _metric_result(a, ask(solve(c, u)), values, ask(solve(d, v)), k, approximate=True)
+
+
 def _svd_forms(a):
     yield (shapes.Request(a, shapes.isometric),)
     yield (shapes.Request(a, shapes.dense),)
 
 
 @reduction(
-    SingularTriplets, forms=_svd_forms, proof="Structax.Dense.svd", reference=f"{_GOLUB}, §8.6"
+    SingularTriplets,
+    where=lambda a: not isinstance(a, _MetricMap),
+    forms=_svd_forms,
+    proof="Structax.Dense.svd",
+    reference=f"{_GOLUB}, §8.6",
 )
 def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
     """Read the thin SVD and verify both singular-vector equations on the operator."""
@@ -701,7 +817,13 @@ def lobpcg_eigenpairs(a: Operator, k: int, which: End, method: LOBPCG, key: Arra
     return _ritz_pairs(result, k)
 
 
-@reduction(SingularTriplets, method=RandomizedSVD, proof="Structax.Dense.svd", reference=_HALKO)
+@reduction(
+    SingularTriplets,
+    where=lambda a: not isinstance(a, _MetricMap),
+    method=RandomizedSVD,
+    proof="Structax.Dense.svd",
+    reference=_HALKO,
+)
 def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key: Array):
     """Read the thin triplets of the same keyed projection used by randomized svdvals."""
     dimension = min(map(int, a.shape))
@@ -950,14 +1072,11 @@ def _eigenpair_change(projected, values, vectors):
     )
 
 
-def _svd_change(left_image, right_image, left, values, right):
-    if not int(values.shape[0]):
-        return left_image, kernels.diagonal(_adjoint(left) @ left_image).real, right_image
-    size = max(left.shape[0], right.shape[0], key=int)
+def _svd_rotations(projected, values, size):
+    """Skew basis velocities for a positive, separated diagonal singular core."""
     normalized, gaps, diagonal, scale, separated = _off_diagonal_gap(values, size)
     positive = normalized > checks.tolerance(size, values.dtype)
     sigma = kernels.where(positive, normalized, 1)
-    projected = _adjoint(left) @ left_image
     p = projected / scale
     ph = _adjoint(p)
     si, sj = normalized[:, None], normalized[None, :]
@@ -966,16 +1085,28 @@ def _svd_change(left_image, right_image, left, values, right):
     denominator = gaps * _nonzero(sums)
     left_rotation = kernels.where(diagonal, 0, (sj * p + si * ph) / denominator)
     right_rotation = kernels.where(diagonal, 0, (si * p + sj * ph) / denominator)
+    if projected.dtype.kind == "c":
+        left_rotation = kernels.where(
+            diagonal, 1j * kernels.diagonal(p).imag / sigma, left_rotation
+        )
+    valid = check(separated & kernels.all(positive))
+    return left_rotation, right_rotation, scale, sigma, valid
+
+
+def _svd_change(left_image, right_image, left, values, right):
+    if not int(values.shape[0]):
+        return left_image, kernels.diagonal(_adjoint(left) @ left_image).real, right_image
+    size = max(left.shape[0], right.shape[0], key=int)
+    projected = _adjoint(left) @ left_image
+    left_rotation, right_rotation, scale, sigma, valid = _svd_rotations(projected, values, size)
+    p = projected / scale
     du, dv = left @ left_rotation, right @ right_rotation
     if left.shape[0] > values.shape[0]:
         du = du + ((left_image / scale) - left @ p) / sigma
     if right.shape[0] > values.shape[0]:
-        dv = dv + ((right_image / scale) - right @ ph) / sigma
+        dv = dv + ((right_image / scale) - right @ _adjoint(p)) / sigma
 
-    if left.dtype.kind == "c":
-        du = du + left * (1j * kernels.diagonal(p).imag / sigma)
     phase, fixed = _phase_variation(right, dv)
-    valid = check(separated & kernels.all(positive))
     return (
         du + left * phase,
         guard(kernels.diagonal(projected).real, valid, fixed),
@@ -1038,6 +1169,31 @@ def eigenpairs_pullback(query: Eigenpairs, value, cotangent):
     return Pullback({}, scalar)
 
 
+def _metric_change(a, fixed, held):
+    """Differentiate both equations in the metric frames, including dM and dN."""
+    u, s, v, mu = (held[name] for name in ("left", "values", "right", "mu"))
+    if not int(s.shape[0]):
+        return u * 0, s * 0, v * 0
+    image = operator_variation(fixed.coefficient, a.coefficient, v)
+    dm = _adjoint(u) @ operator_variation(fixed.left, a.left, u)
+    dn_v = operator_variation(fixed.right, a.right, v)
+    dn = _adjoint(v) @ dn_v
+    projected = _adjoint(mu) @ image
+    # In instantaneous orthonormal frames the symmetric metric velocities
+    # are half the respective Gram variations.
+    core = projected + (dm * s - s[:, None] * dn) / 2
+    du, dv, _, _, resolved = _svd_rotations(core, s, max(a.shape, key=int))
+    ds = kernels.diagonal(core).real
+    du, dv = u @ (du - dm / 2), v @ (dv - dn / 2)
+    if u.shape[0] > s.shape[0]:
+        du += (image - u @ projected) / s
+    if v.shape[0] > s.shape[0]:
+        rhs = operator_variation(fixed.coefficient.H, a.coefficient.H, mu) - dn_v * s
+        dv += (ask(solve(fixed.right, rhs)) - v @ (_adjoint(v) @ rhs)) / s
+    phase, valid = _phase_variation(v, dv)
+    return du + u * phase, guard(ds, valid, resolved), dv + v * phase
+
+
 def _wanted_triplets(parts, k):
     u, s, v = parts
     return u[:, :k], s[:k], v[:, :k]
@@ -1077,6 +1233,36 @@ def singular_triplets_pullback(query: SingularTriplets, value, cotangent, *, hel
     return Pullback({}, scalar)
 
 
+@tangent(
+    SingularTriplets,
+    producers=(metric_singular_triplets,),
+    specializes=singular_triplets_tangent,
+    proof="Structax.PolarSVD.metric_velocity",
+)
+def metric_triplets_tangent(query: SingularTriplets, value, d, *, held):
+    """Differentiate the paired singular equations and metric normalizations together."""
+    return tuple(
+        d(lambda q: _wanted_triplets(_metric_change(q.operator, query.operator, held), q.k)[i])
+        for i in range(3)
+    )
+
+
+@derivative(
+    SingularTriplets,
+    producers=(metric_singular_triplets,),
+    specializes=singular_triplets_pullback,
+    proof="Structax.PolarSVD.metric_velocity",
+)
+def metric_triplets_pullback(query: SingularTriplets, value, cotangent, *, held):
+    """Pair all three cotangents with the two-sided metric variation."""
+    return Pullback(
+        {},
+        lambda a: _pair(
+            cotangent, _wanted_triplets(_metric_change(a, query.operator, held), query.k)
+        ),
+    )
+
+
 rules = (
     hermitian_pencil,
     positive_pencil_metric,
@@ -1085,6 +1271,10 @@ rules = (
     hermitian_eigenpairs,
     general_eigenpairs,
     exact_singular_triplets,
+    metric_singular_triplets,
+    randomized_metric_triplets,
+    metric_triplets_tangent,
+    metric_triplets_pullback,
     lanczos_eigenpairs,
     lobpcg_eigenpairs,
     arnoldi_eigenpairs,
