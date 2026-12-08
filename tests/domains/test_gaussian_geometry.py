@@ -1,0 +1,302 @@
+"""Wasserstein distances and fixed-rank exact Gaussian conditioning."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.distributions import Gaussian
+
+jax.config.update("jax_enable_x64", True)
+
+
+@pytest.fixture(params=["numpy", "jax", "torch"])
+def backend(request):
+    name = request.param
+    if name == "torch":
+        xp = pytest.importorskip("torch")
+        array = xp.as_tensor
+    else:
+        xp = np if name == "numpy" else jnp
+        array = xp.asarray
+    with stx.use_backend(name):
+        yield array
+
+
+def _host(value):
+    return np.asarray(value.detach().cpu() if hasattr(value, "detach") else value)
+
+
+def _equal(value, reference, *, atol=5e-12, rtol=5e-12):
+    np.testing.assert_allclose(_host(value), reference, atol=atol, rtol=rtol)
+
+
+def _covariance(law):
+    n = law.operator.shape[0]
+    return stx.compute(stx.matrix(law.covariance), limits=stx.Limits(form=n * n))
+
+
+def _sqrt(matrix):
+    values, vectors = np.linalg.eigh(matrix)
+    return (vectors * np.sqrt(values)) @ vectors.T
+
+
+def _wasserstein(left, right):
+    root = _sqrt(left)
+    return np.trace(left + right) - 2 * np.trace(_sqrt(root @ right @ root))
+
+
+@pytest.mark.parametrize("form", ["covariance", "canonical", "factored"])
+def test_wasserstein_dense_and_banded(backend, form):
+    array = backend
+    upper = np.array([0.2, -0.3])
+    left = np.diag([1.6, 2.0, 1.2]) + np.diag(upper, 1) + np.diag(upper, -1)
+    right = np.array([[2.0, 0.3, -0.1], [0.3, 1.7, 0.2], [-0.1, 0.2, 1.2]])
+    m1, m2 = np.arange(6).reshape(3, 2) / 5, np.arange(3) / 4
+    first = Gaussian.from_covariance(
+        stx.banded(tuple(map(array, (upper, np.diag(left).copy(), upper))), (-1, 0, 1)),
+        mean=array(m1),
+        limits=stx.Limits(form=9),
+    )
+    if form == "canonical":
+        precision = np.linalg.inv(right)
+        second = Gaussian.from_precision(stx.dense(array(precision)), array(precision @ m2))
+    else:
+        second = Gaussian.from_covariance(stx.dense(array(right)), mean=array(m2))
+        if form == "factored":
+            first, second = first.factor(), second.factor()
+    reference = _wasserstein(left, right) + np.sum((m1 - m2[:, None]) ** 2, axis=0)
+    _equal(first.wasserstein2_squared(second).unwrap(), reference)
+    _equal(second.wasserstein2_squared(first).unwrap(), reference)
+    _equal(first.wasserstein2_squared(first).unwrap(), np.zeros(2))
+
+
+def test_wasserstein_structured_without_full_formation(backend):
+    array = backend
+    a, b = np.array([[2.0, 0.2], [0.2, 1.0]]), np.array([[1.0, 0.3], [0.3, 1.5]])
+    d, e = np.array([1.2, 2.5, 3.0]), np.array([3.5, 1.1, 2.0])
+    left = stx.kron(stx.dense(array(a), stx.positive_definite), stx.diag(array(d)))
+    right = stx.kron(stx.dense(array(b), stx.positive_definite), stx.diag(array(e)))
+    limits = stx.Limits(form=4)
+    law = Gaussian.from_covariance(left, limits=limits)
+    first = np.kron(a, np.diag(d))
+    for op, dense in [(right, np.kron(b, np.diag(e))), (2 * stx.identity(6), 2 * np.eye(6))]:
+        other = Gaussian.from_covariance(op, limits=limits)
+        _equal(law.wasserstein2_squared(other).unwrap(), _wasserstein(first, dense))
+    diag = Gaussian.from_precision(stx.diag(array(1 / d)), limits=stx.Limits(form=0))
+    isotropic = Gaussian.from_covariance(stx.identity(3) * array(np.float64(2)), limits=limits)
+    _equal(diag.wasserstein2_squared(isotropic).unwrap(), np.sum((np.sqrt(d) - np.sqrt(2)) ** 2))
+
+
+@pytest.mark.parametrize("structure", ["dense", "diagonal", "tensor"])
+def test_wasserstein_near_equal(backend, structure):
+    array = backend
+    covariance = np.array([[2.0, 0.3], [0.3, 1.0]])
+    scale = 1 + 2e-9
+
+    def op(x):
+        if structure == "diagonal":
+            return stx.diag(array(np.diag(x).copy()))
+        dense = stx.dense(array(x), stx.positive_definite)
+        return stx.kron(dense, stx.identity(3)) if structure == "tensor" else dense
+
+    if structure == "diagonal":
+        covariance = np.diag(np.diag(covariance))
+    first, second = (Gaussian.from_covariance(op(x)) for x in (covariance, scale * covariance))
+    expected = ((scale - 1) / (np.sqrt(scale) + 1)) ** 2 * np.trace(covariance)
+    expected *= 3 if structure == "tensor" else 1
+    _equal(first.wasserstein2_squared(second).unwrap(), expected, rtol=1e-5, atol=0)
+
+
+def test_wasserstein_status_and_diagnostics(backend):
+    array = backend
+    loc = stx.Result(
+        array(np.ones(2)),
+        array(np.int32(stx.Status.VIOLATED)),
+        stx.Diagnostics(backward_error=array(np.float64(0.25)), origin="input"),
+    )
+    valid = Gaussian.from_covariance(stx.dense(array(np.eye(2))))
+    invalid = Gaussian.from_covariance(stx.dense(array(np.eye(2))), mean=loc)
+    answer = valid.wasserstein2_squared(invalid)
+    assert answer.status == stx.Status.VIOLATED
+    assert np.isnan(_host(answer.value))
+    _equal(answer.diagnostics.backward_error, 0.25)
+    assert answer.diagnostics.origin == "input"
+    indefinite = Gaussian.from_covariance(stx.diag(array(np.array([1.0, -1.0]))))
+    assert valid.wasserstein2_squared(indefinite).status == stx.Status.VIOLATED
+    ill_conditioned = Gaussian.from_covariance(stx.dense(array(np.diag([1.0, 1e-40]))))
+    assert valid.wasserstein2_squared(ill_conditioned).status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("form", ["covariance", "precision", "low_rank", "complex"])
+def test_condition_exact_affine_support(backend, form):
+    array = backend
+    factor = np.array([[1.0, 0.2, 0.3], [-0.2, 1.5, 0.2], [0.3, 0.1, 0.8], [1.2, 0.0, 0.1]])
+    loc = np.arange(4.0) / 9
+    h = np.array([[1.0, 0.2, 0.1, -0.3], [0.5, 0.1, 0.05, -0.15]])
+    image = np.array([[0.3, 0.1, 0.2, 1.0], [0.3, -0.4, 0.0, 0.1]])
+    if form == "complex":
+        factor = factor + 0.3j * np.flip(factor, axis=0)
+        h = h * (1 - 0.4j)
+    cov = factor @ factor.conj().T
+    if form in ("low_rank", "complex"):
+        prior = Gaussian.from_low_rank(array(loc), array(factor))
+    elif form == "precision":
+        cov += np.eye(4)
+        prior = Gaussian.from_precision(stx.dense(array(np.linalg.inv(cov))), mean=array(loc))
+    else:
+        cov += np.eye(4)
+        prior = Gaussian.from_covariance(stx.dense(array(cov)), mean=array(loc))
+
+    target = h @ loc + np.array([0.6, 0.3])
+    observation = stx.dense(array(h))
+    posterior = prior.condition_exact(observation, array(target), observation_rank=1)
+    cross = cov @ h.conj().T
+    gain = cross @ np.linalg.pinv(h @ cross)
+    reference, spread = loc + gain @ (target - h @ loc), cov - gain @ cross.conj().T
+    assert posterior.rank == prior.rank - 1
+    assert posterior.support_factor is not None
+    assert posterior.status == stx.Status.OK
+    _equal(posterior.mean().unwrap(), reference)
+    _equal(_covariance(posterior).unwrap(), spread)
+    support = stx.compute(stx.matrix(posterior.support_factor)).unwrap()
+    _equal(h @ _host(support), np.zeros((len(target), support.shape[1])))
+    _equal(_host(posterior.sample(5, count=0).unwrap()).shape, (4, 0))
+    draws = _host(posterior.sample(5, count=6).unwrap())
+    _equal(h @ draws, np.repeat(target[:, None], draws.shape[1], axis=1))
+    observed_prediction = posterior.predict(observation, rank=0)
+    _equal(observed_prediction.mean().unwrap(), target)
+    _equal(_covariance(observed_prediction).unwrap(), np.zeros((2, 2)))
+    _equal(_covariance(posterior.predict(observation, noise=0.3)).unwrap(), 0.3 * np.eye(2))
+    unchanged = posterior.condition_exact(observation, array(target), observation_rank=0)
+    _equal(unchanged.mean().unwrap(), reference)
+    assert unchanged.rank == posterior.rank
+    prediction = posterior.predict(stx.dense(array(image)))
+    _equal(prediction.mean().unwrap(), image @ reference)
+    _equal(_covariance(prediction).unwrap(), image @ spread @ image.conj().T)
+    noisy = posterior.predict(stx.dense(array(image)), noise=0.3)
+    _equal(_covariance(noisy).unwrap(), image @ spread @ image.conj().T + 0.3 * np.eye(2))
+    _equal(
+        posterior.expected_quad(stx.identity(2), linear=stx.dense(array(image))).unwrap(),
+        np.linalg.norm(image @ reference) ** 2 + np.trace(image @ spread @ image.conj().T),
+    )
+
+
+def test_exact_point_mass_and_inconsistent_channels(backend):
+    array = backend
+    h = stx.dense(array(np.array([[1.0, 0.0], [2.0, 0.0]])))
+    prior = Gaussian.from_low_rank(array(np.array([0.0, 2.0])), array(np.array([[1.0], [0.0]])))
+    replica = prior.condition_exact(
+        h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), observation_rank=1
+    )
+    assert replica.rank == 0
+    _equal(replica.status, [stx.Status.OK, stx.Status.VIOLATED])
+    _equal(replica.mean().value, [[1.0, np.nan], [2.0, np.nan]])
+    assert replica.mean().diagnostics.backward_error[1] > 0
+    assert _covariance(replica).status == stx.Status.VIOLATED
+    point = prior.condition_exact(h, array(np.array([1.0, 2.0])), observation_rank=1)
+    _equal(_covariance(point).unwrap(), np.zeros((2, 2)))
+    _equal(point.expected_quad(stx.identity(2)).unwrap(), 5.0)
+    _equal(point.sample(4, count=3).unwrap(), [[1.0] * 3, [2.0] * 3])
+    assert point.condition_exact(h, array(np.array([1.0, 2.0]))).status == stx.Status.OK
+    violated = point.condition_exact(h, array(np.array([1.0, 3.0])))
+    assert violated.status == stx.Status.VIOLATED
+    assert np.isnan(_host(violated.sample(4).value)).all()
+
+
+@pytest.mark.parametrize("scale", [1e-140, 1e140])
+def test_condition_exact_rescales_observation_checks(backend, scale):
+    array = backend
+    prior = Gaussian.from_covariance(stx.identity(3, dtype=np.float64))
+    h = stx.dense(array(np.array([[1.0, 0.3, 0.2], [2.0, 0.6, 0.4]]) * scale))
+    good = prior.condition_exact(h, array(np.array([0.3, 0.6]) * scale), observation_rank=1)
+    assert good.status == stx.Status.OK
+    bad = prior.condition_exact(h, array(np.array([0.3, 0.7]) * scale), observation_rank=1)
+    assert bad.status == stx.Status.VIOLATED
+
+
+def test_exact_condition_banded_under_rectangular_form_limit(backend):
+    array = backend
+    n = 20
+    edge = array(np.full(n - 1, 0.2))
+    covariance = stx.banded((edge, array(np.ones(n)), edge), (-1, 0, 1))
+    prior = Gaussian.from_covariance(covariance, limits=stx.Limits(form=n))
+    observation = stx.dense(array(np.ones((1, n))))
+    posterior = prior.condition_exact(observation, array(np.array([0.5])))
+    assert posterior.rank == n - 1
+    assert posterior.status == stx.Status.OK
+    _equal(_host(posterior.sample(3, count=2).unwrap()).sum(axis=0), [0.5, 0.5])
+
+
+def test_affine_support_rank_promise_and_empty_observation(backend):
+    array = backend
+    factor = array(np.array([[1.0, 2.0], [0.0, 0.0], [1.0, 2.0]]))
+    law = Gaussian.from_low_rank(None, factor, rank=1)
+    assert law.rank == 1
+    _equal(law.variance().unwrap(), [5.0, 0.0, 5.0])
+    invalid = Gaussian.from_low_rank(None, factor, rank=0)
+    assert invalid.status == stx.Status.VIOLATED
+    observation = stx.dense(array(np.empty((0, 3))))
+    unchanged = law.condition_exact(observation, array(np.empty(0)))
+    assert unchanged.rank == law.rank
+    _equal(unchanged.variance().unwrap(), law.variance().unwrap())
+
+
+def _wasserstein_path(xp, t, structure):
+    left = xp.eye(2, dtype=t.dtype) * (1 + t)
+    right = xp.eye(2, dtype=t.dtype) * 2
+    op = stx.dense(right, stx.positive_definite)
+    if structure == "isotropic":
+        op = 2 * stx.identity(2)
+    elif structure == "tensor":
+        op = stx.kron(op, stx.identity(3))
+    first = stx.dense(left, stx.positive_definite)
+    if structure == "tensor":
+        first = stx.kron(first, stx.diag(xp.ones(3, dtype=t.dtype) * (1 + t / 7)))
+    return Gaussian.from_covariance(first).wasserstein2_squared(Gaussian.from_covariance(op)).value
+
+
+def _exact_path(xp, t):
+    # A repeated nonzero singular value and an exact zero observation mode.
+    one, zero = 1 + 0 * t, 0 * t
+    factor = xp.reshape(
+        xp.stack((one, zero, zero, zero, one, zero, zero, zero, one, t, zero, one)), (4, 3)
+    )
+    row = xp.stack((one, zero, t, zero))
+    second = xp.stack((zero, one, zero, zero))
+    observation = stx.dense(xp.stack((row, second, row + second)))
+    means = xp.stack((t, -t, t / 2, zero))
+    target = xp.stack((one / 4, t / 3, one / 4 + t / 3))
+    law = Gaussian.from_low_rank(means, factor)
+    posterior = law.condition_exact(observation, target, observation_rank=2)
+    quadratic = posterior.expected_quad(stx.identity(4)).value
+    return quadratic + xp.sum(posterior.sample(3).value)
+
+
+@pytest.mark.parametrize("structure", ["dense", "isotropic", "tensor", "exact"])
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_geometry_first_derivatives(backend, structure):
+    if backend == "torch":
+        xp = pytest.importorskip("torch")
+        t = xp.tensor(0.31, dtype=xp.float64, requires_grad=True)
+    else:
+        xp = jnp
+        t = jnp.array(0.31)
+    with stx.use_backend(backend):
+
+        def evaluate(t):
+            return (
+                _exact_path(xp, t) if structure == "exact" else _wasserstein_path(xp, t, structure)
+            )
+
+        step = 1e-5
+        finite = _host((evaluate(t + step) - evaluate(t - step)) / (2 * step))
+        if backend == "torch":
+            reverse = xp.autograd.grad(evaluate(t), t)[0]
+            forward = xp.func.jvp(evaluate, (t,), (xp.ones_like(t),))[1]
+        else:
+            reverse = jax.jit(jax.grad(evaluate))(t)
+            forward = jax.jvp(evaluate, (t,), (jnp.ones_like(t),))[1]
+        _equal(reverse, finite, atol=3e-8, rtol=3e-8)
+        _equal(forward, finite, atol=3e-8, rtol=3e-8)
