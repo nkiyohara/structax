@@ -2,6 +2,7 @@ module
 
 public import Structax.Algebra
 public import Structax.AlgebraExtra
+public import Structax.AxisPerm
 public import Structax.BandedSpectral
 public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv

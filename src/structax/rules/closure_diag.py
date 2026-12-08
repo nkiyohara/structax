@@ -1,5 +1,6 @@
 """Diagonals and traces through operator structure."""
 
+from dataclasses import replace
 from functools import reduce
 from operator import add, matmul, mul
 from typing import Any
@@ -7,11 +8,13 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
+from ..fields import map_leaves
 from ..ir import ask, check, guard
 from ..operators import (
     BlockDiagonal,
     Dense,
     Diagonal,
+    Factored,
     Hadamard,
     Identity,
     Inverse,
@@ -25,9 +28,12 @@ from ..operators import (
     Sum,
     Triangular,
     Zero,
+    dense,
     diag,
     hadamard,
     inv,
+    kron,
+    product,
     selected_kronecker_positions,
 )
 from ..operators.helpers import weight_value
@@ -433,12 +439,98 @@ def _diagonal_factor(a):
     )
 
 
+def _sandwich_axes(a):
+    """Multiply aligned Kronecker bases before squaring their small factors."""
+    if not isinstance(a, Product) or not all(isinstance(p, Kronecker) for p in a.factors):
+        return a
+    parts = a.factors
+    count = len(parts[0].factors)
+    if any(len(p.factors) != count for p in parts):
+        return a
+    if any(
+        x.shape[1] != y.shape[0]
+        for left, right in zip(parts, parts[1:])
+        for x, y in zip(left.factors, right.factors, strict=True)
+    ):
+        return a
+    return kron(*(product(*(p.factors[i] for p in parts)) for i in range(count)))
+
+
+def _sandwich_stored(a):
+    if isinstance(a, Dense):
+        return a.oriented(a.matrix)
+    if isinstance(a, Product):
+        for i, part in enumerate(a.factors):
+            if not isinstance(part, Dense) or int(a.shape[0] * a.shape[1]) > int(
+                part.shape[0] * part.shape[1]
+            ):
+                continue
+            if int(a.shape[0] * part.shape[1]) > int(part.shape[0] * part.shape[1]):
+                continue
+            value = part.oriented(part.matrix)
+            if i:
+                value = ask(apply(product(*a.factors[:i]), value))
+            if i + 1 < len(a.factors):
+                value = kernels.transpose(
+                    ask(apply(product(*a.factors[i + 1 :]).T, kernels.transpose(value)))
+                )
+            return value
+    return None
+
+
+def _sandwich_hadamard(left, right):
+    left, right = _sandwich_axes(left), _sandwich_axes(right)
+    if (
+        isinstance(left, Kronecker)
+        and isinstance(right, Kronecker)
+        and len(left.factors) == len(right.factors)
+        and all(x.shape == y.shape for x, y in zip(left.factors, right.factors, strict=True))
+    ):
+        return kron(
+            *(_sandwich_hadamard(x, y) for x, y in zip(left.factors, right.factors, strict=True))
+        )
+    x, y = _sandwich_stored(left), _sandwich_stored(right)
+    return dense(x * y) if x is not None and y is not None else hadamard(left, right)
+
+
 def _main_square_product(query):
     return (
         isinstance(query.operator, Product)
         and not query.offset
         and query.operator.shape[0] == query.operator.shape[1]
     )
+
+
+def _held_product(a):
+    return any(
+        isinstance(p, Factored)
+        or isinstance(p, Inverse)
+        and isinstance(p.operand, Factored)
+        or isinstance(p, Product)
+        and not p.properties
+        for p in a.factors
+    )
+
+
+@reduction(Diag, where=_held_product, proof="Structax.AxisPerm.retained_sandwich")
+def diagonal_retained_product(a: Product, offset: int) -> Array:
+    """Expose retained factors and normalize nested products, keeping every status."""
+    statuses = []
+
+    def expose(part):
+        if isinstance(part, Factored):
+            statuses.append(part.status)
+            form = map_leaves(part.form, lambda _, value: guard(value, part.status))
+            return expose(form)
+        if isinstance(part, Inverse) and isinstance(part.operand, Factored):
+            return inv(expose(part.operand))
+        if isinstance(part, Product) and not part.properties:
+            return product(*(expose(p) for p in part.factors))
+        return part
+
+    expanded = product(*(expose(p) for p in a.factors))
+    expanded = replace(expanded, properties=expanded.properties | a.properties)
+    return guard(ask(diagonal(expanded, offset)), *statuses)
 
 
 @reduction(Query, where=_main_square_product, proof="Structax.Closure.diag_sandwich")
@@ -457,11 +549,13 @@ def diagonal_sandwich(query: Diag) -> Array:
             right = reduce(matmul, a.factors[i + 1 :])
             ones = kernels.ones((middle.shape[0],), dtype=dtype)
             entries = ask(apply(middle, ones))
-            return ask(apply(hadamard(left, right.T), entries))
+            return ask(apply(_sandwich_hadamard(left, right.T), entries))
     cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
     left = reduce(matmul, a.factors[:cut])
     right = reduce(matmul, a.factors[cut:])
-    return ask(apply(hadamard(left, right.T), kernels.ones((left.shape[1],), dtype=dtype)))
+    return ask(
+        apply(_sandwich_hadamard(left, right.T), kernels.ones((left.shape[1],), dtype=dtype))
+    )
 
 
 @reduction(
@@ -688,6 +782,7 @@ rules = (
     diagonal_kron_entries,
     diagonal_blocks,
     diagonal_sandwich,
+    diagonal_retained_product,
     diagonal_product_entries,
     trace_from_diagonal,
     trace_kron,

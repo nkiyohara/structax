@@ -46,6 +46,7 @@ Building an expression never touches array values, apart from arithmetic on scal
 
 from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
 from .builders import (
+    axis_permutation,
     banded,
     block,
     block_diag,
@@ -108,6 +109,7 @@ from .expressions import (
 )
 from .helpers import Array, DType
 from .leaves import (
+    AxisPermutation,
     Banded,
     BandedLU,
     Circulant,
@@ -146,6 +148,7 @@ __all__ = [
     "Triangular",
     "Orthonormal",
     "Permutation",
+    "AxisPermutation",
     "Selection",
     "Sparse",
     "Linear",
@@ -184,6 +187,7 @@ __all__ = [
     "tridiagonal_toeplitz",
     "orthonormal",
     "permutation",
+    "axis_permutation",
     "select",
     "sparse",
     "linear",

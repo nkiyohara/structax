@@ -97,7 +97,7 @@ to stored entries. Transpose does not generally preserve row dominance.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, direct_sum, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
+      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, axis_permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, direct_sum, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
 
 ::: structax.operators.builders
     options:
@@ -339,6 +339,12 @@ The knowledge the planner uses. Extend it with your own rules; see
       members: [rewrite, factorization, reduction, fusion, fact, derivative, tangent, default_rules]
 
 ## Selected operators, thin factors and norms
+
+`stx.axis_permutation(shape, axes)` transposes tensor axes in row-major order.
+For example, `stx.axis_permutation((4, 4), (1, 0))` is the 16 × 16 commutation
+permutation. It stores only the dimensions and axis order: apply, adjoint and inverse
+use reshape and transpose, without allocating indices or forming a matrix. It is
+orthogonal, with exact zero `logabsdet` and a determinant sign computed from axis parity.
 
 `stx.select(indices, n, distinct=True)` promises that indices are pairwise distinct.
 The plan depends on the promise, and each execution checks it: duplicate or out-of-range
