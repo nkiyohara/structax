@@ -67,6 +67,9 @@
         <loc>https://nkiyohara.github.io/structax/dev/examples/sparse-matrices/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/examples/state-space-gp/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/examples/state-space-layers/</loc>
       </url>
       <url>
@@ -74,6 +77,9 @@
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/examples/structured-layers/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/examples/structured-optimization/</loc>
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/examples/tensor-contractions/</loc>
