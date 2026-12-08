@@ -3009,6 +3009,17 @@ Structax operator. Core Structax never imports this module.</p>
     <div class="doc doc-contents first">
 
         <p>Multivariate distributions built from Structax operators.</p>
+<p><code>Gaussian</code> holds a mean and a covariance or precision operator, or an explicit
+affine support, and answers densities, draws, conditioning, marginals,
+pushforwards, KL divergences and squared 2-Wasserstein distances through planned
+queries. <code>StudentT</code> does the same for a scale or inverse-scale operator. Every
+answer is a checked <code>stx.Result</code>.</p>
+<div class="language-text highlight"><pre><span></span><code>import structax.distributions as dist
+
+prior = dist.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
+posterior = prior.condition(stx.dense(H), y, noise=stx.diag(r, stx.positive_definite))
+log_p = posterior.log_prob(x)
+</code></pre></div>
 
 
 
@@ -3452,10 +3463,129 @@ systems, such as the small system in a low-rank update.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return E[(A x - b)ᴴ Q (A x - b)] in one shared query bundle.</p>
-<p><code>quadratic</code> is Q, <code>linear</code> is A (identity by default), and
-<code>offset</code> is b (zero by default). Multiple mean columns return one
-expectation per column. Complex values use conjugate inner products.</p>
+        <p>E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.</p>
+<p>The expectation is (A μ − b)ᴴ Q (A μ − b) + tr(Q A Σ Aᴴ). Multiple mean
+columns return one expectation per column. Complex values use conjugate
+inner products.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>quadratic</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The m × m operator Q.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>linear</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The m × n operator A. Defaults to the identity.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>offset</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The vector b, of length m. Defaults to zero.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a stochastic trace <code>method</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> for the trace term, such as <code>stx.Hutchinson()</code>.
+By default the trace is exact.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.answers.Result)" href="../core/#structax.answers.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> holding the expectation.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -3579,12 +3709,165 @@ expectation per column. Complex values use conjugate inner products.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Condition on a linear observation y of x.</p>
-<p>With no noise, the posterior lies on the affine support observation @ x = y.
-The rank of the observation on the prior support defaults to the smaller
-dimension. Supply its exact rank for redundant observations. This path forms
-the rectangular observation design within the model's limits and checks
+        <p>Condition on a linear observation y = H x + ε.</p>
+<p>With noise, the prior must be positive definite and the posterior is too.
+With neither <code>noise</code> nor <code>noise_precision</code>, the observation is exact: the
+posterior lies on the affine support H x = y. That path forms the
+rectangular observation design within the model's limits and checks
 consistency for each observation column.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>observation</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../core/#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The m × n operator H.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>y</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The observation, of length m.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The covariance of ε, a positive definite operator or a positive
+scalar. Exclusive with <code>noise_precision</code>. With neither, the
+observation is exact.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>noise_precision</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The precision of ε, a positive semidefinite operator;
+a zero eigenvalue ignores that direction of y.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rank</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>For exact conditioning, the rank of H on the prior support.
+Defaults to the smaller dimension; supply the exact rank for
+redundant observations.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Gaussian
+
+
+  
+      dataclass
+   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The posterior <code>Gaussian</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If shapes disagree, or <code>rank</code> is given with noise.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -3813,9 +4096,99 @@ reduces this further or to request an affine-support output.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Squared 2-Wasserstein distance between real positive definite Gaussians.</p>
-<p>Returns one distance per mean column. The covariance term is the
-squared residual of square-root factors aligned by orthogonal Procrustes.</p>
+        <p>The squared 2-Wasserstein (Bures–Wasserstein) distance to another Gaussian.</p>
+<p>For real laws N(μ₁, Σ₁) and N(μ₂, Σ₂) this is
+‖μ₁ − μ₂‖² + tr Σ₁ + tr Σ₂ − 2 tr (Σ₁^½ Σ₂ Σ₁^½)^½. The covariance term is
+computed as the squared residual of square-root factors aligned by
+orthogonal Procrustes, which avoids the nested square root.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>other</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Gaussian
+
+
+  
+      dataclass
+   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A real, positive definite <code>Gaussian</code> with the same event size.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.answers.Result)" href="../core/#structax.answers.Result">Result</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> with one distance per mean column.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If either law is complex or has an affine support, or the
+event sizes differ.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -4359,9 +4732,85 @@ promised positive definite. Densities and draws use the input backend.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Condition on coordinates B; return remaining coordinates in ascending order.</p>
-<p>Indices are static. A single output is required because different channels
-generally have different conditional scales.</p>
+        <p>The conditional law of the other coordinates given <code>x[indices] = values</code>.</p>
+<p>The result is again Student-t, with ν + |B| degrees of freedom for |B|
+observed coordinates, and a scale inflated by (ν + δ) / (ν + |B|), where δ
+is the squared Mahalanobis distance of the observed residual.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>indices</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Static, distinct coordinates B, a nonempty proper subset.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>values</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The observed values, a vector of length |B|. A single output is
+required, because different channels generally have different
+conditional scales.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            StudentT
+
+
+  
+      dataclass
+   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>StudentT</code> over the remaining coordinates, in ascending order.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>

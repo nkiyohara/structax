@@ -2259,6 +2259,10 @@ Hessian, whose first derivatives come from one more solve at the solution.</p>
     <div class="doc doc-contents first">
 
         <p>Roots, stationary points and accelerated fixed points with implicit derivatives.</p>
+<p><code>find_root</code>, <code>minimize</code> and <code>fixed_point</code> run an iteration forward and
+differentiate its answer by the implicit function theorem: the derivative is one
+planned linear solve with the Jacobian at the solution, so no iteration is
+differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solvers for <code>minimize</code>.</p>
 
 
 
@@ -2587,7 +2591,7 @@ Only first derivatives are supported.</p>
     <div class="doc doc-contents ">
 
         <p>Minimize a real scalar objective, optionally subject to <code>A @ x = b</code>.</p>
-<p>States may be arrays or PyTrees, with the batching controls of :func:<code>find_root</code>.
+<p>States may be arrays or PyTrees, with the batching controls of <code>find_root</code>.
 Complex leaves use real coordinates; Hessians and constraint columns act on
 that flattened order (real then imaginary per complex leaf). Constraints
 are shared across independent batches. Constrained results are
@@ -2597,7 +2601,7 @@ Arguments and the numeric leaves of <code>constraints=(A, b)</code> are differen
 <code>method=None</code> selects Newton, with <code>linear_method</code> choosing its linear solver.
 Constraints cannot be combined
 with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
-equation, using the same derivative controls as :func:<code>find_root</code>.</p>
+equation, using the same derivative controls as <code>find_root</code>.</p>
 <p>By default, Hessian/KKT inertia certifies strict local minimality, including
 stationary initial states. Singular solutions are UNRESOLVED and negative
 feasible curvature is VIOLATED. Set <code>check_minimum=False</code> to request only
@@ -2668,7 +2672,7 @@ Certificates obey <code>limits</code> and do not establish global convexity.</p>
     <div class="doc doc-contents ">
 
         <p>Solve <code>x = function(x, *args)</code> with Anderson acceleration.</p>
-<p>Coordinates and batches follow :func:<code>find_root</code>. <code>history_size=0</code> selects
+<p>Coordinates and batches follow <code>find_root</code>. <code>history_size=0</code> selects
 ordinary damped fixed-point iteration; otherwise at most <code>history_size</code>
 recent points are mixed by a regularized residual least-squares solve.
 <code>damping</code> is in (0, 1], and <code>regularization</code> is positive, relative to the

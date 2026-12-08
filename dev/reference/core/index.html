@@ -14086,6 +14086,86 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
         <p>A stored matrix.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>matrix</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A two-dimensional array of shape <code>(m, n)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix, such as <code>stx.positive_definite</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n operator that holds <code>matrix</code> as given.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -14116,6 +14196,87 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
         <p>The diagonal matrix with these entries.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>values</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A one-dimensional array of length <code>n</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix, such as <code>stx.positive_definite</code> when
+every entry is positive.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The n × n operator diag(values).</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -14139,6 +14300,55 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
     <div class="doc doc-contents ">
 
         <p>The identity on 𝔽ⁿ.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>n</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static order.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>dtype</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.DType">DType</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The entry dtype, or <code>"real"</code> or <code>"complex"</code> to fix only the field.
+With the default, the identity takes its dtype from the operators and
+vectors it meets.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14200,6 +14410,69 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
         <p>The lower or upper triangle of <code>matrix</code>, as a triangular operator.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>matrix</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square array. Entries outside the chosen triangle are ignored.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>lower</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Keep the lower triangle if true, the upper triangle otherwise.</p>
+              </div>
+            </td>
+            <td>
+                  <code>True</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>unit</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Treat the diagonal as ones, ignoring the stored diagonal.</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -14223,6 +14496,38 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
     <div class="doc doc-contents ">
 
         <p>A matrix whose columns you promise are orthonormal.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>matrix</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × k array with m ≥ k and Qᴴ Q = I. The promise is not checked
+when the operator is built.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14278,8 +14583,106 @@ leaf. Construction validates shape and dtype without inspecting array values.</p
         <p>Permute tensor axes after reshaping a vector to <code>shape</code> in row-major order.</p>
 <p>The result is a square orthogonal operator of order <code>prod(shape)</code>. Applying
 it uses only reshape and transpose, including for multiple right-hand sides.
-<code>axes</code> must contain every axis exactly once; negative axes are accepted.
 For example, <code>axis_permutation((4, 4), (1, 0))</code> is the commutation matrix.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>shape</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="int">int</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static tensor shape of the input vector.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>axes</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="int">int</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Every axis of <code>shape</code> exactly once, in the output order, as for
+<code>transpose</code>. Negative axes count from the end.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The operator taking <code>x</code> to <code>x.reshape(shape).transpose(axes).ravel()</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <code>axes</code> is not a permutation of the tensor axes.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14309,14 +14712,103 @@ For example, <code>axis_permutation((4, 4), (1, 0))</code> is the commutation ma
 
     <div class="doc doc-contents ">
 
-        <p>The selection <code>x ↦ x[indices]</code> of entries of a vector of length <code>n</code>, repeats
-allowed: a k × n operator for k indices. <code>select(i, n).H @ y</code> adds y back into
-those entries. An index outside [0, n) makes the answer <code>VIOLATED</code>. NumPy indices
-retain their bounds when transferred to JAX; enable <code>jax_enable_x64</code> for
-coordinates and dimensions that require 64-bit indexing.</p>
-<p><code>distinct=True</code> promises pairwise distinct indices; duplicates report VIOLATED.
-A static <code>slice(start, stop)</code> or <code>range(start, stop)</code> records contiguity for
-structured principal-submatrix closures, without inspecting array values.</p>
+        <p>The selection <code>x ↦ x[indices]</code> of entries of a vector of length <code>n</code>.</p>
+<p>For k indices this is a k × n operator, and <code>select(i, n).H @ y</code> adds y back
+into those entries. Repeated indices are allowed unless <code>distinct</code> is set. An
+index outside [0, n) makes the answer <code>VIOLATED</code>. NumPy indices retain their
+bounds when transferred to JAX; enable <code>jax_enable_x64</code> for coordinates and
+dimensions that require 64-bit indexing.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>indices</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span> | <span title="slice">slice</span> | <span title="range">range</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A one-dimensional integer array, or a static <code>slice(start, stop)</code>
+or <code>range(start, stop)</code> with step 1. A slice or range records
+contiguity, so a principal submatrix of a structured operator can keep
+its structure, without inspecting array values; it also implies
+<code>distinct</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>n</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static length of the input vector.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>distinct</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promise pairwise distinct indices. Duplicates report <code>VIOLATED</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If a slice or range has a step other than 1, or a range leaves
+[0, n].</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14352,10 +14844,111 @@ structured principal-submatrix closures, without inspecting array values.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The m × n matrix with <code>values[k]</code> at <code>(rows[k], cols[k])</code>, from three
-one-dimensional arrays of equal length; entries at the same coordinates add. The
-shape is static. A coordinate outside the shape makes the answer <code>VIOLATED</code>. As for
-<code>select</code>, enable <code>jax_enable_x64</code> for coordinates beyond the range of 32 bits.</p>
+        <p>The m × n matrix with <code>values[k]</code> at <code>(rows[k], cols[k])</code>.</p>
+<p>Entries at the same coordinates add. A coordinate outside the shape makes the
+answer <code>VIOLATED</code>. As for <code>select</code>, enable <code>jax_enable_x64</code> for coordinates
+beyond the range of 32 bits. For a pattern known when the plan is built, which
+allows a fill-reducing ordering and sparse Cholesky, use <code>static_sparse</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>values</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A one-dimensional array of entries.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rows</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Row indices, of the same length as <code>values</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>cols</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Column indices, of the same length as <code>values</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>shape</code>
+            </td>
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="int">int</span>, <span title="int">int</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static pair <code>(m, n)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix, such as <code>stx.hermitian</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14392,6 +14985,75 @@ shape is static. A coordinate outside the shape makes the answer <code>VIOLATED<
         <p>The square banded matrix with <code>bands[i]</code> on the diagonal at <code>offsets[i]</code>.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>bands</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="structax.operators.helpers.Array">Array</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>One-dimensional arrays. The band at offset k of an n × n matrix has
+n − |k| entries.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>offsets</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="int">int</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Distinct diagonal offsets, positive above the main diagonal.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -14419,7 +15081,60 @@ shape is static. A coordinate outside the shape makes the answer <code>VIOLATED<
 
     <div class="doc doc-contents ">
 
-        <p>The circulant matrix with this first column.</p>
+        <p>The circulant matrix with this first column, diagonalized by <code>fourier</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>column</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A nonempty one-dimensional array c, so that entry (i, j) is
+c[(i − j) mod n].</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14454,10 +15169,96 @@ shape is static. A coordinate outside the shape makes the answer <code>VIOLATED<
 
     <div class="doc doc-contents ">
 
-        <p>The Toeplitz matrix with this first column, and this first row when given (its
-first entry is ignored). Without <code>row</code>, the entries above the diagonal are the
-conjugates of those below and the diagonal is <code>column[0]</code>, so the matrix is
-Hermitian when that entry is real. With <code>n</code>, entries beyond those given are zero.</p>
+        <p>The Toeplitz matrix with this first column, and this first row when given.</p>
+<p>Without <code>row</code>, the entries above the diagonal are the conjugates of those below
+and the diagonal is <code>column[0]</code>, so the matrix is Hermitian when that entry is
+real.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>column</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The first column, with between one and n entries.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>row</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The first row, with between one and n entries. Its first entry is
+ignored.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>n</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The order. Entries beyond those given are zero. Defaults to the length
+of <code>column</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14493,6 +15294,90 @@ Hermitian when that entry is real. With <code>n</code>, entries beyond those giv
     <div class="doc doc-contents ">
 
         <p>A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.</p>
+<p>The defaults give the second-difference matrix with Dirichlet boundaries,
+diagonalized by <code>sine</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>n</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static order.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>diagonal</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real diagonal entry.</p>
+              </div>
+            </td>
+            <td>
+                  <code>2.0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>off_diagonal</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real entry on the first sub- and superdiagonal.</p>
+              </div>
+            </td>
+            <td>
+                  <code>-1.0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14572,7 +15457,30 @@ Hermitian when that entry is real. With <code>n</code>, entries beyond those giv
 
     <div class="doc doc-contents ">
 
-        <p>The matrix product of the factors, in order.</p>
+        <p>The matrix product of the factors, in order. <code>a @ b</code> is <code>product(a, b)</code>.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If adjacent factors have incompatible shapes.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14602,9 +15510,10 @@ Hermitian when that entry is real. With <code>n</code>, entries beyond those giv
 
     <div class="doc doc-contents ">
 
-        <p>The Kronecker product, acting on row-major flattened arrays:
-for stored matrices a and b, <code>kron(dense(a), dense(b)).matvec(X.ravel())</code> equals
-<code>(a @ X @ b.T).ravel()</code>.</p>
+        <p>The Kronecker product A₁ ⊗ A₂ ⊗ ⋯, acting on row-major flattened arrays.</p>
+<p>For stored matrices a and b, <code>kron(dense(a), dense(b)).matvec(X.ravel())</code> equals
+<code>(a @ X @ b.T).ravel()</code>. The factors may have any shapes; nested Kronecker
+products are flattened.</p>
 
 
     </div>
@@ -14634,7 +15543,32 @@ for stored matrices a and b, <code>kron(dense(a), dense(b)).matvec(X.ravel())</c
 
     <div class="doc doc-contents ">
 
-        <p>The sum of square operators acting on separate Kronecker axes, in order.</p>
+        <p>The Kronecker sum A ⊕ B = A ⊗ I + I ⊗ B, and its extension to more terms.</p>
+<p>Each square operator acts on its own axis of a row-major tensor, in order. A
+Sylvester or Lyapunov equation is a solve with <code>kron_sum(A, B)</code>.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If fewer than two operators are given, or one is not square.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14666,7 +15600,67 @@ for stored matrices a and b, <code>kron(dense(a), dense(b)).matvec(X.ravel())</c
 
     <div class="doc doc-contents ">
 
-        <p>A block matrix from rows of blocks. <code>None</code> is a zero block.</p>
+        <p>A block matrix from rows of blocks.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>rows</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="collections.abc.Sequence">Sequence</span>[<a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a> | None]]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A rectangular grid of operators. <code>None</code> is a zero block; each block row
+and block column needs at least one operator to fix its size.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If the grid is ragged or the block sizes disagree.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14696,7 +15690,7 @@ for stored matrices a and b, <code>kron(dense(a), dense(b)).matvec(X.ravel())</c
 
     <div class="doc doc-contents ">
 
-        <p>The direct sum of the blocks.</p>
+        <p>The block-diagonal matrix with these blocks, which need not be square.</p>
 
 
     </div>
@@ -14766,7 +15760,7 @@ every array of the block must be one of the slices it was given, unchanged.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The entrywise product of two operators of one shape.</p>
+        <p>The entrywise (Hadamard) product A ∘ B of two operators of one shape.</p>
 
 
     </div>
@@ -14797,6 +15791,31 @@ every array of the block must be one of the slices it was given, unchanged.</p>
     <div class="doc doc-contents ">
 
         <p>The inverse, as a map. Nothing is computed until a query asks.</p>
+<p><code>inv</code> distributes over products, Kronecker products and block-diagonal
+matrices, and returns the adjoint of a unitary operator.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <code>a</code> is not square.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14832,10 +15851,77 @@ every array of the block must be one of the slices it was given, unchanged.</p>
     <div class="doc doc-contents ">
 
         <p>The Moore–Penrose pseudoinverse as a map.</p>
-<p><code>rtol</code> discards singular values at or below <code>rtol * sigma_max</code>, as in <code>lstsq</code>.
-Alternatively, <code>rank</code> promises the exact rank so that zero singular modes can
-be identified to working precision. With neither, only resolved nonzero
-singular values and exact zeros are accepted.</p>
+<p>With neither <code>rtol</code> nor <code>rank</code>, only resolved nonzero singular values and exact
+zeros are accepted.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Any operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rtol</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Discard singular values at or below <code>rtol · σ_max</code>, as in <code>lstsq</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rank</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promise the exact rank, so that zero singular modes can be identified
+to working precision. Exclusive with <code>rtol</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14871,7 +15957,75 @@ singular values and exact zeros are accepted.</p>
     <div class="doc doc-contents ">
 
         <p>The orthogonal projector onto the kernel of <code>a</code>, on its input space.</p>
-<p>With <code>rtol</code>, the kernel includes the discarded right singular directions.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.base.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Any operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rtol</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Include right singular directions with singular values at or below
+<code>rtol · σ_max</code> in the kernel.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rank</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promise the exact rank of <code>a</code>. Exclusive with <code>rtol</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14907,6 +16061,7 @@ singular values and exact zeros are accepted.</p>
     <div class="doc doc-contents ">
 
         <p>The orthogonal projector onto the complement of the range of <code>a</code>.</p>
+<p>This is <code>null_space(a.H, rtol=rtol, rank=rank)</code>, on the output space of <code>a</code>.</p>
 
 
     </div>
@@ -14932,6 +16087,54 @@ singular values and exact zeros are accepted.</p>
     <div class="doc doc-contents ">
 
         <p><code>U Vᴴ</code>, or <code>U Uᴴ</code> without <code>v</code>: <code>dense(u) @ dense(v).H</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>u</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × k array.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>v</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An n × k array. Defaults to <code>u</code>, which gives a Hermitian positive
+semidefinite term.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -14968,8 +16171,127 @@ singular values and exact zeros are accepted.</p>
 
     <div class="doc doc-contents ">
 
-        <p>A map known only by its action, called as <code>function(x, *inputs)</code>. Without
-<code>adjoint</code>, the adjoint action comes from the backend's reverse-mode derivative.</p>
+        <p>A map known only by its action, called as <code>function(x, *inputs)</code>.</p>
+<p>Without <code>adjoint</code>, the adjoint action comes from the backend's reverse-mode
+derivative of <code>function</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>function</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="structax.operators.helpers.Array">Array</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The action <code>x ↦ A x</code>, called as <code>function(x, *inputs)</code> on a
+vector of length n or an n × k block.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>shape</code>
+            </td>
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="int">int</span>, <span title="int">int</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static pair <code>(m, n)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>dtype</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.helpers.DType">DType</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The entry dtype of A.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the map, such as <code>stx.positive_definite</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>adjoint</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Callable">Callable</span>[..., <span title="structax.operators.helpers.Array">Array</span>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The action <code>y ↦ Aᴴ y</code>, called as <code>adjoint(y, *inputs)</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>inputs</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="structax.operators.helpers.Array">Array</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Arrays the action depends on. Passing them here, rather than closing
+over them, lets derivatives and transformations reach them.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -15339,7 +16661,8 @@ Kronecker products together, are not part of the normal form. They are rules.</p
 
     <div class="doc doc-contents ">
 
-        <p>The normalized DCT-II with rows ordered from constant to highest frequency.</p>
+        <p>The orthogonal DCT-II on ℝⁿ, with rows ordered from constant to highest frequency.</p>
+<p>It diagonalizes <code>reflective_tridiagonal</code>, the stencil with Neumann boundaries.</p>
 
 
     </div>
@@ -15374,7 +16697,93 @@ Kronecker products together, are not part of the normal form. They are rules.</p
 
     <div class="doc doc-contents ">
 
-        <p>Build the stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.</p>
+        <p>The symmetric tridiagonal stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.</p>
+<p>The defaults give the second-difference matrix with Neumann boundaries,
+diagonalized by <code>cosine</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>n</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static order.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>diagonal</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real diagonal coefficient.</p>
+              </div>
+            </td>
+            <td>
+                  <code>2.0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>off_diagonal</code>
+            </td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real coefficient on the neighbours.</p>
+              </div>
+            </td>
+            <td>
+                  <code>-1.0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>*properties</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Property
+
+
+  
+      dataclass
+   (structax.properties.Property)" href="./#structax.properties.Property">Property</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promises about the matrix.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -16991,7 +18400,113 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
     <div class="doc doc-contents ">
 
-        <p>Discretize a continuous transition and input by the bilinear transform.</p>
+        <p>Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.</p>
+<p>The discrete pair is Ā = (I − dt A/2)⁻¹ (I + dt A/2) and
+B̄ = (I − dt A/2)⁻¹ dt B.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>transition</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A diagonal, diagonal-plus-low-rank or dense operator A.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The input matrix or vector B.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>dt</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real step.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The pair <code>(Ā, B̄)</code>: an operator of A's structure where possible, and an</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>array.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17023,7 +18538,103 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
     <div class="doc doc-contents ">
 
-        <p>Discretize diagonal, DPLR or dense transitions exactly by zero-order hold.</p>
+        <p>Discretize ẋ = A x + B u exactly by zero-order hold with step dt.</p>
+<p>The discrete pair is Ā = exp(dt A) and B̄ = ∫₀^dt exp(s A) ds B, which is exact
+when u is constant over each step.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>transition</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A diagonal, diagonal-plus-low-rank or dense operator A.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The input matrix or vector B.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>dt</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The real step.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a>, <span title="structax.operators.Array">Array</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The pair <code>(Ā, B̄)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17050,21 +18661,140 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return the exact transition and integrated diffusion of a linear SDE.</p>
-<p><code>drift</code> and <code>diffusion</code> are square arrays; diffusion is the instantaneous
-covariance, not its square root. <code>dt</code> is a real, nonnegative scalar or a
-vector of intervals. Vector intervals add a leading axis to both outputs.
-The result contains (transition, covariance) and one status per interval.
-Negative intervals and violations of Hermitian positive semidefiniteness
-report VIOLATED. Nonfinite inputs or outputs report UNRESOLVED.</p>
-<p>Van Loan, <em>Computing Integrals Involving the Matrix Exponential</em>, IEEE TAC
-23 (1978), https://doi.org/10.1109/TAC.1978.1101743.</p>
+        <p>The exact transition and integrated diffusion of a linear SDE over dt.</p>
+<p>For dx = A x dt + dβ with diffusion Q = Cov(dβ)/dt, the transition is
+F = exp(dt A) and the covariance is ∫₀^dt exp(s A) Q exp(s Aᴴ) ds, computed
+from one block matrix exponential (C. F. Van Loan, <em>Computing Integrals
+Involving the Matrix Exponential</em>, IEEE TAC 23 (1978),
+https://doi.org/10.1109/TAC.1978.1101743). The result is checked: negative
+intervals and violations of Hermitian positive semidefiniteness report
+<code>VIOLATED</code>, and nonfinite inputs or outputs report <code>UNRESOLVED</code>.</p>
 <p>The upper-right block is the variation-of-constants integral
-M12 = integral exp(-(dt-s) A) Q exp(s A.H) ds. Consequently F M12 is
-integral exp(s A) Q exp(s A.H) ds, which is Hermitian without projection.
-With scaling="auto", stiff steps are evaluated on a shorter interval, then
-composed by covariance doubling. scaling="none" evaluates the original block
-exponential. Small intervals retain the literal Van Loan product.</p>
+M₁₂ = ∫₀^dt exp(−(dt − s) A) Q exp(s Aᴴ) ds, so F M₁₂ is the covariance above,
+Hermitian without projection. Small intervals retain the literal Van Loan
+product.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>drift</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The square drift matrix A.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>diffusion</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The square diffusion matrix Q, the instantaneous covariance
+rather than its square root.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>dt</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A real, nonnegative scalar, or a vector of intervals. Vector intervals
+add a leading axis to both outputs.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>scaling</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"auto"</code> evaluates stiff steps on a shorter interval and
+composes them by covariance doubling; <code>"none"</code> evaluates the original
+block exponential.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;auto&#39;</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.answers.Result)" href="./#structax.answers.Result">Result</a>[<span title="tuple">tuple</span>[<span title="structax.operators.Array">Array</span>, <span title="structax.operators.Array">Array</span>]]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is <code>(transition, covariance)</code>, with one status per</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.answers.Result)" href="./#structax.answers.Result">Result</a>[<span title="tuple">tuple</span>[<span title="structax.operators.Array">Array</span>, <span title="structax.operators.Array">Array</span>]]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>interval.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17112,6 +18842,12 @@ its horizon from <code>y</code>. Every constituent plan honors <code>limits</cod
     <div class="doc doc-contents first">
 
         <p>Linear Gaussian trajectories, built above the structured linear algebra API.</p>
+<p><code>LinearGaussianSSM</code> describes a discrete or continuous-discrete linear Gaussian
+state-space model. Its methods filter (<code>filter</code>, returning <code>FilteringState</code>),
+smooth (<code>smooth</code>, returning <code>SmoothingState</code>), condition on two endpoints
+(<code>bridge</code>, returning <code>BridgeState</code>), evaluate the exact marginal log likelihood,
+and sample. Each is a planned structured computation with linear work in the
+number of time steps.</p>
 <p>A transition at index t maps x[t] to x[t+1]. Observation matrices map x[t]
 to y[t]. A boolean mask uses True for observed coordinates. Missing coordinates
 are marginalized, including when the observation noise has correlations.</p>
@@ -17168,16 +18904,152 @@ are marginalized, including when the observation noise has correlations.</p>
 
 
         <p>A discrete or continuous-discrete linear Gaussian state-space model.</p>
-<p>Matrices may be invariant or have leading time axes. Transition/noise arrays
-have T-1 entries; T entries are also accepted, with entry zero unused.
-Observation matrices/noise have T entries. Initial mean/covariance default
-to zero/identity. Covariances must be positive definite; no jitter is added.
-Complex parameters describe proper complex Gaussian variables. For stable
-time-invariant dynamics, initial_covariance="stationary" uses the infinite-time covariance.</p>
-<p><code>sample</code> infers T from time-varying parameters (or <code>times</code>). An entirely
-invariant model has a one-point sampling horizon; inference takes T from y.
-<code>count</code> requests independent trajectories, with a leading sample axis.
-Limits and rules apply to every constituent structured linear algebra plan.</p>
+<p>The model is x[0] ~ N(m₀, P₀), x[t+1] = F[t] x[t] + w[t] with
+w[t] ~ N(0, Q[t]), and y[t] = H[t] x[t] + v[t] with v[t] ~ N(0, R[t]).
+Matrices may be invariant or have leading time axes. Covariances must be
+positive definite; no jitter is added. Complex parameters describe proper
+complex Gaussian variables. Build a model sampled from a continuous SDE with
+<code>from_continuous</code>.</p>
+<p><code>sample</code> infers T from time-varying parameters (or <code>times</code>); an entirely
+invariant model has a one-point sampling horizon. Inference takes T from y.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>transitions</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>F, of shape <code>(d, d)</code>, or <code>(T − 1, d, d)</code> for a time-varying
+model. T entries are also accepted, with entry zero unused.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>process_noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Q, with the same conventions as <code>transitions</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>observation_matrices</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>H, of shape <code>(m, d)</code> or <code>(T, m, d)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>observation_noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>R, of shape <code>(m, m)</code> or <code>(T, m, m)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>initial_mean</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>m₀, of shape <code>(d,)</code>. Defaults to zero.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>initial_covariance</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>P₀, of shape <code>(d, d)</code>. Defaults to the identity.
+For stable time-invariant dynamics, <code>"stationary"</code> uses the
+infinite-time covariance.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>limits</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Resource limits applied to every constituent plan.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rules</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The rules every constituent plan may use.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
 
@@ -17228,7 +19100,181 @@ Limits and rules apply to every constituent structured linear algebra plan.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Discretize a continuous SDE at strictly increasing, finite real times.</p>
+        <p>Sample the continuous SDE dx = A x dt + dβ at the given observation times.</p>
+<p>Each transition and process noise is the exact <code>stx.van_loan_step</code> over
+the interval between consecutive times.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>drift</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The drift A, of shape <code>(d, d)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>diffusion</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The diffusion Q, the instantaneous covariance of dβ.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>times</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Strictly increasing, finite real observation times, of length T.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>observation_matrices</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>H, as for the constructor.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>observation_noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>R, as for the constructor.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>initial_mean</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>m₀ at the first time. Defaults to zero.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>initial_covariance</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>P₀ at the first time. Defaults to the identity.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>limits</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Resource limits applied to every constituent plan.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rules</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The rules every constituent plan may use.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>LinearGaussianSSM</code> on the T observation times.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17248,10 +19294,80 @@ Limits and rules apply to every constituent structured linear algebra plan.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return exact posterior moments and log p(y) in one joint precision plan.</p>
-<p>Both forward and reverse derivatives use linear work/storage in T. The
-public selected-inverse column derivatives are bypassed by the block
-inverse identities in this domain module.</p>
+        <p>Exact smoothed moments and log p(y), from one joint precision plan.</p>
+<p>The states' joint precision given y is block tridiagonal, so one planned
+factorization of it gives every marginal, the lag-one covariances and the
+log likelihood. Forward and reverse derivatives use work and storage
+linear in T, through block inverse identities rather than a differentiated
+factorization.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>y</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Observations of shape <code>(T, m)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>mask</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A boolean array of shape <code>(T,)</code> or <code>(T, m)</code>, True where
+observed. Missing coordinates are marginalized.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is a <code>SmoothingState</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17271,7 +19387,75 @@ inverse identities in this domain module.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return the exact marginal log density with linear-time derivatives.</p>
+        <p>The exact marginal log density log p(y), with linear-time derivatives.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>y</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Observations of shape <code>(T, m)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>mask</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A boolean array of shape <code>(T,)</code> or <code>(T, m)</code>, True where
+observed. Missing coordinates are marginalized.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is the scalar log density.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17291,10 +19475,94 @@ inverse identities in this domain module.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return causal Kalman moments using Joseph updates or an associative scan.</p>
-<p><code>parallel=True</code> uses the five-element Särkkä–García-Fernández operator
-with O(T) work and O(log T) scan depth, including on JAX under jit/vmap.
-Log densities are computed from the resulting causal innovations.</p>
+        <p>Kalman filter moments, by Joseph-form updates or an associative scan.</p>
+<p>The log likelihood is computed from the causal innovations.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>y</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Observations of shape <code>(T, m)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>mask</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A boolean array of shape <code>(T,)</code> or <code>(T, m)</code>, True where
+observed. Missing coordinates are marginalized.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>parallel</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Use the five-element associative operator of Särkkä and
+García-Fernández, with O(T) work and O(log T) scan depth,
+including on JAX under <code>jit</code> and <code>vmap</code>. The default is a
+sequential scan.</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is a <code>FilteringState</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17324,11 +19592,162 @@ Log densities are computed from the resulting causal innovations.</p>
     <div class="doc doc-contents ">
 
         <p>Condition the latent trajectory on independent start and end measurements.</p>
-<p>Omit a boundary noise covariance to fix that endpoint exactly. A supplied
-covariance must be positive definite. The starting prior is the model's
-initial Gaussian. Set length (number of states, at least two) for invariant
-dynamics, or use the grid provided at construction. A key requests one
-draw by default. Draws have shape (count, length, state dimension).</p>
+<p>The starting prior is the model's initial Gaussian, and the measurements
+observe the first and last states directly.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>start</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The measurement of the first state, of shape <code>(d,)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>end</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The measurement of the last state, of shape <code>(d,)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>length</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of states, at least two, for invariant dynamics.
+Defaults to the grid given at construction.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>start_noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The positive definite noise covariance of <code>start</code>. Omit it
+to fix the first state exactly.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>end_noise</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The positive definite noise covariance of <code>end</code>. Omit it to
+fix the last state exactly.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, to also draw trajectories.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>count</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of draws when <code>key</code> is given.</p>
+              </div>
+            </td>
+            <td>
+                  <code>1</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is a <code>BridgeState</code>. Draws have shape</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>(count, length, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17348,7 +19767,83 @@ draw by default. Draws have shape (count, length, state dimension).</p>
 
     <div class="doc doc-contents ">
 
-        <p>Draw (states, observations), shapes (T,d)/(T,m) or (count,T,d)/(count,T,m).</p>
+        <p>Draw states and observations from the model.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>count</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of independent trajectories. With the default, one.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>Result</code> whose value is <code>(states, observations)</code>, of shapes</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>(T, d)</code> and <code>(T, m)</code>, or <code>(count, T, d)</code> and <code>(count, T, m)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -17390,7 +19885,65 @@ draw by default. Draws have shape (count, length, state dimension).</p>
 
 
 
-        <p>Posterior moments; cross_covariances[t] is Cov(x[t], x[t+1] | y).</p>
+        <p>Smoothed posterior moments of the states given all observations.</p>
+
+
+<p><span class="doc-section-title">Attributes:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.SmoothingState.mean">mean</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>E[x[t] | y], of shape <code>(T, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.SmoothingState.covariances">covariances</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Cov(x[t] | y), of shape <code>(T, d, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.SmoothingState.cross_covariances">cross_covariances</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Cov(x[t], x[t+1] | y), of shape <code>(T − 1, d, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.SmoothingState.log_likelihood">log_likelihood</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The exact marginal log density log p(y).</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
 
@@ -17445,7 +19998,54 @@ draw by default. Draws have shape (count, length, state dimension).</p>
 
 
 
-        <p>Causal posterior moments and the marginal log density of all observations.</p>
+        <p>Filtered moments of each state given the observations up to its time.</p>
+
+
+<p><span class="doc-section-title">Attributes:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.FilteringState.mean">mean</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>E[x[t] | y[0..t]], of shape <code>(T, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.FilteringState.covariances">covariances</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Cov(x[t] | y[0..t]), of shape <code>(T, d, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.FilteringState.log_likelihood">log_likelihood</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The exact marginal log density log p(y) of all observations.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
 
@@ -19508,9 +22108,10 @@ admissible Schur route.</p>
 
     <div class="doc doc-contents ">
 
-        <p><code>aᵖ</code> for a square operator: any integer <code>p</code> (excluding zero eigenvalues when
-<code>p &lt; 0</code>); for non-integer <code>p</code>, nonnegative real eigenvalues, and positive real
-eigenvalues when <code>p &lt; 0</code>.</p>
+        <p><code>aᵖ</code> for a square operator.</p>
+<p>Any integer <code>p</code> is allowed, excluding zero eigenvalues when <code>p &lt; 0</code>. A
+non-integer <code>p</code> needs nonnegative real eigenvalues, and positive real eigenvalues
+when <code>p &lt; 0</code>.</p>
 <p>Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
 admissible Schur route.</p>
 
@@ -20876,6 +23477,129 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
         <p><code>a @ b</code>, planned and checked.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An array of shape <code>(n,)</code> or <code>(n, k)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.queries.Apply">Apply</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query. <code>stx.compute</code> returns a <code>Result</code> with a value of shape <code>(m,)</code></p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.queries.Apply">Apply</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>or <code>(m, k)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -20935,6 +23659,121 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
     <div class="doc doc-contents ">
 
         <p><code>a⁻¹ b</code>: the same query as <code>apply(inv(a), b)</code>.</p>
+<p>A direct solve is <code>OK</code> only after its residual is checked against <code>a</code> as
+written, unless <code>stx.compute</code> is called with <code>check=False</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An array of shape <code>(n,)</code> or <code>(n, k)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.queries.Apply">Apply</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query, answered by <code>stx.compute</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -20975,6 +23814,162 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
         <p>The minimum-norm least-squares solution of <code>a x ≈ b</code>, for any shape of <code>a</code>.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An array of shape <code>(m,)</code> or <code>(m, k)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rtol</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Treat singular values at or below <code>rtol · σ_max</code> as zero. The
+truncation is part of the problem stated.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rank</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Promise the exact rank of <code>a</code>. Exclusive with <code>rtol</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.queries.LeastSquares">LeastSquares</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query whose value has shape <code>(n,)</code> or <code>(n, k)</code>. It is <code>OK</code> when</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.queries.LeastSquares">LeastSquares</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>the residual is orthogonal to the range of <code>a</code> to working precision.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -21008,7 +24003,98 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
 
     <div class="doc doc-contents ">
 
-        <p><code>bᴴ a b</code>. With <code>inv(K)</code> this is the quadratic form of a Gaussian.</p>
+        <p><code>bᴴ a b</code>, one value per column of <code>b</code>.</p>
+<p>With <code>inv(K)</code> this is the quadratic form bᴴ K⁻¹ b of a Gaussian density.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An array of shape <code>(n,)</code> or <code>(n, k)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21046,7 +24132,99 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
 
         <p>Read the entries of <code>a</code> whose column minus row is <code>offset</code>.</p>
 <p>Positive offsets are above the main diagonal and negative offsets are below it.
-Offsets outside the matrix give an empty vector.</p>
+Offsets outside the matrix give an empty vector. With <code>inv(K)</code> this asks for
+the diagonal of K⁻¹, such as the marginal variances of a Gaussian with
+precision K.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Any operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>offset</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The static diagonal offset, column index minus row index.</p>
+              </div>
+            </td>
+            <td>
+                  <code>0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21081,7 +24259,82 @@ Offsets outside the matrix give an empty vector.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The trace of <code>a</code>.</p>
+        <p>The trace of a square operator.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors. A stochastic
+estimator such as <code>stx.Hutchinson()</code> needs one.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21117,6 +24370,82 @@ Offsets outside the matrix give an empty vector.</p>
     <div class="doc doc-contents ">
 
         <p><code>log det a</code> for positive definite <code>a</code>. An indefinite <code>a</code> answers <code>VIOLATED</code>.</p>
+<p>For other square operators, use <code>logabsdet</code> or <code>slogdet</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator, promised or inferred positive definite.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors. Stochastic
+Lanczos quadrature, <code>stx.SLQ()</code>, needs one.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21154,6 +24483,80 @@ Offsets outside the matrix give an empty vector.</p>
         <p>log |det A|, for a square operator.</p>
 
 
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
     </div>
 
 </div>
@@ -21186,7 +24589,83 @@ Offsets outside the matrix give an empty vector.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The phase of <code>det a</code> and <code>log |det a|</code>.</p>
+        <p>The phase of <code>det a</code> and <code>log |det a|</code>, as a pair.</p>
+<p>The phase is det a / |det a|: ±1 for a real operator, a unit complex number
+otherwise.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> naming the algorithm, such as <code>stx.CG()</code>. By default
+the planner chooses an exact one from the structure.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a method that draws random vectors.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21223,8 +24702,116 @@ Offsets outside the matrix give an empty vector.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The eigenvalues of <code>a</code>. A few of them, <code>k</code>, can be found by an iterative <code>method</code>,
-which then needs a <code>key</code> for its start.</p>
+        <p>The eigenvalues of a square operator.</p>
+<p>A full Hermitian spectrum is real and in ascending order. A general spectrum is
+complex, in decreasing magnitude order.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>k</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of eigenvalues at one end of a Hermitian spectrum. Defaults to
+all of them.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>which</code>
+            </td>
+            <td>
+                  <code><span title="typing.Literal">Literal</span>[&#39;largest&#39;, &#39;smallest&#39;]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"largest"</code> or <code>"smallest"</code>, for <code>k</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;largest&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An iterative method for a few of them, such as <code>stx.Lanczos()</code> or
+<code>stx.LOBPCG()</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key for the iterative method's start.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21260,8 +24847,97 @@ which then needs a <code>key</code> for its start.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The singular values of <code>a</code>, in decreasing order. A few of them, <code>k</code>, can be found
-by an iterative <code>method</code>, which then needs a <code>key</code> for its start.</p>
+        <p>The singular values of <code>a</code>, in decreasing order.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Any operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>k</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of largest singular values to return. Defaults to all of them.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An iterative method for a few of them, such as <code>stx.Lanczos()</code> or
+<code>stx.RandomizedSVD()</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key for the iterative method's start.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21298,6 +24974,100 @@ by an iterative <code>method</code>, which then needs a <code>key</code> for its
     <div class="doc doc-contents ">
 
         <p>A draw from the Gaussian with covariance <code>a</code>, or <code>count</code> draws as columns.</p>
+<p>The draw is S z for a factor S with a = S Sᴴ and standard normal z. Its
+derivative with respect to <code>a</code> is that of the chosen factor.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square positive semidefinite operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.queries.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key for z.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>count</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of independent draws. With the default, one draw of
+shape <code>(n,)</code>; otherwise an array of shape <code>(n, count)</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> for the draw, such as <code>stx.CG()</code> for the
+perturbation solve of <code>sample(inv(P), key)</code> with precision P, or
+<code>stx.CirculantEmbedding()</code> for a Toeplitz covariance.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21683,14 +25453,192 @@ spectra with separated eigenvalues and a locally fixed column phase.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return (U, s, V) in decreasing singular-value order.</p>
-<p>Metrics M and N must be declared or inferred positive definite. The bases satisfy
-Uᴴ M U = Vᴴ N V = I, A V = U diag(s), and Aᴴ M U = N V diag(s).
-An omitted metric is identity.
-With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.</p>
+        <p>The singular triplets (U, s, V) of a, in decreasing singular-value order.</p>
+<p>With metrics M on the output space and N on the input space, the bases satisfy
+Uᴴ M U = Vᴴ N V = I, A V = U diag(s) and Aᴴ M U = N V diag(s). An omitted
+metric is the identity. With ordinary inner products the full thin SVD
+reconstructs A = U diag(s) Vᴴ.</p>
 <p>Exact triplets have first derivatives at separated, positive singular values
 with a locally fixed column phase. Metric derivatives include variations of
-both inner products. RandomizedSVD triplets do not have derivative rules.</p>
+both inner products. <code>stx.RandomizedSVD</code> triplets have no derivative rules.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>k</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Keyword-only. The number of largest triplets. Defaults to all
+min(m, n) of them.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>left_metric</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × m metric M, which must carry or imply the
+<code>stx.positive_definite</code> promise.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>right_metric</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An n × n metric N, which must carry or imply the
+<code>stx.positive_definite</code> promise.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.methods.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An iterative method for a few triplets, such as
+<code>stx.RandomizedSVD()</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key for the iterative method's start.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            SingularTriplets
+
+
+  
+      dataclass
+   (structax.functions.spectral.SingularTriplets)" href="./#structax.functions.spectral.SingularTriplets">SingularTriplets</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query whose value is <code>(U, s, V)</code> with shapes <code>(m, k)</code>, <code>(k,)</code></p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            SingularTriplets
+
+
+  
+      dataclass
+   (structax.functions.spectral.SingularTriplets)" href="./#structax.functions.spectral.SingularTriplets">SingularTriplets</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>and <code>(n, k)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -21731,9 +25679,127 @@ both inner products. RandomizedSVD triplets do not have derivative rules.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return (Q, H, r, active) with A Q = Q H + r eᴴ at the last active column.</p>
-<p>The start is supplied explicitly. Unused columns and rows are zero after
-breakdown. Restarted Arnoldi returns Ritz pairs rather than this projection.</p>
+        <p>The Krylov decomposition A Q = Q H + r eᴴ started from the vector b.</p>
+<p>Q has orthonormal columns spanning the Krylov space of b, H is upper Hessenberg
+(tridiagonal for <code>stx.Lanczos</code>), and r is the residual at the last active
+column. Unused columns and rows are zero after breakdown.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A square operator.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>b</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The starting vector, of shape <code>(n,)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Arnoldi
+
+
+  
+      dataclass
+   (structax.methods.Arnoldi)" href="./#structax.functions.spectral.Arnoldi">Arnoldi</a> | <a class="autorefs autorefs-internal" title="            Lanczos
+
+
+  
+      dataclass
+   (structax.methods.Lanczos)" href="./#structax.methods.Lanczos">Lanczos</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Unrestarted <code>stx.Arnoldi()</code> or <code>stx.Lanczos()</code>. Restarted Arnoldi
+returns Ritz pairs rather than this projection.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>steps</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of Krylov steps. Defaults to the method's subspace size
+or iteration count.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query whose value is <code>(Q, H, r, active)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -27304,14 +31370,123 @@ Initial states and terminal states participate in forward and reverse AD.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Query <code>(outputs, terminal_state)</code> together, sharing exactly one state scan.</p>
-<p>Every channel count updates h = A h + B u and then reads y = C h + D u.
-The terminal state is h after all T updates. Inputs and outputs are time-major.
-For k RHS columns the boundary has shape (state, k), or (state,) for a vector.
-The initial state defaults to zero. Supply all T time-varying transitions
-for a boundary query, or specify the identity by omitting transitions.
-Empty sequences return the initial state. Transposed maps and c_tilde LTI
-resolvents do not specify this causal boundary problem.</p>
+        <p>The outputs and the terminal state of a causal state-space map, from one scan.</p>
+<p>Every step updates the state first and then reads it:
+h[t] = A[t] h[t−1] + B[t] u[t] and y[t] = C[t] h[t] + D[t] u[t], the same
+post-update convention as <code>causal_ssm</code>, <code>block_causal_ssm</code> and <code>lti_ssm</code>. The
+terminal state is h after all T updates. Supply all T time-varying transitions
+for a boundary query, or omit transitions for the identity. Transposed maps and
+<code>lti_ssm</code> operators built with <code>c_tilde</code> do not define this boundary problem.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>a</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A causal state-space operator, such as one from <code>causal_ssm</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>vector</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Time-major inputs, of shape <code>(n,)</code> or <code>(n, k)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>initial_state</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The state before the first update, of shape <code>(state,)</code>,
+or <code>(state, k)</code> for k columns. Defaults to zero.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            StateResponse
+
+
+  
+      dataclass
+   (structax.structures.semiseparable.operators.StateResponse)" href="./#structax.structures.semiseparable.StateResponse">StateResponse</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A lazy query whose value is <code>(outputs, terminal_state)</code>. An empty</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            StateResponse
+
+
+  
+      dataclass
+   (structax.structures.semiseparable.operators.StateResponse)" href="./#structax.structures.semiseparable.StateResponse">StateResponse</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>sequence returns the initial state.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
