@@ -23,7 +23,7 @@ Build a plan from queries, run it, and read what it chose.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [compute, unwrap, plan, factor, to_dense, explain, cost, inspect, calibrate_target, Plan, InspectionReport]
+      members: [compute, unwrap, plan, batch, factor, to_dense, explain, cost, inspect, calibrate_target, Plan, Batch, InspectionReport]
 
 ::: structax.diagnostics
     options:
