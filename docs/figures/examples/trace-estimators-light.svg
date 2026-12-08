@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Relative error of three trace estimators against the number of products">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Relative error of three trace estimators against the number of products</text>
+<text class="subtitle" x="24" y="52">tr Q⁻¹ for a 32 × 32 Gaussian Markov random field; root mean square over 32 seeds</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">10⁻²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">10²</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">products with Q⁻¹ (m)</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative error</text>
+<clipPath id="trace-estimators-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#trace-estimators-clip-0)">
+<polyline class="line s-muted dashed thin" points="124.9,134.2 326.0,151.4 527.1,168.6 728.2,185.7"/>
+<polyline class="line s-fg dashed thin" points="124.9,119.1 326.0,153.4 527.1,187.7 728.2,222.0"/>
+<polyline class="line s-orange" points="124.9,134.2 326.0,149.9 527.1,165.7 728.2,180.1"/>
+<circle class="dot f-orange" cx="124.9" cy="134.2" r="3.5"/>
+<circle class="dot f-orange" cx="326.0" cy="149.9" r="3.5"/>
+<circle class="dot f-orange" cx="527.1" cy="165.7" r="3.5"/>
+<circle class="dot f-orange" cx="728.2" cy="180.1" r="3.5"/>
+<polyline class="line s-green" points="124.9,125.0 326.0,156.3 527.1,200.3 728.2,206.3"/>
+<circle class="dot f-green" cx="124.9" cy="125.0" r="3.5"/>
+<circle class="dot f-green" cx="326.0" cy="156.3" r="3.5"/>
+<circle class="dot f-green" cx="527.1" cy="200.3" r="3.5"/>
+<circle class="dot f-green" cx="728.2" cy="206.3" r="3.5"/>
+<polyline class="line s-blue" points="124.9,119.1 326.0,140.1 527.1,192.0 728.2,226.9"/>
+<circle class="dot f-blue" cx="124.9" cy="119.1" r="3.5"/>
+<circle class="dot f-blue" cx="326.0" cy="140.1" r="3.5"/>
+<circle class="dot f-blue" cx="527.1" cy="192.0" r="3.5"/>
+<circle class="dot f-blue" cx="728.2" cy="226.9" r="3.5"/>
+</g>
+<rect class="legend-box" x="78.0" y="209.0" width="114.0" height="93.0" rx="4"/>
+<text class="legend" x="112.0" y="225.0">slope −1/2</text>
+<line class="line s-muted" x1="86.0" x2="104.0" y1="221.0" y2="221.0"/>
+<text class="legend" x="112.0" y="242.0">slope −1</text>
+<line class="line s-fg" x1="86.0" x2="104.0" y1="238.0" y2="238.0"/>
+<text class="legend" x="112.0" y="259.0">Hutchinson</text>
+<line class="line s-orange" x1="86.0" x2="104.0" y1="255.0" y2="255.0"/>
+<text class="legend" x="112.0" y="276.0">Hutch++</text>
+<line class="line s-green" x1="86.0" x2="104.0" y1="272.0" y2="272.0"/>
+<text class="legend" x="112.0" y="293.0">XTrace</text>
+<line class="line s-blue" x1="86.0" x2="104.0" y1="289.0" y2="289.0"/>
+</svg>
