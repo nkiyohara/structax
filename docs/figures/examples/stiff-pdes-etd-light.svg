@@ -66,7 +66,7 @@
 <circle class="dot f-blue" cx="438.4" cy="259.3" r="3.5"/>
 <circle class="dot f-blue" cx="337.8" cy="274.0" r="3.5"/>
 <circle class="dot f-blue" cx="237.3" cy="289.1" r="3.5"/>
-<line class="ref" x1="534.2" x2="534.2" y1="80.0" y2="308.0"/>
+<line class="ref" x1="534.5" x2="534.5" y1="80.0" y2="308.0"/>
 </g>
 <rect class="legend-box" x="571.0" y="86.0" width="163.0" height="76.0" rx="4"/>
 <text class="legend" x="605.0" y="102.0">explicit Euler</text>

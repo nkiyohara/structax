@@ -124,7 +124,12 @@ for name, op, dense in [("A", A, A_dense), ("D", D, D_dense)]:
 
 # %%
 eigenvalues, vectors = np.linalg.eig(dense_upwind(nu, bx))
-rho = np.abs(np.linalg.eigvals(A_dense)).max()
+# Exact spectral radius of L(nu, b) from its tridiagonal Toeplitz eigenvalues (avoids
+# dense eigvals on the 576 × 576 non-normal sum, whose eigenvector cond exceeds 10^19).
+rho = sum(
+    2 * nu / h**2 + b / h + 2 * np.sqrt((nu / h**2) * (nu / h**2 + b / h)) * np.cos(np.pi / (n + 1))
+    for b in (bx, by)
+)
 print("eigenvalues of L_x are real:", bool(np.abs(eigenvalues.imag).max() < 1e-8))
 print("eigenvector condition number of L_x > 1e8:", bool(np.linalg.cond(vectors) > 1e8))
 print(f"explicit Euler step limit 2 / ρ(A) = {2 / rho:.4f}")
