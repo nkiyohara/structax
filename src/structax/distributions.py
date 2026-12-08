@@ -29,7 +29,7 @@ from .api import compute, factor
 from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error_metrics, column_norm, tolerance
 from .fields import Structured, array_leaves, copy_structure, static
-from .functions.matrix_functions.scalar import _psd_eigenvalue_floor
+from .functions.matrix_functions.scalar import psd_eigenvalue_floor
 from .limits import Limits
 from .methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from .operators import (
@@ -296,7 +296,7 @@ def _checked_stored(operator, limits, *, semidefinite=False):
     safe = _stop_gradient(kernels.astype(values, dtype=dtype))
     if semidefinite:
         spectrum, _ = kernels.eigh(safe)
-        positive = kernels.all(spectrum >= _psd_eigenvalue_floor(spectrum))
+        positive = kernels.all(spectrum >= psd_eigenvalue_floor(spectrum))
     else:
         positive = kernels.all(kernels.isfinite(kernels.cholesky(safe)))
     status = kernels.where(positive, status, int(Status.VIOLATED))

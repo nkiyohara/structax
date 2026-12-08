@@ -180,7 +180,7 @@ def _domain(function):
     return function.domain
 
 
-def _psd_eigenvalue_floor(nodes):
+def psd_eigenvalue_floor(nodes):
     """Lower bound for a numerical zero from a Hermitian eigendecomposition."""
     return -roundoff(nodes.shape[0], nodes.dtype) * kernels.max(kernels.abs(nodes), axis=0)
 
@@ -201,7 +201,7 @@ def _map_nodes(a, nodes, *, schur=False):
             and nodes.dtype.kind != "c"
             and int(nodes.shape[0])
         ):
-            allowed = real >= _psd_eigenvalue_floor(nodes)
+            allowed = real >= psd_eigenvalue_floor(nodes)
             real = kernels.maximum(real, 0)
         else:
             allowed = real > 0 if domain == "positive" else real >= 0

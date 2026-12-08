@@ -104,6 +104,10 @@ def test_explicit_cpu_calibration(backend):
 def test_calibration_device_objects_and_active_default(monkeypatch):
     torch = pytest.importorskip("torch")
 
+    # Populate PyTorch's DeviceContext constructor cache before patching torch.as_tensor.
+    with torch.device("cpu"):
+        torch.as_tensor(0)
+
     seen = []
     original = torch.as_tensor
 
