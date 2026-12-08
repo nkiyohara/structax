@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from ... import kernels
 from ...checks import tolerance as roundoff
-from ...operators import MatrixFunction
+from ...operators import Dense, MatrixFunction
 
 _DOMAINS = ("complex", "positive", "nonnegative", "nonzero", "unit_disk")
 
@@ -180,6 +180,11 @@ def _domain(function):
     return function.domain
 
 
+def _psd_eigenvalue_floor(nodes):
+    """Lower bound for a numerical zero from a Hermitian eigendecomposition."""
+    return -roundoff(nodes.shape[0], nodes.dtype) * kernels.max(kernels.abs(nodes), axis=0)
+
+
 def _map_nodes(a, nodes, *, schur=False):
     domain = _domain(a.function)
     finite = kernels.isfinite(nodes)
@@ -188,7 +193,19 @@ def _map_nodes(a, nodes, *, schur=False):
         imaginary = kernels.abs(kernels.imag(nodes))
         # A complex Schur factor may round a real root off the real axis.
         threshold = roundoff(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
-        allowed = (imaginary <= threshold) & (real > 0 if domain == "positive" else real >= 0)
+        if (
+            domain == "nonnegative"
+            and a.function.name in ("sqrt", "power")
+            and not schur
+            and isinstance(a.operand, Dense)
+            and nodes.dtype.kind != "c"
+            and int(nodes.shape[0])
+        ):
+            allowed = real >= _psd_eigenvalue_floor(nodes)
+            real = kernels.maximum(real, 0)
+        else:
+            allowed = real > 0 if domain == "positive" else real >= 0
+        allowed = (imaginary <= threshold) & allowed
         nodes = real
     elif domain == "nonzero":
         allowed = kernels.ne(nodes, 0)

@@ -1140,3 +1140,133 @@ def test_condition_dense_noise_internal_status_stays_in_working_precision(check)
             np.testing.assert_allclose(
                 answer.value[:, [0, 2]], np.stack((reference, -reference), axis=1), atol=1e-7
             )
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_singular_precision_preserves_gaussian_update(backend, check):
+    _, array = backend
+    eye = np.eye(4, dtype=np.float32)
+    v = np.ones((3, 1), dtype=np.float32)
+    y = np.arange(1, 4, dtype=np.float32)
+    prior = Gaussian.from_covariance(stx.dense(array(eye)), check=check)
+    saved = prior.factor()
+    observation = stx.dense(array(eye[:3]))
+    gram = stx.low_rank(array(v))
+    dense = stx.dense(array(v @ v.T))
+    for g in (prior, saved):
+        for w in (gram, dense):
+            answer = g.condition(observation, array(y), noise_precision=w).mean()
+            equal(answer.unwrap(), [1.5, 1.5, 1.5, 0], atol=2e-6)
+    padded = saved.condition(
+        stx.dense(array(eye)),
+        array(np.append(y, np.float32(4))),
+        noise_precision=stx.low_rank(array(np.pad(v, ((0, 1), (0, 0))))),
+    )
+    equal(padded.mean().unwrap(), [1.5, 1.5, 1.5, 0], atol=2e-6)
+    # The rectangular factor only needs a 1×1 solve even for a complex weight.
+    v = np.array([[1], [1j], [-1]], dtype=np.complex64)
+    narrow = Gaussian.from_covariance(
+        stx.dense(array(eye)), check=check, limits=stx.Limits(form=1)
+    ).factor()
+    answer = narrow.condition(observation, array(y), noise_precision=stx.low_rank(array(v))).mean()
+    gain = eye[:3].T @ v @ v.conj().T
+    reference = np.linalg.solve(np.eye(4) + gain @ eye[:3], gain @ y)
+    equal(answer.unwrap(), reference, atol=2e-6)
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_scalar_zero_precision_ignores_observation(backend, check):
+    _, array = backend
+    eye = np.eye(2, dtype=np.float32)
+    prior = Gaussian.from_covariance(stx.dense(array(eye)), array(eye[1]), check=check)
+    h, y = stx.dense(array(eye[:1])), array(eye[0, :1])
+    zero = array(np.float32(0))
+    for w in (0.0, zero, stx.diag(array(np.zeros(1, dtype=np.float32)))):
+        posterior = prior.condition(h, y, noise_precision=w)
+        equal(posterior.mean().unwrap(), eye[1])
+        equal(posterior.variance().unwrap(), [1, 1])
+    with pytest.raises(ValueError, match="nonnegative"):
+        prior.condition(h, y, noise_precision=-1.0)
+    assert (
+        prior.condition(h, y, noise_precision=array(np.float32(-1))).status == stx.Status.VIOLATED
+    )
+    assert prior.condition(h, y, noise_precision=stx.positive(zero)).status == stx.Status.VIOLATED
+    assert prior.condition(h, y, noise=zero).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize(
+    "h,mu,y,rank",
+    [
+        ([[1]], [1e8], [1], 1),
+        ([[1, 2], [2, -1]], [1e8, -1e8], [1, 2], 2),
+        ([[1, 2, 3], [2, 4, 6]], [1e8, 2e8, 3e8], [1, 2], 1),
+        ([[1, 0, 0], [2, 0, 0]], [1e8, 3, -4], [1, 2], 1),
+    ],
+)
+def test_exact_condition_large_prior_mean(backend, check, h, mu, y, rank):
+    _, array = backend
+    h, mu, y = (np.asarray(x, dtype=np.float32) for x in (h, mu, y))
+    prior = Gaussian.from_covariance(
+        stx.dense(array(np.eye(mu.size, dtype=np.float32))), array(mu), check=check
+    )
+    answer = prior.condition(stx.dense(array(h)), array(y), rank=rank).mean()
+    gain = np.linalg.pinv(h.astype(np.float64))
+    reference = mu + gain @ (y - h.astype(np.float64) @ mu)
+    equal(answer.unwrap(), reference, atol=2e-6)
+    equal(h @ host(answer.value), y, atol=2e-6)
+    assert "exact observation consistency" in answer.diagnostics.origin
+    assert ("exact observation mean" in answer.diagnostics.origin) == check
+    assert ("exact observation support" in answer.diagnostics.origin) == (check and rank < mu.size)
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_unattainable_exact_observations_still_violate(backend, check):
+    _, array = backend
+    prior = Gaussian.from_covariance(
+        stx.identity(2, dtype=np.float32), array(np.array([1e8, 1], dtype=np.float32)), check=check
+    )
+    h = stx.dense(array(np.array([[1, 0], [1, 0]], dtype=np.float32)))
+    y = array(np.array([1, 2], dtype=np.float32))
+    assert prior.condition(h, y, rank=1).status == stx.Status.VIOLATED
+    assert prior.condition(h, y * 0, rank=0).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_exact_condition_large_correlated_mean(backend, check):
+    _, array = backend
+    k = np.array([[2, 1, 0], [1, 4, 1], [0, 1, 3]], dtype=np.float32)
+    h = np.eye(3, dtype=np.float32)[:2]
+    y = np.array([1, 2], dtype=np.float32)
+    cross = k @ h.T
+    mu = cross @ (1e8 * y)
+    prior = Gaussian.from_covariance(stx.dense(array(k)), array(mu), check=check)
+    posterior = prior.condition(stx.dense(array(h)), array(y))
+    # The prior mean lies in the gain's range, so only the observation contributes.
+    reference = cross @ np.linalg.solve((h @ cross).astype(float), y)
+    equal(posterior.mean().unwrap(), reference, atol=2e-6)
+    assert posterior.rank == 1
+
+
+def test_jitted_scalar_precision_accepts_zero_and_rejects_negative():
+    prior = Gaussian.from_covariance(stx.identity(2))
+    h = stx.dense(jnp.array([[1.0, 0.0]]))
+
+    @jax.jit
+    def update(weight):
+        return prior.condition(h, jnp.ones(1), noise_precision=weight).mean()
+
+    equal(update(jnp.array(0.0)).unwrap(), [0, 0])
+    assert update(jnp.array(-1.0)).status == stx.Status.VIOLATED
+
+
+def test_dense_root_psd_tolerance_tracks_spectral_scale(backend):
+    _, array = backend
+    for scale in (1e-12, 1e12):
+        for negative, expected in ((1e-8, stx.Status.OK), (1e-3, stx.Status.VIOLATED)):
+            values = np.array([-negative, 1], dtype=np.float32) * scale
+            root = stx.sqrt(stx.dense(array(np.diag(values)), stx.positive_semidefinite))
+            answer = stx.compute(stx.apply(root, array(np.ones(2, dtype=np.float32))))
+            assert answer.status == expected
+            if expected == stx.Status.OK:
+                equal(answer.value, [0, np.sqrt(values[1])], rtol=2e-6)
