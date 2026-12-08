@@ -34,7 +34,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..queries import LeastSquares, apply, solve
+from ..queries import LeastSquares, Matrix, apply, solve
 from . import shapes
 from .core import factorization, reduction
 
@@ -406,4 +406,10 @@ def banded_qr_lstsq(a: Product, vector: Any, rtol: float | None, rank: int | Non
     return ask(solve(r, projected), columns=True)
 
 
-rules = (updated_cholesky, updated_qr, banded_qr_lstsq)
+@reduction(Matrix, proof="Matrix.ext_iff")
+def matrix_triangular(a: Triangular):
+    """Read a stored triangle, including its orientation and unit diagonal."""
+    return a.entries()
+
+
+rules = (updated_cholesky, updated_qr, banded_qr_lstsq, matrix_triangular)

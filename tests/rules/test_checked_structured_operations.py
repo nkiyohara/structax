@@ -1,0 +1,326 @@
+"""Guard propagation, stable extraction, and bounded work for structured queries."""
+
+from dataclasses import replace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax import curvature
+from structax.kernels.loops import shifted_gmres
+from structax.operators import Dense, operators_in
+from structax.rules.named import sign_probes
+
+
+@pytest.fixture(params=["numpy", "jax", "torch"])
+def backend(request):
+    if request.param == "torch":
+        torch = pytest.importorskip("torch")
+    with jax.enable_x64(), stx.use_backend(request.param):
+        if request.param == "numpy":
+            yield np.asarray, lambda seed: np.asarray(seed, dtype=np.int64)
+        elif request.param == "jax":
+            yield jnp.asarray, jax.random.key
+        else:
+            yield (
+                lambda x: torch.as_tensor(np.asarray(x)),
+                lambda seed: torch.tensor(seed, dtype=torch.int64),
+            )
+
+
+def host(value):
+    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
+
+
+def close(result, expected, *, rtol=2e-10, atol=2e-11):
+    assert np.all(host(result.ok)), result.status
+    np.testing.assert_allclose(host(result.value), expected, rtol=rtol, atol=atol)
+
+
+def chain(array, n):
+    rows = tuple(range(n)) + tuple(range(1, n)) + tuple(range(n - 1))
+    cols = tuple(range(n)) + tuple(range(n - 1)) + tuple(range(1, n))
+    values = np.r_[np.full(n, 3.0), np.full(2 * (n - 1), -1.0)]
+    return stx.static_sparse(array(values), rows, cols, (n, n), stx.positive_definite)
+
+
+def work(plan):
+    cost = plan.cost()
+    stages = (cost.factor, cost.checks, *cost.queries.values())
+    return sum(float(s.flops) for s in stages), sum(float(s.memory) for s in stages)
+
+
+def test_array_damping_cg_keeps_status_dtype(backend):
+    array, _ = backend
+    matrix = np.array([[1.0, 0.2], [-0.3, 0.8], [0.5, -0.1]])
+    a = stx.assume(
+        curvature.gauss_newton(stx.dense(array(matrix)), damping=array(0.2)),
+        stx.positive_definite,
+    )
+    assert host(a.status).dtype == np.int32
+    query = stx.solve(a, array(np.ones(2)), method=stx.CG(preconditioner=None, rtol=1e-12))
+    close(
+        stx.compute(query, limits=stx.Limits(form=0)),
+        np.linalg.solve(matrix.T @ matrix + 0.2 * np.eye(2), np.ones(2)),
+    )
+
+
+def test_array_damping_cg_jit():
+    with jax.enable_x64():
+
+        def solve(damping):
+            jacobian = stx.jacobian(jnp.sin, jnp.ones(2))
+            a = stx.assume(curvature.gauss_newton(jacobian, damping=damping), stx.positive_definite)
+            return stx.compute(
+                stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=None)),
+                limits=stx.Limits(form=0),
+            )
+
+        close(jax.jit(solve)(jnp.asarray(0.2)), np.ones(2) / (np.cos(1.0) ** 2 + 0.2))
+
+
+@pytest.mark.parametrize("zero_weight", [False, True])
+def test_weighted_rank_deficient_precision(backend, zero_weight):
+    array, _ = backend
+    matrix = np.sin(np.arange(120.0)).reshape(6, 20)
+    weights = np.arange(1.0, 7.0)
+    if zero_weight:
+        weights[::2] = 0
+    a = curvature.gauss_newton(stx.dense(array(matrix)), weights=array(weights), damping=1.0)
+    expected = np.eye(20) + matrix.T @ (weights[:, None] * matrix)
+    rhs = np.cos(np.arange(20.0))
+    queries = stx.solve(a, array(rhs)), stx.logdet(a)
+    plan = stx.plan(queries, limits=stx.Limits(form=36))
+    solution, determinant = plan(queries)
+    close(solution, np.linalg.solve(expected, rhs))
+    close(determinant, np.linalg.slogdet(expected)[1])
+    assert "woodbury" in plan.explain()
+
+
+def test_saved_implicit_gram_keeps_shared_leaves():
+    with jax.enable_x64():
+        basis = jnp.asarray(np.random.default_rng(8).normal(size=(6, 2)))
+        rhs = jnp.arange(1.0, 7.0)
+        method = stx.CG(preconditioner=None, rtol=1e-12, max_iterations=30)
+
+        def residual(x, theta):
+            return jnp.exp(theta) * x + basis @ (basis.T @ x) - rhs
+
+        def jacobian(x, theta):
+            return stx.diag(jnp.full(6, jnp.exp(theta)), stx.positive_definite) + stx.low_rank(
+                basis
+            )
+
+        def loss(theta):
+            result = stx.implicit.find_root(
+                residual,
+                jnp.zeros(6),
+                theta,
+                jacobian=jacobian,
+                derivative_method=method,
+                limits=stx.Limits(form=4),
+                atol=1e-11,
+            )
+            return jnp.sum(result.value)
+
+        theta = 0.3
+        coefficient = np.exp(theta) * np.eye(6) + host(basis) @ host(basis).T
+        solution = np.linalg.solve(coefficient, host(rhs))
+        expected = -np.exp(theta) * np.linalg.solve(coefficient, solution).sum()
+        np.testing.assert_allclose(jax.jit(jax.grad(loss))(theta), expected, rtol=2e-10)
+        _, tangent = jax.jit(lambda t: jax.jvp(loss, (t,), (jnp.ones_like(t),)))(theta)
+        np.testing.assert_allclose(tangent, expected, rtol=2e-10)
+
+
+@pytest.mark.parametrize("scale", [1e200, 1e-200])
+@pytest.mark.parametrize("correlation", [0.0, 0.3])
+def test_inverse_toeplitz_diagonal_extreme_scale(backend, scale, correlation):
+    array, _ = backend
+    column = correlation ** np.arange(5)
+    a = stx.toeplitz(array(scale * column), stx.positive_definite)
+    reference = np.linalg.inv(correlation ** np.abs(np.arange(5)[:, None] - np.arange(5))) / scale
+    limits = stx.Limits(form=0, column_loops=0)
+    diagonal, trace = stx.compute((stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))), limits=limits)
+    close(diagonal, np.diag(reference), rtol=2e-12, atol=0)
+    close(trace, np.trace(reference), rtol=2e-12, atol=0)
+
+
+@pytest.mark.parametrize("invalid", [np.inf, np.nan])
+def test_sparse_product_checks_unused_diagonal(backend, invalid):
+    array, _ = backend
+    a = stx.static_sparse(array(np.ones(2)), (0, 1), (1, 0), (3, 3), stx.hermitian)
+    diagonal = stx.diag(array(np.array([1.0, 1.0, invalid])))
+    query = stx.apply(diagonal @ a @ diagonal, array(np.ones(3)))
+    result = stx.compute(query, limits=stx.Limits(form=0))
+    assert np.all(host(result.status) == stx.Status.UNRESOLVED)
+    assert np.isnan(host(result.value)).all()
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("rank_deficient", [False, True])
+def test_exchangeable_trace_has_two_residual_projections(backend, complex_, rank_deficient):
+    array, key = backend
+    rng = np.random.default_rng(19)
+    matrix = rng.normal(size=(13, 13))
+    if complex_:
+        matrix = matrix + 1j * rng.normal(size=(13, 13))
+    if rank_deficient:
+        matrix = matrix[:, :2] @ matrix[:2]
+    a, seed = stx.dense(array(matrix)), key(48)
+    probes = host(sign_probes(a, seed, 4))
+    images = matrix @ probes
+    samples = []
+    for i in range(4):
+        subset = np.delete(images, i, axis=1)
+        basis, singular, _ = np.linalg.svd(subset, full_matrices=False)
+        basis = basis[:, singular > max(subset.shape) * np.finfo(float).eps * singular.max()]
+        residual = probes[:, i] - basis @ (basis.conj().T @ probes[:, i])
+        samples.append(
+            np.trace(basis.conj().T @ matrix @ basis) + residual.conj() @ matrix @ residual
+        )
+    result = stx.compute(stx.trace(a, method=stx.XTrace(8), key=seed), limits=stx.Limits(form=0))
+    close(result, np.mean(samples))
+    np.testing.assert_allclose(
+        host(result.diagnostics.standard_error), np.std(samples, ddof=1) / 2, rtol=2e-10, atol=2e-11
+    )
+
+
+def test_randomized_svd_preserves_status_under_jit():
+    with jax.enable_x64():
+
+        def compress(indices):
+            a = stx.select(indices, 8, distinct=True)
+            compressed = stx.randomized_svd_operator(a, 2, key=jax.random.key(13), oversampling=1)
+            return stx.compute(stx.apply(compressed, jnp.ones(8)))
+
+        compiled = jax.jit(compress)
+        assert compiled(jnp.asarray([0, 1, 2, 3])).ok
+        for indices in ([0, 1, 1, 3], [0, 1, 2, 8]):
+            result = compiled(jnp.asarray(indices))
+            assert result.status == stx.Status.VIOLATED
+            assert np.isnan(result.value).all()
+
+
+def test_randomized_svd_preserves_diagonal_promise(backend):
+    array, key = backend
+    a = stx.diag(array(np.array([1.0, -2.0, 3.0, 4.0])), stx.positive_semidefinite)
+    compressed = stx.randomized_svd_operator(a, 2, key=key(3), oversampling=1)
+    result = stx.compute(stx.apply(compressed, array(np.ones(4))))
+    assert np.all(host(result.status) == stx.Status.VIOLATED)
+
+
+@pytest.mark.parametrize("indices", [(0, 1, 1, 3), (0, 1, 2, 12)])
+@pytest.mark.parametrize(
+    "builder", [stx.randomized_svd_operator, stx.interpolative_decomposition, stx.cur_decomposition]
+)
+def test_randomized_factors_preserve_selection_failure(backend, indices, builder):
+    array, key = backend
+    a = stx.select(array(np.array(indices)), 12, distinct=True)
+    compressed = builder(a, 2, key=key(7), oversampling=1)
+    result = stx.compute(stx.apply(compressed, array(np.ones(12))))
+    assert np.all(host(result.status) == stx.Status.VIOLATED)
+    assert np.isnan(host(result.value)).all()
+
+
+@pytest.mark.parametrize("builder", [stx.interpolative_decomposition, stx.cur_decomposition])
+def test_selected_factor_actions_retain_only_thin_arrays(backend, builder):
+    array, key = backend
+    costs = []
+    for n in (20, 40):
+        rng = np.random.default_rng(11)
+        matrix = rng.normal(size=(n, 3)) @ rng.normal(size=(3, n))
+        compressed = builder(stx.dense(array(matrix)), 3, key=key(9), oversampling=2)
+        assert all(
+            min(part.shape) <= 3 for part in operators_in(compressed) if isinstance(part, Dense)
+        )
+        query = stx.apply(compressed, array(np.ones(n)))
+        plan = stx.plan(query, limits=stx.Limits(form=0))
+        close(plan(query), matrix @ np.ones(n))
+        costs.append(work(plan)[0])
+    assert costs[1] < 2.5 * costs[0]
+
+
+def test_dynamic_entry_fallback_obeys_column_limit(backend):
+    array, _ = backend
+    a = chain(array, 7)
+    query = stx.entries(stx.inv(a), array(np.array([0, 1])), array(np.array([6, 5])))
+    with pytest.raises(stx.PlanningError, match="column_loops"):
+        stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
+
+
+def test_static_inverse_entries_use_selected_factors(backend):
+    array, _ = backend
+    costs = []
+    for n in (12, 24):
+        a = chain(array, n)
+        rows = tuple(range(n)) + tuple(range(n - 1))
+        cols = tuple(range(n)) + tuple(range(1, n))
+        query = stx.entries(stx.inv(a), rows, cols)
+        plan = stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
+        assert "read_selected_inverse_entries" in plan.explain()
+        reference = np.linalg.inv(3 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1))
+        close(plan(query), reference[rows, cols])
+        costs.append(work(plan)[0])
+        changed = replace(query, rows=array(np.zeros(len(rows), dtype=np.int64)))
+        assert np.all(host(plan(changed).status) == stx.Status.VIOLATED)
+    assert costs[1] < 2.5 * costs[0]
+
+
+def test_static_entries_outside_fill_keep_column_fallback(backend):
+    array, _ = backend
+    a = chain(array, 6)
+    query = stx.entries(stx.inv(a), (0,), (5,))
+    close(
+        stx.compute(query, limits=stx.Limits(form=0)),
+        np.linalg.inv(3 * np.eye(6) - np.eye(6, k=1) - np.eye(6, k=-1))[[0], [5]],
+    )
+    with pytest.raises(stx.PlanningError, match="column_loops"):
+        stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
+
+
+def test_shared_gmres_cost_tracks_subspace_width():
+    from structax.ir import Builder, Value
+
+    def cost(n, m):
+        vector = Value((n,), np.dtype("float64"))
+        shifts = Value((3,), np.dtype("float64"))
+        with Builder((vector, shifts)) as builder:
+            output = shifted_gmres(
+                lambda x: 2 * x,
+                vector,
+                shifts,
+                limits=(m,) * 3,
+                tolerances=(1e-10,) * 3,
+                absolute=(0.0,) * 3,
+                max_iterations=m,
+            )
+            program = builder.finish(output[0])
+        return next(ins.work for ins in program.body if ins.op == "shifted_gmres")
+
+    narrow, wide, larger = cost(120, 8), cost(120, 16), cost(240, 8)
+    assert float(narrow.memory) < float(wide.memory)
+    assert float(narrow.flops) < float(wide.flops)
+    assert float(larger.memory) < 2.1 * float(narrow.memory)
+    assert float(larger.flops) < 2.1 * float(narrow.flops)
+
+
+def test_updated_root_has_quadratic_extraction_cost(backend):
+    array, _ = backend
+    costs = []
+    for n in (12, 24):
+        lower = stx.triangular(array(np.eye(n)))
+        base = stx.Factored(stx.identity(n), lower @ lower.H, array(np.int32(0)))
+        update = np.cos(np.arange(n, dtype=float))[:, None] / n
+        query = stx.root(base + stx.low_rank(array(update)))
+        plan = stx.plan(query)
+        result = plan(query)
+        close(result, np.linalg.cholesky(np.eye(n) + update @ update.T))
+        assert "updated_cholesky" in plan.explain()
+        assert not any(
+            ins.op == "matmul" and all(v.shape == (n, n) for v in ins.inputs)
+            for ins in plan.program.body
+        )
+        costs.append(work(plan)[0])
+    assert costs[1] < 4.5 * costs[0]

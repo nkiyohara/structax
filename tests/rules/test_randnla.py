@@ -575,9 +575,9 @@ def test_id_interpolates_selected_columns_even_when_rank_deficient(backend):
     approximation = randnla.interpolative_decomposition(
         matrix_free(array(full)), 3, key=key(0), oversampling=2
     )
-    selection = approximation.factors[1]
+    columns = host(approximation.factors[0].matrix)
     coefficients = approximation.factors[-1].matrix
-    indices = host(selection.indices)
+    indices = np.argmin(np.linalg.norm(full[:, :, None] - columns[:, None, :], axis=0), axis=0)
     np.testing.assert_allclose(host(coefficients)[:, indices], np.eye(3), atol=2e-12)
     np.testing.assert_allclose(
         host(approximation.matvec(array(np.ones(14)))), full @ np.ones(14), rtol=1e-10

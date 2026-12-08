@@ -284,7 +284,18 @@ def weighted_lowrank_parts(
     terms = tuple(term for i, term in enumerate(a.terms) if i not in selected)
     base = terms[0] if len(terms) == 1 and literal_one(weights[0]) else Sum(weights, terms)
     if isinstance(choice, int):
-        return base, *update_parts(a.terms[choice]), a.weights[choice]
+        left, middle, right = update_parts(a.terms[choice])
+        # A nonnegative diagonal can be absorbed without inverting it or
+        # taking an eigensquare root of the potentially rank-deficient Gram.
+        if (
+            isinstance(middle, Diagonal)
+            and positive_semidefinite in properties_of(middle)
+            and adjoint_update_bases(left, right)
+        ):
+            left = left @ operator_sqrt(middle)
+            right = left.H
+            middle = identity(left.shape[1], dtype=left.dtype)
+        return base, left, middle, right, a.weights[choice]
 
     updates = tuple((*update_parts(a.terms[i]), a.weights[i]) for i in indices)
     if (basis := _grouped_gram(updates)) is not None:

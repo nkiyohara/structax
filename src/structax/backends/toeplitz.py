@@ -232,6 +232,12 @@ def register_toeplitz(backend, dtype_of):
         return h
 
     def gs_diagonal(first, last):
+        finite = k.all(k.isfinite(first)) & k.all(k.isfinite(last))
+        # The formula is homogeneous of degree one. Normalize both inverse
+        # columns before their quadratic products, then restore that scale.
+        scale = k.maximum(k.max(k.abs(first)), k.max(k.abs(last)))
+        scale = k.where(scale > 0, scale, 1)
+        first, last = first / scale, last / scale
         products = first * flip(last, 0)
         shifted = cat((first[:1] * 0, last[:-1] * flip(first[1:], 0)))
         cumulative = (
@@ -241,8 +247,8 @@ def register_toeplitz(backend, dtype_of):
         # endpoint indistinguishable from zero relative to its inverse column.
         threshold = 8 * first.shape[0] * np.finfo(dtype_of(first.dtype)).eps * k.max(k.abs(first))
         pivot = k.abs(first[0]) > threshold
-        valid = pivot & k.all(k.isfinite(first)) & k.all(k.isfinite(last))
-        result = cumulative / k.where(pivot, first[0], 1)
+        valid = pivot & finite
+        result = (cumulative / k.where(pivot, first[0], 1)) * scale
         return result, valid & k.all(k.isfinite(result))
 
     def innovations(column, noise, *, inverse):

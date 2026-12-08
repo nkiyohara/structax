@@ -6,6 +6,7 @@ from operator import index
 from typing import Any, ClassVar
 
 from ... import kernels as k
+from ...answers import Status
 from ...errors import Unsupported
 from ...fields import array_leaves, static
 from ...ir import ask, check, guard
@@ -18,9 +19,11 @@ from ...operators import (
     Operator,
     Product,
     inv,
+    same,
 )
 from ...queries import (
     Diag,
+    Entries,
     Query,
     apply,
     diagonal,
@@ -230,18 +233,64 @@ def selected_inverse_entries(a: Operator, rows, cols) -> SelectedInverseEntries:
     return SelectedInverseEntries(operator=a, rows=rows, cols=cols)
 
 
+def _entry_request(a):
+    # The explicit query inverts its argument; generic Entries already names
+    # the inverse. Offer both subjects and let the query select the correct one.
+    if isinstance(a, Inverse):
+        return _selected_request(a), _selected_request(a.operand)
+    return _selected_request(a)
+
+
+def _selected_entries_query(query):
+    if isinstance(query, SelectedInverseEntries):
+        return True
+    if not isinstance(query.operator, Inverse) or query.static_coordinates is None:
+        return False
+    a = query.operator.operand
+    if not (_has_sparse_parts(a)[1] or _inverse_storage(a) is not None):
+        return False
+    rows, cols = query.static_coordinates
+    n = query.operator.shape[0]
+    return all(0 <= i < n and 0 <= j < n for i, j in zip(rows, cols, strict=True))
+
+
 @reduction(
-    SelectedInverseEntries,
-    forms=_selected_request,
+    (SelectedInverseEntries, Entries),
+    where=_selected_entries_query,
+    forms=_entry_request,
     proof="Structax.Sparse.selected_inverse_entries",
     reference=f"{_SELINV}; {_LU_SELINV}",
 )
-def read_selected_inverse_entries(a: Operator, forms: Any, rows: tuple, cols: tuple) -> Array:
+def read_selected_inverse_entries(
+    query: SelectedInverseEntries | Entries, forms: Any, requests: Any
+) -> Array:
     """Read entries on the filled pattern of a sparse direct factor."""
+    subject = (
+        query.operator if isinstance(query, SelectedInverseEntries) else query.operator.operand
+    )
+    if not same(requests[0].operators, subject):
+        raise Unsupported("selected inverse factors must belong to the coefficient")
     parts = _inverse_storage(forms[0])
     if parts is None:
         raise Unsupported("selected inverse entries need sparse direct factors")
-    return as_original(_read_entries(parts, rows, cols), working_precision(a))
+    if isinstance(query, SelectedInverseEntries):
+        rows, cols = query.rows, query.cols
+        statuses = ()
+    else:
+        rows, cols = query.static_coordinates
+        # Metadata describes a static request. A caller rebinding its runtime
+        # coordinate arrays must not silently receive values at the old indices.
+        statuses = (
+            check(
+                k.all(k.eq(query.rows, _indices(rows, query.rows)))
+                & k.all(k.eq(query.cols, _indices(cols, query.cols))),
+                Status.VIOLATED,
+            ),
+        )
+    return guard(
+        as_original(_read_entries(parts, rows, cols), working_precision(query.operator)),
+        *statuses,
+    )
 
 
 def _sandwich_parts(a):

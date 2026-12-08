@@ -223,7 +223,7 @@ def entries_apply(a: Operator, rows: Array, cols: Array) -> Array:
         basis = k.one_hot(col, n=a.shape[1], dtype=entry_dtype(a))
         return k.gather(ask(apply(a, basis)), row)
 
-    return guard(k.map(evaluate, (rows, cols), count=rows.shape[0]), *statuses)
+    return guard(k.map(evaluate, (rows, cols), count=rows.shape[0], column_loop=True), *statuses)
 
 
 def _entry_variation(query, varied):
@@ -237,7 +237,7 @@ def _entry_variation(query, varied):
         basis = k.one_hot(col, n=query.operator.shape[1], dtype=entry_dtype(query.operator))
         return k.gather(operator_variation(query.operator, varied, basis), row)
 
-    return guard(k.map(evaluate, (rows, cols), count=rows.shape[0]), *statuses)
+    return guard(k.map(evaluate, (rows, cols), count=rows.shape[0], column_loop=True), *statuses)
 
 
 @derivative(Entries, proof=PROOF + "entries_pairing")

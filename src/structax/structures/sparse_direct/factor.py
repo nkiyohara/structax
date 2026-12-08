@@ -146,6 +146,13 @@ def _product_support(left, right):
 
 
 def _assemble_part(a, dtype, like):
+    values, pairs = _assemble_values(a, dtype, like)
+    # Guard each operand before gathering its participating coordinates: a
+    # nonfinite entry outside the product support still invalidates the input.
+    return guard(values, check(k.all(k.isfinite(values)))), pairs
+
+
+def _assemble_values(a, dtype, like):
     if isinstance(a, StaticSparse):
         return k.astype(stored_values(a, dtype=dtype), dtype=dtype), tuple(
             zip(*_pattern(a), strict=True)
@@ -195,7 +202,11 @@ def _assemble_part(a, dtype, like):
         parts = [_assemble_part(part, dtype, like) for part in a.terms]
         values = k.concatenate(
             tuple(
-                k.mul(values, weight) for (values, _), weight in zip(parts, a.weights, strict=True)
+                guard(
+                    k.mul(values, weight),
+                    check(k.isfinite(k.ones((), dtype=dtype, like=values) * weight)),
+                )
+                for (values, _), weight in zip(parts, a.weights, strict=True)
             )
         )
         return _accumulate(values, tuple(pair for _, pairs in parts for pair in pairs))
