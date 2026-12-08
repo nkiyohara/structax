@@ -733,3 +733,31 @@ def test_cold_direct_imports_smoke(module):
 )
 def test_cold_submodule_import_preserves_registry_smoke(module):
     test_cold_submodule_import_preserves_registry(module)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "complex64"))
+@pytest.mark.parametrize("columns", (False, True))
+def test_phi_action_eager_torch_rhs(dtype, columns):
+    torch = pytest.importorskip("torch")
+    with use_backend("torch"):
+        diagonal = np.array([0.2, -0.4, 0.7], dtype=dtype)
+        if dtype == "complex64":
+            diagonal += 0.1j
+        b0 = np.arange(1, 4, dtype=np.float32).astype(dtype)
+        b1 = b0[::-1].copy() / 3
+        if columns:
+            b0 = np.stack((b0, 2 * b0), axis=1)
+            b1 = np.stack((b1, -b1), axis=1)
+        query = sx.phi_action(
+            sx.diag(torch.as_tensor(diagonal)),
+            torch.as_tensor(b0),
+            torch.as_tensor(b1),
+            method=sx.TaylorExp(rtol=1e-6),
+        )
+        answer = sx.compute(query)
+        assert answer.ok, answer
+        values = answer.value.detach().cpu().numpy()
+        assert values.dtype == np.dtype(dtype)
+        diagonal = diagonal[:, None] if columns else diagonal
+        expected = np.exp(diagonal) * b0 + (np.expm1(diagonal) / diagonal) * b1
+        np.testing.assert_allclose(values, expected, rtol=2e-5, atol=2e-6)

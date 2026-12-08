@@ -37,6 +37,7 @@ from ..queries import Apply, Diag, Trace, apply, matrix, quad
 from . import shapes
 from .core import fact, factorization, reduction
 from .facts import real_weights
+from .forwarding import as_original
 
 _PROOF = "Structax.SoundnessExtra."
 
@@ -90,7 +91,9 @@ def component_matrix(a: Component, forms):
 def diagonal_congruence(query: Diag):
     """diag(Bᴴ M B) consists of the column quadratic forms of M on B."""
     basis, middle = shapes.congruent_product(query.operator)
-    return ask(quad(middle, ask(matrix(basis.H))))
+    # A typeless transform may form at the backend default precision. Preserve
+    # the enclosing operator's declared precision when forwarding its diagonal.
+    return as_original(ask(quad(middle, ask(matrix(basis.H)))), query.result(frozenset())[1])
 
 
 def _inverse_congruence(a):

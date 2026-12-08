@@ -397,9 +397,51 @@ def _plan_rules(rules):
     return rules
 
 
+def _code_signature(code):
+    """Describe code without marshal's reference-count-dependent sharing flags."""
+    from types import CodeType
+
+    def encode(value):
+        if isinstance(value, CodeType):
+            names = (
+                "co_argcount",
+                "co_posonlyargcount",
+                "co_kwonlyargcount",
+                "co_nlocals",
+                "co_stacksize",
+                "co_flags",
+                "co_code",
+                "co_consts",
+                "co_names",
+                "co_varnames",
+                "co_filename",
+                "co_name",
+                "co_qualname",
+                "co_firstlineno",
+                "co_linetable",
+                "co_exceptiontable",
+                "co_freevars",
+                "co_cellvars",
+            )
+            return {"code": {name: encode(getattr(value, name)) for name in names}}
+        if isinstance(value, bytes):
+            return {"bytes": value.hex()}
+        if isinstance(value, slice):
+            return {"slice": [encode(value.start), encode(value.stop), encode(value.step)]}
+        if isinstance(value, (tuple, frozenset)):
+            parts = [encode(part) for part in value]
+            return {
+                type(value).__name__: sorted(parts, key=_json)
+                if isinstance(value, frozenset)
+                else parts
+            }
+        return _encode(value, records={})
+
+    return encode(code)
+
+
 def _rules_fingerprint(rules):
     """Include rule policy and installed implementation, not just display names."""
-    import marshal
 
     digest = sha256(_json([_encode(rule) for rule in rules]).encode("ascii"))
     # External rules can retain the same name while their code or captured settings
@@ -409,7 +451,7 @@ def _rules_fingerprint(rules):
             function = getattr(rule, item.name)
             code = getattr(function, "__code__", None)
             if code is not None:
-                digest.update(marshal.dumps(code))
+                digest.update(_json(_code_signature(code)).encode("ascii"))
                 captured = tuple(c.cell_contents for c in (function.__closure__ or ()))
                 digest.update(_json(_encode(captured)).encode("ascii"))
     for path in sorted(Path(__file__).parent.rglob("*.py")):

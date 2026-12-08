@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 639 default rules, each one fact of numerical linear algebra,
+Structax has 641 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 626 cite one of the
-459 theorems in the Structax library under `lean/`, and 13 cite
+row of this page. Each rule cites a Lean 4 theorem: 628 cite one of the
+461 theorems in the Structax library under `lean/`, and 13 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -12,8 +12,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `rewrite` | 28 | Offers an equal expression to choose from |
-| `factorization` | 108 | Computes an equal operator of a named form |
-| `reduction` | 345 | Answers a query from smaller queries |
+| `factorization` | 109 | Computes an equal operator of a named form |
+| `reduction` | 346 | Answers a query from smaller queries |
 | `fact` | 66 | Infers a property |
 | `derivative` | 47 | Gives the cotangent of a query |
 | `tangent` | 45 | Gives the tangent of a query |
@@ -27,6 +27,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.BandedSpectral` | 12 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.BlockToeplitz` | 21 |
+| `Structax.Boundary` | 2 |
 | `Structax.Closure` | 61 |
 | `Structax.ConditionNumber` | 5 |
 | `Structax.Dense` | 9 |
@@ -774,6 +775,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_block_bidiagonal` | reduction | The trace of a block triangle sums the traces of its diagonal blocks. | `Structax.BlockBanded.bidiagonal_trace` |
 | `empty_block_banded` | rewrite | The empty square map is the identity. | `Structax.Semiseparable.empty_eq_identity` |
 | `inverse_blocks_tangent` | tangent | Differentiate A X = E on each requested block column. | `Structax.BandedSpectral.selected_variation` |
+
+## `structax.structures.boundary`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `boundary_convolution_eigen` | factorization | An axis-even stencil acts diagonally on its cosine or sine modes. | `Structax.Boundary.spectral_form` |
+| `diagonal_boundary_sandwich` | reduction | Apply squared sine/cosine basis entries by FFTs to the spectral diagonal. | `Structax.Boundary.diagonal_sandwich` |
 
 ## `structax.structures.displacement.rules`
 

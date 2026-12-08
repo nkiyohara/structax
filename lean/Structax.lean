@@ -5,6 +5,7 @@ public import Structax.AlgebraExtra
 public import Structax.BandedSpectral
 public import Structax.BlockBanded
 public import Structax.BlockToeplitz
+public import Structax.Boundary
 public import Structax.Closure
 public import Structax.ConditionNumber
 public import Structax.Dense

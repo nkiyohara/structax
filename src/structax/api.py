@@ -69,7 +69,7 @@ from .queries import Query, matrix, sample, solve
 from .rules import Rule, Rules, core_rules, infer, shapes
 from .rules.shapes import dense as dense_form
 from .serialization import load_or_save_plan, plan_cache_key, register_plan_runtime
-from .structures import semiseparable, tiled
+from .structures import boundary, semiseparable, tiled
 from .structures.block_banded import rules as block_banded_rules
 from .structures.displacement import rules as displacement_rules
 from .structures.hierarchical import rules as hierarchical_rules
@@ -90,6 +90,7 @@ default_rules = core_rules.extend(
     *matrix_functions.rules,
     *preconditioning_rules,
     *tiled.rules,
+    *boundary.rules,
     *displacement_rules,
     *toeplitz_rules,
 )
