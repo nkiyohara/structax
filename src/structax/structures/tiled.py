@@ -37,6 +37,7 @@ from ..operators.helpers import promote_dtypes, static_size
 from ..properties import Property, assume, hermitian, positive_definite
 from ..queries import Diag, LogDet, Trace, apply, diagonal
 from ..rules.core import reduction, rewrite
+from .boundary import BoundaryConvolution
 
 _TRANSPOSED = ("transpose", "adjoint")
 _CONJUGATED = ("conjugate", "adjoint")
@@ -592,6 +593,12 @@ def convolve(
 ) -> Operator:
     """Convolve row-major grids with a kernel of the same rank as `input_shape`.
 
+    `reflect` uses cell-face reflection and DCT-II; `dirichlet` uses odd extension
+    about the exterior zero nodes and DST-I. Both require odd kernel lengths and
+    symmetry under reversal of each individual axis, checked at execution. Complex
+    symmetric taps are allowed. Dirichlet extension differs from zero padding for
+    wide stencils. These modes retain the kernel's real or complex dtype.
+
     Periodic convolution wraps each axis with the kernel at origin `k // 2`, as
     in `scipy.ndimage.convolve(..., mode="wrap", origin=0)`. Multiple taps at the
     same wrapped index add. Finite convolution uses zero extension and kernel
@@ -601,14 +608,21 @@ def convolve(
     The finite conventions match `scipy.signal.convolve`. FFTs give the operator
     a complex dtype at the working precision of the kernel.
     """
-    if boundary not in ("periodic", "full", "same", "valid"):
-        raise ValueError("boundary must be 'periodic', 'full', 'same' or 'valid'")
+    if boundary not in ("periodic", "full", "same", "valid", "reflect", "dirichlet"):
+        raise ValueError("unknown convolution boundary")
     kernel = kernel if hasattr(kernel, "shape") else np.asarray(kernel)
     dtype = arithmetic_dtype(kernel)
     shape = tuple(static_size(n, "input dimension") for n in input_shape)
     taps = tuple(map(int, kernel.shape))
     if not shape or len(shape) != len(taps) or 0 in shape or 0 in taps:
         raise ValueError("input and kernel must have the same positive rank and axis lengths")
+
+    if boundary in ("reflect", "dirichlet"):
+        if any(k % 2 == 0 for k in taps):
+            raise ValueError("reflect and dirichlet require odd kernel lengths")
+        if max(prod(taps), prod(2 * (n + 1) for n in shape)) > np.iinfo(np.int32).max:
+            raise ValueError("convolution grid or kernel exceeds the 32-bit index range")
+        return assume(BoundaryConvolution(kernel, shape, boundary), *properties)
 
     axes = tuple(zip(shape, taps, strict=True))
     zero = (0,) * len(shape)

@@ -1284,6 +1284,7 @@ def test_bound_availability_for_every_operator_kind():
         sx.hadamard(pattern, kernel),
         sx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries, bound=3),
         sx.circulant(entries),
+        sx.convolve(entries, (3,), boundary="reflect"),
         sx.toeplitz(entries),
         sx.banded([entries], [0]),
         sx.block_banded((matrix[None, :, :],), (0,)),

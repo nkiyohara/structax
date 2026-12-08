@@ -21,6 +21,7 @@ def _depth(lower, d, u, *args, **options):
 
 @kernel(
     result=lambda lower, d, u, b, **_: ((b.shape, b.dtype), ((), bool)),
+    kind="factorization",
     flops=_work,
     memory=_memory,
     depth=_depth,
@@ -31,6 +32,7 @@ def block_cyclic_solve(lower, d, u, b, *, positive=False):
 
 @kernel(
     result=lambda lower, d, u, **_: (((), d.dtype), ((), real_inexact(d)), ((), bool)),
+    kind="factorization",
     flops=_work,
     memory=_memory,
     depth=_depth,
@@ -46,6 +48,7 @@ def block_cyclic_slogdet(lower, d, u, *, positive=False):
         (u.shape, d.dtype),
         ((), bool),
     ),
+    kind="factorization",
     flops=lambda lower, d, u, **kw: 2 * _work(lower, d, u, **kw),
     memory=_memory,
     depth=lambda lower, d, u, **kw: 2 * _depth(lower, d, u, **kw),

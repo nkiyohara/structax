@@ -61,7 +61,9 @@ def phi_action(a: Operator, *rhs: Array, method: TaylorExp):
         if part.shape != rhs[0].shape:
             raise ValueError("all right-hand sides must have the same shape")
     dtype = working_precision(a, *rhs)
-    packed = kernels.concatenate(tuple(as_original(_columns(part), dtype)[None] for part in rhs))
+    packed = kernels.concatenate(
+        tuple(kernels.astype(_columns(part), dtype=dtype)[None] for part in rhs)
+    )
     return PhiAction(
         operator=a,
         right_sides=packed,

@@ -1,4 +1,8 @@
-"""Retained factors, weak scalar weights, and public precision boundaries."""
+"""Retained factors, weak scalar weights, and public precision boundaries.
+
+Keep every original sweep case in the nightly suite; the smoke tests below cover
+the factor/status, weak-weight, conditioning and precision audits in default CI.
+"""
 
 from dataclasses import replace
 
@@ -126,6 +130,7 @@ def covariance(family, array, dtype="float32"):
 
 @pytest.mark.parametrize("family", FAMILIES)
 @pytest.mark.parametrize("wide", (False, True))
+@pytest.mark.slow
 def test_factored_operator_families(backend, family, wide):
     _, array = backend
     op, matrix = covariance(family, array)
@@ -151,6 +156,7 @@ def test_factored_operator_families(backend, family, wide):
 
 @pytest.mark.parametrize("wide", (False, True))
 @pytest.mark.parametrize("status", (sx.Status.OK, sx.Status.VIOLATED, sx.Status.UNRESOLVED))
+@pytest.mark.slow
 def test_factored_embedded_status(backend, wide, status):
     _, array = backend
     op, matrix = covariance("dense", array)
@@ -185,6 +191,7 @@ def test_factored_embedded_status(backend, wide, status):
 @pytest.mark.parametrize("family", ("dense", "lowrank", "qr", "banded", "toeplitz"))
 @pytest.mark.parametrize("rows", (2, 5))
 @pytest.mark.parametrize("wide", (False, True))
+@pytest.mark.slow
 def test_condition_retained_root(backend, family, rows, wide):
     _, array = backend
     op, matrix = covariance("lowrank" if family == "qr" else family, array)
@@ -228,6 +235,7 @@ def test_condition_retained_root(backend, family, rows, wide):
 @pytest.mark.parametrize(
     "weight_kind", ("raw", "positive", "integer", "array", "array_integer", "wide")
 )
+@pytest.mark.slow
 def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
     name, array = backend
     if name == "jax" and not x64 and weight_kind == "wide":
@@ -273,6 +281,7 @@ def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
         assert_answer(prior.sample(0), dtype=expected_dtype)
 
 
+@pytest.mark.slow
 def test_positive_literal_arithmetic(backend):
     _, array = backend
     p = sx.positive(0.2)
@@ -293,6 +302,7 @@ def test_positive_literal_arithmetic(backend):
 
 
 @pytest.mark.parametrize("family", ("dense", "lowrank", "banded", "toeplitz"))
+@pytest.mark.slow
 def test_distribution_boundaries(backend, family):
     _, array = backend
     op, matrix = covariance(family, array)
@@ -326,6 +336,7 @@ def test_distribution_boundaries(backend, family):
 
 
 @pytest.mark.parametrize("status", (sx.Status.VIOLATED, sx.Status.UNRESOLVED))
+@pytest.mark.slow
 def test_failed_prior_distribution_status(backend, status):
     _, array = backend
     op, _ = covariance("dense", array)
@@ -343,6 +354,7 @@ def test_failed_prior_distribution_status(backend, status):
 @pytest.mark.parametrize("family", ("dense", "lowrank"))
 @pytest.mark.parametrize("wide", (False, True))
 @pytest.mark.parametrize("rows", (2, 5))
+@pytest.mark.slow
 def test_condition_jit_grad(family, wide, rows):
     with jax.enable_x64(), sx.use_backend("jax"):
         rng = np.random.default_rng(42)
@@ -375,6 +387,7 @@ def test_condition_jit_grad(family, wide, rows):
         np.testing.assert_allclose(gradient, derivative, rtol=2e-4, atol=2e-5)
 
 
+@pytest.mark.slow
 def test_saved_root_retains_conditioning_accuracy(backend):
     _, array = backend
     rng = np.random.default_rng(9)
@@ -395,6 +408,7 @@ def test_saved_root_retains_conditioning_accuracy(backend):
     assert_answer(post.mean(), expected, atol=1e-7)
 
 
+@pytest.mark.slow
 def test_curvature_with_retained_factors(backend):
     from structax.curvature import gauss_newton, kfac
 
@@ -414,6 +428,7 @@ def test_curvature_with_retained_factors(backend):
     "kind", ("diagonal", "hadamard", "kron", "block", "selection", "permutation", "fourier", "sine")
 )
 @pytest.mark.parametrize("dtype", ("float32", "complex64"))
+@pytest.mark.slow
 def test_weak_weight_compositions(backend, kind, dtype):
     _, array = backend
     diagonal = np.array([2, 3], dtype=dtype)
@@ -453,6 +468,7 @@ def test_weak_weight_compositions(backend, kind, dtype):
 
 
 @pytest.mark.parametrize("complex_weight", (False, True))
+@pytest.mark.slow
 def test_literal_scaled_determinant_and_norm(backend, complex_weight):
     _, array = backend
     diagonal = np.array([2, 3], dtype=np.complex64 if complex_weight else np.float32)
@@ -468,6 +484,7 @@ def test_literal_scaled_determinant_and_norm(backend, complex_weight):
     assert_answer(sx.compute(sx.norm(op)), np.linalg.norm(w * diagonal), atol=1e-6)
 
 
+@pytest.mark.slow
 def test_implicit_root_with_retained_jacobian():
     from structax.implicit import root
 
@@ -492,3 +509,62 @@ def test_implicit_root_with_retained_jacobian():
         assert actual.dtype == jnp.float32
         gradient = jax.grad(lambda b: jnp.sum(solve(b)))(rhs)
         np.testing.assert_allclose(gradient, np.linalg.solve(host(matrix).T, np.ones(2)), atol=1e-6)
+
+
+@pytest.mark.parametrize("family", ("dense", "lowrank_diagonal"))
+def test_factored_operator_families_smoke(backend, family):
+    test_factored_operator_families(backend, family, wide=True)
+
+
+@pytest.mark.parametrize("status", (sx.Status.VIOLATED, sx.Status.UNRESOLVED))
+def test_factored_embedded_status_smoke(backend, status):
+    test_factored_embedded_status(backend, wide=True, status=status)
+
+
+def test_condition_retained_root_smoke(backend):
+    test_condition_retained_root(backend, family="qr", rows=5, wide=True)
+
+
+@pytest.mark.parametrize(
+    "dtype,weight_kind", [("float32", "positive"), ("complex64", "integer"), ("float32", "wide")]
+)
+def test_weight_dtype_matrix_smoke(backend, dtype, weight_kind):
+    test_weight_dtype_matrix(backend, x64=True, dtype=dtype, weight_kind=weight_kind)
+
+
+def test_positive_literal_arithmetic_smoke(backend):
+    test_positive_literal_arithmetic(backend)
+
+
+def test_distribution_boundaries_smoke(backend):
+    test_distribution_boundaries(backend, family="dense")
+
+
+def test_failed_prior_distribution_status_smoke(backend):
+    test_failed_prior_distribution_status(backend, status=sx.Status.UNRESOLVED)
+
+
+def test_condition_jit_grad_smoke():
+    test_condition_jit_grad(family="lowrank", wide=True, rows=2)
+
+
+def test_saved_root_retains_conditioning_accuracy_smoke(backend):
+    test_saved_root_retains_conditioning_accuracy(backend)
+
+
+def test_curvature_with_retained_factors_smoke(backend):
+    test_curvature_with_retained_factors(backend)
+
+
+@pytest.mark.parametrize("kind", ("diagonal", "fourier", "sine"))
+def test_weak_weight_compositions_smoke(backend, kind):
+    test_weak_weight_compositions(backend, kind=kind, dtype="float32")
+
+
+@pytest.mark.parametrize("complex_weight", (False, True))
+def test_literal_scaled_determinant_and_norm_smoke(backend, complex_weight):
+    test_literal_scaled_determinant_and_norm(backend, complex_weight)
+
+
+def test_implicit_root_with_retained_jacobian_smoke():
+    test_implicit_root_with_retained_jacobian()

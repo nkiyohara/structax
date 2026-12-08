@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from support.boundary import convolution_matrix
 
 import structax as sx
 
@@ -81,6 +82,8 @@ class _Generator:
                     "identity",
                     "toeplitz",
                     "circulant",
+                    "reflect",
+                    "dirichlet",
                     "banded",
                     "low_rank",
                     "linear",
@@ -128,6 +131,13 @@ class _Generator:
             args = (column,)
             promise = ", sx.positive_definite" if kind == "toeplitz" else ""
             code = f"sx.{kind}({self.store(column)}{promise})"
+        elif kind in ("reflect", "dirichlet"):
+            side = data[0, 0] / 4
+            taps = np.array([side, 1 + 2 * abs(side), side])
+            hermitian = not self.complex
+            args = (taps, (n,))
+            promise = ", sx.positive_definite" if hermitian else ""
+            code = f"sx.convolve({self.store(taps)}, ({n},){promise}, boundary={str(kind)!r})"
         elif kind == "orthonormal":
             q, _ = np.linalg.qr(data)
             args = (q,)
@@ -237,7 +247,8 @@ def random_sample(seed: int, *, depth: int = 3, complex_: bool = False) -> Sampl
     """An expression of at most `depth` levels, from `seed` alone.
 
     Leaves: dense (general, positive definite, positive semidefinite), diagonal,
-    triangular, orthonormal, permutation, identity, Toeplitz, circulant, banded,
+    triangular, orthonormal, permutation, identity, Toeplitz, circulant, reflected
+    and Dirichlet convolution, banded,
     low-rank, sparse by coordinates, and a map known by its action. Composites:
     weighted sums, products, Kronecker products, direct sums, 2 × 2 block matrices,
     inverses of invertible parts, adjoints and transposes. Sides stay small (at most
@@ -303,6 +314,8 @@ def deep_sample(seed: int, *, complex_: bool = False) -> Sample:
 
 def leaf_matrix(kind, *arrays):
     a = np.asarray(arrays[0])
+    if kind in ("reflect", "dirichlet"):
+        return convolution_matrix(a, arrays[1], kind)
     if kind in ("dense", "spd", "psd", "orthonormal", "linear"):
         return a
     if kind == "diagonal":

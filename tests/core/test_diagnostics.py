@@ -438,6 +438,28 @@ def test_plan_rejects_tampering_and_mismatches(tmp_path):
             load_plan(path, rules=sx.rules.default_rules.without("cond_diagonal"))
 
 
+def test_rule_fingerprint_ignores_runtime_constant_references():
+    from dataclasses import replace
+
+    from structax.serialization import _rules_fingerprint
+
+    def body():
+        return ("a retained code constant", 3.141592653589793)
+
+    rule = replace(next(iter(sx.rules.default_rules)), body=body)
+    before = _rules_fingerprint((rule,))
+    retained = body()
+    assert _rules_fingerprint((rule,)) == before
+    assert retained[0] == "a retained code constant"
+    changed = body.__code__.replace(co_consts=(None, ("a changed code constant", 2.0)))
+    original = body.__code__
+    try:
+        body.__code__ = changed
+        assert _rules_fingerprint((rule,)) != before
+    finally:
+        body.__code__ = original
+
+
 def test_disk_cache_and_atomic_readers(tmp_path):
     with use_backend("numpy"):
         query = sx.solve(sx.diag(np.array([2.0, 3.0])), np.ones(2))
