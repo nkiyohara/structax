@@ -17,10 +17,10 @@
       
       
       
-        <link rel="prev" href="../deblurring/">
+        <link rel="prev" href="../lyapunov/">
       
       
-        <link rel="next" href="../signals/">
+        <link rel="next" href="../structured-optimization/">
       
       
         
@@ -258,6 +258,8 @@
       
         
           
+        
+      
         
       
         
@@ -509,6 +511,8 @@
       
         
       
+        
+      
     
     
     
@@ -582,12 +586,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
     
     
     
@@ -614,7 +612,7 @@
   <span class="md-ellipsis">
     
   
-  Notebooks
+  Gaussian processes & state-space
 
     
   </span>
@@ -630,7 +628,7 @@
               <span class="md-nav__icon md-icon"></span>
               
   
-  Notebooks
+  Gaussian processes & state-space
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -649,7 +647,7 @@
   <span class="md-ellipsis">
     
   
-  State-space Gaussian processes
+  State-space GPs
 
     
   </span>
@@ -661,509 +659,6 @@
   
 
                 
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../structured-optimization/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Polar steps and Kronecker curvature
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../stiff-pdes/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Stiff PDEs and exponential integrators
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../optimal-transport-bures/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Optimal transport and Bures–Wasserstein
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../dynamical-systems-lqr/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Dynamical systems and LQR
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../wavelets-and-sketching/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Wavelets and randomized estimation
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../tensor-contractions/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Partial traces and tensor unfoldings
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-            </ul>
-          </nav>
-        
-      
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    
-    
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-    
-    
-    
-      
-      
-        
-          
-          
-        
-      
-    
-    
-    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
-        
-          
-          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  With your framework
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_3">
-              <span class="md-nav__icon md-icon"></span>
-              
-  
-  With your framework
-
-            </label>
-            <ul class="md-nav__list" data-md-scrollfix>
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../gp-hyperparameters/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  GP hyperparameters
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../second-order-training/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Second-order training
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../laplace-uncertainty/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Laplace uncertainty
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../implicit-differentiation/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Implicit differentiation
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../state-space-layers/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  State-space layers
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../sparse-matrices/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Sparse matrices
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../lineax/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Lineax
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-            </ul>
-          </nav>
-        
-      
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    
-    
-      
-        
-      
-        
-      
-        
-      
-        
-      
-    
-    
-    
-      
-      
-        
-          
-          
-        
-      
-    
-    
-    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
-        
-          
-          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Statistics and ML
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_3_4">
-              <span class="md-nav__icon md-icon"></span>
-              
-  
-  Statistics and ML
-
-            </label>
-            <ul class="md-nav__list" data-md-scrollfix>
               
                 
                   
@@ -1246,33 +741,6 @@
 
                 
               
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../structured-layers/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Structured layers and determinants
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
             </ul>
           </nav>
         
@@ -1303,8 +771,6 @@
       
         
       
-        
-      
     
     
     
@@ -1321,17 +787,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_5" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3_5" id="__nav_3_5_label" tabindex="">
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
             
   
   
   <span class="md-ellipsis">
     
   
-  Science and engineering
+  Differential equations & dynamics
 
     
   </span>
@@ -1342,15 +808,42 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_5_label" aria-expanded="true">
-            <label class="md-nav__title" for="__nav_3_5">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3_3">
               <span class="md-nav__icon md-icon"></span>
               
   
-  Science and engineering
+  Differential equations & dynamics
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stiff-pdes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stiff PDEs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -1386,14 +879,41 @@
   
   
     <li class="md-nav__item">
-      <a href="../deblurring/" class="md-nav__link">
+      <a href="../dynamical-systems-lqr/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  Deblurring
+  Dynamical systems & LQR
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lyapunov/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lyapunov & Gramians
 
     
   </span>
@@ -1515,21 +1035,293 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#next" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Next
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Optimization, transport & ML
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Optimization, transport & ML
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../structured-optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Polar & Kronecker curvature
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../optimal-transport-bures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Optimal transport & Bures
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../structured-layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Structured layers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../implicit-differentiation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Implicit differentiation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_5" id="__nav_3_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Signals, tensors & sketching
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Signals, tensors & sketching
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deblurring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deblurring
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1569,6 +1361,60 @@
   
   
     <li class="md-nav__item">
+      <a href="../wavelets-and-sketching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Wavelets & sketching
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor-contractions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor contractions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tensor-trains/" class="md-nav__link">
         
   
@@ -1589,6 +1435,83 @@
 
                 
               
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_6" id="__nav_3_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Framework integrations
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Framework integrations
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
                 
                   
   
@@ -1596,14 +1519,149 @@
   
   
     <li class="md-nav__item">
-      <a href="../lyapunov/" class="md-nav__link">
+      <a href="../gp-hyperparameters/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  Lyapunov and Gramians
+  GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../second-order-training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Second-order training
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../laplace-uncertainty/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Laplace uncertainty
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../state-space-layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  State-space layers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sparse-matrices/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Sparse matrices
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lineax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lineax
 
     
   </span>
@@ -2824,17 +2882,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#next" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Next
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -2891,6 +2938,8 @@
       
         
       
+        
+      
     
     
     
@@ -2925,18 +2974,16 @@
       
         
       
-        
-      
     
     
     
     
       <li class="md-path__item">
-        <a href="../poisson/" class="md-path__link">
+        <a href="../stiff-pdes/" class="md-path__link">
           
   
   <span class="md-ellipsis">
-    Science and engineering
+    Differential equations & dynamics
   </span>
 
         </a>
@@ -2958,204 +3005,334 @@
   
 
 
+<!-- generated-from: notebooks/graphs.py -->
+
 <h1 id="diffusion-resistances-and-spectral-counts-on-a-graph">Diffusion, resistances and spectral counts on a graph<a class="headerlink" href="#diffusion-resistances-and-spectral-counts-on-a-graph" title="Permanent link">&para;</a></h1>
-<p>For a graph with weighted adjacency matrix <span class="arithmatex">\(W\)</span> and degree matrix <span class="arithmatex">\(D\)</span>, the Laplacian
-<span class="arithmatex">\(L = D - W\)</span> answers questions that all look like matrix functions:</p>
+<div class="notebook-actions">
+<p><a class="md-button md-button--primary notebook-colab" href="https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/graphs.ipynb" rel="noopener" target="_blank">Open in Colab</a>
+<a class="md-button notebook-download" download="graphs.ipynb" href="https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/graphs.ipynb">Download .ipynb</a></p>
+</div>
+<p>A graph with edge weights <span class="arithmatex">\(w_{ij}\)</span> has the Laplacian <span class="arithmatex">\(L = D - W\)</span>, where <span class="arithmatex">\(W\)</span> holds the
+weights and <span class="arithmatex">\(D\)</span> the weighted degrees on its diagonal. Applied to a vector of values
+on the nodes,</p>
 <div class="arithmatex">\[
-u(t) = e^{-tL} b, \qquad R_{ij} = \Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij} \ \
-\text{with } \Sigma = (L + \delta I)^{-1}, \qquad
+(Lx)_i = \sum_j w_{ij}\,(x_i - x_j),
+\]</div>
+<p>it measures how much each node differs from its neighbours. That makes <span class="arithmatex">\(L\)</span> the
+graph's version of <span class="arithmatex">\(-\Delta\)</span>: heat flows along edges at a rate set by the weights,
+and three natural questions about the graph are matrix functions of <span class="arithmatex">\(L\)</span>:</p>
+<div class="arithmatex">\[
+u(t) = e^{-tL} b, \qquad
+R_{ij} = \Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}
+\ \text{ with } \Sigma = (L + \delta I)^{-1}, \qquad
 \#\{\lambda(L) &lt; \sigma\}.
 \]</div>
-<p>Heat diffusion needs only products with <span class="arithmatex">\(L\)</span>, so Lanczos computes it matrix-free. The
-effective resistances need entries of an inverse, which a sparse Cholesky factor gives
-by selected inversion. Counting eigenvalues below <span class="arithmatex">\(\sigma\)</span> needs only the signs of a
-sparse <span class="arithmatex">\(LDL^\top\)</span> factor of <span class="arithmatex">\(L - \sigma I\)</span>.</p>
-<p><strong>You'll use:</strong> <code>stx.sparse</code> and <code>stx.static_sparse</code>, <code>stx.exp</code> with
-<code>stx.LanczosFunction</code>, <code>stx.selected_inverse_entries</code> and <code>stx.inertia</code>
-(<a href="../../guide/operators-and-queries/">Operators and queries</a>); <code>jax.jit</code> over sparse values
-(<a href="../../guide/results-and-failures/">Results and failures</a>).</p>
-<p>All three sections use a grid graph with random shortcuts, a small-world network.</p>
-<h2 id="heat-diffusion-with-lanczos">Heat diffusion with Lanczos<a class="headerlink" href="#heat-diffusion-with-lanczos" title="Permanent link">&para;</a></h2>
-<p>On a <span class="arithmatex">\(100 \times 100\)</span> grid with 400 shortcuts, <span class="arithmatex">\(L\)</span> has <span class="arithmatex">\(10{,}000\)</span> rows. Diffuse a unit of
-heat from the center for time <span class="arithmatex">\(t = 2\)</span>.</p>
+<p>The first is heat diffusing from a source for time <span class="arithmatex">\(t\)</span>, and needs only products with
+<span class="arithmatex">\(L\)</span>, so Lanczos computes it matrix-free. The second is the effective resistance of
+the graph as an electrical network, and needs a few entries of an inverse, which a
+sparse Cholesky factor gives by selected inversion. The third counts the slow modes
+of diffusion, and needs only the signs of a sparse <span class="arithmatex">\(LDL^\top\)</span> factor of
+<span class="arithmatex">\(L - \sigma I\)</span>.</p>
+<p>All three sections use a square grid with a few random long-range shortcuts, a
+small-world network. The shortcuts are a small fraction of the edges, but the
+figures show how much they change: heat reaches the far side of the grid at once,
+and the slowest modes of diffusion speed up.</p>
+<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
+<p><strong>You will use:</strong> <code>stx.static_sparse</code>, <code>stx.exp</code> with <code>stx.LanczosFunction</code>,
+<code>stx.selected_inverse_entries</code> and <code>stx.inertia</code>
+(<a href="../../reference/operators/">Operators</a>, <a href="../../reference/structures/">Structures</a>,
+<a href="../../reference/queries/">Queries</a>, <a href="../../reference/methods/">Methods</a>).</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">scipy.sparse</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sp</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">w</span><span class="p">,</span> <span class="n">shortcuts</span> <span class="o">=</span> <span class="mi">100</span><span class="p">,</span> <span class="mi">400</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">n</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">w</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="n">path</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)],</span> <span class="n">offsets</span><span class="o">=</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">path</span><span class="p">)</span> <span class="o">+</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="n">extra</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">shortcuts</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">))),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">triu</span><span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span> <span class="o">+</span> <span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">edges</span><span class="o">.</span><span class="n">nnz</span><span class="p">),</span> <span class="p">(</span><span class="n">edges</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">edges</span><span class="o">.</span><span class="n">col</span><span class="p">)),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">adjacency</span> <span class="o">+</span> <span class="n">adjacency</span><span class="o">.</span><span class="n">T</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">laplacian</span> <span class="o">=</span> <span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">(</span><span class="n">adjacency</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span> <span class="o">-</span> <span class="n">adjacency</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="n">L</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">sparse</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_semidefinite</span><span class="p">)</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="n">b</span><span class="p">[</span><span class="n">n</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">w</span> <span class="o">//</span> <span class="mi">2</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="n">t</span> <span class="o">=</span> <span class="mf">2.0</span>
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">t</span> <span class="o">*</span> <span class="n">L</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">LanczosFunction</span><span class="p">(</span><span class="n">steps</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">))</span>
-<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="n">u</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.sparse.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">expm_multiply</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">small_world</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">,</span> <span class="n">rng</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="sd">"""The edges (i &lt; j) of a w × w grid with `shortcuts` random extra edges, and the</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="sd">    graph Laplacian with unit weights or `weights(count)`."""</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">w</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">path</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)],</span> <span class="n">offsets</span><span class="o">=</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">))</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">grid</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">path</span><span class="p">)</span> <span class="o">+</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">))</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">extra</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">shortcuts</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">))),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">edges</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">triu</span><span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span> <span class="o">+</span> <span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="n">edges</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">edges</span><span class="o">.</span><span class="n">col</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">i</span><span class="o">.</span><span class="n">size</span><span class="p">)</span> <span class="k">if</span> <span class="n">weights</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">weights</span><span class="p">(</span><span class="n">i</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>    <span class="n">adjacency</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">values</span><span class="p">,</span> <span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">)),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>    <span class="n">adjacency</span> <span class="o">=</span> <span class="n">adjacency</span> <span class="o">+</span> <span class="n">adjacency</span><span class="o">.</span><span class="n">T</span>
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>    <span class="n">laplacian</span> <span class="o">=</span> <span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">(</span><span class="n">adjacency</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span> <span class="o">-</span> <span class="n">adjacency</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>    <span class="k">return</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="n">laplacian</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>K.operand = -2.0 * A
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>apply(K, y, method=stx.LanczosFunction(steps=60, rtol=1e-10))
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>  apply_function_lanczos  (K)
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    apply_sum  (K.operand)
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>      apply_leaf  (K.operand.terms[0])
+<h2 id="heat-diffusion-with-lanczos">Heat diffusion with Lanczos<a class="headerlink" href="#heat-diffusion-with-lanczos" title="Permanent link">&para;</a></h2>
+<p>On a <span class="arithmatex">\(100 \times 100\)</span> grid with 400 shortcuts, <span class="arithmatex">\(L\)</span> has <span class="arithmatex">\(10{,}000\)</span> rows. Put a unit of
+heat on the centre node and let it diffuse: <span class="arithmatex">\(u(t) = e^{-tL}b\)</span>. Lanczos builds an
+orthonormal Krylov basis from products with <span class="arithmatex">\(L\)</span>, at most 60 of them, and evaluates
+the exponential of the small tridiagonal projection, stopping early once its
+estimate meets <code>rtol</code>. The sparsity pattern is fixed and the values and <span class="arithmatex">\(t\)</span> are
+traced, so <code>jax.jit</code> compiles the whole computation once per graph.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">w</span> <span class="o">=</span> <span class="mi">100</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">n</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">w</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">graphs</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="s2">"400 shortcuts"</span><span class="p">:</span> <span class="n">small_world</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">400</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">))[</span><span class="mi">3</span><span class="p">],</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="s2">"plain grid"</span><span class="p">:</span> <span class="n">small_world</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">))[</span><span class="mi">3</span><span class="p">],</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">b</span><span class="p">[</span><span class="n">n</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">w</span> <span class="o">//</span> <span class="mi">2</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>  <span class="c1"># row 50, column 50</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">lanczos</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">LanczosFunction</span><span class="p">(</span><span class="n">steps</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">heat_flow</span><span class="p">(</span><span class="n">laplacian</span><span class="p">):</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>    <span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">flow</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">t</span><span class="p">):</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>        <span class="n">L</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>            <span class="n">values</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_semidefinite</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>        <span class="p">)</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>        <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">t</span> <span class="o">*</span> <span class="n">L</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">lanczos</span><span class="p">)</span>
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>        <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>
+<a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>    <span class="k">return</span> <span class="n">flow</span>
+<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>
+<a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a>
+<a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="n">L</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span>
+<a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a>    <span class="n">graphs</span><span class="p">[</span><span class="s2">"400 shortcuts"</span><span class="p">]</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
+<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a>    <span class="n">graphs</span><span class="p">[</span><span class="s2">"400 shortcuts"</span><span class="p">]</span><span class="o">.</span><span class="n">row</span><span class="p">,</span>
+<a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>    <span class="n">graphs</span><span class="p">[</span><span class="s2">"400 shortcuts"</span><span class="p">]</span><span class="o">.</span><span class="n">col</span><span class="p">,</span>
+<a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a>    <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span>
+<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">positive_semidefinite</span><span class="p">,</span>
+<a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="p">)</span>
+<a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">L</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">lanczos</span><span class="p">),</span> <span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+<a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a>
+<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a><span class="n">times</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">]</span>
+<a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a><span class="n">profiles</span><span class="p">,</span> <span class="n">heat</span> <span class="o">=</span> <span class="p">{},</span> <span class="p">{}</span>
+<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">laplacian</span> <span class="ow">in</span> <span class="n">graphs</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+<a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a>    <span class="n">flow</span> <span class="o">=</span> <span class="n">heat_flow</span><span class="p">(</span><span class="n">laplacian</span><span class="p">)</span>
+<a id="__codelineno-1-37" name="__codelineno-1-37" href="#__codelineno-1-37"></a>    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">times</span><span class="p">:</span>
+<a id="__codelineno-1-38" name="__codelineno-1-38" href="#__codelineno-1-38"></a>        <span class="n">u</span> <span class="o">=</span> <span class="n">flow</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">data</span><span class="p">),</span> <span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-1-39" name="__codelineno-1-39" href="#__codelineno-1-39"></a>        <span class="k">assert</span> <span class="n">u</span><span class="o">.</span><span class="n">ok</span>
+<a id="__codelineno-1-40" name="__codelineno-1-40" href="#__codelineno-1-40"></a>        <span class="n">heat</span><span class="p">[</span><span class="n">name</span><span class="p">,</span> <span class="n">t</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>
+<a id="__codelineno-1-41" name="__codelineno-1-41" href="#__codelineno-1-41"></a>        <span class="n">profiles</span><span class="p">[</span><span class="n">name</span><span class="p">,</span> <span class="n">t</span><span class="p">]</span> <span class="o">=</span> <span class="n">heat</span><span class="p">[</span><span class="n">name</span><span class="p">,</span> <span class="n">t</span><span class="p">]</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">)[</span><span class="n">w</span> <span class="o">//</span> <span class="mi">2</span><span class="p">]</span>  <span class="c1"># the row through the source</span>
+<a id="__codelineno-1-42" name="__codelineno-1-42" href="#__codelineno-1-42"></a>
+<a id="__codelineno-1-43" name="__codelineno-1-43" href="#__codelineno-1-43"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"heat is conserved:"</span><span class="p">,</span> <span class="nb">all</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-10</span> <span class="k">for</span> <span class="n">u</span> <span class="ow">in</span> <span class="n">heat</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span>
+<a id="__codelineno-1-44" name="__codelineno-1-44" href="#__codelineno-1-44"></a><span class="n">far</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">heat</span><span class="p">[</span><span class="n">name</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">)[</span><span class="n">w</span> <span class="o">//</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">graphs</span><span class="p">}</span>
+<a id="__codelineno-1-45" name="__codelineno-1-45" href="#__codelineno-1-45"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"heat at the left edge after t = 2: </span><span class="si">{</span><span class="n">far</span><span class="p">[</span><span class="s1">'400 shortcuts'</span><span class="p">]</span><span class="si">:</span><span class="s2">.0e</span><span class="si">}</span><span class="s2"> with shortcuts"</span><span class="p">)</span>
+<a id="__codelineno-1-46" name="__codelineno-1-46" href="#__codelineno-1-46"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"  and below 1e-20 on the plain grid:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">far</span><span class="p">[</span><span class="s2">"plain grid"</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1e-20</span><span class="p">))</span>
 </code></pre></div>
-<p><strong>What Structax did.</strong> Lanczos builds an orthonormal Krylov basis from products with
-<span class="arithmatex">\(L\)</span>, at most 60 of them, and evaluates the exponential of the small tridiagonal
-projection. It stops early once the estimate meets <code>rtol</code>. Each product costs one pass
-over the nonzeros of <span class="arithmatex">\(L\)</span>, and nothing of size <span class="arithmatex">\(n \times n\)</span> is formed.</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>K.operand = -2.0 * A
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>apply(K, y, method=stx.LanczosFunction(steps=60, rtol=1e-10))
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>  apply_function_lanczos  (K)
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    apply_sum  (K.operand)
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>      apply_leaf  (K.operand.terms[0])
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>heat is conserved: True
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>heat at the left edge after t = 2: 2e-06 with shortcuts
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>  and below 1e-20 on the plain grid: True
+</code></pre></div>
+<p><strong>What Structax did.</strong> <code>apply_function_lanczos</code> runs the Lanczos recurrence on the
+scaled operator <span class="arithmatex">\(-tL\)</span>, one pass over the nonzeros of <span class="arithmatex">\(L\)</span> per step, and nothing of
+size <span class="arithmatex">\(n \times n\)</span> is formed. The heat sums to one at every time: <span class="arithmatex">\(L\)</span> has zero row
+sums, so <span class="arithmatex">\(e^{-tL}\)</span> conserves the total.</p>
 <details class="success">
-<summary>Checked against SciPy's <code>expm_multiply</code></summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.sparse.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">expm_multiply</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="k">assert</span> <span class="n">u</span><span class="o">.</span><span class="n">ok</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">expm_multiply</span><span class="p">(</span><span class="o">-</span><span class="n">t</span> <span class="o">*</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">tocsc</span><span class="p">(),</span> <span class="n">b</span><span class="p">),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<summary>Checked against SciPy's expm_multiply</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">laplacian</span> <span class="ow">in</span> <span class="n">graphs</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">expected</span> <span class="o">=</span> <span class="n">expm_multiply</span><span class="p">(</span><span class="o">-</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">tocsc</span><span class="p">(),</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">heat</span><span class="p">[</span><span class="n">name</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="n">expected</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"Lanczos heat at t = 2 matches SciPy on both graphs: True"</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>Lanczos heat at t = 2 matches SciPy on both graphs: True
 </code></pre></div>
 </details>
+<p><img alt="Shortcuts carry heat across the grid at once" src="../../figures/examples/graphs-heat-light.svg#only-light" />
+<img alt="Shortcuts carry heat across the grid at once" src="../../figures/examples/graphs-heat-dark.svg#only-dark" /></p>
+<p>On the plain grid (right), heat creeps outwards: each profile is a Gaussian-like
+peak, a parabola on the log scale, and at <span class="arithmatex">\(t = 2\)</span> the far edge holds less than
+<span class="arithmatex">\(10^{-20}\)</span> of the heat. With shortcuts (left), heat turns up far from the source
+almost at once: a shortcut near the source carries it to a distant node, which then
+spreads it locally, giving the bumps away from the centre. At <span class="arithmatex">\(t = 2\)</span> the left edge
+already holds a millionth of the heat, and by <span class="arithmatex">\(t = 8\)</span> the small-world profile varies
+by only a few decades across the whole row, while the plain grid is still a narrow
+peak.</p>
 <h2 id="effective-resistances-by-selected-inversion">Effective resistances by selected inversion<a class="headerlink" href="#effective-resistances-by-selected-inversion" title="Permanent link">&para;</a></h2>
-<p>With the precision <span class="arithmatex">\(Q = L + \delta I\)</span>, the effective resistance of an edge <span class="arithmatex">\((i, j)\)</span> in
-the graph grounded through <span class="arithmatex">\(\delta\)</span> is <span class="arithmatex">\(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}\)</span> with
-<span class="arithmatex">\(\Sigma = Q^{-1}\)</span>. Every edge lies in the pattern of the Cholesky factor, so the
-Takahashi recursion reads these entries from the factor without forming <span class="arithmatex">\(\Sigma\)</span>. The
-plan depends only on the sparsity pattern, so it compiles once for all edge weights.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">scipy.sparse</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sp</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">w</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="mf">1e-2</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">n</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">w</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">path</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)],</span> <span class="n">offsets</span><span class="o">=</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">path</span><span class="p">)</span> <span class="o">+</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">extra</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">shortcuts</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">))),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">triu</span><span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span> <span class="o">+</span> <span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="n">edges</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">edges</span><span class="o">.</span><span class="n">col</span>
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">i</span><span class="o">.</span><span class="n">size</span><span class="p">),</span> <span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">)),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">adjacency</span> <span class="o">+</span> <span class="n">adjacency</span><span class="o">.</span><span class="n">T</span>
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="n">precision</span> <span class="o">=</span> <span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">(</span><span class="n">adjacency</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="n">delta</span><span class="p">)</span> <span class="o">-</span> <span class="n">adjacency</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="n">rows</span><span class="p">,</span> <span class="n">cols</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">i</span><span class="p">]),</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">])</span>
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>
-<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
-<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a><span class="k">def</span><span class="w"> </span><span class="nf">resistances</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
-<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>    <span class="n">Q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">precision</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">precision</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>    <span class="n">entries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">selected_inverse_entries</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>    <span class="n">ii</span><span class="p">,</span> <span class="n">jj</span><span class="p">,</span> <span class="n">ij</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">entries</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a>    <span class="k">return</span> <span class="n">ii</span> <span class="o">+</span> <span class="n">jj</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">ij</span><span class="p">,</span> <span class="n">entries</span><span class="o">.</span><span class="n">status</span>
-<a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a>
-<a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a>
-<a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a><span class="n">r</span><span class="p">,</span> <span class="n">status</span> <span class="o">=</span> <span class="n">resistances</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">precision</span><span class="o">.</span><span class="n">data</span><span class="p">))</span>
-<a id="__codelineno-3-32" name="__codelineno-3-32" href="#__codelineno-3-32"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">i</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2"> edges, resistances from </span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<p>Treat each edge as a resistor of conductance <span class="arithmatex">\(w_{ij}\)</span>. Inject one unit of current at
+<span class="arithmatex">\(i\)</span> and draw it out at <span class="arithmatex">\(j\)</span>: the voltage between them is the effective resistance
+<span class="arithmatex">\(R_{ij}\)</span>. An edge with many parallel routes around it has a resistance well below
+its own <span class="arithmatex">\(1/w_{ij}\)</span>, while a lone bridge has exactly <span class="arithmatex">\(1/w_{ij}\)</span>. With the precision
+<span class="arithmatex">\(Q = L + \delta I\)</span>, which grounds every node weakly through <span class="arithmatex">\(\delta\)</span>, the resistance
+is <span class="arithmatex">\(\Sigma_{ii} + \Sigma_{jj} - 2\Sigma_{ij}\)</span> with <span class="arithmatex">\(\Sigma = Q^{-1}\)</span>.</p>
+<p>Every edge lies in the pattern of the Cholesky factor, so the Takahashi recursion
+reads these entries off the factor without forming <span class="arithmatex">\(\Sigma\)</span>. A <span class="arithmatex">\(40 \times 40\)</span> grid
+with 40 shortcuts and random weights keeps the dense check cheap.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">w_small</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mf">1e-2</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">n_small</span> <span class="o">=</span> <span class="n">w_small</span> <span class="o">*</span> <span class="n">w_small</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="n">laplacian</span> <span class="o">=</span> <span class="n">small_world</span><span class="p">(</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">w_small</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="n">rng</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="k">lambda</span> <span class="n">count</span><span class="p">:</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">count</span><span class="p">)</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">precision</span> <span class="o">=</span> <span class="p">(</span><span class="n">laplacian</span> <span class="o">+</span> <span class="n">delta</span> <span class="o">*</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n_small</span><span class="p">))</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">rows</span><span class="p">,</span> <span class="n">cols</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">i</span><span class="p">]),</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">])</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">resistances</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>    <span class="n">Q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>        <span class="n">values</span><span class="p">,</span> <span class="n">precision</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">precision</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n_small</span><span class="p">,</span> <span class="n">n_small</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>    <span class="p">)</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>    <span class="n">entries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">selected_inverse_entries</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>    <span class="n">ii</span><span class="p">,</span> <span class="n">jj</span><span class="p">,</span> <span class="n">ij</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">entries</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>    <span class="k">return</span> <span class="n">ii</span> <span class="o">+</span> <span class="n">jj</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">ij</span><span class="p">,</span> <span class="n">entries</span><span class="o">.</span><span class="n">status</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="n">r</span><span class="p">,</span> <span class="n">status</span> <span class="o">=</span> <span class="n">resistances</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">precision</span><span class="o">.</span><span class="n">data</span><span class="p">))</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="n">on_grid</span> <span class="o">=</span> <span class="p">(</span><span class="n">j</span> <span class="o">-</span> <span class="n">i</span> <span class="o">==</span> <span class="n">w_small</span><span class="p">)</span> <span class="o">|</span> <span class="p">((</span><span class="n">j</span> <span class="o">-</span> <span class="n">i</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">j</span> <span class="o">%</span> <span class="n">w_small</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">i</span><span class="o">.</span><span class="n">size</span><span class="si">}</span><span class="s2"> edges, of which </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="o">~</span><span class="n">on_grid</span><span class="p">)</span><span class="si">}</span><span class="s2"> are shortcuts"</span><span class="p">)</span>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"w·R on grid edges: mean </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">weights</span><span class="p">[</span><span class="n">on_grid</span><span class="p">]</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">r</span><span class="p">[</span><span class="n">on_grid</span><span class="p">])</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"w·R on shortcuts:  mean </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">weights</span><span class="p">[</span><span class="o">~</span><span class="n">on_grid</span><span class="p">]</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">r</span><span class="p">[</span><span class="o">~</span><span class="n">on_grid</span><span class="p">])</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>3159 edges, resistances from 0.281 to 0.863
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>3159 edges, of which 39 are shortcuts
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>w·R on grid edges: mean 0.50
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>w·R on shortcuts:  mean 0.56
 </code></pre></div>
 <p><strong>What Structax did.</strong> One sparse Cholesky factor of <span class="arithmatex">\(Q\)</span> after a fill-reducing
-ordering, then the Takahashi recursion over the factor's pattern, which contains every
-requested <span class="arithmatex">\((i, j)\)</span>. Only entries in the factor's pattern are kept, so the storage is
-proportional to the factor's nonzeros, and the work grows with the sum of the squares
-of its column counts: far less than forming the dense <span class="arithmatex">\(n \times n\)</span> inverse.
-The status is returned as an array, so it can leave <code>jax.jit</code>.</p>
+ordering, then the Takahashi recursion over the factor's pattern, which contains
+every requested <span class="arithmatex">\((i, j)\)</span>. The storage is proportional to the factor's nonzeros, and
+the work grows with the sum of the squares of its column counts: far less than
+forming the dense <span class="arithmatex">\(n \times n\)</span> inverse. The status is returned as an array, so it can
+leave <code>jax.jit</code>.</p>
+<p>The two means read as fractions of each edge's own resistance <span class="arithmatex">\(1/w\)</span>. A grid edge
+carries half of the current between its ends, the rest going around through
+neighbouring squares: on an infinite square lattice with unit resistors every edge
+has resistance exactly <span class="arithmatex">\(1/2\)</span>, and the random weights average out to the same. A
+shortcut joins two distant nodes, yet carries only a little more. In two
+dimensions the resistance between far-apart nodes grows only like the logarithm of
+their distance, because current spreads over ever more parallel paths, so even a
+long detour competes with the direct wire.</p>
 <details class="success">
 <summary>Checked against a dense inverse</summary>
-<p>At <span class="arithmatex">\(n = 1600\)</span> the dense inverse is cheap.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">precision</span><span class="o">.</span><span class="n">toarray</span><span class="p">())</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="k">assert</span> <span class="nb">int</span><span class="p">(</span><span class="n">status</span><span class="p">)</span> <span class="o">==</span> <span class="n">stx</span><span class="o">.</span><span class="n">Status</span><span class="o">.</span><span class="n">OK</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">covariance</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">]</span> <span class="o">+</span> <span class="n">covariance</span><span class="p">[</span><span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">covariance</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">precision</span><span class="o">.</span><span class="n">toarray</span><span class="p">())</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="k">assert</span> <span class="nb">int</span><span class="p">(</span><span class="n">status</span><span class="p">)</span> <span class="o">==</span> <span class="n">stx</span><span class="o">.</span><span class="n">Status</span><span class="o">.</span><span class="n">OK</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">covariance</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">]</span> <span class="o">+</span> <span class="n">covariance</span><span class="p">[</span><span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">covariance</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"resistances match the dense inverse: True"</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>resistances match the dense inverse: True
 </code></pre></div>
 </details>
 <h2 id="counting-eigenvalues-with-the-inertia">Counting eigenvalues with the inertia<a class="headerlink" href="#counting-eigenvalues-with-the-inertia" title="Permanent link">&para;</a></h2>
+<p>The eigenvalues of <span class="arithmatex">\(L\)</span> are the decay rates of the patterns heat can form: an
+eigenvector with eigenvalue <span class="arithmatex">\(\lambda\)</span> fades like <span class="arithmatex">\(e^{-\lambda t}\)</span>. The smallest,
+<span class="arithmatex">\(\lambda_1 = 0\)</span>, is the uniform state; the next, the spectral gap <span class="arithmatex">\(\lambda_2\)</span>, sets
+how long the slowest pattern lingers. Counting the eigenvalues below <span class="arithmatex">\(\sigma\)</span>
+counts the patterns that survive past time <span class="arithmatex">\(1/\sigma\)</span>.</p>
 <p><code>stx.inertia</code> returns the numbers of positive, negative and zero eigenvalues of a
 Hermitian operator from the signs of the diagonal factor of a sparse <span class="arithmatex">\(LDL^\top\)</span>
-factorization; by Sylvester's law of inertia these are the signs of the eigenvalues.
-For <span class="arithmatex">\(L - \sigma I\)</span>, the negative count is the number of eigenvalues of <span class="arithmatex">\(L\)</span> below
-<span class="arithmatex">\(\sigma\)</span>, with no eigenvalue computed.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">scipy.sparse</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sp</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="n">w</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">,</span> <span class="n">sigma</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="mf">0.5</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="n">n</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="n">w</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="n">path</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)],</span> <span class="n">offsets</span><span class="o">=</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">path</span><span class="p">)</span> <span class="o">+</span> <span class="n">sp</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">w</span><span class="p">))</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="n">extra</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">shortcuts</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">shortcuts</span><span class="p">))),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">triu</span><span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span> <span class="o">+</span> <span class="p">(</span><span class="n">grid</span> <span class="o">+</span> <span class="n">extra</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">coo_array</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">edges</span><span class="o">.</span><span class="n">nnz</span><span class="p">),</span> <span class="p">(</span><span class="n">edges</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">edges</span><span class="o">.</span><span class="n">col</span><span class="p">)),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="n">adjacency</span> <span class="o">=</span> <span class="n">adjacency</span> <span class="o">+</span> <span class="n">adjacency</span><span class="o">.</span><span class="n">T</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="n">laplacian</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">diags_array</span><span class="p">(</span><span class="n">adjacency</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span> <span class="o">-</span> <span class="n">adjacency</span>
-<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="n">shifted</span> <span class="o">=</span> <span class="p">(</span><span class="n">laplacian</span> <span class="o">-</span> <span class="n">sigma</span> <span class="o">*</span> <span class="n">sp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">))</span><span class="o">.</span><span class="n">tocoo</span><span class="p">()</span>
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a>
-<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a>
-<a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
-<a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a><span class="k">def</span><span class="w"> </span><span class="nf">inertia</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
-<a id="__codelineno-6-24" name="__codelineno-6-24" href="#__codelineno-6-24"></a>    <span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">shifted</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">shifted</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">hermitian</span><span class="p">)</span>
-<a id="__codelineno-6-25" name="__codelineno-6-25" href="#__codelineno-6-25"></a>    <span class="n">counts</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">K</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-6-26" name="__codelineno-6-26" href="#__codelineno-6-26"></a>    <span class="k">return</span> <span class="n">counts</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">counts</span><span class="o">.</span><span class="n">status</span>
-<a id="__codelineno-6-27" name="__codelineno-6-27" href="#__codelineno-6-27"></a>
-<a id="__codelineno-6-28" name="__codelineno-6-28" href="#__codelineno-6-28"></a>
-<a id="__codelineno-6-29" name="__codelineno-6-29" href="#__codelineno-6-29"></a><span class="n">counts</span><span class="p">,</span> <span class="n">status</span> <span class="o">=</span> <span class="n">inertia</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">shifted</span><span class="o">.</span><span class="n">data</span><span class="p">))</span>
-<a id="__codelineno-6-30" name="__codelineno-6-30" href="#__codelineno-6-30"></a><span class="nb">print</span><span class="p">(</span><span class="n">counts</span><span class="p">)</span>
+factorization; by Sylvester's law of inertia these are the signs of the
+eigenvalues. For <span class="arithmatex">\(L - \sigma I\)</span>, the negative count is the number of eigenvalues of
+<span class="arithmatex">\(L\)</span> below <span class="arithmatex">\(\sigma\)</span>, with no eigenvalue computed. Only the diagonal values depend on
+<span class="arithmatex">\(\sigma\)</span>, so one compiled program serves every shift.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">spectra</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="s2">"40 shortcuts"</span><span class="p">:</span> <span class="n">small_world</span><span class="p">(</span><span class="n">w_small</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="n">rng</span><span class="p">)[</span><span class="mi">3</span><span class="p">],</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="s2">"plain grid"</span><span class="p">:</span> <span class="n">small_world</span><span class="p">(</span><span class="n">w_small</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">rng</span><span class="p">)[</span><span class="mi">3</span><span class="p">],</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="p">}</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="k">def</span><span class="w"> </span><span class="nf">eigenvalue_counter</span><span class="p">(</span><span class="n">laplacian</span><span class="p">):</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="n">on_diagonal</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">row</span> <span class="o">==</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">col</span><span class="p">)</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">count_below</span><span class="p">(</span><span class="n">sigma</span><span class="p">):</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>        <span class="n">values</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">data</span><span class="p">)</span> <span class="o">-</span> <span class="n">sigma</span> <span class="o">*</span> <span class="n">on_diagonal</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>        <span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">static_sparse</span><span class="p">(</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>            <span class="n">values</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">row</span><span class="p">,</span> <span class="n">laplacian</span><span class="o">.</span><span class="n">col</span><span class="p">,</span> <span class="p">(</span><span class="n">n_small</span><span class="p">,</span> <span class="n">n_small</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">hermitian</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>        <span class="p">)</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>        <span class="n">counts</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">K</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>        <span class="k">return</span> <span class="n">counts</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">counts</span><span class="o">.</span><span class="n">status</span>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>    <span class="k">return</span> <span class="n">count_below</span>
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>
+<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a>
+<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a><span class="n">shifts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">geomspace</span><span class="p">(</span><span class="mf">0.004</span><span class="p">,</span> <span class="mf">0.98</span><span class="p">,</span> <span class="mi">40</span><span class="p">)</span>
+<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a><span class="n">counting</span><span class="p">,</span> <span class="n">gaps</span><span class="p">,</span> <span class="n">dense_eigenvalues</span> <span class="o">=</span> <span class="p">{},</span> <span class="p">{},</span> <span class="p">{}</span>
+<a id="__codelineno-9-25" name="__codelineno-9-25" href="#__codelineno-9-25"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">laplacian</span> <span class="ow">in</span> <span class="n">spectra</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+<a id="__codelineno-9-26" name="__codelineno-9-26" href="#__codelineno-9-26"></a>    <span class="n">count_below</span> <span class="o">=</span> <span class="n">eigenvalue_counter</span><span class="p">(</span><span class="n">laplacian</span><span class="p">)</span>
+<a id="__codelineno-9-27" name="__codelineno-9-27" href="#__codelineno-9-27"></a>    <span class="n">results</span> <span class="o">=</span> <span class="p">[</span><span class="n">count_below</span><span class="p">(</span><span class="n">sigma</span><span class="p">)</span> <span class="k">for</span> <span class="n">sigma</span> <span class="ow">in</span> <span class="n">shifts</span><span class="p">]</span>
+<a id="__codelineno-9-28" name="__codelineno-9-28" href="#__codelineno-9-28"></a>    <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">status</span><span class="p">)</span> <span class="o">==</span> <span class="n">stx</span><span class="o">.</span><span class="n">Status</span><span class="o">.</span><span class="n">OK</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">status</span> <span class="ow">in</span> <span class="n">results</span><span class="p">)</span>
+<a id="__codelineno-9-29" name="__codelineno-9-29" href="#__codelineno-9-29"></a>    <span class="n">counting</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="nb">int</span><span class="p">(</span><span class="n">counts</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="k">for</span> <span class="n">counts</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">results</span><span class="p">])</span>
+<a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>    <span class="c1"># Bisection on the count brackets the spectral gap λ₂ with the same program.</span>
+<a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>    <span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="mf">1e-6</span><span class="p">,</span> <span class="mf">1.0</span>
+<a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">40</span><span class="p">):</span>
+<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a>        <span class="n">middle</span> <span class="o">=</span> <span class="p">(</span><span class="n">low</span> <span class="o">+</span> <span class="n">high</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
+<a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>        <span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="p">(</span><span class="n">low</span><span class="p">,</span> <span class="n">middle</span><span class="p">)</span> <span class="k">if</span> <span class="nb">int</span><span class="p">(</span><span class="n">count_below</span><span class="p">(</span><span class="n">middle</span><span class="p">)[</span><span class="mi">0</span><span class="p">][</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;=</span> <span class="mi">2</span> <span class="k">else</span> <span class="p">(</span><span class="n">middle</span><span class="p">,</span> <span class="n">high</span><span class="p">)</span>
+<a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>    <span class="n">gaps</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">low</span> <span class="o">+</span> <span class="n">high</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
+<a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a>    <span class="n">dense_eigenvalues</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">toarray</span><span class="p">())</span>
+<a id="__codelineno-9-37" name="__codelineno-9-37" href="#__codelineno-9-37"></a>
+<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a><span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">spectra</span><span class="p">:</span>
+<a id="__codelineno-9-39" name="__codelineno-9-39" href="#__codelineno-9-39"></a>    <span class="n">below</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">counting</span><span class="p">[</span><span class="n">name</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="si">}</span><span class="s2"> eigenvalues below </span><span class="si">{</span><span class="n">shifts</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-9-40" name="__codelineno-9-40" href="#__codelineno-9-40"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">:</span><span class="s2">&gt;13</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">below</span><span class="si">}</span><span class="s2">, spectral gap </span><span class="si">{</span><span class="n">gaps</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-9-41" name="__codelineno-9-41" href="#__codelineno-9-41"></a><span class="n">ratio</span> <span class="o">=</span> <span class="n">gaps</span><span class="p">[</span><span class="s2">"40 shortcuts"</span><span class="p">]</span> <span class="o">/</span> <span class="n">gaps</span><span class="p">[</span><span class="s2">"plain grid"</span><span class="p">]</span>
+<a id="__codelineno-9-42" name="__codelineno-9-42" href="#__codelineno-9-42"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"40 shortcuts raise the spectral gap </span><span class="si">{</span><span class="n">ratio</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">-fold"</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>[1530   70    0]
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a> 40 shortcuts: 141 eigenvalues below 0.98, spectral gap 0.0204
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>   plain grid: 150 eigenvalues below 0.98, spectral gap 0.0062
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>40 shortcuts raise the spectral gap 3.3-fold
 </code></pre></div>
-<p><strong>What Structax did.</strong> One sparse <span class="arithmatex">\(LDL^\top\)</span> factorization of the indefinite matrix
-<span class="arithmatex">\(L - \sigma I\)</span>, and a count of the signs on the diagonal of <span class="arithmatex">\(D\)</span>. Repeating this for a
-few shifts <span class="arithmatex">\(\sigma\)</span> brackets eigenvalues by bisection, a standard way to count graph
-eigenvalues in an interval without computing them.</p>
+<p><strong>What Structax did.</strong> For each shift, one sparse <span class="arithmatex">\(LDL^\top\)</span> factorization of the
+indefinite matrix <span class="arithmatex">\(L - \sigma I\)</span> and a count of the signs on the diagonal of <span class="arithmatex">\(D\)</span>.
+Bisection on that count pins the spectral gap to any accuracy, the standard way to
+locate eigenvalues of a large sparse matrix in an interval without computing any of
+them. All 80 calls for each graph ran the same compiled program.</p>
 <details class="success">
 <summary>Checked against dense eigenvalues</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">eigenvalues</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">laplacian</span><span class="o">.</span><span class="n">toarray</span><span class="p">())</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="k">assert</span> <span class="nb">int</span><span class="p">(</span><span class="n">status</span><span class="p">)</span> <span class="o">==</span> <span class="n">stx</span><span class="o">.</span><span class="n">Status</span><span class="o">.</span><span class="n">OK</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="k">assert</span> <span class="nb">int</span><span class="p">(</span><span class="n">counts</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">eigenvalues</span> <span class="o">&lt;</span> <span class="n">sigma</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">spectra</span><span class="p">:</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>    <span class="n">expected</span> <span class="o">=</span> <span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">dense_eigenvalues</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">sigma</span><span class="p">)</span> <span class="k">for</span> <span class="n">sigma</span> <span class="ow">in</span> <span class="n">shifts</span><span class="p">]</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span><span class="n">counting</span><span class="p">[</span><span class="n">name</span><span class="p">],</span> <span class="n">expected</span><span class="p">)</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>    <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">gaps</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">-</span> <span class="n">dense_eigenvalues</span><span class="p">[</span><span class="n">name</span><span class="p">][</span><span class="mi">1</span><span class="p">])</span> <span class="o">&lt;</span> <span class="mf">1e-9</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"counts and spectral gaps match numpy.linalg.eigvalsh: True"</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>counts and spectral gaps match numpy.linalg.eigvalsh: True
 </code></pre></div>
 </details>
+<p><img alt="How many diffusion modes are slower than rate σ?" src="../../figures/examples/graphs-spectrum-light.svg#only-light" />
+<img alt="How many diffusion modes are slower than rate σ?" src="../../figures/examples/graphs-spectrum-dark.svg#only-dark" /></p>
+<p>The dots, one sparse factorization each, sit on the staircases of the dense
+eigenvalues. On these logarithmic axes the count grows like <span class="arithmatex">\(\sigma\)</span>, as Weyl's law
+predicts for a two-dimensional grid, except at the low end. Below
+<span class="arithmatex">\(\sigma \approx 0.02\)</span> the plain grid has several eigenvalues: long smooth
+patterns that fade slowly. The 40 shortcuts, 1.3% of the edges, tie distant parts
+of the grid together and lift those slow modes, which more than triples the
+spectral gap and
+is why heat spread so much faster in the first section.</p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Y. Saad, <em>Analysis of some Krylov subspace approximations to the matrix exponential
-  operator</em>, SIAM Journal on Numerical Analysis 1992.
+  operator</em>, SIAM J. Numer. Anal. 29 (1992).
   <a href="https://doi.org/10.1137/0729014">doi:10.1137/0729014</a></li>
-<li>A. H. Al-Mohy and N. J. Higham, <em>Computing the action of the matrix exponential, with
-  an application to exponential integrators</em>, SIAM Journal on Scientific Computing 2011.
+<li>A. H. Al-Mohy and N. J. Higham, <em>Computing the action of the matrix exponential,
+  with an application to exponential integrators</em>, SIAM J. Sci. Comput. 33 (2011).
   <a href="https://doi.org/10.1137/100788860">doi:10.1137/100788860</a></li>
-<li>D. J. Klein and M. Randić, <em>Resistance distance</em>, Journal of Mathematical Chemistry</li>
-<li><a href="https://doi.org/10.1007/BF01164627">doi:10.1007/BF01164627</a></li>
+<li>D. J. Watts and S. H. Strogatz, <em>Collective dynamics of 'small-world' networks</em>,
+  Nature 393 (1998). <a href="https://doi.org/10.1038/30918">doi:10.1038/30918</a></li>
+<li>D. J. Klein and M. Randić, <em>Resistance distance</em>, J. Math. Chem. 12 (1993).
+  <a href="https://doi.org/10.1007/BF01164627">doi:10.1007/BF01164627</a></li>
+<li>K. Takahashi, J. Fagan and M.-S. Chen, <em>Formation of a sparse bus impedance matrix
+  and its application to short circuit study</em>, Proc. 8th PICA Conference (1973).</li>
 <li>A. M. Erisman and W. F. Tinney, <em>On computing certain elements of the inverse of a
-  sparse matrix</em>, Communications of the ACM 1975.
+  sparse matrix</em>, Commun. ACM 18 (1975).
   <a href="https://doi.org/10.1145/360680.360704">doi:10.1145/360680.360704</a></li>
 <li>J. J. Sylvester, <em>A demonstration of the theorem that every homogeneous quadratic
   polynomial is reducible by real orthogonal substitutions to the form of a sum of
-  positive and negative squares</em>, Philosophical Magazine 1852.
+  positive and negative squares</em>, Philos. Mag. 4 (1852).
   <a href="https://doi.org/10.1080/14786445208647087">doi:10.1080/14786445208647087</a></li>
+<li>F. R. K. Chung, <em>Spectral Graph Theory</em>, AMS (1997).</li>
 </ul>
-<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
-<ul>
-<li><a href="../sparse-matrices/">Sparse matrices</a>: sparse Cholesky, orderings and selected
-  inversion from a SciPy matrix.</li>
-<li><a href="../poisson/">Poisson equation</a>: the grid Laplacian with fast transforms instead of a
-  sparse factor.</li>
-<li><a href="../../guide/operators-and-queries/">Operators and queries</a>: matrix functions such as
-  <code>stx.exp</code> and the methods that evaluate them.</li>
-</ul>
+<p><strong>Next:</strong> <a href="../sparse-matrices/">Sparse matrices</a> for sparse Cholesky, orderings and
+selected inversion from a SciPy matrix, <a href="../poisson/">Poisson's equation</a> for the grid
+Laplacian with fast transforms instead of a sparse factor, and
+<a href="../../guide/operators-and-queries/">Operators and queries</a> for matrix functions such
+as <code>stx.exp</code>.</p>
 
 
 
@@ -3195,7 +3372,7 @@ eigenvalues in an interval without computing them.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../deblurring/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Deblurring">
+          <a href="../lyapunov/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Lyapunov &amp; Gramians">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
@@ -3205,20 +3382,20 @@ eigenvalues in an interval without computing them.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Deblurring
+                Lyapunov & Gramians
               </div>
             </div>
           </a>
         
         
           
-          <a href="../signals/" class="md-footer__link md-footer__link--next" aria-label="Next: Signals">
+          <a href="../structured-optimization/" class="md-footer__link md-footer__link--next" aria-label="Next: Polar &amp; Kronecker curvature">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Signals
+                Polar & Kronecker curvature
               </div>
             </div>
             <div class="md-footer__button md-icon">
