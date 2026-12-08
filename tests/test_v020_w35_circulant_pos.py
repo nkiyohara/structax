@@ -83,7 +83,6 @@ def test_complex_hermitian_circulant_retains_complex_actions(backend):
 
 
 @pytest.mark.parametrize("kind", ["logdet", "inverse_trace"])
-@pytest.mark.skip(reason="Saved-form dtype restoration requires planner/search.py integration")
 def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
     name, convert, _ = backend
     n = 12
@@ -111,7 +110,7 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
         actual = pytest.importorskip("torch").autograd.grad(f(s), s)[0]
     else:
         # NumPy supplies primal arithmetic; its derivative is checked by differences.
-        actual = (f(s + 1e-4) - f(s - 1e-4)) / 2e-4
+        actual = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
     np.testing.assert_allclose(
         array(actual), derivative, rtol=2e-9 if name == "numpy" else 3e-14, atol=3e-14
     )

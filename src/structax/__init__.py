@@ -201,6 +201,9 @@ from .structures.lti_ssm import bilinear_step, lti_ssm, zoh_step
 from .structures.semiseparable import (
     block_causal_ssm,
     causal_ssm,
+    compact_wy_transitions,
+    diagonal_low_rank,
+    householder_transitions,
     semiseparable,
     semiseparable_triangular,
 )
@@ -291,6 +294,9 @@ __all__ = [
     "semiseparable_triangular",
     "block_causal_ssm",
     "causal_ssm",
+    "diagonal_low_rank",
+    "compact_wy_transitions",
+    "householder_transitions",
     "lti_ssm",
     "bilinear_step",
     "zoh_step",

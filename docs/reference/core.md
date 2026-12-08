@@ -136,7 +136,7 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [semiseparable, semiseparable_triangular, causal_ssm, block_causal_ssm, Semiseparable, SemiseparableTriangular, BlockSemiseparable, SemiseparableQR]
+      members: [semiseparable, semiseparable_triangular, causal_ssm, block_causal_ssm, diagonal_low_rank, compact_wy_transitions, householder_transitions, Semiseparable, SemiseparableTriangular, BlockSemiseparable, SemiseparableQR]
 
 ::: structax.structures.lti_ssm
     options:

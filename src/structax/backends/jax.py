@@ -217,6 +217,13 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
 
 def _fft(a, *, axis=0, inverse=False):
     transform = jnp.fft.ifft if inverse else jnp.fft.fft
+    if a.ndim > 1 and a.size > 0 and jax.default_backend() == "cpu":
+        # Work around XLA:CPU fft_thunk crashing when layout assignment gives a
+        # transposed layout to a batched 2D+ FFT under jit(grad(...)).
+        moved = jnp.moveaxis(a, axis, -1)
+        flat = moved.reshape(-1, moved.shape[-1])
+        out = jax.lax.map(lambda row: transform(row, norm="ortho"), flat)
+        return jnp.moveaxis(out.reshape(moved.shape), -1, axis)
     return transform(a, axis=axis, norm="ortho")
 
 

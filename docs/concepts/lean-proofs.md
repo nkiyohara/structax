@@ -1,8 +1,8 @@
 # Lean proofs
 
-Every rule in Structax states one identity of linear algebra, and every one of the 622
-default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 610 cite one of
-the 445 theorems in the Structax library under `lean/`, and 12 cite a lemma of Mathlib
+Every rule in Structax states one identity of linear algebra, and every one of the 639
+default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 626 cite one of
+the 459 theorems in the Structax library under `lean/`, and 13 cite a lemma of Mathlib
 directly. The library is built on Mathlib, covers real and complex matrices, and has no
 `sorry`, no `admit` and no new axioms. CI builds it on every change.
 
@@ -25,7 +25,7 @@ print(len(lean.theorems(Path("lean"))))
 ```
 
 ```text
-445
+459
 ```
 
 ## The theorems behind a plan

@@ -183,16 +183,16 @@ print(sx.plan(queries).cost())
 
 ```text
 stage | flops | stored entries | depth
-factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 2 n + 194 | 2 m^2 + 3 n + 198 | 15
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 13 m + 4 n + 7 | 6 m n + 2 m^2 + 14 m + 3 n + 13 | 35
+factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 4 n + 322 | 2 m^2 + 4 n + 327 | 21
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 13 m + 4 n + 7 | 6 m n + 2 m^2 + 14 m + 3 n + 14 | 35
 logdet(K) | 5 m + 8 n + 23 | 3 m + 6 n + 35 | 40
-checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + 2 n + 62 | 17 m n + m^2 + 2 m + n + 81 | 94
+checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 | 17 m n + m^2 + 2 m + 81 | 93
 m = 40, n = 64
 stage | flops | stored entries | depth
-factor | 25239 | 3590 | 15
-solve(K, y) | 246223 | 19325 | 35
+factor | 25495 | 3783 | 21
+solve(K, y) | 246223 | 19326 | 35
 logdet(K) | 735 | 539 | 40
-checks | 194510 | 45345 | 94
+checks | 194446 | 45281 | 93
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT

@@ -352,7 +352,7 @@ def test_the_library_declares_the_wave_five_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 445
+    assert len(lean().theorems(LEAN)) == 459
 
 
 MATHLIB_PROOFS = {
@@ -366,12 +366,13 @@ MATHLIB_PROOFS = {
     "Matrix.mulVec_single_one",
     "Matrix.of_apply",
     "Matrix.blockDiagonal_apply",
+    "Matrix.IsHermitian.hadamard",
 }
 
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 622
+    assert len(rules) == 639
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [
@@ -380,7 +381,7 @@ def test_every_rule_has_a_declared_theorem():
         if rule.proof.startswith("Structax.") and rule.proof not in declared
     ]
     external = [rule for rule in rules if not rule.proof.startswith("Structax.")]
-    assert len(external) == 12
+    assert len(external) == 13
     assert {rule.proof for rule in external} == MATHLIB_PROOFS
     assert {rule.proof for rule in rules} <= declared | MATHLIB_PROOFS
 
@@ -851,7 +852,7 @@ def test_lean_checks_every_rule_reference(lean_library, tmp_path):
 @pytest.mark.slow
 def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
     names = sorted(lean().theorems(LEAN))
-    assert len(names) == 445
+    assert len(names) == 459
     assert WAVES_TWO_TO_FOUR <= set(names)
     source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
     generated = lean().Proof((), (), source)

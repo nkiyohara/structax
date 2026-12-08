@@ -112,7 +112,7 @@ theorem block_logdet {ι : Type*} [Fintype ι] (d : ι → ℝ) (h : ∀ i, 0 < 
 
 omit [Fintype q] in
 /-- A diagonal-minus-low-rank transition acts through its narrow update coordinates. -/
-theorem structured_transition [DecidableEq r]
+lemma structured_transition [DecidableEq r]
     (w : r → R) (U : Matrix r p R) (V : Matrix p r R) (s : Matrix r q R) :
     (Matrix.diagonal w - U * V) * s = Matrix.diagonal w * s - U * (V * s) := by
   simp [Matrix.sub_mul, Matrix.mul_assoc]
@@ -134,7 +134,7 @@ theorem ut_chunk_transition [DecidableEq p]
     abel
 
 /-- Appending a Householder factor uses the existing compact WY identity. -/
-theorem householder_recurrence {𝕜 : Type*} [RCLike 𝕜]
+lemma householder_recurrence {𝕜 : Type*} [RCLike 𝕜]
     [DecidableEq r] [DecidableEq p] [DecidableEq q]
     (U : Matrix r p 𝕜) (V : Matrix p r 𝕜) (T M : Matrix p p 𝕜)
     (u : Matrix r q 𝕜) (v : Matrix q r 𝕜) (hT : T * M = 1) :
@@ -158,7 +158,7 @@ theorem hadamard_generators (u v : r → R) (s t : p → R) :
   ring
 
 /-- Tensor transition products preserve the separate generator products. -/
-theorem hadamard_transitions (A B : Matrix r r R) (C D : Matrix p p R) :
+lemma hadamard_transitions (A B : Matrix r r R) (C D : Matrix p p R) :
     Matrix.kronecker (A * B) (C * D) =
       Matrix.kronecker A C * Matrix.kronecker B D :=
   Matrix.mul_kronecker_mul A B C D

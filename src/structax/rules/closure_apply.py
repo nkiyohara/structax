@@ -67,7 +67,7 @@ def original_action(a: Operator, vector: Array) -> Array:
         return value
 
     # The complete coefficient must be evaluated independently of its factorization.
-    if isinstance(a, Inverse) or type(a).apply_parts is not Operator.apply_parts:
+    if isinstance(a, (Inverse, Hadamard)) or type(a).apply_parts is not Operator.apply_parts:
         return image(a, vector)
     return a.matvec(vector)
 

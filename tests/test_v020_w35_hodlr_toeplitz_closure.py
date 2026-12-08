@@ -72,12 +72,14 @@ def references(matrix, rhs):
 @pytest.mark.parametrize("orientation", ORIENTATIONS)
 def test_hodlr_positive_weighted_sum(backend, shift, orientation):
     args, matrix = make_hodlr(2, np.complex128, nonuniform=True)
+    args_b, matrix_b = make_hodlr(2, np.complex128, nonuniform=True)
+    args_c, matrix_c = make_hodlr(2, np.complex128, nonuniform=True)
     a = hodlr(*native(args, backend))
-    b = orient(hodlr(*native(args, backend)), orientation)
-    c = hodlr(*native(args, backend))
+    b = orient(hodlr(*native(args_b, backend)), orientation)
+    c = hodlr(*native(args_c, backend))
     weight = sx.positive(native(np.array(0.7), backend))
     op = weight * a + 1.3 * b + 0.4 * c
-    matrix = 1.1 * matrix + 1.3 * orient(matrix, orientation, dense=True)
+    matrix = 0.7 * matrix + 1.3 * orient(matrix_b, orientation, dense=True) + 0.4 * matrix_c
     if shift:
         diagonal = np.linspace(0.1, 0.4, len(matrix))
         op += sx.diag(native(diagonal, backend), sx.positive_definite)
@@ -184,8 +186,7 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
     assert {sx.hermitian, sx.positive_definite, sx.positive_semidefinite} <= props
     matrix = dense_toeplitz(c) * orient(dense_toeplitz(d), orientation, dense=True)
     rhs = np.ones(4, dtype=complex)
-    # Non-Dense Hadamard coefficients still need core planned residual dispatch.
-    result = sx.compute(queries(op, native(rhs, backend)), limits=LIMITS, check=False)
+    result = sx.compute(queries(op, native(rhs, backend)), limits=LIMITS)
     for actual, expected in zip(result, references(matrix, rhs), strict=True):
         close(actual, expected)
     key = jax.random.key(7) if backend == "jax" else native(np.array(7), backend)
@@ -195,11 +196,6 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
         assert np.all(host(sample.ok))
 
 
-@pytest.mark.xfail(
-    reason="Checked Hadamard solves require planned residual actions",
-    strict=True,
-    raises=sx.PlanningError,
-)
 def test_toeplitz_hadamard_checked_solve():
     with sx.use_backend("numpy"):
         a = sx.toeplitz(np.array([2.0, 0.2, 0.1]), sx.positive_definite)

@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 622 default rules, each one fact of numerical linear algebra,
+Structax has 639 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `sx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 610 cite one of the
-445 theorems in the Structax library under `lean/`, and 12 cite
+row of this page. Each rule cites a Lean 4 theorem: 626 cite one of the
+459 theorems in the Structax library under `lean/`, and 13 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -11,12 +11,12 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
-| `rewrite` | 24 | Offers an equal expression to choose from |
-| `factorization` | 107 | Computes an equal operator of a named form |
-| `reduction` | 340 | Answers a query from smaller queries |
-| `fact` | 62 | Infers a property |
-| `derivative` | 45 | Gives the cotangent of a query |
-| `tangent` | 44 | Gives the tangent of a query |
+| `rewrite` | 28 | Offers an equal expression to choose from |
+| `factorization` | 108 | Computes an equal operator of a named form |
+| `reduction` | 345 | Answers a query from smaller queries |
+| `fact` | 66 | Infers a property |
+| `derivative` | 47 | Gives the cotangent of a query |
+| `tangent` | 45 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -24,9 +24,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|
 | `Structax.Algebra` | 25 |
 | `Structax.AlgebraExtra` | 5 |
-| `Structax.BandedSpectral` | 11 |
+| `Structax.BandedSpectral` | 12 |
 | `Structax.BlockBanded` | 21 |
-| `Structax.BlockToeplitz` | 16 |
+| `Structax.BlockToeplitz` | 21 |
 | `Structax.Closure` | 61 |
 | `Structax.ConditionNumber` | 5 |
 | `Structax.Dense` | 9 |
@@ -37,11 +37,11 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.FactorUpdates` | 3 |
 | `Structax.Functions` | 11 |
 | `Structax.Hierarchical` | 6 |
-| `Structax.HierarchicalSelected` | 10 |
+| `Structax.HierarchicalSelected` | 11 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
-| `Structax.KronMulti` | 6 |
+| `Structax.KronMulti` | 8 |
 | `Structax.Krylov` | 6 |
 | `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
@@ -53,7 +53,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Schur` | 6 |
 | `Structax.SelectionLowRank` | 19 |
 | `Structax.Semiseparable` | 13 |
-| `Structax.SemiseparableMIMO` | 11 |
+| `Structax.SemiseparableMIMO` | 16 |
 | `Structax.Separable` | 4 |
 | `Structax.SoundnessExtra` | 16 |
 | `Structax.Sparse` | 20 |
@@ -151,6 +151,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
 | `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
 | `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
 | `diagonalize_secular` | factorization | Retain the secular eigenbasis for equation-based spectral derivatives. | `Structax.BandedSpectral.secular_eigenbasis` |
@@ -159,6 +160,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
+| `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
 | `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
 
 ## `structax.rules.cancellation`
@@ -229,6 +231,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. | `Matrix.mulVec_single_one` |
 | `diagonal_hadamard` | reduction | An entrywise product is the product of the two diagonals at the same offset. | `Matrix.hadamard_apply` |
 | `diagonal_inverse_diagonal` | reduction | Reciprocate the checked diagonal, including composite diagonal expressions. | `Structax.Closure.diagonal_inverse_diagonal` |
+| `diagonal_inverse_weighted` | reduction | diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal. | `Structax.Closure.solve_weighted` |
 | `diagonal_kron` | reduction | For square parts, diag(A ⊗ B) = diag A ⊗ diag B, and diag(A ⊕ B) concatenates. | `Structax.Closure.diag_kron` |
 | `diagonal_kron_entries` | reduction | Decode the rows and columns of an offset diagonal on their own Kronecker grids. | `Matrix.kronecker_apply` |
 | `diagonal_outer` | reduction | Diagonal outer factors scale the corresponding entries of the inner diagonal. | `Structax.Closure.diagonal_outer` |
@@ -401,11 +404,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `kron_diagonal_to_stack` | factorization | A diagonal Kronecker axis gives one block per coordinate on that axis. | `Structax.KronBlock.diagonal_kron_blockwise` |
 | `diagonal_inverse_kron_multi` | reduction | Extract inverse entries one column at a time with linear workspace. | `Structax.KronMulti.inverse_diagonal` |
+| `diagonal_inverse_kron_sum` | reduction | Mix shifted inverse diagonals by squared unitary eigenvector magnitudes. | `Structax.KronMulti.unitary_block_diagonal` |
 | `eigvals_kron_multi` | reduction | The outer sum or product of the scalar Schur diagonals is the spectrum. | `Structax.KronMulti.spectrum` |
 | `logdet_kron_multi` | reduction | Read a positive-definite tensor determinant from the Schur diagonal. | `Structax.KronMulti.spectrum` |
 | `query_kron_blocks` | reduction | A permutation preserves determinants and moves the samples and diagonal entries of the direct sum back to the original order. | `Structax.KronBlock.permute_kron_diagonal_blockwise` |
 | `slogdet_kron_multi` | reduction | Multiply phases and add log magnitudes of the tensor Schur pivots. | `Structax.KronMulti.spectrum` |
 | `solve_kron_multi` | reduction | Schur reduction and tensor back substitution for shifted sums and products. | `Structax.KronMulti.solve` |
+| `trace_inverse_kron_sum` | reduction | Unitary similarity preserves the sum of the shifted block inverse traces. | `Structax.KronMulti.unitary_block_trace` |
 | `distribute_kron_lowrank_over_diagonal` | rewrite | Distribute one axis into a diagonal Kronecker term and explicit low-rank products. | `Structax.KronBlock.split_axis_lowrank` |
 
 ## `structax.rules.kronecker_exponential`
@@ -790,7 +795,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `hodlr_cholesky` | factorization | Whiten each sibling pair and factor the interaction in its thin QR bases. | `Structax.Hierarchical.hodlr_cholesky` |
 | `hss_cholesky` | factorization | Eliminate the orthogonal complement of each nested interface symmetrically. | `Structax.HierarchicalSelected.hss_root` |
 | `hss_ulv` | factorization | Eliminate nested sibling updates while retaining inverse interface maps. | `Structax.HierarchicalSelected.nested_factor` |
-| `shifted_hierarchy_form` | factorization | A hierarchy with an absorbed diagonal shift inherits the hierarchy's exact forms. | `Structax.Structured.through_combined_leaf` |
+| `shifted_hierarchy_form` | factorization | A combined hierarchy inherits the hierarchy's exact forms. | `Structax.Structured.through_combined_leaf` |
+| `sum_hodlr` | factorization | Combine matching HODLR partitions, including any diagonal shifts. | `Structax.HierarchicalSelected.hodlr_sum` |
 | `sum_hodlr_diagonal` | factorization | Absorb a weighted diagonal shift into the diagonal leaves of a HODLR matrix. | `Structax.Hierarchical.absorb_diagonal` |
 | `sum_hss_diagonal` | factorization | Absorb a weighted diagonal shift into the diagonal leaves of an HSS matrix. | `Structax.Hierarchical.absorb_diagonal` |
 | `diagonal_hierarchical` | reduction | The main diagonal lies entirely in the stored diagonal blocks. | `Structax.Hierarchical.diagonal` |
@@ -802,7 +808,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_hodlr_root` | reduction | Invert each local triangular factor in reverse product order. | `Structax.Hierarchical.hodlr_root_solve` |
 | `solve_hss_root` | reduction | Substitute through the shared symmetric elimination tree. | `Structax.HierarchicalSelected.hss_root_solve` |
 | `solve_hss_ulv` | reduction | Sweep the local eliminations up to the root and recover the solution. | `Structax.HierarchicalSelected.nested_solve` |
-| `through_shifted_hierarchy` | reduction | Evaluate a query on the hierarchy after absorbing its diagonal shift. | `Structax.Closure.through_a_form` |
+| `through_shifted_hierarchy` | reduction | Evaluate a query after combining compatible hierarchical terms and diagonal shifts. | `Structax.Closure.through_a_form` |
 | `trace_hierarchical` | reduction | Add the traces of the diagonal blocks. | `Structax.Hierarchical.trace` |
 | `trace_inverse_hss_ulv` | reduction | Sum the selected diagonal of the shared general HSS factor. | `Structax.HierarchicalSelected.general_inverse_trace` |
 | `trace_inverse_root` | reduction | Sum the selected inverse diagonal using the same root factor. | `Structax.HierarchicalSelected.inverse_trace` |
@@ -827,6 +833,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `logdet_semiseparable_pullback` | derivative | Pair generator variations with two linear-time Schur/adjoint sweeps. | `Structax.SemiseparableMIMO.logdet_derivative` |
 | `mirrored_semiseparable_is_hermitian` | fact | A real diagonal and adjoint strict triangles give a Hermitian matrix. | `Structax.Semiseparable.hermitian_of_mirrored` |
 | `cholesky_semiseparable` | factorization | Compute L Lᴴ by carrying the rank-sized Gram matrix of the eliminated columns. | `Structax.Semiseparable.cholesky` |
 | `combine_semiseparable_generators` | factorization | Direct-sum weighted generator spaces, absorbing low-rank updates on both sides. | `Structax.SemiseparableMIMO.generator_sum` |
@@ -836,6 +843,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sum_semiseparable_diagonal` | factorization | A diagonal shift changes only the diagonal of a semiseparable matrix. | `Structax.Semiseparable.absorb_diagonal` |
 | `apply_block_semiseparable` | reduction | Apply the block recurrence using associative matrix prefixes. | `Structax.SemiseparableMIMO.affine_prefix` |
 | `apply_semiseparable_diagonal` | reduction | Apply the generators using associative composition of diagonal affine steps. | `Structax.Semiseparable.affine_scan_assoc` |
+| `apply_semiseparable_structured` | reduction | Apply diagonal-minus-low-rank transitions by compact block elimination. | `Structax.SemiseparableMIMO.ut_chunk_transition` |
 | `diagonal_block_semiseparable` | reduction | Flatten the scalar diagonals of the diagonal blocks in time order. | `Structax.SemiseparableMIMO.block_diagonal` |
 | `diagonal_inv_block_semiseparable` | reduction | Only inverses of diagonal blocks contribute to the main inverse diagonal. | `Structax.SemiseparableMIMO.block_inverse_diagonal` |
 | `diagonal_inv_semiseparable` | reduction | Accumulate the squared norms of columns of L⁻¹ with a backward state Gramian. | `Structax.Semiseparable.inverse_diagonal` |
@@ -843,6 +851,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_semiseparable` | reduction | The main diagonal is stored directly. | `Structax.Semiseparable.diagonal` |
 | `logabsdet_semiseparable_triangular` | reduction | The log absolute determinant is the sum of the log absolute pivots. | `Structax.Semiseparable.triangular_det` |
 | `logdet_block_semiseparable` | reduction | A positive block triangle has positive diagonal blocks. | `Structax.SemiseparableMIMO.block_logdet` |
+| `logdet_semiseparable` | reduction | Sum the logarithms of Schur pivots, retaining the original generators. | `Structax.SemiseparableMIMO.logdet_pivots` |
 | `logdet_semiseparable_triangular` | reduction | A Hermitian triangle is diagonal, with log det given by its positive pivots. | `Structax.Semiseparable.triangular_logdet` |
 | `slogdet_block_semiseparable` | reduction | Multiply determinant phases and sum log magnitudes of the diagonal blocks. | `Structax.SemiseparableMIMO.block_determinant` |
 | `slogdet_semiseparable_general` | reduction | The augmented band has the same determinant as its scalar Schur complement. | `Structax.SemiseparableMIMO.orthogonal_determinant` |
@@ -859,6 +868,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_semiseparable` | reduction | Sum the stored diagonal. | `Structax.Semiseparable.trace` |
 | `empty_semiseparable` | rewrite | The unique linear map on the zero-dimensional space is the identity. | `Structax.Semiseparable.empty_eq_identity` |
 | `fuse_semiseparable_bands` | rewrite | Add bands to the diagonal and independent generator states for the two sides. | `Structax.Semiseparable.add_banded` |
+| `hadamard_semiseparable` | rewrite | Kronecker generator spaces multiply corresponding matrix entries. | `Structax.SemiseparableMIMO.hadamard_generators` |
+| `select_semiseparable` | rewrite | Contract transition intervals between strictly ascending selected coordinates. | `Structax.SemiseparableMIMO.subsequence_contraction` |
 
 ## `structax.structures.sparse_direct.analysis`
 
@@ -933,6 +944,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `hermitian_hadamard_toeplitz` | fact | Entrywise products of Hermitian lag matrices remain Hermitian. | `Matrix.IsHermitian.hadamard` |
+| `positive_hadamard_toeplitz` | fact | The Schur product of two positive definite matrices is positive definite. | `Structax.BlockToeplitz.hadamard_posDef` |
+| `semidefinite_hadamard_toeplitz` | fact | The Schur product of two positive semidefinite matrices is positive semidefinite. | `Structax.BlockToeplitz.hadamard_posSemidef` |
+| `symmetric_hadamard_toeplitz` | fact | Entrywise products of symmetric lag matrices remain symmetric. | `Structax.BlockToeplitz.hadamard_symmetric` |
 | `diagonal_grid` | reduction | The diagonal reads the corresponding signed or periodic lag entries. | `Structax.BlockToeplitz.lag_diagonal` |
 | `diagonal_inverse_bccb` | reduction | Each inverse diagonal block is the average of the inverse Fourier blocks. | `Structax.BlockToeplitz.fourier_inverse_diagonal` |
 | `diagonal_inverse_toeplitz` | reduction | Two endpoint solves and linear prefix sums give the main inverse diagonal. | `Structax.BlockToeplitz.inverse_diagonal` |
@@ -950,4 +965,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_inverse_bccb` | reduction | Sum the repeated inverse diagonal blocks. | `Structax.BlockToeplitz.inverse_trace` |
 | `trace_inverse_toeplitz` | reduction | Sum the linear-time Gohberg–Semencul diagonal. | `Structax.BlockToeplitz.inverse_trace` |
 | `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities preserve Fourier blocks. | `Structax.BlockToeplitz.fourier_add` |
+| `hadamard_grid` | rewrite | Matching signed or periodic lag grids close under entrywise products. | `Structax.BlockToeplitz.hadamard_lags` |
+| `hadamard_toeplitz` | rewrite | Multiply the oriented first columns and rows without forming either matrix. | `Structax.BlockToeplitz.hadamard_toeplitz` |
 | `multiply_bccb` | rewrite | Matching periodic grids multiply their Fourier blocks in order. | `Structax.BlockToeplitz.fourier_product` |

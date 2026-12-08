@@ -223,7 +223,8 @@ cannot answer  logdet(K)
   at       K
   missing  eigh: forming the matrix needs 90000 entries; the limit is 4800
            logdet_lowrank_update [update K.terms[0]]: the update needs a positive definite base
-  options  limits=sx.Limits(form=90000)
+  options  wrap positive scalar weights with sx.positive(s)
+           limits=sx.Limits(form=90000)
            sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...
 ```
 

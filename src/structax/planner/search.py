@@ -518,7 +518,7 @@ class _Search:
         seen = set()
         with self.builder() as initial:
             start = self._saved_form(operator)
-        queue = deque([(start, (), tuple(initial.body))])
+        queue = deque([(start, (), tuple(initial.body), start is not operator)])
         if self.saved_forms:
             inverse = isinstance(start, Inverse)
             source = start.operand if inverse else start
@@ -528,9 +528,9 @@ class _Search:
                     other = self._guarded_form(form, status)
                     if inverse:
                         other = inv(other)
-                queue.append((other, (), tuple(stored.body)))
+                queue.append((other, (), tuple(stored.body), True))
         while queue:
-            current, rewrites, prefix = queue.popleft()
+            current, rewrites, prefix, from_saved_form = queue.popleft()
             if rewrites:
                 if not seen:
                     seen.add(operand(start, self.backend))
@@ -538,7 +538,7 @@ class _Search:
                 if key in seen:
                     continue
                 seen.add(key)
-            yield current, rewrites, prefix
+            yield current, rewrites, prefix, from_saved_form
             targets = [(current, False)]
             if isinstance(current, Inverse):
                 targets.append((current.operand, True))
@@ -556,7 +556,9 @@ class _Search:
                                     arrays = operand(rewritten, self.backend).values
                                     body, _ = live((*prefix, *branch.body), arrays)
                                     step = RewriteStep(rule, label, value, subject, other, index)
-                                    queue.append((rewritten, (*rewrites, step), body))
+                                    queue.append(
+                                        (rewritten, (*rewrites, step), body, from_saved_form)
+                                    )
                             except Unsupported as exc:
                                 if label is None:
                                     raise
@@ -689,7 +691,7 @@ class _Search:
         if form.element is not None:
             yield from self._mapped_form(goal, original)
             return
-        for operator, rewrites, prefix in self._expressions(goal, original):
+        for operator, rewrites, prefix, _ in self._expressions(goal, original):
             if self.saved_forms and form.parts(operator) is not None:
                 with self.builder() as stored:
                     result = (
@@ -831,8 +833,17 @@ class _Search:
             lsq = isinstance(query, LeastSquares)
             a = query.operator if lsq else operators.coefficient(query.operator)
             if a is None or not any(
-                type(part).matvec is Operator.matvec
-                and type(part).apply_parts is Operator.apply_parts
+                (
+                    type(part).matvec is Operator.matvec
+                    and type(part).apply_parts is Operator.apply_parts
+                )
+                or (
+                    isinstance(part, operators.Hadamard)
+                    and not (
+                        isinstance(part.left, operators.Dense)
+                        and isinstance(part.right, operators.Dense)
+                    )
+                )
                 for part in operators.operators_in(a)
             ):
                 continue
@@ -889,7 +900,16 @@ class _Search:
             else None
         )
 
-        def trials(rule, current, rewrites=(), prefix=(), holes=(), factory=None):
+        def trials(
+            rule,
+            current,
+            rewrites=(),
+            prefix=(),
+            holes=(),
+            factory=None,
+            *,
+            from_saved_form=False,
+        ):
             _, domain = _signature(rule)
             subject = current if isinstance(current, domain) else current.operator
             if not self._matches(rule, subject):
@@ -897,7 +917,9 @@ class _Search:
             args = goal, rule, subject, current, rewrites, params, prefix, holes, factory
             if rule.choices is None:
                 if self._promises(goal, rule, current.operator):
-                    yield from self._trials(*args, settings=settings)
+                    yield from self._trials(
+                        *args, settings=settings, from_saved_form=from_saved_form
+                    )
                 return
             refusals = self.refusals[goal]
             for index, (label, value) in enumerate(self._choices(rule, current.operator)):
@@ -909,6 +931,7 @@ class _Search:
                         choice_index=index,
                         choice=value,
                         settings=settings,
+                        from_saved_form=from_saved_form,
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
 
@@ -960,9 +983,11 @@ class _Search:
                 self.refusals[goal].append(Refusal(goal, None, str(exc)))
                 return
         expressions = (
-            self._expressions(goal, matrix) if query.method is None else ((matrix, (), ()),)
+            self._expressions(goal, matrix)
+            if query.method is None
+            else ((matrix, (), (), False),)
         )
-        for operator, rewrites, prefix in expressions:
+        for operator, rewrites, prefix, from_saved_form in expressions:
             rewritten = replace(query, operator=operator)
             # A reduction may take either the operator or the whole query.
             matching = frozenset(self.rules.reductions_for(type(query), type(operator)))
@@ -978,6 +1003,7 @@ class _Search:
                     (*prefix_builder.body, *prefix),
                     prefix_builder.holes,
                     factory_choice,
+                    from_saved_form=from_saved_form,
                 )
             )
             yield from self._after_rewrites(goal, rewrites, routes)
@@ -1110,6 +1136,7 @@ class _Search:
         choice_index=0,
         choice=None,
         settings=None,
+        from_saved_form=False,
     ):
         operator = query.operator if query is not None else subject
         source = None
@@ -1140,7 +1167,28 @@ class _Search:
                         parts = result if isinstance(result, tuple) else (result,)
                         # An exact integral answer is cast to the floating or complex
                         # dtype its query declares; any other mismatch is a faulty rule.
-                        if len(parts) == len(expected):
+                        if from_saved_form:
+                            rewritten_expected = builder.descriptions(query)
+                            if len(parts) == len(rewritten_expected):
+                                parts = tuple(
+                                    astype(v, dtype=dtype)
+                                    if v.dtype.kind in "biu" and dtype.kind in "fc"
+                                    else v
+                                    for v, (_, dtype) in zip(parts, rewritten_expected, strict=True)
+                                )
+                            actual_rewritten = tuple((v.shape, v.dtype) for v in parts)
+                            if actual_rewritten != rewritten_expected:
+                                raise ValueError(
+                                    f"{rule.name} returned {actual_rewritten}; "
+                                    f"expected {rewritten_expected}"
+                                )
+                            if len(parts) == len(expected):
+                                parts = tuple(
+                                    as_original(v, dtype)
+                                    for v, (_, dtype) in zip(parts, expected, strict=True)
+                                )
+                                result = parts if isinstance(result, tuple) else parts[0]
+                        elif len(parts) == len(expected):
                             parts = tuple(
                                 astype(v, dtype=dtype)
                                 if v.dtype.kind in "biu" and dtype.kind in "fc"
