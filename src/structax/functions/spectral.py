@@ -72,7 +72,7 @@ class Eigenpairs(Query):
     def result(self, properties: frozenset[Property]):
         n = self.operator.shape[0]
         count = n if self.k is None else self.k
-        if self.metric is not None or hermitian in properties:
+        if hermitian in properties:
             return ((count,), real_dtype(self.operator)), (
                 (n, count),
                 working_precision(self.operator),
@@ -115,8 +115,8 @@ def eigenpairs(
     for a full spectrum, with ties in decreasing real and then imaginary order.
     Partial general spectra use magnitude at the requested end, largest by default.
 
-    With a metric M, solve K V = M V Λ with Vᴴ M V = I. Promise Hermiticity
-    of K and positive definiteness of M. Named LOBPCG uses actions of both.
+    With a positive definite metric M, solve K V = M V Λ with unit M-norm
+    columns. Hermitian K gives Vᴴ M V = I and also admits named LOBPCG.
 
     For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
     basis. First derivatives are available for full exact ordinary Hermitian

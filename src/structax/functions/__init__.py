@@ -1,7 +1,8 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
 from ..methods import Arnoldi, LanczosFunction, TaylorExp
-from . import matrix_functions, spectral
+from . import compatible, matrix_functions, pencils, spectral
+from .compatible import compatible_solve
 from .matrix_functions import (
     ChebyshevPolynomial,
     PhiAction,
@@ -17,6 +18,7 @@ from .matrix_functions import (
     tanh,
     taylor_exp_action,
 )
+from .pencils import generalized_schur, pencil_eigenpairs
 from .spectral import (
     Eigenpairs,
     KrylovProjection,
@@ -26,7 +28,7 @@ from .spectral import (
     singular_triplets,
 )
 
-rules = (*matrix_functions.rules, *spectral.rules)
+rules = (*spectral.rules, *matrix_functions.rules, *compatible.rules, *pencils.rules)
 
 __all__ = [
     "Arnoldi",
@@ -39,12 +41,15 @@ __all__ = [
     "TaylorExp",
     "chebyshev_poly",
     "chebyshev_polys",
+    "compatible_solve",
     "cos",
     "cosh",
     "eigenpairs",
+    "generalized_schur",
     "inv_sqrt",
     "krylov_projection",
     "matrix_functions",
+    "pencil_eigenpairs",
     "phi_action",
     "rules",
     "scalar_function",

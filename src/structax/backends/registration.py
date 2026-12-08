@@ -9,6 +9,7 @@ from .displacement import register_displacement
 from .factor_updates import register_factor_updates
 from .hierarchical import register_hierarchical
 from .kron_multi import register_kron_multi
+from .pencils import register_pencils
 from .scans import register_scans
 from .semisep_mimo import register_semisep_mimo
 from .toeplitz import register_toeplitz
@@ -33,6 +34,7 @@ def initialize_kernels(backend, krylov, dtype_of, *, scan):
     backend.kernels["restarted_arnoldi"] = partial(
         krylov.restarted_arnoldi, schur=backend.kernels["schur"]
     )
+    register_pencils(backend)
     register_scans(backend, scan)
     register_displacement(backend, dtype_of)
     register_core_solve(backend, dtype_of)

@@ -9,6 +9,7 @@ public import Structax.BlockBandedDeriv
 public import Structax.BlockToeplitz
 public import Structax.Boundary
 public import Structax.Closure
+public import Structax.CompatibleQZ
 public import Structax.ConditionNumber
 public import Structax.Dense
 public import Structax.Derivatives

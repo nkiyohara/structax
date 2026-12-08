@@ -1,8 +1,7 @@
 """Default rule assembly above the rule and structure layers."""
 
-from ..functions import matrix_functions
+from ..functions import rules as function_rules
 from ..functions.probing import rules as probing_rules
-from ..functions.spectral import rules as spectral_decomposition_rules
 from ..preconditioning import rules as preconditioning_rules
 from ..rules import core_rules
 from ..structures import boundary, semiseparable, tiled
@@ -23,8 +22,7 @@ default_rules = core_rules.extend(
     *lti_ssm_rules,
     *hierarchical_rules,
     *sparse_direct_rules,
-    *spectral_decomposition_rules,
-    *matrix_functions.rules,
+    *function_rules,
     *preconditioning_rules,
     *probing_rules,
     *tiled.rules,

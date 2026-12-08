@@ -1,0 +1,222 @@
+"""Definite metric reductions and homogeneous spectra of general square pencils."""
+
+from dataclasses import dataclass
+
+from .. import checks, kernels
+from ..backends import register_kinds
+from ..ir import ask, check, guard, verify
+from ..kernels.declare import kernel
+from ..operators import Dense, Diagonal, Identity, inv
+from ..properties import hermitian
+from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
+from ..rules import shapes
+from ..rules.core import properties_of, reduction
+from .spectral import (
+    Eigenpairs,
+    _finite,
+    _Pencil,
+    _phase,
+    _positive_metric,
+    eigenpairs,
+    matrix_array,
+)
+
+_QZ = "Moler & Stewart, SIAM J. Numer. Anal. 10 (1973), doi:10.1137/0710024"
+_PROOF = "Structax.CompatibleQZ.pencil"
+
+
+@reduction(
+    Eigenpairs,
+    when=_positive_metric,
+    where=lambda a: hermitian not in properties_of(a.stiffness),
+    forms=lambda a: (shapes.Request(a.metric, shapes.root),) if int(a.shape[0]) else (),
+    proof="Structax.CompatibleQZ.metric",
+)
+def metric_eigenpairs(a: _Pencil, forms, k, which):
+    """Whiten with the structured metric factor, then back-solve for right eigenvectors."""
+    dtype = complex_dtype(a)
+    if not int(a.shape[0]):
+        return kernels.zeros((0,), dtype=dtype), kernels.zeros((0, 0), dtype=dtype)
+    (root,) = shapes.root.parts(forms[0])
+    if isinstance(a.stiffness, Dense):
+        left = ask(solve(root, matrix_array(a.stiffness, working_precision(a))))
+        whitened = Dense(ask(solve(root, left.conj().T)).conj().T)
+    else:
+        inverse = inv(root)
+        whitened = inverse @ a.stiffness @ inverse.H
+    values, w = ask(eigenpairs(whitened, k=k, which=which))
+    values = kernels.astype(values, dtype=dtype)
+    v = ask(solve(root.H, kernels.astype(w, dtype=dtype)))
+    v = v * _phase(v)
+    av, mv = (ask(apply(x, v)) for x in (a.stiffness, a.metric))
+    tol = checks.tolerance(a.shape[0], dtype, c=64)
+    norms = kernels.sum(v.conj() * mv, axis=0)
+    error = checks.backward_error(av, v, mv * values, a.stiffness.norm_bound())
+    valid = (
+        _finite(values, v, mv)
+        & kernels.all(kernels.abs(norms - 1) <= tol)
+        & kernels.all(error <= tol)
+    )
+    statuses = [check(valid)]
+    if isinstance(a.metric, Dense):
+        entries = a.metric.matrix
+        symmetric = kernels.all(
+            kernels.abs(entries - entries.conj().T) <= tol * kernels.max(kernels.abs(entries))
+        )
+        statuses.append(
+            verify(hermitian, a.metric, kernels.where(_finite(entries), symmetric, True))
+        )
+    return guard(values, *statuses), v
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class GeneralizedSchur(Query):
+    def result(self, properties):
+        return ((self.operator.shape, complex_dtype(self.operator)),) * 4
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class PencilEigenpairs(Query):
+    def result(self, properties):
+        a = self.operator
+        return ((2, a.shape[0]), complex_dtype(a)), (a.shape, complex_dtype(a))
+
+
+def _pencil(a, b):
+    is_square(a)
+    if a.shape != b.shape:
+        raise ValueError("both pencil members must have the same square shape")
+    return _Pencil(a, b)
+
+
+def generalized_schur(a, b):
+    """Return complex triangular S, T and unitary Q, Z with A=Q S Zᴴ, B=Q T Zᴴ.
+
+    Uses SciPy LAPACK on CPU, a JAX host callback, or eager CPU PyTorch.
+    """
+    return GeneralizedSchur(operator=_pencil(a, b))
+
+
+def pencil_eigenpairs(a, b):
+    """Return ((alpha, beta), V) in LAPACK order with unit right eigenvectors.
+
+    The first result has shape (2, n). Its columns satisfy β A v = α B v.
+    β=0 represents infinity and (0,0) is unresolved. Uses the same CPU
+    boundary as generalized_schur. Neither query supplies QZ derivatives.
+    """
+    return PencilEigenpairs(operator=_pencil(a, b))
+
+
+@kernel(
+    result=lambda a, b: (*((a.shape, "complex"),) * 4, ((), "index")),
+    flops=lambda a, b: 60 * a.shape[0] ** 3,
+    memory=lambda a, b: 12 * a.shape[0] ** 2 + 1,
+    kind="factorization",
+)
+def qz(a, b):
+    """Complex generalized Schur decomposition and LAPACK status."""
+
+
+@kernel(
+    result=lambda s, t: (((2, s.shape[0]), "complex"), (s.shape, "complex"), ((), "index")),
+    flops=lambda s, t: 20 * s.shape[0] ** 3,
+    memory=lambda s, t: 6 * s.shape[0] ** 2 + 4 * s.shape[0] + 1,
+    kind="factorization",
+)
+def pencil_vectors(s, t):
+    """Right eigenvectors and homogeneous values of the triangular pair."""
+
+
+@reduction(
+    GeneralizedSchur,
+    forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.stiffness, a.metric)),
+    proof=_PROOF,
+    reference=_QZ,
+)
+def dense_qz(a: _Pencil, forms):
+    """Check both QZ reconstructions, triangularity and both unitary bases."""
+    dtype = complex_dtype(a)
+    s, t, q, z, status = qz(*(matrix_array(x, dtype) for x in forms))
+    valid = _finite(s, t, q, z)
+    if int(a.shape[0]):
+        tol = checks.tolerance(a.shape[0], dtype, c=64)
+        eye = kernels.eye(n=a.shape[0], dtype=dtype)
+        for base in (q, z):
+            valid = valid & kernels.all(kernels.abs(base.conj().T @ base - eye) <= tol)
+        for op, core in ((a.stiffness, s), (a.metric, t)):
+            az = ask(apply(op, z))
+            scale = kernels.max(kernels.abs(az))
+            target = q @ core
+            valid = (
+                valid & _finite(az, target) & kernels.all(kernels.abs(az - target) <= tol * scale)
+            )
+            valid = valid & kernels.all(kernels.eq(kernels.tril(core, k=-1), 0))
+    return guard(s, status, check(valid)), t, q, z
+
+
+@reduction(
+    PencilEigenpairs,
+    where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.stiffness, a.metric)),
+    proof=_PROOF,
+)
+def diagonal_pencil_eigenpairs(a: _Pencil):
+    """The stored homogeneous diagonal pairs already have coordinate eigenvectors."""
+    dtype = complex_dtype(a)
+    alpha, beta = (kernels.astype(ask(diagonal(op)), dtype=dtype) for op in (a.stiffness, a.metric))
+    pairs = kernels.concatenate((alpha[None, :], beta[None, :]))
+    valid = _finite(pairs) & kernels.all(
+        kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True)
+    )
+    return guard(pairs, check(valid)), kernels.eye(n=a.shape[0], dtype=dtype)
+
+
+@reduction(PencilEigenpairs, proof=_PROOF, reference=_QZ)
+def homogeneous_eigenpairs(a: _Pencil):
+    """Check β A v − α B v on the original operators, including infinite roots."""
+    s, t, _, z = ask(GeneralizedSchur(operator=a))
+    pairs, w, status = pencil_vectors(s, t)
+    v = z @ w
+    v = v * _phase(v)
+    valid = _finite(pairs, v)
+    if int(a.shape[0]):
+        alpha, beta = pairs[0], pairs[1]
+        # Separate binary scales for A, B, alpha and beta. Compare both
+        # products in common units without forming either potentially huge product.
+        av, bv = (ask(apply(x, v)) for x in (a.stiffness, a.metric))
+        tol = checks.tolerance(a.shape[0], v.dtype, c=64)
+        size_s, size_t = (kernels.max(kernels.component_abs(core)) for core in (s, t))
+        # An unresolved common zero in the Schur diagonals makes the spectrum
+        # ambiguous, even if roundoff moves (0, 0) to two tiny nonzero numbers.
+        small_s = kernels.component_abs(kernels.diagonal(s)) <= tol * size_s
+        resolvable = kernels.where(
+            small_s, kernels.component_abs(kernels.diagonal(t)) > tol * size_t, True
+        )
+        valid = valid & kernels.all(resolvable)
+        ea, eb = kernels.frexp(size_s)[1], kernels.frexp(size_t)[1]
+        pa = kernels.frexp(kernels.component_abs(alpha))[1]
+        pb = kernels.frexp(kernels.component_abs(beta))[1]
+        left, right = ea + pb, eb + pa
+        common = kernels.where(
+            kernels.eq(beta, 0),
+            right,
+            kernels.where(kernels.eq(alpha, 0), left, kernels.maximum(left, right)),
+        )
+        lhs = kernels.ldexp(
+            kernels.ldexp(av, -ea) * kernels.ldexp(beta, -pb),
+            kernels.where(kernels.eq(beta, 0), 0, left - common),
+        )
+        rhs = kernels.ldexp(
+            kernels.ldexp(bv, -eb) * kernels.ldexp(alpha, -pa),
+            kernels.where(kernels.eq(alpha, 0), 0, right - common),
+        )
+        valid = valid & kernels.all(
+            kernels.ne(kernels.maximum(kernels.abs(alpha), kernels.abs(beta)), 0)
+        )
+        valid = valid & kernels.all(checks.column_norm(lhs - rhs) <= tol)
+        valid = valid & kernels.all(kernels.abs(checks.column_norm(v) - 1) <= tol)
+    return guard(pairs, status, check(valid)), v
+
+
+rules = (metric_eigenpairs, dense_qz, diagonal_pencil_eigenpairs, homogeneous_eigenpairs)
+
+register_kinds()
