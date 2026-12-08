@@ -112,6 +112,18 @@ def blocks(path: Path):
     text = path.read_text(encoding="utf-8")
     parsed = _parse(text)
     if text.startswith(GENERATED):
+        if any(b.tab is not None for b in parsed):
+            # Tabbed notebook: untabbed prelude + per-tab shared namespaces.
+            prelude: list[tuple[str, str | None]] = []
+            by_tab: dict[str, list[tuple[str, str | None]]] = {}
+            for b in parsed:
+                if b.tab is None:
+                    prelude.append((b.code, b.output))
+                else:
+                    by_tab.setdefault(b.tab, list(prelude)).append((b.code, b.output))
+            for tab_name, segs in by_tab.items():
+                yield pytest.param(path, tuple(segs), id=f"{path.stem}-notebook{_slug(tab_name)}")
+            return
         segments = tuple((b.code, b.output) for b in parsed)
         yield pytest.param(path, segments, id=f"{path.stem}-notebook")
         return

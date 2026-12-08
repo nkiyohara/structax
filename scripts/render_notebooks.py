@@ -55,6 +55,8 @@ BRANCH = "main"
 
 CELL = re.compile(r"^# %%(?P<rest>.*)$")
 TAGS = re.compile(r"tags=\[(?P<tags>[^\]]*)\]")
+TAB = re.compile(r'tab="([^"]+)"')
+CHECK = re.compile(r'check="([^"]+)"')
 MAGIC = re.compile(r"^# (?=[!%])")
 GENERATED = "<!-- generated-from: notebooks/{slug}.py -->"
 
@@ -64,6 +66,8 @@ class Cell:
     kind: str  # "markdown" or "code"
     source: str
     tags: tuple[str, ...] = ()
+    tab: str | None = None
+    check: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,14 +119,14 @@ def parse(path: Path) -> Notebook:
     missing = {"title", "description", "category"} - set(meta)
     if missing:
         raise ValueError(f"{path.name}: the header has no {', '.join(sorted(missing))}")
-    cells, kind, tags, body = [], None, (), []
+    cells, kind, tags, tab, check_title, body = [], None, (), None, None, []
 
     def close():
         text = "\n".join(body).strip("\n")
         if kind is not None and text:
             if kind == "markdown":
                 text = "\n".join(_uncomment(line, path) for line in text.split("\n"))
-            cells.append(Cell(kind, text, tags))
+            cells.append(Cell(kind, text, tags, tab, check_title))
 
     for line in lines:
         if match := CELL.match(line):
@@ -131,6 +135,10 @@ def parse(path: Path) -> Notebook:
             kind = "markdown" if "[markdown]" in rest else "code"
             found = TAGS.search(rest)
             tags = tuple(re.findall(r'"([^"]+)"', found["tags"])) if found else ()
+            tab_match = TAB.search(rest)
+            tab = tab_match[1] if tab_match else None
+            check_match = CHECK.search(rest)
+            check_title = check_match[1] if check_match else None
             body = []
         elif kind is not None:
             body.append(line)
@@ -159,7 +167,8 @@ def execute(notebook: Notebook) -> list[list[dict]]:
         import svgplot
     finally:
         sys.path.remove(str(NOTEBOOKS))
-    namespace = {"__name__": "__main__"}
+    base_ns = {"__name__": "__main__"}
+    tab_ns: dict[str, dict] = {}
     sys.modules[HELPER] = svgplot
     outputs = []
     with contextlib.chdir(ROOT):
@@ -167,11 +176,20 @@ def execute(notebook: Notebook) -> list[list[dict]]:
             if cell.kind != "code" or "colab-only" in cell.tags:
                 outputs.append([])
                 continue
+            if cell.tab is None:
+                if "figure" in cell.tags and tab_ns:
+                    ns = {**base_ns, **tab_ns[next(iter(tab_ns))]}
+                else:
+                    ns = base_ns
+            else:
+                if cell.tab not in tab_ns:
+                    tab_ns[cell.tab] = dict(base_ns)
+                ns = tab_ns[cell.tab]
             printed = io.StringIO()
             svgplot.SHOWN.clear()
             with contextlib.redirect_stdout(printed):
                 code = compile(cell.source, f"{notebook.slug}.py:cell-{index}", "exec")
-                exec(code, namespace)
+                exec(code, ns)
             cell_outputs = []
             if text := printed.getvalue():
                 cell_outputs.append(
@@ -220,7 +238,7 @@ import sys
 import urllib.request
 
 if importlib.util.find_spec("structax") is None:
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "structax>=0.2"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "{package}"], check=True)
 if importlib.util.find_spec("svgplot") is None and not pathlib.Path("svgplot.py").exists():
     urllib.request.urlretrieve(
         "https://raw.githubusercontent.com/{repository}/{branch}/notebooks/svgplot.py",
@@ -231,12 +249,22 @@ if importlib.util.find_spec("svgplot") is None and not pathlib.Path("svgplot.py"
 def notebook_cells(notebook: Notebook) -> list[tuple[Cell, bool]]:
     """The cells of the `.ipynb`, each with whether it has a counterpart in the source."""
     title = Cell("markdown", f"# {notebook.title}\n\n{notebook.meta['description']}")
-    setup = Cell("code", SETUP.format(repository=REPOSITORY, branch=BRANCH), ("colab-only",))
+    extras = notebook.meta.get("extras", "").strip()
+    package = f"structax[{extras}]>=0.2" if extras else "structax>=0.2"
+    setup = Cell(
+        "code",
+        SETUP.format(repository=REPOSITORY, branch=BRANCH, package=package),
+        ("colab-only",),
+    )
     cells = [(title, False), (setup, False)]
+    prev_tab: str | None = None
     for cell in notebook.cells:
         if "colab-only" in cell.tags:
             source = "\n".join(MAGIC.sub("", line) for line in cell.source.split("\n"))
-            cell = Cell(cell.kind, source, cell.tags)
+            cell = Cell(cell.kind, source, cell.tags, cell.tab, cell.check)
+        if cell.tab is not None and cell.tab != prev_tab:
+            cells.append((Cell("markdown", f"### {cell.tab}"), False))
+        prev_tab = cell.tab
         cells.append((cell, True))
     return cells
 
@@ -295,6 +323,10 @@ def figure_paths(name: str) -> dict[str, Path]:
     return {scheme: FIGURES / f"{name}-{scheme}.svg" for scheme in ("light", "dark")}
 
 
+def _indent(block: str, prefix: str) -> str:
+    return "\n".join(f"{prefix}{line}" if line else "" for line in block.split("\n"))
+
+
 def to_markdown(notebook: Notebook, outputs: list[list[dict]]) -> str:
     """The site page: title, links to Colab and the `.ipynb`, prose, code and outputs."""
     parts = [
@@ -311,27 +343,41 @@ def to_markdown(notebook: Notebook, outputs: list[list[dict]]) -> str:
         "",
         "</div>",
     ]
+    current_tab: str | None = None
     for cell, cell_outputs in zip(notebook.cells, outputs):
         if "colab-only" in cell.tags:
             continue
+        if cell.tab != current_tab:
+            current_tab = cell.tab
+            if current_tab is not None:
+                parts += ["", f'=== "{current_tab}"']
+        prefix = "    " if current_tab is not None else ""
         if cell.kind == "markdown":
-            parts += ["", cell.source]
+            parts += ["", _indent(cell.source, prefix) if prefix else cell.source]
             continue
+        inner_parts: list[str] = []
         if "figure" not in cell.tags:
-            parts += ["", "```python", cell.source, "```"]
+            inner_parts += ["```python", cell.source, "```"]
         text = "".join("".join(o["text"]) for o in cell_outputs if o["output_type"] == "stream")
         if text and "figure" not in cell.tags:
-            parts += ["", "```text", text.rstrip("\n"), "```"]
+            inner_parts += ["", "```text", text.rstrip("\n"), "```"]
         for output in cell_outputs:
             if output["output_type"] != "display_data":
                 continue
             name = output["metadata"]["structax"]["figure"]
             alt = _alt("".join(output["data"]["image/svg+xml"]), name)
-            parts += [
-                "",
+            if inner_parts:
+                inner_parts.append("")
+            inner_parts += [
                 f"![{alt}](../figures/examples/{name}-light.svg#only-light)",
                 f"![{alt}](../figures/examples/{name}-dark.svg#only-dark)",
             ]
+        if not inner_parts:
+            continue
+        rendered = "\n".join(inner_parts)
+        if cell.check is not None:
+            rendered = f'??? success "{cell.check}"\n\n{_indent(rendered, "    ")}'
+        parts += ["", _indent(rendered, prefix) if prefix else rendered]
     return "\n".join(parts) + "\n"
 
 
