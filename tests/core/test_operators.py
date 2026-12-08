@@ -1358,6 +1358,7 @@ def test_bound_availability_for_every_operator_kind():
             stx.analyze_sparse_qr(stx.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3))),
         ),
         stx.fourier(3),
+        stx.axis_permutation((2, 3), (1, 0)),
         stx.sine(3),
         stx.cosine(3),
         stx.reflective_tridiagonal(3),
