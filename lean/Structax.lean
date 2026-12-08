@@ -47,6 +47,7 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.TensorOps
 public import Structax.TensorTrain
 public import Structax.Tiled
 public import Structax.Toeplitz
