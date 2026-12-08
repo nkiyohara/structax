@@ -37,6 +37,7 @@ from .api import (
 from .backends import register_kinds, use_backend
 from .diagnostics import StructureReport, diagnose_structure
 from .errors import NumericalError, PlanningError, SearchBudgetExceeded, StructaxError, Unsupported
+from .functions.compatible import compatible_solve
 from .functions.matrix_functions import (
     chebyshev_poly,
     chebyshev_polys,
@@ -49,6 +50,7 @@ from .functions.matrix_functions import (
     sinh,
     tanh,
 )
+from .functions.pencils import generalized_schur, pencil_eigenpairs
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .limits import Limits, TargetProfile
 from .methods import (
@@ -390,6 +392,9 @@ __all__ = [
     "slogdet",
     "eigvals",
     "eigenpairs",
+    "compatible_solve",
+    "generalized_schur",
+    "pencil_eigenpairs",
     "krylov_projection",
     "singular_triplets",
     "chebyshev_poly",
