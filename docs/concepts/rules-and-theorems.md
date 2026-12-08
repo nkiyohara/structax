@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 642 default rules, each one fact of numerical linear algebra,
+Structax has 666 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 629 cite one of the
-462 theorems in the Structax library under `lean/`, and 13 cite
+row of this page. Each rule cites a Lean 4 theorem: 652 cite one of the
+469 theorems in the Structax library under `lean/`, and 14 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -12,11 +12,11 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `rewrite` | 28 | Offers an equal expression to choose from |
-| `factorization` | 109 | Computes an equal operator of a named form |
-| `reduction` | 347 | Answers a query from smaller queries |
+| `factorization` | 110 | Computes an equal operator of a named form |
+| `reduction` | 350 | Answers a query from smaller queries |
 | `fact` | 66 | Infers a property |
-| `derivative` | 47 | Gives the cotangent of a query |
-| `tangent` | 45 | Gives the tangent of a query |
+| `derivative` | 57 | Gives the cotangent of a query |
+| `tangent` | 55 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -26,6 +26,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.AlgebraExtra` | 5 |
 | `Structax.BandedSpectral` | 12 |
 | `Structax.BlockBanded` | 21 |
+| `Structax.BlockBandedDeriv` | 4 |
 | `Structax.BlockToeplitz` | 21 |
 | `Structax.Boundary` | 2 |
 | `Structax.Closure` | 61 |
@@ -34,7 +35,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Derivatives` | 19 |
 | `Structax.Diagonal` | 1 |
 | `Structax.Displacement` | 8 |
-| `Structax.Estimators` | 3 |
+| `Structax.Estimators` | 4 |
 | `Structax.FactorUpdates` | 3 |
 | `Structax.Functions` | 12 |
 | `Structax.Hierarchical` | 6 |
@@ -60,6 +61,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Sparse` | 20 |
 | `Structax.SparseQR` | 3 |
 | `Structax.Spectral` | 18 |
+| `Structax.SpectralDeriv` | 2 |
 | `Structax.SpectralExtra` | 15 |
 | `Structax.Structured` | 26 |
 | `Structax.TensorTrain` | 5 |
@@ -98,6 +100,14 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `matrix_function_eigen` | reduction | Answer in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
 | `matrix_function_schur` | reduction | Evaluate f(A) in complex triangular Schur form. | `Structax.Functions.schur_parlett` |
 
+## `structax.functions.matrix_functions.kronecker`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `power_kronecker_pullback` | derivative | Differentiate the small factors and transpose their tensor product rule. | `Structax.SpectralDeriv.power_kronecker` |
+| `power_kronecker` | reduction | A real power of positive definite tensor factors is the tensor of their powers. | `Structax.SpectralDeriv.power_kronecker` |
+| `power_kronecker_tangent` | tangent | Differentiate each power on its own axis, then apply the tensor product rule. | `Structax.SpectralDeriv.power_kronecker` |
+
 ## `structax.functions.matrix_functions.krylov`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -108,6 +118,17 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `lanczos_positive_domain` | fact | A compression of a positive definite operand has positive eigenvalues. | `Structax.Functions.lanczos_positive_domain` |
 | `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
 | `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
+
+## `structax.functions.matrix_functions.sparse_contractions`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sparse_logabsdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
+| `sparse_slogdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logabsdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
+| `sparse_slogdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
 
 ## `structax.functions.matrix_functions.taylor`
 
@@ -332,6 +353,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `updated_cholesky` | factorization | A saved root plus a Hermitian low-rank term has an updated root when every pivot holds. | `Structax.FactorUpdates.cholesky_update` |
 | `updated_qr` | factorization | A saved thin QR plus a low-rank term has a thin QR obtained by Givens rotations. | `Structax.FactorUpdates.qr_update` |
 | `banded_qr_lstsq` | reduction | An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b. | `Structax.FactorUpdates.banded_qr_lstsq` |
+| `matrix_triangular` | reduction | Read a stored triangle, including its orientation and unit diagonal. | `Matrix.ext_iff` |
 
 ## `structax.rules.factorizations`
 
@@ -499,7 +521,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_minres` | reduction | A⁻¹ b by MINRES with a positive definite preconditioner and a true residual check. | `Structax.Krylov.minres_rotation` |
 | `trace_hutchinson` | reduction | tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over the probes. | `Structax.Estimators.trace_hutchinson` |
 | `trace_hutchpp` | reduction | tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the range of A S, with S a third of the probes; the first term is exact and the second is Hutchinson's estimate from another third. | `Structax.Estimators.control_variate` |
-| `trace_xtrace` | reduction | Estimate tr A from exchangeable leave-one-out range projectors. | `Structax.Estimators.control_variate` |
+| `trace_xtrace` | reduction | Estimate tr A from exchangeable leave-one-out range projectors. | `Structax.Estimators.projected_trace` |
 
 ## `structax.rules.norms`
 
@@ -738,6 +760,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `unitary_adjoint_pair` | fact | A unitary and its adjoint are inverse factors. | `Structax.AlgebraExtra.unitary_cancel` |
 | `cancel_unitary` | factorization | A unitary times its adjoint is the identity. | `Structax.AlgebraExtra.unitary_cancel` |
 | `factor_shared_unitary_basis` | factorization | Multiply the diagonal cores of products and shift them by wI in the same basis. | `Structax.AlgebraExtra.unitary_shift` |
+| `factor_transform_algebra` | factorization | Compose fixed unitary spectral diagonals, including identity shifts. | `Structax.AlgebraExtra.unitary_shift` |
 | `apply_product_with_unitary_pair` | reduction | An adjacent unitary pair in a product acts as identity. | `Structax.AlgebraExtra.unitary_cancel` |
 | `apply_unitary_cancellation` | reduction | U Uᴴ and Uᴴ U both act as identity for square unitary U. | `Structax.AlgebraExtra.unitary_cancel` |
 
@@ -746,6 +769,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `inverse_blocks_pullback` | derivative | Transpose the selected inverse equation using adjoint block solves. | `Structax.BandedSpectral.selected_variation` |
+| `logabsdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
+| `logdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_logdet` |
+| `slogdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
 | `banded_qr` | factorization | Eliminate subdiagonals with local rotations, keeping upper-band fill only. | `Structax.BlockBanded.banded_qr` |
 | `block_closure_form` | factorization | An exact block closure inherits every factorization of the resulting operator. | `Structax.Structured.through_combined_leaf` |
 | `block_tridiagonal_cholesky` | factorization | Eliminate one block at a time to factor A = L Lᴴ, with bidiagonal L. | `Structax.BlockBanded.cholesky` |
@@ -781,6 +807,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_block_bidiagonal` | reduction | The trace of a block triangle sums the traces of its diagonal blocks. | `Structax.BlockBanded.bidiagonal_trace` |
 | `empty_block_banded` | rewrite | The empty square map is the identity. | `Structax.Semiseparable.empty_eq_identity` |
 | `inverse_blocks_tangent` | tangent | Differentiate A X = E on each requested block column. | `Structax.BandedSpectral.selected_variation` |
+| `logabsdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
+| `logdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_logdet` |
+| `slogdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
 
 ## `structax.structures.boundary`
 
@@ -788,6 +817,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `boundary_convolution_eigen` | factorization | An axis-even stencil acts diagonally on its cosine or sine modes. | `Structax.Boundary.spectral_form` |
 | `diagonal_boundary_sandwich` | reduction | Apply squared sine/cosine basis entries by FFTs to the spectral diagonal. | `Structax.Boundary.diagonal_sandwich` |
+| `diagonal_transform_sandwich` | reduction | Contract squared moduli of mixed Fourier, sine and cosine tensor modes. | `Structax.SpectralDeriv.diagonal_sandwich` |
 
 ## `structax.structures.displacement.rules`
 
@@ -847,7 +877,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `logabsdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 | `logdet_semiseparable_pullback` | derivative | Pair generator variations with two linear-time Schur/adjoint sweeps. | `Structax.SemiseparableMIMO.logdet_derivative` |
+| `logdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_logdet` |
+| `slogdet_semiseparable_triangular_pullback` | derivative | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 | `mirrored_semiseparable_is_hermitian` | fact | A real diagonal and adjoint strict triangles give a Hermitian matrix. | `Structax.Semiseparable.hermitian_of_mirrored` |
 | `cholesky_semiseparable` | factorization | Compute L Lᴴ by carrying the rank-sized Gram matrix of the eliminated columns. | `Structax.Semiseparable.cholesky` |
 | `combine_semiseparable_generators` | factorization | Direct-sum weighted generator spaces, absorbing low-rank updates on both sides. | `Structax.SemiseparableMIMO.generator_sum` |
@@ -884,6 +917,9 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `fuse_semiseparable_bands` | rewrite | Add bands to the diagonal and independent generator states for the two sides. | `Structax.Semiseparable.add_banded` |
 | `hadamard_semiseparable` | rewrite | Kronecker generator spaces multiply corresponding matrix entries. | `Structax.SemiseparableMIMO.hadamard_generators` |
 | `select_semiseparable` | rewrite | Contract transition intervals between strictly ascending selected coordinates. | `Structax.SemiseparableMIMO.subsequence_contraction` |
+| `logabsdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
+| `logdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_logdet` |
+| `slogdet_semiseparable_triangular_tangent` | tangent | Contract the determinant variation on the stored diagonal. | `Structax.BlockBandedDeriv.triangular_slogdet` |
 
 ## `structax.structures.sparse_direct.analysis`
 
