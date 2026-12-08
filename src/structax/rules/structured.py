@@ -112,8 +112,9 @@ def _circulant_values(a):
     values = a.spectrum()
     if hermitian in properties_of(a):
         column = a.column
-        holds = kernels.eq(kernels.imag(column[0]), 0) & kernels.all(
-            kernels.eq(column[1:], kernels.conj(kernels.flip(column[1:])))
+        threshold = tolerance(a.shape[0], column.dtype) * kernels.max(kernels.abs(column))
+        holds = (kernels.abs(kernels.imag(column[0])) <= threshold) & kernels.all(
+            kernels.abs(column[1:] - kernels.conj(kernels.flip(column[1:]))) <= threshold
         )
         values = guard(kernels.real(values), verify(hermitian, a, holds))
     return values

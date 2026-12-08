@@ -24,6 +24,7 @@ from . import shapes
 from .closure_parts import Array
 from .core import reduction
 from .factorizations import _diagonal_root, _diagonal_values
+from .facts import positive_weights
 from .forwarding import as_original
 
 
@@ -92,7 +93,7 @@ def sample_congruent(a: Product, key: Array, count: int | None) -> Array:
     return ask(apply(basis, _subsample(middle, key, count, working_precision(a))))
 
 
-@reduction(Sample, where=shapes.positive_literal_weights, proof="Structax.Closure.sample_sum")
+@reduction(Sample, where=positive_weights, proof="Structax.Closure.sample_sum")
 def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
     """Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from
     N(0, Aᵢ) and the weights are positive. Each term draws from its own key, split from
@@ -104,7 +105,8 @@ def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
     return reduce(
         add,
         (
-            sqrt(weight.real) * _subsample(term, subkey, count, dtype)
+            (kernels.sqrt(weight) if hasattr(weight, "dtype") else sqrt(weight.real))
+            * _subsample(term, subkey, count, dtype)
             for weight, term, subkey in zip(a.weights, a.terms, keys, strict=True)
         ),
     )
