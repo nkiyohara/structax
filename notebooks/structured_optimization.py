@@ -26,8 +26,9 @@
 # ([Operators](../reference/operators.md)), and `stx.causal_ssm` with
 # `stx.state_response` ([Structured families](../reference/structures.md)).
 #
-# The sizes are kept small so that the notebook runs quickly on a CPU. In Colab, a GPU
-# runtime runs the same cells unchanged, with larger matrices and longer sequences.
+# **Hardware:** CPU. A GPU is optional: the sizes are kept small so that the notebook
+# runs quickly on a CPU, and in Colab a GPU runtime runs the same cells unchanged with
+# larger matrices and longer sequences.
 
 # %%
 import jax

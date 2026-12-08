@@ -27,6 +27,11 @@ of a dense kernel matrix, for any spacing of the times. This notebook builds tha
 model, checks every answer against the dense Gaussian process, and differentiates
 through it.
 
+Each call below is wrapped in `jax.jit`, so that it compiles once into one program;
+without it the same code runs eagerly, one operation at a time.
+
+**Hardware:** CPU. A GPU is optional, for longer series.
+
 **You'll use:** `stx.van_loan_step` and `structax.state_space.LinearGaussianSSM`
 with its `filter`, `smooth`, `log_likelihood`, `sample` and `bridge`
 ([State-space models](../reference/state_space.md)).
@@ -108,8 +113,8 @@ def model(length, variance=1.0, grid=times):
     )
 
 
-ssm = model(length=0.6)
-states, y = ssm.sample(jax.random.key(3)).value
+ssm = jax.jit(model)(0.6)
+states, y = jax.jit(ssm.sample)(jax.random.key(3)).value
 observed = ~((times > 5.0) & (times < 6.5))
 print("states:", states.shape, "| observations:", y.shape, "| observed:", int(observed.sum()))
 ```
@@ -125,13 +130,12 @@ associatively, so a parallel scan evaluates the same filter in $O(\log T)$ depth
 (Särkkä and García-Fernández, 2021). The two agree to rounding, and both give the
 marginal likelihood of the observations.
 The depth matters on parallel hardware: in Colab, a GPU runtime runs the same cells
-unchanged, and lets the parallel filter take much longer series than the 160 times
-used here.
+unchanged and lets the parallel filter take much longer series than these 160 times.
 
 ```python
 mask = jnp.asarray(observed)
-sequential = ssm.filter(y, mask=mask)
-parallel = ssm.filter(y, mask=mask, parallel=True)
+sequential = jax.jit(lambda y: ssm.filter(y, mask=mask))(y)
+parallel = jax.jit(lambda y: ssm.filter(y, mask=mask, parallel=True))(y)
 print("statuses:", sequential.status_name, parallel.status_name)
 gap = jnp.abs(sequential.value.mean - parallel.value.mean).max()
 print("filtered means agree to 1e-10:", bool(gap < 1e-10))
@@ -153,7 +157,7 @@ the likelihood. The dense Gaussian process gives the same posterior from the
 $T \times T$ kernel matrix: $\mu = K_{*o}(K_{oo} + \sigma_n^2 I)^{-1} y_o$.
 
 ```python
-smoothed = ssm.smooth(y, mask=mask)
+smoothed = jax.jit(lambda y: ssm.smooth(y, mask=mask))(y)
 posterior = smoothed.value
 mean, variance = posterior.mean[:, 0], posterior.covariances[:, 0, 0]
 
@@ -211,7 +215,7 @@ def dense_log_likelihood(params):
 
 
 params = jnp.log(jnp.array([0.6, 1.0]))
-gradient = jax.grad(log_likelihood)(params)
+gradient = jax.jit(jax.grad(log_likelihood))(params)
 reference = jax.grad(dense_log_likelihood)(params)
 print("gradient matches the dense GP to 1e-8:", bool(jnp.abs(gradient - reference).max() < 1e-8))
 ```
@@ -254,7 +258,8 @@ for $t_i \ge t_j$, on the two end states.
 ```python
 start, end = jnp.array([-1.0, 0.0]), jnp.array([1.5, 0.0])
 short = times[:50]
-bridged = model(length=0.6, grid=short).bridge(start, end, key=jax.random.key(11), count=4)
+pinned = model(length=0.6, grid=short)
+bridged = jax.jit(lambda a, b: pinned.bridge(a, b, key=jax.random.key(11), count=4))(start, end)
 bridge = bridged.value
 print("status:", bridged.status_name, "| draws:", bridge.samples.shape)
 
