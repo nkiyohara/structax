@@ -206,7 +206,7 @@ from .structures.block_banded import (
 )
 from .structures.displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
 from .structures.hierarchical import hodlr, hodlr_compress, hss, hss_compress
-from .structures.lti_ssm import bilinear_step, lti_ssm, zoh_step
+from .structures.lti_ssm import bilinear_step, lti_ssm, van_loan_step, zoh_step
 from .structures.semiseparable import (
     block_causal_ssm,
     causal_ssm,
@@ -289,6 +289,7 @@ __all__ = [
     "lti_ssm",
     "bilinear_step",
     "zoh_step",
+    "van_loan_step",
     "hodlr",
     "hss",
     "hodlr_compress",
@@ -465,7 +466,9 @@ __all__ = [
 ]
 
 
-_LAZY_MODULES = frozenset({"implicit", "riccati", "distributions", "curvature", "interop"})
+_LAZY_MODULES = frozenset(
+    {"implicit", "riccati", "distributions", "curvature", "interop", "state_space"}
+)
 
 
 def __getattr__(name: str):

@@ -138,3 +138,63 @@ def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
     ratio = _lti_expm1(safe) / safe
     scale = dt * k.where(small, series, ratio)
     return diag(k.exp(exponent)), b * (scale[:, None] if len(b.shape) == 2 else scale)
+
+
+def van_loan_step(drift, diffusion, dt) -> tuple[Array, Array]:
+    """Return the exact transition and integrated diffusion of a linear SDE.
+
+    ``drift`` and ``diffusion`` are square arrays; diffusion is the instantaneous
+    covariance, not its square root. ``dt`` is a real, nonnegative scalar or a
+    vector of intervals. Vector intervals add a leading axis to both outputs.
+    The caller promises that diffusion is Hermitian positive semidefinite.
+
+    Van Loan, *Computing Integrals Involving the Matrix Exponential*, IEEE TAC
+    23 (1978), https://doi.org/10.1109/TAC.1978.1101743.
+
+    The upper-right block is the variation-of-constants integral
+    M12 = integral exp(-(dt-s) A) Q exp(s A.H) ds. Consequently F M12 is
+    integral exp(s A) Q exp(s A.H) ds, which is Hermitian without projection.
+    No symmetrization, jitter, or division by dt is used, including at dt=0.
+    """
+    from ...backends import canonical_dtype
+    from ...kernels.semisep_mimo import semisep_matrix_exponential
+
+    drift, diffusion = array_input(drift, 2), array_input(diffusion, 2)
+    n = drift.shape[0]
+    if not n or drift.shape != (n, n) or diffusion.shape != (n, n):
+        raise ValueError("drift and diffusion must have the same nonempty square shape")
+    if not hasattr(dt, "shape"):
+        dt = _scalar(dt, k.real(drift))
+    if len(dt.shape) not in (0, 1) or canonical_dtype(dt).kind == "c":
+        raise ValueError("dt must be a real scalar or a one-dimensional array")
+    dtype = np.result_type(canonical_dtype(drift), canonical_dtype(diffusion))
+    if dtype.kind not in "fc":
+        dtype = np.dtype("float64")
+    drift, diffusion = k.astype(drift, dtype=dtype), k.astype(diffusion, dtype=dtype)
+    top = k.concatenate((-drift, diffusion), axis=1)
+    bottom = k.concatenate(
+        (k.zeros((n, n), dtype=dtype, like=drift), k.conj(k.transpose(drift))), axis=1
+    )
+    generator = k.concatenate((top, bottom))
+    if len(dt.shape) == 1 and not dt.shape[0]:
+        empty = k.zeros((0, n, n), dtype=dtype, like=drift)
+        return empty, empty
+
+    def step(interval):
+        exponential = semisep_matrix_exponential(k.astype(interval, dtype=dtype) * generator)
+        transition = k.conj(k.transpose(exponential[n:, n:]))
+        covariance = k.matmul(transition, exponential[:n, n:])
+        valid = k.isfinite(interval) & (interval >= 0)
+        return tuple(k.where(valid, value, float("nan")) for value in (transition, covariance))
+
+    if not len(dt.shape):
+        return step(dt)
+    # Native batching keeps JAX's compiled program independent of the interval count.
+    from ...backends import backend_of
+
+    if backend_of(drift).name == "jax":
+        from jax import vmap
+
+        return vmap(step)(dt)
+    rows = [step(dt[i]) for i in range(dt.shape[0])]
+    return tuple(k.concatenate(tuple(row[j][None] for row in rows)) for j in (0, 1))

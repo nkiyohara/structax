@@ -143,7 +143,43 @@ Operators with their own factorizations.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [lti_ssm, bilinear_step, zoh_step, LTIStateSpace]
+      members: [lti_ssm, bilinear_step, zoh_step, van_loan_step, LTIStateSpace]
+
+`van_loan_step(A, Q, dt)` returns arrays `(F, Qd)` for the exact linear SDE
+transition and integrated diffusion covariance. A vector of intervals gives a
+leading time axis. `Q` is the instantaneous covariance, not its square root;
+it must be Hermitian positive semidefinite. The covariance is the direct Van Loan
+product, without symmetrization or jitter.
+
+The lazy domain module `stx.state_space` provides `LinearGaussianSSM`. Its
+constructor takes transition matrices, process covariances, observation matrices,
+observation covariances, and an optional initial mean and covariance. Invariant
+matrices broadcast over time. Observation arrays have `T` entries; transitions
+have `T-1` entries, or `T` entries with the first unused. Defaults for the initial
+distribution are zero mean and identity covariance. All model covariances must
+be positive definite. `from_continuous` accepts strictly increasing sample times
+and discretizes their differences with `van_loan_step`.
+
+`smooth(y)` and `filter(y, parallel=False)` return Results containing frozen
+moment records and the marginal log likelihood. `filter(y, parallel=True)` uses
+the five-component associative Gaussian filter. `log_likelihood(y)` returns a
+scalar Result. Boolean masks of shape `(T,)` or `(T,m)` mark observed entries
+with `True`; missing entries, including NaNs, are marginalized. Complex inputs
+describe proper complex Gaussians. Covariance cross blocks use the orientation
+`Cov(x[t], x[t+1] | y)`.
+
+`sample(key, count=None)` returns a Result containing `(states, observations)`.
+Shapes are `(T,d)` and `(T,m)`, with a leading draw axis when `count` is supplied.
+The sampling horizon comes from time-varying parameters or continuous sample
+times; a fully invariant model has a one-point sampling horizon. Inference gets
+its horizon from `y`. Every constituent plan honors `limits` and `rules`.
+
+::: structax.state_space
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: [LinearGaussianSSM, SmoothingState, FilteringState]
 
 ::: structax.structures.hierarchical
     options:
