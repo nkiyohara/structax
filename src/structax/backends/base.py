@@ -82,6 +82,14 @@ class Backend(Protocol):
     receives them as functions. A missing name makes plans that need it fail at
     planning time, with the name in the message."""
 
+    def batch_kernel(self, name, arrays, shapes, options, count):
+        """Optional native leading-axis dispatch, with unbatched input shapes.
+
+        Return NotImplemented to request scalar slices. NumPy uses this hook;
+        transform backends map whole programs using their native vmap.
+        """
+        return NotImplemented
+
     def implicit(self, value: Callable, *, vjp: Callable, jvp: Callable | None = None) -> Callable:
         """A function computed by `value` whose derivatives are given, not traced.
 

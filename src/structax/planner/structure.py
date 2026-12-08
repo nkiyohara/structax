@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from copy import copy
 from dataclasses import dataclass, replace
 from functools import cached_property
+from operator import index as integer_index
 from types import CellType, FunctionType, ModuleType
 from typing import Any
 
@@ -180,10 +181,94 @@ class Structure:
         return self.backend == other.backend and self._tree_key == other._tree_key
 
 
+@dataclass(frozen=True, eq=False)
+class Batch(Structured):
+    """Independent queries with explicit leading axes and one scalar structure.
+
+    Construct with ``sx.batch``. Batch extents and input broadcasting belong to
+    execution, never to the structural cache key. This is not a linear operator.
+    """
+
+    structure: Structure = static()
+    arrays: tuple
+    shape: tuple[int, ...] = static()
+    ndims: tuple[int, ...] = static()
+
+
+@dataclass(frozen=True, eq=False)
+class _BatchSlice:
+    shape: tuple[int, ...]
+    dtype: Any
+
+
+def batch_queries(function, arrays, ndims):
+    """Bind a structural factory using shape-only slices, without reading values."""
+    if isinstance(ndims, tuple):
+        dimensions = ndims
+    else:
+        dimensions = (ndims,) * len(arrays)
+    if not arrays or len(dimensions) != len(arrays):
+        raise ValueError("batch needs arrays and one ndims entry per array")
+    counts, shapes, proxies, bindings, shared = [], [], [], {}, {}
+    for array, count in zip(arrays, dimensions, strict=True):
+        if isinstance(count, (bool, np.bool_)):
+            raise TypeError("ndims must contain nonnegative integers")
+        count = integer_index(count)
+        if not hasattr(array, "shape") or not hasattr(array, "dtype"):
+            raise TypeError("batch inputs must be arrays")
+        if not 0 <= count <= len(array.shape):
+            raise ValueError("ndims must be between zero and the input rank")
+        shapes.append(tuple(array.shape[:count]))
+        counts.append(count)
+        proxy = shared.setdefault(
+            (id(array), count), _BatchSlice(tuple(array.shape[count:]), canonical_dtype(array))
+        )
+        proxies.append(proxy)
+        bindings[id(proxy)] = array, count
+    if not any(counts):
+        raise ValueError("batch needs at least one leading batch axis")
+    shape = np.broadcast_shapes(*shapes)
+    queries = function(*proxies)
+
+    def validate(tree):
+        if isinstance(tree, Query):
+            return
+        if isinstance(tree, (tuple, list, Mapping)):
+            for child in tree.values() if isinstance(tree, Mapping) else tree:
+                validate(child)
+            return
+        raise TypeError("batch function must return a query or a tree of queries")
+
+    validate(queries)
+    structure, leaves = split(queries, backend=backend_of(*arrays).name)
+    if not leaves:
+        raise ValueError("batch function must use at least one array")
+    bound = tuple(bindings.get(id(leaf), (leaf, 0)) for leaf in leaves)
+    # Captured arrays are shared inputs, and still participate in backend validation.
+    backend_of(*(array for array, _ in bound), *arrays)
+    return Batch(structure, tuple(a for a, _ in bound), shape, tuple(n for _, n in bound))
+
+
 def split(queries: Any, *, backend: str | None = None) -> tuple[Structure, tuple[Array, ...]]:
     """The structure of a pytree of queries, and its arrays in slot order. Containers
     are tuples, lists and dicts. Pass `backend` to split something whose leaves are
     not arrays, such as an operator inside a program being built."""
+    if isinstance(queries, Batch):
+        if backend_of(*queries.arrays).name != queries.structure.backend:
+            raise ValueError("The batch arrays differ from its bound backend")
+        if len(queries.arrays) != len(queries.ndims):
+            raise ValueError("The batch input count differs from its binding")
+        for array, ndim, slot in zip(
+            queries.arrays, queries.ndims, slots(queries.structure), strict=True
+        ):
+            if (
+                tuple(array.shape[ndim:]) != slot.shape
+                or canonical_dtype(array.dtype, key=slot.dtype == "key") != slot.dtype
+            ):
+                raise ValueError("The batch array shape or dtype differs from its binding")
+            if np.broadcast_shapes(tuple(array.shape[:ndim]), queries.shape) != queries.shape:
+                raise ValueError("The batch leading shape differs from its binding")
+        return queries.structure, queries.arrays
     arrays = []
     input_slots = {}
 
