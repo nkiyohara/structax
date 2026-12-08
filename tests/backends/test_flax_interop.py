@@ -8,12 +8,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from flax import nnx  # noqa: E402
-
-import structax as sx
-from structax.interop import flax as sxf  # noqa: E402
 
 flax = pytest.importorskip("flax")
+from flax import nnx  # noqa: E402
+
+import structax as sx  # noqa: E402
+from structax.interop import flax as sxf  # noqa: E402
 
 
 class Gain(nnx.Variable):
