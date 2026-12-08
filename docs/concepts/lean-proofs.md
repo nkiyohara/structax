@@ -13,7 +13,7 @@ directly. The library is built on Mathlib, covers real and complex matrices, and
 
 ## The library
 
-`structax.interop.lean.theorems` lists the theorems the library declares. The examples
+[`structax.interop.lean.theorems`][structax.interop.lean.theorems] lists the theorems the library declares. The examples
 on this page run from a checkout of the repository, where `lean/` is the library.
 
 ```python
@@ -30,8 +30,8 @@ print(len(lean.theorems(Path("lean"))))
 
 ## The theorems behind a plan
 
-`plan.rules_used` gives each rule of a plan with its theorem and its published source.
-`stx.explain` prints the same names under the rule tree.
+[`plan.rules_used`][structax.api.Plan.rules_used] gives each rule of a plan with its theorem and its published source.
+[`stx.explain`][structax.explain] prints the same names under the rule tree.
 
 ```python
 import jax
@@ -61,7 +61,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 ## A plan as Lean source
 
-`lean.proof(plan, Path("lean"))` writes Lean source for a plan. It has a `#check` for
+[`lean.proof(plan, Path("lean"))`][structax.interop.lean.proof] writes Lean source for a plan. It has a `#check` for
 each library theorem that the plan's rules cite. For the rewrites it supports, which are
 Woodbury, block LDU and the algebraic simplifications, it also states the identity for
 the matrices and shapes of your problem and proves it from the library theorem.

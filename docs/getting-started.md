@@ -56,16 +56,16 @@ print(K1.shape, K2.shape, K3.shape)
 (6, 6) (12, 12) (10, 10)
 ```
 
-`stx.positive_definite` is a promise: Structax takes it on trust, uses it to choose
+[`stx.positive_definite`][structax.positive_definite] is a promise: Structax takes it on trust, uses it to choose
 algorithms, and reports a false one as `VIOLATED` when the plan's work checks it, such
 as a Cholesky factorization that fails.
-`stx.to_dense` forms the matrix when you ask for it, here to check the expressions; the
+[`stx.to_dense`][structax.to_dense] forms the matrix when you ask for it, here to check the expressions; the
 [operators guide](guide/operators-and-queries.md) lists every builder.
 
 ## Ask for what you need
 
-A query is a quantity of an operator: `stx.solve(K, y)` is $K^{-1} y$ and `stx.logdet(K)`
-is $\log\det K$. `stx.compute` plans the queries together and runs them.
+A query is a quantity of an operator: [`stx.solve(K, y)`][structax.solve] is $K^{-1} y$ and [`stx.logdet(K)`][structax.logdet]
+is $\log\det K$. [`stx.compute`][structax.compute] plans the queries together and runs them.
 
 ```python
 import jax
@@ -99,16 +99,16 @@ OK OK
 
 The 200 × 200 matrix is never formed. The plan applies the Woodbury identity and the
 matrix determinant lemma, and factors only the 5 × 5 matrix $I + U^{\mathsf T} D^{-1} U$,
-which both queries share. Each answer is a `Result` with a `value` and a `status`; a
+which both queries share. Each answer is a [`Result`][structax.Result] with a `value` and a `status`; a
 failed answer is NaN with a status that says why, never a plausible wrong number.
-`stx.unwrap` returns the values and raises if any status is not `OK`. See
+[`stx.unwrap`][structax.unwrap] returns the values and raises if any status is not `OK`. See
 [results and failures](guide/results-and-failures.md).
 
 ## See the plan before it runs
 
 A plan depends only on the structure of the queries and the promises, never on the
-numbers, so Structax can show it and cost it first. `stx.cost` gives the work of each
-stage; `stx.explain` prints the rules chosen, as [how it works](concepts/how-it-works.md)
+numbers, so Structax can show it and cost it first. [`stx.cost`][structax.cost] gives the work of each
+stage; [`stx.explain`][structax.explain] prints the rules chosen, as [how it works](concepts/how-it-works.md)
 describes.
 
 ```python
@@ -141,7 +141,7 @@ both answers are finite.
 ## Set limits, get options
 
 By default a plan may form no matrix larger than your largest input array.
-`stx.Limits(form=0)` forbids forming any matrix at all. When no plan fits, Structax
+[`stx.Limits(form=0)`][structax.Limits] forbids forming any matrix at all. When no plan fits, Structax
 refuses before running anything, and says what would work.
 
 ```python
@@ -184,8 +184,8 @@ iterative method by itself.
 
 ## Reuse a factorization
 
-Queries passed to one `stx.compute` share their work. To reuse a factorization across
-calls, `stx.factor` returns the operator already factored for the kinds of query you
+Queries passed to one [`stx.compute`][structax.compute] share their work. To reuse a factorization across
+calls, [`stx.factor`][structax.api.factor.factor] returns the operator already factored for the kinds of query you
 name.
 
 ```python
@@ -221,13 +221,13 @@ OK OK OK
 4 calls, duplicate factorizations: ()
 ```
 
-`stx.inspect()` records every call inside the block; here it confirms that the
+[`stx.inspect()`][structax.inspect] records every call inside the block; here it confirms that the
 factorization ran once. Solves on `F` still measure their backward error against `P` as
 written.
 
 ## Starting from a dense array
 
-If you already have a dense array, `stx.diagnose_structure` inspects its entries and
+If you already have a dense array, [`stx.diagnose_structure`][structax.diagnose_structure] inspects its entries and
 suggests builders and promises for you to check before you use them.
 
 ```python

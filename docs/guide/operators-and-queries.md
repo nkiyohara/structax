@@ -13,62 +13,62 @@ Stored matrices hold their entries, or define them from a few numbers.
 
 | Builder | Matrix |
 |---|---|
-| `dense(M)`, `diag(d)`, `identity(n)`, `identity_like(A)` | A stored array, a diagonal, the identity |
-| `triangular(M)`, `orthonormal(Q)` | Triangular; orthonormal columns |
-| `permutation(p)`, `select(indices, n)`, `axis_permutation(shape, axes)` | A permutation; rows of the identity; a transposition of tensor axes |
-| `low_rank(U, V)` | $U V^{\mathsf H}$, or $U U^{\mathsf H}$ without `V` |
-| `sparse_sketch((m, n), key=key)` | A sparse random sign embedding |
+| [`dense(M)`][structax.dense], [`diag(d)`][structax.diag], [`identity(n)`][structax.identity], [`identity_like(A)`][structax.identity_like] | A stored array, a diagonal, the identity |
+| [`triangular(M)`][structax.triangular], [`orthonormal(Q)`][structax.orthonormal] | Triangular; orthonormal columns |
+| [`permutation(p)`][structax.permutation], [`select(indices, n)`][structax.select], [`axis_permutation(shape, axes)`][structax.axis_permutation] | A permutation; rows of the identity; a transposition of tensor axes |
+| [`low_rank(U, V)`][structax.low_rank] | $U V^{\mathsf H}$, or $U U^{\mathsf H}$ without `V` |
+| [`sparse_sketch((m, n), key=key)`][structax.sparse_sketch] | A sparse random sign embedding |
 
 Banded and displacement-structured matrices use linear storage when bandwidth, block
 size and displacement rank remain fixed.
 
 | Builder | Matrix |
 |---|---|
-| `banded(bands, offsets)` | Banded, one array per diagonal |
-| `toeplitz(c, row=r)`, `circulant(c)`, `hankel(c, row=r)` | Toeplitz; circulant; Hankel |
-| `tridiagonal_toeplitz(n, d, off)`, `reflective_tridiagonal(n, d, off)` | Symmetric tridiagonal stencils, with Dirichlet or reflecting ends |
-| `block_banded(...)`, `block_tridiagonal(...)` | Block-banded, with block Cholesky, LU and cyclic reduction |
-| `block_bidiagonal(diagonal, off_diagonal)` | Block bidiagonal, from arrays or from structured blocks such as `diag + low_rank` and `kron` |
-| `block_toeplitz(column, row=...)`, `bttb(kernel, shape=...)`, `bccb(kernel)` | Block and multilevel Toeplitz and circulant |
-| `cauchy_like(...)`, `toeplitz_to_cauchy_like(...)` | Displacement structure, factored by pivoted GKO |
+| [`banded(bands, offsets)`][structax.banded] | Banded, one array per diagonal |
+| [`toeplitz(c, row=r)`][structax.toeplitz], [`circulant(c)`][structax.circulant], [`hankel(c, row=r)`][structax.hankel] | Toeplitz; circulant; Hankel |
+| [`tridiagonal_toeplitz(n, d, off)`][structax.tridiagonal_toeplitz], [`reflective_tridiagonal(n, d, off)`][structax.reflective_tridiagonal] | Symmetric tridiagonal stencils, with Dirichlet or reflecting ends |
+| [`block_banded(...)`][structax.block_banded], [`block_tridiagonal(...)`][structax.block_tridiagonal] | Block-banded, with block Cholesky, LU and cyclic reduction |
+| [`block_bidiagonal(diagonal, off_diagonal)`][structax.block_bidiagonal] | Block bidiagonal, from arrays or from structured blocks such as `diag + low_rank` and [`kron`][structax.kron] |
+| [`block_toeplitz(column, row=...)`][structax.block_toeplitz], [`bttb(kernel, shape=...)`][structax.bttb], [`bccb(kernel)`][structax.bccb] | Block and multilevel Toeplitz and circulant |
+| [`cauchy_like(...)`][structax.cauchy_like], [`toeplitz_to_cauchy_like(...)`][structax.toeplitz_to_cauchy_like] | Displacement structure, factored by pivoted GKO |
 
 Composites build a larger operator from smaller ones without forming it.
 
 | Builder | Matrix |
 |---|---|
-| `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]` | Sum, product, scaling, adjoint, transpose, submatrix |
-| `kron(A, B, ...)`, `kron_sum(A, B, ...)` | Kronecker product; Kronecker sum along separate axes |
-| `rowwise_kron(L, R)` | Row $i$ is $L_{i,:} \otimes R_{i,:}$ |
-| `block([[A, B], [C, D]])`, `block_diag(A, B)` | Block matrix; direct sum |
-| `direct_sum(f, *arrays)` | One small operator per index of a leading axis, as a direct sum |
-| `hadamard(A, B)` | Entrywise product |
-| `inv(A)`, `pinv(A)`, `null_space(A)`, `orth_complement(A)`, `polar(A)` | Inverse, pseudoinverse, kernel and cokernel projectors, polar factor |
-| `sqrt(A)`, `exp(A)`, `log(A)`, `power(A, p)`, `singular_value_function(A, f)` | [Functions](../reference/functions.md) of a square operator or of its singular values |
-| `partial_trace(A, shape=, axes=)`, `cp_unfold(...)`, `tucker_unfold(...)` | A partial trace; CP and Tucker unfoldings, with `row_modes=` naming the row modes |
+| `A + B`, `A @ B`, `c * A`, [`A.H`][structax.operators.Operator.H], [`A.T`][structax.operators.Operator.T], `A[rows, cols]` | Sum, product, scaling, adjoint, transpose, submatrix |
+| [`kron(A, B, ...)`][structax.kron], [`kron_sum(A, B, ...)`][structax.kron_sum] | Kronecker product; Kronecker sum along separate axes |
+| [`rowwise_kron(L, R)`][structax.operators.rowwise_kron.rowwise_kron] | Row $i$ is $L_{i,:} \otimes R_{i,:}$ |
+| [`block([[A, B], [C, D]])`][structax.block], [`block_diag(A, B)`][structax.block_diag] | Block matrix; direct sum |
+| [`direct_sum(f, *arrays)`][structax.direct_sum] | One small operator per index of a leading axis, as a direct sum |
+| [`hadamard(A, B)`][structax.hadamard] | Entrywise product |
+| [`inv(A)`][structax.inv], [`pinv(A)`][structax.pinv], [`null_space(A)`][structax.null_space], [`orth_complement(A)`][structax.orth_complement], [`polar(A)`][structax.polar] | Inverse, pseudoinverse, kernel and cokernel projectors, polar factor |
+| [`sqrt(A)`][structax.sqrt], [`exp(A)`][structax.exp], [`log(A)`][structax.log], [`power(A, p)`][structax.power], [`singular_value_function(A, f)`][structax.singular_value_function] | [Functions](../reference/functions.md) of a square operator or of its singular values |
+| [`partial_trace(A, shape=, axes=)`][structax.partial_trace], [`cp_unfold(...)`][structax.cp_unfold], [`tucker_unfold(...)`][structax.tucker_unfold] | A partial trace; CP and Tucker unfoldings, with `row_modes=` naming the row modes |
 
 Sparse, state-space and hierarchical operators carry a pattern the planner can use.
 
 | Builder | Matrix |
 |---|---|
-| `sparse(values, rows, cols, shape)` | Coordinate sparse, applied by its entries |
-| `static_sparse(...)` | A fixed pattern with symbolic analysis: sparse Cholesky, $LDL^{\mathsf H}$, selected inversion |
-| `semiseparable(...)`, `causal_ssm(a, b, c, d)` | Semiseparable; a time-varying causal state-space map, solved row by row or, with a static `chunk_size` such that 1 < `chunk_size` < n, in parallel blocks |
-| `block_causal_ssm(a, b, c, d)` | A causal state-space map with a vector state and structured transitions |
-| `lti_ssm(transition, b, c, length=L)` | A time-invariant state-space convolution |
-| `hodlr(...)`, `hss(...)` | Hierarchical low rank, with hierarchical Cholesky and ULV |
+| [`sparse(values, rows, cols, shape)`][structax.sparse] | Coordinate sparse, applied by its entries |
+| [`static_sparse(...)`][structax.static_sparse] | A fixed pattern with symbolic analysis: sparse Cholesky, $LDL^{\mathsf H}$, selected inversion |
+| [`semiseparable(...)`][structax.semiseparable], [`causal_ssm(a, b, c, d)`][structax.causal_ssm] | Semiseparable; a time-varying causal state-space map, solved row by row or, with a static `chunk_size` such that 1 < `chunk_size` < n, in parallel blocks |
+| [`block_causal_ssm(a, b, c, d)`][structax.block_causal_ssm] | A causal state-space map with a vector state and structured transitions |
+| [`lti_ssm(transition, b, c, length=L)`][structax.lti_ssm] | A time-invariant state-space convolution |
+| [`hodlr(...)`][structax.hodlr], [`hss(...)`][structax.hss] | Hierarchical low rank, with hierarchical Cholesky and ULV |
 
 Matrix-free operators are known only by their action.
 
 | Builder | Matrix |
 |---|---|
-| `tiled_kernel(k, X, Y)` | $k(x_i, y_j)$, evaluated tile by tile, never stored |
-| `convolve(kernel, input_shape, boundary=...)` | Multidimensional convolution |
-| `fourier(n)`, `sine(n)`, `cosine(n)`, `wavelet(n)` | Unitary Fourier, sine, cosine and periodic wavelet transforms |
-| `linear(f, shape, dtype)` | A linear function |
-| `jacobian(f, x)`, `hessian(f, x)` | The Jacobian or Hessian of a function at a point |
-| `tensor_train(cores)` | A matrix product operator |
+| [`tiled_kernel(k, X, Y)`][structax.tiled_kernel] | $k(x_i, y_j)$, evaluated tile by tile, never stored |
+| [`convolve(kernel, input_shape, boundary=...)`][structax.convolve] | Multidimensional convolution |
+| [`fourier(n)`][structax.fourier], [`sine(n)`][structax.sine], [`cosine(n)`][structax.cosine], [`wavelet(n)`][structax.wavelet] | Unitary Fourier, sine, cosine and periodic wavelet transforms |
+| [`linear(f, shape, dtype)`][structax.linear] | A linear function |
+| [`jacobian(f, x)`][structax.jacobian], [`hessian(f, x)`][structax.hessian] | The Jacobian or Hessian of a function at a point |
+| [`tensor_train(cores)`][structax.tensor_train] | A matrix product operator |
 
-`stx.assume(A, stx.positive_definite)` adds a promise to any expression; the builders
+[`stx.assume(A, stx.positive_definite)`][structax.assume] adds a promise to any expression; the builders
 take properties as trailing arguments, as in `stx.diag(d, stx.positive_definite)`.
 [State space and control](state-space-and-control.md) covers the causal state-space
 builders in depth.
@@ -78,7 +78,7 @@ builders in depth.
 `stx.diag(d) + stx.low_rank(U)` is a sum of two operators. Nothing in Structax solves
 "diagonal plus low rank" as one kind; the Woodbury identity is a rule about any sum
 in which one term is a low-rank product, and the matrix determinant lemma is its
-counterpart for `logdet`.
+counterpart for [`logdet`][structax.logdet].
 
 ```python
 import jax
@@ -186,12 +186,12 @@ logdet(K)
 
 ## A block bidiagonal operator with structured blocks
 
-`stx.block_bidiagonal` takes its diagonal and off-diagonal blocks as 3D arrays or as
-operators. Diagonal blocks given as a 3D array are read like `stx.triangular`: only the
+[`stx.block_bidiagonal`][structax.block_bidiagonal] takes its diagonal and off-diagonal blocks as 3D arrays or as
+operators. Diagonal blocks given as a 3D array are read like [`stx.triangular`][structax.triangular]: only the
 triangle selected by `lower` is used. For full diagonal blocks, pass operators such as
-`stx.dense`. With operators, each block keeps its own structure, and here the diagonal
+[`stx.dense`][structax.dense]. With operators, each block keeps its own structure, and here the diagonal
 blocks are diagonal and the couplings a diagonal plus a low-rank term, so nothing is
-formed under `stx.Limits(form=0)`:
+formed under [`stx.Limits(form=0)`][structax.Limits]:
 
 ```python
 import jax
@@ -237,13 +237,13 @@ diagonal-plus-low-rank couplings, it tries an exact structured cyclic reduction.
 reduction keeps the growing ranks exactly, with no truncation, and checks range and
 residual at run time, falling back to substitution when a check fails. Everywhere else,
 including the CPU, other backends, short chains such as the $n = 4$ here, and other
-blocks such as `kron`, `banded` or dense ones, the solve is block substitution, with
+blocks such as [`kron`][structax.kron], [`banded`][structax.banded] or dense ones, the solve is block substitution, with
 each diagonal block's own solve and each coupling's own product. Structured Jacobians of this shape also work
-in [`implicit.find_root`](../reference/implicit.md) and `implicit.minimize`.
+in [`implicit.find_root`](../reference/implicit.md) and [`implicit.minimize`][structax.implicit.minimize].
 
 ## Selections and axis permutations
 
-`stx.select(indices, n)` is the $k \times n$ matrix whose rows are rows of the identity,
+[`stx.select(indices, n)`][structax.select] is the $k \times n$ matrix whose rows are rows of the identity,
 so $S A S^{\mathsf H}$ is the submatrix of $A$ on those indices. With `distinct=True` the
 indices are promised pairwise distinct, and a principal submatrix of a diagonal is
 again diagonal; each execution checks the promise, and duplicate or out-of-range indices
@@ -251,11 +251,11 @@ give `VIOLATED`. Without it, repeated rows keep their off-diagonal correlations.
 `slice(start, stop)` or `range(start, stop)` selects a contiguous block, and principal
 slices of banded, Toeplitz and semiseparable operators keep their storage.
 
-`stx.axis_permutation(shape, axes)` transposes the axes of a tensor flattened in
+[`stx.axis_permutation(shape, axes)`][structax.axis_permutation] transposes the axes of a tensor flattened in
 row-major order: for `shape=(m, n)` and `axes=(1, 0)` it is the commutation matrix,
 $\operatorname{vec}(X) \mapsto \operatorname{vec}(X^{\mathsf T})$. It stores the
 dimensions only and applies by reshape and transpose; it is orthogonal, so its
-`logabsdet` is exactly zero and its sign is the parity of the axis permutation.
+[`logabsdet`][structax.logabsdet] is exactly zero and its sign is the parity of the axis permutation.
 
 ```python
 import jax
@@ -291,17 +291,17 @@ solve(B, y)
 ```
 
 Builders that take no arrays, such as `select` with a `slice`, use the selected
-backend; for PyTorch, build them inside `with stx.use_backend("torch"):`.
+backend; for PyTorch, build them inside [`with stx.use_backend("torch"):`][structax.use_backend].
 
 ## Row-wise Kronecker products
 
-`stx.rowwise_kron(L, R)` stores two arrays with $N$ rows and represents the
+[`stx.rowwise_kron(L, R)`][structax.operators.rowwise_kron.rowwise_kron] stores two arrays with $N$ rows and represents the
 $N \times d_1 d_2$ matrix whose row $i$ is $L_{i,:} \otimes R_{i,:}$, with the right
 index varying fastest (the face-splitting product, a transposed Khatri–Rao product).
 Its actions contract the reshaped argument with both factors and never form the matrix.
 The Gram action $R^{\mathsf H} W R$ with diagonal $W$, and the diagonals of
 $R R^{\mathsf H}$ and $R^{\mathsf H} W R$, are read from the factors under
-`Limits(form=0)`:
+[`Limits(form=0)`][structax.Limits]:
 
 ```python
 import jax
@@ -421,24 +421,24 @@ OK apply_push_through
 
 | Query | Quantity |
 |---|---|
-| `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
-| `compatible_solve(A, b, kernel=N)` | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
-| `logdet(A)`, `logabsdet(A)`, `slogdet(A)` | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
-| `diagonal(A)`, `trace(A)` | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
-| `matrix(A)`, `entries(A, rows, cols)` | All entries of $A$, within the plan's limits; selected entries |
-| `quad(A, b)` | $b^{\mathsf H} A b$, such as `quad(inv(K), y)` |
-| `norm(A, ord)`, `cond(A, ord)`, `rcond(A)` | Frobenius or spectral norm; condition number in the 1-norm or 2-norm |
-| `inertia(A)` | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
-| `root(A)`, `sample(A, key, count=None)` | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
-| `eigvals(A)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and unit-norm right eigenvectors (orthonormal for Hermitian or normal problems; with `metric=M`, Hermitian $A$ and positive definite $M$, $A V = M V \Lambda$ and $V^{\mathsf H} M V = I$) |
-| `svdvals(A)`, `singular_triplets(A, k=None, left_metric=M, right_metric=N)` | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ for positive definite metrics |
-| `generalized_schur(A, B)`, `pencil_eigenpairs(A, B)` | The QZ decomposition of the pencil $(A, B)$; its eigenvalues $\alpha / \beta$ and eigenvectors |
-| `principal_angles(U, V)` | The angles between the ranges of two orthonormal bases |
-| `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
-| `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
-| `chebyshev_polys(A, b, coefficients, interval=...)` | Several Chebyshev series in $A$ applied to $b$, sharing one recurrence |
-| `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
-| `det_poly(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
+| [`solve(A, b)`][structax.solve], [`lstsq(A, b)`][structax.lstsq] | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
+| [`compatible_solve(A, b, kernel=N)`][structax.compatible_solve] | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
+| [`logdet(A)`][structax.logdet], [`logabsdet(A)`][structax.logabsdet], [`slogdet(A)`][structax.slogdet] | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
+| [`diagonal(A)`][structax.diagonal], [`trace(A)`][structax.trace] | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
+| [`matrix(A)`][structax.matrix], [`entries(A, rows, cols)`][structax.entries] | All entries of $A$, within the plan's limits; selected entries |
+| [`quad(A, b)`][structax.quad] | $b^{\mathsf H} A b$, such as `quad(inv(K), y)` |
+| [`norm(A, ord)`][structax.norm], [`cond(A, ord)`][structax.cond], [`rcond(A)`][structax.rcond] | Frobenius or spectral norm; condition number in the 1-norm or 2-norm |
+| [`inertia(A)`][structax.inertia] | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
+| [`root(A)`][structax.root], [`sample(A, key, count=None)`][structax.sample] | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
+| [`eigvals(A)`][structax.eigvals], [`eigenpairs(A, k=None, metric=None)`][structax.eigenpairs] | Eigenvalues; eigenvalues and unit-norm right eigenvectors (orthonormal for Hermitian or normal problems; with `metric=M`, Hermitian $A$ and positive definite $M$, $A V = M V \Lambda$ and $V^{\mathsf H} M V = I$) |
+| [`svdvals(A)`][structax.svdvals], [`singular_triplets(A, k=None, left_metric=M, right_metric=N)`][structax.singular_triplets] | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ for positive definite metrics |
+| [`generalized_schur(A, B)`][structax.generalized_schur], [`pencil_eigenpairs(A, B)`][structax.pencil_eigenpairs] | The QZ decomposition of the pencil $(A, B)$; its eigenvalues $\alpha / \beta$ and eigenvectors |
+| [`principal_angles(U, V)`][structax.principal_angles] | The angles between the ranges of two orthonormal bases |
+| [`krylov_projection(A, b, method=...)`][structax.krylov_projection] | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
+| [`shifted_solves(A, b, shifts, method=...)`][structax.shifted_solves] | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
+| [`chebyshev_polys(A, b, coefficients, interval=...)`][structax.chebyshev_polys] | Several Chebyshev series in $A$ applied to $b$, sharing one recurrence |
+| [`phi_action(A, B0, ..., Bp, method=TaylorExp())`][structax.phi_action] | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
+| [`det_poly(A, degree)`][structax.det_poly] | The coefficients of $\det(I + tA)$ through `degree` |
 
 A query takes any operator, so the quantity is written as the mathematics states it:
 the diagonal of an inverse is `diagonal(inv(K))`, and the trace term of a likelihood
@@ -446,7 +446,7 @@ gradient is `trace(inv(K) @ dK)`.
 
 ## A Gaussian log-likelihood
 
-The quadratic form $y^{\mathsf H} K^{-1} y$ is `quad(inv(K), y)`. With a Toeplitz `K`,
+The quadratic form $y^{\mathsf H} K^{-1} y$ is [`quad(inv(K), y)`][structax.quad]. With a Toeplitz `K`,
 the plan runs the Levinson recursion once and answers both terms from it.
 
 ```python
@@ -523,10 +523,10 @@ sample(K)
 
 ## Generalized eigenpairs
 
-With `metric=M`, `eigenpairs` solves $K v = \lambda M v$ and returns eigenvectors
+With `metric=M`, [`eigenpairs`][structax.eigenpairs] solves $K v = \lambda M v$ and returns eigenvectors
 orthonormal in the $M$ inner product. Here $K$ is a finite-element stiffness matrix and
 $M$ a lumped mass matrix. The exact plan forms both matrices, so it needs
-`stx.Limits(form=n * n)`; without it the planner refuses and says so.
+[`stx.Limits(form=n * n)`][structax.Limits]; without it the planner refuses and says so.
 
 ```python
 import jax
@@ -557,7 +557,7 @@ OK [ 9.0766 36.2641 85.7619]
 
 ## Exponential integrators
 
-`phi_action` evaluates $\varphi_0(tA) u_0 + \varphi_1(tA)(t f)$, one step of the
+[`phi_action`][structax.phi_action] evaluates $\varphi_0(tA) u_0 + \varphi_1(tA)(t f)$, one step of the
 exponential Euler method for $u' = A u + f$, from products with $A$ only. Here $A$ is
 a banded second-difference matrix scaled by $t$; the scaling is part of the expression.
 
@@ -591,26 +591,26 @@ OK
 ## Named methods
 
 Iterative and randomized methods run only when you name one on a query, or when
-`stx.Approx()` permits the planner to choose one. A named iteration must meet its own
+[`stx.Approx()`][structax.Approx] permits the planner to choose one. A named iteration must meet its own
 stopping tolerance on the operator as written, or its status is `NOT_CONVERGED`; a
 probe estimator reports its sampling error as `diagnostics.standard_error`.
 
 | Method | For | Reference |
 |---|---|---|
-| `CG` | `solve` with a positive definite operator | [Hestenes and Stiefel, 1952](https://doi.org/10.6028/jres.049.044) |
-| `MINRES` | Hermitian indefinite `solve`, with a positive definite preconditioner | [Paige and Saunders, 1975](https://doi.org/10.1137/0712047) |
-| `GMRES` | `solve` with any invertible operator | [Saad and Schultz, 1986](https://doi.org/10.1137/0907058) |
-| `LSMR` | `lstsq` | [Fong and Saunders, 2011](https://doi.org/10.1137/10079687X) |
-| `Lanczos` | `eigvals`, `svdvals`, `eigenpairs`, `krylov_projection` | [Lanczos, 1950](https://doi.org/10.6028/jres.045.026) |
-| `Arnoldi` | `eigenpairs`, `krylov_projection` | |
-| `LOBPCG` | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
-| `LanczosFunction`, `ArnoldiFunction` | Matrix-function actions $f(A)\,b$, Hermitian and general | |
-| `ADI` | Sylvester and Lyapunov solves on Kronecker sums, with shifts or spectral bounds | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
-| `SLQ` | `logdet`, by stochastic Lanczos quadrature | [Ubaru, Chen and Saad, 2017](https://doi.org/10.1137/16M1104974) |
-| `Hutchinson` | `trace` and `diagonal`, including offsets | [Hutchinson, 1989](https://doi.org/10.1080/03610918908812806) |
-| `HutchPP` | `trace` | [Meyer, Musco, Musco and Woodruff, 2021](https://arxiv.org/abs/2010.09649) |
-| `XTrace`, `XDiag` | `trace`; main `diagonal` | [Epperly, Tropp and Webber, 2024](https://doi.org/10.1137/23M1548323) |
-| `TaylorExp` | `exp(A) @ b` and `phi_action` | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
+| [`CG`][structax.CG] | [`solve`][structax.solve] with a positive definite operator | [Hestenes and Stiefel, 1952](https://doi.org/10.6028/jres.049.044) |
+| [`MINRES`][structax.MINRES] | Hermitian indefinite `solve`, with a positive definite preconditioner | [Paige and Saunders, 1975](https://doi.org/10.1137/0712047) |
+| [`GMRES`][structax.GMRES] | `solve` with any invertible operator | [Saad and Schultz, 1986](https://doi.org/10.1137/0907058) |
+| [`LSMR`][structax.LSMR] | [`lstsq`][structax.lstsq] | [Fong and Saunders, 2011](https://doi.org/10.1137/10079687X) |
+| [`Lanczos`][structax.Lanczos] | [`eigvals`][structax.eigvals], [`svdvals`][structax.svdvals], [`eigenpairs`][structax.eigenpairs], [`krylov_projection`][structax.krylov_projection] | [Lanczos, 1950](https://doi.org/10.6028/jres.045.026) |
+| [`Arnoldi`][structax.Arnoldi] | `eigenpairs`, `krylov_projection` | |
+| [`LOBPCG`][structax.LOBPCG] | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
+| [`LanczosFunction`][structax.LanczosFunction], [`ArnoldiFunction`][structax.ArnoldiFunction] | Matrix-function actions $f(A)\,b$, Hermitian and general | |
+| [`ADI`][structax.ADI] | Sylvester and Lyapunov solves on Kronecker sums, with shifts or spectral bounds | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
+| [`SLQ`][structax.SLQ] | [`logdet`][structax.logdet], by stochastic Lanczos quadrature | [Ubaru, Chen and Saad, 2017](https://doi.org/10.1137/16M1104974) |
+| [`Hutchinson`][structax.Hutchinson] | [`trace`][structax.trace] and [`diagonal`][structax.diagonal], including offsets | [Hutchinson, 1989](https://doi.org/10.1080/03610918908812806) |
+| [`HutchPP`][structax.HutchPP] | `trace` | [Meyer, Musco, Musco and Woodruff, 2021](https://arxiv.org/abs/2010.09649) |
+| [`XTrace`][structax.XTrace], [`XDiag`][structax.XDiag] | `trace`; main `diagonal` | [Epperly, Tropp and Webber, 2024](https://doi.org/10.1137/23M1548323) |
+| [`TaylorExp`][structax.TaylorExp] | `exp(A) @ b` and [`phi_action`][structax.phi_action] | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
 
 `stx.Approx()` offers `HutchPP` for traces, `Hutchinson` for diagonals and `MINRES` for
 Hermitian indefinite solves. `XTrace` and `XDiag` are used only when you name them. The
@@ -622,7 +622,7 @@ randomized approximation with its settings.
 A constrained least-squares or optimization step solves a Karush–Kuhn–Tucker system
 $\begin{bmatrix} H & J^{\mathsf H} \\ J & 0 \end{bmatrix}$, which is Hermitian but
 indefinite, so Cholesky and CG do not apply. MINRES needs only its products, and
-`Limits(form=0)` confirms that nothing is formed.
+[`Limits(form=0)`][structax.Limits] confirms that nothing is formed.
 
 ```python
 import jax
@@ -647,7 +647,7 @@ print(x.status_name, int(x.diagnostics.iterations) <= 205)
 OK True
 ```
 
-`None` in `stx.block` is a zero block.
+`None` in [`stx.block`][structax.block] is a zero block.
 
 ### The diagonal of a matrix-free operator with XDiag
 
@@ -691,7 +691,7 @@ OK (300,)
 ### CG and SLQ on a kernel matrix
 
 CG and SLQ need only matrix products, so they suit a kernel matrix that is never
-stored. `stx.tiled_kernel(k, X)` evaluates $k(x_i, x_j)$ tile by tile, and while the two
+stored. [`stx.tiled_kernel(k, X)`][structax.tiled_kernel] evaluates $k(x_i, x_j)$ tile by tile, and while the two
 iterations overlap the planner applies the kernel to both sets of vectors together.
 
 ```python
@@ -733,7 +733,7 @@ OK OK
 
 A tiled kernel also supports evaluating only part of the matrix. For selection
 operators `R` and `S`, `R @ K @ S.H` evaluates only the selected rows and columns, and
-`stx.hadamard(mask, K)` evaluates only the pairs at the stored coordinates of a sparse
+[`stx.hadamard(mask, K)`][structax.hadamard] evaluates only the pairs at the stored coordinates of a sparse
 mask. The kernel function then needs to be defined only on that support. A stored zero
 still selects its coordinate, and repeated coordinates add their weights.
 

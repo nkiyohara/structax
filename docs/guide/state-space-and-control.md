@@ -10,17 +10,17 @@ domain modules are imported on their own; core Structax never imports them.
 
 ## Causal recurrences as operators
 
-`stx.causal_ssm(a, b, c, d)` is the linear map $u \mapsto y$ defined by
+[`stx.causal_ssm(a, b, c, d)`][structax.causal_ssm] is the linear map $u \mapsto y$ defined by
 
 $$
 h_{t+1} = A_t h_t + B_t u_t, \qquad y_t = C_t h_{t+1} + D_t u_t, \qquad h_0 = 0,
 $$
 
 with diagonal transitions given as a `(T, r)` array. Every causal builder uses this
-convention: the state is updated, then read. `stx.block_causal_ssm` takes vector
+convention: the state is updated, then read. [`stx.block_causal_ssm`][structax.block_causal_ssm] takes vector
 inputs and outputs and transitions given as operators, such as
-`stx.diagonal_low_rank`, `stx.householder_transitions` or
-`stx.compact_wy_transitions`, and `stx.lti_ssm(transition, b, c, length=L)` is the
+[`stx.diagonal_low_rank`][structax.diagonal_low_rank], [`stx.householder_transitions`][structax.householder_transitions] or
+[`stx.compact_wy_transitions`][structax.compact_wy_transitions], and [`stx.lti_ssm(transition, b, c, length=L)`][structax.lti_ssm] is the
 time-invariant case, a causal convolution. As a matrix, the map is lower triangular and
 semiseparable: entry $(t, s)$ is $C_t A_t \cdots A_{s+1} B_s$ for $s < t$. A product
 costs one scan, and a solve with an invertible direct term is a substitution, never a
@@ -29,7 +29,7 @@ trains such layers with each framework.
 
 ## Streaming a recurrence in chunks
 
-`stx.state_response(op, u, initial_state=h0)` asks for the outputs and the terminal
+[`stx.state_response(op, u, initial_state=h0)`][structax.state_response] asks for the outputs and the terminal
 state together, from one scan. Passing the terminal state of one chunk as the initial
 state of the next processes a long sequence piece by piece, with the same result as one
 pass:
@@ -73,7 +73,7 @@ print(y.shape, h_end.shape, bool(np.allclose(h_all, h_end, rtol=1e-12)))
 
 Each chunk must hold all of its transitions; empty chunks return the incoming state,
 and with several right-hand-side columns the state has shape `(state_size, columns)`.
-The query supports `compute`, `plan`, `explain` and `cost` under `Limits(form=0)`, and
+The query supports [`compute`][structax.compute], [`plan`][structax.api.entry.plan], [`explain`][structax.explain] and [`cost`][structax.cost] under [`Limits(form=0)`][structax.Limits], and
 initial and terminal states take part in forward and reverse differentiation.
 
 ## Discretizing a linear SDE
@@ -87,8 +87,8 @@ F = e^{A \Delta t}, \qquad
 Q_{\Delta t} = \int_0^{\Delta t} e^{A s} Q e^{A^{\mathsf H} s}\, \mathrm{d}s .
 $$
 
-`stx.van_loan_step(A, Q, dt)` computes both from one block exponential
-([Van Loan, 1978](https://doi.org/10.1109/TAC.1978.1101743)) and returns a `Result`
+[`stx.van_loan_step(A, Q, dt)`][structax.van_loan_step] computes both from one block exponential
+([Van Loan, 1978](https://doi.org/10.1109/TAC.1978.1101743)) and returns a [`Result`][structax.Result]
 holding `(F, Q_dt)`. $Q$ is the instantaneous covariance, not its square root, and must
 be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
 status per interval. Stiff steps are evaluated on a shorter interval and composed by
@@ -118,12 +118,12 @@ print(bool(step.ok), F.shape, Qd.shape)
 True (2, 2, 2) (2, 2, 2)
 ```
 
-`stx.bilinear_step` and `stx.zoh_step` discretize $\dot h = A h + B u$ for a
+[`stx.bilinear_step`][structax.bilinear_step] and [`stx.zoh_step`][structax.zoh_step] discretize $\dot h = A h + B u$ for a
 deterministic input, by the bilinear transform and by zero-order hold.
 
 ## Linear-Gaussian state-space models
 
-`LinearGaussianSSM(F, Q, H, R, initial_mean, initial_covariance)` is the model
+[`LinearGaussianSSM(F, Q, H, R, initial_mean, initial_covariance)`][structax.state_space.LinearGaussianSSM] is the model
 
 $$
 x_0 \sim \mathcal N(m_0, P_0), \qquad
@@ -173,30 +173,30 @@ OK OK
 (50, 1) (50, 1, 1)
 ```
 
-`filter(y)` returns a `FilteringState` with the filtered moments and $\log p(y)$;
+[`filter(y)`][structax.state_space.LinearGaussianSSM.filter] returns a [`FilteringState`][structax.state_space.FilteringState] with the filtered moments and $\log p(y)$;
 `filter(y, parallel=True)` runs the same filter as an associative scan of depth
-$O(\log T)$. `smooth(y)` returns a `SmoothingState` whose `cross_covariances[t]` is
+$O(\log T)$. [`smooth(y)`][structax.state_space.LinearGaussianSSM.smooth] returns a [`SmoothingState`][structax.state_space.SmoothingState] whose `cross_covariances[t]` is
 $\operatorname{Cov}(x_t, x_{t+1} \mid y)$. A boolean `mask` of shape `(T,)` or
 `(T, m)` marks observed entries with `True`; missing entries, NaNs included, are
-marginalized. `sample(key, count=None)` draws `(states, observations)`, and
-`bridge(start, end, length=...)` conditions a trajectory on both of its endpoints.
-`LinearGaussianSSM.from_continuous(A, Q, times, H, R)` discretizes a linear SDE at
-strictly increasing sample times with `van_loan_step`. Every plan inside honors the
+marginalized. [`sample(key, count=None)`][structax.state_space.LinearGaussianSSM.sample] draws `(states, observations)`, and
+[`bridge(start, end, length=...)`][structax.state_space.LinearGaussianSSM.bridge] conditions a trajectory on both of its endpoints.
+[`LinearGaussianSSM.from_continuous(A, Q, times, H, R)`][structax.state_space.LinearGaussianSSM.from_continuous] discretizes a linear SDE at
+strictly increasing sample times with [`van_loan_step`][structax.van_loan_step]. Every plan inside honors the
 model's `limits` and `rules`. The [Kalman smoothing example](../examples/kalman-smoothing.md)
 works through a larger model.
 
 ## Lyapunov and Riccati equations
 
 `structax.riccati` solves the matrix equations of linear control. Each answer is a
-checked `Result`, its residual is measured against the equation as written, and first
+checked [`Result`][structax.Result], its residual is measured against the equation as written, and first
 derivatives come from one more linear matrix equation at the solution, not from the
 iteration.
 
 | Function | Equation |
 |---|---|
-| `lyapunov_factor(A, B)` | $A P + P A^{\mathsf H} + B B^{\mathsf H} = 0$, returning $Z$ with $P = Z Z^{\mathsf H}$; `continuous=False` for $P - A P A^{\mathsf H} = B B^{\mathsf H}$ |
-| `care(A, B, Q, R)` | $A^{\mathsf H} X + X A - X B R^{-1} B^{\mathsf H} X + Q = 0$ |
-| `dare(A, B, Q, R)` | $X = A^{\mathsf H} X A - A^{\mathsf H} X B (R + B^{\mathsf H} X B)^{-1} B^{\mathsf H} X A + Q$ |
+| [`lyapunov_factor(A, B)`][structax.riccati.lyapunov_factor] | $A P + P A^{\mathsf H} + B B^{\mathsf H} = 0$, returning $Z$ with $P = Z Z^{\mathsf H}$; `continuous=False` for $P - A P A^{\mathsf H} = B B^{\mathsf H}$ |
+| [`care(A, B, Q, R)`][structax.riccati.care] | $A^{\mathsf H} X + X A - X B R^{-1} B^{\mathsf H} X + Q = 0$ |
+| [`dare(A, B, Q, R)`][structax.riccati.dare] | $X = A^{\mathsf H} X A - A^{\mathsf H} X B (R + B^{\mathsf H} X B)^{-1} B^{\mathsf H} X A + Q$ |
 
 `lyapunov_factor` uses a Schur–Hammarling square-root solve for a stored dense $A$ and
 low-rank ADI or Smith iteration, with only shifted solves and products, for a
@@ -235,7 +235,7 @@ print(Z.status_name, X.status_name, Xd.status_name, Z.value.shape)
 OK OK OK (6, 6)
 ```
 
-`finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)` minimizes
+[`finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)`][structax.riccati.finite_horizon_lqr] minimizes
 $\sum_t x_t^{\mathsf H} Q x_t + u_t^{\mathsf H} R u_t$ plus a terminal cost, subject
 to $x_{t+1} = A_t x_t + B_t u_t$, by the backward Riccati recursion. Cross, linear and
 offset terms are optional keywords. The result holds the value matrices, the feedback
@@ -273,12 +273,12 @@ Gramians of large structured systems without forming the $n^2 \times n^2$ equati
 ## Matrix scaling
 
 Given a positive kernel $K$ and positive marginals $r$ and $c$ of equal total mass,
-`structax.scaling.matrix_scaling` finds $u, v > 0$ such that
+[`structax.scaling.matrix_scaling`][structax.scaling.matrix_scaling] finds $u, v > 0$ such that
 $P = \operatorname{diag}(u)\, K \operatorname{diag}(v)$ has row sums $r$ and column
 sums $c$, by alternating normalization in the log domain (Sinkhorn–Knopp). With a Gibbs
 kernel $K_{ij} = e^{-\lVert x_i - y_j \rVert^2 / \varepsilon}$, $P$ is the entropic
 optimal transport plan between the two point clouds. The kernel may be any operator
-with an action, such as a `tiled_kernel` that is never stored, stored log entries, or a
+with an action, such as a [`tiled_kernel`][structax.tiled_kernel] that is never stored, stored log entries, or a
 callable that evaluates blocks of log entries:
 
 ```python
@@ -314,7 +314,7 @@ print(answer.status_name, bool(solution.row_residual <= 1e-10))
 OK True
 ```
 
-The `ScalingSolution` holds the log potentials, normalized so that $\log v_0 = 0$, and
-the balanced kernel's action; `entropic_cost(epsilon)` evaluates the transport cost.
+The [`ScalingSolution`][structax.scaling.ScalingSolution] holds the log potentials, normalized so that $\log v_0 = 0$, and
+the balanced kernel's action; [`entropic_cost(epsilon)`][structax.scaling.ScalingSolution.entropic_cost] evaluates the transport cost.
 Derivatives with respect to the marginals and the kernel parameters solve one linear
 system at the solution, with CG by default.

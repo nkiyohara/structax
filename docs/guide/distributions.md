@@ -8,9 +8,9 @@ precision is factored one factor at a time. Core Structax never imports this mod
 
 ## Gaussian densities
 
-`Gaussian.from_covariance(K, mean=None)` takes any square real or complex operator as the
+[`Gaussian.from_covariance(K, mean=None)`][structax.distributions.Gaussian.from_covariance] takes any square real or complex operator as the
 covariance and defaults to zero mean.
-`log_prob` asks for $(x - \mu)^\mathsf{T} K^{-1} (x - \mu)$ and $\log\det K$ in one
+[`log_prob`][structax.distributions.Gaussian.log_prob] asks for $(x - \mu)^\mathsf{T} K^{-1} (x - \mu)$ and $\log\det K$ in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
 with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.
@@ -47,21 +47,21 @@ True
 
 An event is a vector of length $n$. Several events can be the columns of an
 $(n, m)$ array or the rows of an array of shape $(\ldots, n)$; for a square array,
-columns take precedence. `log_prob_queries(x)` returns the queries, so
-`stx.plan(model.log_prob_queries(x)).explain()` shows the plan before it runs.
+columns take precedence. [`log_prob_queries(x)`][structax.distributions.Gaussian.log_prob_queries] returns the queries, so
+[`stx.plan(model.log_prob_queries(x)).explain()`][structax.api.Plan.explain] shows the plan before it runs.
 
-`from_covariance` and `from_precision` promise the operator positive definite unless
+`from_covariance` and [`from_precision`][structax.distributions.Gaussian.from_precision] promise the operator positive definite unless
 the rules already infer it. The promise is the user's (see
 [contracts](../concepts/contracts.md)): a covariance that is not positive
 definite gives `VIOLATED` and NaN where a Cholesky factorization confirms it.
 
 ## Precision form and factor reuse
 
-`Gaussian.from_precision(P, mean=mu)` takes a precision, and
+[`Gaussian.from_precision(P, mean=mu)`][structax.distributions.Gaussian.from_precision] takes a precision, and
 `Gaussian.from_precision(P, h)` the canonical form with linear term $h = P\mu$.
-`factor()` factors the operator once and returns a new `Gaussian` that holds the
+[`factor()`][structax.distributions.Gaussian.factor] factors the operator once and returns a new [`Gaussian`][structax.distributions.Gaussian] that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
-again, as `stx.inspect()` shows.
+again, as [`stx.inspect()`][structax.inspect] shows.
 
 ```python
 import jax
@@ -108,11 +108,11 @@ precision, and `stx.inspect()` reports the repeat with a remedy. With it, they s
 kept factors.
 
 `factor(serve=...)` names the kinds of query to keep factors for, as in core
-`stx.factor`.
+[`stx.factor`][structax.api.factor.factor].
 
 ## Conditioning on linear observations
 
-`condition(H, y, noise=R)` returns the posterior given $y = H x + \varepsilon$,
+[`condition(H, y, noise=R)`][structax.distributions.Gaussian.condition] returns the posterior given $y = H x + \varepsilon$,
 $\varepsilon \sim \mathcal{N}(0, R)$, in information form:
 
 $$
@@ -195,7 +195,7 @@ OK 1.0
 
 ## Draws
 
-`sample(key, count=m)` returns $m$ draws as columns. The square root is the one the plan
+[`sample(key, count=m)`][structax.distributions.Gaussian.sample] returns $m$ draws as columns. The square root is the one the plan
 chooses for the covariance. For a fixed model, plan and count, the same key gives the
 same draws.
 
@@ -228,7 +228,7 @@ print(draws.shape, bool((draws == again).all()))
 
 ## Expectations and distances
 
-`expected_quad(Q, linear=A, offset=b)` is
+[`expected_quad(Q, linear=A, offset=b)`][structax.distributions.Gaussian.expected_quad] is
 
 $$
 \mathbb E\big[(A x - b)^{\mathsf H} Q (A x - b)\big]
@@ -236,8 +236,8 @@ $$
 $$
 
 asked as one bundle of queries that shares its factors. Pass `key=` and `method=`,
-such as `method=stx.Hutchinson(64)`, to estimate the trace instead.
-`wasserstein2_squared(other)` is the squared 2-Wasserstein distance between real
+such as [`method=stx.Hutchinson(64)`][structax.Hutchinson], to estimate the trace instead.
+[`wasserstein2_squared(other)`][structax.distributions.Gaussian.wasserstein2_squared] is the squared 2-Wasserstein distance between real
 positive definite Gaussians,
 
 $$
@@ -287,8 +287,8 @@ OK OK
 
 ## Student-t
 
-`StudentT.from_scale(df, scale, loc=loc)` takes the positive definite
-scale matrix $S$. Use `StudentT.from_inverse_scale(df, inverse_scale, loc=loc)` when
+[`StudentT.from_scale(df, scale, loc=loc)`][structax.distributions.StudentT.from_scale] takes the positive definite
+scale matrix $S$. Use [`StudentT.from_inverse_scale(df, inverse_scale, loc=loc)`][structax.distributions.StudentT.from_inverse_scale] when
 you have $S^{-1}$. Both constructors default to zero location. The density reuses
 the Gaussian quadratic and log determinant queries. The gamma functions and
 chi-square draws use the selected NumPy, JAX or PyTorch backend.
@@ -324,21 +324,21 @@ OK OK
 ```
 
 For `df > 1`, the mean equals the location. For `df > 2`, the covariance is
-$\frac{\mathrm{df}}{\mathrm{df}-2} S$. Calling `mean()` or `variance()` below or at
+$\frac{\mathrm{df}}{\mathrm{df}-2} S$. Calling [`mean()`][structax.distributions.StudentT.mean] or [`variance()`][structax.distributions.StudentT.variance] below or at
 its threshold returns `VIOLATED`.
 
-| `Gaussian` / `StudentT` | Returns |
+| [`Gaussian`][structax.distributions.Gaussian] / [`StudentT`][structax.distributions.StudentT] | Returns |
 |---|---|
-| `mean()` | The mean, using a solve for a Gaussian in canonical form |
-| `variance()` | The diagonal of the covariance |
-| `log_prob(x)` | Log density of each event |
-| `log_prob_queries(x)` | The queries `log_prob` asks, for `stx.plan` |
-| `sample(key, count=None)` | One draw, or `count` draws as columns |
-| `factor(serve=None)` | A copy that holds the factors of its operator |
-| `condition(H, y, noise=R)` | The posterior `Gaussian` given $y = Hx + \varepsilon$; exact with `noise=None` (Gaussian only) |
-| `expected_quad(Q, linear=A, offset=b, key=None, method=None)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ (Gaussian only) |
-| `kl_divergence(other)`, `wasserstein2_squared(other)` | $\mathrm{KL}(p \Vert q)$; $W_2^2(p, q)$ (Gaussian only) |
-| `condition_on(indices, values)` | The conditional of the other coordinates (Student-t only) |
+| [`mean()`][structax.distributions.Gaussian.mean] | The mean, using a solve for a Gaussian in canonical form |
+| [`variance()`][structax.distributions.Gaussian.variance] | The diagonal of the covariance |
+| [`log_prob(x)`][structax.distributions.Gaussian.log_prob] | Log density of each event |
+| [`log_prob_queries(x)`][structax.distributions.Gaussian.log_prob_queries] | The queries `log_prob` asks, for [`stx.plan`][structax.api.entry.plan] |
+| [`sample(key, count=None)`][structax.distributions.Gaussian.sample] | One draw, or `count` draws as columns |
+| [`factor(serve=None)`][structax.distributions.Gaussian.factor] | A copy that holds the factors of its operator |
+| [`condition(H, y, noise=R)`][structax.distributions.Gaussian.condition] | The posterior `Gaussian` given $y = Hx + \varepsilon$; exact with `noise=None` (Gaussian only) |
+| [`expected_quad(Q, linear=A, offset=b, key=None, method=None)`][structax.distributions.Gaussian.expected_quad] | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ (Gaussian only) |
+| [`kl_divergence(other)`][structax.distributions.Gaussian.kl_divergence], [`wasserstein2_squared(other)`][structax.distributions.Gaussian.wasserstein2_squared] | $\mathrm{KL}(p \Vert q)$; $W_2^2(p, q)$ (Gaussian only) |
+| [`condition_on(indices, values)`][structax.distributions.StudentT.condition_on] | The conditional of the other coordinates (Student-t only) |
 
 The [Gaussian models example](../examples/gaussian-models.md) builds a joint precision,
 samples from it and conditions it, and the [API reference](../reference/distributions.md)
@@ -348,13 +348,13 @@ lists every method.
 
 Both Gaussian constructors and both Student-t constructors accept `limits`, `check`,
 `working_dtype`, `method`, and `event_axis`. `working_dtype="float64"` sets the core
-working-precision policy through `Limits`; it does not modify the supplied arrays.
+working-precision policy through [`Limits`][structax.Limits]; it does not modify the supplied arrays.
 `check=False` disables optional solve residual checks, while numerical failures and
 violated promises still produce a non-OK status and NaN.
 
 The default event axis is the first axis when it has length `n`, otherwise the last
 axis. Set `event_axis=0` for columns or `event_axis=-1` for rows, including square
-`(n, n)` inputs. `log_prob`, `whiten`, and `unwhiten` also accept an override.
+`(n, n)` inputs. [`log_prob`][structax.distributions.Gaussian.log_prob], [`whiten`][structax.distributions.Gaussian.whiten], and [`unwhiten`][structax.distributions.Gaussian.unwhiten] also accept an override.
 The density result has the input shape with the event axis removed. Whitening
 preserves the entire input layout.
 
@@ -362,7 +362,7 @@ A mean, canonical linear term, or Student-t location can have shape `(n, D)`.
 The `D` columns describe independent output channels sharing one covariance or scale.
 After removing the event axis, the first remaining axis must have size `D`; any
 following axes enumerate repeated observations. Thus `log_prob` of `(n, D, count)`
-returns `(D, count)`, and `sample(key, count=count)` returns `(n, D, count)`.
+returns `(D, count)`, and [`sample(key, count=count)`][structax.distributions.Gaussian.sample] returns `(n, D, count)`.
 Without `count`, sampling returns the same shape as the mean. Marginal variance is
 reported once as `(n,)`, since every channel shares it.
 
@@ -370,10 +370,10 @@ reported once as `(n,)`, since every channel shares it.
 `{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(32),
 stx.queries.Diag: stx.XDiag(32)}`. Solves use the application policy, determinants use
 the determinant policy, and variances use the diagonal policy. Randomized query
-policies require an explicit caller `key=` on `log_prob`, `log_prob_queries`,
-`variance`, and `kl_divergence`; sampling also requires a key. Reusing a key reproduces
-the estimate. A single `CG`, `MINRES`, or `GMRES` configures solves, `SLQ` configures determinants, and
-`XDiag` configures variances. `Lanczos` configures sampling and whitening through
+policies require an explicit caller `key=` on `log_prob`, [`log_prob_queries`][structax.distributions.Gaussian.log_prob_queries],
+[`variance`][structax.distributions.Gaussian.variance], and [`kl_divergence`][structax.distributions.Gaussian.kl_divergence]; sampling also requires a key. Reusing a key reproduces
+the estimate. A single [`CG`][structax.CG], [`MINRES`][structax.MINRES], or [`GMRES`][structax.GMRES] configures solves, [`SLQ`][structax.SLQ] configures determinants, and
+[`XDiag`][structax.XDiag] configures variances. [`Lanczos`][structax.Lanczos] configures sampling and whitening through
 core matrix-function actions; its `max_iterations` sets the projection size (at most
 30 by default). Unconfigured quantities use the core's exact planner.
 
@@ -393,40 +393,40 @@ half. Student-t distributions use real scales and locations.
 
 ## Transformations and fusion
 
-`pushforward(A, offset=None)` returns the law of `A x + offset`.
-`marginal(indices)` selects coordinates in the requested order.
-`predict(H, noise=R, offset=None)` includes independent observation noise; it also
-accepts `noise_precision=W`. `cross_covariance(A, B)` returns the operator
+[`pushforward(A, offset=None)`][structax.distributions.Gaussian.pushforward] returns the law of `A x + offset`.
+[`marginal(indices)`][structax.distributions.Gaussian.marginal] selects coordinates in the requested order.
+[`predict(H, noise=R, offset=None)`][structax.distributions.Gaussian.predict] includes independent observation noise; it also
+accepts `noise_precision=W`. [`cross_covariance(A, B)`][structax.distributions.Gaussian.cross_covariance] returns the operator
 `A @ covariance @ B.H`, and omitting `B` returns `A @ covariance`.
 These expressions preserve structure and remain usable with core queries.
 
-`whiten(x)` maps to unit covariance coordinates and `unwhiten(z)` reverses the map.
-`kl_divergence(other)` returns `KL(self || other)`.
-`multiply(other)` returns `(fused, log_Z)`, with
+[`whiten(x)`][structax.distributions.Gaussian.whiten] maps to unit covariance coordinates and [`unwhiten(z)`][structax.distributions.Gaussian.unwhiten] reverses the map.
+[`kl_divergence(other)`][structax.distributions.Gaussian.kl_divergence] returns `KL(self || other)`.
+[`multiply(other)`][structax.distributions.Gaussian.multiply] returns `(fused, log_Z)`, with
 `self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)`.
 
 Noisy conditioning takes one of `noise` and `noise_precision`, and needs a positive
 definite prior; with neither, conditioning is exact. Either can be an operator, a
-positive scalar, or `stx.positive(s)`.
+positive scalar, or [`stx.positive(s)`][structax.operators.positive.positive].
 A precision operator may have zero diagonal weights to omit observations.
 When the covariance exposes a square root `L`, conditioning uses
 `L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H`; other cases retain the
 structured information-form update. Formation limits apply to every query.
 
-For sequential JAX updates, call `state = prior.to_precision_dense()` before
-`jax.lax.scan`, then use `state.condition_step(H, y, noise=R)` inside its body.
+For sequential JAX updates, call [`state = prior.to_precision_dense()`][structax.distributions.Gaussian.to_precision_dense] before
+`jax.lax.scan`, then use [`state.condition_step(H, y, noise=R)`][structax.distributions.Gaussian.condition_step] inside its body.
 This explicit materialization respects `limits.form` and gives a fixed dense
 precision and linear array shape throughout the scan.
 
-`StudentT.marginal(indices)` preserves the degrees of freedom.
-`StudentT.condition_on(indices, values)` conditions on those coordinates and returns
+[`StudentT.marginal(indices)`][structax.distributions.StudentT.marginal] preserves the degrees of freedom.
+[`StudentT.condition_on(indices, values)`][structax.distributions.StudentT.condition_on] conditions on those coordinates and returns
 the remaining coordinates in ascending order. It adds the observed dimension to the
 degrees of freedom and scales the Schur complement by the residual quadratic.
 Partition conditioning accepts one output, since different output channels would
 in general require different scale operators. NumPy and PyTorch samples accept
 integer seeds or their native generators; JAX accepts integer seeds or random keys.
 
-Constructors accept `rules=` for custom reductions, and `factor()` preserves that
+Constructors accept `rules=` for custom reductions, and [`factor()`][structax.distributions.Gaussian.factor] preserves that
 rule set unless another is supplied explicitly. Unsupported method settings fail at
 construction. The standard error reported by a real Gaussian log density is half
 the log-determinant standard error when the quadratic term is exact. When several

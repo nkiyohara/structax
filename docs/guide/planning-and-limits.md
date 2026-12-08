@@ -9,7 +9,7 @@ twice. [How it works](../concepts/how-it-works.md) explains how the planner sear
 
 Two operators with the same structure and promises get the same plan, whatever their
 entries. A different promise is a different structure. The plan is cached, so
-`stx.compute` inside `jax.jit` or a loop plans once.
+[`stx.compute`][structax.compute] inside `jax.jit` or a loop plans once.
 
 ```python
 import jax.numpy as jnp
@@ -57,7 +57,7 @@ It never inspects the matrix to find out that it is positive definite.
 ### Starting from an array
 
 The planner never reads entries, so it cannot discover structure in a matrix you
-already have. `stx.diagnose_structure(array)` can: it inspects a concrete 2D array once,
+already have. [`stx.diagnose_structure(array)`][structax.diagnose_structure] can: it inspects a concrete 2D array once,
 reports the properties it observes, and suggests builders and promises. It is a hint for
 you to check, not an input to the planner.
 
@@ -81,22 +81,22 @@ Suggestions (check before promising):
 ```
 
 Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
-`positive_definite` is tested only for nonempty Hermitian inputs of order at most 512;
+[`positive_definite`][structax.positive_definite] is tested only for nonempty Hermitian inputs of order at most 512;
 otherwise it is `None`. The [`StructureReport`](../reference/planning.md#structax.diagnostics.StructureReport) fields hold each
 observation.
 
 ## Derivative plans and column loops
 
-Pass `derivative="reverse"` or `derivative="forward"` to `stx.explain`, `stx.cost`,
-`Plan.explain`, or `Plan.cost` to compile and inspect derivative work before running
+Pass `derivative="reverse"` or `derivative="forward"` to [`stx.explain`][structax.explain], [`stx.cost`][structax.cost],
+[`Plan.explain`][structax.api.Plan.explain], or [`Plan.cost`][structax.api.Plan.cost] to compile and inspect derivative work before running
 any arrays. Reports separate primal and derivative work and identify retained factors
 and contractions. Reverse arithmetic uses a conservative three-times estimate for
 the scalar contraction regions differentiated by the backend, matching the convention
 used for forward directional regions; backend fusion can reduce that work.
 
-`Limits(column_loops=0)` excludes plans that traverse matrix columns in maps, including
+[`Limits(column_loops=0)`][structax.Limits] excludes plans that traverse matrix columns in maps, including
 derivative column maps. The default, `None`, leaves the count unrestricted. A selected
-column loop is reported by `explain` and `InspectionReport.warnings`: column-by-column
+column loop is reported by `explain` and [`InspectionReport.warnings`][structax.api.InspectionReport.warnings]: column-by-column
 actions can require quadratic work or more. Ordinary batch maps do not count.
 
 Automatic preconditioning orders sum terms by structure and keeps structurally tied
@@ -104,9 +104,9 @@ terms together. Reordering a sum therefore does not change which subset is chose
 
 ## Reading `explain`
 
-`plan.explain()` prints the rule tree, then each rule's statement and source, then the
+[`plan.explain()`][structax.api.Plan.explain] prints the rule tree, then each rule's statement and source, then the
 promises: those the plan verifies as a side effect of its own work, and those it relies
-on unverified. The cost table comes last. `stx.explain(queries, names={...})` labels
+on unverified. The cost table comes last. [`stx.explain(queries, names={...})`][structax.explain] labels
 operands by your names instead of their paths.
 
 ```python
@@ -159,8 +159,8 @@ refute it; the plan reads only the lower triangle, so Hermitian symmetry is reli
 
 ## Cost before it runs
 
-`stx.cost` evaluates the plan's program symbolically. Name the sizes of stored operands
-to get a formula in those names; `plan.cost()` gives the same table in numbers.
+[`stx.cost`][structax.cost] evaluates the plan's program symbolically. Name the sizes of stored operands
+to get a formula in those names; [`plan.cost()`][structax.api.Plan.cost] gives the same table in numbers.
 
 ```python
 import jax.numpy as jnp
@@ -203,7 +203,7 @@ pair with the highest flop count (breaking ties by stored entries), or `None` fo
 empty plan.
 
 Some convenience builders compute their representation when you call them, before
-any plan exists: `stx.convolve`, for example, transforms its kernel once. That work is
+any plan exists: [`stx.convolve`][structax.convolve], for example, transforms its kernel once. That work is
 not part of the plan's cost.
 
 ### Ranking by estimated time
@@ -213,7 +213,7 @@ cheapest means the fewest coefficient-operator passes when shared and independen
 iterations compete, then the fewest flops, then the fewest stored entries, then the
 fewest instructions. Work shared between queries is counted once.
 
-A `TargetProfile` replaces that order with one objective: estimated seconds on a target.
+A [`TargetProfile`][structax.TargetProfile] replaces that order with one objective: estimated seconds on a target.
 The estimate adds arithmetic time, the time to read and write each operand, and an
 optional latency per instruction and sequential step. `Work.depth` adds across
 sequential instructions, grows linearly for scans and logarithmically for associative
@@ -222,7 +222,7 @@ views have zero depth. Arithmetic is partitioned into immutable `kernel_flops` p
 `TargetProfile.kernel_rates` supplies rates for GEMM, GEMV, FFT, TRSM and elementwise
 work, falling back to `flops_per_second` for other classes.
 
-`stx.calibrate_target(device="cpu")` measures deterministic GEMM, GEMV, FFT, triangular
+[`stx.calibrate_target(device="cpu")`][structax.calibrate_target] measures deterministic GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch workloads. It warms up and synchronizes each operation
 and returns immutable device/dtype metadata. An omitted device uses the backend's
 active default. PyTorch also accepts `"cuda:0"` or `torch.device(...)`; JAX accepts a
@@ -254,10 +254,10 @@ before. To rank with a cost model of your own, see
 
 ### Explicit measurement-based tuning
 
-`stx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+[`stx.plan(query, tune=True)`][structax.api.entry.plan] measures the top feasible candidate policies on the input
 arrays' active backend and device, then selects the smallest synchronized median.
 `tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
-controls repetitions after warmup (default 5). Every candidate must satisfy `Limits`
+controls repetitions after warmup (default 5). Every candidate must satisfy [`Limits`][structax.Limits]
 before it executes. Candidates returning a failure status are excluded; if none return
 `OK`, tuning raises an error. Tuning with no target first calibrates one on that device.
 
@@ -267,18 +267,18 @@ execution and can rank differently from a fused, compiled application. With
 `tune=False`, planning remains static, deterministic and cached by structure.
 
 `plan.tuning` records immutable candidate times, predictions, the selected index,
-profile, device and dtype. `plan.telemetry` reports work for factorization, each query
+profile, device and dtype. [`plan.telemetry`][structax.api.Plan.telemetry] reports work for factorization, each query
 and checking. Tuned plans additionally report planning/tuning wall time and median
 whole-program execution time; individual stage timings are left unspecified rather
 than inferred from the whole-program measurement. Neither record retains input arrays.
 
 ## Limits
 
-`stx.Limits` caps what a plan may use.
+[`stx.Limits`][structax.Limits] caps what a plan may use.
 
 | Field | Meaning |
 |---|---|
-| `form` | The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array (`stx.to_dense` defaults to 1,000,000 entries when `limits` is omitted). |
+| `form` | The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array ([`stx.to_dense`][structax.to_dense] defaults to 1,000,000 entries when `limits` is omitted). |
 | `flops` | The plan's flop count, evaluated at the input sizes |
 | `memory` | The plan's stored entries, evaluated at the input sizes |
 | `budget` | Maximum count in each search stage: expanded goals, proposed fusions, extraction assignments and candidate policies checked against work limits |
@@ -315,7 +315,7 @@ cannot answer  solve(K, y), logdet(K)
 
 The `missing` line gives the cost as a formula and its value. `input[i]` is the `i`-th
 array the queries read, in order of appearance: here `input[0]` is the matrix of `K` and
-`input[1]` is the right-hand side. `stx.cost` with `names=` gives the same formula in your
+`input[1]` is the right-hand side. [`stx.cost`][structax.cost] with `names=` gives the same formula in your
 own names.
 
 ## When there is no plan
@@ -386,21 +386,21 @@ print(x.status_name)
 OK
 ```
 
-For a fixed sparsity pattern, `stx.static_sparse` gives a sparse Cholesky factorization
+For a fixed sparsity pattern, [`stx.static_sparse`][structax.static_sparse] gives a sparse Cholesky factorization
 instead; see the [sparse matrices example](../examples/sparse-matrices.md) and
 [SciPy sparse matrices](frameworks-and-backends.md#scipy-sparse-matrices).
 
 ## Finding and reusing repeated work
 
-A plan shares work only among the queries passed to one `stx.compute`. Queries made
+A plan shares work only among the queries passed to one [`stx.compute`][structax.compute]. Queries made
 later on the same values factor again unless you keep the factorization. Two tools
 help:
 
-- `with stx.inspect() as report:` records every plan that runs inside the block.
-  `report.duplicate_factorizations` lists the factorizations of the same arrays that ran
+- [`with stx.inspect() as report:`][structax.inspect] records every plan that runs inside the block.
+  [`report.duplicate_factorizations`][structax.api.InspectionReport.duplicate_factorizations] lists the factorizations of the same arrays that ran
   more than once, each with a remedy, and `print(report)` lists every call with its
   location, its cost and the promises it relied on.
-- `stx.factor(K, serve=...)` factors once and returns an operator that holds the factors.
+- [`stx.factor(K, serve=...)`][structax.api.factor.factor] factors once and returns an operator that holds the factors.
 
 ```python
 import jax
@@ -446,7 +446,7 @@ against `K` as written.
 ## Choosing a CG budget from spectral bounds
 
 If every eigenvalue of a positive definite operator lies in a known interval, CG has an a
-priori bound on its relative residual. `CG.from_spectrum` turns that bound into a maximum
+priori bound on its relative residual. [`CG.from_spectrum`][structax.methods.CG.from_spectrum] turns that bound into a maximum
 iteration count. The bound holds in exact arithmetic; the run still checks convergence
 on the operator as written.
 
@@ -473,7 +473,7 @@ print(solution.status_name, logdet.status_name, bool(residual <= cg.rtol))
 OK OK True
 ```
 
-CG solves and SLQ estimates on the same operator in one `stx.compute` share their products
+CG solves and SLQ estimates on the same operator in one [`stx.compute`][structax.compute] share their products
 with the operator. Each keeps its own preconditioner, stopping test and probes, and when
 their budgets differ the longer recurrence finishes on its own. Sharing stores several
 Lanczos bases at once; a `memory` limit makes the planner choose independent calls that
@@ -482,4 +482,4 @@ reports the standard error across probes, and finite Lanczos quadrature can add 
 even when every probe agrees.
 
 Rule authors can declare their own shared computations and offer methods to
-`stx.Approx`; see [Extending Structax](extending.md).
+[`stx.Approx`][structax.Approx]; see [Extending Structax](extending.md).

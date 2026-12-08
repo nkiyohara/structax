@@ -57,7 +57,7 @@ np.testing.assert_allclose(tangent, jax.jvp(dense_loss, (d, U), direction)[1], r
 ```
 
 A plan depends only on structure, so the same plan serves the primal and both
-derivatives, and `stx.compute` can sit inside `jax.jit`. A weight written as a Python
+derivatives, and [`stx.compute`][structax.compute] can sit inside `jax.jit`. A weight written as a Python
 number, as in `2.0 * A`, is part of the structure; pass a weight you differentiate
 with respect to as an array.
 
@@ -166,7 +166,7 @@ logdet(B)
         logabsdet_leaf  (within the basis of B)
 ```
 
-A matrix function of a Hermitian operator, such as `stx.exp` or `stx.sqrt`, is
+A matrix function of a Hermitian operator, such as [`stx.exp`][structax.exp] or [`stx.sqrt`][structax.sqrt], is
 differentiated through its unitary eigenbasis with divided differences of the function
 (the Daleckii–Krein formula; see [Higham, *Functions of Matrices*, SIAM 2008,
 §3.2](https://doi.org/10.1137/1.9780898717778)), also when it is one factor of a
@@ -210,7 +210,7 @@ np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum(
 
 The derivative is planned before execution and reuses the saved eigen or Schur form.
 Only first derivatives are available; a second derivative of a plan raises
-`stx.Unsupported`.
+[`stx.Unsupported`][structax.Unsupported].
 
 Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of [Golub and Pereyra, *The Differentiation of Pseudo-Inverses and Nonlinear
@@ -222,7 +222,7 @@ written as further least-squares queries with the operator held fixed.
 A named method that evaluates $f(A)\,b$ approximately has the derivative of its own
 approximation, which is planned like any other query.
 
-`LanczosFunction` and `ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
+[`LanczosFunction`][structax.LanczosFunction] and [`ArnoldiFunction`][structax.ArnoldiFunction] build an orthonormal Krylov basis $Q_k$ and
 return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The derivative holds $Q_k$
 fixed and differentiates that expression, with Fréchet divided differences of $f$ on
 the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
@@ -232,9 +232,9 @@ the directions outside the subspace are projected out; at early breakdown, and f
 zero right-hand side, whose held subspace is empty, that loss can be large. Primal
 convergence alone does not certify that the derivative has converged: when you need
 derivatives in more directions, take more steps. The small projection may be formed
-under `Limits(form=0)`; $A$ never is.
+under [`Limits(form=0)`][structax.Limits]; $A$ never is.
 
-`phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
+[`phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))`][structax.phi_action] differentiates through the
 block Fréchet identity
 
 $$
@@ -250,7 +250,7 @@ pullbacks.
 
 ## Samples and estimators
 
-`stx.sample(K, key)` returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
+[`stx.sample(K, key)`][structax.sample] returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
 square root the plan chose. A draw is defined by that factor, so its derivative is the
 derivative of the factor: for a dense positive definite $K$ the plan takes the Cholesky
 factor, and the derivative is that of the Cholesky factorization with $z$ held fixed.
@@ -300,7 +300,7 @@ The same key gives the same $z$ in the primal and in both derivatives, which is 
 reparameterization gradient.
 
 A named estimator likewise gives the derivative of its own estimate from the same key.
-`stx.Hutchinson` differentiates its probe average. HutchPP, XTrace and XDiag hold their
+[`stx.Hutchinson`][structax.Hutchinson] differentiates its probe average. HutchPP, XTrace and XDiag hold their
 sketch bases fixed, so their derivatives estimate $\operatorname{tr}(\mathrm{d}A)$ or
 $\operatorname{diag}(\mathrm{d}A)$ without differentiating a QR factorization or an
 inverse iteration. These estimates are unbiased, and forward and reverse mode are
@@ -308,9 +308,9 @@ transposes on every direction.
 
 ### SLQ log determinants
 
-`stx.SLQ(probes, steps=k)` by default differentiates the value it returns: the finite
+[`stx.SLQ(probes, steps=k)`][structax.SLQ] by default differentiates the value it returns: the finite
 Gauss quadrature for that key and those $k$ Lanczos steps. For an operator of order $n$
-the derivative stores $O(nk)$ entries per probe and works under `Limits(form=0)`.
+the derivative stores $O(nk)$ entries per probe and works under [`Limits(form=0)`][structax.Limits].
 
 ??? info "Why this is the derivative"
 
@@ -334,7 +334,7 @@ To differentiate the log determinant itself instead, set `derivative="logdet"`. 
 `solve=None` this uses Jacobi's formula
 $\mathrm{d}\log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ exactly; with
 `solve=method` it estimates that trace on the same probes. For a single probe, the two
-gradients can have opposite signs. When `stx.Approx` selects SLQ, it sets
+gradients can have opposite signs. When [`stx.Approx`][structax.Approx] selects SLQ, it sets
 `derivative="logdet"` and supplies the solve method.
 
 The solve method and the derivative mode are independent:
@@ -346,13 +346,13 @@ The solve method and the derivative mode are independent:
 | `derivative="logdet"` | Exact Jacobi trace | Exact solves |
 | `derivative="logdet", solve=cg` | Jacobi trace estimated on the same probes | CG solves |
 
-When K has no inverse terms, `solve` does no work in the primal `logdet(K)`.
+When K has no inverse terms, `solve` does no work in the primal [`logdet(K)`][structax.logdet].
 For `logdet(inv(K))`, it evaluates the inverse actions used by Lanczos. In either derivative mode,
 inverse variations use mathematical solve identities; no iteration is differentiated.
 
 ## Roots and optima
 
-Both `find_root` and `minimize` accept `atol=1e-10` and `max_iterations=50`. The tolerance
+Both [`find_root`][structax.implicit.find_root] and [`minimize`][structax.implicit.minimize] accept `atol=1e-10` and `max_iterations=50`. The tolerance
 bounds the absolute residual norm for `find_root` and the gradient norm for `minimize`.
 
 `structax.implicit.find_root(residual, x0, *args, jacobian=...)` solves
@@ -481,10 +481,10 @@ print(fit.status_name, logdet.status_name)
 OK OK
 ```
 
-`find_root(..., linear_method=stx.GMRES())` selects the Newton linear solver.
-`minimize(..., method=None, linear_method=stx.CG())` uses Newton steps, while
-`method=BFGS()` or `method=LBFGS(history_size=10)` selects a quasi-Newton optimizer.
+[`find_root(..., linear_method=stx.GMRES())`][structax.implicit.find_root] selects the Newton linear solver.
+[`minimize(..., method=None, linear_method=stx.CG())`][structax.implicit.minimize] uses Newton steps, while
+[`method=BFGS()`][structax.implicit.BFGS] or [`method=LBFGS(history_size=10)`][structax.implicit.LBFGS] selects a quasi-Newton optimizer.
 `derivative_method=` controls implicit differentiation independently; `"direct"`
 selects exact solves with the same default formation budget as an unspecified
 direct derivative. `ndims=` identifies independent leading batch axes for
-`find_root`, `minimize`, and `fixed_point`.
+`find_root`, `minimize`, and [`fixed_point`][structax.implicit.fixed_point].

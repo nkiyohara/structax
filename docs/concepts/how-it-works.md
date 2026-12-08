@@ -45,8 +45,8 @@ Apply(inv((Diagonal(200×200, float64, positive_definite) + (Dense(200×5, float
 ```
 
 `K` is a sum of a diagonal and a product of a 200 × 5 matrix with its adjoint.
-`solve(K, y)` is the product of `inv(K)` with a vector. The diagonal carries the
-promise `positive_definite`, which you made and Structax takes on trust.
+[`solve(K, y)`][structax.solve] is the product of [`inv(K)`][structax.inv] with a vector. The diagonal carries the
+promise [`positive_definite`][structax.positive_definite], which you made and Structax takes on trust.
 
 Expressions use a common normal form for simplifications that always apply: nested
 products are flattened, weights sit on sum terms, and adjoints move to leaves. Other
@@ -90,22 +90,22 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
 
 It applies to the inverse of a sum, once for each term that could be the low-rank
 update, and returns another expression for the same matrix. It does not compute
-anything. The new expression contains `inv(base)` and the inverse of a small matrix,
+anything. The new expression contains [`inv(base)`][structax.inv] and the inverse of a small matrix,
 and other rules answer those.
 
 Rules come in six kinds.
 
 | Kind | What it does | Example |
 |---|---|---|
-| `rewrite` | Offers an equal expression | Woodbury, block elimination |
-| `factorization` | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
-| `reduction` | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
-| `fact` | Infers a property | `X Xᴴ` is positive semidefinite |
-| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
-| `tangent` | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
+| [`rewrite`][structax.rules.rewrite] | Offers an equal expression | Woodbury, block elimination |
+| [`factorization`][structax.rules.factorization] | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
+| [`reduction`][structax.rules.reduction] | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
+| [`fact`][structax.rules.fact] | Infers a property | `X Xᴴ` is positive semidefinite |
+| [`derivative`][structax.rules.derivative] | Gives the cotangent of a query | The adjoint solve for a solve |
+| [`tangent`][structax.rules.tangent] | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
 
-The planner starts from two goals, one per query: answer `solve` on K, and answer
-`logdet` on K. For each goal it collects every rule whose conditions hold. A rule that
+The planner starts from two goals, one per query: answer [`solve`][structax.solve] on K, and answer
+[`logdet`][structax.logdet] on K. For each goal it collects every rule whose conditions hold. A rule that
 applies usually needs something else: Woodbury needs a solve with the diagonal and a
 solve with the small matrix; a solve with the small matrix needs it factored. Each need
 is a new goal of one of two kinds:
@@ -115,7 +115,7 @@ is a new goal of one of two kinds:
 
 The search continues until every goal has been expanded, and records the result as a
 graph of goals and the rules that could meet them. `Limits.budget` bounds its size; an
-expression with too many alternatives is refused with `SearchBudgetExceeded` and is
+expression with too many alternatives is refused with [`SearchBudgetExceeded`][structax.SearchBudgetExceeded] and is
 never silently given a worse plan.
 
 ## 3. One rule per goal
@@ -127,15 +127,15 @@ flops and memory that is known from the shapes alone.
 
 The planner minimizes the declared candidate cost, counting explicit shared work once.
 When shared and independent iterations compete, coefficient-action calls come first;
-ties use FLOPs, stored entries and instruction count. A `TargetProfile` passed through
-`Limits(target=...)` instead ranks by estimated seconds. Because a factorization shared
+ties use FLOPs, stored entries and instruction count. A [`TargetProfile`][structax.TargetProfile] passed through
+[`Limits(target=...)`][structax.Limits] instead ranks by estimated seconds. Because a factorization shared
 by several goals is counted once, the solve and log determinant below share the same
 5 × 5 Cholesky factorization, where planning each query alone could have chosen
 differently. Choosing a program by searching over rewrites and kernels with a cost
 follows [Barthels, Psarras and Bientinesi, *Linnea: Automatic Generation of Efficient
 Linear Algebra Programs*, ACM TOMS 2021](https://doi.org/10.1145/3446632).
 
-`stx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
+[`stx.explain`][structax.explain] prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.
 
 ```python
@@ -184,7 +184,7 @@ logdet(K)
         logabsdet_leaf  (within K)
 ```
 
-Read the first tree from the top: `solve(K, y)` is answered by `woodbury`, which turns
+Read the first tree from the top: [`solve(K, y)`][structax.solve] is answered by `woodbury`, which turns
 the inverse into a sum (`apply_sum`) of a diagonal solve and a correction. The
 correction is a product (`apply_product`) that contains the inverse of the small
 matrix, and that inverse is answered through a Cholesky factorization. The line marked
@@ -228,13 +228,13 @@ Everything Structax reports is read from this program.
 | Use | What it reads |
 |---|---|
 | Running | The program is executed with the kernels of the backend: JAX, NumPy or PyTorch |
-| `stx.cost` | The sum of the costs the kernels declare, as a formula in the input sizes |
-| `stx.explain` | The rules whose calls are in the program |
+| [`stx.cost`][structax.cost] | The sum of the costs the kernels declare, as a formula in the input sizes |
+| [`stx.explain`][structax.explain] | The rules whose calls are in the program |
 | Limits | A program that forms a matrix over `Limits.form`, or costs more than `Limits.flops`, is refused |
 | Lean export | The identities of the rewrites in the program, stated for its shapes |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
-`stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
+[`stx.compute`][structax.compute] again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
 
 ## 5. Run and check
 
@@ -275,11 +275,11 @@ VIOLATED True
 ## Derivatives
 
 Derivatives are rules too. The derivative of a query is written as further queries on
-the same operator: the cotangent of `solve(K, b)` is a solve with the adjoint of K, and
-the tangent of `logdet(K)` is `trace(inv(K) @ dK)`. These queries are planned like any
+the same operator: the cotangent of [`solve(K, b)`][structax.solve] is a solve with the adjoint of K, and
+the tangent of [`logdet(K)`][structax.logdet] is [`trace(inv(K) @ dK)`][structax.trace]. These queries are planned like any
 others and reuse the factorizations the plan already holds, so `jax.grad` never
 differentiates through a Cholesky factorization or the iterations of CG. The one
-exception is `sample`, whose derivative differentiates the root the plan chose.
+exception is [`sample`][structax.sample], whose derivative differentiates the root the plan chose.
 [Derivatives](../guide/derivatives.md) has examples.
 
 ## Your own rules

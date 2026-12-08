@@ -64,7 +64,7 @@ solve against K as written.
 ![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-dark.svg#only-dark)
 
 Change the expression for K, and Structax chooses different rules while the
-`stx.compute` call stays the same. With n from 10³ to 10⁶:
+[`stx.compute`][structax.compute] call stays the same. With n from 10³ to 10⁶:
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)
@@ -81,7 +81,7 @@ Change the expression for K, and Structax chooses different rules while the
 
 -   **The plan before it runs**
 
-    `stx.explain` prints the rules chosen and `stx.cost` their work. A plan over your
+    [`stx.explain`][structax.explain] prints the rules chosen and [`stx.cost`][structax.cost] their work. A plan over your
     limits is refused with the options that would work.
     [Planning and limits](guide/planning-and-limits.md)
 

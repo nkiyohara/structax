@@ -20,7 +20,7 @@ as in `pip install "structax[torch]"`.
 
     Toeplitz, exact HODLR, tiled-kernel and Kronecker-plus-low-rank covariances from one
     shared factor, reading off posterior means and variances and comparing scaling with
-    `stx.cost`.
+    [`stx.cost`][structax.cost].
 
 -   **[Gaussian models: mean, variances, draws and evidence](gaussian-models.md)**
 
@@ -126,7 +126,7 @@ as in `pip install "structax[torch]"`.
 -   **[Partial traces and tensor unfoldings](tensor-contractions.md)**
 
     Reduce a 40-site spin-chain density operator (order $3^{40}$) with
-    `stx.partial_trace` to read off spectra and entropy, then fit, solve and
+    [`stx.partial_trace`][structax.partial_trace] to read off spectra and entropy, then fit, solve and
     differentiate matrix-free CP and Tucker unfoldings.
 
 -   **[Tensor trains](tensor-trains.md)**
@@ -152,7 +152,7 @@ your framework once and every page follows it.
 -   **[Second-order training](second-order-training.md)**
 
     Train a network with matrix-free Gauss–Newton CG steps on $J^{\mathsf T} J + \lambda I$
-    under `stx.Limits(form=0)` in JAX, Flax, Equinox and PyTorch, compared against Adam.
+    under [`stx.Limits(form=0)`][structax.Limits] in JAX, Flax, Equinox and PyTorch, compared against Adam.
 
 -   **[Laplace uncertainty](laplace-uncertainty.md)**
 
@@ -163,7 +163,7 @@ your framework once and every page follows it.
 -   **[State-space layers](state-space-layers.md)**
 
     Train a 16-state diagonal SSM layer on 4,096-step sequences in JAX, Flax, Equinox or
-    PyTorch, recover its input with a scan, and stream it in chunks with `state_response`.
+    PyTorch, recover its input with a scan, and stream it in chunks with [`state_response`][structax.state_response].
 
 -   **[Sparse matrices](sparse-matrices.md)**
 
@@ -172,7 +172,7 @@ your framework once and every page follows it.
 
 -   **[Lineax](lineax.md)**
 
-    Pass a Kronecker covariance to Lineax's CG with `to_lineax`, compare it with
+    Pass a Kronecker covariance to Lineax's CG with [`to_lineax`][structax.interop.lineax.to_lineax], compare it with
     Structax's direct solve, and bring a Lineax tridiagonal operator back for a log
     determinant and variances.
 

@@ -3,9 +3,9 @@
 `structax.curvature` builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: `stx.solve` for a natural-gradient
-step, `stx.logdet` for a Laplace evidence, `stx.diagonal(stx.inv(H))` for marginal
-variances and `stx.sample` for a posterior draw. Core Structax never imports this module.
+returns an ordinary operator, so any query applies: [`stx.solve`][structax.solve] for a natural-gradient
+step, [`stx.logdet`][structax.logdet] for a Laplace evidence, [`stx.diagonal(stx.inv(H))`][structax.diagonal] for marginal
+variances and [`stx.sample`][structax.sample] for a posterior draw. Core Structax never imports this module.
 
 The builders add no damping unless you pass `damping`. Factors given as arrays are
 promised positive semidefinite, and a positive Python number `damping` makes the damped
@@ -16,7 +16,7 @@ normalization `eps` are checked at execution: negative or non-finite values give
 
 ## K-FAC
 
-`kfac(A, G, damping=λ)` is $A \otimes G + \lambda I$ ([Martens and Grosse,
+[`kfac(A, G, damping=λ)`][structax.curvature.kfac] is $A \otimes G + \lambda I$ ([Martens and Grosse,
 *Optimizing Neural Networks with Kronecker-factored Approximate Curvature*, ICML
 2015](https://arxiv.org/abs/1503.05671)). The
 planner diagonalizes each factor once and shares the two eigendecompositions between a
@@ -61,18 +61,18 @@ solve(K, y)
 The plan diagonalizes the 20 × 20 and 30 × 30 factors, never the 600 × 600 matrix, and
 the log determinant reuses both eigendecompositions.
 
-`factored_kfac(A, G, damping_a=α, damping_g=γ)` is $(A + \alpha I) \otimes (G + \gamma I)$, the
+[`factored_kfac(A, G, damping_a=α, damping_g=γ)`][structax.curvature.factored_kfac] is $(A + \alpha I) \otimes (G + \gamma I)$, the
 damping of the original K-FAC paper, which expands to cross terms.
 
 ## Eigenvalue-corrected K-FAC
 
-`ekfac(QA, QG, s, damping=λ)` is $Q \operatorname{diag}(s + \lambda) Q^\mathsf{H}$ with
+[`ekfac(QA, QG, s, damping=λ)`][structax.curvature.ekfac] is $Q \operatorname{diag}(s + \lambda) Q^\mathsf{H}$ with
 $Q = Q_A \otimes Q_G$ ([George, Laurent, Bouthillier, Ballas and Vincent, *Fast
 Approximate Natural Gradient Descent in a Kronecker-factored Eigenbasis*, NeurIPS
 2018](https://arxiv.org/abs/1806.03884)). The
 bases must be unitary and the scale nonnegative. With the eigenbasis given, solves,
 determinants, diagonals and draws need no factorization, so the plan runs under
-`Limits(form=0)`.
+[`Limits(form=0)`][structax.Limits].
 
 ```python
 import jax
@@ -107,12 +107,12 @@ OK OK OK
 
 ## Generalized Gauss–Newton
 
-`gauss_newton(J, weights=W, damping=λ)` is $J^\mathsf{H} W J + \lambda I$ ([Schraudolph,
+[`gauss_newton(J, weights=W, damping=λ)`][structax.curvature.gauss_newton] is $J^\mathsf{H} W J + \lambda I$ ([Schraudolph,
 *Fast Curvature Matrix-Vector Products for Second-Order Gradient Descent*, Neural
 Computation 2002](https://doi.org/10.1162/08997660260028683)). `J` can be
-`stx.jacobian(f, x)`, known only by its products, and `W` the Fisher metric of the
+[`stx.jacobian(f, x)`][structax.jacobian], known only by its products, and `W` the Fisher metric of the
 output distribution. For softmax outputs with probabilities $p$ that metric is
-`softmax_fisher(p)` $= \operatorname{diag}(p) - p p^\mathsf{T}$. With no matrix stored,
+[`softmax_fisher(p)`][structax.curvature.softmax_fisher] $= \operatorname{diag}(p) - p p^\mathsf{T}$. With no matrix stored,
 the solve is a named CG.
 
 ```python
@@ -152,7 +152,7 @@ OK
 
 ## Empirical Fisher and several right-hand sides
 
-`empirical_fisher(U, damping=λ)` is $U U^{\mathsf H} / m + \lambda I$ for $m$ per-example
+[`empirical_fisher(U, damping=λ)`][structax.curvature.empirical_fisher] is $U U^{\mathsf H} / m + \lambda I$ for $m$ per-example
 gradients in the columns of `U` ($U U^\mathsf{T} / m + \lambda I$ for real gradients). With $m$ much smaller than the dimension, the planner
 applies the Woodbury identity with one $m \times m$ Cholesky factor. Passing the
 directions as the columns of one right-hand side, as for influence scores
@@ -230,11 +230,11 @@ cannot answer  logdet(K)
            stx.assume(K, stx.positive_definite) with method=stx.SLQ(probes=4), key=...
 ```
 
-For the exact determinant lemma, `stx.assume(H, stx.positive_definite)` on the sum does
+For the exact determinant lemma, [`stx.assume(H, stx.positive_definite)`][structax.assume] on the sum does
 not help, because the rule needs
 the damping term itself to be positive definite. Write the damping as a diagonal that
 carries the promise, plus the low-rank term. $G G^{\mathsf H} / m$ is
-`stx.low_rank(G / sqrt(m))`:
+[`stx.low_rank(G / sqrt(m))`][structax.low_rank]:
 
 ```python
 import jax
@@ -269,7 +269,7 @@ print(round(float(gradient), 4))
 The gradient is $\operatorname{tr}(H^{-1})$, from the same $m \times m$ Cholesky factor as
 the value. The promise is yours: a damping that is not positive gives `VIOLATED` and
 NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
-`gauss_newton` and `kfac` take their `damping` the same way, so a damping you
+[`gauss_newton`][structax.curvature.gauss_newton] and [`kfac`][structax.curvature.kfac] take their `damping` the same way, so a damping you
 differentiate there also needs the sum written out. The
 [Laplace uncertainty example](../examples/laplace-uncertainty.md) uses this form to tune
 the prior precision of a trained network, with $\operatorname{tr}(H^{-1})$ from this
@@ -277,7 +277,7 @@ gradient.
 
 ## Normalization Jacobians
 
-`layernorm_jacobian(x, eps=ε, weight=w)` and `rmsnorm_jacobian` are the exact Jacobians
+[`layernorm_jacobian(x, eps=ε, weight=w)`][structax.curvature.layernorm_jacobian] and [`rmsnorm_jacobian`][structax.curvature.rmsnorm_jacobian] are the exact Jacobians
 of layer and RMS normalization at `x`: a diagonal times the identity minus a rank-2
 (LayerNorm) or rank-1 (RMSNorm) term. They cost $O(n)$ to apply.
 
@@ -315,15 +315,15 @@ OK
 
 | Builder | Operator |
 |---|---|
-| `factored_kfac(A, G, damping_a=α, damping_g=γ)` | $(A + \alpha I) \otimes (G + \gamma I)$ |
-| `softmax_jacobian(p)`, `softmax_fisher(p)` | $\operatorname{diag}(p) - p p^\mathsf{T}$, Hermitian positive semidefinite, with the ones vector in its null space |
-| `rmsnorm_jacobian(x, eps=ε, weight=w)` | Jacobian of $w \odot x / \sqrt{\overline{x^2} + \varepsilon}$ |
-| `dirichlet_fisher(α)` | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}$, positive definite for two or more concentrations |
-| `bfgs(S, Y, scale=γ)` | The BFGS Hessian from $m$ step and gradient-change columns: $\gamma I$ plus an update of rank at most $2m$, applied in $O(nm)$ |
-| `bfgs_inverse(S, Y, scale=γ)` | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
+| [`factored_kfac(A, G, damping_a=α, damping_g=γ)`][structax.curvature.factored_kfac] | $(A + \alpha I) \otimes (G + \gamma I)$ |
+| [`softmax_jacobian(p)`][structax.curvature.softmax_jacobian], [`softmax_fisher(p)`][structax.curvature.softmax_fisher] | $\operatorname{diag}(p) - p p^\mathsf{T}$, Hermitian positive semidefinite, with the ones vector in its null space |
+| [`rmsnorm_jacobian(x, eps=ε, weight=w)`][structax.curvature.rmsnorm_jacobian] | Jacobian of $w \odot x / \sqrt{\overline{x^2} + \varepsilon}$ |
+| [`dirichlet_fisher(α)`][structax.curvature.dirichlet_fisher] | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}$, positive definite for two or more concentrations |
+| [`bfgs(S, Y, scale=γ)`][structax.curvature.bfgs] | The BFGS Hessian from $m$ step and gradient-change columns: $\gamma I$ plus an update of rank at most $2m$, applied in $O(nm)$ |
+| [`bfgs_inverse(S, Y, scale=γ)`][structax.curvature.bfgs_inverse] | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
 
 `softmax_fisher(p)` is singular. Solve with it after damping, as
-`H + 0.1 * stx.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.
+`H + 0.1 * stx.identity_like(H)`, or apply [`stx.pinv(H, rank=len(p) - 1)`][structax.pinv].
 
 The [second-order training example](../examples/second-order-training.md) uses these
 builders with JAX, Flax, Equinox and PyTorch models, and the
