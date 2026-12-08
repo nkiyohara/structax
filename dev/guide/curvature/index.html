@@ -2447,8 +2447,9 @@ positive definite base to update, and a log determinant is refused when it is pl
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>  at       K
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  missing  eigh: forming the matrix needs 90000 entries; the limit is 4800
 <a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>           logdet_lowrank_update [update K.terms[0]]: the update needs a positive definite base
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>  options  limits=sx.Limits(form=90000)
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>           sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>  options  wrap positive scalar weights with sx.positive(s)
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>           limits=sx.Limits(form=90000)
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>           sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...
 </code></pre></div>
 <p>For the exact determinant lemma, <code>sx.assume(H, sx.positive_definite)</code> on the sum does
 not help, because the rule needs

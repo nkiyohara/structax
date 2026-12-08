@@ -3565,6 +3565,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.diagonal_low_rank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;diagonal_low_rank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.compact_wy_transitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;compact_wy_transitions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.householder_transitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;householder_transitions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.structures.lti_ssm.LTIStateSpace" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -7581,6 +7614,39 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;block_causal_ssm
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.diagonal_low_rank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;diagonal_low_rank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.compact_wy_transitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;compact_wy_transitions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.structures.semiseparable.householder_transitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;householder_transitions
       </span>
     </span>
   </a>
@@ -11802,8 +11868,9 @@ ordinary array leaves are ignored. Reductions stay on the array's backend.</p>
 
         <p>The resources a plan may use. A plan that needs more is not a candidate.</p>
 <p><code>form</code> is the largest matrix, in entries, that a plan may form from an operator
-that does not already store one. <code>None</code> allows no more than the largest array among
-the inputs, so by default a plan never holds a matrix bigger than one you gave it.</p>
+that does not already store one. <code>None</code> allows no more entries than the largest
+input array or the longest vector dimension of the queried operators. This permits
+small axis factors without materializing a full structured matrix.</p>
 <p><code>memory</code> and <code>flops</code> cap the plan's cost formula evaluated at the input sizes.
 <code>column_loops</code> caps matrix-column maps, including derivative maps; zero forbids them.
 <code>working_dtype</code> elevates intermediate precision without truncating wider inputs.
@@ -11843,13 +11910,13 @@ and candidate policies tried against work limits. Exhaustion raises <code>Search
 
 
 <a href="#structax.limits.Limits.form_limit" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">form_limit</span><span class="p">(</span><span class="n">inputs</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="int">int</span></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">form_limit</span><span class="p">(</span><span class="n">inputs</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">dimension</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="int">int</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>The most entries a formed matrix may have: <code>form</code> when it is set, otherwise
-the size of the largest of the arrays <code>inputs</code>.</p>
+the largest input array or queried vector dimension.</p>
 
 
     </div>
@@ -15941,6 +16008,75 @@ entire diagonal block. Scalar generators retain their updated-state convention.<
 <p>A has T transitions (the final outgoing transition is unused by outputs).
 A may also have T-1 transitions, in which case the final step is zero.
 Missing D means zero; a scalar D means a scaled rectangular identity.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.structures.semiseparable.diagonal_low_rank" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">diagonal_low_rank</span>
+
+
+<a href="#structax.structures.semiseparable.diagonal_low_rank" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">diagonal_low_rank</span><span class="p">(</span><span class="n">diagonal</span><span class="p">,</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Store A[t] = diag(diagonal[t]) − left[t] right[t]ᴴ without dense expansion.</p>
+<p>Rank-one factors may have shape (steps, state); higher ranks have shape
+(steps, state, rank). No invertibility or sign assumption is made.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.structures.semiseparable.compact_wy_transitions" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">compact_wy_transitions</span>
+
+
+<a href="#structax.structures.semiseparable.compact_wy_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">compact_wy_transitions</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Store scale · (I − Y T Yᴴ), with compact WY panels Y and small factors T.</p>
+<p>Y has shape (steps,state,rank), T has shape (steps,rank,rank).
+Scale may be scalar or have shape (steps,) or (steps,state).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.structures.semiseparable.householder_transitions" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">householder_transitions</span>
+
+
+<a href="#structax.structures.semiseparable.householder_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">householder_transitions</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Store scale · ∏ⱼ(I − beta[j] y[j] y[j]ᴴ), in left-to-right order.</p>
+<p>The compact upper unit-triangular solve is the representation used by
+rules.polar_wy.apply_compact_wy: T = (I + strictUpper(Vᴴ U))⁻¹.
+Zero beta and negative eigenvalues are allowed, without division by beta.</p>
 
 
     </div>

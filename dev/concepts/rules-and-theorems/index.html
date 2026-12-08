@@ -3283,10 +3283,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 622 default rules, each one fact of numerical linear algebra,
+<p>Structax has 639 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by <code>sx.explain</code> is a
-row of this page. Each rule cites a Lean 4 theorem: 610 cite one of the
-445 theorems in the Structax library under <code>lean/</code>, and 12 cite
+row of this page. Each rule cites a Lean 4 theorem: 626 cite one of the
+459 theorems in the Structax library under <code>lean/</code>, and 13 cite
 Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <a href="../lean-proofs/">Lean proofs</a>.</p>
 <p>This page is generated from <code>structax.rules.default_rules</code> and the Lean library.</p>
@@ -3301,32 +3301,32 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tbody>
 <tr>
 <td><code>rewrite</code></td>
-<td>24</td>
+<td>28</td>
 <td>Offers an equal expression to choose from</td>
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>107</td>
+<td>108</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>340</td>
+<td>345</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>62</td>
+<td>66</td>
 <td>Infers a property</td>
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>45</td>
+<td>47</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>44</td>
+<td>45</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -3350,7 +3350,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.BandedSpectral</code></td>
-<td>11</td>
+<td>12</td>
 </tr>
 <tr>
 <td><code>Structax.BlockBanded</code></td>
@@ -3358,7 +3358,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.BlockToeplitz</code></td>
-<td>16</td>
+<td>21</td>
 </tr>
 <tr>
 <td><code>Structax.Closure</code></td>
@@ -3402,7 +3402,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.HierarchicalSelected</code></td>
-<td>10</td>
+<td>11</td>
 </tr>
 <tr>
 <td><code>Structax.InverseCancellation</code></td>
@@ -3418,7 +3418,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.KronMulti</code></td>
-<td>6</td>
+<td>8</td>
 </tr>
 <tr>
 <td><code>Structax.Krylov</code></td>
@@ -3466,7 +3466,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.SemiseparableMIMO</code></td>
-<td>11</td>
+<td>16</td>
 </tr>
 <tr>
 <td><code>Structax.Separable</code></td>
@@ -3895,6 +3895,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>banded_logdet_pullback</code></td>
+<td>derivative</td>
+<td>Jacobi's trace pairs band directions with selected inverse entries in O(n b²).</td>
+<td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
+</tr>
+<tr>
 <td><code>compact_eigvals_pullback</code></td>
 <td>derivative</td>
 <td>Recompute fixed directions and differentiate the spectral equation.</td>
@@ -3941,6 +3947,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Group narrow scalar bands and eliminate independent odd block rows.</td>
 <td><code>Structax.BandedSpectral.scalar_cyclic_solve</code></td>
+</tr>
+<tr>
+<td><code>banded_logdet_tangent</code></td>
+<td>tangent</td>
+<td>Contract the band tangent with a fixed selected inverse.</td>
+<td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
 </tr>
 <tr>
 <td><code>compact_eigvals_tangent</code></td>
@@ -4293,6 +4305,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Reciprocate the checked diagonal, including composite diagonal expressions.</td>
 <td><code>Structax.Closure.diagonal_inverse_diagonal</code></td>
+</tr>
+<tr>
+<td><code>diagonal_inverse_weighted</code></td>
+<td>reduction</td>
+<td>diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal.</td>
+<td><code>Structax.Closure.solve_weighted</code></td>
 </tr>
 <tr>
 <td><code>diagonal_kron</code></td>
@@ -5174,6 +5192,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.KronMulti.inverse_diagonal</code></td>
 </tr>
 <tr>
+<td><code>diagonal_inverse_kron_sum</code></td>
+<td>reduction</td>
+<td>Mix shifted inverse diagonals by squared unitary eigenvector magnitudes.</td>
+<td><code>Structax.KronMulti.unitary_block_diagonal</code></td>
+</tr>
+<tr>
 <td><code>eigvals_kron_multi</code></td>
 <td>reduction</td>
 <td>The outer sum or product of the scalar Schur diagonals is the spectrum.</td>
@@ -5202,6 +5226,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Schur reduction and tensor back substitution for shifted sums and products.</td>
 <td><code>Structax.KronMulti.solve</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_kron_sum</code></td>
+<td>reduction</td>
+<td>Unitary similarity preserves the sum of the shifted block inverse traces.</td>
+<td><code>Structax.KronMulti.unitary_block_trace</code></td>
 </tr>
 <tr>
 <td><code>distribute_kron_lowrank_over_diagonal</code></td>
@@ -7119,8 +7149,14 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>shifted_hierarchy_form</code></td>
 <td>factorization</td>
-<td>A hierarchy with an absorbed diagonal shift inherits the hierarchy's exact forms.</td>
+<td>A combined hierarchy inherits the hierarchy's exact forms.</td>
 <td><code>Structax.Structured.through_combined_leaf</code></td>
+</tr>
+<tr>
+<td><code>sum_hodlr</code></td>
+<td>factorization</td>
+<td>Combine matching HODLR partitions, including any diagonal shifts.</td>
+<td><code>Structax.HierarchicalSelected.hodlr_sum</code></td>
 </tr>
 <tr>
 <td><code>sum_hodlr_diagonal</code></td>
@@ -7191,7 +7227,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>through_shifted_hierarchy</code></td>
 <td>reduction</td>
-<td>Evaluate a query on the hierarchy after absorbing its diagonal shift.</td>
+<td>Evaluate a query after combining compatible hierarchical terms and diagonal shifts.</td>
 <td><code>Structax.Closure.through_a_form</code></td>
 </tr>
 <tr>
@@ -7305,6 +7341,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>logdet_semiseparable_pullback</code></td>
+<td>derivative</td>
+<td>Pair generator variations with two linear-time Schur/adjoint sweeps.</td>
+<td><code>Structax.SemiseparableMIMO.logdet_derivative</code></td>
+</tr>
+<tr>
 <td><code>mirrored_semiseparable_is_hermitian</code></td>
 <td>fact</td>
 <td>A real diagonal and adjoint strict triangles give a Hermitian matrix.</td>
@@ -7359,6 +7401,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.Semiseparable.affine_scan_assoc</code></td>
 </tr>
 <tr>
+<td><code>apply_semiseparable_structured</code></td>
+<td>reduction</td>
+<td>Apply diagonal-minus-low-rank transitions by compact block elimination.</td>
+<td><code>Structax.SemiseparableMIMO.ut_chunk_transition</code></td>
+</tr>
+<tr>
 <td><code>diagonal_block_semiseparable</code></td>
 <td>reduction</td>
 <td>Flatten the scalar diagonals of the diagonal blocks in time order.</td>
@@ -7399,6 +7447,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>A positive block triangle has positive diagonal blocks.</td>
 <td><code>Structax.SemiseparableMIMO.block_logdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_semiseparable</code></td>
+<td>reduction</td>
+<td>Sum the logarithms of Schur pivots, retaining the original generators.</td>
+<td><code>Structax.SemiseparableMIMO.logdet_pivots</code></td>
 </tr>
 <tr>
 <td><code>logdet_semiseparable_triangular</code></td>
@@ -7495,6 +7549,18 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>rewrite</td>
 <td>Add bands to the diagonal and independent generator states for the two sides.</td>
 <td><code>Structax.Semiseparable.add_banded</code></td>
+</tr>
+<tr>
+<td><code>hadamard_semiseparable</code></td>
+<td>rewrite</td>
+<td>Kronecker generator spaces multiply corresponding matrix entries.</td>
+<td><code>Structax.SemiseparableMIMO.hadamard_generators</code></td>
+</tr>
+<tr>
+<td><code>select_semiseparable</code></td>
+<td>rewrite</td>
+<td>Contract transition intervals between strictly ascending selected coordinates.</td>
+<td><code>Structax.SemiseparableMIMO.subsequence_contraction</code></td>
 </tr>
 </tbody>
 </table>
@@ -7822,6 +7888,30 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>hermitian_hadamard_toeplitz</code></td>
+<td>fact</td>
+<td>Entrywise products of Hermitian lag matrices remain Hermitian.</td>
+<td><code>Matrix.IsHermitian.hadamard</code></td>
+</tr>
+<tr>
+<td><code>positive_hadamard_toeplitz</code></td>
+<td>fact</td>
+<td>The Schur product of two positive definite matrices is positive definite.</td>
+<td><code>Structax.BlockToeplitz.hadamard_posDef</code></td>
+</tr>
+<tr>
+<td><code>semidefinite_hadamard_toeplitz</code></td>
+<td>fact</td>
+<td>The Schur product of two positive semidefinite matrices is positive semidefinite.</td>
+<td><code>Structax.BlockToeplitz.hadamard_posSemidef</code></td>
+</tr>
+<tr>
+<td><code>symmetric_hadamard_toeplitz</code></td>
+<td>fact</td>
+<td>Entrywise products of symmetric lag matrices remain symmetric.</td>
+<td><code>Structax.BlockToeplitz.hadamard_symmetric</code></td>
+</tr>
+<tr>
 <td><code>diagonal_grid</code></td>
 <td>reduction</td>
 <td>The diagonal reads the corresponding signed or periodic lag entries.</td>
@@ -7922,6 +8012,18 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>rewrite</td>
 <td>Sums of matching periodic grids and scalar identities preserve Fourier blocks.</td>
 <td><code>Structax.BlockToeplitz.fourier_add</code></td>
+</tr>
+<tr>
+<td><code>hadamard_grid</code></td>
+<td>rewrite</td>
+<td>Matching signed or periodic lag grids close under entrywise products.</td>
+<td><code>Structax.BlockToeplitz.hadamard_lags</code></td>
+</tr>
+<tr>
+<td><code>hadamard_toeplitz</code></td>
+<td>rewrite</td>
+<td>Multiply the oriented first columns and rows without forming either matrix.</td>
+<td><code>Structax.BlockToeplitz.hadamard_toeplitz</code></td>
 </tr>
 <tr>
 <td><code>multiply_bccb</code></td>
