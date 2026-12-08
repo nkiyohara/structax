@@ -1,0 +1,488 @@
+# ---
+# title: Gaussian processes at scale without a dense Cholesky
+# description: >-
+#   Fit Gaussian-process regression models whose covariance has structure: Toeplitz on
+#   a regular grid, hierarchical low rank for a Markov kernel on sorted points, an exact
+#   kernel never stored for scattered points, and Kronecker plus low rank on a product
+#   grid. Each solve and log determinant shares one factor, checked against a classical
+#   or dense reference.
+# category: Gaussian processes and state-space models
+# jupyter:
+#   kernelspec:
+#     display_name: Python 3
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# A Gaussian process puts a prior on an unknown function $f$: any finite set of
+# values $f(x_1), \dots, f(x_n)$ is jointly Gaussian with covariance
+# $k(x_i, x_j)$. Observe $y_i = f(x_i) + \varepsilon_i$ with noise variance
+# $\sigma^2$, and everything about the fit, the prediction, the uncertainty and the
+# choice of hyperparameters, runs through one $n \times n$ matrix,
+# $K = [k(x_i, x_j)] + \sigma^2 I$. Hyperparameters are chosen by minimizing the
+# negative log marginal likelihood
+#
+# $$
+# \mathcal{L} = \tfrac12\left(y^\top K^{-1} y + \log\det K + n \log 2\pi\right),
+# $$
+#
+# a solve and a log determinant of the same matrix. The textbook route is one dense
+# Cholesky factor of $K$: $O(n^3)$ work and $n^2$ stored entries, about
+# $3 \times 10^{14}$ flops and 80 GB at $n = 10^5$.
+#
+# The inputs and the kernel usually give $K$ a structure with a cheaper route. A
+# stationary kernel on a regular grid makes $K$ constant along its diagonals; a Markov
+# kernel on sorted inputs makes its off-diagonal blocks rank one; a separable kernel on
+# a product grid makes it a Kronecker product. Write that structure down, ask for the
+# solve and the log determinant together, and Structax picks the route and shares the
+# work between the two. This notebook does that for four kinds of inputs, plots what
+# the fitted models look like and how the routes scale, and checks every answer
+# against an independent computation.
+#
+# | Inputs and kernel | Structure of $K$ | Route |
+# |---|---|---|
+# | Regular 1-D grid, stationary kernel | Toeplitz | superfast Schur factor, exact |
+# | Sorted 1-D points, exponential kernel | HODLR, rank-one blocks | hierarchical Cholesky, exact |
+# | Scattered points, any kernel | none; entries on demand | CG and Lanczos quadrature |
+# | Product grid, separable kernel | Kronecker plus low rank | Cholesky per axis, Woodbury |
+#
+# Each Structax computation below is wrapped in `jax.jit`, so its plan is chosen and
+# compiled once and later calls with new values reuse the compiled program.
+#
+# **Hardware:** CPU. A GPU is optional, for larger problem sizes.
+#
+# **You'll use:** `stx.toeplitz`, `stx.hodlr`, `stx.tiled_kernel`, `stx.kron` and
+# `stx.low_rank` ([Operators](../reference/operators.md),
+# [Structures](../reference/structures.md)); the queries `stx.solve`, `stx.logdet` and
+# `stx.diagonal(stx.inv(...))` ([Queries](../reference/queries.md)); `stx.explain` and
+# `stx.cost` ([Planning and limits](../guide/planning-and-limits.md)); and `jax.grad`
+# through a plan ([Derivatives](../guide/derivatives.md)).
+
+# %%
+import jax
+import jax.numpy as jnp
+import numpy as np
+import scipy.linalg
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(0)
+limits = stx.Limits(form=0)  # never form a dense matrix: no silent O(n^3) fallback
+
+
+def signal(t):
+    """The hidden function the one-dimensional examples try to recover."""
+    return np.sin(1.3 * t) + 0.5 * np.cos(3.1 * t + 0.4)
+
+
+# %% [markdown]
+# ## A regular grid: Toeplitz
+#
+# A stationary kernel depends only on the distance between inputs,
+# $k(s, t) = k(s - t)$. On equally spaced inputs, entry $(i, j)$ of $K$ then depends
+# only on $i - j$: $K$ is Toeplitz, and its first column describes the whole matrix.
+# Here $n = 2048$ noisy samples of a hidden curve on $[0, 10]$, with a squared
+# exponential kernel of length scale $0.3$ and noise variance $\sigma^2 = 0.1$.
+#
+# Besides the solve and the log determinant, ask for the diagonal of $K^{-1}$. With
+# $\alpha = K^{-1} y$, the posterior of $f$ at the inputs is
+#
+# $$
+# \mathbb{E}[f] = y - \sigma^2 \alpha, \qquad
+# \operatorname{Var}[f_i] = \sigma^2 - \sigma^4 (K^{-1})_{ii},
+# $$
+#
+# because $K - \sigma^2 I$ is the prior covariance of $f$. So the three queries give
+# the fit, its uncertainty and the marginal likelihood.
+
+# %%
+noise, lengthscale = 0.1, 0.3
+n = 2048
+t_grid = np.linspace(0.0, 10.0, n)
+y_grid = signal(t_grid) + np.sqrt(noise) * rng.normal(size=n)
+column = np.exp(-0.5 * ((t_grid - t_grid[0]) / lengthscale) ** 2)
+column[0] += noise
+
+
+def toeplitz_queries(column, y):
+    K = stx.toeplitz(column, stx.positive_definite)
+    return K, (stx.solve(K, y), stx.logdet(K), stx.diagonal(stx.inv(K)))
+
+
+toeplitz_gp = jax.jit(lambda column, y: stx.compute(toeplitz_queries(column, y)[1], limits=limits))
+alpha, logdet, inverse_diagonal = toeplitz_gp(column, y_grid)
+nll = (y_grid @ alpha.value + logdet.value + n * np.log(2 * np.pi)) / 2
+
+K, queries = toeplitz_queries(column, y_grid)
+print(stx.explain(queries, names={K: "K"}, limits=limits, brief=True))
+print("statuses:", alpha.status_name, logdet.status_name, inverse_diagonal.status_name)
+print(f"negative log marginal likelihood: {nll:.1f}")
+
+# %% [markdown]
+# **What Structax did.** It factored $K$ once with the superfast Schur algorithm,
+# $O(n \log^2 n)$, and answered all three queries from that factor: the tree marks it
+# `[shared by …]` once and `[shared]` after. `Limits(form=0)` forbids forming any
+# matrix, so the plan cannot fall back to dense. The fit is read off the answers
+# directly.
+
+
+# %%
+def posterior_at_inputs(y, alpha, inverse_diagonal):
+    """The posterior mean and standard deviation of f at the inputs."""
+    return y - noise * alpha.value, np.sqrt(noise - noise**2 * inverse_diagonal.value)
+
+
+def report(t, mean, sd):
+    error = mean - signal(t)
+    print("RMS error against the hidden curve < 0.1:", bool(np.sqrt(np.mean(error**2)) < 0.1))
+    print("hidden curve within ± 2 sd at 90% of inputs:", bool(np.mean(abs(error) < 2 * sd) >= 0.9))
+
+
+grid_mean, grid_sd = posterior_at_inputs(y_grid, alpha, inverse_diagonal)
+report(t_grid, grid_mean, grid_sd)
+
+# %% check="The same by hand, with Levinson–Durbin"
+# The classical O(n²) route: SciPy's Levinson solver for K⁻¹y, and the Durbin
+# recursion for log det K as the sum of the logs of the prediction-error variances.
+# The diagonal of K⁻¹ is checked against a dense inverse, still cheap at n = 2048.
+a, error = np.zeros(0), column[0]
+expected_logdet = np.log(error)
+for k in range(1, n):
+    reflection = (column[k] - a @ column[k - 1 : 0 : -1]) / error
+    a = np.concatenate([a - reflection * a[::-1], [reflection]])
+    error *= 1 - reflection**2
+    expected_logdet += np.log(error)
+
+dense_inverse = np.linalg.inv(scipy.linalg.toeplitz(column))
+np.testing.assert_allclose(alpha.value, scipy.linalg.solve_toeplitz(column, y_grid), atol=1e-9)
+np.testing.assert_allclose(logdet.value, expected_logdet, rtol=1e-11)
+np.testing.assert_allclose(inverse_diagonal.value, np.diag(dense_inverse), rtol=1e-8)
+print("Toeplitz answers match Levinson–Durbin and the dense inverse: True")
+
+# %% [markdown]
+# ## Sorted points, exponential kernel: HODLR, exactly
+#
+# Scatter $n = 1024$ inputs at random on the same interval and use the exponential
+# (Ornstein–Uhlenbeck) kernel $k(s, t) = e^{-|s - t| / \ell}$. The grid is gone, so
+# $K$ is no longer Toeplitz, but the kernel has a structure of its own: it is the
+# covariance of a Markov process, and on sorted inputs its off-diagonal blocks have rank
+# exactly one. For $t_i \le \tau \le t_j$,
+#
+# $$
+# e^{-(t_j - t_i)/\ell} = e^{-(\tau - t_i)/\ell}\, e^{-(t_j - \tau)/\ell},
+# $$
+#
+# the past and the future interact only through the state at $\tau$. So the
+# hierarchically off-diagonal low-rank (HODLR) matrix below, with $128 \times 128$
+# leaves and rank-one blocks above them, is the covariance itself, not a compression
+# of it.
+
+
+# %%
+def exponential_hodlr(t, lengthscale, noise, leaf=128):
+    """K = exp(-|s - t| / ℓ) + σ² I on sorted inputs, as an exact HODLR matrix."""
+    levels = int(np.log2(len(t) // leaf))
+    blocks = [
+        jnp.exp(-jnp.abs(s[:, None] - s) / lengthscale) + noise * jnp.eye(leaf)
+        for s in jnp.split(t, 2**levels)
+    ]
+    off_diagonal = []
+    for level in range(levels):
+        nodes = jnp.split(t, 2 ** (levels - level))
+        off_diagonal.append(
+            [
+                (
+                    jnp.exp(-(right[0] - left) / lengthscale)[:, None],
+                    jnp.exp(-(right - right[0]) / lengthscale)[:, None],
+                )
+                for left, right in zip(nodes[::2], nodes[1::2])
+            ]
+        )
+    return stx.hodlr(blocks, off_diagonal, stx.positive_definite)
+
+
+def hodlr_queries(t, y):
+    K = exponential_hodlr(t, 1.0, noise)
+    return K, (stx.solve(K, y), stx.logdet(K), stx.diagonal(stx.inv(K)))
+
+
+t_sorted = np.sort(rng.uniform(0.0, 10.0, 1024))
+y_sorted = signal(t_sorted) + np.sqrt(noise) * rng.normal(size=t_sorted.size)
+
+hodlr_gp = jax.jit(lambda t, y: stx.compute(hodlr_queries(t, y)[1], limits=limits))
+alpha_ou, logdet_ou, inverse_diagonal_ou = hodlr_gp(t_sorted, y_sorted)
+
+K, queries = hodlr_queries(t_sorted, y_sorted)
+print(stx.explain(queries, names={K: "K"}, limits=limits, brief=True))
+print("statuses:", alpha_ou.status_name, logdet_ou.status_name, inverse_diagonal_ou.status_name)
+sorted_mean, sorted_sd = posterior_at_inputs(y_sorted, alpha_ou, inverse_diagonal_ou)
+report(t_sorted, sorted_mean, sorted_sd)
+
+# %% [markdown]
+# **What Structax did.** One hierarchical Cholesky factor, shared by the three queries:
+# two triangular HODLR solves for $K^{-1} y$, the log determinant read off the factor's
+# diagonal blocks, and the diagonal of $K^{-1}$ from the inverse of the root. Only the
+# eight $128 \times 128$ leaves and the rank-one factors are stored.
+
+# %% check="The same by hand, through the Markov property"
+# The Ornstein–Uhlenbeck process is Markov, so its covariance C has a tridiagonal
+# inverse P with log det C = Σ log(1 - a_i²), where a_i = exp(-(t_{i+1} - t_i)/ℓ).
+# With K = C + σ²I = C(I + σ²P), both answers come from a banded Cholesky factor of
+# I + σ²P in O(n). The diagonal of K⁻¹ is checked against a dense inverse.
+a = np.exp(-np.diff(t_sorted))
+q = 1 - a**2
+main, off = np.r_[1.0, 1 / q] + np.r_[a**2 / q, 0.0], -a / q
+banded = np.stack([np.r_[0.0, noise * off], 1 + noise * main])
+root = scipy.linalg.cholesky_banded(banded)
+py = main * y_sorted + np.r_[off * y_sorted[1:], 0.0] + np.r_[0.0, off * y_sorted[:-1]]
+dense = np.exp(-np.abs(t_sorted[:, None] - t_sorted)) + noise * np.eye(t_sorted.size)
+
+np.testing.assert_allclose(alpha_ou.value, scipy.linalg.cho_solve_banded((root, False), py))
+np.testing.assert_allclose(logdet_ou.value, np.log(q).sum() + 2 * np.log(root[1]).sum())
+np.testing.assert_allclose(inverse_diagonal_ou.value, np.diag(np.linalg.inv(dense)), rtol=1e-9)
+print("HODLR answers match the banded Markov factor and the dense inverse: True")
+
+# %% [markdown]
+# The two fits side by side show what the kernel assumes. The squared exponential
+# kernel says the curve is very smooth, and its posterior mean is. The exponential
+# kernel says the curve is continuous but nowhere differentiable, like a random walk
+# pulled back to zero, and its posterior mean bends at every observation. That same
+# roughness is the Markov property that made $K$ hierarchical.
+
+# %% tags=["figure"]
+from svgplot import Figure, show  # noqa: E402
+
+figure = Figure(
+    "gp-posteriors",
+    title="Two kernels, two structures, one hidden curve",
+    subtitle="Posterior mean and ± 2 sd at the inputs, from K⁻¹y and diag(K⁻¹); "
+    "256 of the observations drawn in each panel",
+    width=900,
+    height=400,
+)
+
+
+def draw_fit(panel, t_in, y_in, mean, sd, color, dots, curve):
+    """Observations, posterior band, mean and hidden curve; every `dots`-th observation
+    and every `curve`-th point of the curves."""
+    t_curve, low, high = t_in[::curve], (mean - 2 * sd)[::curve], (mean + 2 * sd)[::curve]
+    panel.scatter(t_in[::dots], y_in[::dots], color="orange", size=2.2, label="observations")
+    panel.band(t_curve, low, high, color=color, label="posterior ± 2 sd")
+    panel.line(t_curve, mean[::curve], color=color, label="posterior mean")
+    panel.line(t_curve, signal(t_curve), color="fg", thin=True, dashed=True, label="hidden curve")
+
+
+options = dict(xlabel="t", ylabel="f(t)", ylim=(-2.5, 4.5), legend="upper left")
+left = figure.panel(title="Regular grid, squared exponential: Toeplitz", **options)
+draw_fit(left, t_grid, y_grid, grid_mean, grid_sd, "blue", dots=8, curve=4)
+right = figure.panel(title="Sorted points, exponential: HODLR", **options)
+draw_fit(right, t_sorted, y_sorted, sorted_mean, sorted_sd, "violet", dots=4, curve=1)
+show(figure)
+
+# %% [markdown]
+# ## How the exact routes scale
+#
+# `stx.cost` reads the plan's cost model without running anything. Ask it, at
+# growing $n$, for the flops and the stored entries of the solve and the log
+# determinant through each structure, and compare with the textbook dense Cholesky:
+# $n^3/3$ flops for the factor and $n^2$ stored entries.
+
+
+# %%
+def planned_work(K, y):
+    work = stx.cost((stx.solve(K, y), stx.logdet(K)), limits=limits)
+    stages = (work.factor, *work.queries.values())
+    return sum(float(w.flops) for w in stages), sum(float(w.memory) for w in stages)
+
+
+sizes = 2 ** np.arange(8, 14)
+toeplitz_work, hodlr_work = [], []
+for size in sizes:
+    t = np.linspace(0.0, 10.0, size)
+    first = np.exp(-0.5 * ((t - t[0]) / lengthscale) ** 2) + noise * (t == t[0])
+    toeplitz_work.append(planned_work(stx.toeplitz(first, stx.positive_definite), np.ones(size)))
+    hodlr_work.append(planned_work(exponential_hodlr(t, 1.0, noise), np.ones(size)))
+toeplitz_work, hodlr_work = np.array(toeplitz_work), np.array(hodlr_work)
+dense_work = np.stack([sizes**3 / 3 + 2 * sizes**2, sizes**2.0], axis=1)
+
+for name, work in (("Toeplitz", toeplitz_work), ("HODLR", hodlr_work), ("dense", dense_work)):
+    slope = np.polyfit(np.log(sizes[-3:]), np.log(work[-3:, 0]), 1)[0]
+    print(f"{name:8s} flops grow like n^{slope:.1f}")
+ratio = dense_work[-1, 0] / toeplitz_work[-1, 0]
+print(f"at n = {sizes[-1]}, dense needs over 10⁴ times the Toeplitz flops: {bool(ratio > 1e4)}")
+
+# %% tags=["figure"]
+figure = Figure(
+    "gp-cost-scaling",
+    title="What the structure buys: the planned work of a solve and a log determinant",
+    subtitle="From stx.cost, without running anything; dense is the textbook Cholesky",
+    width=900,
+    height=380,
+)
+for column_index, ylabel in ((0, "flops"), (1, "stored entries")):
+    panel = figure.panel(xlabel="n", ylabel=ylabel, xscale="log", yscale="log", legend="upper left")
+    panel.line(
+        sizes, dense_work[:, column_index], color="muted", markers=True, label="dense Cholesky"
+    )
+    panel.line(sizes, hodlr_work[:, column_index], color="violet", markers=True, label="HODLR")
+    panel.line(sizes, toeplitz_work[:, column_index], color="blue", markers=True, label="Toeplitz")
+show(figure)
+
+# %% [markdown]
+# The dense count grows by a factor of 8 per doubling of $n$, the structured ones by
+# little more than 2. Both structured routes are exact: they compute the same numbers
+# as a dense Cholesky factor, in a different order.
+#
+# ## Scattered points: the exact kernel, never stored
+#
+# Scattered inputs in two dimensions with a squared exponential kernel give $K$ no
+# structure to exploit. `stx.tiled_kernel` evaluates the kernel tile by tile inside
+# each product, so $K$ is used exactly but never stored. Conjugate gradients (CG)
+# answers the solve, and stochastic Lanczos quadrature (SLQ) estimates the log
+# determinant from random probes, with a standard error.
+
+
+# %%
+def rbf(p, q, lengthscale):
+    squared = jnp.sum((p[:, None, :] - q[None, :, :]) ** 2, axis=-1)
+    return jnp.exp(-0.5 * squared / lengthscale**2)
+
+
+lengthscale_2d = 0.2
+x = jnp.asarray(rng.uniform(size=(1000, 2)))
+y = jnp.sin(4 * x[:, 0]) * jnp.cos(3 * x[:, 1]) + np.sqrt(noise) * rng.normal(size=1000)
+
+
+@jax.jit
+def scattered_gp(x, y, key):
+    kernel = stx.tiled_kernel(
+        rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale_2d,), tile_size=256
+    )
+    K = stx.diag(jnp.full(x.shape[0], noise), stx.positive_definite) + kernel
+    cg = stx.CG(rtol=1e-10, preconditioner=None)
+    slq = stx.SLQ(32, steps=30, solve=cg, derivative="logdet")
+    return stx.compute(
+        (stx.solve(K, y, method=cg), stx.logdet(K, method=slq, key=key)), limits=limits
+    )
+
+
+alpha_2d, logdet_2d = scattered_gp(x, y, jax.random.key(0))
+print("statuses:", alpha_2d.status_name, logdet_2d.status_name)
+print("CG converged in under 200 iterations:", bool(alpha_2d.diagnostics.iterations < 200))
+print(f"log det K ≈ {logdet_2d.value:.0f} ± {logdet_2d.diagnostics.standard_error:.0f}")
+
+# %% [markdown]
+# **What Structax did.** One shared Krylov pass applies $K$ to the CG direction and all
+# 32 Lanczos probes together, so each sweep over the kernel tiles serves both queries.
+# With `derivative="logdet"`, `jax.grad` of this estimate uses Jacobi's formula
+# $\operatorname{tr}(K^{-1}\,\mathrm{d}K)$ on the same probes instead of
+# differentiating the quadrature; see [Derivatives](../guide/derivatives.md).
+
+# %% check="Checked against a dense computation"
+# At n = 1000 the dense matrix is still cheap to form.
+dense = rbf(x, x, lengthscale_2d) + noise * jnp.eye(1000)
+np.testing.assert_allclose(alpha_2d.value, np.linalg.solve(dense, y), rtol=1e-7)
+exact = np.linalg.slogdet(dense)[1]
+print(f"dense log det K = {exact:.0f}")
+print(
+    "SLQ within 3 standard errors:",
+    bool(abs(logdet_2d.value - exact) < 3 * logdet_2d.diagnostics.standard_error),
+)
+
+# %% [markdown]
+# ## A separable kernel on a grid, plus a low-rank term
+#
+# Observations on a $100 \times 120$ space–time grid with a separable kernel
+# $k((s, t), (s', t')) = k_s(s, s')\,k_t(t, t')$ have the covariance $K_s \otimes K_t$:
+# 12,000 rows, but only $100^2 + 120^2$ distinct numbers. A constant mean whose level
+# has a Gaussian prior with variance $c$, integrated out, adds the rank-one term
+# $c\,\mathbf{1}\mathbf{1}^\top$. The gradient of $\mathcal{L}$ with respect to
+# $\log c$ fits that variance.
+
+# %%
+p, q = 100, 120  # sites, times
+s, t = np.linspace(0.0, 1.0, p), np.linspace(0.0, 1.0, q)
+Ks = np.exp(-0.5 * (s[:, None] - s) ** 2 / 0.1**2) + 0.1 * np.eye(p)
+Kt = np.exp(-np.abs(t[:, None] - t) / 0.3) + 0.1 * np.eye(q)
+# Data drawn from the model itself: a separable field around a mean level of 1.
+field = np.linalg.cholesky(Ks) @ rng.normal(size=(p, q)) @ np.linalg.cholesky(Kt).T
+y = jnp.asarray(field.ravel() + 1.0)
+ones = jnp.ones((p * q, 1))
+grid = stx.kron(stx.dense(Ks, stx.positive_definite), stx.dense(Kt, stx.positive_definite))
+
+
+def nll(log_c):
+    K = grid + stx.low_rank(jnp.exp(log_c / 2) * ones)
+    alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
+    return (y @ alpha.value + logdet.value + y.size * jnp.log(2 * jnp.pi)) / 2
+
+
+value, gradient = jax.jit(jax.value_and_grad(nll))(0.0)
+print(f"L = {value:.2f}, dL/dlog c = {gradient:.3f}")
+K = grid + stx.low_rank(ones)
+print(stx.cost((stx.solve(K, y), stx.logdet(K))))
+
+# %% [markdown]
+# **What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the
+# $100 \times 100$ and $120 \times 120$ blocks and a $1 \times 1$ core: Woodbury for the
+# solve, the matrix determinant lemma for the log determinant, and the same three
+# Cholesky factors for both. The gradient reuses them; nothing is backpropagated
+# through a factorization. A dense Cholesky factor of $K$ would take
+# $n^3/3 \approx 5.8 \times 10^{11}$ flops and $1.4 \times 10^8$ stored entries.
+
+# %% check="The same by hand, in the Kronecker eigenbasis"
+# With Ks = Qs Λs Qsᵀ and Kt = Qt Λt Qtᵀ, the Kronecker product is diagonal in the
+# basis Qs ⊗ Qt, and the rank-one term is a Sherman–Morrison update there. With
+# a = wᵀΛ⁻¹z and b = wᵀΛ⁻¹w, the gradient is c/2 (b/(1 + cb) - a²/(1 + cb)²).
+ls, Qs = np.linalg.eigh(Ks)
+lt, Qt = np.linalg.eigh(Kt)
+eigenvalues = np.outer(ls, lt).ravel()
+z = (Qs.T @ np.asarray(y).reshape(p, q) @ Qt).ravel()
+w = (Qs.T @ np.ones((p, q)) @ Qt).ravel()
+
+c = 1.0
+a, b = w @ (z / eigenvalues), w @ (w / eigenvalues)
+fit = z @ (z / eigenvalues) - c * a**2 / (1 + c * b)
+expected_logdet = np.log(eigenvalues).sum() + np.log(1 + c * b)
+np.testing.assert_allclose(value, (fit + expected_logdet + y.size * np.log(2 * np.pi)) / 2)
+np.testing.assert_allclose(gradient, c / 2 * (b / (1 + c * b) - a**2 / (1 + c * b) ** 2))
+print("value and gradient match the eigenbasis formulas: True")
+
+# %% [markdown]
+# ## References
+#
+# - C. E. Rasmussen and C. K. I. Williams, *Gaussian Processes for Machine Learning*,
+#   MIT Press 2006. [doi:10.7551/mitpress/3206.001.0001](https://doi.org/10.7551/mitpress/3206.001.0001)
+# - N. Levinson, *The Wiener RMS (root mean square) error criterion in filter design
+#   and prediction*, Journal of Mathematics and Physics 1946.
+#   [doi:10.1002/sapm1946251261](https://doi.org/10.1002/sapm1946251261)
+# - G. S. Ammar and W. B. Gragg, *Superfast solution of real positive definite Toeplitz
+#   systems*, SIAM J. Matrix Anal. Appl. 1988.
+#   [doi:10.1137/0609005](https://doi.org/10.1137/0609005)
+# - S. Ambikasaran, D. Foreman-Mackey, L. Greengard, D. W. Hogg and M. O'Neil, *Fast
+#   direct methods for Gaussian processes*, IEEE TPAMI 2016.
+#   [doi:10.1109/TPAMI.2015.2448083](https://doi.org/10.1109/TPAMI.2015.2448083)
+# - S. Ubaru, J. Chen and Y. Saad, *Fast estimation of tr(f(A)) via stochastic Lanczos
+#   quadrature*, SIAM J. Matrix Anal. Appl. 2017.
+#   [doi:10.1137/16M1104974](https://doi.org/10.1137/16M1104974)
+# - J. R. Gardner, G. Pleiss, D. Bindel, K. Q. Weinberger and A. G. Wilson, *GPyTorch:
+#   Blackbox matrix-matrix Gaussian process inference with GPU acceleration*, NeurIPS 2018.
+#   [arXiv:1809.11165](https://arxiv.org/abs/1809.11165)
+# - E. Gilboa, Y. Saatçi and J. P. Cunningham, *Scaling multidimensional inference for
+#   structured Gaussian processes*, IEEE TPAMI 2015.
+#   [doi:10.1109/TPAMI.2013.192](https://doi.org/10.1109/TPAMI.2013.192)
+#
+# ## Next
+#
+# - [Kalman smoothing](kalman-smoothing.md): a Gauss–Markov prior as a block tridiagonal
+#   precision, the state-space view of the HODLR check above.
+# - [Continuous-time Gaussian processes as state-space models](state-space-gp.md): a
+#   Matérn process as a stochastic differential equation, in linear time.
+# - [GP hyperparameters](gp-hyperparameters.md): fit lengthscale, amplitude and noise by
+#   gradients of the marginal likelihood, in JAX, PyTorch or NumPy.
+# - [Gaussian models](gaussian-models.md): solves, variances and draws from one precision
+#   factor.
+# - [Planning and limits](../guide/planning-and-limits.md): reading `explain` and `cost`,
+#   and what `Limits(form=0)` forbids.

@@ -1,41 +1,82 @@
+<!-- generated-from: notebooks/gaussian_models.py -->
+
 # Gaussian models: mean, variances, draws and evidence from one factor
 
-Many Gaussian models are written in precision form: a sparse precision $P$ and a
-linear term $b$ give the posterior $\mathcal{N}(P^{-1} b,\, P^{-1})$. The quantities you
-want from it are
+<div class="notebook-actions" markdown>
+
+[Open in Colab](https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/gaussian_models.ipynb){ .md-button .md-button--primary .notebook-colab target="_blank" rel="noopener" }
+[Download .ipynb](https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/gaussian_models.ipynb){ .md-button .notebook-download download="gaussian_models.ipynb" }
+
+</div>
+
+Many Gaussian models are easiest to write through their precision, the inverse
+covariance. A smoothness prior says that neighbouring values should be close; a
+Markov chain says that each value depends only on the previous one. Either way
+each variable talks only to a few neighbours, so the precision $P$ is sparse even
+though the covariance $P^{-1}$ is dense: every value is correlated with every other,
+through the chain of neighbours. With a linear term $b$ from the data, the posterior
+is $\mathcal{N}(P^{-1} b,\, P^{-1})$, and the quantities you want from it are
 
 $$
 \mu = P^{-1} b, \qquad \operatorname{diag}(P^{-1}), \qquad
 \mu + L^{-\top} \xi \ \ (P = L L^\top,\ \xi \sim \mathcal{N}(0, I)), \qquad \log\det P,
 $$
 
-and every one of them comes from the same Cholesky factor of $P$. Ask for them in one
-call and Structax factors $P$ once, reads the variances off the factor by selected
-inversion, and never forms $P^{-1}$.
+the posterior mean, the marginal variances, posterior draws and the log determinant
+that enters the evidence. Every one of them comes from the same Cholesky factor of
+$P$, which is as sparse as $P$ itself. Ask for them in one call and Structax factors
+$P$ once, reads the variances off the factor by selected inversion, and never forms
+$P^{-1}$. This notebook does that for a smoothing spline and for a Laplace
+approximation to a model of binary data, plots the posteriors, and checks every
+number against SciPy or a dense computation.
 
-**You'll use:** `stx.banded`, the queries `stx.solve`, `stx.diagonal(stx.inv(...))`,
-`stx.sample` and `stx.logdet` ([Operators and queries](../guide/operators-and-queries.md)),
-shared factors in `stx.explain` ([Planning and limits](../guide/planning-and-limits.md)),
-and `structax.implicit.minimize` ([Derivatives](../guide/derivatives.md)).
+Each Structax computation below is wrapped in `jax.jit`, so its plan is chosen and
+compiled once and later calls with new data reuse the compiled program.
 
-## A smoothing spline in precision form
+**Hardware:** CPU. A GPU is optional, for larger problem sizes.
 
-Smooth $n = 10{,}000$ noisy samples of a curve, about 30% of them observed, with a
-second-difference prior: $P = \tau D^\top D + \operatorname{diag}(w)$, where $D$ takes
-second differences and $w_i = 1/\sigma^2$ at the observed points and $0$ elsewhere.
-$P$ is pentadiagonal.
+**You'll use:** `stx.banded` ([Operators](../reference/operators.md)); the queries
+`stx.solve`, `stx.diagonal(stx.inv(...))`, `stx.sample` and `stx.logdet`
+([Queries](../reference/queries.md)); shared factors in `stx.explain`
+([Planning and limits](../guide/planning-and-limits.md)); and
+`structax.implicit.minimize` ([Implicit functions](../reference/implicit.md)).
 
 ```python
 import jax
+import jax.numpy as jnp
 import numpy as np
+import scipy.linalg
+from scipy.special import expit
 
 import structax as stx
+from structax.implicit import minimize
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
-n, tau, sigma = 10_000, 1e4, 0.3
+limits = stx.Limits(form=0)  # never form a dense matrix: no silent O(n^3) fallback
+```
+
+## A smoothing spline in precision form
+
+Smooth $n = 10{,}000$ noisy samples of a curve, about 30% of them observed and none
+in a gap between $t = 0.55$ and $t = 0.7$, as a sensor outage would leave. The prior
+penalizes curvature: with $D$ the second-difference matrix, the prior precision is
+$\tau D^\top D$, so a straight line costs nothing and a kink costs a lot. Each
+observation adds $1/\sigma^2$ to its own diagonal entry, so the posterior precision
+is
+
+$$
+P = \tau D^\top D + \operatorname{diag}(w), \qquad
+w_i = \begin{cases} 1/\sigma^2 & \text{observed} \\ 0 & \text{otherwise,} \end{cases}
+$$
+
+with five nonzero diagonals: $P$ is pentadiagonal. Its inverse would have $10^8$
+entries.
+
+```python
+n, tau, sigma = 10_000, 1e8, 0.3
 t = np.linspace(0.0, 1.0, n)
-observed = rng.uniform(size=n) < 0.3
+observed = (rng.uniform(size=n) < 0.3) & ((t < 0.55) | (t > 0.7))
 y = np.where(observed, np.sin(12 * t) + sigma * rng.normal(size=n), 0.0)
 w = observed / sigma**2
 
@@ -43,20 +84,28 @@ w = observed / sigma**2
 d0 = tau * np.r_[1, 5, np.full(n - 4, 6), 5, 1] + w
 d1 = tau * np.r_[-2, np.full(n - 3, -4), -2]
 d2 = tau * np.ones(n - 2)
-P = stx.banded((d2, d1, d0, d1, d2), (-2, -1, 0, 1, 2), stx.positive_definite)
 b = w * y
 key = jax.random.key(0)
 
-queries = (
-    stx.solve(P, b),
-    stx.diagonal(stx.inv(P)),
-    stx.sample(stx.inv(P), key, count=3),
-    stx.logdet(P),
-)
-results = stx.compute(queries, limits=stx.Limits(form=0))
-mean, variance, centered, logdet = (result.unwrap() for result in results)
+
+def spline_queries(d0, d1, d2, b, key):
+    P = stx.banded((d2, d1, d0, d1, d2), (-2, -1, 0, 1, 2), stx.positive_definite)
+    queries = (
+        stx.solve(P, b),
+        stx.diagonal(stx.inv(P)),
+        stx.sample(stx.inv(P), key, count=3),
+        stx.logdet(P),
+    )
+    return P, queries
+
+
+spline = jax.jit(lambda *args: stx.compute(spline_queries(*args)[1], limits=limits))
+mean, variance, centered, logdet = (result.unwrap() for result in spline(d0, d1, d2, b, key))
 draws = mean[:, None] + centered
-print(stx.explain(queries, names={P: "P"}, limits=stx.Limits(form=0), brief=True))
+
+P, queries = spline_queries(d0, d1, d2, b, key)
+print(stx.explain(queries, names={P: "P"}, limits=limits, brief=True))
+print("shapes:", mean.shape, variance.shape, draws.shape)
 ```
 
 ```text
@@ -82,45 +131,84 @@ logdet(P)
       logabsdet_banded_triangular  (the root of P)
         diagonal_structured  (the root of P)
         logabsdet_leaf  (within the root of P)
+shapes: (10000,) (10000,) (10000, 3)
 ```
 
 **What Structax did.** One banded Cholesky factor $P = LL^\top$ serves all four
 queries; the tree marks it `[shared by …]` once and `[shared]` after. The mean is two
 banded triangular solves. The variances come from selected inversion, which computes
 only the entries of $P^{-1}$ inside the band of $L$, in $O(n)$. A draw from
-$\mathcal{N}(0, P^{-1})$ is one adjoint triangular solve $L^{-\top}\xi$. The dense
-$P^{-1}$ would have $10^8$ entries.
+$\mathcal{N}(0, P^{-1})$ is one adjoint triangular solve $L^{-\top}\xi$.
+
+The figure shows what those four answers mean. Where data are dense, the posterior
+hugs the curve and the draws agree with each other. Inside the gap, nothing pins the
+curve down: the mean continues as the smoothest bridge between the two sides, the
+marginal standard deviation grows, and the draws fan out within the band.
+
+```python
+sd = np.sqrt(variance)
+in_gap = (t > 0.55) & (t < 0.7)
+print(
+    "sd in the gap over 3 times the sd elsewhere:", bool(sd[in_gap].max() > 3 * sd[~in_gap].max())
+)
+print(
+    "RMS error outside the gap < 0.1:",
+    bool(np.sqrt(np.mean((mean - np.sin(12 * t))[~in_gap] ** 2)) < 0.1),
+)
+```
+
+```text
+sd in the gap over 3 times the sd elsewhere: True
+RMS error outside the gap < 0.1: True
+```
 
 ??? success "The same by hand, with SciPy's banded Cholesky"
 
-    The mean, the log determinant and the draws from `scipy.linalg.cholesky_banded`
-    with the same normal deviates. Variances are checked at five random points by
-    solving with a unit vector, the slow way to read one diagonal entry of $P^{-1}$.
-
     ```python
-    import scipy.linalg
-
+    # The mean, the log determinant and the draws from scipy.linalg.cholesky_banded with
+    # the same normal deviates. Variances are checked at five random points by solving
+    # with a unit vector, the slow way to read one diagonal entry of P⁻¹. Inside the gap
+    # only the prior constrains the curve, which leaves P with a condition number near
+    # 10¹², so two correct factorizations agree to about 10⁻⁶, not to the last digit.
     upper = scipy.linalg.cholesky_banded(np.stack([np.r_[0, 0, d2], np.r_[0, d1], d0]))
     xi = np.asarray(jax.random.normal(key, (n, 3)))
-    np.testing.assert_allclose(mean, scipy.linalg.cho_solve_banded((upper, False), b))
-    np.testing.assert_allclose(logdet, 2 * np.log(upper[2]).sum())
-    np.testing.assert_allclose(centered, scipy.linalg.solve_banded((0, 2), upper, xi))
+    np.testing.assert_allclose(mean, scipy.linalg.cho_solve_banded((upper, False), b), atol=1e-6)
+    np.testing.assert_allclose(logdet, 2 * np.log(upper[2]).sum(), rtol=1e-10)
+    np.testing.assert_allclose(centered, scipy.linalg.solve_banded((0, 2), upper, xi), atol=1e-6)
 
     points = rng.choice(n, 5, replace=False)
     units = np.zeros((n, 5))
     units[points, np.arange(5)] = 1.0
     columns = scipy.linalg.cho_solve_banded((upper, False), units)
-    np.testing.assert_allclose(variance[points], columns[points, np.arange(5)])
+    np.testing.assert_allclose(variance[points], columns[points, np.arange(5)], rtol=1e-6)
+    print("mean, log det, draws and variances match SciPy: True")
     ```
+
+    ```text
+    mean, log det, draws and variances match SciPy: True
+    ```
+
+![A smoothing spline from one banded factor](../figures/examples/gaussian-models-spline-light.svg#only-light)
+![A smoothing spline from one banded factor](../figures/examples/gaussian-models-spline-dark.svg#only-dark)
 
 ## A Laplace approximation for binary data
 
-Let a latent curve $z$ have a zero-mean Gaussian prior with tridiagonal precision $Q$,
-and observe $y_i \sim \operatorname{Bernoulli}(\operatorname{sigmoid}(z_i))$. At the
-posterior mode $z^\star$, the Hessian of the negative log posterior is
-$P = Q + \operatorname{diag}(p(1 - p))$ with $p = \operatorname{sigmoid}(z^\star)$. The
-Laplace approximation is $\mathcal{N}(z^\star, P^{-1})$, and its estimate of the log
-evidence is
+Now the observations are binary. A latent curve $z$ has a stationary autoregressive
+prior, $z_i = a z_{i-1} + \eta \varepsilon_i$ with $a = 0.99$, so it wanders slowly,
+over about a hundred steps. Its precision $Q$ is tridiagonal: each $z_i$ is
+conditionally independent of the rest given its two neighbours. Each outcome is
+$y_i \sim \operatorname{Bernoulli}(\operatorname{sigmoid}(z_i))$, and the true curve
+is drawn from the prior itself. The posterior
+is no longer Gaussian, but near its mode $z^\star$ it is close to one. The Hessian of
+the negative log posterior there is
+
+$$
+P = Q + \operatorname{diag}\bigl(p(1 - p)\bigr), \qquad p = \operatorname{sigmoid}(z^\star),
+$$
+
+still tridiagonal: each outcome only adds to its own diagonal entry, by how
+uncertain the classifier is there. The Laplace approximation is
+$\mathcal{N}(z^\star, P^{-1})$, and its estimate of the log evidence is
 
 $$
 \log p(y) \approx \log p(y \mid z^\star) - \tfrac12 z^{\star\top} Q z^\star
@@ -131,19 +219,16 @@ $$
 plan then returns the marginal variances, posterior draws and both log determinants.
 
 ```python
-import jax
-import jax.numpy as jnp
-import numpy as np
+n_binary, a, eta = 2000, 0.99, 0.2
+latent = np.zeros(n_binary)
+latent[0] = rng.normal(scale=eta / np.sqrt(1 - a**2))
+for i in range(1, n_binary):
+    latent[i] = a * latent[i - 1] + eta * rng.normal()
+outcomes = jnp.asarray(rng.uniform(size=n_binary) < expit(latent), dtype=float)
 
-import structax as stx
-from structax.implicit import minimize
-
-jax.config.update("jax_enable_x64", True)
-rng = np.random.default_rng(1)
-n = 2000
-latent = np.cumsum(rng.normal(scale=0.2, size=n))
-y = jnp.asarray(rng.uniform(size=n) < 1 / (1 + np.exp(-latent)), dtype=float)
-main, off = jnp.full(n, 2.05), jnp.full(n - 1, -1.0)  # the prior precision Q
+# The prior precision Q of the stationary chain, by its three diagonals.
+main = jnp.asarray(np.r_[1.0, np.full(n_binary - 2, 1 + a**2), 1.0] / eta**2)
+off = jnp.full(n_binary - 1, -a / eta**2)
 
 
 def precision(diagonal):
@@ -160,24 +245,28 @@ def hessian(z, y):
     return precision(main + p * (1 - p))
 
 
-limits = stx.Limits(form=0)
-mode = minimize(objective, jnp.zeros(n), y, hessian=hessian, limits=limits).unwrap()
-Q, P = precision(main), hessian(mode, y)
-key = jax.random.key(4)
-queries = (
-    stx.diagonal(stx.inv(P)),
-    stx.sample(stx.inv(P), key, count=3),
-    stx.logdet(P),
-    stx.logdet(Q),
-)
-variance, centered, logdet_p, logdet_q = (r.unwrap() for r in stx.compute(queries, limits=limits))
-log_evidence = -objective(mode, y) + (logdet_q - logdet_p) / 2
-draws = mode[:, None] + centered
-print(f"log evidence ≈ {log_evidence:.4f}")
+@jax.jit
+def laplace(y, key):
+    mode = minimize(objective, jnp.zeros(n_binary), y, hessian=hessian, limits=limits).value
+    Q, P = precision(main), hessian(mode, y)
+    queries = (
+        stx.diagonal(stx.inv(P)),
+        stx.sample(stx.inv(P), key, count=3),
+        stx.logdet(P),
+        stx.logdet(Q),
+    )
+    variance, centered, logdet_p, logdet_q = stx.compute(queries, limits=limits)
+    log_evidence = -objective(mode, y) + (logdet_q.value - logdet_p.value) / 2
+    return mode, variance.value, mode[:, None] + centered.value, log_evidence
+
+
+laplace_key = jax.random.key(4)
+mode, latent_variance, latent_draws, log_evidence = laplace(outcomes, laplace_key)
+print(f"log evidence ≈ {log_evidence:.2f}")
 ```
 
 ```text
-log evidence ≈ -681.5168
+log evidence ≈ -1214.18
 ```
 
 **What Structax did.** Each Newton step of `minimize` solved with the tridiagonal
@@ -186,40 +275,66 @@ $\log\det P$ shared one factor of $P$; $\log\det Q$ took its own. A draw
 $z^\star + L^{-\top}\xi$ is also the perturb-and-MAP sample: the maximizer of the log
 posterior's quadratic approximation after adding the linear perturbation $L\xi$.
 
+Pushed through the sigmoid, the latent posterior becomes a posterior over the
+probability of a positive outcome. Each outcome carries little information, so the
+credible band is wide, and it is widest where the outcomes are mixed.
+
+```python
+latent_sd = np.sqrt(latent_variance)
+truth = expit(latent)
+inside = (truth > expit(mode - 2 * latent_sd)) & (truth < expit(mode + 2 * latent_sd))
+print("true probability within the ± 2 sd band at 90% of points:", bool(inside.mean() >= 0.9))
+```
+
+```text
+true probability within the ± 2 sd band at 90% of points: True
+```
+
 ??? success "Checked against a dense Newton fit"
 
-    At $n = 2000$ the dense matrices are still cheap.
-
     ```python
-    from scipy.special import expit
-
+    # At n = 2000 the dense matrices are still cheap.
     q = np.diag(np.asarray(main)) + np.diag(np.asarray(off), 1) + np.diag(np.asarray(off), -1)
-    z = np.zeros(n)
+    z = np.zeros(n_binary)
     for _ in range(50):
         p = expit(z)
-        step = np.linalg.solve(q + np.diag(p * (1 - p)), q @ z + p - np.asarray(y))
+        step = np.linalg.solve(q + np.diag(p * (1 - p)), q @ z + p - np.asarray(outcomes))
         z -= step
         if np.abs(step).max() < 1e-13:
             break
     p = expit(z)
     h = q + np.diag(p * (1 - p))
-    expected = np.sum(np.asarray(y) * z - np.logaddexp(0, z)) - z @ q @ z / 2
+    expected = np.sum(np.asarray(outcomes) * z - np.logaddexp(0, z)) - z @ q @ z / 2
     expected += (np.linalg.slogdet(q)[1] - np.linalg.slogdet(h)[1]) / 2
-    xi = np.asarray(jax.random.normal(key, (n, 3)))
+    xi = np.asarray(jax.random.normal(laplace_key, (n_binary, 3)))
 
     np.testing.assert_allclose(mode, z, atol=1e-10)
-    np.testing.assert_allclose(variance, np.diag(np.linalg.inv(h)), atol=1e-10)
+    np.testing.assert_allclose(latent_variance, np.diag(np.linalg.inv(h)), atol=1e-10)
     np.testing.assert_allclose(log_evidence, expected, rtol=1e-10)
-    np.testing.assert_allclose(draws, z[:, None] + np.linalg.solve(np.linalg.cholesky(h).T, xi))
+    np.testing.assert_allclose(latent_draws, z[:, None] + np.linalg.solve(np.linalg.cholesky(h).T, xi))
+    print("mode, variances, evidence and draws match the dense fit: True")
     ```
+
+    ```text
+    mode, variances, evidence and draws match the dense fit: True
+    ```
+
+![Laplace posterior for binary outcomes](../figures/examples/gaussian-models-laplace-light.svg#only-light)
+![Laplace posterior for binary outcomes](../figures/examples/gaussian-models-laplace-dark.svg#only-dark)
 
 ## References
 
-- H. Rue and L. Held, *Gaussian Markov Random Fields: Theory and Applications*,
-  Chapman & Hall/CRC 2005. [doi:10.1201/9780203492024](https://doi.org/10.1201/9780203492024)
 - E. T. Whittaker, *On a new method of graduation*, Proceedings of the Edinburgh
   Mathematical Society 1922.
   [doi:10.1017/S0013091500077853](https://doi.org/10.1017/S0013091500077853)
+- H. Rue and L. Held, *Gaussian Markov Random Fields: Theory and Applications*,
+  Chapman & Hall/CRC 2005. [doi:10.1201/9780203492024](https://doi.org/10.1201/9780203492024)
+- K. Takahashi, J. Fagan and M.-S. Chen, *Formation of a sparse bus impedance matrix
+  and its application to short circuit study*, Proceedings of the 8th PICA
+  Conference 1973.
+- L. Tierney and J. B. Kadane, *Accurate approximations for posterior moments and
+  marginal densities*, Journal of the American Statistical Association 1986.
+  [doi:10.1080/01621459.1986.10478240](https://doi.org/10.1080/01621459.1986.10478240)
 - H. Rue, S. Martino and N. Chopin, *Approximate Bayesian inference for latent Gaussian
   models by using integrated nested Laplace approximations*, Journal of the Royal
   Statistical Society: Series B 2009.
