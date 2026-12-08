@@ -150,16 +150,32 @@ def singular_triplets(
     method: Method | None = None,
     key: Array | None = None,
 ) -> SingularTriplets:
-    """Return (U, s, V) in decreasing singular-value order.
+    """The singular triplets (U, s, V) of a, in decreasing singular-value order.
 
-    Metrics M and N must be declared or inferred positive definite. The bases satisfy
-    Uᴴ M U = Vᴴ N V = I, A V = U diag(s), and Aᴴ M U = N V diag(s).
-    An omitted metric is identity.
-    With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.
+    With metrics M on the output space and N on the input space, the bases satisfy
+    Uᴴ M U = Vᴴ N V = I, A V = U diag(s) and Aᴴ M U = N V diag(s). An omitted
+    metric is the identity. With ordinary inner products the full thin SVD
+    reconstructs A = U diag(s) Vᴴ.
 
     Exact triplets have first derivatives at separated, positive singular values
     with a locally fixed column phase. Metric derivatives include variations of
-    both inner products. RandomizedSVD triplets do not have derivative rules.
+    both inner products. `stx.RandomizedSVD` triplets have no derivative rules.
+
+    Args:
+        a: An m × n operator.
+        k: Keyword-only. The number of largest triplets. Defaults to all
+            min(m, n) of them.
+        left_metric: An m × m metric M, which must carry or imply the
+            `stx.positive_definite` promise.
+        right_metric: An n × n metric N, which must carry or imply the
+            `stx.positive_definite` promise.
+        method: An iterative method for a few triplets, such as
+            `stx.RandomizedSVD()`.
+        key: A random key for the iterative method's start.
+
+    Returns:
+        A lazy query whose value is ``(U, s, V)`` with shapes ``(m, k)``, ``(k,)``
+        and ``(n, k)``.
     """
     if left_metric is not None or right_metric is not None:
         metrics = []
@@ -986,10 +1002,22 @@ class KrylovProjection(Query):
 
 
 def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps=None):
-    """Return (Q, H, r, active) with A Q = Q H + r eᴴ at the last active column.
+    """The Krylov decomposition A Q = Q H + r eᴴ started from the vector b.
 
-    The start is supplied explicitly. Unused columns and rows are zero after
-    breakdown. Restarted Arnoldi returns Ritz pairs rather than this projection.
+    Q has orthonormal columns spanning the Krylov space of b, H is upper Hessenberg
+    (tridiagonal for `stx.Lanczos`), and r is the residual at the last active
+    column. Unused columns and rows are zero after breakdown.
+
+    Args:
+        a: A square operator.
+        b: The starting vector, of shape ``(n,)``.
+        method: Unrestarted `stx.Arnoldi()` or `stx.Lanczos()`. Restarted Arnoldi
+            returns Ritz pairs rather than this projection.
+        steps: The number of Krylov steps. Defaults to the method's subspace size
+            or iteration count.
+
+    Returns:
+        A lazy query whose value is ``(Q, H, r, active)``.
     """
     is_square(a)
     vector_shape(a, b)

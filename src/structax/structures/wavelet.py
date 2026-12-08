@@ -106,13 +106,26 @@ def wavelet(
     levels: int | None = None,
     dtype=None,
 ) -> Operator:
-    """Analyze a periodic signal using Haar, Daubechies-2, or Daubechies-4 filters.
+    """The orthogonal discrete wavelet transform of a periodic signal of length n.
 
     At each level, output j uses taps on samples 2j + k modulo the current length.
     Coefficients are packed as the coarsest approximation followed by details from
-    coarse to fine. The default uses the deepest cascade whose coarsest length is
-    at least the filter length. The signal length must be divisible by 2**levels. Haar
-    also permits an explicit final level on a pair. Zero levels give the identity.
+    coarse to fine. The operator is promised `stx.unitary`, so its inverse is its
+    adjoint, the synthesis transform.
+
+    Args:
+        n: The static signal length, divisible by ``2**levels`` and at least the
+            filter length.
+        family: ``"haar"``, ``"db2"`` or ``"db4"``, for Haar or Daubechies filters
+            with two, four or eight taps.
+        levels: The number of cascade levels. The default is the deepest cascade
+            whose coarsest length is at least the filter length; Haar also permits
+            an explicit final level on a pair. Zero levels give the identity.
+        dtype: A floating or complex dtype. By default the transform takes its
+            dtype from what it meets.
+
+    Raises:
+        ValueError: If the family is unknown or `levels` is too deep for `n`.
     """
     n = static_size(n, "wavelet length")
     if family not in _LOW_PASS:

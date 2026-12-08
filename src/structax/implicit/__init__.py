@@ -1,4 +1,10 @@
-"""Roots, stationary points and accelerated fixed points with implicit derivatives."""
+"""Roots, stationary points and accelerated fixed points with implicit derivatives.
+
+`find_root`, `minimize` and `fixed_point` run an iteration forward and
+differentiate its answer by the implicit function theorem: the derivative is one
+planned linear solve with the Jacobian at the solution, so no iteration is
+differentiated. `BFGS` and `LBFGS` name quasi-Newton solvers for `minimize`.
+"""
 
 from collections.abc import Callable
 from functools import partial
@@ -113,7 +119,7 @@ def minimize(
 ) -> Result[Any]:
     """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
-    States may be arrays or PyTrees, with the batching controls of :func:`find_root`.
+    States may be arrays or PyTrees, with the batching controls of `find_root`.
     Complex leaves use real coordinates; Hessians and constraint columns act on
     that flattened order (real then imaginary per complex leaf). Constraints
     are shared across independent batches. Constrained results are
@@ -124,7 +130,7 @@ def minimize(
     `method=None` selects Newton, with `linear_method` choosing its linear solver.
     Constraints cannot be combined
     with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
-    equation, using the same derivative controls as :func:`find_root`.
+    equation, using the same derivative controls as `find_root`.
 
     By default, Hessian/KKT inertia certifies strict local minimality, including
     stationary initial states. Singular solutions are UNRESOLVED and negative
@@ -177,7 +183,7 @@ def fixed_point(
 ) -> Result[Any]:
     """Solve ``x = function(x, *args)`` with Anderson acceleration.
 
-    Coordinates and batches follow :func:`find_root`. ``history_size=0`` selects
+    Coordinates and batches follow `find_root`. ``history_size=0`` selects
     ordinary damped fixed-point iteration; otherwise at most ``history_size``
     recent points are mixed by a regularized residual least-squares solve.
     ``damping`` is in (0, 1], and ``regularization`` is positive, relative to the

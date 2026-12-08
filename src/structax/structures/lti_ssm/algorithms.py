@@ -67,7 +67,20 @@ def _step_inputs(transition, b, dt, *, matrix_input=False):
 
 
 def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
-    """Discretize a continuous transition and input by the bilinear transform."""
+    """Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.
+
+    The discrete pair is Ā = (I − dt A/2)⁻¹ (I + dt A/2) and
+    B̄ = (I − dt A/2)⁻¹ dt B.
+
+    Args:
+        transition: A diagonal, diagonal-plus-low-rank or dense operator A.
+        b: The input matrix or vector B.
+        dt: The real step.
+
+    Returns:
+        The pair ``(Ā, B̄)``: an operator of A's structure where possible, and an
+        array.
+    """
     b, dt, dtype = _step_inputs(transition, b, dt)
     if not b.shape[0] and isinstance(transition, Dense):
         return identity(0, dtype=dtype), k.astype(b, dtype=dtype)
@@ -106,7 +119,19 @@ def _lti_expm1(x):
 
 
 def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
-    """Discretize diagonal, DPLR or dense transitions exactly by zero-order hold."""
+    """Discretize ẋ = A x + B u exactly by zero-order hold with step dt.
+
+    The discrete pair is Ā = exp(dt A) and B̄ = ∫₀^dt exp(s A) ds B, which is exact
+    when u is constant over each step.
+
+    Args:
+        transition: A diagonal, diagonal-plus-low-rank or dense operator A.
+        b: The input matrix or vector B.
+        dt: The real step.
+
+    Returns:
+        The pair ``(Ā, B̄)``.
+    """
     b, dt, dtype = _step_inputs(transition, b, dt, matrix_input=True)
     if not isinstance(transition, (Diagonal, Identity)):
         from ...kernels.semisep_mimo import semisep_matrix_exponential
@@ -191,24 +216,34 @@ def _compose_doublings(pair, steps, backend):
 
 
 def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
-    """Return the exact transition and integrated diffusion of a linear SDE.
+    """The exact transition and integrated diffusion of a linear SDE over dt.
 
-    ``drift`` and ``diffusion`` are square arrays; diffusion is the instantaneous
-    covariance, not its square root. ``dt`` is a real, nonnegative scalar or a
-    vector of intervals. Vector intervals add a leading axis to both outputs.
-    The result contains (transition, covariance) and one status per interval.
-    Negative intervals and violations of Hermitian positive semidefiniteness
-    report VIOLATED. Nonfinite inputs or outputs report UNRESOLVED.
-
-    Van Loan, *Computing Integrals Involving the Matrix Exponential*, IEEE TAC
-    23 (1978), https://doi.org/10.1109/TAC.1978.1101743.
+    For dx = A x dt + dβ with diffusion Q = Cov(dβ)/dt, the transition is
+    F = exp(dt A) and the covariance is ∫₀^dt exp(s A) Q exp(s Aᴴ) ds, computed
+    from one block matrix exponential (C. F. Van Loan, *Computing Integrals
+    Involving the Matrix Exponential*, IEEE TAC 23 (1978),
+    https://doi.org/10.1109/TAC.1978.1101743). The result is checked: negative
+    intervals and violations of Hermitian positive semidefiniteness report
+    `VIOLATED`, and nonfinite inputs or outputs report `UNRESOLVED`.
 
     The upper-right block is the variation-of-constants integral
-    M12 = integral exp(-(dt-s) A) Q exp(s A.H) ds. Consequently F M12 is
-    integral exp(s A) Q exp(s A.H) ds, which is Hermitian without projection.
-    With scaling="auto", stiff steps are evaluated on a shorter interval, then
-    composed by covariance doubling. scaling="none" evaluates the original block
-    exponential. Small intervals retain the literal Van Loan product.
+    M₁₂ = ∫₀^dt exp(−(dt − s) A) Q exp(s Aᴴ) ds, so F M₁₂ is the covariance above,
+    Hermitian without projection. Small intervals retain the literal Van Loan
+    product.
+
+    Args:
+        drift: The square drift matrix A.
+        diffusion: The square diffusion matrix Q, the instantaneous covariance
+            rather than its square root.
+        dt: A real, nonnegative scalar, or a vector of intervals. Vector intervals
+            add a leading axis to both outputs.
+        scaling: ``"auto"`` evaluates stiff steps on a shorter interval and
+            composes them by covariance doubling; ``"none"`` evaluates the original
+            block exponential.
+
+    Returns:
+        A `Result` whose value is ``(transition, covariance)``, with one status per
+        interval.
     """
     from array_api_compat import array_namespace
 

@@ -17,7 +17,7 @@
 **[Documentation](https://nkiyohara.github.io/structax/)** ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
 [Examples](https://nkiyohara.github.io/structax/latest/examples/) ·
-[API reference](https://nkiyohara.github.io/structax/latest/reference/core/)
+[API reference](https://nkiyohara.github.io/structax/latest/reference/)
 
 </div>
 
@@ -136,11 +136,33 @@ in `pip install "structax[torch]"`; the extras are `torch`, `flax`, `equinox` an
 | `sparse(...)`, `static_sparse(...)` | Lanczos for exp(−tL) b, selected inversion, inertia from LDLᴴ | [Graphs](https://nkiyohara.github.io/structax/latest/examples/graphs/) |
 | `toeplitz(c)`, `tiled_kernel(k, X, X)`, `hodlr(...)` | Superfast Toeplitz, batched actions for CG and SLQ, hierarchical Cholesky | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
 | `tensor_train(cores)` | Core-by-core products, CG, exact products of trains | [Tensor trains](https://nkiyohara.github.io/structax/latest/examples/tensor-trains/) |
+| `cp_unfold(...)`, `tucker_unfold(...)`, `rowwise_kron(A, B)` | Products with tensor unfoldings through their factors, never forming the tensor | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
+| `partial_trace(K, shape=..., axes=...)` | Partial traces that keep Kronecker, block-diagonal and tensor-train structure | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
+| `wavelet(n)`, `sparse_sketch(shape, key=...)` | Orthogonal Haar and Daubechies transforms, and sparse sign embeddings | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
 
 Expressions nest: sums, products, Kronecker products, blocks and inverses of these are
 operators too. The queries are `solve`, `lstsq`, `logdet`, `quad`, `diagonal`, `trace`,
-`sample`, eigenvalues and singular values, and matrix functions such as `sqrt(K)` and
-`exp(K)` return operators you can query in turn.
+`sample`, eigenvalues and singular values. Matrix functions such as `sqrt(K)` and
+`exp(K)`, the polar factor `polar(A)` and maps of singular values
+`singular_value_function(A, f)` return operators you can query in turn. Beyond these,
+`singular_triplets` takes weighted inner products, `generalized_schur` and
+`pencil_eigenpairs` handle pencils, `principal_angles` compares subspaces,
+`compatible_solve` solves a singular Hermitian system with a known kernel, and
+`symplectic_form(m)` and the `symplectic` promise express symplectic structure.
+
+## Domains
+
+The domain packages are built on the public API, so their answers carry a status like
+any other. Each is imported on first use.
+
+| Package | What it answers |
+|---|---|
+| [`stx.distributions`](https://nkiyohara.github.io/structax/latest/reference/distributions/) | Gaussian and Student-t laws on structured covariances or precisions: densities, draws, exact conditioning with or without noise, marginals, KL divergences and Bures–Wasserstein distances |
+| [`stx.state_space`](https://nkiyohara.github.io/structax/latest/reference/state_space/) | Linear Gaussian state-space models, discrete or sampled exactly from a linear SDE: filtering by a sequential or parallel scan, smoothing, bridges, likelihoods and draws, in time linear in the length |
+| [`stx.riccati`](https://nkiyohara.github.io/structax/latest/reference/riccati/) | Continuous and discrete algebraic Riccati equations, Lyapunov factors, low-rank for structured inputs, and finite-horizon LQR |
+| [`stx.scaling`](https://nkiyohara.github.io/structax/latest/reference/scaling/) | Sinkhorn scaling of a positive kernel to given row and column sums, for stored, structured or implicit kernels |
+| [`stx.curvature`](https://nkiyohara.github.io/structax/latest/reference/curvature/) | K-FAC, EK-FAC, Gauss–Newton, Fisher and BFGS curvature as structured operators |
+| [`stx.implicit`](https://nkiyohara.github.io/structax/latest/reference/implicit/) | Roots, minima and fixed points, differentiated by the implicit function theorem |
 
 ## Performance
 

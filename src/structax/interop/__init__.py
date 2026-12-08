@@ -1,4 +1,16 @@
-"""Optional connections to external libraries and tools. Core Structax never imports from here."""
+"""Optional connections to external libraries and tools.
+
+Each submodule is imported on first access, and only it needs its library:
+
+- `structax.interop.jax`: flat coordinates and linear maps for JAX PyTrees.
+- `structax.interop.flax`, `structax.interop.equinox` and `structax.interop.torch`:
+  model parameters as flat coordinates, and models as linear operators.
+- `structax.interop.lineax`: Lineax operators in and out.
+- `structax.interop.scipy`: SciPy sparse arrays and ``LinearOperator`` bridges.
+- `structax.interop.lean`: Lean 4 theorem references and goals for plan steps.
+
+Core Structax never imports from here.
+"""
 
 from importlib import import_module as _import_module
 

@@ -49,10 +49,22 @@ class PrincipalAngles(Query):
 
 
 def principal_angles(u: Operator | Array, v: Operator | Array) -> Query:
-    """Return the principal angles between column-orthonormal U and V.
+    """The principal angles between the column spaces of orthonormal frames U and V.
 
-    The result contains min(p, q) angles in [0, π/2]. Derivatives are defined
-    for separated angles in the interior of that interval.
+    The cosines of the angles are the singular values of Uᴴ V (Björck and Golub,
+    1973). Derivatives are defined for separated angles in the interior of
+    [0, π/2].
+
+    Args:
+        u: An n × p array or operator with orthonormal columns.
+        v: An n × q array or operator with orthonormal columns.
+
+    Returns:
+        A lazy query whose value holds min(p, q) angles in radians, in ascending
+        order and in [0, π/2].
+
+    Raises:
+        ValueError: If the frames have different numbers of rows.
     """
     u = u if isinstance(u, Operator) else dense(u)
     v = v if isinstance(v, Operator) else dense(v)

@@ -506,15 +506,24 @@ class StateResponse(Query):
 
 
 def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
-    """Query ``(outputs, terminal_state)`` together, sharing exactly one state scan.
+    """The outputs and the terminal state of a causal state-space map, from one scan.
 
-    Every channel count updates h = A h + B u and then reads y = C h + D u.
-    The terminal state is h after all T updates. Inputs and outputs are time-major.
-    For k RHS columns the boundary has shape (state, k), or (state,) for a vector.
-    The initial state defaults to zero. Supply all T time-varying transitions
-    for a boundary query, or specify the identity by omitting transitions.
-    Empty sequences return the initial state. Transposed maps and c_tilde LTI
-    resolvents do not specify this causal boundary problem.
+    Every step updates the state first and then reads it:
+    h[t] = A[t] h[t−1] + B[t] u[t] and y[t] = C[t] h[t] + D[t] u[t], the same
+    post-update convention as `causal_ssm`, `block_causal_ssm` and `lti_ssm`. The
+    terminal state is h after all T updates. Supply all T time-varying transitions
+    for a boundary query, or omit transitions for the identity. Transposed maps and
+    `lti_ssm` operators built with ``c_tilde`` do not define this boundary problem.
+
+    Args:
+        a: A causal state-space operator, such as one from `causal_ssm`.
+        vector: Time-major inputs, of shape ``(n,)`` or ``(n, k)``.
+        initial_state: The state before the first update, of shape ``(state,)``,
+            or ``(state, k)`` for k columns. Defaults to zero.
+
+    Returns:
+        A lazy query whose value is ``(outputs, terminal_state)``. An empty
+        sequence returns the initial state.
     """
     _, _, state, _, _ = recurrence_layout(a)
     vector = apply(a, vector).vector

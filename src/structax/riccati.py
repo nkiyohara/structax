@@ -1,4 +1,12 @@
-"""Lyapunov Gramian factors, finite-horizon LQR and algebraic Riccati equations."""
+"""Lyapunov Gramian factors, finite-horizon LQR and algebraic Riccati equations.
+
+- `care` and `dare` solve the continuous and discrete algebraic Riccati equations
+  by Newton iteration, with implicit first derivatives.
+- `lyapunov_factor` returns a factor Z of the solution P = Z Zᴴ of a Lyapunov or
+  Stein equation with low-rank right-hand side.
+- `finite_horizon_lqr` solves a finite-horizon linear-quadratic problem with affine
+  dynamics and costs, returning a `FiniteHorizonLQR`.
+"""
 
 from __future__ import annotations
 
@@ -188,12 +196,32 @@ def care(
     JAX jit/jvp/grad and PyTorch autograd use implicit first derivatives, holding
     the initial iterate fixed. Directions must preserve the Hermitian promises.
     ``derivative_method`` and ``derivative_rtol`` select the implicit linear
-    solves as in :func:`structax.implicit.find_root`; Newton corrections remain direct.
+    solves as in `structax.implicit.find_root`; Newton corrections remain direct.
 
     Success checks the Frobenius residual against ``atol + rtol * norm(q)`` and
     the closed-loop spectrum against ``stability_margin`` plus rounding tolerance.
     Diagnostics ``stability_margin`` is the stability gap (positive is stable).
-    ``limits`` applies to the constituent linear solves, not total iteration cost.
+
+    Args:
+        a: The n × n state matrix A.
+        b: The n × m input matrix B.
+        q: The n × n Hermitian positive semidefinite state weight Q.
+        r: The m × m Hermitian positive definite control weight R.
+        x0: The initial iterate. Defaults to zero.
+        rtol: The relative residual tolerance.
+        atol: The absolute residual tolerance.
+        max_iterations: The largest number of Newton steps.
+        stability_margin: The required distance of the closed-loop spectrum from
+            the imaginary axis.
+        limits: Resource limits for the constituent linear solves, not the total
+            iteration cost.
+        rules: The rules the constituent plans may use.
+        derivative_method: The method for the implicit derivative's solves, or
+            ``"direct"``.
+        derivative_rtol: The tolerance for an iterative `derivative_method`.
+
+    Returns:
+        A `Result` whose value is the stabilizing solution X.
     """
     return _solve(
         a,
@@ -231,7 +259,7 @@ def dare(
 ) -> Result[Any]:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
-    The input, differentiation and residual contracts are those of :func:`care`.
+    The input, differentiation and residual contracts are those of `care`.
     Stability means every eigenvalue of A − B(R + BᴴXB)⁻¹BᴴXA lies strictly
     inside the unit disk. The Newton and implicit tangent equations are Stein
     equations. A nonzero stabilizing ``x0`` is required when A is unstable.
@@ -523,7 +551,10 @@ def lyapunov_factor(
     limits: Limits | None = None,
     rules: Rules | None = None,
 ) -> Result:
-    """Solve AP+PAᴴ+BBᴴ=0 or P-APAᴴ=BBᴴ and return a factor Z with P=ZZᴴ.
+    """A factor Z of the Gramian P = Z Zᴴ of a Lyapunov or Stein equation.
+
+    Solves A P + P Aᴴ + B Bᴴ = 0 for continuous time, or P − A P Aᴴ = B Bᴴ for
+    discrete time, without forming P.
 
     Stored dense inputs default to a Schur/Hammarling square-root solve. Its
     canonical Cholesky factor has implicit first derivatives at positive definite
@@ -540,6 +571,22 @@ def lyapunov_factor(
     decay on the forced subspace alone cannot certify stability of unforced
     modes. Without a structural bound or a full basis, stability is unverified
     and the result is NOT_CONVERGED.
+
+    Args:
+        a: The n × n stable operator A.
+        b: The n × m array B.
+        continuous: Solve the continuous Lyapunov equation if true, the discrete
+            Stein equation otherwise.
+        method: ``stx.ADI()`` to select low-rank ADI for a stored dense input.
+        inner_method: The method for ADI's shifted solves.
+        rtol: The relative residual tolerance.
+        max_iterations: The largest number of ADI or Smith steps.
+        limits: Resource limits for the constituent linear solves, not the total
+            iteration cost.
+        rules: The rules the constituent plans may use.
+
+    Returns:
+        A `Result` whose value is the n × r factor Z.
     """
     if not isinstance(a, Operator):
         raise TypeError("a must be a Structax operator")
@@ -625,7 +672,17 @@ def lyapunov_factor(
 
 @dataclass(frozen=True)
 class FiniteHorizonLQR(Structured):
-    """Value matrices/vectors, feedback gains/offsets, and optional optimal trajectory."""
+    """The solution of a finite-horizon LQR problem over T stages.
+
+    Attributes:
+        value_matrices: The value-function Hessians P[t], of shape ``(T + 1, n, n)``.
+        value_vectors: The value-function gradients p[t], of shape ``(T + 1, n)``.
+        gains: The feedback gains K[t], of shape ``(T, m, n)``.
+        offsets: The feedforward offsets k[t], of shape ``(T, m)``.
+        states: The optimal states, of shape ``(T + 1, n)``, when `x0` was given.
+        controls: The optimal controls, of shape ``(T, m)``, when `x0` was given.
+        cost: The optimal total cost, when `x0` was given.
+    """
 
     value_matrices: Any
     value_vectors: Any
@@ -662,8 +719,27 @@ def finite_horizon_lqr(
     Dynamics are x[t+1] = a[t] x[t] + b[t] u[t] + offset[t]. Stage arrays may
     be constant or vary over a common horizon (default one for constant inputs).
     The terminal quadratic defaults to the final q and terminal_linear to zero.
-    The optimal policy is u = -gain @ x - offset. Supply x0 for a rollout and cost.
-    Each minimizing step uses `Structax.ControlGramians.bellman_minimum`.
+    The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
+    `Structax.ControlGramians.bellman_minimum`.
+
+    Args:
+        a: The state matrix, ``(n, n)`` or ``(T, n, n)``.
+        b: The input matrix, ``(n, m)`` or ``(T, n, m)``.
+        q: The state weight, ``(n, n)`` or ``(T, n, n)``.
+        r: The control weight, ``(m, m)`` or ``(T, m, m)``.
+        q_terminal: The terminal state weight, ``(n, n)``.
+        s: The cross weight, ``(n, m)`` or ``(T, n, m)``.
+        linear_state: The linear state cost, ``(n,)`` or ``(T, n)``.
+        linear_control: The linear control cost, ``(m,)`` or ``(T, m)``.
+        terminal_linear: The linear terminal cost, ``(n,)``.
+        offset: The dynamics offset, ``(n,)`` or ``(T, n)``.
+        x0: An initial state, to also return the optimal trajectory and its cost.
+        horizon: The number of stages T, when every stage array is constant.
+        limits: Resource limits for the constituent plans.
+        rules: The rules the constituent plans may use.
+
+    Returns:
+        A `Result` whose value is a `FiniteHorizonLQR`.
     """
     values = (a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0)
     if backend_of(*values).name == "jax":

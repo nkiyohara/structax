@@ -66,7 +66,7 @@ def cluster_labels(function: MatrixFunction, values: Array) -> Array:
 
     The one-dimensional node array need not already be clustered. Closeness uses
     the function domain and available Taylor coefficients to keep interpolation
-    within its convergence region. Pass these labels to :func:`reorder`.
+    within its convergence region. Pass these labels to `reorder`.
     """
     n = int(values.shape[0])
     grid = kernels.arange(n=n)
@@ -197,7 +197,7 @@ def atomic_blocks(a: Applied, core: Array, values: Array, mapped: Array, labels:
 
     ``values`` are the core diagonal, ``mapped`` its scalar function values, and
     equal ``labels`` must be contiguous. The returned square array is zero outside
-    these atomic blocks and supplies the initial values for :func:`parlett`.
+    these atomic blocks and supplies the initial values for `parlett`.
     """
     n = int(values.shape[0])
     same = kernels.eq(labels[:, None], labels[None, :])
@@ -277,7 +277,7 @@ def polynomial_action(
 ) -> Array:
     """Apply a Newton polynomial using only operator actions on a vector or matrix.
 
-    Nodes and coefficients come from :func:`hermite`. Differentiating this action
+    Nodes and coefficients come from `hermite`. Differentiating this action
     yields the upper-right block of the polynomial on ``[A,E;0,A]``. Empty
     coefficients give zero; otherwise the result carries a finiteness guard.
     """

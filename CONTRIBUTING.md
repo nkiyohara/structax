@@ -56,29 +56,29 @@ and removed at its end. The dedicated docs job runs all examples with `-m ""`.
 
 ## How Structax is built
 
-The [how it works](https://nkiyohara.github.io/structax/concepts/how-it-works/) page
-explains the design for users. This is the map of the code.
+The [how it works](https://nkiyohara.github.io/structax/latest/concepts/how-it-works/)
+page explains the design for users. This is the map of the code, under `src/structax/`.
 
 | Part | Where | What it is |
 |---|---|---|
 | Operators | `operators/` | Expressions for linear maps: the only vocabulary for matrices. A factorization returns an operator. Operators are kept in a normal form of simplifications that always apply. |
 | Queries | `queries.py` | Quantities of an operator: `inv(K) @ b`, `log det K`, `diag(inv(K))`. |
 | Properties | `properties.py` | The user's promises, such as `positive_definite`. |
-| Rules | `rules/` and the structure modules | Small general facts, of six kinds: rewrite, factorization, reduction, fact, derivative and tangent. |
+| Rules | `rules/`, `structures/` and `functions/` | Small general facts, of six kinds: rewrite, factorization, reduction, fact, derivative and tangent. `structures/` holds the structured families, such as block-banded, semiseparable and tensor operators, with their rules; `functions/` holds spectral, polar, pencil and matrix-function queries. |
 | Programs | `ir/` | A rule body runs once on symbolic values, and what it does is recorded as a list of kernel instructions. Running, costing, explaining and proving a plan all read the program. |
 | Kernels | `kernels/`, `backends/` | The numerical instructions, and their implementations for JAX, NumPy and PyTorch. |
 | Planner | `planner/` | Builds the graph of goals and of the rules that could meet them, then chooses one rule per goal for the plan as a whole, so shared work is counted once. It reads structure only. |
-| Front end | `api.py` | `plan`, `compute`, `explain`, `cost`, `factor`. |
-| Above the core | `distributions.py`, `curvature.py`, `implicit.py`, `interop/` | Built on the public API. |
+| Front end | `api/`, `serialization/`, `diagnostics.py` | `plan`, `compute`, `explain`, `cost`, `factor`, `inspect`, saving and loading. |
+| Domains | `distributions.py`, `state_space.py`, `riccati.py`, `scaling.py`, `curvature.py`, `implicit/`, `interop/` | Built on the public API, and imported on first use. |
 
-Each layer imports only from the layers below it. The core never imports
-`distributions`, `curvature`, `implicit`, `interop` or `experimental`, and rules never
-import the planner. `tests/architecture/test_layers.py` checks this.
+Each layer imports only from the layers below it. The core never imports a domain
+package, and rules never import the planner. `tests/architecture/test_layers.py`
+checks this.
 
 ## The contracts
 
 Every change keeps the seven
-[contracts](https://nkiyohara.github.io/structax/concepts/contracts/): the same
+[contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/): the same
 problem, promises, results, resources, derivatives, explanations and determinism. In
 short, Structax never changes the problem it was given, never depends on array values
 when it plans, never forms a matrix beyond the limits, and never returns `OK` for a
@@ -91,8 +91,8 @@ remain. If a change seems to need an exception, open an issue first.
 A rule states one fact. Prefer the smallest general statement: `(A B)⁻¹ = B⁻¹ A⁻¹` is
 a rule, "solve a product of a Cholesky factor and a diagonal" is not. A rule that only
 fits one whole expression usually means that a smaller rule is missing.
-[Extending Structax](https://nkiyohara.github.io/structax/guide/extending/) shows how to
-write one.
+[Extending Structax](https://nkiyohara.github.io/structax/latest/guide/extending/) shows
+how to write one.
 
 - Declare in `when` every property the rule assumes, and confirm with `verify` what the
   rule's own work checks for free.
@@ -107,27 +107,34 @@ write one.
   `explain` names the part it took.
 - Give the rule a `proof` (a Lean theorem name) and, for a published method, a
   `reference` in the form "Author, *Title*, venue year", with a DOI or arXiv link.
+- The first paragraph of the rule's docstring is its statement: `explain` prints it,
+  and the rules page lists its first sentence. State the fact, not the code.
 - Test it against a dense computation built with NumPy alone, and add its structure to
   `tests/support/structures.py` if the fuzzer should combine it with others.
 
-After adding or renaming a rule, regenerate the rules page with
-`PYTHONPATH=tests uv run python tests/architecture/test_docs.py`, and update the counts in the README if they change;
+After adding or renaming a rule, or changing the first sentence of its docstring,
+regenerate the rules page with
+`PYTHONPATH=tests uv run python tests/architecture/test_docs.py`. Update the rule and
+theorem counts in the README and on the Lean proofs page if they change;
 `tests/architecture/test_readme.py` says which.
 
 ## Adding an operator
 
 A new kind of operator is one class and its rules, in one place: a leaf class in
 `operators/` for a general kind, or its own module, as `tensor_train.py` does for tensor
-trains. Give it a builder in the public API, a row in the API reference under
-`docs/reference/`, and an example if it is the reason someone would use Structax.
+trains. Give it a builder in the public API, an entry on the matching page of the API
+reference under `docs/reference/`, and an example if it is the reason someone would use
+Structax. Every name in `stx.__all__` must appear in the reference;
+`tests/architecture/test_readme.py` checks this.
 Applying it, forming it and its adjoint come first; solves, determinants and
 derivatives come as rules on top. Build in thin slices: prove the new mechanism end to
 end on one case, with its tests green, before adding rules on top of it.
 
 ## Lean proofs
 
-Every rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib. To build
-the library and check the source a plan emits:
+Every default rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib;
+the README and the Lean proofs page give the counts. To build the library and check the
+source a plan emits:
 
 ```sh
 cd lean
@@ -138,8 +145,8 @@ uv run pytest -m slow tests/architecture/test_lean.py
 ```
 
 The library stays free of `sorry`, `admit` and new axioms. The
-[Lean proofs](https://nkiyohara.github.io/structax/concepts/lean-proofs/) page explains
-what the theorems state.
+[Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) page
+explains what the theorems state.
 
 ## Documentation
 
@@ -181,6 +188,12 @@ Conventions for pages:
   with a DOI or arXiv link.
 - **Figures.** `uv run python -m benchmarks.figure` redraws the figures in
   `docs/figures/` and their light and dark variants.
+- **Docstrings.** The API reference renders public docstrings with mkdocstrings, in
+  Google style: a one-sentence summary, then `Args:`, `Returns:` and `Raises:` where
+  they help. Give shapes as ``(n, k)`` and mathematics in plain Unicode, so the text
+  reads the same in `help()` and on the site. Write `import structax as stx` and `stx.`
+  in examples. Docstrings under `src/structax/` use general mathematical names; the
+  application a method is known from belongs in an example.
 
 Write for people: short sentences, plain names, and no claim that something works under
 `jit`, `grad` or `vmap`, or with another library, until a test shows it.
@@ -203,7 +216,7 @@ Write for people: short sentences, plain names, and no claim that something work
 - [ ] New rules have a `proof`, and a `reference` for a published method.
 - [ ] The README, the guides and the API reference match the public API.
 - [ ] The rules page and the figures are regenerated if they changed.
-- [ ] The change keeps the [contracts](https://nkiyohara.github.io/structax/concepts/contracts/).
+- [ ] The change keeps the [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/).
 - [ ] Nothing application-specific is in the code, the tests or the commit history.
 
 By contributing, you agree that your contribution is licensed under the Apache License

@@ -107,7 +107,7 @@ def bfgs_inverse(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
 
     ``scale`` scales the initial inverse Hessian. Thus this is the inverse of
     ``bfgs(s, y, scale=1 / scale)``. The history conventions, complexity and
-    invalid-data behavior are those of :func:`bfgs`.
+    invalid-data behavior are those of `bfgs`.
     """
     return _bfgs_history(s, y, scale, True)
 
