@@ -331,10 +331,10 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
         return ask(replace(query, operator=operator, vector=rhs), columns=True)
 
     residual = query.vector - _product(a, value)
-    direct = fit(a, d(lambda q: q.vector - _product(q.operator, value)))
-    normal = fit(a, fit(a.H, d(lambda q: _product(q.operator.H, residual))))
+    direct = fit(a, d(lambda q: q.vector - operator_variation(a, q.operator, value)))
+    normal = fit(a, fit(a.H, d(lambda q: operator_variation(a.H, q.operator.H, residual))))
     dual = fit(a.H, value)
-    change = d(lambda q: _product(q.operator.H, dual))
+    change = d(lambda q: operator_variation(a.H, q.operator.H, dual))
     return direct + normal + (change - fit(a, _product(a, change)))
 
 
@@ -347,17 +347,14 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
 def pseudoinverse_tangent(query: Apply, value: Array, d: Differential) -> Array:
     """Use the least-squares variation of A⁺ b at constant rank or a resolved cutoff."""
     a = query.operator
-    checks = (
-        differentials.pseudoinverse_rank_checks(a.operand)
-        if a.rank is None and a.rtol is None
-        else ()
-    )
+    if a.rtol is None:
+        return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
     fit = spectral.pseudoinverse_fit(a, query.vector)
 
     def varied_fit(f):
         return d(lambda q: f(spectral.pseudoinverse_fit(q.operator, q.vector)))
 
-    return guard(lstsq_tangent.body(fit, value, varied_fit), *checks)
+    return lstsq_tangent.body(fit, value, varied_fit)
 
 
 @tangent(
@@ -372,21 +369,15 @@ def null_space_tangent(query: Apply, value: Array, d: Differential) -> Array:
     With a cutoff, differentiate the truncated product A⁺ A instead.
     """
     a = query.operator
+    if a.rtol is None:
+        return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
     differentials.require_apply(a.operand)
-    if a.rtol is not None:
-        fit = differentials.projection_fit(a, query.vector)
+    fit = differentials.projection_fit(a, query.vector)
 
-        def varied_fit(f):
-            return d(lambda q: f(differentials.projection_fit(q.operator, q.vector)))
+    def varied_fit(f):
+        return d(lambda q: f(differentials.projection_fit(q.operator, q.vector)))
 
-        return d(lambda q: q.vector) - _truncated_lstsq(fit, value, varied_fit)
-
-    checks = differentials.pseudoinverse_rank_checks(a.operand) if a.rank is None else ()
-    inverse = Pseudoinverse(a.operand, rank=a.rank)
-    dual = _product(inverse.H, query.vector)
-    direct = d(lambda q: _product(q.operator.operand, value))
-    change = d(lambda q: q.vector - _product(q.operator.operand.H, dual))
-    return guard(_product(a, change) - _product(inverse, direct), *checks)
+    return d(lambda q: q.vector) - _truncated_lstsq(fit, value, varied_fit)
 
 
 def _product(operator, rhs):

@@ -6,22 +6,27 @@ from typing import Any
 from ... import kernels
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...operators import Applied, diag
+from ...ir import check, guard
+from ...operators import Applied, Factored, FunctionVariation, Triangular, diag
 from ...properties import unitary
 from ...queries import Apply, Diag, Quad, Trace, diagonal
 from ...rules import derivatives, shapes, tangents
 from ...rules.closure import as_original
-from ...rules.core import Pullback, derivative, properties_of, tangent
+from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
 from ...rules.derivatives import function_chain
+from ...rules.schur_values import schur_eigenvalues
 from ._common import Array, _on_basis
-from .exact import _exact_function_query, _schur_parts, _spectral_parts
+from .exact import _exact_function_query, _spectral_parts
 from .scalar import _domain, _sin, sin
-from .schur_parlett import cluster_labels, hermite, polynomial_action, reorder, spectrum
+from .schur_parlett import cluster_labels, hermite, polynomial_action, spectrum
 
 DALECKII_KREIN = "Ju. L. Daleckii and S. G. Krein, 1965; Higham, Functions of Matrices, §3.2"
 
 
-FRECHET = f"{DALECKII_KREIN}; N. J. Higham, Functions of Matrices, 2008, §3.1"
+FRECHET = (
+    f"{DALECKII_KREIN}; N. J. Higham, Functions of Matrices, SIAM 2008, §3.1; "
+    "https://doi.org/10.1137/1.9780898717778"
+)
 
 
 def _apply_where(q):
@@ -70,37 +75,77 @@ def _divided_difference(function, values, mapped, node, image):
     return kernels.where(nonzero & kernels.eq(close, False), quotient, slope)
 
 
-def _normal_action(varied, vector, parts):
-    base, basis, stages = parts
-    variable, _ = function_chain(varied)
-    return derivatives.projected_variation(
-        base, variable, basis, stages, vector, _divided_difference
-    )
-
-
 def _frechet_data(a, held):
     if "nodes" in held:
         return "schur", hermite(a, held["nodes"], held["values"], held["labels"])
     parts = _function_basis(a)
     if parts is not None:
         return "normal", parts
-    if shapes.schur.parts(a.operand) is None:
+    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
+    eigen = shapes.eigen.parts(form)
+    if eigen is not None and unitary in properties_of(eigen[0]):
+        basis, values, mapped = _spectral_parts(a, form)
+        return "normal", (a.operand, basis, [(a.function, values, mapped)])
+    parts = shapes.schur.parts(form)
+    if parts is None:
         raise Unsupported("a matrix-function derivative needs its saved eigen or Schur form")
-    core, _, _ = _schur_parts(a.operand)
-    values, _ = spectrum(a, kernels.diagonal(core), schur=True)
+    _, core = parts
+    entries = core.entries() if isinstance(core, Triangular) else core.oriented(core.matrix)
+    lower = core.orientation in ("adjoint", "transpose")
+    if isinstance(core, Triangular):
+        lower = lower != core.lower
+    if lower:
+        entries = kernels.flip(entries, axis=(0, 1))
+    values, mapped = spectrum(a, schur_eigenvalues(entries), schur=True)
     if int(values.shape[0]):
-        core, _, labels = reorder(core, cluster_labels(a.function, values))
-        values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
+        labels = cluster_labels(a.function, values)
+        order = kernels.argsort(labels)
+        values, mapped, labels = (kernels.gather(x, order) for x in (values, mapped, labels))
     else:
-        mapped = values
         labels = kernels.arange(n=0)
     return "schur", hermite(a, values, mapped, labels)
 
 
 def _linearization(a, b, varied, rhs, mode, data):
-    if mode == "schur":
-        return polynomial_action(varied.operand, rhs, *data)
-    return _fixed_action(a, rhs, mode, data) + _normal_action(varied, b, data)
+    return _fixed_action(a, rhs, mode, data) + _variation(a, varied, b, mode, data)
+
+
+def _variation(fixed, varied, vector, mode, data):
+    if mode == "normal":
+        base, basis, stages = data
+        variable = varied.operand if isinstance(base, Factored) else function_chain(varied)[0]
+        return derivatives.projected_variation(
+            base, variable, basis, stages, vector, _divided_difference
+        )
+    nodes, coefficients = data
+    if not coefficients:
+        return vector * 0
+    # Horner evaluation of p([A,E;0,A]) on [0;b], keeping just the two
+    # block vectors. E is itself composed from the operand's first variation.
+    lower = coefficients[-1] * vector
+    upper = vector * 0
+    for k in range(len(coefficients) - 2, -1, -1):
+        upper = (
+            _on_basis(fixed.operand, upper)
+            - nodes[k] * upper
+            + derivatives.operator_variation(fixed.operand, varied.operand, lower)
+        )
+        lower = _on_basis(fixed.operand, lower) - nodes[k] * lower + coefficients[k] * vector
+    return guard(upper, check(kernels.all(kernels.isfinite(upper))))
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    proof="Structax.Functions.frechet_horner",
+    reference=FRECHET,
+)
+def apply_function_variation(a: FunctionVariation, vector: Array) -> Array:
+    """Apply the upper-right block of f([A,E;0,A]), composing E recursively."""
+    fixed = a.fixed.expression
+    mode, data = _frechet_data(fixed, {})
+    dtype = Apply(operator=a, vector=vector).result(frozenset())[1]
+    return as_original(_variation(fixed, a.varied, vector, mode, data), dtype)
 
 
 @tangent(
@@ -169,10 +214,7 @@ def _function_diagonal(query, varied, mode, data):
 
     def entry(i):
         column = kernels.one_hot(i + col, n=n, dtype=diagonal(a).result(frozenset())[1])
-        if mode == "normal":
-            image = _normal_action(varied, column, data)
-        else:
-            image = polynomial_action(varied.operand, column, *data)
+        image = _variation(a, varied, column, mode, data)
         return kernels.gather(image, i + row)
 
     return kernels.map(entry, kernels.arange(n=length), count=length)

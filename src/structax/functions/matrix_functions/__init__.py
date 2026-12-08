@@ -18,6 +18,7 @@ from .derivatives import (
     DALECKII_KREIN,
     FRECHET,
     _query_differentials,
+    apply_function_variation,
     matrix_function_pullback,
     matrix_function_tangent,
 )
@@ -70,6 +71,7 @@ rules = (
     matrix_function_eigen,
     normal_schur_eigen,
     matrix_function_schur,
+    apply_function_variation,
     matrix_function_pullback,
     matrix_function_tangent,
     *_query_differentials(),
@@ -95,6 +97,7 @@ __all__ = [
     "SCHUR_PARLETT",
     "TaylorExp",
     "apply_function_lanczos",
+    "apply_function_variation",
     "apply_taylor_exp",
     "atomic_blocks",
     "augmented_phi_action",

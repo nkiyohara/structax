@@ -503,12 +503,9 @@ def test_forward_masks_only_the_failed_rhs_column():
 
 
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
-def test_refusal_identifies_the_nested_function_without_eigenbasis(mode):
+def test_nested_function_without_eigenbasis_has_derivative_program(mode):
     a = sx.dense(jnp.array([[2.0, 0.2], [0.2, 3.0]]))
     b = sx.dense(jnp.array([[1.0, 0.5], [-0.2, 1.5]]))
     plan = sx.plan(sx.apply(a @ sx.exp(b), jnp.ones(2)))
-    with pytest.raises(sx.Unsupported, match=r"eigenbasis"):
-        if mode == "forward":
-            _ = plan.forward.program
-        else:
-            _ = plan.reverse.scalar_program
+    program = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
+    assert program.results

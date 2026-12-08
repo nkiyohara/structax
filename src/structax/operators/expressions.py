@@ -17,6 +17,7 @@ from ..backends import canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
     LiteralFields,
+    Structured,
     array_leaves,
     map_leaves,
     static,
@@ -517,9 +518,8 @@ class MatrixFunction(LiteralFields):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Applied(Operator):
-    """`function(operand)` for a matrix function of a normal operator. It has no direct
-    action: applying it is a query, answered through an eigendecomposition of the
-    operand."""
+    """`function(operand)` for a scalar matrix function. It has no direct action:
+    applying it is a query, answered through an eigenbasis or Schur form."""
 
     operand: Operator
     function: MatrixFunction = static()
@@ -539,6 +539,49 @@ class Applied(Operator):
             self,
             operand=self.operand.H if adjoint else self.operand.T,
             properties=transposed_properties(self.properties),
+        )
+
+
+@dataclass(frozen=True)
+class FixedExpression(Structured):
+    """A fixed defining expression together with any saved ``Factored`` nodes.
+
+    This is derivative data, not an interchangeable operator representation.
+    Array traversal still binds its leaves, but operator substitution stops at
+    this container: replacing a defining expression by an equal matrix loses
+    the curve whose variation is being composed. Saved factors remain paired
+    with their originals until an ordinary action asks the planner to use them.
+    """
+
+    expression: Operator
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class FunctionVariation(Operator):
+    """Internal first variation of a matrix function with its primal forms held.
+
+    ``varied`` contains the original input slots. Its first variation is composed
+    recursively before applying the Fréchet map of the fixed function. This linear
+    surrogate is consumed by the derivative program, not by a new factorization.
+    """
+
+    fixed: FixedExpression
+    varied: Applied
+
+    bounded = False
+
+    @property
+    def shape(self):
+        return self.fixed.expression.shape
+
+    @property
+    def dtype(self):
+        return self.fixed.expression.dtype
+
+    def _transform(self, adjoint):
+        return FunctionVariation(
+            FixedExpression(self.fixed.expression.H if adjoint else self.fixed.expression.T),
+            self.varied.H if adjoint else self.varied.T,
         )
 
 

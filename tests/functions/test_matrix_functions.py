@@ -473,7 +473,7 @@ def test_direct_exports_and_rule_identity():
     assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral"
     assert mf.LanczosFunction.__module__ == f"{PACKAGE}.matrix_functions.krylov"
     assert functions.rules == (*mf.rules, *spectral.rules)
-    assert len(mf.rules) == 24
+    assert len(mf.rules) == 25
     assert len(spectral.rules) == 17
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in sx.rules.default_rules) == 1
@@ -496,7 +496,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax.rules import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 41
+assert len(rules) == 42
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -543,6 +543,7 @@ EXPECTED_RULES = (
     ("matrix_function_eigen", "Structax.Functions.of_eigen"),
     ("normal_schur_eigen", "Structax.Functions.normal_schur"),
     ("matrix_function_schur", "Structax.Functions.schur_parlett"),
+    ("apply_function_variation", "Structax.Functions.frechet_horner"),
     ("matrix_function_pullback", "Structax.Derivatives.function"),
     ("matrix_function_tangent", "Structax.Derivatives.function"),
     ("matrix_function_trace_tangent", "Structax.Functions.frechet_block"),
@@ -626,7 +627,7 @@ import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
 from structax.rules import default_rules
-assert len(matrix_functions.rules) == 24
+assert len(matrix_functions.rules) == 25
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """

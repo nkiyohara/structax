@@ -40,6 +40,8 @@ from ..operators import (
     BlockDiagonal,
     Dense,
     Factored,
+    FixedExpression,
+    FunctionVariation,
     Inverse,
     Kronecker,
     MatrixFunction,
@@ -69,7 +71,6 @@ from ..queries import (
     SVDvals,
     Trace,
     entry_dtype,
-    working_precision,
 )
 from . import differentials, shapes, spectral
 from .closure import as_original
@@ -88,7 +89,9 @@ Array = Any
 
 
 def has_nested_action(a):
-    return any(isinstance(part, (Inverse, Applied)) for part in operators_in(a))
+    return any(
+        isinstance(part, (Inverse, Applied, Pseudoinverse, NullSpace)) for part in operators_in(a)
+    )
 
 
 def needs_composed_variation(a):
@@ -110,7 +113,9 @@ def operator_variation(fixed, varied, rhs):
         change = operator_variation(coefficient, varied.operand, right)
         return -_apply(fixed, change, columns=True)
     if isinstance(varied, Applied):
-        return _normal_variation(fixed, varied, rhs)
+        return _apply(FunctionVariation(FixedExpression(fixed), varied), rhs, columns=True)
+    if isinstance(varied, (Pseudoinverse, NullSpace)):
+        return _spectral_inverse_variation(fixed, varied, rhs)
     if not has_nested_action(varied):
         return _apply(varied, rhs, columns=True)
     if type(fixed) is not type(varied):
@@ -153,6 +158,35 @@ def operator_variation(fixed, varied, rhs):
             ),
         )
     raise Unsupported("nested differentiation needs a supported decomposition of the operator")
+
+
+def _spectral_inverse_variation(fixed, varied, rhs):
+    """Moore–Penrose and kernel-projector variations on a constant-rank stratum."""
+    if type(fixed) is not type(varied):
+        raise Unsupported("nested spectral differentiation needs the saved coefficient forms")
+    if varied.rtol is not None:
+        raise Unsupported("nested truncated pseudoinverse derivatives need a spectral cutoff rule")
+    a, da = fixed.operand, varied.operand
+    form = a.form if isinstance(a, Factored) else a
+    checks = differentials.pseudoinverse_rank_checks(form) if fixed.rank is None else ()
+    p = Pseudoinverse(a, rank=fixed.rank)
+
+    def act(operator, vector):
+        return _apply(operator, vector, columns=True)
+
+    def change(vector, *, adjoint=False):
+        return operator_variation(a.H if adjoint else a, da.H if adjoint else da, vector)
+
+    if isinstance(varied, NullSpace):
+        direct = act(p, change(act(fixed, rhs)))
+        dual = act(fixed, change(act(p.H, rhs), adjoint=True))
+        return guard(-direct - dual, *checks)
+    solution = act(p, rhs)
+    residual = rhs - act(a, solution)
+    direct = -act(p, change(solution))
+    normal = act(p, act(p.H, change(residual, adjoint=True)))
+    dual = change(act(p.H, solution), adjoint=True)
+    return guard(direct + normal + dual - act(p, act(a, dual)), *checks)
 
 
 def function_chain(a: Operator) -> tuple[Operator, tuple[MatrixFunction, ...]]:
@@ -290,13 +324,6 @@ def _basis_column(basis, i, values):
     return _apply(basis, unit)
 
 
-def _normal_variation(fixed, varied, rhs):
-    """The Daleckii–Krein action in a saved unitary eigenbasis."""
-    base, variable, basis, _, stages = _frechet_data(fixed, varied)
-    result = projected_variation(base, variable, basis, stages, rhs)
-    return as_original(result, working_precision(varied, rhs))
-
-
 def projected_variation(
     base, variable, basis, stages, rhs, differences_of=differentials.divided_differences
 ):
@@ -327,7 +354,11 @@ def trace_variation(query, varied):
     fixed = query.operator
     if isinstance(fixed, Product) and isinstance(varied, Product):
         i = _single_function_index(varied)
-        if i is not None and isinstance(fixed.factors[i], Applied):
+        if (
+            i is not None
+            and isinstance(fixed.factors[i], Applied)
+            and shapes.eigen.parts(function_chain(fixed.factors[i])[0]) is not None
+        ):
             return as_original(_trace_frechet_product(fixed, varied, i), dtype)
 
     def entry(i):
@@ -820,9 +851,9 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
 
     def scalar(operator):
         return (
-            -_pair(adjoint, _apply(operator, value, columns=True))
-            + _pair(residual, _apply(operator, normal_solution, columns=True))
-            + _pair(dual_solution, _apply(operator, null_component, columns=True))
+            -_pair(adjoint, operator_variation(fixed, operator, value))
+            + _pair(residual, operator_variation(fixed, operator, normal_solution))
+            + _pair(dual_solution, operator_variation(fixed, operator, null_component))
         )
 
     return Pullback({"vector": adjoint}, scalar)
@@ -837,11 +868,8 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
 def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     """Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff."""
     a = query.operator
-    checks = (
-        differentials.pseudoinverse_rank_checks(a.operand)
-        if a.rank is None and a.rtol is None
-        else ()
-    )
+    if a.rtol is None:
+        return _spectral_inverse_pullback(query, cotangent)
     fit = spectral.pseudoinverse_fit(a, query.vector)
     back = least_squares_pullback.body(fit, value, cotangent)
     vector = back.arguments["vector"]
@@ -849,9 +877,9 @@ def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pull
         return back
 
     def scalar(operator):
-        return guard(back.scalar(operator.operand), *checks)
+        return back.scalar(operator.operand)
 
-    return Pullback({"vector": guard(vector, *checks)}, scalar)
+    return Pullback({"vector": vector}, scalar)
 
 
 @derivative(
@@ -866,32 +894,33 @@ def null_space_pullback(query: Apply, value: Array, cotangent: Array) -> Pullbac
     With a cutoff, differentiate the truncated product A⁺ A instead.
     """
     a = query.operator
+    if a.rtol is None:
+        return _spectral_inverse_pullback(query, cotangent)
     differentials.require_apply(a.operand)
-    if a.rtol is not None:
-        fit = differentials.projection_fit(a, query.vector)
-        back = _truncated_pullback(fit, cotangent)
-        z = back.arguments["vector"]
-        if back.scalar is None:
-            return Pullback({"vector": cotangent}, None)
-
-        def scalar(operator):
-            return -back.scalar(operator.operand) - _pair(
-                z, _apply(operator.operand, query.vector, columns=True)
-            )
-
-        return Pullback({"vector": cotangent - _apply(a.operand.H, z, columns=True)}, scalar)
-
-    checks = differentials.pseudoinverse_rank_checks(a.operand) if a.rank is None else ()
-    adjoint = Pseudoinverse(a.operand.H, rank=a.rank)
-    pb, pbar = (_apply(adjoint, rhs, columns=True) for rhs in (query.vector, cotangent))
-    qbar = _apply(a, cotangent, columns=True)
+    fit = differentials.projection_fit(a, query.vector)
+    back = _truncated_pullback(fit, cotangent)
+    z = back.arguments["vector"]
+    if back.scalar is None:
+        return Pullback({"vector": cotangent}, None)
 
     def scalar(operator):
-        direct = _pair(pbar, _apply(operator.operand, value, columns=True))
-        dual = _pair(pb, _apply(operator.operand, qbar, columns=True))
-        return guard(-direct - dual, *checks)
+        return -back.scalar(operator.operand) - _pair(
+            z, _apply(operator.operand, query.vector, columns=True)
+        )
 
-    return Pullback({"vector": guard(qbar, *checks)}, scalar)
+    return Pullback({"vector": cotangent - _apply(a.operand.H, z, columns=True)}, scalar)
+
+
+def _spectral_inverse_pullback(query, cotangent):
+    a = query.operator
+    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
+    checks = differentials.pseudoinverse_rank_checks(form) if a.rank is None else ()
+
+    def scalar(operator):
+        return _pair(cotangent, _spectral_inverse_variation(a, operator, query.vector))
+
+    vector = guard(_apply(a.H, cotangent, columns=True), *checks)
+    return Pullback({"vector": vector}, scalar)
 
 
 def _apply(operator, vector, *, columns=False):
