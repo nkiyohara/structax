@@ -1,8 +1,4 @@
-"""Subsystem traces and factored unfoldings on row-major tensor grids.
-
-The operators work with the default planner. To enable the additional factored
-query reductions, pass rules=default_rules.extend(*tensor_ops.rules).
-"""
+"""Subsystem traces and factored unfoldings on row-major tensor grids."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -12,7 +8,13 @@ from operator import add, mul
 from typing import ClassVar
 
 from .. import kernels
-from ..backends import backend_of, canonical_dtype, register_kinds, storage_backend
+from ..backends import (
+    backend_of,
+    canonical_dtype,
+    register_kinds,
+    storage_backend,
+    working_dtype,
+)
 from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, check, guard, hold
@@ -350,6 +352,20 @@ class _CPUnfold(Leaf):
         if self.weights is not None:
             arrays += (self.weights,)
         return promote_dtypes(*(canonical_dtype(x) for x in arrays))
+
+    def norm_bound(self):
+        dtype = working_dtype(self.dtype)
+        factors = self.row_factors + self.column_factors
+        if not self.rank:
+            return kernels.real(kernels.constant(value=0, dtype=dtype))
+        scales = None
+        for factor in factors:
+            arr = kernels.astype(factor, dtype=dtype)
+            col_norms = kernels.sqrt(kernels.sum(kernels.real(kernels.conj(arr) * arr), axis=0))
+            scales = col_norms if scales is None else scales * col_norms
+        if self.weights is not None:
+            scales = scales * kernels.abs(kernels.astype(self.weights, dtype=dtype))
+        return kernels.sum(scales)
 
     def _oriented_factors(self):
         left, right = self.row_factors, self.column_factors

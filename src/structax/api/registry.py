@@ -10,6 +10,7 @@ from ..structures.displacement import rules as displacement_rules
 from ..structures.hierarchical import rules as hierarchical_rules
 from ..structures.lti_ssm import rules as lti_ssm_rules
 from ..structures.sparse_direct import rules as sparse_direct_rules
+from ..structures.tensor_ops import rules as tensor_ops_rules
 from ..structures.tensor_train import rules as tensor_train_rules
 from ..structures.toeplitz import rules as toeplitz_rules
 
@@ -19,6 +20,7 @@ default_rules = core_rules.extend(
     *semiseparable.rules,
     *block_banded_rules,
     *tensor_train_rules,
+    *tensor_ops_rules,
     *lti_ssm_rules,
     *hierarchical_rules,
     *sparse_direct_rules,

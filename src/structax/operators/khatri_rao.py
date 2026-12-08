@@ -18,6 +18,7 @@ class KhatriRao(Leaf):
 
     left: Array
     right: Array
+    serializable = True
 
     @property
     def shape(self):

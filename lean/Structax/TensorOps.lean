@@ -116,7 +116,7 @@ lemma cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
 
 /-- The Gram matrix of paired mode columns is the entrywise product of their
 Grams. Iterating this identity gives the CP rank-space Gram. -/
-lemma cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
+theorem cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
     (U : Matrix I K R) (V : Matrix J K R) (r s : K) :
     (∑ i : I × J, star (U i.1 r * V i.2 r) * (U i.1 s * V i.2 s)) =
       (Uᴴ * U) r s * (Vᴴ * V) r s := by
@@ -147,7 +147,7 @@ lemma tucker_mode_product [CommSemiring R] [Fintype K] [Fintype L]
     Finset.mul_sum, mul_assoc]
 
 /-- Orthonormal mode bases cancel in the normal equations of a Tucker unfolding. -/
-lemma tucker_isometric_gram [Semiring R] [StarRing R]
+theorem tucker_isometric_gram [Semiring R] [StarRing R]
     [Fintype I] [Fintype J] [Fintype K] [Fintype L] [DecidableEq K]
     (G : Matrix K L R) (U : Matrix I K R) (V : Matrix J L R) (hU : Uᴴ * U = 1) :
     (U * G * Vᴴ)ᴴ * (U * G * Vᴴ) = V * (Gᴴ * G) * Vᴴ := by
@@ -159,7 +159,7 @@ lemma tucker_isometric_gram [Semiring R] [StarRing R]
 
 /-- With an isometry on both sides, the normal operator restricts to the core
 normal operator on the right-hand range. -/
-lemma tucker_isometric_restriction [Semiring R] [StarRing R]
+theorem tucker_isometric_restriction [Semiring R] [StarRing R]
     [Fintype I] [Fintype J] [Fintype K] [Fintype L] [DecidableEq K] [DecidableEq L]
     (G : Matrix K L R) (U : Matrix I K R) (V : Matrix J L R)
     (hU : Uᴴ * U = 1) (hV : Vᴴ * V = 1) :
@@ -168,7 +168,7 @@ lemma tucker_isometric_restriction [Semiring R] [StarRing R]
 
 /-- The trace of the normal operator, hence the squared Frobenius norm,
 is the corresponding trace of the core. -/
-lemma tucker_isometric_frobenius [CommSemiring R] [StarRing R]
+theorem tucker_isometric_frobenius [CommSemiring R] [StarRing R]
     [Fintype I] [Fintype J] [Fintype K] [Fintype L] [DecidableEq K] [DecidableEq L]
     (G : Matrix K L R) (U : Matrix I K R) (V : Matrix J L R)
     (hU : Uᴴ * U = 1) (hV : Vᴴ * V = 1) :

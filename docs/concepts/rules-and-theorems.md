@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 691 default rules, each one fact of numerical linear algebra,
+Structax has 784 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 677 cite one of the
-488 theorems in the Structax library under `lean/`, and 14 cite
+row of this page. Each rule cites a Lean 4 theorem: 769 cite one of the
+526 theorems in the Structax library under `lean/`, and 15 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -13,10 +13,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|
 | `rewrite` | 28 | Offers an equal expression to choose from |
 | `factorization` | 111 | Computes an equal operator of a named form |
-| `reduction` | 367 | Answers a query from smaller queries |
-| `fact` | 67 | Infers a property |
-| `derivative` | 60 | Gives the cotangent of a query |
-| `tangent` | 58 | Gives the tangent of a query |
+| `reduction` | 398 | Answers a query from smaller queries |
+| `fact` | 81 | Infers a property |
+| `derivative` | 84 | Gives the cotangent of a query |
+| `tangent` | 82 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -31,12 +31,14 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.BlockToeplitz` | 21 |
 | `Structax.Boundary` | 2 |
 | `Structax.Closure` | 61 |
+| `Structax.CompatibleQZ` | 7 |
 | `Structax.ConditionNumber` | 5 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 19 |
 | `Structax.Diagonal` | 1 |
 | `Structax.Displacement` | 8 |
 | `Structax.Estimators` | 4 |
+| `Structax.ExpClosures` | 6 |
 | `Structax.FactorUpdates` | 3 |
 | `Structax.Functions` | 12 |
 | `Structax.Hierarchical` | 6 |
@@ -50,6 +52,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.LTI` | 6 |
 | `Structax.OneSidedSchur` | 2 |
 | `Structax.PhiDeriv` | 4 |
+| `Structax.PolarSVD` | 6 |
 | `Structax.PolarWY` | 6 |
 | `Structax.Preconditioning` | 4 |
 | `Structax.Protocols` | 15 |
@@ -68,9 +71,31 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.SpectralDeriv` | 2 |
 | `Structax.SpectralExtra` | 15 |
 | `Structax.Structured` | 26 |
+| `Structax.SymplecticAngles` | 15 |
+| `Structax.TensorOps` | 4 |
 | `Structax.TensorTrain` | 5 |
 | `Structax.Tiled` | 5 |
 | `Structax.Updates` | 8 |
+
+## `structax.functions.compatible`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `compatible_pullback` | derivative | Solve one adjoint bordered system and pair its two rows with their variations. | `Structax.CompatibleQZ.sensitivity` |
+| `definite_kernel_shift` | fact | The complete kernel shift of a positive semidefinite operator is positive definite. | `Structax.CompatibleQZ.definite_shift` |
+| `hermitian_kernel_shift` | fact | Shifting the orthogonal kernel projector preserves Hermiticity. | `Structax.CompatibleQZ.hermitian_shift` |
+| `apply_kernel_shift` | reduction | Apply the projector through its two thin factors. | `Structax.CompatibleQZ.compatible` |
+| `iterative_kernel_solve` | reduction | Use the requested iteration with the kernel shift applied matrix-free. | `Structax.CompatibleQZ.compatible` |
+| `resolved_kernel_solve` | reduction | Certify that the shifted spectrum separates from zero before dividing. | `Structax.CompatibleQZ.full_rank` |
+| `compatible_tangent` | tangent | Differentiate both bordered equations at the compatible solution (x, 0). | `Structax.CompatibleQZ.sensitivity` |
+
+## `structax.functions.matrix_functions.arnoldi`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `arnoldi_function_pullback` | derivative | Transpose the held compression in the real inner product. | `Structax.PhiDeriv.projected_frechet` |
+| `apply_function_arnoldi` | reduction | Evaluate f on the small Hessenberg projection for each RHS. | `Structax.ExpClosures.arnoldi_function_exact` |
+| `arnoldi_function_tangent` | tangent | Apply the Fréchet derivative of the held compression. | `Structax.PhiDeriv.projected_frechet` |
 
 ## `structax.functions.matrix_functions.chebyshev`
 
@@ -105,6 +130,40 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `scalar_function_of_eigen` | factorization | Apply the scalar function in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
 | `matrix_function_eigen` | reduction | Answer in the operand's unitary eigenbasis. | `Structax.Functions.of_eigen` |
 | `matrix_function_schur` | reduction | Evaluate f(A) in complex triangular Schur form. | `Structax.Functions.schur_parlett` |
+
+## `structax.functions.matrix_functions.exp_closures`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `exponential_blocks_apply_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_diagonal_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_entries_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_quad_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_trace_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_low_rank_apply_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.exp_low_rank_action` |
+| `inverse_exponential_apply_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_diagonal_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_entries_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_quad_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_trace_pullback` | derivative | Transpose the reduced expression under the real Hilbert pairing. | `Structax.ExpClosures.inv_exp` |
+| `logabsdet_exp_pullback` | derivative | Pair the trace differential with the real scalar cotangent. | `Structax.ExpClosures.logabsdet_exp` |
+| `exponential_invertible` | fact | A square exponential is a unit, with inverse exp(-A). | `Structax.ExpClosures.exp_invertible` |
+| `exponential_blocks` | reduction | Evaluate the function on each square summand. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_low_rank` | reduction | Apply I + U φ₁(Vᴴ U) Vᴴ with a rank-sized block exponential. | `Structax.ExpClosures.exp_low_rank_action` |
+| `exponential_residual` | reduction | Apply the original positive exponential for the solve's backward error. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential` | reduction | Answer the original inverse query by applying the negative exponential. | `Structax.ExpClosures.inv_exp` |
+| `exponential_blocks_apply_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_diagonal_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_entries_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_quad_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_blocks_trace_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_block_diag` |
+| `exponential_low_rank_apply_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.exp_low_rank_action` |
+| `inverse_exponential_apply_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_diagonal_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_entries_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_quad_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.inv_exp` |
+| `inverse_exponential_trace_tangent` | tangent | Differentiate the exact reduced expression, including its RHS. | `Structax.ExpClosures.inv_exp` |
+| `logabsdet_exp_tangent` | tangent | Differentiate Re tr(A) with the trace plan's retained operands. | `Structax.ExpClosures.logabsdet_exp` |
 
 ## `structax.functions.matrix_functions.kronecker`
 
@@ -145,6 +204,15 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
 | `phi_action_tangent` | tangent | Differentiate φ actions through the exact upper triangular Fréchet identity. | `Structax.PhiDeriv.phi_frechet` |
 
+## `structax.functions.pencils`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `dense_qz` | reduction | Check both QZ reconstructions, triangularity and both unitary bases. | `Structax.CompatibleQZ.pencil` |
+| `diagonal_pencil_eigenpairs` | reduction | The stored homogeneous diagonal pairs already have coordinate eigenvectors. | `Structax.CompatibleQZ.pencil` |
+| `homogeneous_eigenpairs` | reduction | Check β A v − α B v on the original operators, including infinite roots. | `Structax.CompatibleQZ.pencil` |
+| `metric_eigenpairs` | reduction | Whiten with the structured metric factor, then back-solve for right eigenvectors. | `Structax.CompatibleQZ.metric` |
+
 ## `structax.functions.probing`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -159,6 +227,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `eigenpairs_pullback` | derivative | Transpose the Hermitian eigenpair variation in the real inner product. | `Structax.Derivatives.eigenpairs` |
+| `metric_triplets_pullback` | derivative | Pair all three cotangents with the two-sided metric variation. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_pullback` | derivative | Transpose the thin SVD variation in the real inner product. | `Structax.Derivatives.singular_triplets` |
 | `hermitian_pencil` | fact | Both members of a Hermitian pencil are Hermitian. | `Structax.SpectralExtra.pencil` |
 | `positive_pencil_metric` | fact | A definite pencil has a positive definite metric. | `Structax.SpectralExtra.pencil` |
@@ -170,11 +239,22 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `hermitian_eigenpairs` | reduction | Read an orthonormal eigenbasis, and check Hermiticity and the eigenpair equations. | `Structax.Dense.eigh` |
 | `lanczos_eigenpairs` | reduction | Read the extreme Ritz pairs from the Hermitian Lanczos iteration. | `Structax.Spectral.lanczos_eigenpairs` |
 | `lobpcg_eigenpairs` | reduction | Read the extreme Ritz pairs from a preconditioned Hermitian block iteration. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `metric_singular_triplets` | reduction | Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves. | `Structax.PolarSVD.metric_equivalence` |
 | `project_arnoldi` | reduction | Verify the Arnoldi relation on the unrestarted, reorthogonalized basis. | `Structax.SpectralExtra.projection` |
 | `project_lanczos` | reduction | Verify the Lanczos relation and tridiagonal structure on the active basis. | `Structax.SpectralExtra.projection` |
+| `randomized_metric_triplets` | reduction | Sketch the transformed operator and verify the triplets in the original metrics. | `Structax.PolarSVD.metric_equivalence` |
 | `randomized_singular_triplets` | reduction | Read the thin triplets of the same keyed projection used by randomized svdvals. | `Structax.Dense.svd` |
 | `eigenpairs_tangent` | tangent | Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed. | `Structax.Derivatives.eigenpairs` |
+| `metric_triplets_tangent` | tangent | Differentiate the paired singular equations and metric normalizations together. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_tangent` | tangent | Differentiate the two singular-vector equations with both bases held fixed. | `Structax.Derivatives.singular_triplets` |
+
+## `structax.functions.subspaces`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `principal_angles_pullback` | derivative | Transpose the singular-value variation in the real inner product. | `Structax.SymplecticAngles.principal_angles_variation` |
+| `frame_principal_angles` | reduction | Match descending overlap singular values with ascending residual singular values. | `Structax.SymplecticAngles.principal_angles_complement` |
+| `principal_angles_tangent` | tangent | Differentiate each selected singular value against its fixed singular vectors. | `Structax.SymplecticAngles.principal_angles_variation` |
 
 ## `structax.preconditioning`
 
@@ -232,6 +312,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `logabsdet_congruent` | reduction | log \|det(X M Xᴴ)\| = 2 log \|det X\| + log \|det M\|. | `Structax.Closure.det_congr` |
+| `logabsdet_exp` | reduction | The logarithm of the determinant magnitude of exp(A) is Re tr(A). | `Structax.ExpClosures.logabsdet_exp` |
 | `logabsdet_from_slogdet` | reduction | log \|det A\| is the magnitude part of slogdet A. | `Structax.Closure.logabsdet_slogdet` |
 | `logabsdet_inverse` | reduction | log \|det A⁻¹\| = −log \|det A\|. | `Structax.Closure.det_inv` |
 | `logabsdet_kron` | reduction | log \|det(A ⊗ B)\| = n log \|det A\| + m log \|det B\| for A of order m and B of order n, and log \|det(A ⊕ B)\| = log \|det A\| + log \|det B\|. | `Structax.Closure.det_kron` |
@@ -568,12 +649,31 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `polar_pullback` | derivative | Transpose the polar variation with the singular bases and values fixed. | `Structax.PolarWY.sylvester` |
+| `singular_map_entries_pullback` | derivative | Transpose the contraction of the singular-value differential in the real pairing. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_norm_pullback` | derivative | Transpose the contraction of the singular-value differential in the real pairing. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_pullback` | derivative | Transpose the real-linear singular-value differential with held bases. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_quad_pullback` | derivative | Transpose the contraction of the singular-value differential in the real pairing. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_spectral_norm_pullback` | derivative | Transpose the contraction of the singular-value differential in the real pairing. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_trace_pullback` | derivative | Transpose the contraction of the singular-value differential in the real pairing. | `Structax.PolarSVD.loewner_blocks` |
+| `square_polar_unitary` | fact | A full square polar factor of an invertible map is unitary. | `Structax.PolarSVD.square_unitary` |
+| `tall_polar_isometry` | fact | A full tall polar factor of a full-column-rank map has orthonormal columns. | `Structax.PolarSVD.compact_polar` |
 | `cross_columns` | factorization | Multiply two packed panels as Vᴴ U. | `Structax.PolarWY.panel_cross` |
 | `pack_columns` | factorization | Form a row of stored column blocks by concatenating its weighted columns. | `Structax.PolarWY.panel_entries` |
 | `apply_compact_wy` | reduction | Apply I − U T Vᴴ with T the inverse of I + strictUpper(Vᴴ U). | `Structax.PolarWY.wy_append` |
 | `apply_polar` | reduction | Apply the thin polar factor U Vᴴ of X without forming its Gram matrix. | `Structax.PolarWY.polar` |
+| `apply_singular_map` | reduction | Scale paired singular coordinates, including only resolved retained modes. | `Structax.PolarSVD.singular_function` |
+| `entries_singular_map` | reduction | Gather the requested basis rows and contract their singular coordinates. | `Structax.Protocols.entries_product` |
+| `norm_singular_map` | reduction | Unitary invariance reduces both norms to the mapped singular values. | `Structax.SelectionLowRank.frobenius_singular` |
+| `quad_singular_map` | reduction | Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases. | `Matrix.dotProduct_mulVec` |
+| `trace_singular_map` | reduction | Contract paired columns to read the trace in singular coordinates. | `Structax.PolarSVD.singular_function` |
 | `trace_sqrt_gram` | reduction | The trace of the square root of a Gram matrix is the sum of the singular values. | `Structax.PolarWY.trace_sqrt_gram` |
 | `polar_tangent` | tangent | Solve the polar Sylvester equation in the held singular bases. | `Structax.PolarWY.sylvester` |
+| `singular_map_entries_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_norm_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_quad_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_spectral_norm_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_tangent` | tangent | Differentiate the scalar images and paired singular subspaces. | `Structax.PolarSVD.loewner_blocks` |
+| `singular_map_trace_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
 
 ## `structax.rules.protocols`
 
@@ -752,6 +852,24 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_banded_lu` | reduction | A⁻¹ x from the pivoted banded LU factorization of A, in its orientation. | `Structax.Structured.banded_lu_solve` |
 | `solve_banded_triangular` | reduction | T⁻¹ x by substitution with a banded triangular matrix, in O(n w) for bandwidth w, in the orientation of T. | `Structax.Closure.solve_triangular` |
 | `solve_toeplitz` | reduction | T⁻¹ x for a Hermitian positive definite Toeplitz T, by the Gohberg–Semencul formula T⁻¹ = (L₁ L₁ᴴ − L₂ L₂ᴴ) / δ with triangular Toeplitz L₁ and L₂ built from the Levinson recursion: O(n²) once, then four convolutions per right-hand side. | `Structax.Structured.gohberg_semencul` |
+
+## `structax.rules.symplectic`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `symplectic_exponential` | fact | The exponential of JH or HJ is symplectic when H is real symmetric. | `Structax.SymplecticAngles.symplectic_exp_hamiltonian` |
+| `symplectic_form_properties` | fact | J is symplectic and orthogonal, with Jᵀ = −J and J² = −I. | `Structax.SymplecticAngles.symplectic_form_properties` |
+| `symplectic_form_transpose` | fact | The transpose of the standard form is skew-symmetric and orthogonal. | `Structax.SymplecticAngles.symplectic_form_transpose` |
+| `symplectic_identity` | fact | The real identity of even order is symplectic. | `Structax.SymplecticAngles.symplectic_identity` |
+| `symplectic_inverse` | fact | The inverse of a symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_inv` |
+| `symplectic_invertible` | fact | A real symplectic operator is square, has even order, and is invertible. | `Structax.SymplecticAngles.symplectic_invertible` |
+| `symplectic_negation` | fact | Negating a real symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_neg` |
+| `symplectic_product` | fact | A product of real symplectic operators preserves the same form. | `Structax.SymplecticAngles.symplectic_mul` |
+| `transpose_symplectic_form` | fact | Over the reals, transposing the standard form preserves symplecticity. | `Structax.SymplecticAngles.symplectic_transpose` |
+| `apply_symplectic_form` | reduction | Apply the standard form by swapping coordinate halves and negating one half. | `Structax.SymplecticAngles.symplectic_form_apply` |
+| `logabsdet_symplectic` | reduction | The log absolute determinant of a real symplectic matrix is zero. | `Structax.SymplecticAngles.symplectic_det_abs_one` |
+| `slogdet_symplectic` | reduction | A real symplectic matrix has determinant +1. | `Structax.SymplecticAngles.symplectic_det_one` |
+| `solve_symplectic` | reduction | Apply S⁻¹ = −J Sᵀ J by one transpose action and two signed half-swaps. | `Structax.SymplecticAngles.symplectic_inv_formula` |
 
 ## `structax.rules.tangents`
 
@@ -996,6 +1114,21 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|---|
 | `update_sparse_cholesky` | reduction | Propagate one rank-one modification through the columns of the existing factor. | `Structax.Sparse.cholesky_update` |
 | `update_sparse_cholesky_columns` | reduction | Update the factor on a static fill envelope using the carried rank-k correction. | `Structax.Sparse.cholesky_multiple_update` |
+
+## `structax.structures.tensor_ops`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `cp_norm_pullback` | derivative | Differentiate the rank-space sum for the squared Frobenius norm. | `Structax.SelectionLowRank.frobenius_differential` |
+| `tucker_singular_values_pullback` | derivative | Pair the cotangent with the variation projected onto the held singular directions. | `Structax.Derivatives.svals` |
+| `apply_cp_normal` | reduction | Apply a CP normal operator through the row-side rank-by-rank Gram matrix. | `Structax.TensorOps.cp_gram` |
+| `apply_tucker_normal` | reduction | Cancel the adjacent isometric basis pair in a Tucker normal action. | `Structax.TensorOps.tucker_isometric_gram` |
+| `cp_frobenius_norm` | reduction | Compute the CP Frobenius norm from the Hadamard product of the mode Grams. | `Structax.TensorOps.cp_gram` |
+| `trace_cp_normal` | reduction | The trace of a CP normal operator is the Frobenius norm squared. | `Structax.TensorOps.cp_gram` |
+| `tucker_frobenius_norm` | reduction | Isometric Tucker factors preserve the Frobenius norm of the unfolded core. | `Structax.TensorOps.tucker_isometric_frobenius` |
+| `tucker_singular_values` | reduction | Read the singular values from the unfolded core and pad to the ambient size. | `Structax.TensorOps.tucker_isometric_restriction` |
+| `cp_norm_tangent` | tangent | Differentiate the CP Frobenius norm without projecting ambient columns. | `Structax.SelectionLowRank.frobenius_differential` |
+| `tucker_singular_values_tangent` | tangent | Project the tangent onto the held singular directions and pad structural zeros. | `Structax.Derivatives.svals` |
 
 ## `structax.structures.tensor_train`
 

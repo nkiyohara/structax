@@ -14,11 +14,10 @@ import structax as stx
 from structax.fields import array_leaves
 from structax.operators import BlockDiagonal, Sum
 from structax.rules import infer
-from structax.structures.tensor_ops import rules
 from structax.structures.tensor_train import TensorTrain
 
 MATRIX_FREE = stx.Limits(form=0, column_loops=0)
-TENSOR_RULES = stx.default_rules.extend(*rules)
+TENSOR_RULES = stx.default_rules
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])

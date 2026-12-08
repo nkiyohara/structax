@@ -1244,7 +1244,9 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
-    from structax.functions.spectral import _Pencil
+    from structax.functions.compatible import _KernelShift
+    from structax.functions.spectral import _MetricMap, _Pencil
+    from structax.functions.subspaces import _Frames
     from structax.operators import (
         Applied,
         BandedLU,
@@ -1363,8 +1365,15 @@ def test_bound_availability_for_every_operator_kind():
         stx.cosine(3),
         stx.wavelet(4),
         stx.sparse_sketch(3, 4, key=1),
+        stx.symplectic_form(2),
+        stx.polar(a),
+        stx.cp_unfold((np.ones((2, 2)), np.ones((3, 2))), rows=0),
+        stx.tucker_unfold(np.ones((2, 2)), (np.eye(2), np.eye(2)), rows=0).factors[1],
         stx.reflective_tridiagonal(3),
         _Pencil(a, d),
+        _MetricMap(a, d, d),
+        _KernelShift(a, stx.orthonormal(np.ones((3, 1)) / np.sqrt(3))),
+        _Frames(stx.orthonormal(matrix), stx.orthonormal(matrix)),
         a + d,
         a @ d,
         stx.kron(a, d),
