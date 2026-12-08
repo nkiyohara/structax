@@ -97,7 +97,10 @@
         <loc>https://nkiyohara.github.io/structax/dev/guide/results-and-failures/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/dev/reference/core/</loc>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/</loc>
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/curvature/</loc>
@@ -106,9 +109,39 @@
         <loc>https://nkiyohara.github.io/structax/dev/reference/distributions/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/functions/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/implicit/</loc>
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/interop/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/methods/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/operators/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/planning/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/properties/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/queries/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/riccati/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/scaling/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/state_space/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/structures/</loc>
       </url>
 </urlset>
