@@ -54,12 +54,12 @@ equal expressions remain choices for rewrite rules.
 
 ## 2. Rules that could apply
 
-A rule is one fact of numerical linear algebra, written as a function. There are 504
+A rule is one fact of numerical linear algebra, written as a function. There are 797
 of them. This is the rule for solving with a diagonal:
 
 ```py
 @reduction(
-    Apply, where=lambda a: isinstance(a.operand, Diagonal), proof="Structax.Closure.inv_diagonal"
+    Apply, batchable=True, where=_inverse_of(Diagonal), proof="Structax.Closure.inv_diagonal"
 )
 def solve_diagonal(a: Inverse, vector: Array) -> Array:
     """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""

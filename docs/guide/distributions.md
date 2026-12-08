@@ -160,6 +160,39 @@ OK OK
 A scalar noise variance can be a traced array. A negative or non-finite one gives
 `VIOLATED` and NaN at run time rather than an exception.
 
+Without `noise` or `noise_precision`, conditioning is exact: the posterior lies on the
+affine subspace $\{x : H x = y\}$, its covariance is singular, and draws satisfy the
+constraint to rounding. Pass `rank=` when the rows of $H$ are redundant on the prior's
+support.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+from structax.distributions import Gaussian
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(6)
+n = 5
+prior = Gaussian.from_covariance(
+    stx.diag(jnp.asarray(rng.uniform(0.5, 2.0, n)), stx.positive_definite),
+    jnp.zeros(n),
+    limits=stx.Limits(form=n * n),
+)
+H = stx.dense(jnp.ones((1, n)))  # the constraint sum(x) = 1
+posterior = prior.condition(H, jnp.array([1.0]))  # noise=None: exact
+draws = posterior.sample(jax.random.key(0), count=4).value
+
+np.testing.assert_allclose(draws.sum(axis=0), np.ones(4), atol=1e-12)
+print(posterior.mean().status_name, np.round(float(posterior.mean().value.sum()), 12))
+```
+
+```text
+OK 1.0
+```
+
 ## Draws
 
 `sample(key, count=m)` returns $m$ draws as columns. The square root is the one the plan
@@ -191,6 +224,65 @@ print(draws.shape, bool((draws == again).all()))
 
 ```text
 (3, 100000) True
+```
+
+## Expectations and distances
+
+`expected_quad(Q, linear=A, offset=b)` is
+
+$$
+\mathbb E\big[(A x - b)^{\mathsf H} Q (A x - b)\big]
+= (A\mu - b)^{\mathsf H} Q (A\mu - b) + \operatorname{tr}(Q A K A^{\mathsf H}),
+$$
+
+asked as one bundle of queries that shares its factors. Pass `key=` and `method=`,
+such as `method=stx.Hutchinson(64)`, to estimate the trace instead.
+`wasserstein2_squared(other)` is the squared 2-Wasserstein distance between real
+positive definite Gaussians,
+
+$$
+W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr} K_2
+- 2 \operatorname{tr}\big(K_1^{1/2} K_2 K_1^{1/2}\big)^{1/2},
+$$
+
+computed from square-root factors aligned by orthogonal Procrustes, so no matrix square
+root of a product is formed.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+from scipy.linalg import sqrtm
+
+import structax as stx
+from structax.distributions import Gaussian
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(5)
+n, m = 6, 3
+a, b = rng.standard_normal((n, n)), rng.standard_normal((n, n))
+K1, K2 = a @ a.T + np.eye(n), b @ b.T + np.eye(n)
+mu1, mu2 = rng.standard_normal(n), rng.standard_normal(n)
+p = Gaussian.from_covariance(stx.dense(jnp.asarray(K1)), jnp.asarray(mu1))
+q = Gaussian.from_covariance(stx.dense(jnp.asarray(K2)), jnp.asarray(mu2))
+
+A = rng.standard_normal((m, n))
+weights = rng.uniform(1.0, 2.0, m)
+Q = stx.diag(jnp.asarray(weights), stx.positive_definite)
+c = rng.standard_normal(m)
+risk = p.expected_quad(Q, linear=stx.dense(jnp.asarray(A)), offset=jnp.asarray(c))
+w2 = p.wasserstein2_squared(q)
+
+r, W = A @ mu1 - c, np.diag(weights)
+np.testing.assert_allclose(risk.value, r @ W @ r + np.trace(W @ A @ K1 @ A.T), rtol=1e-10)
+root = sqrtm(sqrtm(K1) @ K2 @ sqrtm(K1)).real
+expected = np.sum((mu1 - mu2) ** 2) + np.trace(K1 + K2 - 2 * root)
+np.testing.assert_allclose(w2.value, expected, rtol=1e-8)
+print(risk.status_name, w2.status_name)
+```
+
+```text
+OK OK
 ```
 
 ## Student-t
@@ -243,7 +335,10 @@ its threshold returns `VIOLATED`.
 | `log_prob_queries(x)` | The queries `log_prob` asks, for `stx.plan` |
 | `sample(key, count=None)` | One draw, or `count` draws as columns |
 | `factor(serve=None)` | A copy that holds the factors of its operator |
-| `condition(H, y, noise=R)` | The posterior `Gaussian` (Gaussian only) |
+| `condition(H, y, noise=R)` | The posterior `Gaussian` given $y = Hx + \varepsilon$; exact with `noise=None` (Gaussian only) |
+| `expected_quad(Q, linear=A, offset=b, key=None, method=None)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ (Gaussian only) |
+| `kl_divergence(other)`, `wasserstein2_squared(other)` | $\mathrm{KL}(p \Vert q)$; $W_2^2(p, q)$ (Gaussian only) |
+| `condition_on(indices, values)` | The conditional of the other coordinates (Student-t only) |
 
 The [Gaussian models example](../examples/gaussian-models.md) builds a joint precision,
 samples from it and conditions it, and the [API reference](../reference/distributions.md)
@@ -310,8 +405,9 @@ These expressions preserve structure and remain usable with core queries.
 `multiply(other)` returns `(fused, log_Z)`, with
 `self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)`.
 
-Conditioning requires exactly one of `noise` and `noise_precision`.
-Either can be an operator, a positive scalar, or `stx.positive(s)`.
+Noisy conditioning takes one of `noise` and `noise_precision`, and needs a positive
+definite prior; with neither, conditioning is exact. Either can be an operator, a
+positive scalar, or `stx.positive(s)`.
 A precision operator may have zero diagonal weights to omit observations.
 When the covariance exposes a square root `L`, conditioning uses
 `L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H`; other cases retain the
@@ -323,7 +419,7 @@ This explicit materialization respects `limits.form` and gives a fixed dense
 precision and linear array shape throughout the scan.
 
 `StudentT.marginal(indices)` preserves the degrees of freedom.
-`StudentT.condition(indices, values)` conditions on those coordinates and returns
+`StudentT.condition_on(indices, values)` conditions on those coordinates and returns
 the remaining coordinates in ascending order. It adds the observed dimension to the
 degrees of freedom and scales the Schur complement by the residual quadratic.
 Partition conditioning accepts one output, since different output channels would

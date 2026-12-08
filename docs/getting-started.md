@@ -171,8 +171,9 @@ cannot answer  solve(K, y)
            stx.solve(K, y, method=stx.GMRES())
 ```
 
-The first option admits the 5 × 5 core; the last three solve without forming anything,
-by an iteration you name. Structax never switches to an iterative method by itself.
+The first option admits the 5 × 5 core and the second the whole matrix; the others solve
+without forming anything, by an iteration you name. Structax never switches to an
+iterative method by itself.
 
 ## Reuse a factorization
 

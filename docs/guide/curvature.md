@@ -319,6 +319,8 @@ OK
 | `softmax_jacobian(p)`, `softmax_fisher(p)` | $\operatorname{diag}(p) - p p^\mathsf{T}$, Hermitian positive semidefinite, with the ones vector in its null space |
 | `rmsnorm_jacobian(x, eps=ε, weight=w)` | Jacobian of $w \odot x / \sqrt{\overline{x^2} + \varepsilon}$ |
 | `dirichlet_fisher(α)` | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}$, positive definite for two or more concentrations |
+| `bfgs(S, Y, scale=γ)` | The BFGS Hessian from $m$ step and gradient-change columns: $\gamma I$ plus an update of rank at most $2m$, applied in $O(nm)$ |
+| `bfgs_inverse(S, Y, scale=γ)` | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
 
 `softmax_fisher(p)` is singular. Solve with it after damping, as
 `H + 0.1 * stx.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.

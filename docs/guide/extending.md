@@ -306,6 +306,6 @@ bidiagonal pattern.
 ## See also
 
 The [rules and theorems](../concepts/rules-and-theorems.md) table lists every built-in
-rule, the [core reference](../reference/core.md#rules) documents the decorators, and
+rule, the [planning reference](../reference/planning.md#rules) documents the decorators, and
 [contributing](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md) explains
 how to propose a rule for the library.

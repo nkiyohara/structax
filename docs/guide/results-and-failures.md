@@ -196,9 +196,11 @@ The Cholesky factorization confirms definiteness given that the matrix is Hermit
 same two lists below the rule tree, and `stx.inspect()` collects `relied_on` across every
 plan run inside its block.
 
-The properties are `hermitian`, `symmetric`, `normal`, `invertible`,
-`full_column_rank`, `full_row_rank`, `isometry`, `unitary`, `positive_semidefinite`,
-and `positive_definite`.
+The properties are `hermitian`, `skew_hermitian`, `symmetric`, `normal`, `invertible`,
+`diagonally_dominant`, `positive_diagonal`, `full_column_rank`, `full_row_rank`,
+`isometry`, `unitary`, `symplectic`, `positive_semidefinite` and `positive_definite`;
+the [properties reference](../reference/properties.md) states each one and what it
+implies.
 
 A promise belongs to the operator it is attached to. A weight that is a traced array,
 as in `s * stx.identity(n)` inside `jax.grad`, carries no sign, so the sum it sits in is

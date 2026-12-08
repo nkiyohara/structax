@@ -102,18 +102,21 @@ Every rule behind these contracts states an identity, and each one cites a Lean 
 theorem: see [Lean proofs](lean-proofs.md) and the full
 [table of rules and theorems](rules-and-theorems.md).
 
-Public condition queries distinguish exact answers from estimates.
-`cond(A, ord=2)` uses exact singular values; `cond(A, method=stx.HagerHigham())`
-requests a deterministic 1-norm estimate, named in the plan. Exact 1-norm
-queries are available for supported structures; other structures receive a
-planning refusal suggesting the estimator.
+## Consequences in the API
 
-`stx.unwrap(tree)` checks every nested `Result`, including Results inside another
-Result's value, and preserves ordinary leaves. `Result.unwrap()` checks only that
-Result. Concrete failures raise `NumericalError`, with `status` and `diagnostics`;
-all library planning and numerical errors derive from `StructaxError`.
-
-`stx.direct_sum(fn, *arrays)` builds one operator coupling its blocks as a direct
-sum. `stx.batch(fn, *arrays, ndims=1)` builds independent leading batches of queries.
-Both callbacks receive shape-only slices and must arrange them without reading or
-computing their values. Persistence functions consistently take `(object, path)`.
+- **Estimates are named.** `cond(A, ord=2)` uses exact singular values;
+  `cond(A, method=stx.HagerHigham())` asks for a deterministic 1-norm estimate, named in
+  the plan. Exact 1-norm condition numbers exist for supported structures, and other
+  structures are refused with the estimator among the options.
+- **Errors have one root.** `stx.unwrap(tree)` checks every nested `Result`, including
+  results inside another result's value, and leaves ordinary leaves alone;
+  `Result.unwrap()` checks only that result. A failure raises `NumericalError` with its
+  `status` and `diagnostics`, and every planning and numerical error derives from
+  `StructaxError`.
+- **Callbacks see shapes only.** `stx.direct_sum(fn, *arrays)` builds one operator from
+  blocks along a leading axis, and `stx.batch(fn, *arrays, ndims=1)` builds independent
+  batches of queries. Both callbacks receive shape-only slices and must arrange them
+  without reading or computing their values.
+- **Persistence is uniform.** `save_operator` and `save_plan` take `(object, path)`, and
+  a loaded plan is never searched again. See the
+  [planning reference](../reference/planning.md#persistence).
