@@ -217,7 +217,7 @@ def _kronecker_rows(grid, selection):
         if isinstance(part, Dense):
             rows = k.gather(part.oriented(part.matrix), picks)
         else:
-            columns = k.arange(n=part.shape[1], like=picks)
+            columns = k.arange(picks, n=part.shape[1])
             shape = (count, part.shape[1])
             rr = k.reshape(k.broadcast_to(picks[:, None], shape=shape), shape=(prod(shape),))
             cc = k.reshape(k.broadcast_to(columns[None, :], shape=shape), shape=(prod(shape),))

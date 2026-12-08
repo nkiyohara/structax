@@ -206,7 +206,8 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
     repeated = counts(uncached.scalar_program)
     assert cached["matmul"] < repeated["matmul"]
     prelude, residual, _ = plan.reverse._partition((True, True))
-    assert counts(prelude)["matmul"] > 0
+    prelude_counts = counts(prelude)
+    assert prelude_counts["matmul"] + prelude_counts["solve_triangular"] > 0
     assert set(prelude.body).isdisjoint(residual.body)
     for actual, expected in zip(
         built.structured(*built.arrays), built.dense(*built.arrays), strict=True

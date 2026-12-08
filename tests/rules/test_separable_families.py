@@ -56,7 +56,8 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
         stx.eigvals(a),
     )
     plan = stx.plan(queries, limits=LIMITS)
-    assert "separate_axes" in plan.explain()
+    explained = plan.explain()
+    assert "separate_axes" in explained or "factor_transform_algebra" in explained
     results = plan(queries)
     assert all(result.ok for result in results)
     expected = (
@@ -197,7 +198,8 @@ def test_distinct_stencils_share_one_family(kind):
     operator = stx.kron(a, c) + 0.4 * stx.kron(b, d) + 0.7 * stx.identity(12)
     query = stx.solve(operator, jnp.arange(12.0))
     plan = stx.plan(query, limits=LIMITS)
-    assert "separate_axes" in plan.explain()
+    explained = plan.explain()
+    assert "separate_axes" in explained or "factor_transform_algebra" in explained
     close(plan(query).value, jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)))
 
 

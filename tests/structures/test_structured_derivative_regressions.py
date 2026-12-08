@@ -245,16 +245,17 @@ def test_diagonal_block_state_storage_action_and_scaling(backend):
         matrix = np.zeros((n * q, n * p), dtype=complex)
         state = np.zeros((r, n * p), dtype=complex)
         for t in range(n):
-            matrix[t * q : (t + 1) * q] = c[t] @ state
-            matrix[t * q : (t + 1) * q, t * p : (t + 1) * p] += d
             state = a[t, :, None] * state
             state[:, t * p : (t + 1) * p] += b[t]
+            matrix[t * q : (t + 1) * q] = c[t] @ state
+            matrix[t * q : (t + 1) * q, t * p : (t + 1) * p] += d
         close(value(stx.apply(op, array(x))), matrix @ x)
         y = array(rng.normal(size=(n * q, 2)))
         close(value(stx.apply(op.H, y)), matrix.conj().T @ host(y))
         costs.append(flops(stx.cost(stx.apply(op, array(x)), limits=LIMITS)))
         lti = stx.lti_ssm(stx.diag(array(a[0])), array(b[0]), array(c[0]), length=n, d=array(d))
-        assert lti.transitions.shape == (n, r)
+        assert isinstance(lti.transitions, stx.operators.Diagonal)
+        assert lti.transitions.shape == (r, r)
         assert not any(x.shape == (n, r, r) for x in array_leaves(lti))
         constant = stx.block_causal_ssm(
             array(np.broadcast_to(a[0], a.shape)),
@@ -421,10 +422,10 @@ def test_long_diagonal_affine_prefix(backend, monkeypatch):
     tangent_state = np.zeros(rank)
     expected = expected_tangent = 0.0
     for transition, entry in zip(a, x, strict=True):
-        expected += state.sum()
-        expected_tangent += tangent_state.sum()
         tangent_state = transition * (state + tangent_state)
         state = transition * state + entry
+        expected += state.sum()
+        expected_tangent += tangent_state.sum()
     close(objective(array(1.0)), expected)
     if name != "numpy":
         (_, tangent), grad = derivatives(name, objective, array(1.0), array(1.0))

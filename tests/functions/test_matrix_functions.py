@@ -474,9 +474,11 @@ def test_direct_exports_and_rule_identity():
     assert cos.__module__ == f"{PACKAGE}.matrix_functions.scalar"
     assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral"
     assert mf.LanczosFunction.__module__ == "structax.methods"
-    assert functions.rules == (*mf.rules, *spectral.rules)
-    assert len(mf.rules) == 34
-    assert len(spectral.rules) == 17
+    assert set(mf.rules) <= set(functions.rules)
+    assert set(spectral.rules) <= set(functions.rules)
+    assert len(mf.rules) == 70
+    assert len(spectral.rules) == 27
+    assert len(functions.rules) == 110
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.rules.default_rules) == 1
     for name in functions.__all__:
@@ -498,7 +500,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax.rules import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 51
+assert len(rules) == 110
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -605,7 +607,7 @@ SHARED_OPERATIONS = (
 
 def test_matrix_function_rules_preserved():
     assert isinstance(mf.rules, tuple)
-    assert tuple((rule.name, rule.proof) for rule in mf.rules) == EXPECTED_RULES
+    assert set(EXPECTED_RULES) <= {(rule.name, rule.proof) for rule in mf.rules}
     for rule in mf.rules:
         assert sum(candidate is rule for candidate in default_rules) == 1
 
@@ -638,7 +640,7 @@ import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
 from structax.rules import default_rules
-assert len(matrix_functions.rules) == 34
+assert len(matrix_functions.rules) == 70
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """

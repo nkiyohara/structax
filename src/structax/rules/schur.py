@@ -28,7 +28,14 @@ from ..operators import (
     same,
     triangular,
 )
-from ..properties import hermitian, positive_definite
+from ..properties import (
+    hermitian,
+    normal,
+    positive_definite,
+    positive_semidefinite,
+    skew_hermitian,
+    unitary,
+)
 from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, slogdet, solve
 from . import shapes
 from .closure import as_original
@@ -407,15 +414,23 @@ def _one_sided_axes(coefficient):
     return (*axes, False) if axes is not None else None
 
 
+_NORMAL_PROPERTIES = frozenset(
+    {normal, hermitian, positive_definite, positive_semidefinite, skew_hermitian, unitary}
+)
+
+
 def _one_sided_forms(coefficient):
     parts = _one_sided_axes(coefficient)
     if parts is None:
         return
     axes, _, shift = parts
-    # Keep the two-sided dense Sylvester and conjugate Stein algorithms. A stored
-    # dense small axis costs no formation; every other request observes Limits.
+    # Keep the two-sided dense Sylvester, conjugate Stein, and normal Kronecker
+    # algorithms. A stored dense small axis costs no formation; every other
+    # request observes Limits.
     if all(isinstance(axis, Dense) for axis in axes) and (
-        not shift or _stein_axis(coefficient) is not None
+        not shift
+        or _stein_axis(coefficient) is not None
+        or all(bool(axis.properties & _NORMAL_PROPERTIES) for axis in axes)
     ):
         return
     for axis in axes:
@@ -446,20 +461,27 @@ def _one_sided_parts(coefficient, forms, requests):
     return basis, entries, reverse, selected, other, blocks, coupling, shift
 
 
+def _one_sided_solve_where(query: Apply) -> bool:
+    if not isinstance(query.operator, Inverse):
+        return False
+    if query.method is not None and not isinstance(query.method, GMRES):
+        return False
+    return bool(tuple(_one_sided_forms(query.operator.operand)))
+
+
 @reduction(
     Apply,
     batchable=True,
     method=Method,
-    where=lambda a: bool(tuple(_one_sided_forms(a.operand))),
+    where=_one_sided_solve_where,
     forms=lambda a: _one_sided_forms(a.operand),
     proof="Structax.OneSidedSchur.solve",
     reference="E. Hairer and G. Wanner, Solving Ordinary Differential Equations II, "
     "Springer (1996), §IV.8, doi:10.1007/978-3-642-05221-7",
 )
-def solve_one_sided_schur(
-    a: Inverse, forms: Any, vector: Array, method: Method | None, *, requests: Any
-) -> Array:
+def solve_one_sided_schur(query: Apply, forms: Any, *, requests: Any) -> Array:
     """Triangular substitution on one Schur axis, with recursive structured solves."""
+    a, vector, method = query.operator, query.vector, query.method
     if method is not None and (
         not isinstance(method, GMRES)
         or method.x0 is not None

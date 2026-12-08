@@ -463,11 +463,15 @@ def _audit_leaf_projection(query):
     # The direct rule remains necessary for shared-goal selection budgets, even
     # though the generic projection has the same runtime instructions and cost.
     direct = stx.plan(
-        query, rules=stx.rules.default_rules.without("logabsdet_unitary"), limits=stx.Limits(form=0)
+        query,
+        rules=stx.rules.default_rules.without("logabsdet_unitary", "logabsdet_symplectic"),
+        limits=stx.Limits(form=0),
     )
     projected = stx.plan(
         query,
-        rules=stx.rules.default_rules.without("logabsdet_leaf", "logabsdet_unitary"),
+        rules=stx.rules.default_rules.without(
+            "logabsdet_leaf", "logabsdet_unitary", "logabsdet_symplectic"
+        ),
         limits=stx.Limits(form=0),
     )
     assert "logabsdet_leaf" in _names(direct)

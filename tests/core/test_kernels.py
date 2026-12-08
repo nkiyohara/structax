@@ -436,6 +436,8 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         "cholesky_update": "factorization",
         "hermitian_banded_eigh": "factorization",
         "qr_update": "factorization",
+        "qz": "factorization",
+        "pencil_vectors": "factorization",
         "secular_eigh": "factorization",
         "conjugate_gradient": "iteration",
         "batched_conjugate_gradient": "iteration",

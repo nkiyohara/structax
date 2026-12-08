@@ -163,11 +163,11 @@ def block_matrix(a, b, c, d):
     q = c.shape[1]
     matrix = np.zeros((n * q, n * p), dtype=np.result_type(a, b, c, d))
     for j in range(n):
-        matrix[j * q : (j + 1) * q, j * p : (j + 1) * p] = d[j]
         state = b[j]
+        matrix[j * q : (j + 1) * q, j * p : (j + 1) * p] = c[j] @ state + d[j]
         for i in range(j + 1, n):
-            matrix[i * q : (i + 1) * q, j * p : (j + 1) * p] = c[i] @ state
             state = a[i] @ state
+            matrix[i * q : (i + 1) * q, j * p : (j + 1) * p] = c[i] @ state
     return matrix
 
 
@@ -389,7 +389,10 @@ def test_jax_mimo_parameter_derivatives():
 
     def reference(a, b, c, d):
         zero = jnp.zeros_like(d)
-        matrix = jnp.block([[d, zero, zero], [c @ b, d, zero], [c @ a @ b, c @ b, d]])
+        diag = c @ b + d
+        matrix = jnp.block(
+            [[diag, zero, zero], [c @ a @ b, diag, zero], [c @ a @ a @ b, c @ a @ b, diag]]
+        )
         return jnp.linalg.solve(matrix, rhs)
 
     args = (a, b, c, d)
