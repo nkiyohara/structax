@@ -155,6 +155,8 @@ def test_high_precision_covariance_integral():
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("scaling", ["auto", "none"])
 def test_checked_inputs_before_exponential(backend, scaling):
+    if backend == "torch":
+        pytest.importorskip("torch")
     from support.arrays import host, native
 
     def run(a, q, t):

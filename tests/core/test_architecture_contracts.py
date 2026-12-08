@@ -121,7 +121,7 @@ assert callable(stx.implicit.find_root)
 assert callable(stx.riccati.care)
 assert stx.distributions.Gaussian
 assert callable(stx.curvature.kfac)
-assert stx.interop.lineax
+assert stx.interop.jax
 """,
         ],
         check=True,

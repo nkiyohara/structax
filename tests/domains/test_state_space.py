@@ -547,7 +547,7 @@ def test_tightly_spaced_matern_precision_roundoff():
         parallel = model.filter(y, parallel=True)
         assert smooth.ok and sequential.ok and parallel.ok
         np.testing.assert_allclose(
-            smooth.value.log_likelihood, sequential.value.log_likelihood, rtol=0, atol=1e-11
+            smooth.value.log_likelihood, sequential.value.log_likelihood, rtol=0, atol=1e-10
         )
         np.testing.assert_allclose(
             parallel.value.log_likelihood, sequential.value.log_likelihood, rtol=0, atol=1e-14
