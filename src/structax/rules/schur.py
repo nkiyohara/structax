@@ -10,8 +10,10 @@ from ..backends import working_dtype
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
-from ..ir import check, guard
+from ..ir import ask, check, guard
+from ..methods import GMRES, Method
 from ..operators import (
+    Dense,
     Identity,
     Inverse,
     Kronecker,
@@ -19,13 +21,15 @@ from ..operators import (
     Sum,
     Triangular,
     dense,
+    identity,
     kron,
     operators_in,
     orthonormal,
+    same,
     triangular,
 )
-from ..properties import hermitian
-from ..queries import Apply, Eigvals
+from ..properties import hermitian, positive_definite
+from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, slogdet, solve
 from . import shapes
 from .closure import as_original
 from .core import factorization, properties_of, reduction
@@ -109,15 +113,19 @@ def hessenberg_factorization(a: Operator, forms: Any) -> Operator:
 
 def schur_axes(a):
     """The axes and weights of w₁ (A ⊗ I) + w₂ (I ⊗ B)."""
-    coefficient = a.operand
+    return _sylvester_axes(a.operand)
+
+
+def _sylvester_axes(coefficient):
     if not isinstance(coefficient, Sum) or len(coefficient.terms) != 2:
         return None
     terms = coefficient.terms
-    if not all(isinstance(t, Kronecker) and len(t.factors) == 2 for t in terms):
+    if not all(isinstance(t, Kronecker) and len(t.factors) >= 2 for t in terms):
         return None
     for i, j in ((0, 1), (1, 0)):
-        left, inner_identity = terms[i].factors
-        outer_identity, right = terms[j].factors
+        inner_identity = terms[i].factors[-1]
+        outer_identity = terms[j].factors[0]
+        left, right = kron(*terms[i].factors[:-1]), kron(*terms[j].factors[1:])
         if (
             isinstance(inner_identity, Identity)
             and isinstance(outer_identity, Identity)
@@ -370,6 +378,168 @@ def solve_stein_schur(a: Inverse, forms: Any, vector: Array) -> Array:
     return result
 
 
+def _one_sided_axes(coefficient):
+    """Read either α I + β (A ⊗ B), or α (A ⊗ I) + β (I ⊗ B)."""
+    if not isinstance(coefficient, Sum) or len(coefficient.terms) != 2:
+        return None
+    for i, j in ((0, 1), (1, 0)):
+        unit, grid = coefficient.terms[i], coefficient.terms[j]
+        if (
+            isinstance(unit, Identity)
+            and isinstance(grid, Kronecker)
+            and len(grid.factors) >= 2
+            and all(_square(axis) and int(axis.shape[0]) for axis in grid.factors)
+        ):
+            factors = grid.factors
+
+            # Normal form flattens a structured Kronecker axis. Prefer a stored
+            # endpoint, then its size, and retain the other factors as one axis.
+            def priority(axis):
+                return not isinstance(axis, (Dense, Triangular)), int(axis.shape[0])
+
+            axes = (
+                (factors[0], kron(*factors[1:]))
+                if priority(factors[0]) <= priority(factors[-1])
+                else (kron(*factors[:-1]), factors[-1])
+            )
+            return axes, (coefficient.weights[i], coefficient.weights[j]), True
+    axes = _sylvester_axes(coefficient)
+    return (*axes, False) if axes is not None else None
+
+
+def _one_sided_forms(coefficient):
+    parts = _one_sided_axes(coefficient)
+    if parts is None:
+        return
+    axes, _, shift = parts
+    # Keep the two-sided dense Sylvester and conjugate Stein algorithms. A stored
+    # dense small axis costs no formation; every other request observes Limits.
+    if all(isinstance(axis, Dense) for axis in axes) and (
+        not shift or _stein_axis(coefficient) is not None
+    ):
+        return
+    for i, axis in enumerate(axes):
+        if 0 < int(axis.shape[0]) <= int(axes[1 - i].shape[0]):
+            yield (shapes.Request(axis, _triangular_schur),)
+
+
+def _one_sided_parts(coefficient, forms, requests):
+    axes, weights, shift = _one_sided_axes(coefficient)
+    selected = next(i for i, axis in enumerate(axes) if same(axis, requests[0].operators))
+    q, core = _triangular_schur.parts(forms[0])
+    entries, reverse = _upper_core(core)
+    other = axes[1 - selected]
+    unit = identity(other.shape[0], dtype=coefficient.dtype)
+    if shift:
+        alpha, beta = weights
+        blocks = tuple(
+            unit * alpha + other * (beta * entries[i, i]) for i in range(int(entries.shape[0]))
+        )
+        coupling = beta
+    else:
+        coupling = weights[selected]
+        blocks = tuple(
+            unit * (coupling * entries[i, i]) + other * weights[1 - selected]
+            for i in range(int(entries.shape[0]))
+        )
+    basis = kron(q, unit) if selected == 0 else kron(unit, q)
+    return basis, entries, reverse, selected, other, blocks, coupling, shift
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    method=Method,
+    where=lambda a: bool(tuple(_one_sided_forms(a.operand))),
+    forms=lambda a: _one_sided_forms(a.operand),
+    proof="Structax.OneSidedSchur.solve",
+    reference="E. Hairer and G. Wanner, Solving Ordinary Differential Equations II, "
+    "Springer (1996), §IV.8, doi:10.1007/978-3-642-05221-7",
+)
+def solve_one_sided_schur(
+    a: Inverse, forms: Any, vector: Array, method: Method | None, *, requests: Any
+) -> Array:
+    """Triangular substitution on one Schur axis, with recursive structured solves."""
+    if method is not None and (
+        not isinstance(method, GMRES)
+        or method.x0 is not None
+        or not (
+            method.preconditioner is None
+            or isinstance(method.preconditioner, str)
+            and method.preconditioner == "auto"
+        )
+    ):
+        raise Unsupported("one-sided Schur accepts plain GMRES without a full-system initial guess")
+    basis, t, reverse, selected, other, blocks, coupling, shift = _one_sided_parts(
+        a.operand, forms, requests
+    )
+    axes, _, _ = _one_sided_axes(a.operand)
+    grid = (*(axis.shape[0] for axis in axes), *vector.shape[1:])
+    dtype = working_dtype(a.dtype, vector.dtype)
+
+    def substitute(rhs):
+        reduced = kernels.reshape(basis.H.matvec(rhs), shape=grid)
+        if selected:
+            reduced = kernels.moveaxis(reduced, source=1, destination=0)
+        if reverse:
+            reduced = kernels.flip(reduced, axis=0)
+        columns, images = {}, {}
+        for i in range(len(blocks) - 1, -1, -1):
+            residual = reduced[i]
+            for j in range(i + 1, len(blocks)):
+                residual = residual - coupling * t[i, j] * images[j]
+            columns[i] = ask(solve(blocks[i], residual, method=method), columns=True)
+            if i:
+                images[i] = ask(apply(other, columns[i]), columns=True) if shift else columns[i]
+        result = kernels.concatenate(tuple(columns[i][None] for i in range(len(blocks))), axis=0)
+        if reverse:
+            result = kernels.flip(result, axis=0)
+        if selected:
+            result = kernels.moveaxis(result, source=0, destination=1)
+        return as_original(basis.matvec(kernels.reshape(result, shape=vector.shape)), dtype)
+
+    result = substitute(vector)
+    if np.finfo(t.dtype).eps > np.finfo(dtype).eps:
+        # Two corrections bring single-precision Schur coordinates to double
+        # precision even when their initial error is several factor ulps.
+        for _ in range(2):
+            result += substitute(vector - a.operand.matvec(result))
+    return result
+
+
+@reduction(
+    SLogDet,
+    where=lambda a: bool(tuple(_one_sided_forms(a))),
+    forms=_one_sided_forms,
+    proof="Structax.OneSidedSchur.determinant",
+)
+def slogdet_one_sided_schur(a: Sum, forms: Any, *, requests: Any) -> tuple[Array, Array]:
+    """Multiply phases and add log magnitudes of the structured diagonal blocks."""
+    _, _, _, _, _, blocks, _, _ = _one_sided_parts(a, forms, requests)
+    phase, magnitude = ask(slogdet(blocks[0]))
+    for block in blocks[1:]:
+        next_phase, next_magnitude = ask(slogdet(block))
+        phase, magnitude = phase * next_phase, magnitude + next_magnitude
+    (_, phase_type), (_, real_type) = slogdet(a).result(frozenset())
+    # For a real coefficient, conjugate Schur pivots cancel their phases. Cast
+    # only after the product: individual complex blocks need their full phase.
+    phase = as_original(phase, phase_type)
+    norm = kernels.abs(phase)
+    phase = phase / kernels.where(norm > 0, norm, 1)
+    return phase, as_original(magnitude, real_type)
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    where=lambda a: bool(tuple(_one_sided_forms(a))),
+    proof="Structax.OneSidedSchur.determinant",
+)
+def logdet_one_sided_schur(a: Sum) -> Array:
+    """A positive definite coefficient has the log magnitude of its determinant."""
+    return ask(slogdet(a))[1]
+
+
 rules = (
     eigvals_from_schur,
     schur_factorization,
@@ -379,4 +549,7 @@ rules = (
     triangular_schur,
     stein_schur_form,
     solve_stein_schur,
+    solve_one_sided_schur,
+    slogdet_one_sided_schur,
+    logdet_one_sided_schur,
 )

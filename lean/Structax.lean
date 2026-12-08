@@ -26,6 +26,7 @@ public import Structax.KronMulti
 public import Structax.Krylov
 public import Structax.KrylovSolvers
 public import Structax.LTI
+public import Structax.OneSidedSchur
 public import Structax.PolarWY
 public import Structax.Preconditioning
 public import Structax.Protocols
