@@ -29,6 +29,7 @@ from .limits import Limits
 from .operators import Operator, dense
 from .properties import positive_definite
 from .queries import logdet, matrix, sample, solve
+from .riccati import equation_operator, matrix_status, stability_status
 from .rules import shapes
 from .rules.core import reduction
 from .structures.block_banded import (
@@ -39,8 +40,9 @@ from .structures.block_banded import (
     inverse_blocks,
 )
 from .structures.lti_ssm import van_loan_step
+from .structures.lti_ssm.algorithms import time_scan
 
-__all__ = ["LinearGaussianSSM", "SmoothingState", "FilteringState"]
+__all__ = ["LinearGaussianSSM", "SmoothingState", "FilteringState", "BridgeState"]
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,16 @@ class SmoothingState(Structured):
     covariances: Any
     cross_covariances: Any
     log_likelihood: Any
+
+
+@dataclass(frozen=True)
+class BridgeState(Structured):
+    """Endpoint-conditioned state moments, lag-one covariances and optional draws."""
+
+    mean: Any
+    covariances: Any
+    cross_covariances: Any
+    samples: Any
 
 
 @dataclass(frozen=True)
@@ -88,21 +100,6 @@ def _eye(a):
     return xp.eye(a.shape[-1], dtype=a.dtype, device=getattr(a, "device", None))
 
 
-def _scan(step, initial, arrays, *, reverse=False):
-    """One linear-work recurrence, with a compiled loop on JAX."""
-    if backend_of(initial).name == "jax":
-        return jax.lax.scan(step, initial, arrays, reverse=reverse)
-    xp = array_namespace(jax.tree.leaves(initial)[0])
-    n = arrays[0].shape[0]
-    carry, rows = initial, []
-    for i in reversed(range(n)) if reverse else range(n):
-        carry, row = step(carry, tuple(a[i] for a in arrays))
-        rows.append(row)
-    if reverse:
-        rows.reverse()
-    return carry, jax.tree.map(lambda *xs: xp.stack(xs), *rows)
-
-
 def _matrix_status(a):
     """Check the stated PD covariance, without projecting or regularizing it."""
     xp = array_namespace(a)
@@ -127,6 +124,24 @@ def _result(value, status, *, diagnostics=None):
     return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
 
 
+def _stationary_covariance(a, q, discrete, limits, rules):
+    if a.ndim != 2 or q.ndim != 2:
+        raise ValueError("stationary initialization requires time-invariant dynamics and noise")
+    xp = array_namespace(a)
+    code, gap = stability_status(_stop(a), discrete, 0)
+    unstable = gap <= 0
+    if backend_of(a).is_concrete(unstable) and bool(unstable):
+        raise ValueError("stationary initialization requires strictly stable dynamics")
+    code = xp.maximum(xp.where(unstable, int(Status.VIOLATED), code), matrix_status(_stop(q)))
+    safe = xp.where(code == 0, a, -0.5 * _eye(a))
+    coefficient = equation_operator(_adjoint(safe), discrete)
+    rhs = q if discrete else -q
+    answer = compute(solve(coefficient, rhs.reshape(-1)), limits=limits, rules=rules)
+    p = answer.value.reshape(a.shape)
+    code = xp.maximum(code, answer.status)
+    return xp.where(code == 0, (p + _adjoint(p)) / 2, float("nan")), code
+
+
 def _pd(a, rhs, limits, rules):
     """One checked Cholesky plan for a solve and log determinant, optionally batched."""
 
@@ -149,7 +164,10 @@ def _pd(a, rhs, limits, rules):
     reference="A. M. Erisman and W. F. Tinney, Commun. ACM 18 (1975)",
 )
 def _inverse_blocks_from_root(a: BlockBanded, forms: Any, offset: int):
-    """Recover selected covariances from the shared bidiagonal Cholesky root."""
+    """Recover selected covariances from the shared bidiagonal Cholesky root.
+
+    Each backward update preserves PSD by `Structax.ControlGramians.propagate_posSemidef`.
+    """
     (root,) = shapes.root.parts(forms[0])
     if not isinstance(root, BlockBidiagonal) or root.structured or offset not in (0, 1):
         raise Unsupported("selected covariance recurrence requires a bidiagonal array root")
@@ -213,7 +231,7 @@ def _posterior_tangent(args, directions, result):
         return value, value
 
     first = -conditional[0] @ dd[0] @ conditional[0]
-    _, tail = _scan(forward, first, (conditional[1:], conditional[:-1], lower, dd[1:], dl))
+    _, tail = time_scan(forward, first, (conditional[1:], conditional[:-1], lower, dd[1:], dl))
     de = xp.concat((first[None], tail), axis=0)
     dg = -de[:-1] @ _adjoint(lower) - conditional[:-1] @ _adjoint(dl)
 
@@ -222,7 +240,7 @@ def _posterior_tangent(args, directions, result):
         value = e + dgi @ c @ _adjoint(g) + g @ next_change @ _adjoint(g) + g @ c @ _adjoint(dgi)
         return value, value
 
-    _, head = _scan(backward, de[-1], (de[:-1], gain, dg, cov[1:]), reverse=True)
+    _, head = time_scan(backward, de[-1], (de[:-1], gain, dg, cov[1:]), reverse=True)
     dc = xp.concat((head, de[-1:]), axis=0)
     dx = dg @ cov[1:] + gain @ dc[1:]
     zero = xp.zeros_like(linear[:1])
@@ -236,7 +254,7 @@ def _posterior_tangent(args, directions, result):
         return value, value
 
     first = _mv(conditional[0], rhs[0])
-    _, tail = _scan(eliminate, first, (conditional[1:], lower, rhs[1:]))
+    _, tail = time_scan(eliminate, first, (conditional[1:], lower, rhs[1:]))
     load = xp.concat((first[None], tail), axis=0)
 
     def substitute(next_value, row):
@@ -244,7 +262,7 @@ def _posterior_tangent(args, directions, result):
         value = b + _mv(g, next_value)
         return value, value
 
-    _, head = _scan(substitute, load[-1], (load[:-1], gain), reverse=True)
+    _, head = time_scan(substitute, load[-1], (load[:-1], gain), reverse=True)
     dm = xp.concat((head, load[-1:]), axis=0)
     dlog = xp.real(xp.sum(cov * dd.swapaxes(-1, -2)) + 2 * xp.sum(cross * dl.swapaxes(-1, -2)))
     return dm, dc, dx, dlog
@@ -347,7 +365,8 @@ class LinearGaussianSSM(Structured):
     have T-1 entries; T entries are also accepted, with entry zero unused.
     Observation matrices/noise have T entries. Initial mean/covariance default
     to zero/identity. Covariances must be positive definite; no jitter is added.
-    Complex parameters describe proper complex Gaussian variables.
+    Complex parameters describe proper complex Gaussian variables. For stable
+    time-invariant dynamics, init_cov="stationary" uses the infinite-time covariance.
 
     ``sample`` infers T from time-varying parameters (or ``times``). An entirely
     invariant model has a one-point sampling horizon; inference takes T from y.
@@ -398,6 +417,11 @@ class LinearGaussianSSM(Structured):
             )
             init_cov = answer.value
             statuses.append(answer.status)
+        stationary = isinstance(init_cov, str)
+        if stationary:
+            if init_cov != "stationary":
+                raise ValueError("the only named initial covariance is 'stationary'")
+            init_cov = None
         backend = backend_of(*values, init_mean, init_cov)
         if backend.name == "jax":
             values = list(map(jnp.asarray, values))
@@ -428,7 +452,11 @@ class LinearGaussianSSM(Structured):
             if init_mean is None
             else _asarray(xp, init_mean, f, dtype)
         )
-        cov = _eye(f) if init_cov is None else _asarray(xp, init_cov, f, dtype)
+        if stationary:
+            cov, code = _stationary_covariance(f, q, True, limits, rules)
+            statuses.append(code)
+        else:
+            cov = _eye(f) if init_cov is None else _asarray(xp, init_cov, f, dtype)
         if mean.shape != (d,) or cov.shape != (d, d):
             raise ValueError("init_mean and init_cov must have shapes (d,) and (d,d)")
         lengths = [a.shape[0] for a in (h, r) if a.ndim == 3]
@@ -476,10 +504,18 @@ class LinearGaussianSSM(Structured):
             raise ValueError("times must be a nonempty one-dimensional real array")
         xp = array_namespace(times)
         intervals = times[1:] - times[:-1]
+        stationary_status = 0
+        if isinstance(init_cov, str) and init_cov == "stationary":
+            if backend_of(drift, diffusion, times).name == "jax":
+                drift, diffusion = jnp.asarray(drift), jnp.asarray(diffusion)
+            init_cov, stationary_status = _stationary_covariance(
+                drift, diffusion, False, limits or Limits(), rules or default_rules
+            )
         f, q = van_loan_step(drift, diffusion, intervals)
         model = cls(f, q, observations, obs_noise, init_mean, init_cov, limits=limits, rules=rules)
         status = xp.where(xp.all(intervals > 0), 0, int(Status.VIOLATED))
         status = xp.where(xp.all(xp.isfinite(times)), status, int(Status.UNRESOLVED))
+        status = xp.maximum(model._time_status, xp.maximum(status, stationary_status))
         object.__setattr__(model, "_time_status", status)
         return model
 
@@ -656,12 +692,118 @@ class LinearGaussianSSM(Structured):
                 mu, cov, term, code = update(_mv(a, m), a @ c @ _adjoint(a) + noise, hi, ri, yi)
                 return (mu, cov), (mu, cov, term, code)
 
-            _, (filtered, covariances, terms, codes) = _scan(
+            _, (filtered, covariances, terms, codes) = time_scan(
                 step, (mean, p), (transitions, noises, h, r, y)
             )
             status = xp.maximum(status, xp.max(codes))
         likelihood = -scale * (xp.sum(terms) + xp.sum(mask) * logbase)
         return _result(FilteringState(filtered, covariances, likelihood), status)
+
+    def bridge(
+        self, x0, xT, *, length=None, start_noise=None, end_noise=None, key=None, count=None
+    ):
+        """Condition the latent trajectory on independent start and end measurements.
+
+        Omit a boundary noise covariance to fix that endpoint exactly. A supplied
+        covariance must be positive definite. The starting prior is the model's
+        initial Gaussian. Set length (number of states, at least two) for invariant
+        dynamics, or use the grid provided at construction. A key requests one
+        sample, or count independent samples with a leading sample axis.
+        """
+        length = self._length if length is None else index(length)
+        if length is None or length < 2:
+            raise ValueError("bridge requires a time grid with at least two states")
+        if count is not None and (key is None or isinstance(count, bool) or index(count) < 0):
+            raise ValueError("count requires a key and must be a nonnegative integer")
+        f, q, _, _ = self._arrays(length)
+        xp = array_namespace(f)
+        d = f.shape[-1]
+        x0, xT = (_asarray(xp, x, f, f.dtype) for x in (x0, xT))
+        if x0.shape != (d,) or xT.shape != (d,):
+            raise ValueError("endpoints must be state vectors")
+        status = xp.maximum(self._time_status, xp.max(_matrix_status(q)))
+        status = xp.maximum(status, _matrix_status(self.init_cov))
+        finite = xp.all(xp.isfinite(f)) & xp.all(xp.isfinite(self.init_mean))
+        status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
+        q = xp.where(status == 0, q, _eye(q))
+        f = xp.where(status == 0, f, 0)
+        qinv, _, code = _pd(q, xp.broadcast_to(_eye(q), q.shape), self.limits, self.rules)
+        status = xp.maximum(status, code)
+        lower = -qinv @ f
+        zero = xp.zeros_like(q[:1])
+        diagonal = xp.concat((zero, qinv)) + xp.concat((-_adjoint(f) @ lower, zero))
+        first, stop = int(start_noise is None), length - int(end_noise is None)
+        diagonal = diagonal[first:stop]
+        linear = xp.zeros_like(diagonal[:, :, 0])
+        lower_free = lower[first : stop - 1]
+
+        if first < stop:
+
+            def boundary(cov, x):
+                cov = _asarray(xp, cov, f, f.dtype)
+                if cov.shape != (d, d):
+                    raise ValueError("boundary covariances must be square state matrices")
+                code = _matrix_status(cov)
+                prec, _, solve_status = _pd(
+                    xp.where(code == 0, cov, _eye(cov)), _eye(cov), self.limits, self.rules
+                )
+                return prec, prec @ x, xp.maximum(code, solve_status)
+
+            if start_noise is None:
+                load = -lower[0] @ x0
+            else:
+                prior, prior_load, code = boundary(self.init_cov, self.init_mean)
+                prec, load, noise_code = boundary(start_noise, x0)
+                status = xp.maximum(status, xp.maximum(code, noise_code))
+                diagonal = diagonal + xp.concat(((prior + prec)[None], xp.zeros_like(diagonal[1:])))
+                load = load + prior_load
+            linear = linear + xp.concat((load[None], xp.zeros_like(linear[1:])))
+            if end_noise is None:
+                load = -_adjoint(lower[-1]) @ xT
+            else:
+                prec, load, code = boundary(end_noise, xT)
+                status = xp.maximum(status, code)
+                diagonal = diagonal + xp.concat((xp.zeros_like(diagonal[:-1]), prec[None]))
+            linear = linear + xp.concat((xp.zeros_like(linear[:-1]), load[None]))
+            mean, cov, cross, _, code, _ = _posterior(
+                diagonal, lower_free, linear, self.limits, self.rules
+            )
+            status = xp.maximum(status, code)
+        else:
+            mean, cov, cross = linear, diagonal, lower_free
+
+        draws = None
+        if key is not None:
+            columns = 1 if count is None else count
+            if first < stop and columns:
+                law = Gaussian.from_precision(
+                    block_tridiagonal(diagonal, lower_free, positive_definite),
+                    mean=mean.reshape(-1),
+                    limits=self.limits,
+                    rules=self.rules,
+                )
+                result = law.sample(key, count=count)
+                draws = result.value.reshape((stop - first, d, columns))
+                status = xp.maximum(status, xp.max(result.status))
+            else:
+                draws = xp.broadcast_to(mean[..., None], (stop - first, d, columns))
+
+        # Reinsert deterministic variables. Covariances across their edges vanish.
+        for head, fixed in ((True, x0), (False, xT)):
+            if (head and first == 0) or (not head and stop == length):
+                continue
+
+            def attach(body, block):
+                return xp.concat((block, body) if head else (body, block))
+
+            if mean.shape[0]:
+                cross = attach(cross, zero)
+            mean, cov = attach(mean, fixed[None]), attach(cov, zero)
+            if draws is not None:
+                draws = attach(draws, xp.broadcast_to(fixed[None, :, None], (1, d, columns)))
+        if draws is not None:
+            draws = draws[..., 0] if count is None else xp.moveaxis(draws, -1, 0)
+        return _result(BridgeState(mean, cov, cross, draws), status)
 
     def sample(self, key, *, count=None):
         """Draw (states, observations), shapes (T,d)/(T,m) or (count,T,d)/(count,T,m)."""
@@ -708,7 +850,7 @@ class LinearGaussianSSM(Structured):
                 value = a @ previous + increment
                 return value, value
 
-            _, rest = _scan(step, first, (f, z[1:]))
+            _, rest = time_scan(step, first, (f, z[1:]))
             states = xp.concat((first[None], rest), axis=0)
         else:
             states = first[None]
@@ -721,4 +863,4 @@ class LinearGaussianSSM(Structured):
         return _result(values, status)
 
 
-register_kinds(SmoothingState, FilteringState, LinearGaussianSSM)
+register_kinds(SmoothingState, FilteringState, BridgeState, LinearGaussianSSM)
