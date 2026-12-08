@@ -14,11 +14,12 @@ from structax.structures.tensor_train import TensorTrain
 @pytest.fixture(params=["numpy", "jax", "torch"])
 def backend(request):
     name = request.param
+    if name == "torch":
+        array = pytest.importorskip("torch").as_tensor
+    else:
+        array = jnp.asarray if name == "jax" else np.asarray
     with stx.use_backend(name):
-        if name == "torch":
-            yield pytest.importorskip("torch").as_tensor
-        else:
-            yield jnp.asarray if name == "jax" else np.asarray
+        yield array
 
 
 def _operators(scale, vector):
@@ -121,12 +122,12 @@ def test_optional_norm_respects_total_work_budget():
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])
 def test_zero_row_preserves_other_norm_derivatives(lib):
+    if lib == "jax":
+        array, grad = jnp.asarray, jax.grad
+    else:
+        torch = pytest.importorskip("torch")
+        array, grad = torch.as_tensor, torch.func.grad
     with stx.use_backend(lib):
-        if lib == "jax":
-            array, grad = jnp.asarray, jax.grad
-        else:
-            torch = pytest.importorskip("torch")
-            array, grad = torch.as_tensor, torch.func.grad
         matrix = array(np.array([[0, 0], [0, 1]], np.float32))
         right = array(np.ones((2, 2), np.float32))
         gradient = grad(lambda left: stx.rowwise_kron(left, right).norm_bound())(matrix)
