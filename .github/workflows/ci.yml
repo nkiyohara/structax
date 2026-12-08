@@ -18,6 +18,7 @@ env:
 jobs:
   python:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv run pytest -n auto --dist worksteal -q
+      - run: uv run pytest -n 4 --dist worksteal -q
       - run: uvx ruff check .
       - run: uvx ruff format --check .
 
@@ -54,9 +55,9 @@ jobs:
       - run: uv sync --extra lineax --extra equinox --extra flax
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
-        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/test_docs.py tests/test_readme.py
+        run: uv run --no-sync pytest -n auto --dist worksteal -q -m "" tests/architecture/test_docs.py tests/architecture/test_readme.py
       - name: Test the Flax integration
-        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/test_flax_interop.py
+        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/backends/test_flax_interop.py
 
   lean:
     name: lean (experimental proofs)
@@ -77,4 +78,4 @@ jobs:
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
       - name: Run Lean, Lineax and layer verification
-        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/test_lean.py tests/test_lineax.py tests/test_layers.py
+        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/architecture/test_lean.py tests/backends/test_lineax.py tests/architecture/test_layers.py

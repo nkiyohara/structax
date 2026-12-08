@@ -24,12 +24,35 @@ uv run pytest
 | The fast suite, with a smoke run of the fuzzer | `uv run pytest` |
 | Lint and formatting | `uvx ruff check .` and `uvx ruff format --check .` |
 | PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -k torch` |
-| Flax | `uv run --extra flax pytest tests/test_flax_interop.py` |
+| Flax | `uv run --extra flax pytest tests/backends/test_flax_interop.py` |
 | Every code block of the README and the site | see [Documentation](#documentation) |
 | The full fuzzer and the benchmark checks | `uv run pytest -m slow` |
-| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m slow tests/test_fuzz.py` |
+| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m slow tests/rules/test_fuzz.py` |
 | Timings against dense JAX | `uv run python -m benchmarks.run` |
 | Lean | see [Lean proofs](#lean-proofs) |
+
+## Test layout and CI
+
+Tests follow the library domains: `core`, `planner`, `rules`, `structures`,
+`functions`, `domains` and `backends`. Repository contracts, documentation and Lean
+checks live in `architecture`. Shared builders, fixtures and independent references
+live in `tests/support`; import these with `from support.<topic> import ...`.
+Test modules use `test_<topic>.py`, never release or ticket identifiers, and do not
+import other test modules. Pytest uses importlib mode and adds `tests` to its path.
+
+The default suite keeps representative numerical, backend and derivative cases.
+Full column fuzzers, large size checks, complete application examples and additional Cartesian combinations carry
+`slow` markers; the scheduled Nightly stress tests workflow runs them daily and can
+also be dispatched manually. Preserve the original cases when adding a smaller
+representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
+
+To reproduce the four-worker Python job, use
+`uv run pytest -n 4 --dist worksteal -q --durations=60` in an environment without
+PyTorch. Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
+to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
+while resident memory stays below 2 GiB, then clears the caches at module boundaries.
+Workers share an ephemeral compilation cache, created empty for each pytest session
+and removed at its end. The dedicated docs job runs all examples with `-m ""`.
 
 ## How Structax is built
 
@@ -50,7 +73,7 @@ explains the design for users. This is the map of the code.
 
 Each layer imports only from the layers below it. The core never imports
 `distributions`, `curvature`, `implicit`, `interop` or `experimental`, and rules never
-import the planner. `tests/test_layers.py` checks this.
+import the planner. `tests/architecture/test_layers.py` checks this.
 
 ## The contracts
 
@@ -85,11 +108,11 @@ write one.
 - Give the rule a `proof` (a Lean theorem name) and, for a published method, a
   `reference` in the form "Author, *Title*, venue year", with a DOI or arXiv link.
 - Test it against a dense computation built with NumPy alone, and add its structure to
-  `tests/structures.py` if the fuzzer should combine it with others.
+  `tests/support/structures.py` if the fuzzer should combine it with others.
 
 After adding or renaming a rule, regenerate the rules page with
-`uv run python tests/test_docs.py`, and update the counts in the README if they change;
-`tests/test_readme.py` says which.
+`PYTHONPATH=tests uv run python tests/architecture/test_docs.py`, and update the counts in the README if they change;
+`tests/architecture/test_readme.py` says which.
 
 ## Adding an operator
 
@@ -111,7 +134,7 @@ cd lean
 lake exe cache get
 lake build
 cd ..
-uv run pytest -m slow tests/test_lean.py
+uv run pytest -m slow tests/architecture/test_lean.py
 ```
 
 The library stays free of `sorry`, `admit` and new axioms. The
@@ -126,7 +149,7 @@ test, and a `text` block right after it is the output it must print.
 
 ```sh
 uv run --group docs zensical build      # the site, into site/
-uv run --extra lineax --extra equinox --extra flax pytest tests/test_docs.py tests/test_readme.py
+uv run --extra lineax --extra equinox --extra flax pytest -m "" tests/architecture/test_docs.py tests/architecture/test_readme.py
 ```
 
 A block that needs PyTorch, Flax, Equinox, Lineax, Optax or SciPy is skipped when the
