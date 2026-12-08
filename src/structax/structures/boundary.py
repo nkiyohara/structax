@@ -14,6 +14,7 @@ from ..operators import (
     Array,
     Cosine,
     Diagonal,
+    Fourier,
     Inverse,
     Kronecker,
     Leaf,
@@ -56,6 +57,10 @@ class BoundaryConvolution(Leaf):
     def norm_bound(self):
         return kernels.sum(kernels.abs(self.kernel))
 
+    def unitary_basis(self):
+        """The fixed cosine or sine basis of the boundary extension."""
+        return kron(*(cosine(n).H if self.boundary == "reflect" else sine(n) for n in self.grid))
+
     def spectral_parts(self):
         taps = tuple(map(int, self.kernel.shape))
         finite = kernels.isfinite(self.kernel)
@@ -96,8 +101,7 @@ class BoundaryConvolution(Leaf):
         values = values[tuple(slice(start, start + n) for n in self.grid)]
         if self.orientation in ("conjugate", "adjoint"):
             values = kernels.conj(values)
-        basis = kron(*(cosine(n).H if self.boundary == "reflect" else sine(n) for n in self.grid))
-        return basis, kernels.reshape(values, shape=(prod(self.grid),))
+        return self.unitary_basis(), kernels.reshape(values, shape=(prod(self.grid),))
 
     def matvec(self, x):
         basis, values = self.spectral_parts()
@@ -122,7 +126,7 @@ def _sandwich(a):
     basis, middle, dual = a.factors
     axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
     if not same(basis.H, dual) or not all(
-        isinstance(axis, Sine)
+        isinstance(axis, (Sine, Fourier))
         or isinstance(axis, Cosine)
         and axis.orientation in ("adjoint", "transpose")
         for axis in axes
@@ -143,7 +147,9 @@ def _squared_axis(x, axis, transform):
     n = int(shape[0])
     x = kernels.reshape(x, shape=(n, prod(shape[1:])))
     total = kernels.sum(x, axis=0)
-    if isinstance(transform, Sine):
+    if isinstance(transform, Fourier):
+        result = kernels.broadcast_to(total / n, shape=x.shape)
+    elif isinstance(transform, Sine):
         padded = kernels.concatenate((kernels.zeros((1, x.shape[1]), dtype=x.dtype, like=x), x))
         cosine_sum = (kernels.fft(padded) + kernels.fft(padded, inverse=True)) * (sqrt(n + 1) / 2)
         result = (total - cosine_sum[1:]) / (n + 1)
@@ -159,11 +165,30 @@ def _squared_axis(x, axis, transform):
 
 @reduction(
     Diag,
-    where=lambda a: _sandwich(a) is not None,
+    where=lambda a: _sandwich(a) is not None and not _fourier_sandwich(a),
     proof="Structax.Boundary.diagonal_sandwich",
 )
 def diagonal_boundary_sandwich(a: Product, offset: int):
     """Apply squared sine/cosine basis entries by FFTs to the spectral diagonal."""
+    return _diagonal_sandwich(a, offset)
+
+
+def _fourier_sandwich(a):
+    parts = _sandwich(a)
+    return parts is not None and any(isinstance(axis, Fourier) for axis in parts[0])
+
+
+@reduction(
+    Diag,
+    where=_fourier_sandwich,
+    proof="Structax.SpectralDeriv.diagonal_sandwich",
+)
+def diagonal_transform_sandwich(a: Product, offset: int):
+    """Contract squared moduli of mixed Fourier, sine and cosine tensor modes."""
+    return _diagonal_sandwich(a, offset)
+
+
+def _diagonal_sandwich(a, offset):
     if offset:
         raise Unsupported("the squared transform computes the main diagonal")
     axes, middle = _sandwich(a)
@@ -175,5 +200,5 @@ def diagonal_boundary_sandwich(a: Product, offset: int):
     return kernels.reshape(values, shape=(a.shape[0],))
 
 
-rules = (boundary_convolution_eigen, diagonal_boundary_sandwich)
+rules = (boundary_convolution_eigen, diagonal_boundary_sandwich, diagonal_transform_sandwich)
 register_kinds()

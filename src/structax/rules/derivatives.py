@@ -33,7 +33,7 @@ from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..ir import ask, check, guard, verify
-from ..methods import SLQ, HutchPP
+from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
     Applied,
     Block,
@@ -50,12 +50,14 @@ from ..operators import (
     Orthonormal,
     Product,
     Pseudoinverse,
+    Stack,
     Sum,
+    Zero,
     diag,
     inv,
     operators_in,
 )
-from ..properties import hermitian, unitary
+from ..properties import hermitian, invertible, unitary
 from ..queries import (
     Apply,
     Diag,
@@ -393,9 +395,35 @@ def jacobi_variation(query, varied):
         fixed = fixed.original
     if (
         query.method is None
+        and isinstance(fixed, BlockDiagonal)
+        and isinstance(varied, BlockDiagonal)
+    ):
+        return sum(
+            jacobi_variation(replace(query, operator=a), da)
+            for a, da in zip(fixed.blocks, varied.blocks, strict=True)
+        )
+    if query.method is None and isinstance(varied, Stack):
+        factors = fixed.factors if isinstance(fixed, Product) else (fixed,)
+        if all(isinstance(p, Stack) and p.count == varied.count for p in factors):
+            arrays = tuple(value for part in factors for value in part.arrays())
+
+            def block_change(*parts):
+                blocks, offset = [], 0
+                for factor in factors:
+                    end = offset + len(factor.arrays())
+                    blocks.append(factor.block(parts[offset:end]))
+                    offset = end
+                return jacobi_variation(
+                    replace(query, operator=reduce(matmul, blocks)), varied.block(parts[offset:])
+                )
+
+            return kernels.sum(
+                kernels.map(block_change, (*arrays, *varied.arrays()), count=varied.count)
+            )
+    if (
+        query.method is None
         and isinstance(varied, Product)
         and isinstance(fixed, Product)
-        and has_nested_action(varied)
         and all(part.shape[0] == part.shape[1] for part in varied.factors)
     ):
         # Jacobi's trace for a square product is the sum of its factors' traces.
@@ -439,6 +467,32 @@ def _trace_frechet_product(fixed, varied, i):
     return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
 
+def fixed_solve_operator(a):
+    """Recover checked diagonal pivot invertibility after retaining a root form.
+
+    A retained S Sᴴ need not carry the original diagonal's promises. A block
+    elimination with a structural zero opposite that pivot requires invertibility;
+    check its diagonal and attach that fact to the held pivot only.
+    """
+    if isinstance(a, Factored):
+        return replace(
+            a, original=fixed_solve_operator(a.original), form=fixed_solve_operator(a.form)
+        )
+    if not isinstance(a, Block) or len(a.rows) != 2 or len(a.rows[0]) != 2:
+        return a
+    (first, upper), (lower, last) = a.rows
+    if (
+        not isinstance(last, Zero)
+        or not shapes.diagonal_expression(first)
+        or invertible in properties_of(first)
+    ):
+        return a
+    values = ask(Diag(operator=first))
+    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    pivot = Factored(first, first, valid, properties=frozenset({invertible}))
+    return replace(a, rows=((pivot, upper), (lower, last)))
+
+
 @derivative(
     Apply,
     where=lambda query: not isinstance(query.operator, (Applied, NullSpace, Pseudoinverse)),
@@ -452,7 +506,12 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     if isinstance(a, Inverse):
         coefficient = a.operand
         adjoint = ask(
-            Apply(operator=inv(coefficient.H), vector=cotangent, method=query.method), columns=True
+            Apply(
+                operator=inv(fixed_solve_operator(coefficient.H)),
+                vector=cotangent,
+                method=query.method,
+            ),
+            columns=True,
         )
 
         def scalar(operator):
@@ -533,13 +592,22 @@ def diagonal_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
     if query.offset and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
     differentials.require_apply(query.operator)
-    if query.method is None and needs_composed_variation(query.operator):
-        return Pullback({}, lambda operator: _pair(cotangent, diagonal_variation(query, operator)))
-    m, n = query.operator.shape
-    if query.offset or query.method is not None or m != n:
+    if query.method is not None:
         return Pullback({}, _pair_variation(query, cotangent))
-    weights = diag(kernels.conj(cotangent))
-    return Pullback({}, _trace_scalar(query.operator, weights))
+
+    def scalar(operator):
+        # Recognize the varied expression: a retained factorization can have
+        # a basis that depends on its data, unlike these fixed transforms.
+        change = differentials.inverse_transform_variation(query, operator)
+        if change is not None:
+            return _pair(cotangent, change)
+        if needs_composed_variation(query.operator):
+            return _pair(cotangent, diagonal_variation(query, operator))
+        if query.offset or query.operator.shape[0] != query.operator.shape[1]:
+            return _pair_variation(query, cotangent)(operator)
+        return _trace_scalar(query.operator, diag(kernels.conj(cotangent)))(operator)
+
+    return Pullback({}, scalar)
 
 
 def _is_nested_trace(query):
@@ -577,6 +645,10 @@ def _trace_scalar(fixed, weights, scale=1):
     """The exact trace contraction of the derivative, for a query without a method."""
 
     def scalar(operator):
+        if weights is None:
+            change = differentials.inverse_transform_variation(Trace(operator=fixed), operator)
+            if change is not None:
+                return kernels.real(scale * change)
         if weights is None and needs_composed_variation(operator):
             return kernels.real(scale * trace_variation(Trace(operator=fixed), operator))
         if isinstance(fixed, Inverse):
@@ -637,9 +709,13 @@ def sketch_pairs(query, held, cotangent):
     )
     for i in range(count):
         vector = probes[:, i]
-        weighted = cotangent * vector
-        residual = weighted - basis @ (projectors[i] @ (kernels.conj(basis).T @ weighted))
-        pairs.append((residual / count, vector))
+        residual = vector - basis @ (projectors[i] @ (kernels.conj(basis).T @ vector))
+        if diagonal:
+            weighted = cotangent * vector
+            left = weighted - basis @ (projectors[i] @ (kernels.conj(basis).T @ weighted))
+            pairs.append((left / count, vector))
+        else:
+            pairs.append((cotangent * residual / count, residual))
     return tuple(pairs)
 
 
@@ -723,7 +799,7 @@ def bilinear_variation(fixed, varied, left, right, action):
         return sum(terms)
     if isinstance(varied, Sum) and isinstance(fixed, Sum):
         return sum(
-            bilinear_variation(original, variable, kernels.conj(w) * left, right, action)
+            bilinear_variation(original, variable, (left.conj() * w).conj(), right, action)
             + _pair(left, dw * action(original, right))
             for w, dw, original, variable in zip(
                 fixed.weights, varied.weights, fixed.terms, varied.terms, strict=True
@@ -811,7 +887,7 @@ def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array) -> Pullback
 
 @derivative(
     Sample,
-    where=lambda query: query.method is None,
+    where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
     holds_forms=False,
     proof="Structax.Derivatives.sample",
 )
