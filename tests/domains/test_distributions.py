@@ -909,14 +909,17 @@ def precision():
 
 
 @pytest.mark.usefixtures("precision")
-def test_precision_sampling_preserves_the_draw_and_solve():
+@pytest.mark.parametrize("check", [True, False])
+def test_precision_sampling_preserves_the_draw_and_solve(check):
     diagonal, column = jnp.arange(2.0, 6.0), jnp.ones((4, 1))
     precision = stx.diag(diagonal, stx.positive_definite) + stx.low_rank(column)
     key = jax.random.key(7)
     rules = default_rules.without("root_inverse", "sample_inverse_whitened_update")
     query = stx.sample(stx.inv(precision), key, count=2)
-    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=2))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=2), check=check)
     assert "sample_precision" in plan.explain()
+    # This exact draw/solve uses binary scaling only for its independent residual check.
+    assert any(ins.op == "frexp" for ins in plan.program.body) == check
     rhs = stx.compute(stx.sample(precision, key, count=2), rules=rules).unwrap()
     matrix = np.diag(diagonal) + np.ones((4, 4))
     np.testing.assert_allclose(matrix @ plan(query).unwrap(), rhs, atol=1e-12)
@@ -976,3 +979,164 @@ def test_condition_checks_noise_precision(backend, values, status):
         h, array([0.2, -0.4]), noise_precision=precision
     )
     assert posterior.status == status
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("working_dtype", [None, "float64"])
+def test_factored_condition_implicit_design_padded_and_rectangular(check, working_dtype):
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=(8, 8))
+    k = (0.2 * (a @ a.T) + np.eye(8)).astype(np.float32)
+    design = rng.normal(size=(7, 8)) + 15 * np.outer(rng.normal(size=7), rng.normal(size=8))
+    design = design.astype(np.float32)
+    y = rng.normal(size=(7, 4)).astype(np.float32)
+    prior = Gaussian.from_covariance(
+        stx.dense(jnp.asarray(k)), check=check, working_dtype=working_dtype
+    ).factor()
+    precision = np.linalg.inv(k.astype(float))
+    h = design @ precision
+    reference = np.linalg.solve(precision + h.T @ h, h.T @ y)
+    for padding in (0, 1):
+        cross = jnp.pad(design, ((0, padding), (0, 0)))
+        observation = stx.dense(cross) @ stx.inv(prior.operator)
+        weights = jnp.pad(jnp.ones(7, dtype=cross.dtype), (0, padding))
+        observed = jnp.pad(y, ((0, padding), (0, 0)))
+        answer = prior.condition(observation, observed, noise_precision=stx.diag(weights)).mean()
+        assert answer.value.dtype == jnp.float32
+        np.testing.assert_array_equal(answer.status, np.zeros(4))
+        accuracy = 1e-6 if working_dtype else 3e-4
+        np.testing.assert_allclose(answer.value, reference, atol=accuracy, rtol=accuracy)
+        if not check:
+            assert np.isnan(answer.diagnostics.backward_error).all()
+            assert np.isnan(answer.diagnostics.residual_norm).all()
+        elif not padding:
+            assert np.all(answer.diagnostics.backward_error <= 8 * 8 * np.finfo(np.float32).eps)
+
+
+def test_nested_vmap_factored_condition_and_distribution_queries():
+    scales = jnp.array([0.8, 1.2])
+    priors = jax.vmap(
+        lambda z: Gaussian.from_covariance(stx.dense(z * jnp.asarray(K)), check=False).factor()
+    )(scales)
+    cross = jnp.asarray(H) + jnp.arange(4).reshape(2, 2, 1, 1) * 0.04
+    y = jnp.arange(8.0).reshape(2, 2, 2) / 3
+    weights = jnp.array([0.6, 1.3])
+
+    def condition(p, c, observed, w):
+        return p.condition(stx.dense(c) @ stx.inv(p.operator), observed, noise_precision=w).factor()
+
+    condition_all = jax.vmap(jax.vmap(condition, in_axes=(0, 0, 0, None)), in_axes=(None, 0, 0, 0))
+    post = condition_all(priors, cross, y, weights)
+    key = jax.random.key(9)
+    point = jnp.asarray(MU)
+
+    def queries(g):
+        return (
+            g.mean().value,
+            g.variance().value,
+            g.sample(key).value,
+            g.log_prob(point).value,
+            g.expected_quad(stx.identity(3)).value,
+        )
+
+    mean, variance, samples, density, quadratic = jax.jit(jax.vmap(jax.vmap(queries)))(post)
+    prec = jnp.linalg.inv(scales[:, None, None] * jnp.asarray(K))
+    h = cross @ prec
+    gain = weights[:, None, None, None] * h.swapaxes(-1, -2)
+    cov = jnp.linalg.inv(prec + gain @ h)
+    expected = (cov @ gain @ y[..., None])[..., 0]
+    assert np.isfinite(samples).all()
+    equal(mean, expected)
+    equal(variance, jnp.diagonal(cov, axis1=-2, axis2=-1))
+    equal(quadratic, (expected**2).sum(-1) + variance.sum(-1))
+    for i, j in np.ndindex(2, 2):
+        equal(density[i, j], multivariate_normal.logpdf(point, expected[i, j], cov[i, j]))
+        prior = jax.tree.map(lambda leaf: leaf[j], priors)
+        equal(samples[i, j], condition(prior, cross[i, j], y[i, j], weights[i]).sample(key).value)
+
+    def loss(observed):
+        models = condition_all(priors, cross, observed, weights)
+        return jax.vmap(jax.vmap(lambda g: g.mean().value))(models).sum()
+
+    equal(jax.jit(jax.grad(loss))(y), (cov @ gain).sum(-2))
+
+
+def test_nested_vmap_student_condition_and_factor():
+    scales = jnp.array([0.8, 1.2])
+    observations = jnp.array([0.4, -0.3])
+    priors = jax.vmap(lambda z: StudentT.from_scale(7, stx.dense(z * jnp.asarray(K))).factor())(
+        scales
+    )
+
+    def condition(p, y):
+        return p.condition_on([1], y[None]).factor()
+
+    def read(model):
+        return (
+            model.mean().value,
+            model.variance().value,
+            model.sample(7).value,
+            model.log_prob(jnp.ones(2)).value,
+        )
+
+    def score(y):
+        models = jax.vmap(jax.vmap(condition, in_axes=(0, None)), in_axes=(None, 0))(priors, y)
+        return jax.vmap(jax.vmap(read))(models)
+
+    outputs = jax.jit(score)(observations)
+    for i, j in np.ndindex(2, 2):
+        prior = jax.tree.map(lambda leaf: leaf[j], priors)
+        single = read(condition(prior, observations[i]))
+        for values, expected in zip(outputs, single, strict=True):
+            np.testing.assert_allclose(values[i, j], expected, equal_nan=False)
+
+    def loss(y):
+        return score(y)[-1].sum()
+
+    step = 1e-5
+    equal(
+        jax.jit(jax.grad(loss))(observations).sum(),
+        (loss(observations + step) - loss(observations - step)) / (2 * step),
+        atol=1e-8,
+    )
+
+
+def test_torch_nested_vmap_factored_gaussian_tree():
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        entries = torch.arange(1.0, 13.0).reshape(2, 2, 3)
+
+        def build(x):
+            return Gaussian.from_covariance(stx.diag(x), mean=x).factor()
+
+        models = torch.vmap(torch.vmap(build))(entries)
+        torch.testing.assert_close(
+            torch.vmap(torch.vmap(lambda p: p.mean().value))(models), entries
+        )
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_condition_dense_noise_internal_status_stays_in_working_precision(check):
+    k = jnp.asarray(K, dtype=jnp.float32)
+    h = jnp.asarray(H, dtype=jnp.float32)
+    prior = Gaussian.from_covariance(stx.dense(k), check=check, working_dtype="float64").factor()
+    weight = jnp.ones((2, 2), dtype=k.dtype)
+    y = jnp.array([0.4, -0.2], dtype=k.dtype)
+    precision = np.linalg.inv(np.asarray(k, dtype=float))
+    design = np.asarray(h, dtype=float)
+    gain = design.T @ np.asarray(weight)
+    reference = np.linalg.solve(precision + gain @ design, gain @ np.asarray(y))
+    for observed in (y, jnp.stack((y, y * jnp.nan, -y), axis=1)):
+        answer = prior.condition(stx.dense(h), observed, noise_precision=stx.dense(weight)).mean()
+        assert answer.value.dtype == k.dtype
+        if observed.ndim == 1:
+            assert answer.status.shape == () and answer.status == stx.Status.OK
+            np.testing.assert_allclose(answer.value, reference, atol=1e-7)
+        else:
+            np.testing.assert_array_equal(
+                answer.status, [stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.OK]
+            )
+            assert np.isnan(answer.value[:, 1]).all()
+            np.testing.assert_allclose(
+                answer.value[:, [0, 2]], np.stack((reference, -reference), axis=1), atol=1e-7
+            )

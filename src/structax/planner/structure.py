@@ -8,7 +8,6 @@ backends.
 """
 
 from collections.abc import Mapping
-from copy import copy
 from dataclasses import dataclass, replace
 from functools import cached_property
 from operator import index as integer_index
@@ -23,6 +22,7 @@ from ..fields import (
     ShapeOnlyArray,
     Structured,
     array_leaves,
+    copy_structure,
     dataclass_fields,
     is_structure,
     literal_key,
@@ -115,7 +115,7 @@ def _capture_methods(tree):
                 if new is not old:
                     changes[field.name] = new
         if changes:
-            node = copy(node)
+            node = copy_structure(node)
             for name, value in changes.items():
                 object.__setattr__(node, name, value)
         return node
@@ -395,7 +395,7 @@ def path(structure: Structure, operator: Any) -> str:
 
 
 def _key(tree):
-    if is_structure(tree) and not isinstance(tree, _Factory):
+    if is_structure(tree):
         return literal_key(tree)
     if isinstance(tree, (Operator, Query, Method, _Factory)):
         return type(tree), tuple(

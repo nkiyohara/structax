@@ -110,7 +110,13 @@ def search(
                     ("enable jax_enable_x64 before planning",),
                 )
     engine = _Search(
-        rules, limits, inputs, structure.backend, {inputs[i] for i in varied or ()}, default_dtype
+        rules,
+        limits,
+        inputs,
+        structure.backend,
+        {inputs[i] for i in varied or ()},
+        default_dtype,
+        check=check,
     )
     engine.form_limit = limits.form_limit(
         inputs,
@@ -226,11 +232,12 @@ def _joint_answers(builder, rule, queries, answers):
 
 
 class _Search:
-    def __init__(self, rules, limits, inputs, backend, varied, default_dtype):
+    def __init__(self, rules, limits, inputs, backend, varied, default_dtype, *, check: bool):
         self.backend = backend
         self.rules = rules
         self.limits = limits
         self.varied = varied
+        self.check = check
         self.placeholders = {}
         self.saved_forms = {}
         self.saved_inputs = set()
@@ -258,7 +265,9 @@ class _Search:
         self.context = self.builder(inputs)
 
     def builder(self, inputs=()):
-        return Builder(inputs, properties=self.properties, default_dtype=self.default_dtype)
+        return Builder(
+            inputs, properties=self.properties, default_dtype=self.default_dtype, check=self.check
+        )
 
     def fuse(self, graph):
         rules = self.rules.fusion_rules

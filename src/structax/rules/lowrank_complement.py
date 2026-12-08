@@ -3,9 +3,10 @@
 from dataclasses import replace
 
 from .. import kernels
-from ..checks import backward_error_metrics, tolerance
+from ..checks import backward_error_metrics, column_norm, tolerance
 from ..fields import literal_one
 from ..ir import ask, check, guard, measure
+from ..ir.trace import current
 from ..operators import (
     Identity,
     Inverse,
@@ -16,7 +17,7 @@ from ..operators import (
     inv,
     product,
 )
-from ..queries import Apply, Diag, ResidualAction, apply, solve
+from ..queries import Apply, Diag, ResidualAction, apply, norm, solve
 from . import derivatives, shapes, tangents
 from .core import (
     Pullback,
@@ -153,18 +154,31 @@ def apply_push_through(a: Product, vector, *, choice):
     small = shapes.lowrank_core(base, basis, middle @ right, weight, a.dtype)
     coordinates = ask(solve(small, vector), columns=True)
     value = ask(apply(inv(base) @ basis, coordinates), columns=True)
-    coefficient = a.factors[i].operand
-    rhs = ask(apply(basis, vector), columns=True)
-    restored = ask(ResidualAction(operator=coefficient, vector=value), columns=True)
-    error, residual, rhs_norm = backward_error_metrics(
-        restored, value, rhs, coefficient.norm_bound()
-    )
-    measure("backward_error", error)
-    measure("residual_norm", residual)
-    measure("rhs_norm", rhs_norm)
-    value = guard(
-        value, check(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
-    )
+    if current().check:
+        coefficient = a.factors[i].operand
+        rhs = ask(apply(basis, vector), columns=True)
+        restored = ask(ResidualAction(operator=coefficient, vector=value), columns=True)
+        bound = coefficient.norm_bound()
+        if (
+            bound is None
+            and isinstance(middle, Identity)
+            and literal_one(weight)
+            and len(base.terms) == 1
+            and _unit_term(base.terms[0], base.weights[0])
+        ):
+            # I + U Uᴴ has the spectrum of the small core plus n − r unit eigenvalues.
+            core_norm = ask(norm(small, "fro"))
+            complement = kernels.constant(
+                value=int(basis.shape[0] - basis.shape[1]) ** 0.5, dtype=core_norm.dtype
+            )
+            bound = column_norm(kernels.concatenate((core_norm[None], complement[None])))
+        error, residual, rhs_norm = backward_error_metrics(restored, value, rhs, bound)
+        measure("backward_error", error)
+        measure("residual_norm", residual)
+        measure("rhs_norm", rhs_norm)
+        value = guard(
+            value, check(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
+        )
     return ask(apply(product(*a.factors[:i]), value), columns=True) if i else value
 
 

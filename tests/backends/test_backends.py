@@ -1029,3 +1029,32 @@ def test_where_predicates_never_mutate_backend_tables():
 )
 def test_nested_estimator_plan_batches_keys_and_preconditioner_values_smoke(estimator, key):
     test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator, key)
+
+
+def test_factored_pytree_axis_placeholders_and_aliases():
+    from jax.custom_derivatives import SymbolicZero
+
+    matrix = jnp.eye(2)
+    operator = stx.dense(matrix)
+    saved = stx.Factored(operator, operator, jnp.array(0))
+    leaves, tree = jax.tree.flatten(saved)
+    assert len(leaves) == 2
+    zero = SymbolicZero.from_primal_value(matrix)
+    for placeholders in ((None, 0), (0, 0), (zero, zero)):
+        axes = tree.unflatten(placeholders)
+        mapped, axes_tree = jax.tree.flatten(axes, is_leaf=lambda v: v is None)
+        assert axes_tree == tree
+        assert all(a is b for a, b in zip(mapped, placeholders, strict=True))
+    batched = tree.unflatten((jnp.stack((matrix, 2 * matrix)), leaves[1]))
+    axes = tree.unflatten((0, None))
+    values = jax.vmap(lambda op: op.form.matrix, in_axes=(axes,))(batched)
+    np.testing.assert_array_equal(values, batched.original.matrix)
+
+
+def test_shared_leaves_revalidates_saved_aliases():
+    from structax.fields import shared_leaves
+
+    first, second = object(), object()
+    _, indices = shared_leaves((first, first, second))
+    assert shared_leaves((first, second, second), indices) == ((first, second), (0, 1, 1))
+    assert shared_leaves((first, first), indices) == ((first,), (0, 0))

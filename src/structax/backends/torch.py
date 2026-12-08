@@ -938,15 +938,20 @@ class Torch(Backend):
 
         def flatten(node):
             leaves, structure = tree_flatten(tuple(getattr(node, name) for name in data))
-            fixed = tuple((i, v) for i, v in enumerate(leaves) if is_structure(v))
-            dynamic = [v for v in leaves if not is_structure(v)]
+            literals = getattr(node, "_torch_literals", None)
+            fixed, dynamic = [], []
+            for i, value in enumerate(leaves):
+                if is_structure(value) and (literals is None or i in literals):
+                    fixed.append((i, value))
+                else:
+                    dynamic.append(value)
             indices = None
             if getattr(kind, "_preserve_sharing", False):
                 dynamic, indices = shared_leaves(dynamic, getattr(node, "_sharing", None))
             return dynamic, (
                 tuple(getattr(node, name) for name in static),
                 structure,
-                fixed,
+                tuple(fixed),
                 indices,
             )
 
@@ -958,9 +963,11 @@ class Torch(Backend):
             for i, v in fixed:
                 leaves.insert(i, v)
             nested = tree_unflatten(leaves, structure)
-            node = kind(
-                **dict(zip(static, constants, strict=True)), **dict(zip(data, nested, strict=True))
-            )
+            # vmap reconstructs trees of axis placeholders as well as batched data.
+            node = object.__new__(kind)
+            for name, value in zip((*static, *data), (*constants, *nested), strict=True):
+                object.__setattr__(node, name, value)
+            object.__setattr__(node, "_torch_literals", frozenset(i for i, _ in fixed))
             if indices is not None:
                 object.__setattr__(node, "_sharing", indices)
             return node

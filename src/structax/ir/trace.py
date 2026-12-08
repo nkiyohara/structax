@@ -31,14 +31,16 @@ class Builder:
     """A program being built, with instructions shared by structure.
 
     `properties` maps an operator to its inferred properties, defaulting to its
-    declared ones when the builder is used on its own.
+    declared ones when the builder is used on its own. `check` enables optional
+    independent residual checks in rule bodies.
     """
 
-    def __init__(self, inputs=(), *, properties=None, default_dtype=None):
+    def __init__(self, inputs=(), *, properties=None, default_dtype=None, check: bool = True):
         self.inputs = tuple(inputs)
         self.repeats = deepest_repeats(self.inputs)
         self.default_dtype = backend_of().default_dtype if default_dtype is None else default_dtype
         self.properties = properties if properties is not None else lambda a: a.properties
+        self.check = check
         self.body = []
         self.holes = []
         self.verified = []
@@ -163,7 +165,9 @@ class Builder:
         on `params` are emitted into this builder and captured."""
         enclosing = max(self.repeats, deepest_repeats(params), key=len)
         params = tuple(replace(v, repeats=(*enclosing, times)) for v in params)
-        child = Builder(params, properties=self.properties, default_dtype=self.default_dtype)
+        child = Builder(
+            params, properties=self.properties, default_dtype=self.default_dtype, check=self.check
+        )
         child._outer = self
         with child:
             result = function(*params)

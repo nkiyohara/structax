@@ -83,7 +83,7 @@ def assemble(graph: Graph, choice: dict[Goal, Candidate]) -> Assembled:
             for v in graph.inputs
         )
         graph = bind_graph_inputs(graph, elevated)
-    builder = Builder(graph.inputs, default_dtype=graph.default_dtype)
+    builder = Builder(graph.inputs, default_dtype=graph.default_dtype, check=graph.check)
     with builder:
         assembled = Fragments(builder, graph, choice).finish()
     if graph.limits.working_dtype is not None:
@@ -129,6 +129,7 @@ def precision_boundary(assembled):
         original,
         properties=lambda op: infer(op, graph.rules),
         default_dtype=by_name(graph.structure.backend).default_dtype,
+        check=graph.check,
     )
     queries = tuple(query_leaves(join(graph.structure, original)))
     with builder:
@@ -174,7 +175,9 @@ def precision_boundary(assembled):
                 kernels.where(kernels.eq(record.status, int(Status.OK)), finite, True),
                 per_column=True,
             )
-            checked = tuple(guard(v, record.status, valid) for v in parts)
+            # The working result already scoped every internal solve to its public
+            # columns. Only its recorded status and cast finiteness cross this boundary.
+            checked = tuple(builder.emit("guard", v, record.status, valid)[0] for v in parts)
             result = builder.result(
                 checked if isinstance(record.value, tuple) else checked[0],
                 record.diagnostics,
@@ -190,7 +193,7 @@ def precision_boundary(assembled):
             )
         results.extend(records[len(queries) :])
         for record in records[: len(queries)]:
-            results.extend(builder.result(v) for v in components(record.value))
+            results.extend(Output(v, record.status) for v in components(record.value))
         program = builder.finish(results)
     checks = (*internal_checks, *builder.body[start_checks:])
     originals = dict(zip(graph.inputs, original, strict=True))

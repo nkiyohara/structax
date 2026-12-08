@@ -14,7 +14,6 @@ answer is a checked `stx.Result`.
 """
 
 from collections.abc import Mapping
-from copy import copy
 from dataclasses import dataclass, field, fields, replace
 from functools import reduce
 from math import isnan, log, pi, prod
@@ -29,7 +28,7 @@ from .answers import Diagnostics, Result, Status
 from .api import compute, factor
 from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error_metrics, column_norm, tolerance
-from .fields import Structured, array_leaves, static
+from .fields import Structured, array_leaves, copy_structure, static
 from .limits import Limits
 from .methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from .operators import (
@@ -124,7 +123,7 @@ def _validate_method(method):
 
 
 def _replace(model, **changes):
-    result = copy(model)
+    result = copy_structure(model)
     for name, value in changes.items():
         object.__setattr__(result, name, value)
     return result

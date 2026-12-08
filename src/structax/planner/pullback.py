@@ -95,6 +95,7 @@ class Reverse:
             inputs,
             properties=lambda op: infer(op, self.rules),
             default_dtype=self.graph.default_dtype,
+            check=self.graph.check,
         )
         with builder:
             scalars = []
@@ -132,7 +133,7 @@ class Reverse:
         primals = self.program.results[: self.count]
         if not builder.holes:
             return self._checked(finish_derivatives(builder, scalars, primals), varied, permissions)
-        output = Builder(inputs, default_dtype=self.graph.default_dtype)
+        output = Builder(inputs, default_dtype=self.graph.default_dtype, check=self.graph.check)
         with output:
             resolve = plan_asked(
                 self.graph,
@@ -180,7 +181,9 @@ class Reverse:
         kept = tuple(value for value in values if value in needed)
         # Status of a scalar may itself depend on varied data. Prelude outputs are
         # raw retained values; attach a constant OK status instead.
-        builder = Builder(program.inputs[:start], default_dtype=self.graph.default_dtype)
+        builder = Builder(
+            program.inputs[:start], default_dtype=self.graph.default_dtype, check=self.graph.check
+        )
         with builder:
             status = kernels.constant(value=0, dtype="int32")
         prelude = Program(

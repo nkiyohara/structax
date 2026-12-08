@@ -59,6 +59,7 @@ class Forward:
             inputs,
             properties=lambda op: infer(op, self.graph.rules),
             default_dtype=self.graph.default_dtype,
+            check=self.graph.check,
         )
 
     def _differential(self, goal, actuals, rule, directions):

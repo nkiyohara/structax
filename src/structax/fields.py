@@ -33,7 +33,7 @@ def is_structure(value) -> bool:
     return (
         value is None
         or isinstance(value, str)
-        or callable(value)
+        or (callable(value) and not isinstance(value, Structured))
         or type(value) in (bool, int, float, complex)
     )
 
@@ -86,6 +86,15 @@ class Structured:
     answers. Every other value is a leaf."""
 
 
+def copy_structure(node):
+    """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
+    result = copy(node)
+    result.__dict__.pop("_jax_literals", None)
+    result.__dict__.pop("_torch_literals", None)
+    result.__dict__.pop("_sharing", None)
+    return result
+
+
 def map_container(tree, visit):
     """Map (key, child) pairs, preserving sequences and returning a dict for mappings."""
     if isinstance(tree, Mapping):
@@ -103,7 +112,7 @@ def map_nodes(tree, update):
         node = update(tree)
         # A Stack carries whole storage arrays in a logical single-block node.
         # Walking that storage must not rerun single-block constructor checks.
-        result = copy(node)
+        result = copy_structure(node)
         for f in dataclass_fields(type(node)):
             if not f.metadata.get("static"):
                 object.__setattr__(result, f.name, map_nodes(getattr(node, f.name), update))
@@ -135,7 +144,7 @@ def map_leaves(tree, function, *, key_function=None, coordinate_function=None):
                     if value is not child:
                         changes[item.name] = value
             if changes:
-                node = copy(node)
+                node = copy_structure(node)
                 for name, value in changes.items():
                     object.__setattr__(node, name, value)
             return node
@@ -161,13 +170,15 @@ def array_leaves(tree) -> tuple[Any, ...]:
 
 def shared_leaves(leaves, indices=None):
     """Pack repeated array references once; an unpacked tree keeps its original sharing."""
-    if indices is None:
-        by_identity = {}
-        indices = tuple(by_identity.setdefault(id(v), len(by_identity)) for v in leaves)
-    distinct = {}
-    for index, value in zip(indices, leaves, strict=True):
-        distinct.setdefault(index, value)
-    return tuple(distinct.values()), indices
+    if indices is not None and len(indices) == len(leaves):
+        # Transforms can use the same placeholder for several distinct input slots.
+        # Preserve those slots only while every saved alias still refers to one leaf.
+        distinct = {}
+        if all(distinct.setdefault(i, v) is v for i, v in zip(indices, leaves, strict=True)):
+            return tuple(distinct.values()), indices
+    distinct = {id(value): value for value in leaves}
+    positions = {identity: i for i, identity in enumerate(distinct)}
+    return tuple(distinct.values()), tuple(positions[id(v)] for v in leaves)
 
 
 @dataclass(frozen=True, eq=False)

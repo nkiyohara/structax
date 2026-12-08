@@ -580,7 +580,7 @@ class JAX(Backend):
             literals = getattr(node, "_jax_literals", None)
 
             def encode(name, path, value):
-                static_leaf = is_structure(value) if literals is None else (name, path) in literals
+                static_leaf = is_structure(value) and (literals is None or (name, path) in literals)
                 return _Literal(value) if static_leaf else value
 
             children = tuple(
@@ -592,7 +592,9 @@ class JAX(Backend):
             )
             metadata = tuple(_Literal(getattr(node, name)) for name in static)
             if getattr(kind, "_preserve_sharing", False):
-                leaves, tree = jax.tree_util.tree_flatten(tuple(v for _, v in children))
+                leaves, tree = jax.tree_util.tree_flatten(
+                    tuple(v for _, v in children), is_leaf=lambda v: v is None
+                )
                 leaves, indices = shared_leaves(leaves, getattr(node, "_sharing", None))
                 children = tuple(
                     (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)

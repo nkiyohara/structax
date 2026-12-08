@@ -26,7 +26,6 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 
 import enum
 from collections.abc import Mapping
-from copy import copy
 from dataclasses import dataclass, fields
 from typing import Any, Generic, Literal, TypeVar
 
@@ -34,7 +33,7 @@ import numpy as np
 
 from .backends import backend_of, canonical_dtype
 from .errors import NumericalError
-from .fields import Structured, is_structure, map_container, static
+from .fields import Structured, copy_structure, is_structure, map_container, static
 
 Array = Any
 T = TypeVar("T")
@@ -352,7 +351,7 @@ def unwrap(tree, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto
     if isinstance(tree, Result):
         return unwrap(tree.unwrap(mode=mode), mode=mode)
     if isinstance(tree, Structured):
-        result = copy(tree)
+        result = copy_structure(tree)
         for field in fields(tree):
             if not field.metadata.get("static"):
                 object.__setattr__(result, field.name, unwrap(getattr(tree, field.name), mode=mode))

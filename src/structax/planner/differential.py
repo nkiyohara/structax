@@ -11,14 +11,13 @@ on them; `plan_asked` does that. `pullback` and `forward` both use this module, 
 neither depends on the other.
 """
 
-from copy import copy
 from dataclasses import fields, replace
 from inspect import signature
 from types import MappingProxyType
 
 from .. import kernels
 from ..errors import Unsupported
-from ..fields import array_leaves, map_nodes
+from ..fields import array_leaves, copy_structure, map_nodes
 from ..ir.trace import live, variation
 from ..operators import (
     Applied,
@@ -195,7 +194,7 @@ class Held:
             for f in fields(operator)
             if not f.metadata.get("static")
         }
-        result = copy(operator)
+        result = copy_structure(operator)
         for name, value in updates.items():
             object.__setattr__(result, name, value)
         return result
@@ -316,7 +315,7 @@ def varied_query(goal, args):
         while isinstance(node, Factored):
             node = node.original
         if isinstance(node, Operator) and node.properties:
-            node = copy(node)
+            node = copy_structure(node)
             object.__setattr__(node, "properties", frozenset())
         return node
 

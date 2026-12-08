@@ -6,6 +6,7 @@ from .. import checks, methods
 from ..answers import Status
 from ..errors import Unsupported
 from ..ir import ask, check, guard
+from ..ir.trace import current
 from ..methods import Method
 from ..operators import Inverse
 from ..properties import positive_definite
@@ -30,6 +31,8 @@ def sample_precision(a: Inverse, key: Any, count: int | None, method: Method | N
     precision = a.operand
     rhs = ask(sample(precision, key, count=count))
     result = ask(solve(precision, rhs, method=method))
+    if method is None and not current().check:
+        return as_original(result, working_precision(a))
     try:
         product = precision.matvec(result)
     except Unsupported:

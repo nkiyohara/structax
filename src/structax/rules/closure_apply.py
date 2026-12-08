@@ -8,6 +8,7 @@ from .. import kernels
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
 from ..ir import ask, check, guard, hold, verify
+from ..ir.trace import current
 from ..methods import Method
 from ..operators import (
     Block,
@@ -56,7 +57,7 @@ def original_action(a: Operator, vector: Array) -> Array:
 
         aligned = x.shape[1:] == vector.shape[1:]
         value = ask(apply(part, x), columns=aligned)
-        if isinstance(part, Inverse):
+        if isinstance(part, Inverse) and current().check:
             inner = part.operand
             restored = image(inner, value)
             error = backward_error(restored, value, x, inner.norm_bound())

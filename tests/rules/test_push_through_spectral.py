@@ -411,3 +411,77 @@ def test_shifted_thin_complex_spectrum_solve(backend):
     )
     _check(answers[0], np.linalg.solve(matrix, np.ones(5)))
     _check(answers[1], np.diag(np.linalg.inv(matrix)))
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("complex_", [False, True])
+def test_push_through_implicit_basis_norm(backend, check, complex_):
+    _, array = backend
+    rng = np.random.default_rng(5)
+    n, r = 8, 3
+    u = rng.normal(size=(n, r))
+    if complex_:
+        u = u + 1j * rng.normal(size=(n, r))
+    d = np.diag(np.arange(1.0, r + 1)).astype(u.dtype)
+    basis = stx.block(((stx.dense(array(u)) @ stx.inv(stx.dense(array(d))),),))
+    coefficient = stx.identity(n) + basis @ basis.H
+    assert coefficient.norm_bound() is None
+    b = rng.normal(size=(r, 2)).astype(u.dtype)
+    query = stx.inv(coefficient) @ basis @ array(b)
+    plan = stx.plan(query, check=check, limits=stx.Limits(form=r * r))
+    assert "apply_push_through" in plan.explain()
+    answer = plan(query)
+    v = u @ np.linalg.inv(d)
+    matrix = np.eye(n) + v @ v.conj().T
+    rhs = v @ b
+    _check(answer, np.linalg.solve(matrix, rhs))
+    if check:
+        denominator = np.linalg.norm(matrix, "fro") * np.linalg.norm(_host(answer.value), axis=0)
+        denominator += np.linalg.norm(rhs, axis=0)
+        np.testing.assert_allclose(
+            _host(answer.diagnostics.backward_error),
+            _host(answer.diagnostics.residual_norm) / denominator,
+            atol=0,
+        )
+    else:
+        assert np.isnan(_host(answer.diagnostics.backward_error)).all()
+        assert np.isnan(_host(answer.diagnostics.residual_norm)).all()
+        assert np.isnan(_host(answer.diagnostics.rhs_norm)).all()
+
+
+def test_checked_push_through_implicit_basis_vmap_grad():
+    design = jnp.asarray(np.random.default_rng(18).normal(size=(8, 3)))
+    diagonal = jnp.diag(jnp.array([0.7, 1.2, 1.8]))
+    rhs = jnp.array([1.1, -0.6, 0.3])
+
+    def solve(scale):
+        basis = stx.block(((stx.dense(design * scale) @ stx.inv(stx.dense(diagonal)),),))
+        query = stx.inv(stx.identity(8) + basis @ basis.H) @ basis @ rhs
+        return stx.compute(query, limits=stx.Limits(form=9)).value.sum()
+
+    def reference(scale):
+        u = (design * scale) @ jnp.linalg.inv(diagonal)
+        return jnp.linalg.solve(jnp.eye(8) + u @ u.T, u @ rhs).sum()
+
+    scales = jnp.array([0.6, 1.4])
+    actual = jax.jit(jax.vmap(jax.value_and_grad(solve)))(scales)
+    expected = jax.vmap(jax.value_and_grad(reference))(scales)
+    np.testing.assert_allclose(actual, expected, rtol=2e-12, atol=2e-12)
+
+
+def test_push_through_large_float32_core_norm(backend):
+    _, array = backend
+    u = np.float32(1e10) * np.eye(5, 1, dtype=np.float32)
+    # The inverse makes the structural bound unknown even though it acts as one.
+    unit = stx.dense(array(np.ones((1, 1), dtype=u.dtype)))
+    basis = stx.block(((stx.dense(array(u)) @ stx.inv(unit),),))
+    coefficient = stx.identity(5, dtype=u.dtype) + basis @ basis.H
+    assert coefficient.norm_bound() is None
+    query = stx.inv(coefficient) @ basis @ array(np.ones(1, dtype=u.dtype))
+    plan = stx.plan(query, limits=stx.Limits(form=1))
+    assert "apply_push_through" in plan.explain()
+    answer = plan(query)
+    value = _host(answer.unwrap())
+    assert value.dtype == np.float32
+    np.testing.assert_allclose(value, u[:, 0].astype(float) / (1 + 1e20), rtol=2e-6)
+    assert np.isfinite(_host(answer.diagnostics.backward_error))
