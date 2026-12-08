@@ -1,6 +1,7 @@
 module
 
 public import Structax.Hierarchical
+public import Mathlib.Data.Matrix.ColumnRowPartitioned
 
 public section
 
@@ -125,3 +126,49 @@ theorem Structax.HierarchicalSelected.nested_solve
   rw [← Structax.HierarchicalSelected.nested_factor A U V hA hS,
     Matrix.mulVec_mulVec, Matrix.mul_nonsing_inv _ ((A + U * V).isUnit_iff_isUnit_det.mp hB),
     Matrix.one_mulVec]
+
+section HODLRSum
+
+variable {𝕜 l r p q : Type*} [CommRing 𝕜] [StarRing 𝕜]
+variable [Fintype p] [Fintype q]
+
+/-- Concatenating weighted column factors adds two low-rank blocks exactly. -/
+lemma Structax.HierarchicalSelected.concatenate_factors
+    (U₁ : Matrix l p 𝕜) (V₁ : Matrix r p 𝕜)
+    (U₂ : Matrix l q 𝕜) (V₂ : Matrix r q 𝕜) (w₁ w₂ : 𝕜) :
+    Matrix.fromCols (w₁ • U₁) (w₂ • U₂) * (Matrix.fromCols V₁ V₂)ᴴ =
+      w₁ • (U₁ * V₁ᴴ) + w₂ • (U₂ * V₂ᴴ) := by
+  rw [Matrix.conjTranspose_fromCols_eq_fromRows_conjTranspose,
+    Matrix.fromCols_mul_fromRows, Matrix.smul_mul, Matrix.smul_mul]
+
+/-- Real weights retain the implicit adjoint lower block after concatenation. -/
+lemma Structax.HierarchicalSelected.concatenate_adjoint
+    (U₁ : Matrix l p 𝕜) (V₁ : Matrix r p 𝕜)
+    (U₂ : Matrix l q 𝕜) (V₂ : Matrix r q 𝕜) (w₁ w₂ : 𝕜)
+    (hw₁ : star w₁ = w₁) (hw₂ : star w₂ = w₂) :
+    (Matrix.fromCols (w₁ • U₁) (w₂ • U₂) * (Matrix.fromCols V₁ V₂)ᴴ)ᴴ =
+      w₁ • (V₁ * U₁ᴴ) + w₂ • (V₂ * U₂ᴴ) := by
+  rw [Structax.HierarchicalSelected.concatenate_factors]
+  simp [Matrix.conjTranspose_smul, hw₁, hw₂]
+
+variable {s t : Type*} [Fintype s] [Fintype t]
+
+/-- Matching hierarchical partitions add leaf blocks and concatenate sibling
+factors; the identity applies recursively at every node, with arbitrary ranks. -/
+theorem Structax.HierarchicalSelected.hodlr_sum
+    (D₁ D₂ : Matrix l l 𝕜) (E₁ E₂ : Matrix r r 𝕜)
+    (U₁ : Matrix l p 𝕜) (V₁ : Matrix r p 𝕜)
+    (U₂ : Matrix l q 𝕜) (V₂ : Matrix r q 𝕜)
+    (X₁ : Matrix r s 𝕜) (Y₁ : Matrix l s 𝕜)
+    (X₂ : Matrix r t 𝕜) (Y₂ : Matrix l t 𝕜) (w₁ w₂ : 𝕜) :
+    w₁ • Matrix.fromBlocks D₁ (U₁ * V₁ᴴ) (X₁ * Y₁ᴴ) E₁ +
+      w₂ • Matrix.fromBlocks D₂ (U₂ * V₂ᴴ) (X₂ * Y₂ᴴ) E₂ =
+    Matrix.fromBlocks (w₁ • D₁ + w₂ • D₂)
+      (Matrix.fromCols (w₁ • U₁) (w₂ • U₂) * (Matrix.fromCols V₁ V₂)ᴴ)
+      (Matrix.fromCols (w₁ • X₁) (w₂ • X₂) * (Matrix.fromCols Y₁ Y₂)ᴴ)
+      (w₁ • E₁ + w₂ • E₂) := by
+  rw [Structax.HierarchicalSelected.concatenate_factors,
+    Structax.HierarchicalSelected.concatenate_factors]
+  ext (i | i) (j | j) <;> rfl
+
+end HODLRSum

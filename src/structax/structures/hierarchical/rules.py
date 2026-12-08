@@ -8,15 +8,15 @@ from ... import kernels as k
 from ...fields import literal_one
 from ...ir import ask
 from ...operators import Array, Diagonal, Identity, Inverse, Operator, Product, Sum, inv, same
-from ...properties import hermitian, positive_definite
+from ...properties import hermitian, positive_definite, symmetric
 from ...queries import Apply, Diag, Query, SLogDet, Trace, diagonal
 from ...rules import shapes
 from ...rules.core import factorization, properties_of, reduction
 from ...rules.forwarding import forward_query
+from .algorithms import add_hodlr, selected_general_hss, selected_hodlr, selected_hss
 from .algorithms import hodlr_cholesky as _hodlr_cholesky
 from .algorithms import hss_cholesky as _hss_cholesky
 from .algorithms import hss_nested_inverse as _hss_ulv
-from .algorithms import selected_general_hss, selected_hodlr, selected_hss
 from .algorithms import slogdet_hodlr_root as _slogdet_hodlr_root
 from .algorithms import slogdet_hss_root as _slogdet_hss_root
 from .algorithms import slogdet_hss_ulv as _slogdet_hss_ulv
@@ -205,6 +205,45 @@ def _diagonal_sum(a, kind):
     )
 
 
+def _hodlr_sum(a):
+    trees = tuple(t for t in a.terms if isinstance(t, HODLR))
+    return (
+        len(trees) >= 2
+        and all(isinstance(t, (HODLR, Diagonal, Identity)) for t in a.terms)
+        and all(
+            tuple(d.shape[0] for d in t.diagonal_blocks)
+            == tuple(d.shape[0] for d in trees[0].diagonal_blocks)
+            and len(t.off_diagonal) == len(trees[0].off_diagonal)
+            for t in trees[1:]
+        )
+    )
+
+
+@factorization(
+    shapes.leaf,
+    where=_hodlr_sum,
+    proof="Structax.HierarchicalSelected.hodlr_sum",
+)
+def sum_hodlr(a: Sum) -> Operator:
+    """Combine matching HODLR partitions, including any diagonal shifts."""
+    trees, weights, shifts, shift_weights = [], [], [], []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        if isinstance(term, HODLR):
+            trees.append(term)
+            weights.append(weight)
+        else:
+            shifts.append(term)
+            shift_weights.append(weight)
+    props = properties_of(a)
+    if all(symmetric in properties_of(t) for t in a.terms):
+        props = props | {symmetric}
+    tree = replace(add_hodlr(trees, weights, a.dtype), properties=props)
+    if shifts:
+        combined = Sum((1, *shift_weights), (tree, *shifts), properties=props)
+        return _shifted_hierarchy(combined, HODLR)
+    return tree
+
+
 def _shifted_hierarchy(a, kind):
     base = next(t for t in a.terms if isinstance(t, kind))
     weight = a.weights[a.terms.index(base)]
@@ -286,18 +325,20 @@ def sum_hss_diagonal(a: Sum) -> Operator:
 
 @factorization(
     (shapes.solvable, shapes.root, shapes.congruence),
-    where=lambda a: _diagonal_sum(a, HODLR) or _diagonal_sum(a, HSS),
+    where=lambda a: _hodlr_sum(a) or _diagonal_sum(a, HODLR) or _diagonal_sum(a, HSS),
     forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
     proof="Structax.Structured.through_combined_leaf",
 )
 def shifted_hierarchy_form(a: Sum, forms: Any) -> Operator:
-    """A hierarchy with an absorbed diagonal shift inherits the hierarchy's exact forms."""
+    """A combined hierarchy inherits the hierarchy's exact forms."""
     return forms[0]
 
 
 def _shifted_hierarchy_request(a):
     subject = a.operand if isinstance(a, Inverse) else a
-    if isinstance(subject, Sum) and (_diagonal_sum(subject, HODLR) or _diagonal_sum(subject, HSS)):
+    if isinstance(subject, Sum) and (
+        _hodlr_sum(subject) or _diagonal_sum(subject, HODLR) or _diagonal_sum(subject, HSS)
+    ):
         return (shapes.Request(subject, shapes.leaf),)
     return ()
 
@@ -310,12 +351,13 @@ def _shifted_hierarchy_request(a):
     proof="Structax.Closure.through_a_form",
 )
 def through_shifted_hierarchy(query: Query, forms: Any) -> Any:
-    """Evaluate a query on the hierarchy after absorbing its diagonal shift."""
+    """Evaluate a query after combining compatible hierarchical terms and diagonal shifts."""
     form = inv(forms[0]) if isinstance(query.operator, Inverse) else forms[0]
     return forward_query(query, form)
 
 
 rules = (
+    sum_hodlr,
     through_shifted_hierarchy,
     sum_hodlr_diagonal,
     sum_hss_diagonal,

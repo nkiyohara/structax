@@ -17,8 +17,17 @@ from ...kernels.toeplitz import (
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
-from ...operators import Array, Identity, Inverse, Product, Sum, Toeplitz, ToeplitzLevinson
-from ...properties import assume, hermitian, positive_definite
+from ...operators import (
+    Array,
+    Hadamard,
+    Identity,
+    Inverse,
+    Product,
+    Sum,
+    Toeplitz,
+    ToeplitzLevinson,
+)
+from ...properties import assume, hermitian, positive_definite, positive_semidefinite, symmetric
 from ...queries import (
     Apply,
     Diag,
@@ -33,9 +42,9 @@ from ...queries import (
     sample,
     solve,
 )
-from ...rules.core import properties_of, reduction, rewrite
+from ...rules.core import fact, properties_of, reduction, rewrite
 from .algorithms import CirculantEmbedding, from_spectrum, toeplitz_coordinates
-from .operators import BCCB, BTTB, BlockToeplitz
+from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
 
 _GS = "I. Gohberg and A. Semencul, Matematicheskie Issledovaniya 7 (1972), 201–223"
 _DURBIN = (
@@ -374,7 +383,119 @@ def multiply_bccb(a: Product):
     )
 
 
+def _hadamard_grid(a):
+    left, right = a.left, a.right
+    return (
+        type(left) is type(right)
+        and isinstance(left, (BCCB, BTTB, BlockToeplitz))
+        and left.grid == right.grid
+        and left.shape == right.shape
+    )
+
+
+def _hadamard_toeplitz(a):
+    return isinstance(a.left, Toeplitz) and isinstance(a.right, Toeplitz)
+
+
+def _hadamard_closed(a):
+    return _hadamard_toeplitz(a) or _hadamard_grid(a)
+
+
+@fact(
+    hermitian,
+    when=hermitian,
+    where=_hadamard_closed,
+    proof="Matrix.IsHermitian.hadamard",
+)
+def hermitian_hadamard_toeplitz(a: Hadamard):
+    """Entrywise products of Hermitian lag matrices remain Hermitian."""
+    return a.left, a.right
+
+
+@fact(
+    symmetric,
+    when=symmetric,
+    where=_hadamard_closed,
+    proof="Structax.BlockToeplitz.hadamard_symmetric",
+)
+def symmetric_hadamard_toeplitz(a: Hadamard):
+    """Entrywise products of symmetric lag matrices remain symmetric."""
+    return a.left, a.right
+
+
+@fact(
+    positive_definite,
+    when=positive_definite,
+    where=_hadamard_closed,
+    proof="Structax.BlockToeplitz.hadamard_posDef",
+)
+def positive_hadamard_toeplitz(a: Hadamard):
+    """The Schur product of two positive definite matrices is positive definite."""
+    return a.left, a.right
+
+
+@fact(
+    positive_semidefinite,
+    when=positive_semidefinite,
+    where=_hadamard_closed,
+    proof="Structax.BlockToeplitz.hadamard_posSemidef",
+)
+def semidefinite_hadamard_toeplitz(a: Hadamard):
+    """The Schur product of two positive semidefinite matrices is positive semidefinite."""
+    return a.left, a.right
+
+
+@rewrite(where=_hadamard_toeplitz, proof="Structax.BlockToeplitz.hadamard_toeplitz")
+def hadamard_toeplitz(a: Hadamard):
+    """Multiply the oriented first columns and rows without forming either matrix."""
+    lc, lr = toeplitz_coordinates(a.left)
+    rc, rr = toeplitz_coordinates(a.right)
+    yield assume(Toeplitz(lc * rc, lr * rr, a.left.n), *properties_of(a))
+
+
+def _oriented_coordinates(a):
+    values = a.coordinates()
+    if a.orientation in ("transpose", "adjoint"):
+        for axis in range(len(a.grid)):
+            if isinstance(a, BCCB):
+                # Modular negation fixes lag zero and reverses the remaining lags.
+                values = k.moveaxis(values, source=axis, destination=0)
+                values = k.concatenate((values[:1], k.flip(values[1:])))
+                values = k.moveaxis(values, source=0, destination=axis)
+            else:
+                values = k.flip(values, axis=axis)
+        values = k.moveaxis(values, source=-1, destination=-2)
+    if a.orientation in ("adjoint", "conjugate"):
+        values = k.conj(values)
+    return values
+
+
+@rewrite(where=_hadamard_grid, proof="Structax.BlockToeplitz.hadamard_lags")
+def hadamard_grid(a: Hadamard):
+    """Matching signed or periodic lag grids close under entrywise products."""
+    left = a.left
+    values = _oriented_coordinates(left) * _oriented_coordinates(a.right)
+    if isinstance(left, BlockToeplitz):
+        n = left.grid[0]
+        column = values[n - 1 :]
+        row = k.concatenate((column[:1], k.flip(values[: n - 1])))
+        result = BlockToeplitz(column, row)
+    elif isinstance(left, BlockCirculant):
+        result = BlockCirculant(values)
+    elif isinstance(left, BCCB):
+        result = BCCB(k.reshape(values, shape=left.grid))
+    else:
+        result = BTTB(k.reshape(values, shape=left.kernel.shape), left.grid)
+    yield assume(result, *properties_of(a))
+
+
 rules = (
+    hadamard_toeplitz,
+    hadamard_grid,
+    hermitian_hadamard_toeplitz,
+    symmetric_hadamard_toeplitz,
+    positive_hadamard_toeplitz,
+    semidefinite_hadamard_toeplitz,
     diagonal_inverse_toeplitz,
     trace_inverse_toeplitz,
     sample_toeplitz,
