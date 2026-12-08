@@ -566,8 +566,7 @@ class LinearGaussianSSM(Structured):
         object.__setattr__(model, "_time_status", status)
         return model
 
-    def _arrays(self, length):
-        xp = array_namespace(self.transitions)
+    def _unbroadcast(self, length):
         values = []
         for a, transition in (
             (self.transitions, True),
@@ -577,47 +576,72 @@ class LinearGaussianSSM(Structured):
         ):
             size = length - 1 if transition else length
             if a.ndim == 2:
-                a = xp.broadcast_to(a, (size, *a.shape))
+                values.append(a)
             elif transition and a.shape[0] == length:
-                a = a[1:]
+                values.append(a[1:])
             elif a.shape[0] != size:
                 raise ValueError("model time axes must match the observation length")
-            values.append(a)
+            else:
+                values.append(a)
         return tuple(values)
+
+    def _arrays(self, length):
+        xp = array_namespace(self.transitions)
+        f, q, h, r = self._unbroadcast(length)
+        return tuple(
+            xp.broadcast_to(a, (size, *a.shape)) if a.ndim == 2 else a
+            for a, size in ((f, length - 1), (q, length - 1), (h, length), (r, length))
+        )
 
     def _prepare(self, y, mask):
         xp = array_namespace(self.transitions)
         y = _field_array(xp, y, self.transitions)
         if y.ndim != 2 or y.shape[0] < 1 or y.shape[1] != self.observation_matrices.shape[-2]:
             raise ValueError("observations must have shape (T,m), with T positive")
-        f, q, h, r = self._arrays(y.shape[0])
-        if mask is None:
+        length = y.shape[0]
+        f_raw, q_raw, h_raw, r_raw = self._unbroadcast(length)
+        has_mask = mask is not None
+        if not has_mask:
             mask = xp.ones_like(y, dtype=xp.bool)
         else:
             mask = _asarray(xp, mask, y)
-            if mask.dtype != xp.bool or mask.shape not in ((y.shape[0],), y.shape):
+            if mask.dtype != xp.bool or mask.shape not in ((length,), y.shape):
                 raise ValueError("mask must be boolean with shape (T,) or (T,m)")
             if mask.ndim == 1:
                 mask = xp.broadcast_to(mask[:, None], y.shape)
         status = self._time_status
-        for a in (q, r, self.initial_covariance):
-            if a.shape[0]:
+        for a, active in (
+            (q_raw, length > 1),
+            (r_raw, True),
+            (self.initial_covariance, True),
+        ):
+            if active and a.shape[0]:
                 status = xp.maximum(status, xp.max(pd_status(a)))
         finite = (
-            xp.all(xp.isfinite(f))
-            & xp.all(xp.isfinite(h))
+            (xp.all(xp.isfinite(f_raw)) if length > 1 else True)
+            & xp.all(xp.isfinite(h_raw))
             & xp.all(xp.isfinite(self.initial_mean))
-            & xp.all(xp.isfinite(xp.where(mask, y, 0)))
+            & xp.all(xp.isfinite(xp.where(mask, y, 0) if has_mask else y))
         )
         status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
-        # Missing coordinates become independent unit-variance dummy variables.
-        # Their determinant is one and their density dimension is excluded below.
-        y = xp.where(mask, y, 0)
-        h = xp.where(mask[..., None], h, 0)
-        r = (
-            xp.where(mask[..., :, None] & mask[..., None, :], r, 0)
-            + _eye(r) * xp.astype(~mask, r.dtype)[..., None, :]
+        f, q, h, r = (
+            xp.broadcast_to(a, (size, *a.shape)) if a.ndim == 2 else a
+            for a, size in (
+                (f_raw, length - 1),
+                (q_raw, length - 1),
+                (h_raw, length),
+                (r_raw, length),
+            )
         )
+        if has_mask:
+            # Missing coordinates become independent unit-variance dummy variables.
+            # Their determinant is one and their density dimension is excluded below.
+            y = xp.where(mask, y, 0)
+            h = xp.where(mask[..., None], h, 0)
+            r = (
+                xp.where(mask[..., :, None] & mask[..., None, :], r, 0)
+                + _eye(r) * xp.astype(~mask, r.dtype)[..., None, :]
+            )
         # Invalid models retain their status; safe operands prevent eager LAPACK
         # exceptions. These placeholders can never escape as a successful value.
         good = status == 0
