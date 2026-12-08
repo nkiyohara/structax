@@ -279,3 +279,21 @@ def test_diagonal_schur_and_compatible_solve_without_formation(backend):
         stx.compatible_solve(a, array(np.array([0.0, 4.0, 6.0])), kernel=basis), limits=strict
     )
     np.testing.assert_allclose(solution.unwrap(), [0.0, 2.0, -2.0])
+
+
+def test_direct_optional_residual_preserves_rhs_compatibility(backend, monkeypatch):
+    from structax import checks
+
+    _, arr = backend
+    a = stx.diag(arr(np.array([0, 2, 3], np.float32)), stx.hermitian)
+    n = stx.dense(arr(np.array([[1], [0], [0]], np.float32)))
+    b = arr(np.array([[0, 1], [4, 4], [6, 6]], np.float32))
+    query = stx.compatible_solve(a, b, kernel=n)
+
+    def unexpected_residual(*args):
+        pytest.fail("a direct unchecked solve requested its optional backward error")
+
+    monkeypatch.setattr(checks, "backward_error", unexpected_residual)
+    result = stx.compute(query, check=False)
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.VIOLATED])
+    np.testing.assert_allclose(result.value[:, 0], [0, 2, 2])

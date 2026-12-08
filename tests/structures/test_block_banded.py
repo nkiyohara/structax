@@ -847,3 +847,28 @@ def test_sample_jax_differentiates_the_root_with_the_same_key_smoke(inverse):
 @pytest.mark.parametrize(*representative_cases(("backend", ("numpy", "jax"))))
 def test_bordered_block_banded_solve_and_determinant_smoke(backend):
     test_bordered_block_banded_solve_and_determinant(backend)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_cyclic_reduction_optional_residual_and_pivots(backend):
+    if backend == "torch":
+        array = pytest.importorskip("torch").as_tensor
+    else:
+        array = jnp.asarray if backend == "jax" else np.asarray
+    with use_backend(backend):
+        diagonal = array(np.array([1, 1e-5], np.float32))[:, None, None]
+        off = array(np.ones((1, 1, 1), np.float32))
+        op = block_tridiagonal(diagonal, off, upper=off)
+        rhs = array(np.array([[0.3, 0], [1.2, 0]], np.float32))
+        strict = stx.solve(op, rhs, method=CyclicReduction(rtol=0))
+        unchecked = stx.compute(strict, check=False)
+        assert np.asarray(unchecked.ok).all()
+        assert np.isnan(np.asarray(unchecked.diagnostics.backward_error)).all()
+        np.testing.assert_array_equal(
+            stx.compute(strict).status, [stx.Status.NOT_CONVERGED, stx.Status.OK]
+        )
+        loose = stx.solve(op, rhs, method=CyclicReduction(rtol=0.1))
+        np.testing.assert_array_equal(stx.compute(loose).unwrap(), unchecked.value)
+        zero_pivot = block_tridiagonal(0 * diagonal, off, upper=off)
+        query = stx.solve(zero_pivot, rhs, method=CyclicReduction())
+        assert (np.asarray(stx.compute(query, check=False).status) == stx.Status.UNRESOLVED).all()
