@@ -11,7 +11,7 @@ from scipy.linalg import block_diag, expm
 from support.cases import representative_cases
 
 import structax as sx
-from structax.backends import by_name, canonical_dtype, use_backend
+from structax.backends import backend_of, by_name, canonical_dtype, use_backend
 from structax.backends.kron_multi import register_kron_multi
 from structax.operators import Inverse
 from structax.queries import Matrix
@@ -255,6 +255,55 @@ def test_torch_implicit_derivative(product):
         matrix = matrix + 0.9 * torch.kron(torch.kron(eye, eye), a)
     expected = torch.autograd.grad(torch.linalg.solve(matrix, rhs).sum(), a)[0]
     np.testing.assert_allclose(grad, expected, atol=2e-12, rtol=2e-12)
+
+
+@pytest.mark.parametrize("product", (False, True))
+def test_triangular_mixed_shift_dtype(backend, product):
+    axis = backend(np.eye(2, dtype=np.float32))
+    rhs = backend(np.ones(4, dtype=np.float32))
+    shift = backend(np.array(0.7, dtype=np.float64))
+    result, valid = backend_of(rhs).kernels["kron_multi_triangular"](
+        rhs, shift, axis, axis, product=product
+    )
+    assert result.dtype == rhs.dtype
+    assert valid
+    np.testing.assert_allclose(result, 1 / (1.7 if product else 2.7), rtol=1e-6)
+
+
+@pytest.mark.parametrize("product", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "float64", "complex64", "complex128"))
+@pytest.mark.parametrize("matrix_rhs", (False, True))
+def test_torch_triangular_vmap_derivatives(product, dtype, matrix_rhs):
+    torch = pytest.importorskip("torch")
+    backend = by_name("torch")
+    register_kron_multi(backend, canonical_dtype)
+    dtype = getattr(torch, dtype)
+    axis = torch.tensor([[1.2, 0.3], [0.0, 0.8]], dtype=dtype)
+    if dtype.is_complex:
+        axis = axis * (1 + 0.2j)
+    eye = torch.eye(2, dtype=dtype)
+    matrix = (
+        torch.kron(axis, axis) if product else torch.kron(axis, eye) + torch.kron(eye, axis)
+    ) + 0.7 * torch.eye(4, dtype=dtype)
+    shape = (3, 4, 2) if matrix_rhs else (3, 4)
+    rhs = torch.arange(prod(shape), dtype=torch.float64).reshape(shape).to(dtype) / 10
+    rhs.requires_grad_()
+
+    def solve(rhs):
+        return backend.kernels["kron_multi_triangular"](rhs, 0.7, axis, axis, product=product)
+
+    actual, valid = torch.func.vmap(solve)(rhs)
+    reference = torch.func.vmap(lambda b: torch.linalg.solve(matrix, b))
+    expected = reference(rhs)
+    assert torch.all(valid)
+    torch.testing.assert_close(actual, expected)
+    direction = torch.ones_like(rhs)
+    tangent = torch.func.jvp(lambda b: torch.func.vmap(solve)(b)[0], (rhs,), (direction,))[1]
+    expected_tangent = torch.func.jvp(reference, (rhs,), (direction,))[1]
+    torch.testing.assert_close(tangent, expected_tangent)
+    gradient = torch.autograd.grad(actual.abs().square().sum(), rhs)[0]
+    expected_gradient = torch.autograd.grad(expected.abs().square().sum(), rhs)[0]
+    torch.testing.assert_close(gradient, expected_gradient)
 
 
 def test_checked_exponential_inverse_integration():

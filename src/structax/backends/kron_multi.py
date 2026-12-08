@@ -49,12 +49,12 @@ def register_kron_multi(backend, dtype_of):
                     positions = i + (columns - j) * stride
                     row = k.where(columns > j, t[j], 0)
                     residual = residual - k.matmul(row, k.gather(x, positions))
-            entry = residual / safe[i]
+            entry = k.astype(residual / safe[i], dtype=dtype)
             if backend.name == "jax":
                 return x.at[i].set(entry)
-            x = x.clone() if backend.name == "torch" else x.copy()
-            x[i] = entry
-            return x
+            # Under Torch vmap, entry can be batched while the initial zeros are not.
+            entry = k.reshape(entry, shape=(1, *x.shape[1:]))
+            return k.concatenate((x[:i], entry, x[i + 1 :]))
 
         if backend.name == "jax":
             from jax.lax import fori_loop

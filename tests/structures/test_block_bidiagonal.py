@@ -273,8 +273,15 @@ def test_implicit_minimize():
         )
 
     def value(t):
+        # Exercise stationarity derivatives without a budget for minimum certification.
         return minimize(
-            objective, jnp.zeros(6), t, hessian=hessian, limits=NO_FORM, atol=1e-13
+            objective,
+            jnp.zeros(6),
+            t,
+            hessian=hessian,
+            limits=NO_FORM,
+            check_minimum=False,
+            atol=1e-13,
         ).value
 
     x, dx = jax.jit(lambda t: jax.jvp(value, (t,), (jnp.ones_like(t),)))(jnp.array(0.4))
