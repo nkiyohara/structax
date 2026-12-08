@@ -1,53 +1,159 @@
+<!-- generated-from: notebooks/laplace_uncertainty.py -->
+
 # Add Laplace uncertainty to a trained network
 
-The Laplace approximation turns a trained network into a Gaussian posterior over its
-weights, centered at the trained weights θ\* with precision
+<div class="notebook-actions" markdown>
+
+[Open in Colab](https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/laplace_uncertainty.ipynb){ .md-button .md-button--primary .notebook-colab target="_blank" rel="noopener" }
+[Download .ipynb](https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/laplace_uncertainty.ipynb){ .md-button .notebook-download download="laplace_uncertainty.ipynb" }
+
+</div>
+
+A trained network gives one answer at every input, with no sign of how much to trust
+it. Away from its training data it extrapolates just as confidently as it
+interpolates. The **Laplace approximation** fixes that after training, without
+changing the weights: it replaces the single trained weight vector $\theta^*$ by a
+Gaussian centred there, whose precision is the curvature of the training loss.
+Directions in weight space that the data pin down get a small variance; directions
+the data do not constrain keep the prior's.
+
+For a Gaussian likelihood with noise $\sigma$ and a Gaussian prior with precision
+$\lambda$, the generalized Gauss–Newton curvature gives the precision
 
 $$
 H = \lambda I + G G^{\mathsf T}, \qquad
-G = \tfrac{1}{\sigma} \big[\, \nabla_\theta f(x_1; \theta^*) \;\cdots\; \nabla_\theta f(x_m; \theta^*) \,\big],
+G = \tfrac{1}{\sigma} \big[\, \nabla_\theta f(x_1; \theta^*) \;\cdots\;
+  \nabla_\theta f(x_m; \theta^*) \,\big],
 $$
 
-the generalized Gauss–Newton curvature of a Gaussian likelihood with noise σ, plus a
-Gaussian prior with precision λ. H is p × p for p weights, but G has only one column per
-data point, so Structax works with an m × m core, through the Woodbury identity and the
-matrix determinant lemma, and never forms H. Three things come from it:
+one column of $G$ per training point. Three things come from it:
 
 - **The prior precision.** The Laplace evidence is, up to a constant,
-  −L(θ\*) − λ‖θ\*‖²/2 + (p/2) log λ − ½ log det H. It is stationary where
-  p/λ = ‖θ\*‖² + tr(H⁻¹), and MacKay's update λ ← (p − λ tr(H⁻¹)) / ‖θ\*‖² finds that
-  point in a few steps. The update tunes λ on this post-hoc evidence with θ\* and G held
-  fixed, without retraining the weights for each λ. tr(H⁻¹) is the derivative of log det H in λ, so it comes from
+  $-L(\theta^*) - \tfrac{\lambda}{2}\lVert\theta^*\rVert^2 + \tfrac{p}{2}\log\lambda
+  - \tfrac12 \log\det H$. It is stationary where
+  $p/\lambda = \lVert\theta^*\rVert^2 + \operatorname{tr}(H^{-1})$, and MacKay's update
+  $\lambda \leftarrow (p - \lambda \operatorname{tr}(H^{-1})) / \lVert\theta^*\rVert^2$
+  finds that point in a few steps, with $\theta^*$ and $G$ held fixed. Since
+  $\operatorname{tr}(H^{-1}) = \partial_\lambda \log\det H$, the trace is simply
   `jax.grad` or `torch.autograd` of `stx.logdet`.
-- **The variance of each weight**, the diagonal of H⁻¹.
-- **The predictive spread** at new points x: g(x)ᵀ H⁻¹ g(x) + σ², with
-  g(x) = ∇θ f(x; θ\*).
+- **The variance of each weight**, the diagonal of $H^{-1}$.
+- **The predictive spread** at a new input $x$: $g(x)^{\mathsf T} H^{-1} g(x) + \sigma^2$,
+  with $g(x) = \nabla_\theta f(x; \theta^*)$.
 
-**You will use:** `stx.diag` and `stx.low_rank` with a promise, the derivative of
-`stx.logdet`, and `stx.diagonal(stx.inv(H))` with `stx.solve` in one `stx.compute`.
+**Why structure matters.** $H$ is $p \times p$ for $p$ weights: $10^{12}$ entries
+for a network with a million. But it is a diagonal plus a rank-$m$ term, with $m$
+the number of training points. Structax answers every query through the
+$m \times m$ core $I + G^{\mathsf T} (\lambda I)^{-1} G$, with the Woodbury identity
+and the matrix determinant lemma, and never forms $H$.
 
-λ is differentiated, so the prior is written `stx.diag(full(p, λ), stx.positive_definite)`.
-The promise sits on the diagonal, where the determinant lemma needs it; a traced
-`λ * stx.identity(p)` carries no promise, and its log determinant would be refused.
+**Hardware:** CPU. A GPU is optional, for larger networks or datasets.
+
+**You will use:** [`stx.diag` and `stx.low_rank`](../reference/operators.md) with
+the [`stx.positive_definite`](../reference/properties.md) promise, the derivative
+of [`stx.logdet`](../reference/queries.md), and `stx.diagonal(stx.inv(H))` with
+`stx.solve` in one `stx.compute`.
+
+## The data
+
+Sixty-four noisy samples of $\sin x$ on $[-3, 3]$, with noise $\sigma = 0.1$, shared
+by every framework. The network will be asked about $x = 0$ and $x = 2$, inside the
+data, and $x = 6$, well outside it.
+
+```python
+import numpy as np
+
+import structax as stx
+
+rng = np.random.default_rng(0)
+sigma = 0.1
+x_data = rng.uniform(-3, 3, (64, 1))
+y_data = np.sin(x_data[:, 0]) + sigma * rng.standard_normal(64)
+x_new_data = np.array([[0.0], [2.0], [6.0]])
+```
+
+## The plan Structax makes
+
+The networks below have $p = 321$ weights, and $m = 64$. A stand-in with those
+shapes shows the plan for the weight variances and the predictive solves before any
+training:
+
+```python
+p, m = 321, 64
+H = stx.diag(np.ones(p), stx.positive_definite) + stx.low_rank(np.zeros((p, m)))
+queries = (stx.diagonal(stx.inv(H)), stx.solve(H, np.zeros((p, 3))))
+print(stx.explain(queries, names={H: "H"}, brief=True))
+```
+
+```text
+diagonal(inv(H))
+  woodbury  (inv(H))  [update H.terms[1]]
+    diagonal_sum  (inv(H))
+      diagonal_inverse_diagonal  (inv(H.terms[0]))
+        diagonal_stored  (H.terms[0])
+      diagonal_outer  (within inv(H))
+        diagonal_thin_product  (within inv(H))
+          through_a_form  (within inv(H))
+            cholesky  (within inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
+              form_matrix  (within inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
+                apply_sum  (within inv(H))
+                  apply_leaf  (within inv(H))
+                  apply_product  (within inv(H))
+                    apply_leaf  (H.terms[1].factors[0])
+                    solve_diagonal  (H.terms[0])
+                    apply_leaf  (H.terms[1].factors[1])
+            apply_product  (within inv(H))
+              solve_triangular  (within inv(H))
+              solve_triangular  (within inv(H))
+solve(H, y)
+  woodbury  (H)  [update H.terms[1]]
+    apply_sum  (H)
+      solve_diagonal  (H.terms[0])
+      apply_product  (within H)
+        apply_leaf  (H.terms[1].factors[1])
+        through_a_form  (within H)
+          cholesky  (within H)  [shared]
+          apply_product  (within H)
+            solve_triangular  (within H)
+            solve_triangular  (within H)
+        apply_leaf  (H.terms[1].factors[0])
+```
+
+Both queries go through `woodbury`, with **one** Cholesky factorization of the
+$64 \times 64$ core, `[shared by diagonal(inv(H)), solve(H, y)]`, and diagonal
+solves (`solve_diagonal`) with $\lambda I$. `diagonal_thin_product` reads the
+diagonal of $H^{-1}$ from thin factors, never from $H^{-1}$ itself. Nothing in the
+plan has $p^2$ entries, so the same code runs on a network with many more weights,
+as long as $m$ stays moderate.
+
+λ is differentiated below, so the prior is written
+`stx.diag(full(p, λ), stx.positive_definite)`. The promise sits on the diagonal,
+where the determinant lemma needs it; a traced `λ * stx.identity(p)` carries no
+promise, and its log determinant would be refused.
+
+## Train, then add uncertainty
+
+Each tab trains a $1 \to 16 \to 16 \to 1$ tanh network with Adam for 500 steps, then
+computes per-example gradients of the output, runs MacKay's update, and asks for the
+weight variances and the predictive spread at $x = 0, 2, 6$. Only the training loop
+and the per-example gradients are framework-specific; `precision`, the MacKay loop
+and the final `stx.compute` are the same in every tab. Each framework initializes its
+own weights, so the numbers differ in detail.
 
 === "JAX"
+
+    The weights are a list of dictionaries. `jax.vmap` of `jax.grad` gives one gradient
+    of the output per input, and `coords.ravel` flattens each into a column of $G$.
 
     ```python
     # pip install structax optax
     import jax
     import jax.numpy as jnp
-    import numpy as np
     import optax
 
-    import structax as stx
     from structax.interop import jax as sxj
 
     jax.config.update("jax_enable_x64", True)
-    rng = np.random.default_rng(0)
-    sigma = 0.1
-    x = jnp.asarray(rng.uniform(-3, 3, (64, 1)))
-    y = jnp.sin(x[:, 0]) + sigma * jnp.asarray(rng.standard_normal(64))
-    x_new = jnp.array([[0.0], [2.0], [6.0]])
+    x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
 
 
     def f(params, x):
@@ -114,26 +220,61 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
         ```
 
+    **For the figures.** The predictive spread on a grid from $-6$ to $6$ is the same
+    solve with 241 right-hand sides. The log evidence along $\lambda$ costs one log
+    determinant per value, each through the $64 \times 64$ core; MacKay's iterates are
+    replayed on it to show where they go.
+
+    ```python
+    jax_grid = np.linspace(-6, 6, 241)
+    g_grid = gradients(jnp.asarray(jax_grid)[:, None]).T
+    solved_grid = stx.compute(stx.solve(H, g_grid)).value
+    jax_mean = np.asarray(f(params, jnp.asarray(jax_grid)[:, None]))
+    jax_spread = np.asarray(jnp.sqrt(jnp.sum(g_grid * solved_grid, axis=0) + sigma**2))
+
+    logdet = jax.jit(lambda lam: stx.compute(stx.logdet(precision(lam))).value)
+
+
+    def log_evidence(lam):  # the terms of the Laplace evidence that depend on λ
+        return float(-lam * (theta @ theta) / 2 + p / 2 * jnp.log(lam) - logdet(lam) / 2)
+
+
+    jax_lam = float(lam)
+    jax_lams = np.geomspace(0.02, 3, 61)
+    jax_evidence = np.array([log_evidence(value) for value in jax_lams])
+    jax_iterates = [1.0]
+    for _ in range(6):
+        previous = jnp.asarray(jax_iterates[-1])
+        jax_iterates.append(float((p - previous * trace_inverse(previous)) / (theta @ theta)))
+    jax_iterate_evidence = np.array([log_evidence(value) for value in jax_iterates])
+
+    inside = np.abs(jax_grid) <= 3
+    print(f"largest predictive std on [-3, 3]: {jax_spread[inside].max():.2f}")
+    print(f"predictive std at x = -6 and 6: {jax_spread[0]:.2f} and {jax_spread[-1]:.2f}")
+    ```
+
+    ```text
+    largest predictive std on [-3, 3]: 0.13
+    predictive std at x = -6 and 6: 2.08 and 1.35
+    ```
 
 === "Flax NNX"
+
+    `nnx.Optimizer` trains the model in place under `nnx.jit`. For the per-example
+    gradients, `coords.unravel(v)` rebuilds the model from a flat vector `v`, so
+    `jax.grad` with respect to `v` gives each column of $G$ directly.
 
     ```python
     # pip install "structax[flax]" optax
     import jax
     import jax.numpy as jnp
-    import numpy as np
     import optax
     from flax import nnx
 
-    import structax as stx
     from structax.interop import flax as sxf
 
     jax.config.update("jax_enable_x64", True)
-    rng = np.random.default_rng(0)
-    sigma = 0.1
-    x = jnp.asarray(rng.uniform(-3, 3, (64, 1)))
-    y = jnp.sin(x[:, 0]) + sigma * jnp.asarray(rng.standard_normal(64))
-    x_new = jnp.array([[0.0], [2.0], [6.0]])
+    x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
 
 
     class MLP(nnx.Module):
@@ -166,7 +307,12 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
     # Per-example gradients of the output, one column per point.
     coords = sxf.space(model)
-    output = lambda v, xi: coords.unravel(v)(xi[None])[0]
+
+
+    def output(v, xi):
+        return coords.unravel(v)(xi[None])[0]
+
+
     gradients = jax.vmap(jax.grad(output), in_axes=(None, 0))
     G, g_new = gradients(coords.vector, x).T / sigma, gradients(coords.vector, x_new).T
     p, theta = coords.size, coords.vector
@@ -207,26 +353,23 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
         ```
 
-
 === "Flax Linen"
+
+    The Linen parameters are a dictionary from `model.init`, trained with Optax like the
+    JAX tab. Its per-example gradients are `jax.grad` of `model.apply` with respect to
+    that dictionary, flattened by the JAX adapter.
 
     ```python
     # pip install "structax[flax]" optax
     import flax.linen as nn
     import jax
     import jax.numpy as jnp
-    import numpy as np
     import optax
 
-    import structax as stx
     from structax.interop import jax as sxj
 
     jax.config.update("jax_enable_x64", True)
-    rng = np.random.default_rng(0)
-    sigma = 0.1
-    x = jnp.asarray(rng.uniform(-3, 3, (64, 1)))
-    y = jnp.sin(x[:, 0]) + sigma * jnp.asarray(rng.standard_normal(64))
-    x_new = jnp.array([[0.0], [2.0], [6.0]])
+    x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
 
 
     class MLP(nn.Module):
@@ -254,7 +397,12 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
     # Per-example gradients of the output, one column per point.
     coords = sxj.space(params)
-    output = lambda params, xi: model.apply({"params": params}, xi)
+
+
+    def output(params, xi):
+        return model.apply({"params": params}, xi)
+
+
     gradients = jax.vmap(lambda xi: coords.ravel(jax.grad(output)(params, xi)))
     G, g_new = gradients(x).T / sigma, gradients(x_new).T
     p, theta = coords.size, coords.vector
@@ -295,26 +443,23 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
         ```
 
-
 === "Equinox"
+
+    `eqx.filter_jit` and `eqx.filter_grad` train the arrays of the model and leave its
+    activation alone; `eqx.filter_vmap` of `eqx.filter_grad` gives the per-example
+    gradients, which `coords.ravel` flattens.
 
     ```python
     # pip install "structax[equinox]" optax
     import equinox as eqx
     import jax
     import jax.numpy as jnp
-    import numpy as np
     import optax
 
-    import structax as stx
     from structax.interop import equinox as sxe
 
     jax.config.update("jax_enable_x64", True)
-    rng = np.random.default_rng(0)
-    sigma = 0.1
-    x = jnp.asarray(rng.uniform(-3, 3, (64, 1)))
-    y = jnp.sin(x[:, 0]) + sigma * jnp.asarray(rng.standard_normal(64))
-    x_new = jnp.array([[0.0], [2.0], [6.0]])
+    x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
 
 
     def loss(model):
@@ -376,21 +521,17 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
         ```
 
-
 === "PyTorch"
+
+    A `torch.nn.Sequential` trained with `torch.optim.Adam`. `torch.func.vmap` of
+    `torch.func.grad` over `functional_call` gives the per-example gradients, and the
+    MacKay trace comes from `torch.autograd.grad` of the Structax log determinant.
 
     ```python
     # pip install "structax[torch]"
-    import numpy as np
     import torch
 
-    import structax as stx
-
-    rng = np.random.default_rng(0)
-    sigma = 0.1
-    x = torch.tensor(rng.uniform(-3, 3, (64, 1)))
-    y = torch.sin(x[:, 0]) + sigma * torch.tensor(rng.standard_normal(64))
-    x_new = torch.tensor([[0.0], [2.0], [6.0]], dtype=torch.float64)
+    x_t, y_t, x_new_t = (torch.from_numpy(a) for a in (x_data, y_data, x_new_data))
     torch.manual_seed(0)
     model = torch.nn.Sequential(
         torch.nn.Linear(1, 16),
@@ -403,7 +544,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
 
     def loss():
-        return torch.sum((model(x) - y) ** 2) / (2 * sigma**2)
+        return torch.sum((model(x_t) - y_t) ** 2) / (2 * sigma**2)
 
 
     optimizer = torch.optim.Adam(model.parameters(), lr=2e-2)
@@ -414,7 +555,10 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
 
     # Per-example gradients of the output, one column per point.
     params = {name: value.detach() for name, value in model.named_parameters()}
-    output = lambda params, xi: torch.func.functional_call(model, params, (xi[None],))[0]
+
+
+    def output(params, xi):
+        return torch.func.functional_call(model, params, (xi[None],))[0]
 
 
     def gradients(points):
@@ -422,7 +566,7 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         return torch.cat([g.flatten(1) for g in grads.values()], dim=1).T
 
 
-    G, g_new = gradients(x) / sigma, gradients(x_new)
+    G, g_new = gradients(x_t) / sigma, gradients(x_new_t)
     theta = torch.cat([value.flatten() for value in params.values()])
     p = theta.numel()
 
@@ -468,41 +612,60 @@ The promise sits on the diagonal, where the determinant lemma needs it; a traced
         torch.testing.assert_close(p / lam, stationary, rtol=1e-8, atol=0)
         ```
 
+In every framework the predictive standard deviation at $x = 0$ and $x = 2$, inside
+the data, is close to the noise level $\sigma = 0.1$: the data pin the function
+down there, and what is left is measurement noise. At $x = 6$, three units beyond the
+last training point, it is more than ten times larger.
+
+## Error bars that know where the data are
+
+From the JAX tab, on a grid from $-6$ to $6$. The band is the network's prediction
+$\pm 2$ predictive standard deviations. Between the dashed lines, where the training
+data lie, it hugs $\sin x$ at a width set by the noise. Outside, the network still
+returns confident-looking numbers, but the Laplace band opens up and says how little
+they mean.
+
+![Laplace predictive uncertainty of a trained tanh network](../figures/examples/laplace-predictive-light.svg#only-light)
+![Laplace predictive uncertainty of a trained tanh network](../figures/examples/laplace-predictive-dark.svg#only-dark)
+
+How the prior precision was chosen. The left panel is the log evidence as a function
+of $\lambda$, with $\theta^*$ and $G$ fixed; each point on it is one Structax log
+determinant. MacKay's update starts at $\lambda = 1$ and lands next to the maximum in
+one step. The right panel shows the distance to the fixed point shrinking by a
+constant factor per iteration.
+
+![Choosing the prior precision by the Laplace evidence](../figures/examples/laplace-evidence-light.svg#only-light)
+![Choosing the prior precision by the Laplace evidence](../figures/examples/laplace-evidence-dark.svg#only-dark)
 
 ## What Structax did
 
-The network is fitted at x in [−3, 3], so the predictive spread is close to the noise
-level σ = 0.1 at x = 0 and 2 and an order of magnitude larger at x = 6, outside the data.
+Every tab computes the same quantities on the same structure. The derivative of the
+log determinant is the mathematics, $\operatorname{tr}(H^{-1})$; no factorization is
+differentiated. The weight variances and the predictive solves share one Cholesky
+factor of the $64 \times 64$ core, as the plan above shows, at $O(m^3)$ cost, small
+next to the $O(p m^2)$ of forming the core. $H$ itself, with $p^2$ entries, never
+exists; the dense checks in each tab build it once, only to confirm the answers.
 
-Every tab computes the same quantities on the same structure. The derivative of the log
-determinant is the mathematics, tr(H⁻¹); no factorization is differentiated. The weight
-variances and the predictive solves both go through Woodbury, with a Cholesky factor of
-the m × m core I + Gᵀ(λI)⁻¹G and diagonal solves with λI. Each of the two queries
-currently factors that core itself: `stx.explain` shows two `cholesky` steps and no
-`[shared]` mark. That costs O(m³) twice, small next to the O(pm²) of forming the core.
-Neither query forms H, which would take p² entries, so the same code runs on a network
-with many more weights than this one, as long as m stays moderate.
-
-The predictive spread is that of the network linearized at θ\*, which is what the GGN
-posterior describes. Pushing weight draws from `stx.sample(stx.inv(H), key)` through the
-nonlinear network instead tends to give far too wide predictions (Immer et al., 2021);
-the [Gaussian models](gaussian-models.md) example shows `stx.sample`.
+The predictive spread is that of the network linearized at $\theta^*$, which is what
+the GGN posterior describes. Pushing weight draws from `stx.sample(stx.inv(H), key)`
+through the nonlinear network instead tends to give far too wide predictions
+(Immer et al., 2021); the [Gaussian models](gaussian-models.md) example shows
+`stx.sample`.
 
 ## References
 
-- David J. C. MacKay, *A practical Bayesian framework for backpropagation networks*,
-  Neural Computation 1992.
+- D. J. C. MacKay, *A practical Bayesian framework for backpropagation networks*,
+  Neural Computation 4 (1992).
   [doi:10.1162/neco.1992.4.3.448](https://doi.org/10.1162/neco.1992.4.3.448)
-- Hippolyt Ritter, Aleksandar Botev and David Barber, *A scalable Laplace approximation
-  for neural networks*, ICLR 2018.
-  [OpenReview](https://openreview.net/forum?id=Skdvd2xAZ)
-- Alexander Immer, Maciej Korzepa and Matthias Bauer, *Improving predictions of Bayesian
-  neural nets via local linearization*, AISTATS 2021.
+- H. Ritter, A. Botev and D. Barber, *A scalable Laplace approximation for neural
+  networks*, ICLR (2018). [OpenReview](https://openreview.net/forum?id=Skdvd2xAZ)
+- A. Immer, M. Korzepa and M. Bauer, *Improving predictions of Bayesian neural nets
+  via local linearization*, AISTATS (2021).
   [arXiv:2008.08400](https://arxiv.org/abs/2008.08400)
-- Erik Daxberger, Agustinus Kristiadi, Alexander Immer, Runa Eschenhagen, Matthias Bauer
-  and Philipp Hennig, *Laplace Redux: effortless Bayesian deep learning*, NeurIPS 2021.
+- E. Daxberger, A. Kristiadi, A. Immer, R. Eschenhagen, M. Bauer and P. Hennig,
+  *Laplace Redux: effortless Bayesian deep learning*, NeurIPS (2021).
   [arXiv:2106.14806](https://arxiv.org/abs/2106.14806)
-- William W. Hager, *Updating the inverse of a matrix*, SIAM Review 1989.
+- W. W. Hager, *Updating the inverse of a matrix*, SIAM Review 31 (1989).
   [doi:10.1137/1031049](https://doi.org/10.1137/1031049)
 
 ## Next

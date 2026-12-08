@@ -1,0 +1,572 @@
+# ---
+# title: Train a network with matrix-free Gauss–Newton steps
+# description: >-
+#   Fit a small tanh network with damped Gauss–Newton steps whose curvature is never
+#   formed: conjugate gradients on JᵀJ + λI, with every product a Jacobian-vector or
+#   vector-Jacobian product of the model. The same Structax step runs in JAX, Flax NNX,
+#   Flax Linen, Equinox and PyTorch, and is compared with Adam.
+# category: Framework integrations
+# extras: flax,equinox,torch
+# jupyter:
+#   kernelspec:
+#     display_name: Python 3
+#     language: python
+#     name: python3
+#   # ruff: noqa: E402
+# ---
+
+# %% [markdown]
+# Gradient descent and Adam move the weights along the slope of the loss, and a
+# learning rate decides how far. A **Gauss–Newton** step also uses the curvature, so
+# it knows how far to go. For a least-squares loss $\tfrac12 \lVert r(\theta) \rVert^2$
+# with residuals $r$ and Jacobian $J = \partial r / \partial \theta$, the damped step
+# $\delta$ solves
+#
+# $$
+# (J^{\mathsf T} J + \lambda I)\,\delta = -J^{\mathsf T} r ,
+# $$
+#
+# the Levenberg–Marquardt system: $J^{\mathsf T} J$ is the curvature of the residuals
+# linearized at $\theta$, and the damping $\lambda$ keeps the step short where that
+# linearization is not trusted.
+#
+# **Why it is matrix-free.** $J$ has one row per residual and one column per parameter,
+# and $J^{\mathsf T} J$ is $p \times p$ for $p$ parameters. The network below is small,
+# $p = 1{,}153$, but at a million parameters $J^{\mathsf T} J$ would hold $10^{12}$
+# entries. Conjugate gradients never needs it: each iteration takes one product
+# $J v$, a forward-mode derivative of the model (a JVP), and one product $J^{\mathsf T} u$,
+# a reverse-mode derivative (a VJP). Structax builds the operator from the model,
+# and `stx.Limits(form=0)` turns "never forms a matrix" from a hope into a guarantee
+# that the planner enforces.
+#
+# The same step runs in five frameworks below. Each wraps its own model in flat
+# parameter coordinates with `space(model)`; from there the Structax lines are
+# identical.
+#
+# **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
+#
+# **You will use:** `space(model).jacobian` from [`structax.interop`](../reference/interop.md),
+# [`curvature.gauss_newton`](../reference/curvature.md), a named
+# [`stx.CG`](../reference/methods.md), and [`stx.Limits(form=0)`](../reference/planning.md),
+# which forbids forming any matrix.
+
+# %% [markdown]
+# ## The data
+#
+# Sixty-four noisy samples of $\sin x$ on $[-3, 3]$, shared by every framework. The
+# loss of $\sin x$ itself on these samples, about 0.08, is the floor a good fit should
+# reach without going far below it.
+
+# %%
+import numpy as np
+
+rng = np.random.default_rng(0)
+x_data = rng.uniform(-3, 3, (64, 1))
+y_data = np.sin(x_data[:, 0]) + 0.05 * rng.standard_normal(64)
+noise_floor = np.sum((y_data - np.sin(x_data[:, 0])) ** 2) / 2
+print(f"loss of sin x on the samples: {noise_floor:.3g}")
+
+# %% [markdown]
+# ## Why the solve must be iterative
+#
+# Under `stx.Limits(form=0)` no plan may form a matrix, so a direct factorization is
+# off the table and the solve has to be an iteration. An iteration runs only when you
+# name it. Ask without `method=` and the planner refuses *before running anything*,
+# and lists what would work. A tiny stand-in shows it:
+
+# %%
+import jax.numpy as jnp
+
+import structax as stx
+from structax import curvature
+from structax.interop import jax as sxj
+
+params = {"w": jnp.ones((8, 16))}
+J = sxj.space(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
+H = curvature.gauss_newton(J, damping=1.0)
+try:
+    stx.plan(stx.solve(H, jnp.ones(128)), limits=stx.Limits(form=0), names={H: "H"})
+except stx.PlanningError as error:
+    print(error)
+
+# %% [markdown]
+# `curvature.gauss_newton(J, damping=1.0)` is the operator $J^{\mathsf T} J + \lambda I$
+# with the damping written by you; Structax never adds any of its own. `jacobian`
+# wraps the function as an operator that can only be *applied*, so the only plans
+# left are the Krylov methods in the list. CG fits: the matrix is symmetric positive
+# definite.
+#
+# ## One step, five frameworks
+#
+# Every tab trains the same $1 \to 32 \to 32 \to 1$ tanh network for eight steps, and
+# every step is one `stx.compute`:
+#
+# 1. `coords = space(model)` flattens the parameters into a vector;
+# 2. `coords.jacobian(residual)` is $J$, applied by JVPs and VJPs;
+# 3. `stx.solve(H, -g, method=cg)` runs CG on $J^{\mathsf T} J + I$, under `Limits(form=0)`;
+# 4. the step is mapped back into the framework's own parameter structure.
+#
+# The step's status is `OK` only when CG meets the tolerance you set; otherwise it is
+# `NOT_CONVERGED` and the value is NaN, so a failed solve cannot slip into the weights
+# unnoticed. Each initialization is the framework's own, so the loss curves differ in
+# detail.
+
+# %% [markdown] tab="JAX"
+# The parameters are a plain list of dictionaries, a pytree. `jax.jit` compiles the
+# whole step, model derivatives and CG iterations included, into one program.
+
+# %% tab="JAX"
+import jax
+
+jax.config.update("jax_enable_x64", True)
+x, y = jnp.asarray(x_data), jnp.asarray(y_data)
+
+
+def init(key, sizes=(1, 32, 32, 1)):
+    keys = jax.random.split(key, len(sizes) - 1)
+    return [
+        {"w": jax.random.normal(k, (a, b)) / np.sqrt(a), "b": jnp.zeros(b)}
+        for k, a, b in zip(keys, sizes[:-1], sizes[1:])
+    ]
+
+
+def predict(params, h):
+    for layer in params[:-1]:
+        h = jnp.tanh(h @ layer["w"] + layer["b"])
+    return (h @ params[-1]["w"] + params[-1]["b"])[:, 0]
+
+
+def residual(params):
+    return predict(params, x) - y
+
+
+def loss(params):
+    return residual(params) @ residual(params) / 2
+
+
+cg = stx.CG(rtol=1e-8, max_iterations=200)
+
+
+@jax.jit
+def gauss_newton_step(params):
+    coords = sxj.space(params)
+    H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
+    g = coords.ravel(jax.grad(loss)(params))
+    delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+    return coords.unravel(coords.vector + delta.value), delta
+
+
+params = init(jax.random.key(0))
+print(f"start   loss {loss(params):.3g}")
+for step in range(1, 9):
+    params, delta = gauss_newton_step(params)
+    iterations = int(delta.diagnostics.iterations)
+    print(f"step {step}  loss {loss(params):.3g}  {delta.status_name}, {iterations} CG iterations")
+
+# %% tab="JAX" check="One step checked against a dense solve"
+_, delta = gauss_newton_step(params)
+coords = sxj.space(params)
+J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
+H = J.T @ J + np.eye(coords.size)
+expected = np.linalg.solve(H, -J.T @ residual(params))
+np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
+
+# %% [markdown] tab="JAX"
+# **Against a first-order method.** Train the same network from the same start with
+# Adam (learning rate $10^{-2}$, from Optax). Steps are not the fair currency, since
+# a Gauss–Newton step does more work, so also count *network products*: a gradient is
+# one VJP, and each CG iteration costs one JVP and one VJP.
+
+# %% tab="JAX"
+import optax
+
+params = init(jax.random.key(0))
+gn_losses, gn_products = [float(loss(params))], [0]
+for _ in range(8):
+    params, delta = gauss_newton_step(params)
+    gn_losses.append(float(loss(params)))
+    gn_products.append(gn_products[-1] + 1 + 2 * int(delta.diagnostics.iterations))
+gn_params = params
+
+adam = optax.adam(1e-2)
+
+
+@jax.jit
+def adam_step(params, state):
+    updates, state = adam.update(jax.grad(loss)(params), state)
+    return optax.apply_updates(params, updates), state
+
+
+params = init(jax.random.key(0))
+state = adam.init(params)
+adam_params = [params]
+for _ in range(1000):
+    params, state = adam_step(params, state)
+    adam_params.append(params)
+adam_losses = [float(loss(p)) for p in adam_params]
+
+budget = gn_products[-1]
+print(f"Gauss–Newton, 8 steps, {budget} products: loss {gn_losses[-1]:.3g}")
+print(f"Adam, 8 steps: loss {adam_losses[8]:.3g}")
+print(f"Adam, {budget} steps, {budget} products: loss {adam_losses[budget]:.3g}")
+
+# Kept under their own names, so the figures below use the JAX run.
+jax_gn_losses, jax_gn_products, jax_adam_losses = gn_losses, gn_products, adam_losses
+jax_grid = np.linspace(-3.5, 3.5, 141)
+grid = jnp.asarray(jax_grid)[:, None]
+jax_gn_fit = np.asarray(predict(gn_params, grid))
+jax_adam_fits = {k: np.asarray(predict(adam_params[k], grid)) for k in (8, budget)}
+
+# %% [markdown] tab="Flax NNX"
+# An NNX model is a mutable Python object. `nnx.jit` traces it like a pytree, and
+# `nnx.update` writes the new parameters back into the model in place, so the step
+# returns only the Structax result.
+
+# %% tab="Flax NNX"
+# pip install "structax[flax]"
+import jax
+from flax import nnx
+
+from structax.interop import flax as sxf
+
+jax.config.update("jax_enable_x64", True)
+x, y = jnp.asarray(x_data), jnp.asarray(y_data)
+
+
+class MLP(nnx.Module):
+    def __init__(self, rngs):
+        sizes = (1, 32, 32, 1)
+        self.layers = nnx.List(
+            [nnx.Linear(a, b, param_dtype=jnp.float64, rngs=rngs) for a, b in zip(sizes, sizes[1:])]
+        )
+
+    def __call__(self, h):
+        *hidden, last = self.layers
+        for layer in hidden:
+            h = jnp.tanh(layer(h))
+        return last(h)
+
+
+def residual(model):
+    return model(x)[:, 0] - y
+
+
+def loss(model):
+    return residual(model) @ residual(model) / 2
+
+
+cg = stx.CG(rtol=1e-8, max_iterations=200)
+
+
+@nnx.jit
+def gauss_newton_step(model):
+    coords = sxf.space(model)
+    H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
+    g = coords.ravel(nnx.grad(loss)(model))
+    delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+    nnx.update(model, coords.state(coords.vector + delta.value))
+    return delta
+
+
+model = MLP(nnx.Rngs(0))
+print(f"start   loss {loss(model):.3g}")
+for step in range(1, 9):
+    delta = gauss_newton_step(model)
+    iterations = int(delta.diagnostics.iterations)
+    print(f"step {step}  loss {loss(model):.3g}  {delta.status_name}, {iterations} CG iterations")
+
+# %% tab="Flax NNX" check="One step checked against a dense solve"
+coords = sxf.space(model)
+J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
+expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(model))
+delta = gauss_newton_step(model)
+np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
+
+# %% [markdown] tab="Flax Linen"
+# A Linen module is stateless: `model.init` returns a parameter dictionary and
+# `model.apply` runs the network with it. That dictionary is a pytree, so the JAX
+# adapter `structax.interop.jax` handles it and `jax.jit` compiles the step.
+
+# %% tab="Flax Linen"
+# pip install "structax[flax]"
+import flax.linen as nn
+import jax
+
+jax.config.update("jax_enable_x64", True)
+x, y = jnp.asarray(x_data), jnp.asarray(y_data)
+
+
+class MLP(nn.Module):
+    @nn.compact
+    def __call__(self, h):
+        for width in (32, 32):
+            h = jnp.tanh(nn.Dense(width, param_dtype=jnp.float64)(h))
+        return nn.Dense(1, param_dtype=jnp.float64)(h)
+
+
+model = MLP()
+
+
+def residual(params):
+    return model.apply({"params": params}, x)[:, 0] - y
+
+
+def loss(params):
+    return residual(params) @ residual(params) / 2
+
+
+cg = stx.CG(rtol=1e-8, max_iterations=200)
+
+
+@jax.jit
+def gauss_newton_step(params):
+    coords = sxj.space(params)
+    H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
+    g = coords.ravel(jax.grad(loss)(params))
+    delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+    return coords.unravel(coords.vector + delta.value), delta
+
+
+params = model.init(jax.random.key(0), x)["params"]
+print(f"start   loss {loss(params):.3g}")
+for step in range(1, 9):
+    params, delta = gauss_newton_step(params)
+    iterations = int(delta.diagnostics.iterations)
+    print(f"step {step}  loss {loss(params):.3g}  {delta.status_name}, {iterations} CG iterations")
+
+# %% tab="Flax Linen" check="One step checked against a dense solve"
+_, delta = gauss_newton_step(params)
+coords = sxj.space(params)
+J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
+expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(params))
+np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
+
+# %% [markdown] tab="Equinox"
+# An Equinox model is a pytree with arrays and non-array leaves (the activation).
+# `eqx.filter_jit` traces only the arrays, `sxe.space` gives coordinates to those
+# arrays alone, and `eqx.apply_updates` adds the step.
+
+# %% tab="Equinox"
+# pip install "structax[equinox]"
+import equinox as eqx
+import jax
+
+from structax.interop import equinox as sxe
+
+jax.config.update("jax_enable_x64", True)
+x, y = jnp.asarray(x_data), jnp.asarray(y_data)
+
+
+def residual(model):
+    return jax.vmap(model)(x)[:, 0] - y
+
+
+def loss(model):
+    return residual(model) @ residual(model) / 2
+
+
+cg = stx.CG(rtol=1e-8, max_iterations=200)
+
+
+@eqx.filter_jit
+def gauss_newton_step(model):
+    coords = sxe.space(model)
+    H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
+    g = coords.ravel(eqx.filter_grad(loss)(model))
+    delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+    return eqx.apply_updates(model, coords.unravel(delta.value)), delta
+
+
+key = jax.random.key(0)
+model = eqx.nn.MLP(1, 1, width_size=32, depth=2, activation=jnp.tanh, key=key)
+print(f"start   loss {loss(model):.3g}")
+for step in range(1, 9):
+    model, delta = gauss_newton_step(model)
+    iterations = int(delta.diagnostics.iterations)
+    print(f"step {step}  loss {loss(model):.3g}  {delta.status_name}, {iterations} CG iterations")
+
+# %% tab="Equinox" check="One step checked against a dense solve"
+_, delta = gauss_newton_step(model)
+coords = sxe.space(model)
+J = jax.jacfwd(lambda v: residual(eqx.apply_updates(model, coords.unravel(v))))(
+    jnp.zeros(coords.size)
+)
+expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(model))
+np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
+
+# %% [markdown] tab="PyTorch"
+# PyTorch runs eagerly, with derivatives through `torch.autograd` and `torch.func`.
+# `sxt.space(model)` reads the module's named parameters; `jacobian(residual, x)`
+# passes the input through to the residual, and the step is added to the parameters
+# in place under `torch.no_grad()`.
+
+# %% tab="PyTorch"
+# pip install "structax[torch]"
+import torch
+
+from structax.interop import torch as sxt
+
+x_t, y_t = torch.from_numpy(x_data), torch.from_numpy(y_data)
+torch.manual_seed(0)
+model = torch.nn.Sequential(
+    torch.nn.Linear(1, 32),
+    torch.nn.Tanh(),
+    torch.nn.Linear(32, 32),
+    torch.nn.Tanh(),
+    torch.nn.Linear(32, 1),
+).double()
+
+
+def residual(model, x):
+    return model(x)[:, 0] - y_t
+
+
+def loss(model):
+    return residual(model, x_t) @ residual(model, x_t) / 2
+
+
+cg = stx.CG(rtol=1e-8, max_iterations=200)
+
+
+def gauss_newton_step(model):
+    coords = sxt.space(model)
+    H = curvature.gauss_newton(coords.jacobian(residual, x_t), damping=1.0)
+    names, params = zip(*model.named_parameters())
+    g = coords.ravel(dict(zip(names, torch.autograd.grad(loss(model), params))))
+    delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+    with torch.no_grad():
+        for name, update in coords.unravel(delta.value).items():
+            model.get_parameter(name).add_(update)
+    return delta
+
+
+print(f"start   loss {loss(model):.3g}")
+for step in range(1, 9):
+    delta = gauss_newton_step(model)
+    iterations = int(delta.diagnostics.iterations)
+    print(f"step {step}  loss {loss(model):.3g}  {delta.status_name}, {iterations} CG iterations")
+
+# %% tab="PyTorch" check="One step checked against a dense solve"
+coords = sxt.space(model)
+J = torch.func.jacrev(
+    lambda v: torch.func.functional_call(model, coords.unravel(v), (x_t,))[:, 0] - y_t
+)(coords.vector)
+H = J.T @ J + torch.eye(coords.size, dtype=J.dtype)
+expected = torch.linalg.solve(H, -J.T @ residual(model, x_t))
+delta = gauss_newton_step(model)
+torch.testing.assert_close(delta.value, expected, rtol=1e-6, atol=1e-9)
+
+# %% [markdown]
+# In every framework the first step cuts the loss by roughly an order of magnitude,
+# and eight steps bring it to the loss of $\sin x$ itself, about 0.08, with no
+# learning rate to tune. CG needs only 8 to 15 iterations per step here: the damping
+# $\lambda = 1$ keeps $J^{\mathsf T} J + I$ well conditioned.
+#
+# ## Gauss–Newton against Adam
+#
+# From the JAX tab. Per step (left), Gauss–Newton is in a different league: eight
+# steps reach a loss that Adam needs about two hundred steps for, after an early
+# overshoot that is its learning rate at work. Per network product (right), the two
+# are level on this small problem, because each Gauss–Newton step spends its products
+# on a CG solve. What Gauss–Newton buys is fewer, better-scaled steps and no learning
+# rate to tune; and the products inside one step are a single solve with no
+# optimizer state in between, which batches well on parallel hardware.
+
+# %% tags=["figure"]
+from svgplot import Figure, show  # noqa: E402
+
+adam_steps = np.arange(1, len(jax_adam_losses))
+gn_steps = np.arange(1, len(jax_gn_losses))
+figure = Figure(
+    "second-order-loss",
+    title="Matrix-free Gauss–Newton against Adam",
+    subtitle="Same tanh network and start; CG on JᵀJ + I under stx.Limits(form=0)",
+    height=380,
+)
+for xlabel, gn_x, title in (
+    ("steps", gn_steps, "Loss against steps"),
+    ("network products (JVPs + VJPs)", np.asarray(jax_gn_products[1:]), "Loss against work"),
+):
+    panel = figure.panel(
+        xlabel=xlabel,
+        ylabel="loss",
+        xscale="log",
+        yscale="log",
+        title=title,
+        legend="upper right",
+    )
+    panel.line(adam_steps, jax_adam_losses[1:], color="orange", label="Adam, lr 10⁻²")
+    panel.line(gn_x, jax_gn_losses[1:], color="blue", markers=True, label="Gauss–Newton")
+    panel.reference(y=noise_floor, label="loss of sin x")
+show(figure)
+
+# %% [markdown]
+# And the functions themselves. After eight steps Gauss–Newton already follows
+# $\sin x$ through the data; Adam after eight steps is still a flattened sketch of
+# it, and catches up after as many steps as Gauss–Newton spent network products.
+# Outside $[-3, 3]$, marked by the dashed verticals, there are no data and the fits
+# part from $\sin x$; the [Laplace uncertainty](laplace-uncertainty.md) notebook puts
+# error bars on exactly that.
+
+# %% tags=["figure"]
+from svgplot import Figure, show  # noqa: E402
+
+budget = jax_gn_products[-1]
+figure = Figure(
+    "second-order-fit",
+    title="The fitted functions",
+    subtitle=f"Gauss–Newton after 8 steps ({budget} network products) against Adam",
+    height=380,
+)
+panel = figure.panel(xlabel="x", ylabel="f(x)", ylim=(-2.0, 2.5), legend="upper left")
+panel.scatter(x_data[:, 0], y_data, color="muted", size=3, label="data")
+panel.line(jax_grid, np.sin(jax_grid), color="fg", dashed=True, thin=True, label="sin x")
+panel.line(jax_grid, jax_adam_fits[8], color="violet", dashed=True, label="Adam, 8 steps")
+panel.line(jax_grid, jax_adam_fits[budget], color="orange", label=f"Adam, {budget} steps")
+panel.line(jax_grid, jax_gn_fit, color="blue", label="Gauss–Newton, 8 steps")
+panel.reference(x=-3)
+panel.reference(x=3)
+show(figure)
+
+# %% [markdown]
+# ## What Structax did
+#
+# Each Gauss–Newton step is one `stx.compute`. `space(model)` gives the parameters
+# flat coordinates, and `jacobian` wraps the residual function as an operator that
+# can only be applied: a product $J v$ is a Jacobian-vector product of the model and
+# $J^{\mathsf T} u$ a vector-Jacobian product. No $64 \times 1{,}153$ Jacobian and no
+# $1{,}153 \times 1{,}153$ curvature matrix exists at any point, and
+# `stx.Limits(form=0)` would have refused a plan that built one. The dense checks
+# in each tab form both, once, only to confirm the answer.
+#
+# The same code scales: the memory of a step is a few parameter-sized vectors, and
+# its cost is the CG iterations times a forward and a backward pass. See
+# [curvature](../guide/curvature.md) for the other curvature operators, and
+# [results and failures](../guide/results-and-failures.md) for statuses such as
+# `NOT_CONVERGED`.
+#
+# ## References
+#
+# - K. Levenberg, *A method for the solution of certain non-linear problems in least
+#   squares*, Quarterly of Applied Mathematics 2 (1944).
+#   [doi:10.1090/qam/10666](https://doi.org/10.1090/qam/10666)
+# - D. W. Marquardt, *An algorithm for least-squares estimation of nonlinear
+#   parameters*, Journal of the Society for Industrial and Applied Mathematics 11 (1963).
+#   [doi:10.1137/0111030](https://doi.org/10.1137/0111030)
+# - M. R. Hestenes and E. Stiefel, *Methods of conjugate gradients for solving linear
+#   systems*, Journal of Research of the National Bureau of Standards 49 (1952).
+#   [doi:10.6028/jres.049.044](https://doi.org/10.6028/jres.049.044)
+# - N. N. Schraudolph, *Fast curvature matrix-vector products for second-order
+#   gradient descent*, Neural Computation 14 (2002).
+#   [doi:10.1162/08997660260028683](https://doi.org/10.1162/08997660260028683)
+# - J. Martens, *Deep learning via Hessian-free optimization*, ICML (2010).
+#   [Proceedings](https://icml.cc/Conferences/2010/papers/458.pdf)
+# - D. P. Kingma and J. Ba, *Adam: a method for stochastic optimization*, ICLR (2015).
+#   [arXiv:1412.6980](https://arxiv.org/abs/1412.6980)
+#
+# ## Next
+#
+# - [Laplace uncertainty](laplace-uncertainty.md): the same curvature at the fitted
+#   parameters, used for posterior variances and predictive error bars.
+# - [Derivatives](../guide/derivatives.md): how Structax differentiates solves and log
+#   determinants.
