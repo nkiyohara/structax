@@ -229,6 +229,7 @@ from .structures.sparse_direct import (
     sparse_inverse_block,
     static_sparse,
 )
+from .structures.tensor_ops import cp_unfold, partial_trace, tucker_unfold
 from .structures.tensor_train import (
     tensor_train,
     tensor_train_add,
@@ -334,6 +335,9 @@ __all__ = [
     "null_space",
     "orth_complement",
     "low_rank",
+    "partial_trace",
+    "cp_unfold",
+    "tucker_unfold",
     "tensor_train",
     "tensor_train_vector",
     "tensor_train_add",
