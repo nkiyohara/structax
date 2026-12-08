@@ -1,0 +1,125 @@
+"""Fixed-seed CountSketch and sparse Johnson–Lindenstrauss operators."""
+
+from dataclasses import dataclass
+from math import sqrt
+from numbers import Integral
+from typing import ClassVar
+
+import numpy as np
+from array_api_compat import is_jax_array, is_torch_array
+
+from .. import kernels
+from ..backends import arithmetic_dtype, backend_of, canonical_dtype
+from ..fields import static
+from ..operators import Array, DType, Leaf, Operator
+from ..operators.helpers import action_input, static_size
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SparseSketch(Leaf):
+    """Independent signed row buckets stored by column.
+
+    ``Structax.WaveletSketch.sparse_sketch_adjoint`` proves the scatter/gather identity.
+    """
+
+    serializable: ClassVar[bool] = True
+
+    buckets: Array
+    signs: Array
+    size: tuple[int, int] = static()
+    scalar_type: DType = static(default="real", kw_only=True)
+
+    @property
+    def shape(self):
+        return self._size(self.size)
+
+    @property
+    def dtype(self):
+        return self.scalar_type
+
+    @property
+    def sparsity(self):
+        return self.buckets.shape[1]
+
+    def norm_bound(self):
+        # Each column has unit norm, so the Frobenius norm bounds the action.
+        return sqrt(self.size[1])
+
+    def matvec(self, x):
+        x = action_input(self, x)
+        rows, cols = self.size
+        weights = kernels.astype(self.signs, dtype=canonical_dtype(x))
+        if self.sparsity != 1:
+            weights = weights * (1 / sqrt(self.sparsity))
+        if len(x.shape) == 2:
+            weights = weights[:, :, None]
+        if self.orientation in ("transpose", "adjoint"):
+            return kernels.sum(weights * kernels.gather(x, self.buckets), axis=1)
+        values = kernels.reshape(weights * x[:, None], shape=(cols * self.sparsity, *x.shape[1:]))
+        buckets = kernels.reshape(self.buckets, shape=(cols * self.sparsity,))
+        return kernels.scatter_add(values, buckets, n=rows)
+
+
+def _seed(key):
+    if is_jax_array(key):
+        import jax
+
+        canonical_dtype(key, key=True)
+        if isinstance(key, jax.core.Tracer):
+            raise TypeError("sparse_sketch needs a concrete key when the operator is built")
+        return np.asarray(jax.random.key_data(key))
+    if is_torch_array(key):
+        canonical_dtype(key, key=True)
+        return int(key) % (1 << 64)
+    if isinstance(key, Integral) and not isinstance(key, (bool, np.bool_)):
+        return int(key) % (1 << 64)
+    if isinstance(key, np.ndarray) and key.shape == () and key.dtype.kind in "iu":
+        return int(key) % (1 << 64)
+    raise TypeError("sparse_sketch needs an integer seed or a single backend random key")
+
+
+def sparse_sketch(rows: int, cols: int, *, key, sparsity: int = 1, dtype=None) -> Operator:
+    """Build a reusable sketch with ``sparsity`` uniformly chosen buckets per column.
+
+    Each column samples without replacement and has independent signs of magnitude
+    ``1 / sqrt(sparsity)``. Supply a concrete integer seed or backend key. The draw
+    occurs at construction, so the operator can be reused inside transformations.
+    The stored arrays follow the key's backend or the selected backend for an integer
+    seed. With ``sparsity=1`` this is CountSketch.
+    """
+    rows = static_size(rows, "sketch rows")
+    cols = static_size(cols, "sketch columns")
+    sparsity = static_size(sparsity, "sketch sparsity")
+    if not 1 <= sparsity <= rows:
+        raise ValueError("sketch sparsity must be between 1 and the number of rows")
+    scalar_type = "real" if dtype is None else arithmetic_dtype(dtype)
+    if scalar_type != "real" and scalar_type.kind not in "fc":
+        raise TypeError("sketch dtype must be floating or complex")
+
+    seed = _seed(key)
+    backend = backend_of(key) if is_jax_array(key) or is_torch_array(key) else backend_of()
+    bucket_seed, sign_seed = np.random.SeedSequence(seed).spawn(2)
+    bucket_rng = np.random.default_rng(bucket_seed)
+    index_type = np.int32 if rows - 1 <= np.iinfo(np.int32).max else np.int64
+    if sparsity == 1:
+        buckets = bucket_rng.integers(rows, size=(cols, 1), dtype=index_type)
+    else:
+        buckets = np.empty((cols, sparsity), dtype=index_type)
+        for column in buckets:
+            column[:] = bucket_rng.choice(rows, size=sparsity, replace=False)
+    signs = 2 * np.random.default_rng(sign_seed).integers(2, size=buckets.shape, dtype=np.int8) - 1
+
+    if backend.name == "jax":
+        import jax
+
+        if index_type == np.int64 and not jax.config.x64_enabled:
+            raise ValueError("JAX needs jax_enable_x64 for sketch buckets beyond 32 bits")
+        device = key.sharding if is_jax_array(key) else None
+        buckets, signs = jax.device_put((buckets, signs), device=device)
+    elif backend.name == "torch":
+        import torch
+
+        device = getattr(key, "device", None)
+        buckets = torch.as_tensor(buckets, device=device)
+        signs = torch.as_tensor(signs, device=device)
+    return SparseSketch(buckets, signs, (rows, cols), scalar_type=scalar_type)

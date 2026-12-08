@@ -56,6 +56,7 @@ public import Structax.Tiled
 public import Structax.Toeplitz
 public import Structax.Updates
 public import Structax.SymplecticAngles
+public import Structax.WaveletSketch
 
 /-!
 # Structax

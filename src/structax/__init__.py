@@ -224,6 +224,7 @@ from .structures.semiseparable import (
     semiseparable_triangular,
     state_response,
 )
+from .structures.sketch import SparseSketch, sparse_sketch
 from .structures.sparse_direct import (
     analyze_sparse,
     analyze_sparse_qr,
@@ -242,6 +243,7 @@ from .structures.tensor_train import (
 )
 from .structures.tiled import convolve, tiled_kernel
 from .structures.toeplitz import bccb, bccb_preconditioner, block_circulant, block_toeplitz, bttb
+from .structures.wavelet import Wavelet, wavelet
 
 try:
     __version__ = _version("structax")
@@ -274,6 +276,8 @@ __all__ = [
     "axis_permutation",
     "select",
     "sparse",
+    "SparseSketch",
+    "sparse_sketch",
     "static_sparse",
     "analyze_sparse",
     "linear",
@@ -330,6 +334,8 @@ __all__ = [
     "fourier",
     "sine",
     "cosine",
+    "Wavelet",
+    "wavelet",
     "reflective_tridiagonal",
     "tridiagonal_toeplitz",
     "toeplitz",
