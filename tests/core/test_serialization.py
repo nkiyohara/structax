@@ -430,6 +430,8 @@ def test_plan_compile_jax_and_numpy():
 
 @pytest.mark.parametrize("target", ["numpy", "jax", "torch"])
 def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
+    if target == "torch":
+        pytest.importorskip("torch")
     path = tmp_path / "factor.npz"
     strict = stx.Limits(form=0, column_loops=0)
     with use_backend("numpy"):
@@ -451,10 +453,15 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
             with use_backend("numpy"):
                 save_operator(op, path)
                 expected = stx.to_dense(op)
+                structure, arrays = split(op)
             with use_backend(target):
                 restored = load_operator(path, backend=target)
-                assert type(restored) is type(op)
-                np.testing.assert_allclose(stx.to_dense(restored), expected)
+                restored_structure, restored_arrays = split(restored, backend="numpy")
+                assert restored_structure == structure
+                for actual, original in zip(restored_arrays, arrays, strict=True):
+                    np.testing.assert_array_equal(np.asarray(actual), original, strict=True)
+                # Dense reconstruction can round near-zero entries differently across backends.
+                np.testing.assert_allclose(stx.to_dense(restored), expected, atol=1e-15)
 
 
 @pytest.mark.parametrize("fn", [stx.sin, stx.cos, stx.sinh, stx.cosh, stx.tanh, stx.inv_sqrt])
