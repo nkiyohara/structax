@@ -543,9 +543,25 @@ def _split_key(key, *, count):
     return xor_shift(words, 31).unbind()
 
 
-def _map(function, *arrays, count, column_loop=False):
+def _map(function, *arrays, count, column_loop=False, sequential=False):
+    """Map a region natively, or explicitly serialize a leading-batch JVP.
+
+    Empty IR regions carry an allocator derived from their result types, so they
+    need neither a representative input nor a zero-sized PyTorch vmap execution.
+    Ordinary unsupported batching rules retain the warned scalar fallback below.
+    """
     if not arrays or any(not x.ndim or x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
+    if not count and hasattr(function, "empty_mapped"):
+        return function.empty_mapped(arrays[0])
+    if sequential and count:
+        warn(
+            "PyTorch leading-batch forward mode executes scalar slices because dual "
+            "construction has no batching rule.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return _map_rows(function, *arrays, count=count)
     # Maps over indices can generate columns of an implicit operator. Keep
     # those columns streamed, so diagonal queries do not form the operator.
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
@@ -825,7 +841,7 @@ class Torch(Backend):
         "max": lambda x, *, axis=None: torch.amax(x, dim=axis),
         "reshape": lambda x, *, shape: torch.reshape(x, tuple(map(int, shape))),
         "broadcast_to": lambda value, *, shape: value.expand(shape),
-        "moveaxis": torch.moveaxis,
+        "moveaxis": torch.movedim,
         "concatenate": lambda *xs, axis=0: torch.cat(xs, dim=axis),
         "outer": lambda a, b: torch.outer(a.reshape(-1), b.reshape(-1)),
         "call": _call,

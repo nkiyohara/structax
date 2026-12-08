@@ -1,0 +1,98 @@
+"""Leading-axis NumPy kernels; unfamiliar operations use the scalar implementation.
+
+The axis of independent problems is always first. Core axes retain their scalar
+meaning, including reductions, transposes and independent RHS columns.
+"""
+
+import numpy as np
+
+_ELEMENTWISE = frozenset(
+    "add sub mul div neg conj abs real imag log sqrt cos exp lt le gt ge eq ne "
+    "logical_and isfinite where maximum ldexp frexp power astype component_abs".split()
+)
+
+
+def batch_kernel(table, name, arrays, shapes, options, count):
+    """Return a native batched result, or NotImplemented for scalar dispatch."""
+    if name in _ELEMENTWISE:
+        rank = max(map(len, shapes), default=0)
+        aligned = tuple(
+            a.reshape((count,) + (1,) * (rank - len(s)) + tuple(s))
+            for a, s in zip(arrays, shapes, strict=True)
+        )
+        return table[name](*aligned, **options)
+    if name in ("all", "sum", "prod", "max"):
+        axis = options.get("axis")
+        rank = len(shapes[0])
+        axes = range(rank) if axis is None else axis if isinstance(axis, tuple) else (axis,)
+        return table[name](arrays[0], axis=tuple(a % rank + 1 for a in axes))
+    if name == "transpose":
+        return arrays[0].transpose((0, *range(len(shapes[0]), 0, -1)))
+    if name == "reshape":
+        return arrays[0].reshape((count, *map(int, options["shape"])))
+    if name == "broadcast_to":
+        shape = tuple(map(int, options["shape"]))
+        value = arrays[0].reshape((count,) + (1,) * (len(shape) - len(shapes[0])) + shapes[0])
+        return np.broadcast_to(value, (count, *shape))
+    if name == "moveaxis":
+        rank = len(shapes[0])
+        return np.moveaxis(
+            arrays[0], options["source"] % rank + 1, options["destination"] % rank + 1
+        )
+    if name == "concatenate":
+        return np.concatenate(arrays, axis=options.get("axis", 0) % len(shapes[0]) + 1)
+    if name == "matmul":
+        a, b = arrays
+        left, right = len(shapes[0]), len(shapes[1])
+        rank = max(left, right, 2)
+        if left == 1:
+            a = a[:, None, :]
+        if right == 1:
+            b = b[..., None]
+        a = a.reshape((count,) + (1,) * (rank + 1 - a.ndim) + a.shape[1:])
+        b = b.reshape((count,) + (1,) * (rank + 1 - b.ndim) + b.shape[1:])
+        result = table[name](a, b)
+        if left == 1:
+            result = np.squeeze(result, axis=-2)
+        return np.squeeze(result, axis=-1) if right == 1 else result
+    if name == "outer":
+        return table["mul"](arrays[0].reshape(count, -1, 1), arrays[1].reshape(count, 1, -1))
+    if name == "sum_squares":
+        a = arrays[0]
+        return table["sum"](a.real**2 + a.imag**2, axis=1)
+    if name == "diagonal":
+        return np.diagonal(arrays[0], axis1=1, axis2=2, **options)
+    if name in ("tril", "triu", "sort", "argsort"):
+        return table[name](*arrays, **options)
+    if name in ("check", "verify", "guard"):
+        return table[name](*arrays, **options)
+    if name == "getitem":
+        return table[name](arrays[0], index=(("slice", None, None, None), *options["index"]))
+    if name == "pad":
+        return np.pad(
+            arrays[0],
+            ((0, 0), (int(options.get("before", 0)), int(options.get("after", 0))))
+            + ((0, 0),) * (len(shapes[0]) - 1),
+        )
+    if name in ("constant", "zeros", "ones", "eye", "arange"):
+        value = table[name](**options)
+        return np.broadcast_to(value, (count, *value.shape))
+    if name == "cholesky":
+        # A failed LAPACK batch must not turn valid neighbours into failures.
+        try:
+            return np.linalg.cholesky(arrays[0])
+        except np.linalg.LinAlgError:
+            return NotImplemented
+    if name == "solve_triangular":
+        a, b = arrays
+        if not np.isfinite(a).all() or (
+            not options.get("unit", False) and np.any(np.diagonal(a, axis1=-2, axis2=-1) == 0)
+        ):
+            return NotImplemented
+        vector = len(shapes[1]) == 1
+        result = table[name](a, b[..., None] if vector else b, **options)
+        return result[..., 0] if vector else result
+    if name in ("banded_cholesky", "banded_substitution", "banded_inverse_diagonal"):
+        # These kernels accept leading axes directly, with the scalar dtype policy.
+        return table[name](*arrays, **options)
+    return NotImplemented

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, lru_cache
 from html import escape
 from inspect import signature
+from math import prod
 from pathlib import Path
 from sys import _getframe
 from time import perf_counter
@@ -23,13 +24,15 @@ from . import kernels
 from .answers import Diagnostics, Result
 from .backends import backend_of, by_name, canonical_dtype, snapshot, storage_backend
 from .backends.base import Backend
+from .backends.batching import batch_implicit
 from .errors import PlanningError, SearchBudgetExceeded
 from .fields import map_container
 from .functions import matrix_functions
 from .functions.spectral import rules as spectral_decomposition_rules
 from .ir import Program, Region, Value, run
+from .ir.run import run_batch
 from .ir.trace import project, target_time
-from .kernels.cost import Cost
+from .kernels.cost import Cost, Work
 from .limits import Limits, TargetProfile
 from .methods import Method
 from .operators import Dense, Factored, Operator
@@ -50,7 +53,16 @@ from .planner.forward import Forward
 from .planner.goals import Candidate, Goal, Graph, RewriteStep, operand, require_query
 from .planner.pullback import Reverse
 from .planner.search import search
-from .planner.structure import Structure, join, separated_slots, slots, split, strong_arrays
+from .planner.structure import (
+    Batch,
+    Structure,
+    batch_queries,
+    join,
+    separated_slots,
+    slots,
+    split,
+    strong_arrays,
+)
 from .preconditioning import rules as preconditioning_rules
 from .properties import Property, positive_definite
 from .queries import Query, matrix, sample, solve
@@ -84,12 +96,54 @@ default_rules = core_rules.extend(
 
 Queries: TypeAlias = Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
 _Tree = TypeVar("_Tree", bound=Queries)
-_QueryRoot: TypeAlias = Queries | list[_Tree]
+_QueryRoot: TypeAlias = Queries | list[_Tree] | Batch
 Results: TypeAlias = Result[Any] | Sequence["Results"] | Mapping[Any, "Results"]
 _K = TypeVar("_K")
 _Q = TypeVar("_Q", bound=Query)
 
 _inspection: ContextVar["InspectionReport | None"] = ContextVar("structax_inspection", default=None)
+
+
+def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
+    """Independent queries over broadcastable leading shapes of parameter and RHS arrays.
+
+    ``function`` builds a query tree from shape-only input slices, once per call.
+    It may arrange those slices into operators and queries, but may not do array
+    arithmetic; preprocess arrays before calling ``batch``. ``ndims`` gives the
+    number of leading batch axes per argument; zero means shared. Remaining axes
+    retain their usual meaning, including the ``(n, k)`` multi-RHS convention.
+    The result works with ``plan`` and ``compute`` and is not a direct sum.
+
+    JAX maps whole programs natively. PyTorch maps primal and reverse programs,
+    warning before scalar fallback for missing batching rules; forward mode always
+    uses warned scalar execution. NumPy lifts supported kernels and otherwise
+    executes scalar slices. Checks and diagnostics stay local to each element.
+    Mapping is not chunked, and shared coefficients are factored per element.
+    ``cost`` and ``explain`` aggregate the scalar plan's work over the batch;
+    they do not choose a different algorithm or promise a speedup for batching.
+    """
+    return batch_queries(function, arrays, ndims)
+
+
+def _batch_work(work, count, *, sequential=False):
+    return Work(
+        work.flops * count,
+        work.memory * count,
+        work.depth * (count if sequential else int(count != 0)),
+        tuple((name, amount * count) for name, amount in work.kernel_flops),
+    )
+
+
+def _batch_cost(cost, shape, backend):
+    def scale(work):
+        return _batch_work(work, prod(shape), sequential=backend == "numpy")
+
+    return Cost(
+        scale(cost.factor),
+        {name: scale(work) for name, work in cost.queries.items()},
+        scale(cost.checks),
+        cost.sizes,
+    )
 
 
 def calibrate_target(
@@ -335,23 +389,37 @@ def plan(
     """
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
-    if not isinstance(queries, (Mapping, tuple, list)):
+    if isinstance(queries, Batch) and tune:
+        raise ValueError("Tune a scalar query before mapping its plan over a batch")
+    if not isinstance(queries, (Batch, Mapping, tuple, list)):
         require_query(queries)
     structure, arrays = split(queries)
+
+    def checked(planned):
+        if isinstance(queries, Batch):
+            planned._check_batch_work(prod(queries.shape))
+        return planned
+
     try:
         if not tune:
             if cache is not None:
                 key = plan_cache_key(structure, limits, check, rules)
-                return load_or_save_plan(
-                    cache,
-                    key,
-                    lambda: _compile(
-                        structure, rules, limits, check, by_name(structure.backend).default_dtype
-                    ),
-                    rules=rules,
+                return checked(
+                    load_or_save_plan(
+                        cache,
+                        key,
+                        lambda: _compile(
+                            structure,
+                            rules,
+                            limits,
+                            check,
+                            by_name(structure.backend).default_dtype,
+                        ),
+                        rules=rules,
+                    )
                 )
-            return _compile(
-                structure, rules, limits, check, by_name(structure.backend).default_dtype
+            return checked(
+                _compile(structure, rules, limits, check, by_name(structure.backend).default_dtype)
             )
         tune_candidates = validate_count("tune_candidates", tune_candidates)
         tune_repeats = validate_count("tune_repeats", tune_repeats)
@@ -559,6 +627,76 @@ class Plan:
         )
         return answers, tuple(r.value for r in records[len(self.graph.roots) :])
 
+    @cached_property
+    def _batch_call(self):
+        def validate(mode, count):
+            if self.limits.flops is not None or self.limits.memory is not None:
+                self._check_batch_work(count, self._derivative_program(mode).work)
+
+        return batch_implicit(
+            self.backend,
+            self._primal,
+            self._backward,
+            self._tangent,
+            validate=validate,
+            empty=self._empty_batch,
+        )
+
+    def _empty_batch(self, *arrays):
+        def empty(value):
+            if isinstance(value, tuple):
+                return tuple(map(empty, value))
+            return self.backend.kernels["zeros"](
+                arrays[0], shape=(0, *map(int, value.shape)), dtype=value.dtype
+            )
+
+        count = len(self.graph.roots)
+        return (
+            tuple(
+                (empty(r.value), empty(r.status), tuple(empty(v) for _, v in r.diagnostics))
+                for r in self.program.results[:count]
+            ),
+            tuple(empty(r.value) for r in self.program.results[count:]),
+        )
+
+    def _check_batch_work(self, count, work=None):
+        if self.limits.flops is None and self.limits.memory is None:
+            return
+        if work is None:
+            work = self.program.work
+        for name in ("flops", "memory"):
+            limit = getattr(self.limits, name)
+            measured = count * int(getattr(work, name))
+            if limit is not None and measured > limit:
+                raise LimitExceeded(self.graph, work=_batch_work(work, count))
+
+    def _batch_records(self, queries, arrays):
+        count = prod(queries.shape)
+        self._check_batch_work(count)
+        table = self.backend.kernels
+        prepared = tuple(
+            table["reshape"](
+                table["broadcast_to"](a, shape=queries.shape + tuple(a.shape[n:])),
+                shape=(count, *a.shape[n:]),
+            )
+            for a, n in zip(arrays, queries.ndims, strict=True)
+        )
+        if self.backend.name == "numpy":
+            outputs = run_batch(self.program, prepared, self.backend, count=count)
+            records = tuple(
+                (r.value, r.status, tuple(v for _, v in r.diagnostics))
+                for r in outputs[: len(self.graph.roots)]
+            )
+        else:
+            records, _ = self._batch_call(*prepared)
+
+        def restore(value):
+            if isinstance(value, tuple):
+                return tuple(map(restore, value))
+            return table["reshape"](value, shape=queries.shape + tuple(value.shape[1:]))
+
+        return restore(records)
+
     @overload
     def __call__(self, queries: Query) -> Result[Any]: ...
 
@@ -606,8 +744,14 @@ class Plan:
                 raise ValueError(message)
             raise ValueError("The query structure differs from this plan")
         if (inspection := _inspection.get()) is not None:
-            inspection._record(self, arrays)
-        records, _ = self.call(*strong_arrays(arrays, self.backend, self.graph.structure))
+            inspection._record(
+                self, arrays, batch_shape=queries.shape if isinstance(queries, Batch) else ()
+            )
+        arrays = strong_arrays(arrays, self.backend, self.graph.structure)
+        if isinstance(queries, Batch):
+            records = self._batch_records(queries, arrays)
+        else:
+            records, _ = self.call(*arrays)
         answers = []
         known_diagnostics = {f.name for f in fields(Diagnostics) if not f.metadata.get("static")}
         for template, (value, status, measured) in zip(
@@ -627,7 +771,8 @@ class Plan:
                     ),
                 )
             )
-        return _pack(queries, iter(answers))
+        template = self.structure.tree if isinstance(queries, Batch) else queries
+        return _pack(template, iter(answers))
 
     def compile(self, **kwargs):
         """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
@@ -1010,6 +1155,18 @@ def explain(
     `derivative` compiles reverse or forward derivative IR without numerical execution.
     """
     planned = plan(queries, names=names, **options)
+    if isinstance(queries, Batch):
+        paths = _named_paths(planned.graph, queries.arrays, names) if names else None
+        text = planned._explain(paths, brief=True, derivative=derivative)
+        if not brief:
+            text += "\n" + str(
+                _batch_cost(
+                    planned.cost(paths, derivative=derivative),
+                    queries.shape,
+                    queries.structure.backend,
+                )
+            )
+        return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
     if not names:
         return planned.explain(brief=brief, derivative=derivative)
     paths = _named_paths(planned.graph, split(queries)[1], names)
@@ -1031,7 +1188,12 @@ def cost(
     """
     planned = plan(queries, names=names, **options)
     paths = _named_paths(planned.graph, split(queries)[1], names) if names else None
-    return planned.cost(paths, derivative=derivative)
+    result = planned.cost(paths, derivative=derivative)
+    return (
+        _batch_cost(result, queries.shape, queries.structure.backend)
+        if isinstance(queries, Batch)
+        else result
+    )
 
 
 def _named_paths(graph, arrays, names):
@@ -1074,11 +1236,17 @@ class InspectionCall:
 
     location: str
     plan: Plan
+    batch_shape: tuple[int, ...] = ()
 
     @cached_property
     def cost(self) -> Cost:
         """The plan's cost, with shared work charged once."""
-        return self.plan.cost()
+        result = self.plan.cost()
+        return (
+            _batch_cost(result, self.batch_shape, self.plan.backend.name)
+            if self.batch_shape
+            else result
+        )
 
     @cached_property
     def _promises(self):
@@ -1142,7 +1310,7 @@ class InspectionReport:
         self._inputs[address] = source, identity
         return identity
 
-    def _record(self, planned, arrays):
+    def _record(self, planned, arrays, *, batch_shape=()):
         frame = _getframe(1)
         while frame is not None:
             module = frame.f_globals.get("__name__", "")
@@ -1150,7 +1318,7 @@ class InspectionReport:
                 break
             frame = frame.f_back
         location = f"{frame.f_code.co_filename}:{frame.f_lineno}" if frame else "<unknown>"
-        call = InspectionCall(location, planned)
+        call = InspectionCall(location, planned, batch_shape)
         self._runs.append((call, tuple(self._identity(array) for array in arrays)))
 
     @property
@@ -1281,9 +1449,11 @@ register_plan_runtime(Plan, default_rules)
 
 
 __all__ = [
+    "Batch",
     "InspectionReport",
     "Plan",
     "Result",
+    "batch",
     "calibrate_target",
     "compute",
     "cost",

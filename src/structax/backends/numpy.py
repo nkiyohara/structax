@@ -8,8 +8,10 @@ from array_api_compat import numpy as xp
 from scipy import fft, linalg
 
 from ..errors import Unsupported
+from . import numpy_banded
 from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
 from .krylov import Krylov
+from .numpy_batching import batch_kernel
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -254,6 +256,8 @@ def _map(function, *arrays, count, column_loop=False):
     if not arrays or any(not x.ndim or x.shape[0] != count for x in arrays):
         raise ValueError("Every mapped array must have count entries on its leading axis")
     if not count:
+        if hasattr(function, "empty_mapped"):
+            return function.empty_mapped(arrays[0])
         raise Unsupported("NumPy cannot infer outputs for an empty map. Use the JAX backend.")
     first = function(*(array[0] for array in arrays))
     result = _buffer(first, count)
@@ -425,14 +429,17 @@ class NumPy(Backend):
     name = "numpy"
     default_dtype = _REAL
 
+    def batch_kernel(self, name, arrays, shapes, options, count):
+        return batch_kernel(self.kernels, name, arrays, shapes, options, count)
+
     kernels = {
         "_lti_expm1": np.expm1,
         "levinson": _floating(_bands.levinson),
-        "banded_cholesky": _floating(_bands.banded_cholesky),
-        "banded_substitution": _floating(_bands.banded_substitution),
+        "banded_cholesky": _floating(numpy_banded.banded_cholesky),
+        "banded_substitution": _floating(numpy_banded.banded_substitution),
         "banded_lu": _floating(_bands.banded_lu),
         "banded_lu_solve": _floating(_bands.banded_lu_solve, positions=(0, 2)),
-        "banded_inverse_diagonal": _floating(_bands.banded_inverse_diagonal),
+        "banded_inverse_diagonal": _floating(numpy_banded.banded_inverse_diagonal),
         "fft": _floating(_fft),
         "dst": _floating(_dst),
         "conjugate_gradient": _conjugate_gradient,

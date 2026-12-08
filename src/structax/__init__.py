@@ -13,8 +13,10 @@ points. `sx.rules` is the extension interface.
 from . import ir, rules
 from .answers import Diagnostics, Result, Status, ok, status
 from .api import (
+    Batch,
     InspectionReport,
     Plan,
+    batch,
     calibrate_target,
     compute,
     cost,
@@ -249,9 +251,11 @@ __version__ = "0.1.0"
 
 # Register after every kind is defined so operators, queries and answers cross backend
 # transformations. JAX is ready at import and other backends register on first use.
-register_kinds(Operator, Query, Method, Result, Diagnostics)
+register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
+    "Batch",
+    "batch",
     "hankel",
     "loewner",
     # Operators
