@@ -20,6 +20,8 @@ from .derivatives import (
     FRECHET,
     _query_differentials,
     apply_function_variation,
+    lanczos_function_pullback,
+    lanczos_function_tangent,
     matrix_function_pullback,
     matrix_function_tangent,
 )
@@ -53,7 +55,15 @@ from .schur_parlett import (
     spectrum,
 )
 from .sparse_contractions import rules as sparse_contraction_rules
-from .taylor import PhiAction, apply_taylor_exp, augmented_phi_action, phi_action, taylor_exp_action
+from .taylor import (
+    PhiAction,
+    apply_taylor_exp,
+    augmented_phi_action,
+    phi_action,
+    phi_action_pullback,
+    phi_action_tangent,
+    taylor_exp_action,
+)
 
 rules = (
     *kronecker_rules,
@@ -64,6 +74,8 @@ rules = (
     chebyshev_pullback,
     apply_taylor_exp,
     augmented_phi_action,
+    phi_action_pullback,
+    phi_action_tangent,
     scalar_function_of_eigen,
     matrix_function_eigen,
     normal_schur_eigen,
@@ -78,6 +90,8 @@ rules = (
     lanczos_nonzero_domain,
     trace_function_slq,
     apply_function_lanczos,
+    lanczos_function_pullback,
+    lanczos_function_tangent,
 )
 
 
@@ -110,6 +124,8 @@ __all__ = [
     "hermite",
     "inv_sqrt",
     "lanczos_hermitian_domain",
+    "lanczos_function_pullback",
+    "lanczos_function_tangent",
     "lanczos_nonnegative_domain",
     "lanczos_nonzero_domain",
     "lanczos_positive_domain",
@@ -120,6 +136,8 @@ __all__ = [
     "normal_schur_eigen",
     "parlett",
     "phi_action",
+    "phi_action_pullback",
+    "phi_action_tangent",
     "polynomial_action",
     "read_chebyshev",
     "reorder",

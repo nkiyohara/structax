@@ -13,6 +13,7 @@ from ...kernels.scans import length
 from ...operators import Array, Leaf, Operator
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume
+from ...queries import Query, apply, working_precision
 from .algorithms import (
     DiagonalLowRank,
     _apply,
@@ -114,6 +115,7 @@ class SemiseparableTriangular(Leaf):
     transitions: Array | None = None
     lower: bool = static(default=True)
     chunk_size: int | None = static(default=None)
+    initial_transition: Array | None = None
 
     directly_solvable: ClassVar[bool] = True
 
@@ -124,6 +126,12 @@ class SemiseparableTriangular(Leaf):
         if not isinstance(self.lower, (bool, np.bool_)):
             raise TypeError("lower must be a static Boolean")
         _validate(self.diagonal, self.u, self.v, self.transitions, self.chunk_size)
+        rank = self.u.shape[1]
+        if self.initial_transition is not None and self.initial_transition.shape not in (
+            (1, rank),
+            (1, rank, rank),
+        ):
+            raise ValueError("initial_transition must store one transition of the state dimension")
 
     @property
     def shape(self):
@@ -131,7 +139,7 @@ class SemiseparableTriangular(Leaf):
 
     @property
     def dtype(self):
-        return _dtype(self.diagonal, self.u, self.v, self.transitions)
+        return _dtype(self.diagonal, self.u, self.v, self.transitions, self.initial_transition)
 
     def _stored(self):
         return self.u, self.v, self.transitions
@@ -196,7 +204,7 @@ def causal_ssm(
 ) -> "SemiseparableTriangular | BlockSemiseparable":
     """Build the causal state-space map with input b, output c and direct term d.
 
-    The state starts at zero. The transition can include the unused step into
+    Ordinary application starts at zero. The transition can include the step into
     the first row, or start with the step from row zero to row one.
     Matrix generators B:(T,r,p) and C:(T,q,r) select the pre-update
     vector recurrence documented by `BlockSemiseparable`, with D as the
@@ -206,7 +214,9 @@ def causal_ssm(
         return block_causal_ssm(a, b, c, d)
     c, b, a = _inputs(c, b, a)
     n = b.shape[0]
-    if a is not None and a.shape[0] == n:
+    first = None
+    if a is not None and a.shape[0] == n and n:
+        first = transition_map(lambda x: x[:1], a)
         a = transition_map(lambda x: x[1:], a)
     dtype = _dtype(b, c)
     diagonal = k.sum(_cast(c, dtype) * _cast(b, dtype), axis=1)
@@ -216,7 +226,9 @@ def causal_ssm(
             raise ValueError("the direct term must be scalar or have one entry per step")
         direct = d if type(d) in (int, float, complex) else array_input(d, len(shape))
         diagonal = k.add(diagonal, direct)
-    return SemiseparableTriangular(diagonal, c, b, a, chunk_size=chunk_size)
+    return SemiseparableTriangular(
+        diagonal, c, b, a, chunk_size=chunk_size, initial_transition=first
+    )
 
 
 def diagonal_low_rank(diagonal, left, right) -> DiagonalLowRank:
@@ -437,6 +449,70 @@ class SemiseparableQR(Leaf):
 
     def norm_bound(self):
         return self.source.norm_bound()
+
+
+def recurrence_layout(a):
+    """Read a causal recurrence's storage protocol without depending on sibling families."""
+    if getattr(a, "orientation", "plain") != "plain":
+        raise ValueError("state_response requires a recurrence in its original orientation")
+    if isinstance(a, SemiseparableTriangular) and a.lower:
+        return "scalar", a.v.shape[0], a.v.shape[1], 1, 1
+    if isinstance(a, BlockSemiseparable):
+        n, r, p = a.b.shape
+        return "block", n, r, p, a.c.shape[1]
+    # Time-invariant state storage: one operator transition, input/output vectors,
+    # and a static length. This also accepts third-party recurrences with that protocol.
+    if (
+        isinstance(getattr(a, "transition", None), Operator)
+        and hasattr(a, "length")
+        and hasattr(a, "b")
+        and hasattr(a, "c")
+        and a.b.ndim == a.c.ndim == 1
+        and not getattr(a, "truncated", False)
+    ):
+        return "lti", a.length, a.b.shape[0], 1, 1
+    raise TypeError("state_response needs a causal scalar, block, or finite LTI recurrence")
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class StateResponse(Query):
+    """Joint output sequence and terminal state of a causal recurrence."""
+
+    vector: Array
+    initial_state: Array
+
+    def result(self, properties):
+        dtype = working_precision(self.operator, self.vector, self.initial_state)
+        return ((self.operator.shape[0], *self.vector.shape[1:]), dtype), (
+            self.initial_state.shape,
+            dtype,
+        )
+
+
+def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
+    """Query ``(outputs, terminal_state)`` together, sharing exactly one state scan.
+
+    Scalar causal_ssm and finite scalar lti_ssm update h = A h + b u before
+    reading y = c h + d u. Block/MIMO recurrences read y = C h + D u before
+    updating h = A h + B u. Both return the state after the last update.
+
+    Inputs/outputs are time-major, as in apply. For k RHS columns the boundary
+    has shape (state, k); for a vector it has shape (state,). Omission means zero.
+    Supply all T transitions when streaming: scalar T-1 storage implies an
+    identity first transition, while block T-1 storage implies a zero last step.
+    Empty sequences return the initial state. Transposed maps and c_tilde LTI
+    resolvents do not specify this causal boundary problem.
+    """
+    _, _, state, _, _ = recurrence_layout(a)
+    vector = apply(a, vector).vector
+    shape = (state, *vector.shape[1:])
+    if initial_state is None:
+        initial_state = k.zeros(shape, dtype=working_precision(a, vector), like=vector)
+    else:
+        initial_state = array_input(initial_state, len(shape))
+        if initial_state.shape != shape:
+            raise ValueError(f"initial_state must have shape {shape}")
+    return StateResponse(operator=a, vector=vector, initial_state=initial_state)
 
 
 register_kinds()

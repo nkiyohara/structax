@@ -48,10 +48,18 @@ from .algorithms import (
     _solve_triangle,
     _steps,
     _transposed,
+    boundary_scan,
     cholesky_generators,
     inverse_diagonal,
 )
-from .operators import BlockSemiseparable, Semiseparable, SemiseparableQR, SemiseparableTriangular
+from .operators import (
+    BlockSemiseparable,
+    Semiseparable,
+    SemiseparableQR,
+    SemiseparableTriangular,
+    StateResponse,
+    recurrence_layout,
+)
 
 _CELERITE = (
     "D. Foreman-Mackey et al., AJ 154 (2017), 220, §5, arXiv:1703.09710; "
@@ -1044,3 +1052,100 @@ rules += (
     slogdet_semiseparable_triangular_pullback,
     slogdet_semiseparable_triangular_tangent,
 )
+
+
+def _boundary_response(a, vector, state, *, adjoint=False):
+    kind, n, r, p, q = recurrence_layout(a)
+    dtype = working_dtype(a.dtype, canonical_dtype(vector), canonical_dtype(state))
+    vector, state = _cast(vector, dtype), _cast(state, dtype)
+    if kind == "scalar":
+        b, c, diagonal = (_cast(x, dtype) for x in (a.v, a.u, a.diagonal))
+        b, c, diagonal = b[:, :, None], c[:, None, :], diagonal[:, None, None]
+        transition = _cast(a.transitions, dtype)
+        first = _cast(a.initial_transition, dtype)
+        if transition is None:
+            transition = k.ones((n, r), dtype=dtype, like=vector)
+        elif int(n):
+            if first is None:
+                if isinstance(transition, DiagonalLowRank):
+                    w, left, right = transition
+                    first = DiagonalLowRank(
+                        k.ones((1, r), dtype=dtype, like=vector),
+                        k.zeros((1, *left.shape[1:]), dtype=dtype, like=vector),
+                        k.zeros((1, *right.shape[1:]), dtype=dtype, like=vector),
+                    )
+                elif transition.ndim == 2:
+                    first = k.ones((1, r), dtype=dtype, like=vector)
+                else:
+                    first = k.eye(n=r, dtype=dtype)[None]
+            if isinstance(transition, DiagonalLowRank):
+                transition = DiagonalLowRank(
+                    *(k.concatenate((x, y)) for x, y in zip(first, transition, strict=True))
+                )
+            else:
+                transition = k.concatenate((first, transition))
+    elif kind == "block":
+        transition, b, c, diagonal = (_cast(x, dtype) for x in (a.transitions, a.b, a.c, a.d))
+    else:
+        b, c = _cast(a.b, dtype), _cast(a.c, dtype)
+        diagonal = k.sum(c * b) + (0 if a.d is None else _cast(a.d, dtype))
+        b = k.broadcast_to(b[None, :, None], shape=(n, r, p))
+        c = k.broadcast_to(c[None, None, :], shape=(n, q, r))
+        diagonal = k.broadcast_to(diagonal, shape=(n, q, p))
+
+        def transition(h, *, adjoint):
+            return ask(Apply(operator=a.transition.H if adjoint else a.transition, vector=h))
+
+    return boundary_scan(
+        transition, b, c, diagonal, vector, state, updated=kind != "block", adjoint=adjoint
+    )
+
+
+def _has_boundary_storage(a):
+    try:
+        recurrence_layout(a)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+@reduction(
+    StateResponse,
+    where=_has_boundary_storage,
+    batchable=False,
+    proof="Structax.PhiDeriv.boundary_append",
+)
+def recurrence_response(a: Operator, vector: Array, initial_state: Array):
+    """Read the outputs and terminal boundary from the same affine state scan."""
+    return _boundary_response(a, vector, initial_state)
+
+
+@tangent(StateResponse, proof="Structax.PhiDeriv.boundary_derivative")
+def recurrence_response_tangent(query, value, d):
+    """Vary the complete recurrence, including its initial and terminal boundaries."""
+    rows = value[0].shape[0]
+
+    def packed(q):
+        output, terminal = _boundary_response(q.operator, q.vector, q.initial_state)
+        return k.concatenate((output, terminal))
+
+    change = d(packed)
+    return change[:rows], change[rows:]
+
+
+@derivative(StateResponse, proof="Structax.PhiDeriv.boundary_derivative")
+def recurrence_response_pullback(query, value, cotangent, *, original):
+    """Reverse the boundary recurrence and contract the operator variation."""
+    output_bar, terminal_bar = cotangent
+    vector_bar, initial_bar = _boundary_response(
+        original.operator, output_bar, terminal_bar, adjoint=True
+    )
+
+    def scalar(a):
+        output, terminal = _boundary_response(a, query.vector, query.initial_state)
+        return k.real(k.sum(k.conj(output_bar) * output) + k.sum(k.conj(terminal_bar) * terminal))
+
+    return Pullback({"vector": vector_bar, "initial_state": initial_bar}, scalar)
+
+
+rules += (recurrence_response, recurrence_response_tangent, recurrence_response_pullback)

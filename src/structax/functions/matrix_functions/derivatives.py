@@ -17,6 +17,7 @@ from ...rules.derivatives import function_chain
 from ...rules.schur_values import schur_eigenvalues
 from ._common import Array, _on_basis
 from .exact import _exact_function_query, _spectral_parts
+from .krylov import apply_function_lanczos
 from .scalar import _domain, _sin, sin
 from .schur_parlett import cluster_labels, hermite, polynomial_action, spectrum
 
@@ -291,3 +292,68 @@ _ordinary_differentials = (
     (Diag, tangents.diagonal_tangent, derivatives.diagonal_pullback),
     (Quad, tangents.quad_tangent, derivatives.quad_pullback),
 )
+
+
+def _lanczos_fixed(query, vector, held):
+    columns = vector[:, None] if vector.ndim == 1 else vector
+    values = []
+    for i in range(int(columns.shape[1])):
+        basis = held["lanczos_basis"][i]
+        mapped = held["lanczos_values"][i]
+        values.append((basis @ (kernels.conj(mapped) * (basis.conj().T @ columns[:, i])))[:, None])
+    result = kernels.concatenate(tuple(values), axis=1)
+    return result[:, 0] if vector.ndim == 1 else result
+
+
+def _lanczos_linearization(query, varied, vector, held):
+    """Fréchet variation in the held Ritz coordinates, without varying eigenvectors."""
+    a = query.operator
+    columns = vector[:, None] if vector.ndim == 1 else vector
+    fixed = query.vector[:, None] if query.vector.ndim == 1 else query.vector
+    values = []
+    for i in range(int(columns.shape[1])):
+        basis = held["lanczos_basis"][i]
+        nodes, mapped = held["lanczos_nodes"][i], held["lanczos_values"][i]
+        variation = derivatives.operator_variation(a.operand, varied.operand, basis)
+        compressed = basis.conj().T @ variation
+        differences = _divided_difference(
+            a.function, nodes[:, None], mapped[:, None], nodes[None, :], mapped[None, :]
+        )
+        coordinates = (differences * compressed) @ (basis.conj().T @ fixed[:, i])
+        coordinates += mapped * (basis.conj().T @ columns[:, i])
+        values.append((basis @ coordinates)[:, None])
+    result = kernels.concatenate(tuple(values), axis=1)
+    return result[:, 0] if vector.ndim == 1 else result
+
+
+@tangent(
+    Apply,
+    specializes=matrix_function_tangent,
+    producers=(apply_function_lanczos,),
+    proof="Structax.PhiDeriv.projected_frechet",
+    reference=FRECHET,
+)
+def lanczos_function_tangent(query, value, d, *, held):
+    """Differentiate the analytic action on the held Krylov subspace."""
+    if not int(value.shape[0]) or (value.ndim == 2 and not int(value.shape[1])):
+        return value * 0
+    return d(lambda q: _lanczos_linearization(query, q.operator, q.vector, held))
+
+
+@derivative(
+    Apply,
+    specializes=matrix_function_pullback,
+    producers=(apply_function_lanczos,),
+    proof="Structax.PhiDeriv.projected_frechet",
+    reference=FRECHET,
+)
+def lanczos_function_pullback(query, value, cotangent, *, held):
+    """Transpose the held-subspace Fréchet action in the real Hilbert pairing."""
+    if not int(value.shape[0]) or (value.ndim == 2 and not int(value.shape[1])):
+        return Pullback({"vector": value * 0}, lambda _: kernels.real(kernels.sum(value * 0)))
+
+    def scalar(a):
+        change = _lanczos_linearization(query, a, query.vector * 0, held)
+        return kernels.real(kernels.sum(kernels.conj(cotangent) * change))
+
+    return Pullback({"vector": _lanczos_fixed(query, cotangent, held)}, scalar)

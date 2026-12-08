@@ -55,6 +55,62 @@ def transition_map(function, transitions):
     return None if transitions is None else function(transitions)
 
 
+def boundary_scan(transition, b, c, d, vector, state, *, updated, adjoint=False):
+    """One sequential affine sweep, including its boundary, or its Hilbert adjoint.
+
+    All channel generators have a leading time axis. A callable transition is
+    time invariant; array transitions can be diagonal, dense, or narrow DPLR.
+    In adjoint mode ``state`` is the terminal cotangent and ``vector`` is the
+    output cotangent. D is the complete instantaneous input/output coefficient.
+    """
+    n, r, p = b.shape
+    q = c.shape[1]
+    vector_rhs = vector.ndim == 1
+    columns = 1 if vector_rhs else vector.shape[1]
+    source = k.reshape(vector, shape=(n, q if adjoint else p, columns))
+    state = k.reshape(state, shape=(r, columns))
+    if not int(n) or not int(columns):
+        output = k.zeros((n, p if adjoint else q, columns), dtype=state.dtype, like=state)
+    else:
+        structured = isinstance(transition, DiagonalLowRank)
+        stationary = callable(transition)
+        steps = () if stationary else tuple(transition) if structured else (transition,)
+        arrays = (source, b, c, d, *steps)
+        if adjoint:
+            arrays = tuple(k.flip(x) for x in arrays)
+
+        def transfer(h, entries):
+            if stationary:
+                return transition(h, adjoint=adjoint)
+            if structured:
+                w, left, right = entries
+                if adjoint:
+                    return k.conj(w)[:, None] * h - right @ (k.conj(left).T @ h)
+                return w[:, None] * h - left @ (k.conj(right).T @ h)
+            (a,) = entries
+            if a.ndim == 1:
+                return (k.conj(a) if adjoint else a)[:, None] * h
+            return (k.conj(a).T if adjoint else a) @ h
+
+        def step(h, u, bt, ct, dt, *entries):
+            if adjoint:
+                output = k.conj(bt).T @ h + k.conj(dt).T @ u
+                feedback = k.conj(ct).T @ u
+                previous = (
+                    transfer(h + feedback, entries) if updated else transfer(h, entries) + feedback
+                )
+                return previous, output
+            previous = transfer(h, entries)
+            output = ct @ (previous if updated else h) + dt @ u
+            return previous + bt @ u, output
+
+        state, output = semiseparable_scan(step, state, *arrays)
+        if adjoint:
+            output = k.flip(output)
+    shape = (n * (p if adjoint else q),) if vector_rhs else (n * (p if adjoint else q), columns)
+    return k.reshape(output, shape=shape), state[:, 0] if vector_rhs else state
+
+
 def structured_action(generators, rhs, block=1, pivots=None):
     """Eliminate narrow update coordinates through a compact unit triangle."""
     from ...kernels.semisep_mimo import semisep_structured_action

@@ -441,3 +441,46 @@ problem; arbitrary rank-deficient designs use the general spectral route.
 ::: structax.api
     options:
       members: [FactorQueryFactory, QueryFactory]
+
+## Recurrence boundaries
+
+`stx.state_response(op, u, initial_state=h0)` is a lazy joint query. Its result is
+`(outputs, terminal_state)`; one sequential scan supplies both. It supports
+`compute`, `plan`, `explain`, and `cost`, including `Limits(form=0)`. For example:
+
+```python
+y1, hmid = stx.compute(stx.state_response(chunk1, u1, initial_state=h0)).value
+y2, hT = stx.compute(stx.state_response(chunk2, u2, initial_state=hmid)).value
+```
+
+Scalar `causal_ssm` and scalar finite `lti_ssm` update the state before reading the
+output. `block_causal_ssm` and MIMO `lti_ssm` read the output before updating it.
+Both return the state after the final update. Provide all T transitions in each
+streaming chunk: scalar T−1 storage implies an identity first transition; block
+T−1 storage implies a zero final transition. Empty sequences preserve the incoming
+state. For multiple RHS columns, the boundary has shape `(state_size, columns)`.
+Initial states and terminal states participate in forward and reverse AD.
+
+::: structax.structures.semiseparable
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: [state_response, StateResponse]
+
+The `phi_action` derivative uses the block Fréchet identity for the specified
+Taylor degree and scaling, with operator actions and vector storage throughout.
+It approximates the analytic derivative at that Taylor accuracy; adaptive stopping
+choices are held fixed. Increase `max_terms` or `scale` when the derivative needs
+more accuracy than the primal action. It supports complex real-Hilbert pullbacks.
+
+`LanczosFunction` saves the basis Q and spectral data of the small projection T.
+Its derivative is exactly that of `Q f(Qᴴ A Q) Qᴴ b` with Q held fixed, using
+Fréchet divided differences (including repeated nodes). It does not differentiate
+Lanczos iterations or eigenvectors. This equals the full analytic derivative for
+a complete basis, or for variations confined to the held invariant subspace.
+**Primal convergence alone does not certify derivative convergence.** At early
+breakdown, variations outside that subspace are projected out; in particular a
+zero RHS has an empty held subspace. Use a larger, sufficiently spanning subspace
+when derivatives in additional directions are required. The small spectral
+projection is allowed under `Limits(form=0)`; the original operator is never formed.
