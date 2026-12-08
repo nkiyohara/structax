@@ -105,4 +105,34 @@ theorem isometric_stack {ι : Type*} [Fintype ι] [DecidableEq ι]
       Matrix.blockDiagonal' U * Matrix.blockDiagonal' C * (Matrix.blockDiagonal' V)ᴴ := by
   simp only [Matrix.blockDiagonal'_conjTranspose, ← Matrix.blockDiagonal'_mul]
 
+
+/-- The diagonal of a block inverse in a unitary tensor basis contracts only the
+block diagonals, weighted by squared magnitudes of the basis entries. -/
+theorem unitary_block_diagonal [StarRing R]
+    (Q : Matrix m m R) (D : m → Matrix n n R) (p : m) (q : n) :
+    ((Q ⊗ₖ (1 : Matrix n n R)) *
+      (Matrix.blockDiagonal D).submatrix Prod.swap Prod.swap *
+      (Q ⊗ₖ (1 : Matrix n n R))ᴴ) (p, q) (p, q) =
+        ∑ i, (Q p i * star (Q p i)) * D i q q := by
+  simp [Matrix.mul_apply, Fintype.sum_prod_type, Matrix.one_apply, apply_ite star,
+    Matrix.submatrix_apply, Matrix.blockDiagonal_apply, Matrix.conjTranspose_apply,
+    mul_assoc, mul_comm, mul_left_comm]
+
+/-- Summing the contracted diagonal removes the unitary weights column by column. -/
+theorem unitary_block_trace [StarRing R]
+    (Q : Matrix m m R) (D : m → Matrix n n R) (hQ : Qᴴ * Q = 1) :
+    ((Q ⊗ₖ (1 : Matrix n n R)) *
+      (Matrix.blockDiagonal D).submatrix Prod.swap Prod.swap *
+      (Q ⊗ₖ (1 : Matrix n n R))ᴴ).trace = ∑ i, (D i).trace := by
+  have hcol (i : m) : ∑ p, Q p i * star (Q p i) = 1 := by
+    have h := congrArg (fun M : Matrix m m R ↦ M i i) hQ
+    simpa [Matrix.mul_apply, Matrix.conjTranspose_apply, mul_comm] using h
+  simp only [Matrix.trace, Matrix.diag, Fintype.sum_prod_type, unitary_block_diagonal]
+  rw [Finset.sum_comm]
+  conv_rhs => rw [Finset.sum_comm]
+  apply Finset.sum_congr rfl
+  intro q _
+  rw [Finset.sum_comm]
+  simp_rw [← Finset.sum_mul, hcol, one_mul]
+
 end Structax.KronMulti

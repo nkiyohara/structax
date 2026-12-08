@@ -6,6 +6,7 @@ from .. import kernels as k
 from ..errors import Unsupported
 from ..ir import ask, check, guard
 from ..kernels.banded_spectral import (
+    block_cyclic_selected,
     block_cyclic_slogdet,
     block_cyclic_solve,
     hermitian_banded_eigh,
@@ -17,9 +18,9 @@ from ..properties import hermitian, positive_definite
 from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, working_precision
 from . import shapes
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
-from .derivatives import eigvals_pullback
+from .derivatives import eigvals_pullback, logdet_pullback
 from .differentials import eigenvalue_separation
-from .tangents import eigvals_tangent
+from .tangents import eigvals_tangent, logdet_tangent
 
 _CYCLIC = (
     "Buzbee, Golub and Nielson, On Direct Methods for Solving Poisson's Equations, "
@@ -98,6 +99,64 @@ def logdet_banded_cyclic(a: Banded) -> Array:
     """Sum positive eliminated pivot logarithms."""
     _, value, valid = block_cyclic_slogdet(*reblocked(a, working_precision(a)), positive=True)
     return guard(value, check(valid))
+
+
+def banded_logdet_query(query):
+    a = query.operator
+    return (
+        query.method is None
+        and isinstance(a, Banded)
+        and narrow(a)
+        and positive_definite in properties_of(a)
+    )
+
+
+def banded_logdet_variation(a):
+    """Hold the selected inverse and pair only the three reblocked bands.
+
+    The differentials request original leaves rather than the primal's Cholesky
+    form. Only the direction below depends on varied inputs; elimination is fixed.
+    """
+    dtype = working_precision(a)
+    diagonal, lower, upper, valid = block_cyclic_selected(*reblocked(a, dtype), positive=True)
+
+    def variation(operator):
+        dl, dd, du = reblocked(operator, dtype)
+        value = sum(
+            k.sum(inverse * k.moveaxis(direction, source=-1, destination=-2))
+            for inverse, direction in ((diagonal, dd), (lower, du), (upper, dl))
+        )
+        return guard(k.real(value), check(valid))
+
+    return variation
+
+
+@derivative(
+    LogDet,
+    specializes=logdet_pullback,
+    where=banded_logdet_query,
+    holds_forms=False,
+    proof="Structax.BandedSpectral.selected_logdet_variation",
+    reference=_CYCLIC,
+)
+def banded_logdet_pullback(query, value, cotangent):
+    """Jacobi's trace pairs band directions with selected inverse entries in O(n b²)."""
+    variation = banded_logdet_variation(query.operator)
+    return Pullback({}, lambda operator: cotangent * variation(operator))
+
+
+@tangent(
+    LogDet,
+    specializes=logdet_tangent,
+    where=banded_logdet_query,
+    holds_forms=False,
+    proof="Structax.BandedSpectral.selected_logdet_variation",
+    reference=_CYCLIC,
+)
+def banded_logdet_tangent(query, value, d):
+    """Contract the band tangent with a fixed selected inverse."""
+    variation = banded_logdet_variation(query.operator)
+    return d(lambda q: variation(q.operator))
 
 
 def hermitian_bands(a):
@@ -257,6 +316,8 @@ def compact_eigvals_tangent(query, value, d):
 
 
 banded_spectral_rules = (
+    banded_logdet_pullback,
+    banded_logdet_tangent,
     compact_eigvals_pullback,
     compact_eigvals_tangent,
     eigvals_secular,
