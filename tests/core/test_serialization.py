@@ -443,8 +443,8 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
             stx.factor(a, stx.lstsq, limits=strict),
             stx.factor(h, stx.solve, limits=strict),
             stx.factor(stx.assume(h, stx.positive_definite), limits=strict),
-            stx.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), rows=(0,)),
-            stx.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), rows=(0,)),
+            stx.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), row_modes=(0,)),
+            stx.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), row_modes=(0,)),
         )
     with jax.enable_x64():
         for op in cases:

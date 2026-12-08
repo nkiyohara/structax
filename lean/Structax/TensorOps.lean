@@ -55,7 +55,7 @@ lemma partialTrace_hermitian [NonUnitalNonAssocSemiring R] [StarRing R] [Fintype
   rw [Matrix.IsHermitian, ← partialTrace_conjTranspose, h.eq]
 
 /-- The trace is a sum of same-coordinate principal compressions. -/
-lemma partialTrace_eq_sum [AddCommMonoid R] [Fintype J]
+theorem partialTrace_eq_sum [AddCommMonoid R] [Fintype J]
     (A : Matrix (I × J) (I × J) R) :
     partialTrace A = ∑ t : J, A.submatrix (fun i ↦ (i, t)) (fun i ↦ (i, t)) := by
   ext i j
@@ -78,7 +78,7 @@ lemma partialTrace_posDef [CommRing R] [PartialOrder R] [StarRing R] [AddLeftMon
 
 /-- The Frobenius pairing with a reduced matrix equals the pairing with that
 matrix tensored with the identity on the traced space. -/
-lemma partialTrace_adjoint [CommSemiring R] [StarRing R]
+theorem partialTrace_adjoint [CommSemiring R] [StarRing R]
     [Fintype I] [Fintype J] [DecidableEq J]
     (A : Matrix (I × J) (I × J) R) (B : Matrix I I R) :
     (∑ i, ∑ j, star (B i j) * partialTrace A i j) =
@@ -139,7 +139,7 @@ lemma tucker_unfold [CommSemiring R] [Fintype K] [Fintype L]
 
 /-- Two successive products on one side of an unfolding agree with the
 Kronecker action on those modes. -/
-lemma tucker_mode_product [CommSemiring R] [Fintype K] [Fintype L]
+theorem tucker_mode_product [CommSemiring R] [Fintype K] [Fintype L]
     (G : Matrix (K × L) J R) (U : Matrix I K R) (V : Matrix M L R)
     (i : I) (m : M) (j : J) :
     ((U ⊗ₖ V) * G) (i, m) j = ∑ p, U i p * (∑ q, V m q * G (p, q) j) := by
