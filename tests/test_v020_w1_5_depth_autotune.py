@@ -258,7 +258,7 @@ def test_docs_main_only_updates_dev(tmp_path):
     assert (output / "dev/index.html").read_text() == "development"
     assert not (output / "latest").exists()
     assert manifest["versions"][0]["version"] == "dev"
-    assert "url=latest/" in (output / "index.html").read_text()
+    assert "url=dev/" in (output / "index.html").read_text()
     with pytest.raises(ValueError, match="only"):
         version_docs.assemble(build(tmp_path, "invalid"), output, ref="main", version="0.2")
 
@@ -275,6 +275,7 @@ def test_docs_releases_backfill_preserve_and_freeze(tmp_path):
     assert (output / "0.2/index.html").read_text() == "release two"
     assert (output / "latest/index.html").read_text() == "release two"
     assert (output / "dev/index.html").read_text() == "development"
+    assert "url=latest/" in (output / "index.html").read_text()
     manifest = json.loads((output / "versions.json").read_text())
     assert manifest["latest"] == "0.2"
     assert {v["version"] for v in manifest["versions"]} == {"0.1", "0.2", "dev"}

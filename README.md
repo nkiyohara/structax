@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/assets/logo-dark.svg">
-  <img alt="Structax" height="56" src="https://nkiyohara.github.io/structax/assets/logo-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/assets/logo-dark.svg">
+  <img alt="Structax" height="56" src="https://nkiyohara.github.io/structax/latest/assets/logo-light.svg">
 </picture>
 
 **Structured linear algebra for JAX, planned from the structure of the problem.**
@@ -12,12 +12,12 @@
 [![PyPI](https://img.shields.io/pypi/v/structax)](https://pypi.org/project/structax/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-257de0)](https://pypi.org/project/structax/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-257de0)](https://github.com/nkiyohara/structax/blob/main/LICENSE)
-[![Lean 4: 622/622 rules, 445 theorems](https://img.shields.io/badge/Lean%204-622%2F622%20rules%2C%20445%20theorems-257de0)](https://nkiyohara.github.io/structax/concepts/lean-proofs/)
+[![Lean 4: 622/622 rules, 445 theorems](https://img.shields.io/badge/Lean%204-622%2F622%20rules%2C%20445%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
 
 **[Documentation](https://nkiyohara.github.io/structax/)** ·
-[Get started](https://nkiyohara.github.io/structax/getting-started/) ·
-[Examples](https://nkiyohara.github.io/structax/examples/) ·
-[API reference](https://nkiyohara.github.io/structax/reference/core/)
+[Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
+[Examples](https://nkiyohara.github.io/structax/latest/examples/) ·
+[API reference](https://nkiyohara.github.io/structax/latest/reference/core/)
 
 </div>
 
@@ -82,8 +82,8 @@ solve against K as written. Change the expression for K, and Structax chooses di
 rules while the `sx.compute` call stays the same.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/figures/plan-dark.svg">
-  <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="https://nkiyohara.github.io/structax/figures/plan-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
+  <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="https://nkiyohara.github.io/structax/latest/figures/plan-light.svg">
 </picture>
 
 ## Why Structax
@@ -123,16 +123,16 @@ in `pip install "structax[torch]"`; the extras are `torch`, `flax`, `equinox` an
 
 | You write | The plan | Example |
 |---|---|---|
-| `diag(d) + low_rank(U)` | Woodbury and the matrix determinant lemma on one small Cholesky | [Get started](https://nkiyohara.github.io/structax/getting-started/) |
-| `kron(A, B) + low_rank(u)` | Woodbury around a Kronecker product, factoring only the factors and the core | [Gaussian processes](https://nkiyohara.github.io/structax/examples/gaussian-processes/) |
-| `block_tridiagonal(lower, diagonal)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/examples/kalman-smoothing/) |
-| `lti_ssm(...)`, `causal_ssm(a, b, c, d)` | Scans and FFTs for a state-space layer and its inverse | [State-space layers](https://nkiyohara.github.io/structax/examples/state-space-layers/) |
-| `kron_sum(A, A)` | Bartels–Stewart on one Schur form of A, or ADI | [Lyapunov equations](https://nkiyohara.github.io/structax/examples/lyapunov/) |
-| `kron_sum(T, T)`, `static_sparse(...)` | A sine transform, or sparse Cholesky after a fill-reducing ordering | [Poisson equation](https://nkiyohara.github.io/structax/examples/poisson/) |
-| `convolve(kernel, shape)` | FFTs around a diagonal solve, or CG preconditioned by the periodic problem | [Deblurring](https://nkiyohara.github.io/structax/examples/deblurring/) |
-| `sparse(...)`, `static_sparse(...)` | Lanczos for exp(−tL) b, selected inversion, inertia from LDLᴴ | [Graphs](https://nkiyohara.github.io/structax/examples/graphs/) |
-| `toeplitz(c)`, `tiled_kernel(k, X, X)`, `hodlr(...)` | Superfast Toeplitz, batched actions for CG and SLQ, hierarchical Cholesky | [Gaussian processes](https://nkiyohara.github.io/structax/examples/gaussian-processes/) |
-| `tensor_train(cores)` | Core-by-core products, CG, exact products of trains | [Tensor trains](https://nkiyohara.github.io/structax/examples/tensor-trains/) |
+| `diag(d) + low_rank(U)` | Woodbury and the matrix determinant lemma on one small Cholesky | [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) |
+| `kron(A, B) + low_rank(u)` | Woodbury around a Kronecker product, factoring only the factors and the core | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
+| `block_tridiagonal(lower, diagonal)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
+| `lti_ssm(...)`, `causal_ssm(a, b, c, d)` | Scans and FFTs for a state-space layer and its inverse | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
+| `kron_sum(A, A)` | Bartels–Stewart on one Schur form of A, or ADI | [Lyapunov equations](https://nkiyohara.github.io/structax/latest/examples/lyapunov/) |
+| `kron_sum(T, T)`, `static_sparse(...)` | A sine transform, or sparse Cholesky after a fill-reducing ordering | [Poisson equation](https://nkiyohara.github.io/structax/latest/examples/poisson/) |
+| `convolve(kernel, shape)` | FFTs around a diagonal solve, or CG preconditioned by the periodic problem | [Deblurring](https://nkiyohara.github.io/structax/latest/examples/deblurring/) |
+| `sparse(...)`, `static_sparse(...)` | Lanczos for exp(−tL) b, selected inversion, inertia from LDLᴴ | [Graphs](https://nkiyohara.github.io/structax/latest/examples/graphs/) |
+| `toeplitz(c)`, `tiled_kernel(k, X, X)`, `hodlr(...)` | Superfast Toeplitz, batched actions for CG and SLQ, hierarchical Cholesky | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
+| `tensor_train(cores)` | Core-by-core products, CG, exact products of trains | [Tensor trains](https://nkiyohara.github.io/structax/latest/examples/tensor-trains/) |
 
 Expressions nest: sums, products, Kronecker products, blocks and inverses of these are
 operators too. The queries are `solve`, `lstsq`, `logdet`, `quad`, `diagonal`, `trace`,
@@ -157,8 +157,8 @@ n = 10,000. The backward-error check of every direct solve is included in these 
 Planning and compiling happen on the first call and take from a second to a few seconds.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/figures/scaling-dark.svg">
-  <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/figures/scaling-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
+  <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
 
 ## What a plan guarantees
@@ -171,7 +171,7 @@ Planning and compiling happen on the first call and take from a second to a few 
 - Derivatives are those of the mathematics; no factorization or iteration is
   differentiated, except the chosen root of a sample.
 
-The [contracts](https://nkiyohara.github.io/structax/concepts/contracts/) state these
+The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state these
 precisely.
 
 ## Inspired by

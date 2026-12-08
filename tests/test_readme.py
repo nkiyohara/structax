@@ -71,8 +71,14 @@ def test_every_link_to_the_site_has_a_page():
     targets = re.findall(rf"(?:\(|src=\"|srcset=\"){re.escape(SITE)}([^)\"#]*)", README)
     assert targets
     for target in targets:
-        path = DOCS / target
+        if not target:
+            continue
+        assert target.startswith(("latest/", "dev/")), (
+            f"versioned site subpaths must target latest/ or dev/: {target}"
+        )
+        relative = target.split("/", 1)[1]
+        path = DOCS / relative
         if path.suffix:
             assert path.exists(), target
-        elif page := target.rstrip("/"):
+        elif page := relative.rstrip("/"):
             assert (DOCS / f"{page}.md").exists() or (DOCS / page / "index.md").exists(), target

@@ -90,7 +90,7 @@ def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) 
         ),
     }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    _redirect(output, "latest/")
+    _redirect(output, "latest/" if latest is not None else "dev/")
     (output / ".nojekyll").touch()
     return manifest
 
