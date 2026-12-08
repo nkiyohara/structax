@@ -79,10 +79,10 @@ import jax.numpy as jnp
 
 import structax as stx
 from structax import curvature
-from structax.interop import jax as sxj
+from structax.interop.jax import space
 
 params = {"w": jnp.ones((8, 16))}
-J = sxj.space(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
+J = space(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
 H = curvature.gauss_newton(J, damping=1.0)
 try:
     stx.plan(stx.solve(H, jnp.ones(128)), limits=stx.Limits(form=0), names={H: "H"})
@@ -149,7 +149,7 @@ cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 @jax.jit
 def gauss_newton_step(params):
-    coords = sxj.space(params)
+    coords = space(params)
     H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
     g = coords.ravel(jax.grad(loss)(params))
     delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
@@ -165,7 +165,7 @@ for step in range(1, 9):
 
 # %% tab="JAX" check="One step checked against a dense solve"
 _, delta = gauss_newton_step(params)
-coords = sxj.space(params)
+coords = space(params)
 J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
 H = J.T @ J + np.eye(coords.size)
 expected = np.linalg.solve(H, -J.T @ residual(params))
@@ -227,7 +227,7 @@ jax_adam_fits = {k: np.asarray(predict(adam_params[k], grid)) for k in (8, budge
 import jax
 from flax import nnx
 
-from structax.interop import flax as sxf
+from structax.interop.flax import space
 
 jax.config.update("jax_enable_x64", True)
 x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -260,7 +260,7 @@ cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 @nnx.jit
 def gauss_newton_step(model):
-    coords = sxf.space(model)
+    coords = space(model)
     H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
     g = coords.ravel(nnx.grad(loss)(model))
     delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
@@ -276,7 +276,7 @@ for step in range(1, 9):
     print(f"step {step}  loss {loss(model):.3g}  {delta.status_name}, {iterations} CG iterations")
 
 # %% tab="Flax NNX" check="One step checked against a dense solve"
-coords = sxf.space(model)
+coords = space(model)
 J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
 expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(model))
 delta = gauss_newton_step(model)
@@ -291,6 +291,8 @@ np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
 # pip install "structax[flax]"
 import flax.linen as nn
 import jax
+
+from structax.interop.jax import space
 
 jax.config.update("jax_enable_x64", True)
 x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -320,7 +322,7 @@ cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 @jax.jit
 def gauss_newton_step(params):
-    coords = sxj.space(params)
+    coords = space(params)
     H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
     g = coords.ravel(jax.grad(loss)(params))
     delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
@@ -336,22 +338,22 @@ for step in range(1, 9):
 
 # %% tab="Flax Linen" check="One step checked against a dense solve"
 _, delta = gauss_newton_step(params)
-coords = sxj.space(params)
+coords = space(params)
 J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
 expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(params))
 np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
 
 # %% [markdown] tab="Equinox"
 # An Equinox model is a pytree with arrays and non-array leaves (the activation).
-# `eqx.filter_jit` traces only the arrays, `sxe.space` gives coordinates to those
-# arrays alone, and `eqx.apply_updates` adds the step.
+# `eqx.filter_jit` traces only the arrays, `structax.interop.equinox.space` gives
+# coordinates to those arrays alone, and `eqx.apply_updates` adds the step.
 
 # %% tab="Equinox"
 # pip install "structax[equinox]"
 import equinox as eqx
 import jax
 
-from structax.interop import equinox as sxe
+from structax.interop.equinox import space
 
 jax.config.update("jax_enable_x64", True)
 x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -370,7 +372,7 @@ cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 @eqx.filter_jit
 def gauss_newton_step(model):
-    coords = sxe.space(model)
+    coords = space(model)
     H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
     g = coords.ravel(eqx.filter_grad(loss)(model))
     delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
@@ -387,7 +389,7 @@ for step in range(1, 9):
 
 # %% tab="Equinox" check="One step checked against a dense solve"
 _, delta = gauss_newton_step(model)
-coords = sxe.space(model)
+coords = space(model)
 J = jax.jacfwd(lambda v: residual(eqx.apply_updates(model, coords.unravel(v))))(
     jnp.zeros(coords.size)
 )
@@ -396,7 +398,7 @@ np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
 
 # %% [markdown] tab="PyTorch"
 # PyTorch runs eagerly, with derivatives through `torch.autograd` and `torch.func`.
-# `sxt.space(model)` reads the module's named parameters; `jacobian(residual, x)`
+# `space(model)` reads the module's named parameters; `jacobian(residual, x)`
 # passes the input through to the residual, and the step is added to the parameters
 # in place under `torch.no_grad()`.
 
@@ -404,7 +406,7 @@ np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
 # pip install "structax[torch]"
 import torch
 
-from structax.interop import torch as sxt
+from structax.interop.torch import space
 
 x_t, y_t = torch.from_numpy(x_data), torch.from_numpy(y_data)
 torch.manual_seed(0)
@@ -429,7 +431,7 @@ cg = stx.CG(rtol=1e-8, max_iterations=200)
 
 
 def gauss_newton_step(model):
-    coords = sxt.space(model)
+    coords = space(model)
     H = curvature.gauss_newton(coords.jacobian(residual, x_t), damping=1.0)
     names, params = zip(*model.named_parameters())
     g = coords.ravel(dict(zip(names, torch.autograd.grad(loss(model), params))))
@@ -447,7 +449,7 @@ for step in range(1, 9):
     print(f"step {step}  loss {loss(model):.3g}  {delta.status_name}, {iterations} CG iterations")
 
 # %% tab="PyTorch" check="One step checked against a dense solve"
-coords = sxt.space(model)
+coords = space(model)
 J = torch.func.jacrev(
     lambda v: torch.func.functional_call(model, coords.unravel(v), (x_t,))[:, 0] - y_t
 )(coords.vector)

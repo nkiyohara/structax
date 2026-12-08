@@ -150,7 +150,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop import jax as sxj
+    from structax.interop.jax import space
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -179,7 +179,7 @@ own weights, so the numbers differ in detail.
         params = optax.apply_updates(params, updates)
 
     # Per-example gradients of the output, one column per point.
-    coords = sxj.space(params)
+    coords = space(params)
     gradients = jax.vmap(lambda xi: coords.ravel(jax.grad(f)(params, xi)))
     G, g_new = gradients(x).T / sigma, gradients(x_new).T
     p, theta = coords.size, coords.vector
@@ -271,7 +271,7 @@ own weights, so the numbers differ in detail.
     import optax
     from flax import nnx
 
-    from structax.interop import flax as sxf
+    from structax.interop.flax import space
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -306,7 +306,7 @@ own weights, so the numbers differ in detail.
         train(model, optimizer)
 
     # Per-example gradients of the output, one column per point.
-    coords = sxf.space(model)
+    coords = space(model)
 
 
     def output(v, xi):
@@ -366,7 +366,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop import jax as sxj
+    from structax.interop.jax import space
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -396,7 +396,7 @@ own weights, so the numbers differ in detail.
         params = optax.apply_updates(params, updates)
 
     # Per-example gradients of the output, one column per point.
-    coords = sxj.space(params)
+    coords = space(params)
 
 
     def output(params, xi):
@@ -456,7 +456,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop import equinox as sxe
+    from structax.interop.equinox import space
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -480,7 +480,7 @@ own weights, so the numbers differ in detail.
         model, state = train(model, state)
 
     # Per-example gradients of the output, one column per point.
-    coords = sxe.space(model)
+    coords = space(model)
     gradients = eqx.filter_vmap(lambda xi: coords.ravel(eqx.filter_grad(lambda m: m(xi))(model)))
     G, g_new = gradients(x).T / sigma, gradients(x_new).T
     p, theta = coords.size, coords.vector
