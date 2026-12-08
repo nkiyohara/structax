@@ -9,8 +9,6 @@ from numbers import Real
 from operator import matmul
 from typing import Any, Literal
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 
 from . import kernels
@@ -23,6 +21,7 @@ from .limits import Limits
 from .methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from .operators import (
     Banded,
+    Dense,
     Diagonal,
     Factored,
     Identity,
@@ -146,6 +145,7 @@ def _special(name, value):
         from scipy.special import gammaln
 
         return (gammaln if name == "gammaln" else np.log1p)(value)
+    import jax.numpy as jnp
     from jax.scipy.special import gammaln
 
     return (gammaln if name == "gammaln" else jnp.log1p)(value)
@@ -230,7 +230,11 @@ def _stop_gradient(x):
     backend = backend_of(x).name
     if backend == "torch":
         return x.detach()
-    return jax.lax.stop_gradient(x) if backend == "jax" else x
+    if backend == "jax":
+        from jax.lax import stop_gradient
+
+        return stop_gradient(x)
+    return x
 
 
 def _scaled_identity(operator):
@@ -243,11 +247,54 @@ def _scaled_identity(operator):
     return None
 
 
+def _promise_status(finite, holds):
+    return kernels.where(
+        finite, kernels.where(holds, int(Status.OK), int(Status.VIOLATED)), int(Status.UNRESOLVED)
+    )
+
+
+def _hermitian_storage(operator):
+    values = _array(operator.matrix)
+    finite = kernels.all(kernels.isfinite(values))
+    indices = kernels.arange(values, n=values.shape[0])
+    eye = kernels.astype(indices[:, None] == indices, dtype=canonical_dtype(values))
+    safe = kernels.where(finite, values, eye)
+    rounding = tolerance(values.shape[0], canonical_dtype(values)) * kernels.max(kernels.abs(safe))
+    symmetric = kernels.all(kernels.abs(safe - _adjoint(safe)) <= rounding)
+    status = _promise_status(finite, symmetric)
+    return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status, eye
+
+
+def _checked_stored(operator, limits, *, semidefinite=False):
+    """Check stored entries and use a finite placeholder for failed numerical paths."""
+    if isinstance(operator, Diagonal):
+        values = operator.values
+        real = kernels.real(values)
+        sign = real >= 0 if semidefinite else real > 0
+        status = _promise_status(
+            kernels.all(kernels.isfinite(values)), kernels.all(sign & (kernels.imag(values) == 0))
+        )
+        return replace(operator, values=kernels.where(status == Status.OK, values, 1)), status
+    if not isinstance(operator, Dense) or not operator.shape[0]:
+        return operator, None
+    operator, status, eye = _hermitian_storage(operator)
+    values = operator.matrix
+    dtype = working_dtype(canonical_dtype(values), limits.working_dtype)
+    safe = _stop_gradient(kernels.astype(values, dtype=dtype))
+    if semidefinite:
+        spectrum, _ = kernels.eigh(safe)
+        positive = kernels.all(spectrum >= 0)
+    else:
+        positive = kernels.all(kernels.isfinite(kernels.cholesky(safe)))
+    status = kernels.where(positive, status, int(Status.VIOLATED))
+    return replace(operator, matrix=kernels.where(positive, values, eye)), status
+
+
 def _positive_root(values, *, inverse=False):
     real = kernels.real(values)
     valid = kernels.isfinite(values) & (real > 0) & (kernels.imag(values) == 0)
     safe = kernels.sqrt(kernels.where(valid, real, 1))
-    status = kernels.where(kernels.all(valid), int(Status.OK), int(Status.VIOLATED))
+    status = _promise_status(kernels.all(kernels.isfinite(values)), kernels.all(valid))
     return _result(1 / safe if inverse else safe, status=status)
 
 
@@ -321,7 +368,9 @@ def _key(key, like):
         if isinstance(key, torch.Generator):
             return torch.randint(2**63 - 1, (), generator=key, device=like.device)
         return torch.as_tensor(key, dtype=torch.int64, device=like.device)
-    return jax.random.key(key) if isinstance(key, int) else key
+    from jax import random
+
+    return random.key(key) if isinstance(key, int) else key
 
 
 def _noise_root(weight):
@@ -331,7 +380,7 @@ def _noise_root(weight):
     values = weight.oriented(weight.values)
     real = kernels.real(values)
     valid = kernels.all(kernels.isfinite(values) & (real >= 0) & (kernels.imag(values) == 0))
-    status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
+    status = _promise_status(kernels.all(kernels.isfinite(values)), valid)
     nonzero = real > 0
     roots = kernels.where(nonzero, kernels.sqrt(kernels.where(nonzero, real, 1)), 0)
     roots = kernels.where(valid, roots, float("nan"))
@@ -743,7 +792,8 @@ class Gaussian(Structured):
 
     def variance(self, *, key=None) -> Result[Any]:
         """Return the marginal variances."""
-        answer = self._compute(diagonal(self._covariance), key=key)
+        model, stored_status = self._checked_prior()
+        answer = model._compute(diagonal(model._covariance), key=key)
         finite = kernels.all(kernels.isfinite(answer.value))
         method = self._method(Diag)
         exact = method is None or method.exact
@@ -751,10 +801,14 @@ class Gaussian(Structured):
         valid = entries >= 0 if self._support is not None else entries > 0
         invalid = answer.ok & finite & ~kernels.all(valid) & exact
         status = kernels.where(invalid, int(Status.VIOLATED), int(Status.OK))
+        if stored_status is not None:
+            status = kernels.maximum(status, stored_status)
         parts = (self._parameter,) if isinstance(self._parameter, Result) else ()
         return _result(kernels.real(answer.value), answer, *parts, status=status)
 
-    def expected_quad(self, quadratic, linear=None, offset=None) -> Result[Any]:
+    def expected_quad(
+        self, quadratic, *, linear=None, offset=None, key=None, method=None
+    ) -> Result[Any]:
         """Return E[(A x - b)ᴴ Q (A x - b)] in one shared query bundle.
 
         ``quadratic`` is Q, ``linear`` is A (identity by default), and
@@ -779,7 +833,7 @@ class Gaussian(Structured):
         queries = (
             apply(location, parameter.value),
             apply(quadratic @ location, parameter.value),
-            trace(spread),
+            trace(spread, key=key, method=method),
         )
         offset_result = None
         if offset is not None:
@@ -916,6 +970,13 @@ class Gaussian(Structured):
         mean, draw, parts = self._sample(key, count, method)
         return self._sample_result(mean, draw, parts, count)
 
+    def _checked_prior(self):
+        if self._support is None:
+            operator, status = _checked_stored(self.operator, self.limits)
+            if status is not None:
+                return _replace(self, operator=operator), status
+        return self, None
+
     def _noise(self, rows, like, noise, noise_precision):
         if (noise is None) == (noise_precision is None):
             raise ValueError("pass exactly one of noise and noise_precision")
@@ -923,12 +984,13 @@ class Gaussian(Structured):
         if isinstance(value, Operator):
             if value.shape != (rows, rows):
                 raise ValueError(f"noise must have shape ({rows}, {rows}), got {value.shape}")
-            # Precision may be positive semidefinite, including zero-masked rows.
-            return (
-                inv(_positive_operator(value))
-                if noise is not None
-                else assume(value, positive_semidefinite)
-            ), None
+            if noise is not None:
+                value, status = _checked_stored(value, self.limits)
+                return inv(_positive_operator(value)), status
+            value, status = _checked_stored(value, self.limits, semidefinite=True)
+            if status is None and positive_semidefinite not in infer(value, self._rules):
+                raise ValueError("noise_precision must have declared positive semidefiniteness")
+            return assume(value, positive_semidefinite), status
         if isinstance(value, PositiveScalar):
             value = value.value
         if isinstance(value, Real) and not (np.isfinite(value) and value > 0):
@@ -937,23 +999,49 @@ class Gaussian(Structured):
             raise ValueError("noise must be an operator or a scalar")
         value = value * kernels.ones((), dtype=working_precision(self.operator, like), like=like)
         valid = kernels.isfinite(value) & (kernels.real(value) > 0)
-        status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
-        value = kernels.where(valid, value, float("nan"))
+        status = _promise_status(kernels.isfinite(value), valid & (kernels.imag(value) == 0))
+        value = kernels.where(status == Status.OK, value, 1)
         weight = 1 / value if noise is not None else value
         return diag(
             weight * kernels.ones((rows,), dtype=value.dtype, like=like), positive_definite
         ), status
 
     def condition(
-        self, observation: Operator, y, *, noise=None, noise_precision=None
+        self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
     ) -> "Gaussian":
-        """Condition on a linear observation, retaining structured precision algebra."""
-        if self._support is not None:
-            raise ValueError("noisy conditioning requires a positive definite prior")
+        """Condition on a linear observation y of x.
+
+        With no noise, the posterior lies on the affine support observation @ x = y.
+        The rank of the observation on the prior support defaults to the smaller
+        dimension. Supply its exact rank for redundant observations. This path forms
+        the rectangular observation design within the model's limits and checks
+        consistency for each observation column.
+        """
+        if not isinstance(observation, Operator):
+            raise TypeError("observation must be an operator")
         rows, cols = observation.shape
         if cols != self.operator.shape[0]:
             raise ValueError(f"observation must have {self.operator.shape[0]} columns")
         y = _vector(y, rows)
+        if noise is None and noise_precision is None:
+            # The geometry root checks the covariance. Only a canonical mean
+            # needs a checked solve before that root is used.
+            prior, status = self._checked_prior() if self._form == "canonical" else (self, None)
+            posterior = prior._condition_noiseless(observation, y, rank)
+        else:
+            if rank is not None:
+                raise ValueError("rank applies only to noiseless conditioning")
+            if self._support is not None:
+                raise ValueError("noisy conditioning requires a positive definite prior")
+            prior, status = self._checked_prior()
+            posterior = prior._condition_noisy(observation, y, noise, noise_precision)
+        if status is None:
+            return posterior
+        parameter = posterior._parameter_result()
+        return _replace(posterior, _parameter=_result(parameter.value, parameter, status=status))
+
+    def _condition_noisy(self, observation, y, noise, noise_precision):
+        rows, cols = observation.shape
         weight, status = self._noise(rows, y, noise, noise_precision)
         parameter = self._parameter_result()
         # A saved square root gives a whitened update, without ever inverting K.
@@ -1020,31 +1108,16 @@ class Gaussian(Structured):
         )
         return _replace(self, operator=posterior, _parameter=linear, _form="canonical")
 
-    def condition_exact(
-        self, observation: Operator, value, *, observation_rank: int | None = None
-    ) -> "Gaussian":
-        """Condition on `observation @ x == value` in the prior's latent space.
-
-        `observation_rank` is the exact rank of `observation @ L` for a prior
-        covariance factor `L`. It defaults to the smaller of the number of
-        observations and the prior rank. Pass the rank explicitly for redundant
-        observations. A failed consistency check is exposed by the returned
-        law's status and moment queries.
-        """
-        if not isinstance(observation, Operator):
-            raise TypeError("observation must be an operator")
+    def _condition_noiseless(self, observation, value, rank):
         rows, cols = observation.shape
-        if cols != self.operator.shape[0]:
-            raise ValueError(f"observation must have {self.operator.shape[0]} columns")
-        value = _vector(value, rows)
         observed = value if isinstance(value, Result) else _result(value)
         mean = self.mean()
         basis, root_parts = self._geometry_root(mean.value)
         design = observation @ basis
         limit = min(rows, self.rank)
-        rank = limit if observation_rank is None else observation_rank
+        rank = limit if rank is None else rank
         if rank > limit:
-            raise ValueError(f"observation_rank must be between 0 and {limit}")
+            raise ValueError(f"rank must be between 0 and {limit}")
         pinv(design, rank=rank)  # Validate the static rank before evaluating the observation.
         if rows == 0:
             prior, empty = _align_outputs(mean.value, observed.value)
@@ -1244,7 +1317,30 @@ class Gaussian(Structured):
         operator = self.operator.original if isinstance(self.operator, Factored) else self.operator
         if not isinstance(operator, Kronecker):
             return ()
-        return tuple(_replace(self, operator=axis) for axis in operator.factors)
+        axes = []
+        sign = 1
+        # A real definite diagonal has the sign of its first entry. Move all
+        # such signs to one axis, preserving the product even for invalid data.
+        first_diagonal = None
+        for axis in operator.factors:
+            if (
+                isinstance(axis, Diagonal)
+                and axis.shape[0]
+                and canonical_dtype(axis.values).kind != "c"
+            ):
+                values = _array(axis.values)
+                axis_sign = kernels.where(values[0] < 0, -1, 1)
+                sign = sign * axis_sign
+                axis = replace(axis, values=values * axis_sign)
+                if first_diagonal is None:
+                    first_diagonal = len(axes)
+            elif positive_definite not in infer(axis, self._rules):
+                return ()
+            axes.append(axis)
+        if first_diagonal is not None:
+            axis = axes[first_diagonal]
+            axes[first_diagonal] = replace(axis, values=axis.values * sign)
+        return tuple(_replace(self, operator=axis) for axis in axes)
 
     def _geometry_diagonal(self, like, *, scalar_dtype=None):
         operator = self.operator.original if isinstance(self.operator, Factored) else self.operator
@@ -1267,11 +1363,10 @@ class Gaussian(Structured):
             return self._support, ()
         diagonal = self._geometry_diagonal(like)
         if diagonal is not None:
-            if diagonal.value.ndim:
-                return diag(diagonal.value), (diagonal,)
-            basis = diagonal.value * identity(
-                self.operator.shape[0], dtype=canonical_dtype(diagonal.value)
-            )
+            value = kernels.where(diagonal.ok, diagonal.value, 1)
+            if value.ndim:
+                return diag(value), (diagonal,)
+            basis = value * identity(self.operator.shape[0], dtype=canonical_dtype(diagonal.value))
             return basis, (diagonal,)
         operator = self.operator
         if isinstance(operator, Banded):
@@ -1286,9 +1381,18 @@ class Gaussian(Structured):
         if axes:
             bases, parts = zip(*(axis._geometry_root(like) for axis in axes), strict=True)
             return kron(*bases), sum(parts, ())
-        answer = self._compute(root(self.operator))
+        checks = ()
+        if isinstance(operator, Kronecker):
+            # Root the product itself when no factorwise PD decomposition is known.
+            formed = self._compute(matrix(operator))
+            operator = dense(formed.value, positive_definite)
+            checks = (formed,)
+        if isinstance(operator, Dense) and operator.shape[0]:
+            operator, status, _ = _hermitian_storage(operator)
+            checks += (_result(kernels.real(like), status=status),)
+        answer = self._compute(root(operator))
         basis = dense(answer.value)
-        return (basis if self._form == "covariance" else inv(basis.H)), (answer,)
+        return (basis if self._form == "covariance" else inv(basis.H)), (*checks, answer)
 
     def _geometry_matrix_root(self, like):
         basis, parts = self._geometry_root(like)
@@ -1373,7 +1477,15 @@ class Gaussian(Structured):
             raise ValueError("Wasserstein distance requires real laws with equal event dimensions")
         if self._support is not None or other._support is not None:
             raise ValueError("Wasserstein distance requires positive definite Gaussian laws")
-        first, second = self.mean(), other.mean()
+
+        def location(model):
+            if model._form != "canonical":
+                return model.mean()
+            checked, status = model._checked_prior()
+            mean = checked.mean()
+            return _result(mean.value, mean, status=status)
+
+        first, second = location(self), location(other)
         left, right = _align_outputs(first.value, second.value)
         translation = kernels.sum((left - right) ** 2, axis=0)
         n = self.operator.shape[0]
@@ -1686,7 +1798,9 @@ class StudentT(Structured):
             generator = torch.Generator(device=draw.value.device).manual_seed(int(mixing))
             chi_square = 2 * torch._standard_gamma((df / 2).expand(shape), generator=generator)
         else:
-            chi_square = 2 * jax.random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
+            from jax import random
+
+            chi_square = 2 * random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
         scaled = _result(draw.value / kernels.sqrt(chi_square / df), draw, status=status)
         return gaussian._sample_result(loc, scaled, parts, count, status)
 
@@ -1695,7 +1809,7 @@ class StudentT(Structured):
         selected = self._gaussian().marginal(indices)
         return replace(self, operator=selected.operator, loc=selected._parameter, form="scale")
 
-    def condition(self, indices, values) -> "StudentT":
+    def condition_on(self, indices, values) -> "StudentT":
         """Condition on coordinates B; return remaining coordinates in ascending order.
 
         Indices are static. A single output is required because different channels

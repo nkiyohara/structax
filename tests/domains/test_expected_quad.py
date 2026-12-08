@@ -115,7 +115,9 @@ def test_expected_quad_jax_grad_jvp(form):
                     else mean
                 },
             )
-        return law.expected_quad(stx.diag(jnp.diag(q)), stx.dense(linear), offset).value
+        return law.expected_quad(
+            stx.diag(jnp.diag(q)), linear=stx.dense(linear), offset=offset
+        ).value
 
     def actual(t):
         return function(t, True)
@@ -162,7 +164,9 @@ def test_expected_quad_complex_autodiff(backend):
 
     def actual(t):
         law = Gaussian.from_precision(stx.diag(1 / (base + t)), linear=mean / (base + t))
-        return xp.real(law.expected_quad(stx.identity(2) * t, stx.dense(linear), offset).value)
+        return xp.real(
+            law.expected_quad(stx.identity(2) * t, linear=stx.dense(linear), offset=offset).value
+        )
 
     def expected(t):
         centered = linear @ mean - offset
@@ -186,3 +190,21 @@ def test_expected_quad_complex_autodiff(backend):
             np.testing.assert_allclose(
                 jax.jvp(actual, (0.8,), (0.3,)), jax.jvp(expected, (0.8,), (0.3,)), rtol=2e-12
             )
+
+
+@pytest.mark.parametrize("method", [stx.HutchPP(12), stx.XTrace(8)])
+def test_expected_quad_matrix_free_trace(method):
+    with stx.use_backend("numpy"):
+        op = stx.linear(lambda x: 2 * x, (4, 4), np.float64, adjoint=lambda x: 2 * x)
+        law = Gaussian.from_covariance(op, limits=stx.Limits(form=0))
+        with pytest.raises(ValueError, match="explicit caller key"):
+            law.expected_quad(stx.identity(4), method=method)
+        answer = law.expected_quad(stx.identity(4), key=37, method=method)
+        assert np.isfinite(answer.diagnostics.standard_error)
+        reference = stx.compute(
+            stx.trace(law.covariance, key=np.int64(37), method=method), limits=law.limits
+        )
+        np.testing.assert_allclose(answer.unwrap(), reference.unwrap())
+        np.testing.assert_allclose(
+            answer.diagnostics.standard_error, reference.diagnostics.standard_error
+        )

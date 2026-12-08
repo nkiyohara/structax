@@ -151,7 +151,7 @@ def test_condition_exact_affine_support(backend, form):
 
     target = h @ loc + np.array([0.6, 0.3])
     observation = stx.dense(array(h))
-    posterior = prior.condition_exact(observation, array(target), observation_rank=1)
+    posterior = prior.condition(observation, array(target), rank=1)
     cross = cov @ h.conj().T
     gain = cross @ np.linalg.pinv(h @ cross)
     reference, spread = loc + gain @ (target - h @ loc), cov - gain @ cross.conj().T
@@ -169,7 +169,7 @@ def test_condition_exact_affine_support(backend, form):
     _equal(observed_prediction.mean().unwrap(), target)
     _equal(_covariance(observed_prediction).unwrap(), np.zeros((2, 2)))
     _equal(_covariance(posterior.predict(observation, noise=0.3)).unwrap(), 0.3 * np.eye(2))
-    unchanged = posterior.condition_exact(observation, array(target), observation_rank=0)
+    unchanged = posterior.condition(observation, array(target), rank=0)
     _equal(unchanged.mean().unwrap(), reference)
     assert unchanged.rank == posterior.rank
     prediction = posterior.predict(stx.dense(array(image)))
@@ -187,20 +187,18 @@ def test_exact_point_mass_and_inconsistent_channels(backend):
     array = backend
     h = stx.dense(array(np.array([[1.0, 0.0], [2.0, 0.0]])))
     prior = Gaussian.from_low_rank(array(np.array([0.0, 2.0])), array(np.array([[1.0], [0.0]])))
-    replica = prior.condition_exact(
-        h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), observation_rank=1
-    )
+    replica = prior.condition(h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), rank=1)
     assert replica.rank == 0
     _equal(replica.status, [stx.Status.OK, stx.Status.VIOLATED])
     _equal(replica.mean().value, [[1.0, np.nan], [2.0, np.nan]])
     assert replica.mean().diagnostics.backward_error[1] > 0
     assert _covariance(replica).status == stx.Status.VIOLATED
-    point = prior.condition_exact(h, array(np.array([1.0, 2.0])), observation_rank=1)
+    point = prior.condition(h, array(np.array([1.0, 2.0])), rank=1)
     _equal(_covariance(point).unwrap(), np.zeros((2, 2)))
     _equal(point.expected_quad(stx.identity(2)).unwrap(), 5.0)
     _equal(point.sample(4, count=3).unwrap(), [[1.0] * 3, [2.0] * 3])
-    assert point.condition_exact(h, array(np.array([1.0, 2.0]))).status == stx.Status.OK
-    violated = point.condition_exact(h, array(np.array([1.0, 3.0])))
+    assert point.condition(h, array(np.array([1.0, 2.0]))).status == stx.Status.OK
+    violated = point.condition(h, array(np.array([1.0, 3.0])))
     assert violated.status == stx.Status.VIOLATED
     assert np.isnan(_host(violated.sample(4).value)).all()
 
@@ -210,9 +208,9 @@ def test_condition_exact_rescales_observation_checks(backend, scale):
     array = backend
     prior = Gaussian.from_covariance(stx.identity(3, dtype=np.float64))
     h = stx.dense(array(np.array([[1.0, 0.3, 0.2], [2.0, 0.6, 0.4]]) * scale))
-    good = prior.condition_exact(h, array(np.array([0.3, 0.6]) * scale), observation_rank=1)
+    good = prior.condition(h, array(np.array([0.3, 0.6]) * scale), rank=1)
     assert good.status == stx.Status.OK
-    bad = prior.condition_exact(h, array(np.array([0.3, 0.7]) * scale), observation_rank=1)
+    bad = prior.condition(h, array(np.array([0.3, 0.7]) * scale), rank=1)
     assert bad.status == stx.Status.VIOLATED
 
 
@@ -223,7 +221,7 @@ def test_exact_condition_banded_under_rectangular_form_limit(backend):
     covariance = stx.banded((edge, array(np.ones(n)), edge), (-1, 0, 1))
     prior = Gaussian.from_covariance(covariance, limits=stx.Limits(form=n))
     observation = stx.dense(array(np.ones((1, n))))
-    posterior = prior.condition_exact(observation, array(np.array([0.5])))
+    posterior = prior.condition(observation, array(np.array([0.5])))
     assert posterior.rank == n - 1
     assert posterior.status == stx.Status.OK
     _equal(_host(posterior.sample(3, count=2).unwrap()).sum(axis=0), [0.5, 0.5])
@@ -238,7 +236,7 @@ def test_affine_support_rank_promise_and_empty_observation(backend):
     invalid = Gaussian.from_low_rank(None, factor, rank=0)
     assert invalid.status == stx.Status.VIOLATED
     observation = stx.dense(array(np.empty((0, 3))))
-    unchanged = law.condition_exact(observation, array(np.empty(0)))
+    unchanged = law.condition(observation, array(np.empty(0)))
     assert unchanged.rank == law.rank
     _equal(unchanged.variance().unwrap(), law.variance().unwrap())
 
@@ -269,7 +267,7 @@ def _exact_path(xp, t):
     means = xp.stack((t, -t, t / 2, zero))
     target = xp.stack((one / 4, t / 3, one / 4 + t / 3))
     law = Gaussian.from_low_rank(means, factor)
-    posterior = law.condition_exact(observation, target, observation_rank=2)
+    posterior = law.condition(observation, target, rank=2)
     quadratic = posterior.expected_quad(stx.identity(4)).value
     return quadratic + xp.sum(posterior.sample(3).value)
 
@@ -300,3 +298,46 @@ def test_geometry_first_derivatives(backend, structure):
             forward = jax.jvp(evaluate, (t,), (jnp.ones_like(t),))[1]
         _equal(reverse, finite, atol=3e-8, rtol=3e-8)
         _equal(forward, finite, atol=3e-8, rtol=3e-8)
+
+
+def test_negative_kronecker_factors(backend):
+    d = stx.diag(backend(np.array([-1.0, -2.0])))
+    prior = Gaussian.from_covariance(stx.kron(d, d), limits=stx.Limits(form=4))
+    other = Gaussian.from_covariance(stx.identity(4, dtype=np.float64))
+    _equal(prior.wasserstein2_squared(prior).unwrap(), 0)
+    _equal(prior.wasserstein2_squared(other).unwrap(), 1 + 2 * (np.sqrt(2) - 1) ** 2)
+    posterior = prior.condition(stx.dense(backend(np.eye(1, 4))), backend(np.array([3.0])))
+    _equal(posterior.mean().unwrap(), [3.0, 0.0, 0.0, 0.0])
+    _equal(_covariance(posterior).unwrap(), np.diag([0.0, 2.0, 2.0, 4.0]))
+
+
+@pytest.mark.parametrize(
+    "entries,status",
+    [
+        ([np.nan, 1.0], stx.Status.UNRESOLVED),
+        ([-1.0, 1.0], stx.Status.VIOLATED),
+        ([[np.inf, 0.0], [0.0, 1.0]], stx.Status.UNRESOLVED),
+        ([[1.0, 0.1], [0.0, 1.0]], stx.Status.VIOLATED),
+    ],
+)
+def test_covariance_status_in_geometry_and_conditioning(backend, entries, status):
+    data = backend(np.array(entries))
+    operator = stx.diag(data) if data.ndim == 1 else stx.dense(data)
+    prior = Gaussian.from_covariance(operator)
+    identity = stx.identity(2, dtype=np.float64)
+    assert prior.variance().status == status
+    assert prior.wasserstein2_squared(Gaussian.from_covariance(identity)).status == status
+    h, y = stx.dense(backend(np.eye(1, 2))), backend(np.array([0.5]))
+    for kwargs in ({}, {"noise": 1.0}):
+        assert prior.condition(h, y, **kwargs).status == status
+
+
+def test_kronecker_whole_root_respects_form_limit():
+    with stx.use_backend("numpy"):
+        d = stx.dense(np.array([[-2.0, 0.3], [0.3, -1.0]]))
+        covariance = stx.kron(d, d)
+        prior = Gaussian.from_covariance(covariance, limits=stx.Limits(form=16))
+        _equal(prior.wasserstein2_squared(prior).unwrap(), 0.0)
+        restricted = Gaussian.from_covariance(covariance, limits=stx.Limits(form=4))
+        with pytest.raises(stx.PlanningError):
+            restricted.wasserstein2_squared(restricted)

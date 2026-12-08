@@ -590,7 +590,7 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
         marginal.log_prob(a(x[[2, 0]])).unwrap(),
         multivariate_t.logpdf(x[[2, 0]], MU[[2, 0]], K[np.ix_([2, 0], [2, 0])], 7),
     )
-    conditional = g.condition([1], a([0.6]))
+    conditional = g.condition_on([1], a([0.6]))
     remaining = [0, 2]
     expected_mu = MU[remaining] + K[remaining, 1] / K[1, 1] * (0.6 - MU[1])
     schur = K[np.ix_(remaining, remaining)] - np.outer(K[remaining, 1], K[1, remaining]) / K[1, 1]
@@ -631,8 +631,6 @@ def test_method_configuration_precision_and_statuses(backend):
     )
     equal(cg.mean().unwrap(), [1.0, 0.5, 1 / 3])
     with pytest.raises(ValueError, match="exactly one"):
-        model.condition(stx.identity(3), a([1.0, 1.0, 1.0]))
-    with pytest.raises(ValueError, match="exactly one"):
         model.condition(stx.identity(3), a([1.0, 1.0, 1.0]), noise=1.0, noise_precision=1.0)
 
 
@@ -641,7 +639,7 @@ def test_jit_promises_and_student_condition_gradient():
     def evaluate(weight, df):
         g = Gaussian.from_covariance(stx.diag(jnp.ones(3)), check=False)
         p = g.condition(stx.identity(3), jnp.ones(3), noise_precision=stx.positive(weight))
-        t = StudentT.from_scale(df, stx.dense(jnp.asarray(K))).condition([1], jnp.array([0.3]))
+        t = StudentT.from_scale(df, stx.dense(jnp.asarray(K))).condition_on([1], jnp.array([0.3]))
         return p.mean(), p.variance(), t.log_prob(jnp.zeros(2)), t.sample(4)
 
     for result in evaluate(-1.0, -1.0):
@@ -666,7 +664,7 @@ def test_torch_autograd():
         )
         value = (
             gaussian.log_prob(x).unwrap()
-            + student.condition([1], x[1:2]).log_prob(x[[0, 2]]).unwrap()
+            + student.condition_on([1], x[1:2]).log_prob(x[[0, 2]]).unwrap()
             + student.sample(17, count=2).unwrap().sum()
         )
         value.backward()
@@ -788,7 +786,7 @@ def test_student_multioutput_configuration_and_invalid_solves(backend):
         assert student.marginal([0, 2]).check is False
         assert student.limits.working_dtype == "float64"
     bad = StudentT.from_scale(a(-1.0), stx.dense(a(K)))
-    conditional = bad.condition([1], a([0.2]))
+    conditional = bad.condition_on([1], a([0.2]))
     for answer in (
         conditional.mean(),
         conditional.variance(),
@@ -893,7 +891,7 @@ def test_factored_multioutput_with_zero_prior(backend):
 def test_student_condition_failed_solve_is_not_a_valid_law(backend):
     _, a = backend
     student = StudentT.from_scale(6.0, stx.diag(a([1.0, -1.0, 2.0])), limits=stx.Limits(form=4))
-    conditional = student.condition([1], a([0.5]))
+    conditional = student.condition_on([1], a([0.5]))
     for answer in (
         conditional.mean(),
         conditional.variance(),
@@ -957,3 +955,24 @@ def test_student_density_sampling_marginal_and_conditional_smoke(backend, invers
 @pytest.mark.parametrize(*representative_cases(("precision", [False, True])))
 def test_lanczos_sampling_and_whitening_smoke(backend, precision):
     test_lanczos_sampling_and_whitening(backend, precision)
+
+
+@pytest.mark.parametrize(
+    "values,status",
+    [
+        ([1.0, -0.1], stx.Status.VIOLATED),
+        ([1.0, np.nan], stx.Status.UNRESOLVED),
+        ([[1.0, 2.0], [2.0, 1.0]], stx.Status.VIOLATED),
+        ([[1.0, 0.0], [0.2, 1.0]], stx.Status.VIOLATED),
+        ([[1.0, 1.0], [1.0, 1.0]], stx.Status.OK),
+    ],
+)
+def test_condition_checks_noise_precision(backend, values, status):
+    _, array = backend
+    values = array(values)
+    precision = stx.diag(values) if values.ndim == 1 else stx.dense(values)
+    h = stx.identity(2)
+    posterior = Gaussian.from_covariance(h).condition(
+        h, array([0.2, -0.4]), noise_precision=precision
+    )
+    assert posterior.status == status

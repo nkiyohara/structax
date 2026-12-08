@@ -3,24 +3,25 @@
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from functools import partial
 from math import isfinite, log
 from operator import index
-from typing import Any
+from typing import Any, Literal
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
 from .answers import Diagnostics, Result, Status
 from .api import compute
 from .backends import backend_of, canonical_dtype, register_kinds
+from .checks import tolerance
 from .fields import Structured, array_leaves, map_leaves, static
 from .limits import Limits
 from .methods import CG, Method
-from .operators import Dense, Operator, block, dense, diag, low_rank, select
+from .operators import Circulant, Dense, Operator, block, dense, diag, low_rank, select
 from .properties import assume, positive_definite
 from .queries import apply, solve
+from .rules import Rules, default_rules
 from .structures.tiled import tiled_kernel
 
 __all__ = ["ScalingSolution", "matrix_scaling"]
@@ -114,7 +115,9 @@ class ScalingSolution(Structured):
     row_residual: Array
     col_residual: Array
     iterations: Array
-    derivative_method: Method
+    derivative_method: Method | None
+    limits: Limits = static()
+    rules: Rules = static()
 
     @property
     def u(self):
@@ -126,11 +129,11 @@ class ScalingSolution(Structured):
 
     def apply(self, x):
         """Apply the scaled plan to a vector or a matrix of columns."""
-        return compute(apply(self.operator, x)).value
+        return compute(apply(self.operator, x), rules=self.rules, limits=self.limits).value
 
     def rmatvec(self, y):
         """Apply the transpose of the scaled plan."""
-        return compute(apply(self.operator.T, y)).value
+        return compute(apply(self.operator.T, y), rules=self.rules, limits=self.limits).value
 
     def _column_panels(self):
         xp = array_namespace(self.log_v)
@@ -159,10 +162,10 @@ class ScalingSolution(Structured):
         col = self.rmatvec(xp.ones_like(self.rows))
         system = _anchored_jacobian(self.operator, row, col)
         valid = xp.all(xp.isfinite(self.log_u))
-        result = _sensitivity(system, rhs, self.derivative_method, valid)
+        result = _sensitivity(system, rhs, self.derivative_method, valid, self.limits, self.rules)
         return result[: len(left)], xp.concat((xp.zeros_like(right[:1]), result[len(left) :]))
 
-    def potential_jvp(self, drows, dcols, *, kernel_tangent=None, log_kernel_tangent=None):
+    def potential_jvp(self, d_rows, d_cols, *, kernel_tangent=None, log_kernel_tangent=None):
         """Explicit (d log_u, d log_v), including on NumPy.
 
         Supply equal-total marginal directions. A kernel variation can be an
@@ -171,6 +174,18 @@ class ScalingSolution(Structured):
         if kernel_tangent is not None and log_kernel_tangent is not None:
             raise ValueError("supply at most one kernel variation")
         xp = array_namespace(self.log_u)
+        if d_rows.shape != self.rows.shape or d_cols.shape != self.cols.shape:
+            raise ValueError("marginal directions must match the marginal shapes")
+        scale = xp.maximum(xp.max(xp.abs(d_rows)), xp.max(xp.abs(d_cols)))
+        scale = xp.where(scale > 0, scale, 1)
+        dr, dc = d_rows / scale, d_cols / scale
+        discrepancy = xp.abs(xp.sum(dr) - xp.sum(dc))
+        magnitude = xp.maximum(xp.sum(xp.abs(dr)), xp.sum(xp.abs(dc)))
+        allowed = tolerance(max(len(dr), len(dc)), self.log_u.dtype) * magnitude
+        status = xp.where(discrepancy <= allowed, Status.OK, Status.VIOLATED)
+        Result(
+            None, status, Diagnostics(origin="marginal directions must have equal total mass")
+        ).unwrap()
         if kernel_tangent is not None:
             if (
                 not isinstance(kernel_tangent, Operator)
@@ -178,18 +193,23 @@ class ScalingSolution(Structured):
             ):
                 raise ValueError("kernel_tangent must be an operator with the kernel shape")
             dp = _balanced_operator(kernel_tangent, None, self.log_u, self.log_v)
-            drows = drows - compute(apply(dp, xp.ones_like(self.cols))).value
-            dcols = dcols - compute(apply(dp.T, xp.ones_like(self.rows))).value
+            row_change, col_change = compute(
+                (apply(dp, xp.ones_like(self.cols)), apply(dp.T, xp.ones_like(self.rows))),
+                limits=self.limits,
+                rules=self.rules,
+            )
+            d_rows = d_rows - row_change.value
+            d_cols = d_cols - col_change.value
         if log_kernel_tangent is not None:
             if log_kernel_tangent.shape != self.operator.shape:
                 raise ValueError("log_kernel_tangent must have the kernel shape")
             columns = []
             for span, panel in self._column_panels():
                 dp = panel * log_kernel_tangent[:, span]
-                drows = drows - xp.sum(dp, axis=1)
+                d_rows = d_rows - xp.sum(dp, axis=1)
                 columns.append(xp.sum(dp, axis=0))
-            dcols = dcols - xp.concat(columns)
-        return self._potentials_solve(drows, dcols)
+            d_cols = d_cols - xp.concat(columns)
+        return self._potentials_solve(d_rows, d_cols)
 
     def potential_vjp(self, bar_log_u, bar_log_v, *, logarithmic=True):
         """Return row, column, and kernel cotangents for a pairing with the potentials.
@@ -220,13 +240,13 @@ class ScalingSolution(Structured):
 register_kinds(ScalingSolution)
 
 
-def _operator_action(kernel, weights, transpose):
+def _operator_action(kernel, weights, transpose, evaluate):
     # Limit the input one-norm before applying K. A positive K then produces
     # weighted averages within its entry range, even for a very large kernel.
     xp = array_namespace(weights)
     peak = xp.max(weights)
     normalized = xp.exp(weights - peak) / len(weights)
-    image = compute(apply(kernel.T if transpose else kernel, normalized)).value
+    image = evaluate(apply(kernel.T if transpose else kernel, normalized)).value
     return (xp.log(xp.where(image > 0, image, float("nan"))) + log(len(weights))) + peak
 
 
@@ -241,22 +261,26 @@ def _balanced_operator(kernel, logs, f, g):
     return diag(xp.where(u > 0, u, float("nan"))) @ kernel @ diag(xp.where(v > 0, v, float("nan")))
 
 
-def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend):
+def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
     xp = array_namespace(rows)
     lr, lc = xp.log(xp.where(valid, rows, 1)), xp.log(xp.where(valid, cols, 1))
     one_r, one_c = xp.ones_like(rows), xp.ones_like(cols)
 
     def log_action(weights, target, transpose):
         if logs is None:
-            return _operator_action(kernel, weights, transpose)
+            return _operator_action(kernel, weights, transpose, evaluate)
         return logs.log_action(weights, target, transpose)
 
     def errors(f, g):
         plan = _balanced_operator(kernel, logs, f, g)
-        ar, ac = compute((apply(plan, one_c), apply(plan.T, one_r)))
+        ar, ac = evaluate((apply(plan, one_c), apply(plan.T, one_r)))
         return (
-            xp.max(xp.abs(ar.value - rows)) / xp.max(rows),
-            xp.max(xp.abs(ac.value - cols)) / xp.max(cols),
+            xp.where(
+                xp.all(ar.value > 0), xp.max(xp.abs(ar.value - rows)) / xp.max(rows), float("nan")
+            ),
+            xp.where(
+                xp.all(ac.value > 0), xp.max(xp.abs(ac.value - cols)) / xp.max(cols), float("nan")
+            ),
         )
 
     def advance(state):
@@ -278,12 +302,18 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend):
     if limit == 0:
         state = count, f, g, *errors(f, g)
     elif backend == "jax":
-        state = jax.lax.while_loop(more, advance, state)
+        from jax import lax
+
+        state = lax.while_loop(more, advance, state)
     else:
         while more(state):
             state = advance(state)
     count, f, g, er, ec = state
     err = xp.maximum(er, ec)
+    if logs is None:
+        # The canonical factors of a value-space plan must remain positive.
+        representable = xp.all(xp.exp(xp.minimum(f, 0)) > 0) & xp.all(xp.exp(xp.minimum(g, 0)) > 0)
+        err = xp.where(representable, err, float("nan"))
     code = xp.where(
         valid,
         xp.where(
@@ -308,30 +338,44 @@ def _anchored_jacobian(plan, row, col):
     return assume(coefficient, positive_definite)
 
 
-def _sensitivity(system, rhs, method, valid):
+def _sensitivity(system, rhs, method, valid, limits, rules):
     def resolved():
-        return compute(solve(system, rhs, method=method), limits=Limits(form=0)).value
+        return compute(solve(system, rhs, method=method), limits=limits, rules=rules).value
 
     def failed():
         return array_namespace(rhs).full_like(rhs, float("nan"))
 
     if backend_of(rhs).name == "jax":
-        return jax.lax.cond(valid, resolved, failed)
+        from jax import lax
+
+        return lax.cond(valid, resolved, failed)
     return resolved() if valid else failed()
 
 
-def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend):
+def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, limits, rules):
     """Differentiate the marginal equations at fixed potentials, then solve for df,dg."""
     xp = array_namespace(f)
     plan = _balanced_operator(kernel, logs, f, g)
-    ar, ac = compute((apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))))
+    ar, ac = compute(
+        (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))), limits=limits, rules=rules
+    )
     rhs = xp.concat((rows - ar.value, (cols - ac.value)[1:]))
     point = xp.where(status == Status.OK, xp.concat((f, g[1:])), float("nan"))
-    leaves, tree = jax.tree.flatten(_anchored_jacobian(plan, ar.value, ac.value))
+    system = _anchored_jacobian(plan, ar.value, ac.value)
+    if backend.name == "torch":
+        from torch.utils._pytree import tree_flatten
+
+        leaves, tree = tree_flatten(system)
+    else:
+        from jax.tree import flatten
+
+        leaves, tree = flatten(system)
 
     def sensitivity(inputs, direction):
         _, _, code, *arrays = inputs
-        return _sensitivity(tree.unflatten(arrays), direction, method, code == Status.OK)
+        return _sensitivity(
+            tree.unflatten(arrays), direction, method, code == Status.OK, limits, rules
+        )
 
     def tangent(inputs, directions, result):
         return sensitivity(inputs, directions[1])
@@ -346,25 +390,27 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend):
 
 
 def matrix_scaling(
-    kernel: Operator | None = None,
-    rows: Array = None,
-    cols: Array = None,
+    row_sums: Array,
+    col_sums: Array,
     *,
+    kernel: Operator | None = None,
     log_kernel: Array | Callable | None = None,
-    rtol: float = 1e-8,
+    parameters: tuple[Any, ...] = (),
+    rtol: float | None = None,
     max_iterations: int = 1000,
-    derivative_method: Method | None = None,
+    limits: Limits | None = None,
+    rules: Rules | None = None,
+    derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     tile_size: int = 64,
-    log_kernel_parameters: tuple = (),
 ) -> Result[ScalingSolution]:
     """Balance a positive real kernel to positive row and column sums of equal mass.
 
     Supply a structured operator, a matrix of finite log entries, or a callable
-    `log_kernel(i, j, *log_kernel_parameters)` on two vectors of integer indices.
+    `log_kernel(i, j, *parameters)` on two vectors of integer indices.
     A callable returns their Cartesian block. Pass differentiable block parameters
-    explicitly. The operator interface assumes entrywise positivity and uses only
-    forward and adjoint actions. Log entries support kernels outside the value range.
+    explicitly. Stored kernels are checked directly. Other operators are checked one
+    column at a time using their action. Log entries support kernels outside the value range.
 
     The derivative fixes log_v[0] at zero and uses Structax CG by default. Valid
     marginal perturbations preserve equal total mass. The omitted column equation
@@ -374,20 +420,21 @@ def matrix_scaling(
         raise ValueError("supply exactly one of kernel and log_kernel")
     if kernel is not None and not isinstance(kernel, Operator):
         raise TypeError("kernel must be an Operator")
-    if rows is None or cols is None:
-        raise ValueError("rows and cols are required")
-    if not isfinite(rtol) or rtol < 0 or index(max_iterations) < 0:
+    rows, cols = row_sums, col_sums
+    if (rtol is not None and (not isfinite(rtol) or rtol < 0)) or index(max_iterations) < 0:
         raise ValueError("rtol must be finite and nonnegative and max_iterations nonnegative")
     if index(tile_size) < 1:
         raise ValueError("tile_size must be positive")
-    if derivative_method is not None and not isinstance(derivative_method, Method):
-        raise TypeError("derivative_method must be a Structax Method")
+    if derivative_method not in (None, "direct") and not isinstance(derivative_method, Method):
+        raise TypeError("derivative_method must be a Structax Method or direct")
     method = CG(preconditioner=None) if derivative_method is None else derivative_method
+    if method == "direct":
+        method = None
     if derivative_rtol is not None:
         if not isfinite(derivative_rtol) or derivative_rtol < 0 or not hasattr(method, "rtol"):
             raise ValueError("derivative_rtol requires a finite nonnegative iterative tolerance")
         method = replace(method, rtol=derivative_rtol)
-    arrays = array_leaves((rows, cols, kernel, log_kernel, log_kernel_parameters))
+    arrays = array_leaves((rows, cols, kernel, log_kernel, parameters))
     backend = backend_of(arrays)
     if backend.name == "torch":
         import torch
@@ -395,9 +442,12 @@ def matrix_scaling(
         reference = next((a for a in arrays if is_torch_array(a)), None)
         device = getattr(reference, "device", None)
         rows, cols = (torch.as_tensor(a, device=device) for a in (rows, cols))
+    elif backend.name == "jax":
+        import jax.numpy as jnp
+
+        rows, cols = jnp.asarray(rows), jnp.asarray(cols)
     else:
-        asarray = np.asarray if backend.name == "numpy" else jnp.asarray
-        rows, cols = asarray(rows), asarray(cols)
+        rows, cols = np.asarray(rows), np.asarray(cols)
     xp = array_namespace(rows, cols)
     if rows.ndim != 1 or cols.ndim != 1 or not len(rows) or not len(cols):
         raise ValueError("rows and cols must be nonempty vectors")
@@ -416,11 +466,11 @@ def matrix_scaling(
     value_dtype = rows.dtype
     logs = None
     if callable(log_kernel):
-        sample = log_kernel(_indices(rows, 1), _indices(cols, 1), *log_kernel_parameters)
+        sample = log_kernel(_indices(rows, 1), _indices(cols, 1), *parameters)
         if sample.shape != (1, 1) or canonical_dtype(sample).kind not in "fiu":
             raise ValueError("log_kernel must return real Cartesian blocks")
         value_dtype = sample.dtype
-        logs = _LogKernel(None, log_kernel, tuple(log_kernel_parameters), tile_size)
+        logs = _LogKernel(None, log_kernel, tuple(parameters), tile_size)
     elif log_kernel is not None:
         if backend.name == "torch":
             entries = torch.as_tensor(log_kernel, device=rows.device)
@@ -432,18 +482,28 @@ def matrix_scaling(
         logs = _LogKernel(entries, None, (), tile_size)
     elif kernel.dtype not in (None, "real"):
         value_dtype = getattr(xp, canonical_dtype(kernel.dtype).name)
-    if log_kernel_parameters and not callable(log_kernel):
-        raise ValueError("log_kernel_parameters require a callable log_kernel")
+    if parameters and not callable(log_kernel):
+        raise ValueError("parameters require a callable log_kernel")
     dtype = xp.result_type(rows, cols, value_dtype)
     if canonical_dtype(dtype).kind != "f":
         dtype = getattr(xp, backend.default_dtype.name)
     rows, cols = xp.astype(rows, dtype, copy=False), xp.astype(cols, dtype, copy=False)
 
+    if rtol is None:
+        rtol = tolerance(max(shape), dtype)
+    if limits is None:
+        # Direct sensitivities can form the anchored marginal Jacobian.
+        limits = Limits(form=(sum(shape) - 1) ** 2) if method is None else Limits()
+    rules = default_rules if rules is None else rules
+    evaluate = partial(compute, limits=limits, rules=rules)
+
     # Do not trace the iteration history, including in eager forward AD. Restore
     # parameter dependence below through the two converged marginal equations.
     primal = (kernel, logs, rows, cols)
     if backend.name == "jax":
-        primal = map_leaves(primal, lambda _, a: jax.lax.stop_gradient(a))
+        from jax import lax
+
+        primal = map_leaves(primal, lambda _, a: lax.stop_gradient(a))
     elif backend.name == "torch":
         primal = map_leaves(primal, lambda _, a: a.detach() if is_torch_array(a) else a)
     context = torch.no_grad() if backend.name == "torch" else nullcontext()
@@ -458,16 +518,44 @@ def matrix_scaling(
         )
         if logs is not None and logs.entries is not None:
             valid = valid & xp.all(xp.isfinite(logs.entries))
-        if isinstance(kernel, Dense):
-            valid = valid & xp.all(kernel.matrix > 0) & xp.all(xp.isfinite(kernel.matrix))
-        count, f, g, er, ec, status = _iterate(*primal, rtol, max_iterations, valid, backend.name)
+        if isinstance(kernel, (Dense, Circulant)):
+            stored = kernel.matrix if isinstance(kernel, Dense) else kernel.column
+            valid = valid & xp.all((stored > 0) & xp.isfinite(stored))
+        elif kernel is not None:
+            indices = _indices(cols, len(cols))
+
+            def check_column(j, positive):
+                basis = xp.astype(indices == j, dtype)
+                column = evaluate(apply(primal[0], basis)).value
+                return positive & xp.all(xp.isfinite(column) & (column > 0))
+
+            if backend.name == "jax":
+                valid = lax.fori_loop(0, len(cols), check_column, valid)
+            else:
+                for j in range(len(cols)):
+                    valid = check_column(j, valid)
+        count, f, g, er, ec, status = _iterate(
+            *primal, rtol, max_iterations, valid, backend.name, evaluate
+        )
     if backend.name != "numpy":
-        f, g = _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend)
+        f, g = _attach_derivative(
+            kernel, logs, f, g, rows, cols, status, method, backend, limits, rules
+        )
     else:
         f = xp.where(status == Status.OK, f, float("nan"))
         g = xp.where(status == Status.OK, g, float("nan"))
     solution = ScalingSolution(
-        f, g, _balanced_operator(kernel, logs, f, g), rows, cols, er, ec, count, method
+        f,
+        g,
+        _balanced_operator(kernel, logs, f, g),
+        rows,
+        cols,
+        er,
+        ec,
+        count,
+        method,
+        limits,
+        rules,
     )
     diagnostics = Diagnostics(
         iterations=count, residual_norm=xp.maximum(er, ec), origin="matrix_scaling"
