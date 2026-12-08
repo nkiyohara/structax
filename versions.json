@@ -1,0 +1,11 @@
+{
+  "latest": null,
+  "versions": [
+    {
+      "version": "dev",
+      "title": "dev",
+      "ref": "refs/heads/main",
+      "url": "dev/"
+    }
+  ]
+}
