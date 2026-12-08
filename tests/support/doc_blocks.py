@@ -17,6 +17,7 @@ library is skipped, unless `STRUCTAX_DOCS_REQUIRE=all`, which makes that a failu
 """
 
 import contextlib
+import difflib
 import io
 import os
 import re
@@ -195,7 +196,15 @@ def run(path: Path, segments, monkeypatch) -> None:
             with contextlib.redirect_stdout(printed):
                 exec(compile(code, str(path), "exec"), namespace)
             if output is not None:
-                assert _lines(printed.getvalue()) == _lines(output)
+                actual = _lines(printed.getvalue())
+                expected = _lines(output)
+                if actual != expected:
+                    diff = "\n".join(
+                        difflib.unified_diff(
+                            expected, actual, fromfile="expected", tofile="actual", lineterm=""
+                        )
+                    )
+                    pytest.fail(f"stdout mismatch in {path.name}:\n{diff}")
     finally:
         jax.config.update("jax_enable_x64", x64)
 

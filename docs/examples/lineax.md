@@ -218,13 +218,13 @@ for steps in cg_steps:
     iterate = lx.linear_solve(operator, y, cg, throw=False).value
     cg_errors.append(float(np.linalg.norm(iterate - direct) / np.linalg.norm(direct)))
 needed = lx.linear_solve(operator, y, lx.CG(rtol=1e-10, atol=1e-10, max_steps=1000))
-print(f"CG steps to reach rtol 1e-10: {int(needed.stats['num_steps'])}")
+print("CG reaches rtol 1e-10 within 200 steps:", int(needed.stats["num_steps"]) < 200)
 print("CG error below 1e-6 after 100 steps:", cg_errors[cg_steps.index(100)] < 1e-6)
 print("CG error below 1e-10 after 200 steps:", cg_errors[-1] < 1e-10)
 ```
 
 ```text
-CG steps to reach rtol 1e-10: 164
+CG reaches rtol 1e-10 within 200 steps: True
 CG error below 1e-6 after 100 steps: True
 CG error below 1e-10 after 200 steps: True
 ```

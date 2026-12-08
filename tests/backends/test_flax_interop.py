@@ -224,7 +224,9 @@ def test_raw_arrays_and_frozen_integer_state_remain_dynamic():
         def __init__(self, indices, scale):
             self.weight = nnx.Param(jnp.array([2.0, 3.0]))
             self.indices = nnx.Variable(indices)
-            self.scale = scale
+            # Mark raw array data explicitly: on Python < 3.14, Flax's typing.Union
+            # isinstance check treats JAX LinearizeTracer as static without nnx.data.
+            self.scale = nnx.data(scale)
             self.name = "indexed"
 
     def evaluate(m):
