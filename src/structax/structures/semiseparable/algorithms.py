@@ -4,10 +4,13 @@ These routines use array generators and the operator's recurrence accessors;
 they do not import operator classes or planning rules.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype, working_dtype
+from ...backends import canonical_dtype, register_kinds, working_dtype
+from ...fields import Structured
 from ...ir import check, guard
 from ...kernels.scans import (
     length,
@@ -20,7 +23,60 @@ from ...kernels.scans import (
 from ...operators.helpers import promote_dtypes
 
 
+@dataclass(frozen=True)
+class DiagonalLowRank(Structured):
+    """Time-indexed factors of diag(diagonal) − left rightᴴ.
+
+    Arrays have shapes (steps, state), (steps, state, rank), and
+    (steps, state, rank). The storage is a registered backend pytree.
+    """
+
+    diagonal: object
+    left: object
+    right: object
+
+    def __iter__(self):
+        return iter((self.diagonal, self.left, self.right))
+
+    @property
+    def shape(self):
+        n, r = self.diagonal.shape
+        return n, r, r
+
+    @property
+    def dtype(self):
+        return promote_dtypes(*(canonical_dtype(x) for x in self))
+
+
+def transition_map(function, transitions):
+    """Map storage arrays without materializing a structured transition."""
+    if isinstance(transitions, DiagonalLowRank):
+        return DiagonalLowRank(*(function(x) for x in transitions))
+    return None if transitions is None else function(transitions)
+
+
+def structured_action(generators, rhs, block=1, pivots=None):
+    """Eliminate narrow update coordinates through a compact unit triangle."""
+    from ...kernels.semisep_mimo import semisep_structured_action
+
+    u, v, transitions = generators
+    w, left, right = transitions
+    n, rank = u.shape
+    if not n or not rhs.shape[1]:
+        return rhs if pivots is not None else k.zeros(rhs.shape, dtype=rhs.dtype, like=rhs)
+    w = k.concatenate((w, k.ones((1, rank), dtype=rhs.dtype, like=rhs)))
+    left = k.pad(left, after=1)
+    right = k.pad(right, after=1)
+    d = k.ones((n,), dtype=rhs.dtype, like=rhs) if pivots is None else pivots
+    result, valid = semisep_structured_action(
+        d, u, v, w, left, right, rhs, chunk_size=min(int(n), block), inverse=pivots is not None
+    )
+    return guard(result, check(valid))
+
+
 def _cast(x, dtype):
+    if isinstance(x, DiagonalLowRank):
+        return transition_map(lambda a: _cast(a, dtype), x)
     return x if x is None or canonical_dtype(x) == dtype else k.astype(x, dtype=dtype)
 
 
@@ -33,7 +89,7 @@ def _transpose(x):
 
 
 def _ordered(generators, reverse, dtype):
-    return tuple(_cast(k.flip(x) if reverse and x is not None else x, dtype) for x in generators)
+    return tuple(_cast(transition_map(k.flip, x) if reverse else x, dtype) for x in generators)
 
 
 def _diagonal(a):
@@ -65,7 +121,9 @@ def _apply(a, x):
             rhs = k.flip(x) if reverse else x
             block = a.chunk_size or 1
             part = (
-                _checked_chunked(generators, rhs, block)
+                structured_action(generators, rhs, block)
+                if isinstance(generators[2], DiagonalLowRank)
+                else _checked_chunked(generators, rhs, block)
                 if 1 < block < n
                 else _substitute(generators, rhs)
             )
@@ -294,13 +352,20 @@ def _chunk_coefficients(u, v, steps, transitions):
 
 
 def _side_bound(generators, reverse, dtype):
-    u, v, transitions = (
-        k.abs(x) if x is not None else None for x in _ordered(generators, reverse, dtype)
-    )
+    u, v, transitions = (transition_map(k.abs, x) for x in _ordered(generators, reverse, dtype))
     n, rank = map(int, u.shape)
     if n < 2 or not rank:
         return k.sum(u[:0])
     state = k.zeros((rank, 1), dtype=u.dtype, like=u)
+    if isinstance(transitions, DiagonalLowRank):
+
+        def structured_step(state, u, v, w, left, right):
+            injected = state + v[:, None]
+            updated = w[:, None] * injected + left @ (_transpose(right) @ injected)
+            return updated, k.matmul(u, updated)
+
+        _, rows = semiseparable_scan(structured_step, state, u[1:], v[:-1], *transitions)
+        return length(rows)
 
     def step(state, u, v, *a):
         transition = a[0] if a else None
@@ -328,7 +393,9 @@ def _solve_triangle(triangle, vector):
     if len(vector.shape) == 1:
         rhs = rhs[:, None]
     block = triangle.chunk_size or 1
-    if 1 < block < triangle.shape[0] and int(generators[0].shape[1]) and int(rhs.shape[1]):
+    if isinstance(generators[2], DiagonalLowRank):
+        result = structured_action(generators, rhs, block, pivots)
+    elif 1 < block < triangle.shape[0] and int(generators[0].shape[1]) and int(rhs.shape[1]):
         result = _checked_chunked(generators, rhs, block, pivots)
     else:
         result = _substitute(generators, rhs, pivots)
@@ -570,3 +637,179 @@ def parallel_triangle(triangle, vector):
     values = source - k.sum(response[:, :, None] * starts, axis=1)
     values = k.flip(values) if reverse else values
     return guard(values[:, 0] if len(vector.shape) == 1 else values, check(valid))
+
+
+register_kinds(DiagonalLowRank)
+
+
+def logdet_generator_gradients(a):
+    """Reverse the scalar Schur pivots with a rank-sized adjoint Gramian.
+
+    The two sweeps cost O(n r²) for identity or diagonal transitions. Dense
+    transition congruences use O(n r³), without any n-column inverse solves.
+    Cotangents use the real Hilbert pairing, including complex generators.
+    """
+    dtype = working_dtype(a.dtype)
+    u, v, transitions = _ordered(a._lower(), False, dtype)
+    d = _cast(a.diagonal, dtype)
+    n, rank = u.shape
+    zero = k.zeros((rank, rank), dtype=dtype, like=u)
+    diagonal = _steps(transitions)
+
+    def forward(state, u, v, d, *extra):
+        image = state @ k.conj(u)
+        pivot = k.real(d - u @ image)
+        column = v - image
+        pre = state + k.outer(column, k.conj(column)) / pivot
+        transition = extra[0] if extra else None
+        return _congruence(transition, pre, diagonal=diagonal), state, pre, pivot, column
+
+    if not n:
+        return k.real(d), u, v, transitions
+    _, states, pres, pivots, columns = semiseparable_scan(
+        forward, zero, u, v, d, *_outgoing_steps(transitions)
+    )
+
+    def reverse(gradient, state, pre, pivot, column, u, *extra):
+        transition = extra[0] if extra else None
+        if transition is None:
+            propagated, gt = gradient, ()
+        elif diagonal:
+            propagated = (k.conj(transition)[:, None] * gradient) * transition
+            gt = (2 * k.sum(gradient * transition[None, :] * _transpose(pre), axis=1),)
+        else:
+            propagated = k.conj(_transpose(transition)) @ gradient @ transition
+            gt = (2 * gradient @ transition @ pre,)
+        image = propagated @ column
+        gp = 1 / pivot - k.real(k.conj(column) @ image) / (pivot * pivot)
+        gc = 2 * image / pivot
+        gu = -2 * gp * k.conj(state @ k.conj(u)) - k.conj(state @ gc)
+        cross = k.outer(gc, u)
+        updated = propagated - gp * k.outer(k.conj(u), u) - (cross + k.conj(_transpose(cross))) / 2
+        return updated, gp, gu, gc, *gt
+
+    outgoing = _outgoing_steps(transitions)
+    _, gd, gu, gv, *gt = semiseparable_scan(
+        reverse, zero, *(k.flip(x) for x in (states, pres, pivots, columns, u, *outgoing))
+    )
+    return k.flip(gd), k.flip(gu), k.flip(gv), k.flip(gt[0])[:-1] if gt else None
+
+
+def contract_subsequence(transitions, indices, n, rank, like, dtype, *, reverse=False):
+    """Accumulate interval products in one sweep and gather their end points."""
+    if transitions is None:
+        return None
+    diagonal = _steps(transitions)
+    unit = (
+        k.ones((rank,), dtype=dtype, like=like)
+        if diagonal
+        else k.one_hot(k.arange(like, n=rank), n=rank, dtype=dtype)
+    )
+    markers = k.scatter_add(k.ones(indices.shape, dtype="index", like=indices), indices, n=n)
+
+    def step(product, transition, reset):
+        product = k.where(reset > 0, unit, product)
+        updated = (
+            transition * product
+            if diagonal
+            else product @ transition
+            if reverse
+            else transition @ product
+        )
+        return updated, updated
+
+    _, products = semiseparable_scan(step, unit, _cast(transitions, dtype), markers[:-1])
+    return k.gather(products, indices[1:] - 1)
+
+
+def logdet_two_sided_gradients(a):
+    """Selected inverse pairings for independently stored upper/lower generators.
+
+    Scalar Schur pivots carry a rectangular cross state, followed by one
+    reverse sweep. Diagonal transitions cost O(n r_lower r_upper).
+    """
+    dtype = working_dtype(a.dtype)
+    u, v, t = (_cast(x, dtype) for x in a._lower())
+    p, q, z = (_cast(x, dtype) for x in a._upper_storage())
+    d = _cast(a.diagonal, dtype)
+    n, rl, ru = a.shape[0], u.shape[1], p.shape[1]
+    zero = k.zeros((rl, ru), dtype=dtype, like=u)
+    ts, zs = _outgoing_steps(t), _outgoing_steps(z)
+
+    def transfer(state, t, z):
+        if t is not None:
+            state = t[:, None] * state if _steps(a.transitions) else t @ state
+        if z is not None:
+            state = state * z if _steps(a.upper_transitions) else state @ z
+        return state
+
+    def forward(state, d, u, v, p, q, *steps):
+        low = v - state @ q
+        high = p - u @ state
+        pivot = d - u @ state @ q
+        pre = state + k.outer(low, high) / pivot
+        t = steps[0] if ts else None
+        z = steps[-1] if zs else None
+        return transfer(pre, t, z), state, pre, pivot, low, high
+
+    if not n:
+        return d, u, v, t, p, q, z
+    _, states, pres, pivots, lows, highs = semiseparable_scan(
+        forward, zero, d, u, v, p, q, *ts, *zs
+    )
+
+    def reverse(gradient, state, pre, pivot, low, high, u, q, *steps):
+        t = steps[0] if ts else None
+        z = steps[-1] if zs else None
+        after_z = gradient
+        if z is not None:
+            after_z = (
+                gradient * k.conj(z)
+                if _steps(a.upper_transitions)
+                else (gradient @ k.conj(_transpose(z)))
+            )
+        propagated = after_z
+        if t is not None:
+            propagated = (
+                k.conj(t)[:, None] * after_z
+                if _steps(a.transitions)
+                else (k.conj(_transpose(t)) @ after_z)
+            )
+        divisor = k.conj(pivot)
+        gp = 1 / divisor - k.sum(k.conj(low)[:, None] * propagated * k.conj(high)[None, :]) / (
+            divisor * divisor
+        )
+        gl = propagated @ k.conj(high) / divisor
+        gh = k.conj(low) @ propagated / divisor
+        gu = -gp * k.conj(state @ q) - gh @ k.conj(_transpose(state))
+        gq = -gp * k.conj(u @ state) - k.conj(_transpose(state)) @ gl
+        updated = (
+            propagated
+            - gp * k.outer(k.conj(u), k.conj(q))
+            - k.outer(gl, k.conj(q))
+            - k.outer(k.conj(u), gh)
+        )
+        grads = []
+        if t is not None:
+            grads.append(
+                k.sum(after_z * k.conj(pre), axis=1)
+                if _steps(a.transitions)
+                else after_z @ k.conj(_transpose(pre))
+            )
+        if z is not None:
+            before_z = (
+                pre if t is None else (t[:, None] * pre if _steps(a.transitions) else t @ pre)
+            )
+            grads.append(
+                k.sum(k.conj(before_z) * gradient, axis=0)
+                if _steps(a.upper_transitions)
+                else k.conj(_transpose(before_z)) @ gradient
+            )
+        return updated, gp, gu, gl, gh, gq, *grads
+
+    _, gd, gu, gv, gp, gq, *steps = semiseparable_scan(
+        reverse, zero, *(k.flip(x) for x in (states, pres, pivots, lows, highs, u, q, *ts, *zs))
+    )
+    gt = k.flip(steps[0])[:-1] if ts else None
+    gz = k.flip(steps[-1])[:-1] if zs else None
+    return k.flip(gd), k.flip(gu), k.flip(gv), gt, k.flip(gp), k.flip(gq), gz
