@@ -34,10 +34,16 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+# One BLAS thread: on a busy host, threaded dense products can run far slower, and the
+# printed output does not depend on it. Set before the notebooks import NumPy.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_name, "1")
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = ROOT / "notebooks"
