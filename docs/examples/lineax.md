@@ -1,47 +1,93 @@
+<!-- generated-from: notebooks/lineax.py -->
+
 # Use Structax operators with Lineax solvers
 
-A Gaussian process on a 40 × 50 grid has a covariance that is a Kronecker product of
-two small kernel matrices, plus noise:
+<div class="notebook-actions" markdown>
+
+[Open in Colab](https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/lineax.ipynb){ .md-button .md-button--primary .notebook-colab target="_blank" rel="noopener" }
+[Download .ipynb](https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/lineax.ipynb){ .md-button .notebook-download download="lineax.ipynb" }
+
+</div>
+
+[Lineax](https://github.com/patrick-kidger/lineax) is a library of linear solvers for
+JAX: you give it an operator and a right-hand side, choose a solver such as conjugate
+gradients, and it returns the solution, differentiable with `jax.grad`. Structax
+describes the *structure* of an operator, a Kronecker product, a band, a low-rank
+update, and plans every query from it. The two meet in two adapters:
+
+- `to_lineax(A)` turns a Structax operator into a Lineax one. Every product a Lineax
+  solver asks for runs through Structax's structured plan for `A @ x`, and the
+  properties Structax knows, such as positive definiteness, become Lineax tags.
+- `from_lineax(op)` goes the other way and keeps the structure of a Lineax operator,
+  so Structax can answer what Lineax does not compute, such as a log determinant or
+  the diagonal of an inverse.
+
+The running example is a Gaussian process on a $40 \times 50$ grid. Its covariance is
+a Kronecker product of two small kernel matrices, plus noise:
 
 $$
 K = K_s \otimes K_t + \sigma^2 I .
 $$
 
-K has 2,000 rows, but each factor has only 40 or 50. Structax keeps the Kronecker form:
-it solves with K through the eigendecompositions of Kₛ and Kₜ, and applies K without
-forming it. If your code already uses Lineax, `to_lineax` turns a Structax operator into
-a Lineax one, so a Lineax solver multiplies by K through the Kronecker form.
-`from_lineax` goes the other way: it keeps the structure of a Lineax operator, so you
-can ask for what Lineax does not compute, such as a log determinant.
+$K$ has 2,000 rows, but each factor has only 40 or 50, and neither Structax nor
+Lineax ever forms the $2000 \times 2000$ matrix.
 
-**You will use:** `stx.kron`, [`to_lineax` and `from_lineax`](../reference/interop.md),
-`lx.linear_solve` and `jax.grad` through either solve.
+**Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
 
-Both tabs compute the posterior mean on the grid, y − σ²K⁻¹y, and the derivative of the
-data fit ½ yᵀK⁻¹y in σ².
+**You will use:** `stx.kron`,
+[`to_lineax` and `from_lineax`](../reference/interop.md#structax.interop.lineax),
+`lx.linear_solve` with `lx.CG`, and `jax.grad` through either solve.
+
+## A Kronecker covariance on a grid
+
+The data are a smooth field $\sin(2\pi s) \cos(2\pi t)$ on the grid, plus independent
+noise of standard deviation 0.3. The covariance pairs a squared-exponential kernel
+along each axis; `stx.assume` records that the sum is positive definite, which both
+libraries use to choose their method.
+
+```python
+import jax
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
+
+
+def rbf(x, lengthscale):
+    """The squared-exponential kernel matrix on the points `x`."""
+    return np.exp(-0.5 * np.subtract.outer(x, x) ** 2 / lengthscale**2)
+
+
+Ks, Kt = rbf(s, 0.2), rbf(t, 0.3)
+signal = np.outer(np.sin(2 * np.pi * s), np.cos(2 * np.pi * t)).ravel()
+y = signal + 0.3 * np.random.default_rng(0).standard_normal(signal.size)
+
+
+def covariance(noise):
+    psd = stx.positive_semidefinite
+    prior = stx.kron(stx.dense(Ks, psd), stx.dense(Kt, psd))
+    return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
+
+
+print(f"K is {y.size:,} × {y.size:,}; its factors store {Ks.size + Kt.size:,} numbers")
+```
+
+```text
+K is 2,000 × 2,000; its factors store 4,100 numbers
+```
+
+## The posterior mean and a gradient, two ways
+
+Both tabs compute the posterior mean on the grid, $y - \sigma^2 K^{-1} y$, and the
+derivative of the data fit $\tfrac12 y^{\mathsf T} K^{-1} y$ in $\sigma^2$, inside one
+`jax.jit`. The JAX tab asks Structax for the solve; the Lineax tab hands the same $K$
+to `lx.linear_solve` with conjugate gradients.
 
 === "JAX"
 
     ```python
-    import jax
-    import numpy as np
-
-    import structax as stx
-
-    jax.config.update("jax_enable_x64", True)
-    s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
-    rbf = lambda x, lengthscale: np.exp(-0.5 * np.subtract.outer(x, x) ** 2 / lengthscale**2)
-    Ks, Kt = rbf(s, 0.2), rbf(t, 0.3)
-    signal = np.outer(np.sin(2 * np.pi * s), np.cos(2 * np.pi * t)).ravel()
-    y = signal + 0.3 * np.random.default_rng(0).standard_normal(signal.size)
-
-
-    def covariance(noise):
-        psd = stx.positive_semidefinite
-        prior = stx.kron(stx.dense(Ks, psd), stx.dense(Kt, psd))
-        return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
-
-
     def data_fit(noise):
         alpha = stx.compute(stx.solve(covariance(noise), y), limits=stx.Limits(form=0)).value
         return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
@@ -50,6 +96,7 @@ data fit ½ yᵀK⁻¹y in σ².
     (fit, mean), derivative = jax.jit(jax.value_and_grad(data_fit, has_aux=True))(0.1)
     error = np.sqrt(np.mean((mean - signal) ** 2))
     print(f"data fit {fit:.2f}, derivative {derivative:.1f}, error of the mean {error:.3f}")
+    jax_mean = mean  # kept for the figure
     ```
 
     ```text
@@ -69,25 +116,9 @@ data fit ½ yᵀK⁻¹y in σ².
 === "Lineax"
 
     ```python
-    import jax
     import lineax as lx
-    import numpy as np
 
-    import structax as stx
     from structax.interop.lineax import to_lineax
-
-    jax.config.update("jax_enable_x64", True)
-    s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
-    rbf = lambda x, lengthscale: np.exp(-0.5 * np.subtract.outer(x, x) ** 2 / lengthscale**2)
-    Ks, Kt = rbf(s, 0.2), rbf(t, 0.3)
-    signal = np.outer(np.sin(2 * np.pi * s), np.cos(2 * np.pi * t)).ravel()
-    y = signal + 0.3 * np.random.default_rng(0).standard_normal(signal.size)
-
-
-    def covariance(noise):
-        psd = stx.positive_semidefinite
-        prior = stx.kron(stx.dense(Ks, psd), stx.dense(Kt, psd))
-        return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
 
 
     def data_fit(noise):
@@ -116,26 +147,26 @@ data fit ½ yᵀK⁻¹y in σ².
         np.testing.assert_allclose(derivative, -alpha @ alpha / 2, rtol=1e-7)
         ```
 
-`to_lineax` tags the Lineax operator from the promises on K, so `lx.CG` accepts it as
-positive definite. Each multiplication by K inside CG is the Structax plan for
+`to_lineax` tags the Lineax operator from the promises on $K$, so `lx.CG` accepts it
+as positive definite. Each multiplication by $K$ inside CG is the Structax plan for
 `K @ x`, two small matrix products through the Kronecker form, and `jax.grad`
 differentiates through `lx.linear_solve` as Lineax defines it. The limit `form=0`
 applies to that plan: if a Lineax solver asks for the matrix, as `lx.Cholesky` does,
 Structax raises a `PlanningError` instead of forming 2,000 × 2,000 entries.
 
+Both tabs print the same numbers. The posterior mean removes most of the noise: along
+one row of the grid, it follows the true field through the scattered data.
+
+![Posterior mean of a Kronecker Gaussian process, one row of the 40 × 50 grid](../figures/examples/lineax-posterior-light.svg#only-light)
+![Posterior mean of a Kronecker Gaussian process, one row of the 40 × 50 grid](../figures/examples/lineax-posterior-dark.svg#only-dark)
+
 ## What Structax did
 
+The plan of the JAX tab's solve, for σ² = 0.1:
+
 ```python
-import numpy as np
-
-import structax as stx
-
-s, t = np.linspace(0, 1, 40), np.linspace(0, 1, 50)
-rbf = lambda x, lengthscale: np.exp(-0.5 * np.subtract.outer(x, x) ** 2 / lengthscale**2)
-psd = stx.positive_semidefinite
-prior = stx.kron(stx.dense(rbf(s, 0.2), psd), stx.dense(rbf(t, 0.3), psd))
-K = stx.assume(prior + 0.1 * stx.identity(2000), stx.positive_definite)
-query = stx.solve(K, np.ones(2000))
+K = covariance(0.1)
+query = stx.solve(K, np.ones(y.size))
 print(stx.explain(query, limits=stx.Limits(form=0), names={K: "K"}, brief=True))
 ```
 
@@ -157,28 +188,70 @@ solve(K, y)
         apply_leaf  (the eigenvectors of K.terms[0].factors[1])
 ```
 
-The two factors are diagonalized separately, with `eigh` on 40 × 40 and on 50 × 50. The
-eigenvalues of K are then the products of the factors' eigenvalues plus σ², and the
-solve is two Kronecker products and a division (Gilboa, Saatçi and Cunningham, 2015).
-Nothing of size 2,000 × 2,000 is formed.
+The two factors are diagonalized separately, with `eigh` on $40 \times 40$ and on
+$50 \times 50$. The eigenvalues of $K$ are then the products of the factors'
+eigenvalues plus $\sigma^2$, and the solve is two Kronecker products and a division
+(Gilboa, Saatçi and Cunningham, 2015). Nothing of size $2000 \times 2000$ is formed.
+
+## A direct solve against conjugate gradients
+
+The Structax solve is exact up to rounding: one eigendecomposition per factor, then
+a division. Lineax's CG approaches the same answer one product with $K$ at a time.
+Stopping it after a fixed number of steps shows how fast: below, CG runs for up to 200
+steps on the Structax operator, and each iterate is compared with the direct
+solution. `throw=False` returns the last iterate instead of raising when the step
+budget runs out.
+
+```python
+import lineax as lx
+
+from structax.interop.lineax import to_lineax
+
+K = covariance(0.1)
+direct = stx.compute(stx.solve(K, y), limits=stx.Limits(form=0)).unwrap()
+operator = to_lineax(K, limits=stx.Limits(form=0))
+cg_steps = list(range(10, 201, 10))
+cg_errors = []
+for steps in cg_steps:
+    cg = lx.CG(rtol=1e-14, atol=1e-14, max_steps=steps)
+    iterate = lx.linear_solve(operator, y, cg, throw=False).value
+    cg_errors.append(float(np.linalg.norm(iterate - direct) / np.linalg.norm(direct)))
+needed = lx.linear_solve(operator, y, lx.CG(rtol=1e-10, atol=1e-10, max_steps=1000))
+print(f"CG steps to reach rtol 1e-10: {int(needed.stats['num_steps'])}")
+print("CG error below 1e-6 after 100 steps:", cg_errors[cg_steps.index(100)] < 1e-6)
+print("CG error below 1e-10 after 200 steps:", cg_errors[-1] < 1e-10)
+```
+
+```text
+CG steps to reach rtol 1e-10: 164
+CG error below 1e-6 after 100 steps: True
+CG error below 1e-10 after 200 steps: True
+```
+
+![Lineax CG on a Structax operator, against Structax&#x27;s direct solve](../figures/examples/lineax-cg-light.svg#only-light)
+![Lineax CG on a Structax operator, against Structax&#x27;s direct solve](../figures/examples/lineax-cg-dark.svg#only-dark)
+
+CG converges at a rate set by the spread of the eigenvalues of $K$, here a condition
+number of about 5,000, and needs well over a hundred products to agree with the
+direct solve to ten digits. Each of those products is cheap because Structax applies
+$K$ through its factors. When the structure gives an exact factorization, as a
+Kronecker product does, the Structax solve is both faster and exact; Lineax's
+iterative solvers remain the right tool for operators whose only cheap operation is
+the product, and `to_lineax` makes every Structax operator one of them.
 
 ## Structure from a Lineax operator
 
 Lineax solves, but it has no log determinant or diagonal of an inverse. `from_lineax`
-keeps the tridiagonal structure of a Lineax operator, and Structax answers both from one
-banded Cholesky factor. Here the operator is the precision matrix of a stationary
-first-order autoregression with coefficient ρ, whose log determinant is log(1 − ρ²) and
-whose variances are all 1/(1 − ρ²):
+keeps the tridiagonal structure of a Lineax operator, and Structax answers both from
+one banded Cholesky factor. Here the operator is the precision matrix of a stationary
+first-order autoregression with coefficient $\rho$, whose log determinant is
+$\log(1 - \rho^2)$ and whose variances are all $1/(1 - \rho^2)$:
 
 ```python
-import jax
 import jax.numpy as jnp
-import lineax as lx
 
-import structax as stx
 from structax.interop.lineax import from_lineax
 
-jax.config.update("jax_enable_x64", True)
 n, rho = 1000, 0.9
 diagonal = jnp.full(n, 1 + rho**2).at[0].set(1.0).at[-1].set(1.0)
 off_diagonal = jnp.full(n - 1, -rho)
@@ -209,35 +282,35 @@ diagonal(inv(Q))
 ??? success "Checked against the closed form"
 
     ```python
-    import numpy as np
-
     np.testing.assert_allclose(logdet, np.log(1 - rho**2), rtol=1e-10)
     np.testing.assert_allclose(variances, 1 / (1 - rho**2), rtol=1e-10)
     ```
 
-`banded_cholesky` runs once, `[shared by ...]` both queries; the variances come from the
-selected inverse on the band, in O(n) operations. A Lineax operator of a kind Structax
-does not recognize is imported by its action and transpose, so it can still be solved
-with CG or other iterations.
+`banded_cholesky` runs once, `[shared by ...]` both queries; the variances come from
+the selected inverse on the band, in $O(n)$ operations. A Lineax operator of a kind
+Structax does not recognize is imported by its action and transpose, so it can still
+be solved with CG or other iterations.
 
 ## References
 
-- Jason Rader, Terry Lyons and Patrick Kidger, *Lineax: unified linear solves and linear
-  least-squares in JAX and Equinox*, arXiv 2023.
+- Jason Rader, Terry Lyons and Patrick Kidger, *Lineax: unified linear solves and
+  linear least-squares in JAX and Equinox*, arXiv 2023.
   [arXiv:2311.17283](https://arxiv.org/abs/2311.17283)
-- Charles F. Van Loan, *The ubiquitous Kronecker product*, Journal of Computational and
-  Applied Mathematics 2000.
-  [doi:10.1016/S0377-0427(00)00393-9](https://doi.org/10.1016/S0377-0427%2800%2900393-9)
-- Elad Gilboa, Yunus Saatçi and John P. Cunningham, *Scaling multidimensional inference
-  for structured Gaussian processes*, IEEE Transactions on Pattern Analysis and Machine
-  Intelligence 2015. [doi:10.1109/TPAMI.2013.192](https://doi.org/10.1109/TPAMI.2013.192)
 - Magnus R. Hestenes and Eduard Stiefel, *Methods of conjugate gradients for solving
   linear systems*, Journal of Research of the National Bureau of Standards 1952.
   [doi:10.6028/jres.049.044](https://doi.org/10.6028/jres.049.044)
+- Charles F. Van Loan, *The ubiquitous Kronecker product*, Journal of Computational
+  and Applied Mathematics 2000.
+  [doi:10.1016/S0377-0427(00)00393-9](https://doi.org/10.1016/S0377-0427%2800%2900393-9)
+- Elad Gilboa, Yunus Saatçi and John P. Cunningham, *Scaling multidimensional
+  inference for structured Gaussian processes*, IEEE Transactions on Pattern Analysis
+  and Machine Intelligence 2015.
+  [doi:10.1109/TPAMI.2013.192](https://doi.org/10.1109/TPAMI.2013.192)
+- Carl Edward Rasmussen and Christopher K. I. Williams, *Gaussian Processes for
+  Machine Learning*, MIT Press 2006. [gaussianprocess.org/gpml](https://gaussianprocess.org/gpml/)
 
-## Next
-
-- [Gaussian processes](gaussian-processes.md): Kronecker, Toeplitz and low-rank
-  covariances in more detail.
-- [Frameworks and backends](../guide/frameworks-and-backends.md): every framework adapter and
-  its limits.
+API reference: [interoperability](../reference/interop.md),
+[structured families](../reference/structures.md). Guide:
+[frameworks and backends](../guide/frameworks-and-backends.md). Next example:
+[Gaussian processes](gaussian-processes.md), Kronecker, Toeplitz and low-rank
+covariances in more detail.
