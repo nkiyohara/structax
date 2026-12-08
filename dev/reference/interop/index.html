@@ -3486,11 +3486,7 @@ Needs only JAX.</p>
   </span>
 
 <a href="#structax.interop.jax.Space" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">vector</span><span class="p">:</span> <span class="n"><span title="jax.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">_coordinates</span><span class="p">:</span> <span class="n"><span title="structax.interop.jax._Coordinates">_Coordinates</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">_frozen</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span><span class="n">vector</span><span class="p">:</span> <span class="n"><span title="jax.Array">Array</span></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -3755,13 +3751,7 @@ result of <code>jax.linear_transpose</code> for complex coordinates.</p>
   </span>
 
 <a href="#structax.interop.flax.Space" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">vector</span><span class="p">:</span> <span class="n"><span title="jax.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">_graphdef</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">_unravel</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">_frozen</span><span class="p">:</span> <span class="n"><span title="flax.nnx.State">State</span></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">_filter</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span><span class="n">vector</span><span class="p">:</span> <span class="n"><span title="jax.Array">Array</span></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4290,14 +4280,7 @@ complex across the input and output. For an Equinox Linear, set use_bias=False.<
   </span>
 
 <a href="#structax.interop.torch.Space" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">vector</span><span class="p">:</span> <span class="n"><span title="torch.Tensor">Tensor</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">_snapshot</span><span class="p">:</span> <span class="n"><span title="structax.interop.torch._ModuleSnapshot">_ModuleSnapshot</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">_names</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">_coordinates</span><span class="p">:</span> <span class="n"><span title="structax.interop.torch._Coordinates">_Coordinates</span></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">_frozen_names</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">_frozen</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="torch.Tensor">Tensor</span></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Space</span><span class="p">(</span><span class="n">vector</span><span class="p">:</span> <span class="n"><span title="torch.Tensor">Tensor</span></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4596,9 +4579,9 @@ use COO for duplicate entries that need gradients through their construction.</p
     <div class="doc doc-contents first">
 
         <p>SciPy sparse arrays and host NumPy <code>LinearOperator</code> bridges.</p>
-<p>SciPy callbacks execute eagerly on host NumPy arrays. Use <code>sx.use_backend("numpy")</code>
+<p>SciPy callbacks execute eagerly on host NumPy arrays. Use <code>stx.use_backend("numpy")</code>
 when computing with imported operators, for example
-<code>sx.compute(a @ x, limits=sx.Limits(form=0))</code>. These callbacks are not JAX-traceable
+<code>stx.compute(a @ x, limits=stx.Limits(form=0))</code>. These callbacks are not JAX-traceable
 or differentiable; explicit converters can copy their outputs to another backend.</p>
 
 
@@ -4650,7 +4633,7 @@ or differentiable; explicit converters can copy their outputs to another backend
     <div class="doc doc-contents ">
 
         <p>Wrap a two-dimensional SciPy sparse matrix or array by its COO entries.</p>
-<p>Duplicate entries add. Pass promises as to <code>sx.sparse</code>. <code>asarray</code> converts the
+<p>Duplicate entries add. Pass promises as to <code>stx.sparse</code>. <code>asarray</code> converts the
 values and coordinates to JAX by default, importing JAX only on demand. Enable
 JAX x64 for 64-bit values or wide coordinates, or supply another converter such
 as <code>np.asarray</code> or <code>torch.as_tensor</code>. Set <code>static_pattern=True</code> to build a
@@ -4711,7 +4694,7 @@ raise <code>NotImplementedError</code> when requested, just as on the original o
       dataclass
    (structax.operators.Operator)" href="../core/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">plan_limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
@@ -4729,7 +4712,7 @@ raise <code>NotImplementedError</code> when requested, just as on the original o
 vector plans and one-column matrix plans are prepared immediately; each new
 matrix width or input dtype gets a cached plan on first use. Factorizations
 required by inverse actions are saved once and reused. No dense conversion is
-requested: the planner respects <code>plan_limits</code> (including <code>Limits(form=0)</code>).
+requested: the planner respects <code>limits</code> (including <code>Limits(form=0)</code>).
 Callbacks closed over by black-box operators must accept NumPy inputs.</p>
 <p>Non-OK results raise <code>RuntimeError</code> through <code>Result.unwrap()</code>. SciPy solvers
 can use the result directly, including CG, GMRES, eigsh, svds and lsqr.</p>
@@ -4868,12 +4851,12 @@ complex spaces, use real coordinates with real and imaginary parts as separate l
 
   
       dataclass
-   (structax.api.Limits)" href="../core/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../core/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.api.Limits)" href="../core/#structax.limits.Limits">Limits</a></span><span class="p">()</span>
+   (structax.limits.Limits)" href="../core/#structax.limits.Limits">Limits</a></span><span class="p">()</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="lineax.AbstractLinearOperator">AbstractLinearOperator</span></span>
 </code></pre></div>
 

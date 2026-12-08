@@ -2057,7 +2057,7 @@ for examples.</p>
 <p>Structax never changes the mathematical problem unless you wrote the change into
 the expression or named the method. Iterative and randomized methods (<code>CG</code>,
 <code>MINRES</code>, <code>GMRES</code>, <code>Lanczos</code>, <code>Hutchinson</code>, <code>HutchPP</code>, <code>XTrace</code>, <code>XDiag</code>, <code>SLQ</code>)
-run only when you select them or allow them with <code>sx.Approx()</code>. Damping in
+run only when you select them or allow them with <code>stx.Approx()</code>. Damping in
 <code>structax.curvature</code> is added only when you pass <code>damping</code>.</p>
 </details>
 </li>
@@ -2066,7 +2066,7 @@ run only when you select them or allow them with <code>sx.Approx()</code>. Dampi
    numbers in your arrays.</p>
 <details class="info">
 <summary>Details</summary>
-<p>A property such as <code>sx.positive_definite</code> is a promise the planner takes on
+<p>A property such as <code>stx.positive_definite</code> is a promise the planner takes on
 trust. A plan checks a promise when its own work makes that free (a Cholesky
 factorization confirms definiteness), reports a false one as <code>VIOLATED</code>, and
 lists the promises it relied on unchecked in <code>plan.relied_on</code>. See
@@ -2099,9 +2099,9 @@ SLQ also includes finite quadrature error. See
 <p>By default a plan may form no matrix with more entries than the largest input
 array, and forms one through its shorter side. This limit does not bound every
 output or workspace array; <code>Limits.memory</code> caps the plan's stored entries.
-<code>sx.cost</code> gives the cost of a plan before anything runs, and a plan over
-<code>sx.Limits(form=..., memory=..., flops=...)</code> is refused, never replaced; the error
-lists options that would work. Explicit <code>sx.to_dense(a)</code> allows up to 1,000,000
+<code>stx.cost</code> gives the cost of a plan before anything runs, and a plan over
+<code>stx.Limits(form=..., memory=..., flops=...)</code> is refused, never replaced; the error
+lists options that would work. Explicit <code>stx.to_dense(a)</code> allows up to 1,000,000
 formed entries by default (8 MB in float64), and an explicit <code>limits</code> is honored
 unchanged. See <a href="../../guide/planning-and-limits/">planning and limits</a>.</p>
 </details>
@@ -2131,7 +2131,7 @@ direction. See <a href="../../guide/derivatives/">derivatives</a>.</p>
    says what is missing and what would work.</p>
 <details class="info">
 <summary>Details</summary>
-<p><code>sx.explain</code> prints the rule tree, each rule's statement, its published source
+<p><code>stx.explain</code> prints the rule tree, each rule's statement, its published source
 and its Lean theorem, and the promises verified and relied on. A
 <code>PlanningError</code> lists the missing pieces and options that the planner has tried.
 See <a href="../how-it-works/">how it works</a>.</p>
@@ -2154,6 +2154,19 @@ its cache. Tune outside compiled or differentiated functions.</p>
 <p>Every rule behind these contracts states an identity, and each one cites a Lean 4
 theorem: see <a href="../lean-proofs/">Lean proofs</a> and the full
 <a href="../rules-and-theorems/">table of rules and theorems</a>.</p>
+<p>Public condition queries distinguish exact answers from estimates.
+<code>cond(A, ord=2)</code> uses exact singular values; <code>cond(A, method=stx.HagerHigham())</code>
+requests a deterministic 1-norm estimate, named in the plan. Exact 1-norm
+queries are available for supported structures; other structures receive a
+planning refusal suggesting the estimator.</p>
+<p><code>stx.unwrap(tree)</code> checks every nested <code>Result</code>, including Results inside another
+Result's value, and preserves ordinary leaves. <code>Result.unwrap()</code> checks only that
+Result. Concrete failures raise <code>NumericalError</code>, with <code>status</code> and <code>diagnostics</code>;
+all library planning and numerical errors derive from <code>StructaxError</code>.</p>
+<p><code>stx.direct_sum(fn, *arrays)</code> builds one operator coupling its blocks as a direct
+sum. <code>stx.batch(fn, *arrays, ndims=1)</code> builds independent leading batches of queries.
+Both callbacks receive shape-only slices and must arrange them without reading or
+computing their values. Persistence functions consistently take <code>(object, path)</code>.</p>
 
 
 

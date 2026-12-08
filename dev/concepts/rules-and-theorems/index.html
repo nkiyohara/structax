@@ -1793,6 +1793,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionskronecker" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.kronecker</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionskrylov" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1804,10 +1815,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionssparse_contractions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.sparse_contractions</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code>structax.functions.matrix_functions.taylor</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#structaxfunctionsprobing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.probing</code>
       </span>
     </span>
   </a>
@@ -2215,6 +2248,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code>structax.structures.block_banded.rules</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#structaxstructuresboundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.structures.boundary</code>
       </span>
     </span>
   </a>
@@ -2650,6 +2694,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionskronecker" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.kronecker</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionskrylov" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2661,10 +2716,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionssparse_contractions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.sparse_contractions</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code>structax.functions.matrix_functions.taylor</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#structaxfunctionsprobing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.probing</code>
       </span>
     </span>
   </a>
@@ -3079,6 +3156,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxstructuresboundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.structures.boundary</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxstructuresdisplacementrules" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3283,10 +3371,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 639 default rules, each one fact of numerical linear algebra,
-and the planner combines them. Every name in a plan tree printed by <code>sx.explain</code> is a
-row of this page. Each rule cites a Lean 4 theorem: 626 cite one of the
-459 theorems in the Structax library under <code>lean/</code>, and 13 cite
+<p>Structax has 691 default rules, each one fact of numerical linear algebra,
+and the planner combines them. Every name in a plan tree printed by <code>stx.explain</code> is a
+row of this page. Each rule cites a Lean 4 theorem: 677 cite one of the
+488 theorems in the Structax library under <code>lean/</code>, and 14 cite
 Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <a href="../lean-proofs/">Lean proofs</a>.</p>
 <p>This page is generated from <code>structax.rules.default_rules</code> and the Lean library.</p>
@@ -3306,27 +3394,27 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>108</td>
+<td>111</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>345</td>
+<td>367</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>66</td>
+<td>67</td>
 <td>Infers a property</td>
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>47</td>
+<td>60</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>45</td>
+<td>58</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -3349,6 +3437,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>5</td>
 </tr>
 <tr>
+<td><code>Structax.AxisPerm</code></td>
+<td>7</td>
+</tr>
+<tr>
 <td><code>Structax.BandedSpectral</code></td>
 <td>12</td>
 </tr>
@@ -3357,8 +3449,16 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>21</td>
 </tr>
 <tr>
+<td><code>Structax.BlockBandedDeriv</code></td>
+<td>4</td>
+</tr>
+<tr>
 <td><code>Structax.BlockToeplitz</code></td>
 <td>21</td>
+</tr>
+<tr>
+<td><code>Structax.Boundary</code></td>
+<td>2</td>
 </tr>
 <tr>
 <td><code>Structax.Closure</code></td>
@@ -3386,7 +3486,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.Estimators</code></td>
-<td>3</td>
+<td>4</td>
 </tr>
 <tr>
 <td><code>Structax.FactorUpdates</code></td>
@@ -3394,7 +3494,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 <tr>
 <td><code>Structax.Functions</code></td>
-<td>11</td>
+<td>12</td>
 </tr>
 <tr>
 <td><code>Structax.Hierarchical</code></td>
@@ -3433,6 +3533,14 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>6</td>
 </tr>
 <tr>
+<td><code>Structax.OneSidedSchur</code></td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>Structax.PhiDeriv</code></td>
+<td>4</td>
+</tr>
+<tr>
 <td><code>Structax.PolarWY</code></td>
 <td>6</td>
 </tr>
@@ -3443,6 +3551,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>Structax.Protocols</code></td>
 <td>15</td>
+</tr>
+<tr>
+<td><code>Structax.PushThrough</code></td>
+<td>6</td>
 </tr>
 <tr>
 <td><code>Structax.RandNLA</code></td>
@@ -3487,6 +3599,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>Structax.Spectral</code></td>
 <td>18</td>
+</tr>
+<tr>
+<td><code>Structax.SpectralDeriv</code></td>
+<td>2</td>
 </tr>
 <tr>
 <td><code>Structax.SpectralExtra</code></td>
@@ -3559,6 +3675,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>lanczos_function_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the held-subspace Fréchet action in the real Hilbert pairing.</td>
+<td><code>Structax.PhiDeriv.projected_frechet</code></td>
+</tr>
+<tr>
 <td><code>matrix_function_diagonal_pullback</code></td>
 <td>derivative</td>
 <td>Transpose the requested entry contraction of the Fréchet derivative.</td>
@@ -3581,6 +3703,18 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>derivative</td>
 <td>Transpose the requested entry contraction of the Fréchet derivative.</td>
 <td><code>Structax.Functions.frechet_block</code></td>
+</tr>
+<tr>
+<td><code>apply_function_variation</code></td>
+<td>reduction</td>
+<td>Apply the upper-right block of f([A,E;0,A]), composing E recursively.</td>
+<td><code>Structax.Functions.frechet_horner</code></td>
+</tr>
+<tr>
+<td><code>lanczos_function_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate the analytic action on the held Krylov subspace.</td>
+<td><code>Structax.PhiDeriv.projected_frechet</code></td>
 </tr>
 <tr>
 <td><code>matrix_function_diagonal_tangent</code></td>
@@ -3645,6 +3779,37 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 </tbody>
 </table>
+<h2 id="structaxfunctionsmatrix_functionskronecker"><code>structax.functions.matrix_functions.kronecker</code><a class="headerlink" href="#structaxfunctionsmatrix_functionskronecker" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>power_kronecker_pullback</code></td>
+<td>derivative</td>
+<td>Differentiate the small factors and transpose their tensor product rule.</td>
+<td><code>Structax.SpectralDeriv.power_kronecker</code></td>
+</tr>
+<tr>
+<td><code>power_kronecker</code></td>
+<td>reduction</td>
+<td>A real power of positive definite tensor factors is the tensor of their powers.</td>
+<td><code>Structax.SpectralDeriv.power_kronecker</code></td>
+</tr>
+<tr>
+<td><code>power_kronecker_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate each power on its own axis, then apply the tensor product rule.</td>
+<td><code>Structax.SpectralDeriv.power_kronecker</code></td>
+</tr>
+</tbody>
+</table>
 <h2 id="structaxfunctionsmatrix_functionskrylov"><code>structax.functions.matrix_functions.krylov</code><a class="headerlink" href="#structaxfunctionsmatrix_functionskrylov" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3694,6 +3859,55 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 </tbody>
 </table>
+<h2 id="structaxfunctionsmatrix_functionssparse_contractions"><code>structax.functions.matrix_functions.sparse_contractions</code><a class="headerlink" href="#structaxfunctionsmatrix_functionssparse_contractions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sparse_logabsdet_pullback</code></td>
+<td>derivative</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.slogdet</code></td>
+</tr>
+<tr>
+<td><code>sparse_logdet_pullback</code></td>
+<td>derivative</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.logdet</code></td>
+</tr>
+<tr>
+<td><code>sparse_slogdet_pullback</code></td>
+<td>derivative</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.slogdet</code></td>
+</tr>
+<tr>
+<td><code>sparse_logabsdet_tangent</code></td>
+<td>tangent</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.slogdet</code></td>
+</tr>
+<tr>
+<td><code>sparse_logdet_tangent</code></td>
+<td>tangent</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.logdet</code></td>
+</tr>
+<tr>
+<td><code>sparse_slogdet_tangent</code></td>
+<td>tangent</td>
+<td>Contract inverse entries on the transposed sparse support with its variation.</td>
+<td><code>Structax.Derivatives.slogdet</code></td>
+</tr>
+</tbody>
+</table>
 <h2 id="structaxfunctionsmatrix_functionstaylor"><code>structax.functions.matrix_functions.taylor</code><a class="headerlink" href="#structaxfunctionsmatrix_functionstaylor" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3706,6 +3920,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>phi_action_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the matrix-free Fréchet block action, using the real Hilbert pairing.</td>
+<td><code>Structax.PhiDeriv.phi_frechet</code></td>
+</tr>
+<tr>
 <td><code>apply_taylor_exp</code></td>
 <td>reduction</td>
 <td>Apply exp(A) with scaled Taylor steps and only actions of A.</td>
@@ -3716,6 +3936,49 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift.</td>
 <td><code>Structax.SpectralExtra.phi_power</code></td>
+</tr>
+<tr>
+<td><code>phi_action_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate φ actions through the exact upper triangular Fréchet identity.</td>
+<td><code>Structax.PhiDeriv.phi_frechet</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxfunctionsprobing"><code>structax.functions.probing</code><a class="headerlink" href="#structaxfunctionsprobing" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inverse_graph_pullback</code></td>
+<td>derivative</td>
+<td>Pair the same colored inverse probes with -A⁻¹ dA A⁻¹.</td>
+<td><code>Structax.Preconditioning.probe_inverse_pullback</code></td>
+</tr>
+<tr>
+<td><code>diagonal_graph</code></td>
+<td>reduction</td>
+<td>Exact diagonal under the supplied sparsity promise, with one product per color.</td>
+<td><code>Structax.Preconditioning.probe_sparse</code></td>
+</tr>
+<tr>
+<td><code>diagonal_inverse_graph</code></td>
+<td>reduction</td>
+<td>Approximate the inverse diagonal by probing the coefficient's graph.</td>
+<td><code>Structax.Preconditioning.probe_inverse</code></td>
+</tr>
+<tr>
+<td><code>inverse_graph_tangent</code></td>
+<td>tangent</td>
+<td>Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves.</td>
+<td><code>Structax.Preconditioning.probe_inverse_pullback</code></td>
 </tr>
 </tbody>
 </table>
@@ -3852,34 +4115,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.Derivatives.apply</code></td>
 </tr>
 <tr>
-<td><code>inverse_graph_pullback</code></td>
-<td>derivative</td>
-<td>Pair the same colored inverse probes with -A⁻¹ dA A⁻¹.</td>
-<td><code>Structax.Preconditioning.probe_inverse_pullback</code></td>
-</tr>
-<tr>
-<td><code>diagonal_graph</code></td>
-<td>reduction</td>
-<td>Exact diagonal under the supplied sparsity promise, with one product per color.</td>
-<td><code>Structax.Preconditioning.probe_sparse</code></td>
-</tr>
-<tr>
-<td><code>diagonal_inverse_graph</code></td>
-<td>reduction</td>
-<td>Approximate the inverse diagonal by probing the coefficient's graph.</td>
-<td><code>Structax.Preconditioning.probe_inverse</code></td>
-</tr>
-<tr>
 <td><code>solve_adi</code></td>
 <td>reduction</td>
 <td>Solve a weighted Kronecker sum by alternating shifted axis solves.</td>
 <td><code>Structax.Preconditioning.adi_step</code></td>
-</tr>
-<tr>
-<td><code>inverse_graph_tangent</code></td>
-<td>tangent</td>
-<td>Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves.</td>
-<td><code>Structax.Preconditioning.probe_inverse_pullback</code></td>
 </tr>
 </tbody>
 </table>
@@ -4343,6 +4582,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Matrix.mul_apply</code></td>
 </tr>
 <tr>
+<td><code>diagonal_retained_product</code></td>
+<td>reduction</td>
+<td>Expose retained factors and normalize nested products, keeping every status.</td>
+<td><code>Structax.AxisPerm.retained_sandwich</code></td>
+</tr>
+<tr>
 <td><code>diagonal_sandwich</code></td>
 <td>reduction</td>
 <td>diag(X D Y) = (X ∘ Yᵀ) d for a diagonal D, the inverse of one, or the identity.</td>
@@ -4767,6 +5012,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b.</td>
 <td><code>Structax.FactorUpdates.banded_qr_lstsq</code></td>
+</tr>
+<tr>
+<td><code>matrix_triangular</code></td>
+<td>reduction</td>
+<td>Read a stored triangle, including its orientation and unit diagonal.</td>
+<td><code>Matrix.ext_iff</code></td>
 </tr>
 </tbody>
 </table>
@@ -5405,6 +5656,24 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.SelectionLowRank.thin_svd</code></td>
 </tr>
 <tr>
+<td><code>diagonal_khatri_rao_gram</code></td>
+<td>reduction</td>
+<td>Row norms or weighted feature variances, including a Kronecker basis change.</td>
+<td><code>Structax.PushThrough.khatri_rao_diagonal</code></td>
+</tr>
+<tr>
+<td><code>diagonal_shifted_thin_inverse</code></td>
+<td>reduction</td>
+<td>Contract the squared thin eigenvectors; preserve offset diagonal semantics.</td>
+<td><code>Structax.PushThrough.shifted_inverse_diagonal</code></td>
+</tr>
+<tr>
+<td><code>logdet_shifted_thin</code></td>
+<td>reduction</td>
+<td>The complement contributes (n-r) log sigma without constructing a basis.</td>
+<td><code>Structax.PushThrough.shifted_logdet</code></td>
+</tr>
+<tr>
 <td><code>lstsq_ridge</code></td>
 <td>reduction</td>
 <td>A vertical diagonal penalty contributes Dᴴ D to the normal equations.</td>
@@ -5439,6 +5708,18 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>A PSD diagonal samples with a safe square root, including exact zero variances.</td>
 <td><code>Structax.SelectionLowRank.psd_diagonal</code></td>
+</tr>
+<tr>
+<td><code>sample_shifted_thin</code></td>
+<td>reduction</td>
+<td>Apply the principal root to one ambient standard normal draw in O(nr).</td>
+<td><code>Structax.PushThrough.shifted_root</code></td>
+</tr>
+<tr>
+<td><code>solve_shifted_thin</code></td>
+<td>reduction</td>
+<td>Invert the shifted eigenvalues and the scalar orthogonal complement.</td>
+<td><code>Structax.PushThrough.shifted_inverse</code></td>
 </tr>
 <tr>
 <td><code>qr_root_tangent</code></td>
@@ -5476,6 +5757,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>derivative</td>
 <td>Pair dA with the two inverse actions, using the complement for the RHS.</td>
 <td><code>Structax.AlgebraExtra.lowrank_inverse_complement</code></td>
+</tr>
+<tr>
+<td><code>apply_push_through</code></td>
+<td>reduction</td>
+<td>(A + U C Uᴴ)⁻¹ U b = A⁻¹ U (I + C Uᴴ A⁻¹ U)⁻¹ b.</td>
+<td><code>Structax.PushThrough.inverse_update</code></td>
 </tr>
 <tr>
 <td><code>lowrank_inverse_complement</code></td>
@@ -5638,7 +5925,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>trace_xtrace</code></td>
 <td>reduction</td>
 <td>Estimate tr A from exchangeable leave-one-out range projectors.</td>
-<td><code>Structax.Estimators.control_variate</code></td>
+<td><code>Structax.Estimators.projected_trace</code></td>
 </tr>
 </tbody>
 </table>
@@ -6087,6 +6374,24 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.SoundnessExtra.eigvals_from_schur</code></td>
 </tr>
 <tr>
+<td><code>logdet_one_sided_schur</code></td>
+<td>reduction</td>
+<td>A positive definite coefficient has the log magnitude of its determinant.</td>
+<td><code>Structax.OneSidedSchur.determinant</code></td>
+</tr>
+<tr>
+<td><code>slogdet_one_sided_schur</code></td>
+<td>reduction</td>
+<td>Multiply phases and add log magnitudes of the structured diagonal blocks.</td>
+<td><code>Structax.OneSidedSchur.determinant</code></td>
+</tr>
+<tr>
+<td><code>solve_one_sided_schur</code></td>
+<td>reduction</td>
+<td>Triangular substitution on one Schur axis, with recursive structured solves.</td>
+<td><code>Structax.OneSidedSchur.solve</code></td>
+</tr>
+<tr>
 <td><code>solve_stein_schur</code></td>
 <td>reduction</td>
 <td>Reduce the row-major Stein equation to one Schur basis.</td>
@@ -6136,10 +6441,46 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.SelectionLowRank.select_lowrank</code></td>
 </tr>
 <tr>
+<td><code>selected_dense_form</code></td>
+<td>factorization</td>
+<td>Store only selected rows/columns; a Kronecker slice reads factor entries.</td>
+<td><code>Structax.AxisPerm.select_dense</code></td>
+</tr>
+<tr>
+<td><code>apply_sliced_kronecker</code></td>
+<td>reduction</td>
+<td>Contract only selected Kronecker entries, with one row of workspace.</td>
+<td><code>Structax.AxisPerm.select_kronecker</code></td>
+</tr>
+<tr>
+<td><code>entries_selected</code></td>
+<td>reduction</td>
+<td>Map requested entries through checked selections before reading the source.</td>
+<td><code>Structax.AxisPerm.select_entries</code></td>
+</tr>
+<tr>
+<td><code>query_selected_dense</code></td>
+<td>reduction</td>
+<td>Use a selected dense form without applying the unsliced source.</td>
+<td><code>Structax.AxisPerm.select_dense</code></td>
+</tr>
+<tr>
+<td><code>query_selected_diagonal</code></td>
+<td>reduction</td>
+<td>Move diagonal scaling into selection space, including repeated picks.</td>
+<td><code>Structax.AxisPerm.select_diagonal_sides</code></td>
+</tr>
+<tr>
 <td><code>query_selected_leaf</code></td>
 <td>reduction</td>
 <td>Queries on a contiguous submatrix use the extracted structured leaf.</td>
 <td><code>Structax.SelectionLowRank.slice_entries</code></td>
+</tr>
+<tr>
+<td><code>query_selected_stored</code></td>
+<td>reduction</td>
+<td>Gather stored rows and columns before applying dense or thin low-rank factors.</td>
+<td><code>Structax.AxisPerm.select_dense</code></td>
 </tr>
 <tr>
 <td><code>select_distributes</code></td>
@@ -6790,6 +7131,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>axis_permutation_unitary</code></td>
+<td>fact</td>
+<td>Reindexing tensor coordinates is an orthogonal bijection.</td>
+<td><code>Structax.AxisPerm.orthogonal</code></td>
+</tr>
+<tr>
 <td><code>shared_unitary_basis</code></td>
 <td>fact</td>
 <td>A product of conjugates and any scalar shifts share the unitary basis.</td>
@@ -6814,6 +7161,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.AlgebraExtra.unitary_shift</code></td>
 </tr>
 <tr>
+<td><code>factor_transform_algebra</code></td>
+<td>factorization</td>
+<td>Compose fixed unitary spectral diagonals, including identity shifts.</td>
+<td><code>Structax.AlgebraExtra.unitary_shift</code></td>
+</tr>
+<tr>
 <td><code>apply_product_with_unitary_pair</code></td>
 <td>reduction</td>
 <td>An adjacent unitary pair in a product acts as identity.</td>
@@ -6824,6 +7177,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>U Uᴴ and Uᴴ U both act as identity for square unitary U.</td>
 <td><code>Structax.AlgebraExtra.unitary_cancel</code></td>
+</tr>
+<tr>
+<td><code>axis_permutation_slogdet</code></td>
+<td>reduction</td>
+<td>The determinant is the exact permutation sign, with zero log magnitude.</td>
+<td><code>Structax.AxisPerm.determinant</code></td>
 </tr>
 </tbody>
 </table>
@@ -6843,6 +7202,24 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>derivative</td>
 <td>Transpose the selected inverse equation using adjoint block solves.</td>
 <td><code>Structax.BandedSpectral.selected_variation</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_block_banded_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_block_banded_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_logdet</code></td>
+</tr>
+<tr>
+<td><code>slogdet_block_banded_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
 </tr>
 <tr>
 <td><code>banded_qr</code></td>
@@ -7053,6 +7430,55 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>tangent</td>
 <td>Differentiate A X = E on each requested block column.</td>
 <td><code>Structax.BandedSpectral.selected_variation</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_block_banded_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_block_banded_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_logdet</code></td>
+</tr>
+<tr>
+<td><code>slogdet_block_banded_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxstructuresboundary"><code>structax.structures.boundary</code><a class="headerlink" href="#structaxstructuresboundary" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>boundary_convolution_eigen</code></td>
+<td>factorization</td>
+<td>An axis-even stencil acts diagonally on its cosine or sine modes.</td>
+<td><code>Structax.Boundary.spectral_form</code></td>
+</tr>
+<tr>
+<td><code>diagonal_boundary_sandwich</code></td>
+<td>reduction</td>
+<td>Apply squared sine/cosine basis entries by FFTs to the spectral diagonal.</td>
+<td><code>Structax.Boundary.diagonal_sandwich</code></td>
+</tr>
+<tr>
+<td><code>diagonal_transform_sandwich</code></td>
+<td>reduction</td>
+<td>Contract squared moduli of mixed Fourier, sine and cosine tensor modes.</td>
+<td><code>Structax.SpectralDeriv.diagonal_sandwich</code></td>
 </tr>
 </tbody>
 </table>
@@ -7341,10 +7767,34 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </thead>
 <tbody>
 <tr>
+<td><code>logabsdet_semiseparable_triangular_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
+</tr>
+<tr>
 <td><code>logdet_semiseparable_pullback</code></td>
 <td>derivative</td>
 <td>Pair generator variations with two linear-time Schur/adjoint sweeps.</td>
 <td><code>Structax.SemiseparableMIMO.logdet_derivative</code></td>
+</tr>
+<tr>
+<td><code>logdet_semiseparable_triangular_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_logdet</code></td>
+</tr>
+<tr>
+<td><code>recurrence_response_pullback</code></td>
+<td>derivative</td>
+<td>Reverse the boundary recurrence and contract the operator variation.</td>
+<td><code>Structax.PhiDeriv.boundary_derivative</code></td>
+</tr>
+<tr>
+<td><code>slogdet_semiseparable_triangular_pullback</code></td>
+<td>derivative</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
 </tr>
 <tr>
 <td><code>mirrored_semiseparable_is_hermitian</code></td>
@@ -7461,6 +7911,12 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>Structax.Semiseparable.triangular_logdet</code></td>
 </tr>
 <tr>
+<td><code>recurrence_response</code></td>
+<td>reduction</td>
+<td>Read the outputs and terminal boundary from the same affine state scan.</td>
+<td><code>Structax.PhiDeriv.boundary_append</code></td>
+</tr>
+<tr>
 <td><code>slogdet_block_semiseparable</code></td>
 <td>reduction</td>
 <td>Multiply determinant phases and sum log magnitudes of the diagonal blocks.</td>
@@ -7561,6 +8017,30 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>rewrite</td>
 <td>Contract transition intervals between strictly ascending selected coordinates.</td>
 <td><code>Structax.SemiseparableMIMO.subsequence_contraction</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_semiseparable_triangular_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_semiseparable_triangular_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_logdet</code></td>
+</tr>
+<tr>
+<td><code>recurrence_response_tangent</code></td>
+<td>tangent</td>
+<td>Vary the complete recurrence, including its initial and terminal boundaries.</td>
+<td><code>Structax.PhiDeriv.boundary_derivative</code></td>
+</tr>
+<tr>
+<td><code>slogdet_semiseparable_triangular_tangent</code></td>
+<td>tangent</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
 </tr>
 </tbody>
 </table>

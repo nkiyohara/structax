@@ -2099,6 +2099,7 @@
 
 
 <h1 id="structax"><img alt="" class="hero-icon" height="42" src="assets/icon-light.svg#only-light" style="vertical-align:-0.24em" width="42" /><img alt="" class="hero-icon" height="42" src="assets/icon-dark.svg#only-dark" style="vertical-align:-0.24em" width="42" /> Structax<a class="headerlink" href="#structax" title="Permanent link">&para;</a></h1>
+<p>Structax is in active pre-1.0 development. APIs may change cleanly between minor versions.</p>
 <p><strong>Structured linear algebra for JAX, planned from the structure of the problem.</strong></p>
 <p>Write a matrix the way you think of it, as a diagonal plus a low-rank term, a Kronecker
 product, a sparse pattern or a state-space layer, and ask for what you need: solves, log
@@ -2112,7 +2113,7 @@ differentiates the mathematics rather than the factorization.</p>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sx</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
@@ -2124,8 +2125,8 @@ differentiates the mathematics rather than the factorization.</p>
 <a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>
 <a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="k">def</span><span class="w"> </span><span class="nf">solve_and_logdet</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>    <span class="n">K</span> <span class="o">=</span> <span class="n">sx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">sx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">sx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>  <span class="c1"># diag(d) + U Uᵀ</span>
-<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>    <span class="k">return</span> <span class="n">sx</span><span class="o">.</span><span class="n">compute</span><span class="p">((</span><span class="n">sx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span> <span class="n">sx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>    <span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>  <span class="c1"># diag(d) + U Uᵀ</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
 <a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>
 <a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>
 <a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="n">x</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">solve_and_logdet</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span>
@@ -2149,7 +2150,7 @@ solve against K as written.</p>
 <p><img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-light.svg#only-light" />
 <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-dark.svg#only-dark" /></p>
 <p>Change the expression for K, and Structax chooses different rules while the
-<code>sx.compute</code> call stays the same. With n from 10³ to 10⁶:</p>
+<code>stx.compute</code> call stays the same. With n from 10³ to 10⁶:</p>
 <p><img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-light.svg#only-light" />
 <img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-dark.svg#only-dark" /></p>
 <h2 id="what-you-get">What you get<a class="headerlink" href="#what-you-get" title="Permanent link">&para;</a></h2>
@@ -2163,7 +2164,7 @@ and tensor-train operators, and their sums, products, blocks and inverses.
 </li>
 <li>
 <p><strong>The plan before it runs</strong></p>
-<p><code>sx.explain</code> prints the rules chosen and <code>sx.cost</code> their work. A plan over your
+<p><code>stx.explain</code> prints the rules chosen and <code>stx.cost</code> their work. A plan over your
 limits is refused with the options that would work.
 <a href="guide/planning-and-limits/">Planning and limits</a></p>
 </li>
