@@ -29,6 +29,7 @@ from ...queries import (
     Apply,
     Diag,
     LeastSquares,
+    LogAbsDet,
     LogDet,
     Matrix,
     Query,
@@ -53,8 +54,10 @@ from ...rules.core import (
     rewrite,
     tangent,
 )
+from ...rules.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...rules.forwarding import as_original, forward_query
 from ...rules.structured import banded_lu
+from ...rules.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from . import algorithms
 from .algorithms import (
     _aligned_product,
@@ -398,22 +401,23 @@ def selected_inverse_entries(a: Product) -> Array:
     return guard(k.concatenate(tuple(row[None] for row in rows)), valid, right.index_status())
 
 
-def _inverse_block_columns(query):
+def _inverse_block_columns(query, original):
     a = query.operator
-    width = int(a.bands[0].shape[1])
-    for t in range(int(a.blocks[0]) - abs(query.offset)):
+    source = original.operator
+    width = int(source.bands[0].shape[1])
+    for t in range(int(source.blocks[0]) - abs(query.offset)):
         i, j = t + max(-query.offset, 0), t + max(query.offset, 0)
-        columns = k.arange(a.bands[0], n=width) + j * width
+        columns = k.arange(source.bands[0], n=width) + j * width
         rhs = k.transpose(k.one_hot(columns, n=int(a.shape[0]), dtype=working_precision(a)))
         yield i * width, ask(solve(a, rhs))
 
 
 @tangent(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
-def inverse_blocks_tangent(query, value, d):
+def inverse_blocks_tangent(query, value, d, *, original):
     """Differentiate A X = E on each requested block column."""
-    width = int(query.operator.bands[0].shape[1])
+    width = int(original.operator.bands[0].shape[1])
     blocks = []
-    for start, columns in _inverse_block_columns(query):
+    for start, columns in _inverse_block_columns(query, original):
         change = d(lambda q: ask(apply(q.operator, columns)))
         solution = ask(solve(query.operator, -change))
         blocks.append(solution[start : start + width])
@@ -421,11 +425,11 @@ def inverse_blocks_tangent(query, value, d):
 
 
 @derivative(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
-def inverse_blocks_pullback(query, value, cotangent):
+def inverse_blocks_pullback(query, value, cotangent, *, original):
     """Transpose the selected inverse equation using adjoint block solves."""
-    width = int(query.operator.bands[0].shape[1])
+    width = int(original.operator.bands[0].shape[1])
     fixed = []
-    for t, (start, columns) in enumerate(_inverse_block_columns(query)):
+    for t, (start, columns) in enumerate(_inverse_block_columns(query, original)):
         seed = k.pad(cotangent[t], before=start, after=int(query.operator.shape[0]) - start - width)
         fixed.append((columns, ask(solve(query.operator.H, seed))))
 
@@ -732,4 +736,114 @@ rules = (
     solvable_banded_qr,
     slogdet_banded_q,
     projected_inverse_qr,
+)
+
+
+def _band_determinant_variation(a):
+    """Jacobi's trace restricted to the support of the varied block bands."""
+    if int(a.shape[0]) == 0:
+        return lambda operator: k.sum(operator.bands[0])
+    selected = {offset: ask(InverseBlocks(operator=a, offset=-offset)) for offset, _ in a._bands()}
+
+    def variation(operator):
+        return sum(
+            k.sum(k.moveaxis(selected[offset], source=-1, destination=-2) * band)
+            for offset, band in operator._bands()
+        )
+
+    return variation
+
+
+@derivative(
+    LogDet,
+    specializes=logdet_pullback,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_logdet",
+)
+def logdet_block_banded_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
+
+
+@tangent(
+    LogDet,
+    specializes=logdet_tangent,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_logdet",
+)
+def logdet_block_banded_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    return k.real(change)
+
+
+@derivative(
+    LogAbsDet,
+    specializes=logabsdet_pullback,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_slogdet",
+)
+def logabsdet_block_banded_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
+
+
+@tangent(
+    LogAbsDet,
+    specializes=logabsdet_tangent,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_slogdet",
+)
+def logabsdet_block_banded_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    return k.real(change)
+
+
+@derivative(
+    SLogDet,
+    specializes=slogdet_pullback,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_slogdet",
+)
+def slogdet_block_banded_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    phase, _ = value
+    phase_bar, magnitude_bar = cotangent
+    angular_weight = -k.imag(k.conj(phase_bar) * phase)
+
+    def scalar(operator):
+        change = variation(operator)
+        return magnitude_bar * k.real(change) + angular_weight * k.imag(change)
+
+    return Pullback({}, scalar)
+
+
+@tangent(
+    SLogDet,
+    specializes=slogdet_tangent,
+    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
+    proof="Structax.BlockBandedDeriv.band_slogdet",
+)
+def slogdet_block_banded_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored band support."""
+    variation = _band_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    phase, _ = value
+    turn = 1j * phase * k.imag(change) if phase.dtype.kind == "c" else phase * 0
+    return turn, k.real(change)
+
+
+rules += (
+    logdet_block_banded_pullback,
+    logdet_block_banded_tangent,
+    logabsdet_block_banded_pullback,
+    logabsdet_block_banded_tangent,
+    slogdet_block_banded_pullback,
+    slogdet_block_banded_tangent,
 )

@@ -1,5 +1,7 @@
 """LTI state-space transformations and numerical algorithms."""
 
+from math import factorial
+
 import numpy as np
 
 from ... import kernels as k
@@ -123,7 +125,16 @@ def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         return Dense(exponential[:r, :r]), discrete_b[:, 0] if vector else discrete_b
     lam = _diagonal_values(transition, b, dtype)
     exponent = dt * lam
-    zero = k.eq(exponent, 0)
-    ratio = _lti_expm1(exponent) / k.where(zero, 1, exponent)
-    scale = dt * k.where(zero, 1 + exponent / 2, ratio)
+    small = k.abs(exponent) <= 0.5
+    # phi_1(z) = sum z^j/(j+1)!. Horner evaluation avoids the cancellation
+    # in the quotient's derivative. At |z| <= 1/2, degree 16 resolves both
+    # the value and its derivative to double precision, including z = 0.
+    series = 1 / 355687428096000  # 1 / 17!
+    argument = k.where(small, exponent, 0)
+    for j in range(15, -1, -1):
+        series = 1 / factorial(j + 1) + argument * series
+    # Keep the inactive quotient finite in both forward and reverse AD.
+    safe = k.where(small, 1, exponent)
+    ratio = _lti_expm1(safe) / safe
+    scale = dt * k.where(small, series, ratio)
     return diag(k.exp(exponent)), b * (scale[:, None] if len(b.shape) == 2 else scale)

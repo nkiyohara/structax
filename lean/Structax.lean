@@ -4,6 +4,7 @@ public import Structax.Algebra
 public import Structax.AlgebraExtra
 public import Structax.BandedSpectral
 public import Structax.BlockBanded
+public import Structax.BlockBandedDeriv
 public import Structax.BlockToeplitz
 public import Structax.Boundary
 public import Structax.Closure

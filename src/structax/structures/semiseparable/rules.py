@@ -33,10 +33,12 @@ from ...rules.core import (
     properties_of,
     reduction,
     rewrite,
+    tangent,
 )
-from ...rules.derivatives import logdet_pullback
+from ...rules.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...rules.forwarding import forward_query
 from ...rules.polar_wy import WY
+from ...rules.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from .algorithms import (
     DiagonalLowRank,
     _cast,
@@ -940,4 +942,105 @@ rules += (
     select_semiseparable,
     logdet_semiseparable,
     logdet_semiseparable_pullback,
+)
+
+
+def _triangular_determinant_variation(a):
+    """A triangular determinant varies only through its scalar pivots."""
+    pivots = _cast(_diagonal(a), working_dtype(a.dtype))
+    return lambda operator: k.sum(_diagonal(operator) / pivots)
+
+
+@derivative(
+    LogDet,
+    specializes=logdet_pullback,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_logdet",
+)
+def logdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
+
+
+@tangent(
+    LogDet,
+    specializes=logdet_tangent,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_logdet",
+)
+def logdet_semiseparable_triangular_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    return k.real(change)
+
+
+@derivative(
+    LogAbsDet,
+    specializes=logabsdet_pullback,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_slogdet",
+)
+def logabsdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
+
+
+@tangent(
+    LogAbsDet,
+    specializes=logabsdet_tangent,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_slogdet",
+)
+def logabsdet_semiseparable_triangular_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    return k.real(change)
+
+
+@derivative(
+    SLogDet,
+    specializes=slogdet_pullback,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_slogdet",
+)
+def slogdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    phase, _ = value
+    phase_bar, magnitude_bar = cotangent
+    angular_weight = -k.imag(k.conj(phase_bar) * phase)
+
+    def scalar(operator):
+        change = variation(operator)
+        return magnitude_bar * k.real(change) + angular_weight * k.imag(change)
+
+    return Pullback({}, scalar)
+
+
+@tangent(
+    SLogDet,
+    specializes=slogdet_tangent,
+    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
+    proof="Structax.BlockBandedDeriv.triangular_slogdet",
+)
+def slogdet_semiseparable_triangular_tangent(query, value, d, *, original):
+    """Contract the determinant variation on the stored diagonal."""
+    variation = _triangular_determinant_variation(original.operator)
+    change = d(lambda q: variation(q.operator))
+    phase, _ = value
+    turn = 1j * phase * k.imag(change) if phase.dtype.kind == "c" else phase * 0
+    return turn, k.real(change)
+
+
+rules += (
+    logdet_semiseparable_triangular_pullback,
+    logdet_semiseparable_triangular_tangent,
+    logabsdet_semiseparable_triangular_pullback,
+    logabsdet_semiseparable_triangular_tangent,
+    slogdet_semiseparable_triangular_pullback,
+    slogdet_semiseparable_triangular_tangent,
 )

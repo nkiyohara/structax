@@ -141,6 +141,24 @@ def register_scans(backend, scan):
     backend.kernels["_semiseparable_scan"] = sequential
     backend.kernels["_semiseparable_factor_scan"] = sequential
 
+    def diagonal_prefix(transfer, source):
+        if not source.shape[0]:
+            return source
+        state = backend.kernels["zeros"](shape=source.shape[1:], dtype=source.dtype)
+        status = backend.kernels["constant"](value=0, dtype="int32")
+
+        def step(state, injection, transfer):
+            return (transfer[:, None] * state + injection, state), status
+
+        # CPU sweeps do O(T r H) work. JAX's tree scan has the same work bound;
+        # its range check falls back to this sweep when reassociation overflows.
+        scan_prefix = partial(jax_affine_scan, sequential) if backend.name == "jax" else None
+        if scan_prefix is not None:
+            return scan_prefix(step, state, source, transfer, block_sources=True)[1]
+        return sequential(step, state, source, transfer)[1]
+
+    backend.kernels["diagonal_affine_prefix"] = diagonal_prefix
+
     def affine_scan(step, state, *arrays, block_sources=False, dense_transfers=False):
         return sequential(step, state, *arrays)
 

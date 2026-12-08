@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 from functools import cache, cached_property
 from struct import pack
 from typing import Any
@@ -101,14 +101,13 @@ def map_nodes(tree, update):
     node's fields then mapped in turn. Static fields are left as they are."""
     if isinstance(tree, Structured):
         node = update(tree)
-        return replace(
-            node,
-            **{
-                f.name: map_nodes(getattr(node, f.name), update)
-                for f in dataclass_fields(type(node))
-                if not f.metadata.get("static")
-            },
-        )
+        # A Stack carries whole storage arrays in a logical single-block node.
+        # Walking that storage must not rerun single-block constructor checks.
+        result = copy(node)
+        for f in dataclass_fields(type(node)):
+            if not f.metadata.get("static"):
+                object.__setattr__(result, f.name, map_nodes(getattr(node, f.name), update))
+        return result
     if isinstance(tree, (tuple, list, Mapping)):
         return map_container(tree, lambda _, child: map_nodes(child, update))
     return tree

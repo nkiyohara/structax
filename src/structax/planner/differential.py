@@ -11,6 +11,7 @@ on them; `plan_asked` does that. `pullback` and `forward` both use this module, 
 neither depends on the other.
 """
 
+from copy import copy
 from dataclasses import fields, replace
 from inspect import signature
 from types import MappingProxyType
@@ -83,6 +84,10 @@ class Held:
         """Run the selected differential with the residuals of this call on these inputs."""
         parameters = signature(rule.body).parameters
         extra = {}
+        if "original" in parameters:
+            # Structure-specific differentials need the defining storage even
+            # when another root has retained a whole-operator factorization.
+            extra["original"] = query
         if "rules" in parameters:
             extra["rules"] = self.graph.rules
         if "held" in parameters:
@@ -190,7 +195,10 @@ class Held:
             for f in fields(operator)
             if not f.metadata.get("static")
         }
-        return replace(operator, **updates)
+        result = copy(operator)
+        for name, value in updates.items():
+            object.__setattr__(result, name, value)
+        return result
 
     def query(self, query, held, *, uses_whole=True):
         a = query.operator
@@ -307,11 +315,10 @@ def varied_query(goal, args):
         # The operator varies through its original data; its cached factors are held.
         while isinstance(node, Factored):
             node = node.original
-        return (
-            replace(node, properties=frozenset())
-            if isinstance(node, Operator) and node.properties
-            else node
-        )
+        if isinstance(node, Operator) and node.properties:
+            node = copy(node)
+            object.__setattr__(node, "properties", frozenset())
+        return node
 
     return replace(query, operator=map_nodes(a, clear))
 

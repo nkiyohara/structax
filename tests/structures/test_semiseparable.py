@@ -432,8 +432,8 @@ def test_public_exports_and_scan_aliases():
     assert stx.causal_ssm is causal_ssm
     assert package.semiseparable_scan is semiseparable_scan
     assert package.semiseparable_associative_scan is semiseparable_associative_scan
-    assert len(rules) == 37
-    assert len({rule.name for rule in rules}) == 37
+    assert len(rules) == 43
+    assert len({rule.name for rule in rules}) == 43
     assert all(rule in stx.rules.default_rules for rule in rules)
 
 

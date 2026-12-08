@@ -330,16 +330,16 @@ class BlockSemiseparable(Leaf):
     serializable: ClassVar[bool] = True
 
     def __post_init__(self):
-        if any(len(x.shape) != 3 for x in (self.transitions, self.b, self.c, self.d)):
+        if any(len(x.shape) != 3 for x in (self.b, self.c, self.d)):
             raise ValueError("block state parameters must have a leading time dimension")
         n, r, p = self.b.shape
         q = self.c.shape[1]
         if (
-            self.transitions.shape != (n, r, r)
+            self.transitions.shape not in ((n, r), (n, r, r))
             or self.c.shape != (n, q, r)
             or self.d.shape != (n, q, p)
         ):
-            raise ValueError("expected A:(T,r,r), B:(T,r,p), C:(T,q,r), D:(T,q,p)")
+            raise ValueError("expected A:(T,r) or (T,r,r), B:(T,r,p), C:(T,q,r), D:(T,q,p)")
 
     @property
     def shape(self):
@@ -386,14 +386,10 @@ def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
     q = c.shape[1]
     dtype = _dtype(b, c)
     if a is None:
-        unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
-        a = k.broadcast_to(unit, shape=(n, r, r))
+        a = k.ones((n, r), dtype=dtype, like=b)
     else:
         a = array_input(a, len(np.shape(a)))
         dtype = _dtype(a, b, c)
-        if len(a.shape) == 2:
-            unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
-            a = a[:, :, None] * unit
         if a.shape[0] == max(0, n - 1) and n:
             a = k.pad(a, after=1)
     if isinstance(d, Operator):

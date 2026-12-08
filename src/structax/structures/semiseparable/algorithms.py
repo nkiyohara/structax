@@ -574,12 +574,17 @@ def block_data(a, dtype):
     if a.orientation in ("conjugate", "adjoint"):
         transition, b, c, d = tuple(k.conj(x) for x in (transition, b, c, d))
     if _transposed(a):
-        transition, b, c, d = tuple(k.flip(_transpose(x)) for x in (transition, c, b, d))
+        transition = k.flip(transition if len(transition.shape) == 2 else _transpose(transition))
+        b, c, d = tuple(k.flip(_transpose(x)) for x in (c, b, d))
     return transition, b, c, d
 
 
 def block_action(a, vector, *, inverse=False):
-    from ...kernels.semisep_mimo import matrix_affine_prefix, mimo_block_solve
+    from ...kernels.semisep_mimo import (
+        diagonal_affine_prefix,
+        matrix_affine_prefix,
+        mimo_block_solve,
+    )
 
     dtype = (
         working_dtype(a.dtype, canonical_dtype(vector))
@@ -588,6 +593,8 @@ def block_action(a, vector, *, inverse=False):
     )
     transition, b, c, d = block_data(a, dtype)
     n = int(b.shape[0])
+    if not n:
+        return k.zeros((a.shape[0], *vector.shape[1:]), dtype=dtype, like=vector)
     vector_rhs = len(vector.shape) == 1
     columns = 1 if vector_rhs else vector.shape[1]
     inputs = k.reshape(_cast(vector, dtype), shape=(n, d.shape[2], columns))
@@ -596,9 +603,15 @@ def block_action(a, vector, *, inverse=False):
     if inverse:
         solved, valid = mimo_block_solve(d, k.concatenate((inputs, c), axis=2))
         inputs, response = solved[:, :, :columns], solved[:, :, columns:]
+        if len(transition.shape) == 2:
+            unit = k.one_hot(k.arange(b, n=b.shape[1]), n=b.shape[1], dtype=dtype)
+            transition = transition[:, :, None] * unit
         transition = transition - k.matmul(b, response)
     source = k.matmul(b, inputs)
-    starts = matrix_affine_prefix(transition, source)
+    if len(transition.shape) == 2:
+        starts = diagonal_affine_prefix(transition, source)
+    else:
+        starts = matrix_affine_prefix(transition, source)
     values = (
         inputs - k.matmul(response, starts)
         if inverse
