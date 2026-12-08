@@ -7,15 +7,27 @@ one matrix. The structure includes the backend, so a plan is never reused across
 backends.
 """
 
+from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass, replace
 from functools import cached_property
+from types import CellType, FunctionType, ModuleType
 from typing import Any
 
 import numpy as np
 
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
-from ..fields import array_leaves, dataclass_fields, is_structure, literal_key, map_leaves
+from ..fields import (
+    Structured,
+    array_leaves,
+    dataclass_fields,
+    is_structure,
+    literal_key,
+    map_container,
+    map_leaves,
+    static,
+)
 from ..kernels import Poly
 from ..methods import Method
 from ..operators import Inverse, Operator
@@ -23,6 +35,91 @@ from ..operators.helpers import coordinate_input
 from ..queries import Query
 
 Array = Any
+
+
+@dataclass(frozen=True)
+class _Factory(Structured):
+    """A Python factory with its captured array storage exposed to slot binding.
+
+    Rebuild only the captured cells and globals; ordinary Python state (for example
+    a list recording factory calls) retains its original identity.
+    """
+
+    function: Any = static()
+    bindings: tuple
+
+    @property
+    def __name__(self):
+        return self.function.__name__
+
+    def __call__(self, *args, **kwargs):
+        fn = self.function
+        namespace = fn.__globals__
+        cells = list(fn.__closure__ or ())
+        defaults, keywords = fn.__defaults__, fn.__kwdefaults__
+        for kind, key, value in self.bindings:
+            if kind == "cell":
+                cells[key] = CellType(value)
+            elif kind == "global":
+                if namespace is fn.__globals__:
+                    namespace = dict(namespace)
+                namespace[key] = value
+            elif kind == "defaults":
+                defaults = value
+            else:
+                keywords = value
+        bound = FunctionType(fn.__code__, namespace, fn.__name__, defaults, tuple(cells) or None)
+        bound.__kwdefaults__ = keywords
+        return bound(*args, **kwargs)
+
+
+def _capture_factory(node):
+    if not isinstance(node, Method):
+        return node
+    fn = getattr(node, "preconditioner", None)
+    if not isinstance(fn, FunctionType):
+        return node
+    bindings = []
+
+    def capture(kind, key, value):
+        if any(
+            not isinstance(a, ModuleType) and hasattr(a, "shape") and hasattr(a, "dtype")
+            for a in array_leaves(value)
+        ):
+            bindings.append((kind, key, value))
+
+    for index, cell in enumerate(fn.__closure__ or ()):
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        capture("cell", index, value)
+    for name in dict.fromkeys(fn.__code__.co_names):
+        if name in fn.__globals__:
+            capture("global", name, fn.__globals__[name])
+    capture("defaults", None, fn.__defaults__)
+    capture("keywords", None, fn.__kwdefaults__)
+    return replace(node, preconditioner=_Factory(fn, tuple(bindings))) if bindings else node
+
+
+def _capture_methods(tree):
+    if isinstance(tree, (Query, Method)):
+        node = _capture_factory(tree)
+        changes = {}
+        for field in dataclass_fields(type(node)):
+            if not field.metadata.get("static"):
+                old = getattr(node, field.name)
+                new = _capture_methods(old)
+                if new is not old:
+                    changes[field.name] = new
+        if changes:
+            node = copy(node)
+            for name, value in changes.items():
+                object.__setattr__(node, name, value)
+        return node
+    if isinstance(tree, (tuple, list, Mapping)):
+        return map_container(tree, lambda _, part: _capture_methods(part))
+    return tree
 
 
 @dataclass(frozen=True)
@@ -103,7 +200,9 @@ def split(queries: Any, *, backend: str | None = None) -> tuple[Structure, tuple
         return value
 
     tree = map_leaves(
-        queries, encode, key_function=lambda path, value: encode(path, value, key=True)
+        _capture_methods(queries),
+        encode,
+        key_function=lambda path, value: encode(path, value, key=True),
     )
     if backend is None:
         if any(
@@ -216,9 +315,9 @@ def path(structure: Structure, operator: Any) -> str:
 
 
 def _key(tree):
-    if is_structure(tree):
+    if is_structure(tree) and not isinstance(tree, _Factory):
         return literal_key(tree)
-    if isinstance(tree, (Operator, Query, Method)):
+    if isinstance(tree, (Operator, Query, Method, _Factory)):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else _key)(getattr(tree, f.name))
             for f in dataclass_fields(type(tree))
