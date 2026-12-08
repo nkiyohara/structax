@@ -9,9 +9,14 @@ from ..ir import ask, check, guard, verify
 from ..methods import QRCholesky
 from ..operators import (
     Block,
+    Dense,
     Diagonal,
     Identity,
+    Inverse,
+    KhatriRao,
+    Kronecker,
     Operator,
+    Orthonormal,
     PositiveScalar,
     Product,
     Sum,
@@ -22,17 +27,22 @@ from ..operators import (
     identity,
     orthonormal,
     product,
+    same,
     triangular,
 )
 from ..operators.positive import checked_positive
 from ..properties import (
     full_column_rank,
     invertible,
+    isometry,
     positive_definite,
     positive_semidefinite,
 )
 from ..queries import (
+    Apply,
+    Diag,
     LeastSquares,
+    LogDet,
     Root,
     Sample,
     apply,
@@ -426,7 +436,216 @@ def qr_root_tangent(query: Root, value: Any, d: Any) -> Any:
     return _qr_root_variation(value, variation)
 
 
+def push_through_choices(a):
+    """Structurally matched updated inverses immediately followed by their range factor."""
+    for i, inverse in enumerate(a.factors[:-1]):
+        if not isinstance(inverse, Inverse) or not isinstance(inverse.operand, Sum):
+            continue
+        coefficient = inverse.operand
+        for j, update in enumerate(coefficient.terms):
+            parts = shapes.congruent_product(update)
+            if parts is None:
+                continue
+            basis, middle = parts
+            if basis.shape[1] >= basis.shape[0]:
+                continue
+            factors = basis.factors if isinstance(basis, Product) else (basis,)
+            stop = i + 1 + len(factors)
+            if stop > len(a.factors) or not same(product(*a.factors[i + 1 : stop]), basis):
+                continue
+            weights = tuple(w for k, w in enumerate(coefficient.weights) if k != j)
+            terms = tuple(t for k, t in enumerate(coefficient.terms) if k != j)
+            if not terms:
+                continue
+            base = Sum(weights, terms)
+            if invertible not in properties_of(base):
+                continue
+            yield (
+                ("update", update),
+                (i, stop, base, basis, middle, basis.H, coefficient.weights[j]),
+            )
+
+
+def _shifted_thin_parts(a):
+    if not isinstance(a, Sum) or len(a.terms) != 2:
+        return None
+    for i in range(2):
+        if not isinstance(a.terms[i], Identity) or not _root_weight(a.weights[i]):
+            continue
+        parts = shapes.congruent_product(a.terms[1 - i])
+        if parts is None:
+            continue
+        basis, middle = parts
+        if (
+            isinstance(middle, (Diagonal, Identity))
+            and basis.shape[1] < basis.shape[0]
+            and isometry in properties_of(basis)
+        ):
+            return basis, middle, a.weights[i], a.weights[1 - i]
+    return None
+
+
+def _shifted_thin_data(a, *, require_positive=False):
+    basis, middle, sigma, weight = _shifted_thin_parts(a)
+    values = ask(diagonal(middle))
+    if isinstance(sigma, PositiveScalar):
+        sigma = checked_positive(sigma, like=values)
+    if not hasattr(sigma, "dtype"):
+        sigma = k.constant(value=sigma, dtype=working_precision(a))
+    shifted = sigma + weight * values
+    if require_positive or positive_definite in properties_of(a):
+        valid = verify(
+            positive_definite,
+            a,
+            k.isfinite(sigma)
+            & (k.real(sigma) > 0)
+            & k.eq(k.imag(sigma), 0)
+            & k.all(k.isfinite(shifted) & (k.real(shifted) > 0) & k.eq(k.imag(shifted), 0)),
+        )
+        return basis, guard(k.real(sigma), valid), guard(k.real(shifted), valid)
+    valid = check(
+        k.isfinite(sigma) & k.ne(sigma, 0) & k.all(k.isfinite(shifted) & k.ne(shifted, 0))
+    )
+    return basis, guard(sigma, valid), guard(shifted, valid)
+
+
+def _spectral_action(basis, baseline, correction, vector):
+    coordinates = ask(apply(basis.H, vector), columns=True)
+    scaled = (correction if vector.ndim == 1 else correction[:, None]) * coordinates
+    return baseline * vector + ask(apply(basis, scaled), columns=True)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _shifted_thin_parts(a.operand) is not None,
+    proof="Structax.PushThrough.shifted_inverse",
+)
+def solve_shifted_thin(a: Inverse, vector):
+    """Invert the shifted eigenvalues and the scalar orthogonal complement."""
+    basis, sigma, shifted = _shifted_thin_data(a.operand)
+    return as_original(
+        _spectral_action(basis, 1 / sigma, 1 / shifted - 1 / sigma, vector),
+        apply(a, vector).result(frozenset())[1],
+    )
+
+
+@reduction(
+    LogDet,
+    where=lambda a: _shifted_thin_parts(a) is not None,
+    proof="Structax.PushThrough.shifted_logdet",
+)
+def logdet_shifted_thin(a: Sum):
+    """The complement contributes (n-r) log sigma without constructing a basis."""
+    basis, sigma, shifted = _shifted_thin_data(a, require_positive=True)
+    return int(basis.shape[0] - basis.shape[1]) * k.log(sigma) + k.sum(k.log(shifted))
+
+
+@reduction(
+    Diag,
+    where=lambda a: _shifted_thin_parts(a.operand) is not None,
+    proof="Structax.PushThrough.shifted_inverse_diagonal",
+)
+def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
+    """Contract the squared thin eigenvectors; preserve offset diagonal semantics."""
+    basis, sigma, shifted = _shifted_thin_data(a.operand)
+    correction = 1 / shifted - 1 / sigma
+    if isinstance(basis, (Dense, Orthonormal)):
+        entries = basis.oriented(basis.matrix)
+        row, col, count = diagonal(a, offset).span()
+        values = k.sum(
+            entries[row : row + count] * k.conj(entries[col : col + count]) * correction[None, :],
+            axis=1,
+        )
+    else:
+        values = ask(diagonal(basis @ diag(correction) @ basis.H, offset))
+    return as_original(
+        values if offset else 1 / sigma + values, diagonal(a, offset).result(frozenset())[1]
+    )
+
+
+@reduction(
+    Sample,
+    where=lambda a: _shifted_thin_parts(a) is not None,
+    proof="Structax.PushThrough.shifted_root",
+)
+def sample_shifted_thin(a: Sum, key: Any, count: int | None):
+    """Apply the principal root to one ambient standard normal draw in O(nr)."""
+    if key is None:
+        raise Unsupported("a sample needs a random key")
+    basis, sigma, shifted = _shifted_thin_data(a, require_positive=True)
+    shape = (a.shape[0],) if count is None else (a.shape[0], count)
+    vector = k.normal(key, shape=shape, dtype=working_precision(a))
+    return _spectral_action(basis, k.sqrt(sigma), k.sqrt(shifted) - k.sqrt(sigma), vector)
+
+
+def _khatri_gram_parts(a):
+    parts = shapes.congruent_product(a)
+    if parts is None:
+        return None
+    basis, middle = parts
+    if not isinstance(middle, (Diagonal, Identity)):
+        return None
+    transform = None
+    if isinstance(basis, Product) and len(basis.factors) == 2:
+        transform, basis = basis.factors
+        if not isinstance(transform, Kronecker) or len(transform.factors) != 2:
+            return None
+    if not isinstance(basis, KhatriRao):
+        return None
+    if transform is not None and basis.orientation not in ("transpose", "adjoint"):
+        return None
+    return basis, middle, transform
+
+
+@reduction(
+    Diag,
+    where=lambda q: not q.offset and _khatri_gram_parts(q.operator) is not None,
+    proof="Structax.PushThrough.khatri_rao_diagonal",
+)
+def diagonal_khatri_rao_gram(query: Diag):
+    """Row norms or weighted feature variances, including a Kronecker basis change."""
+    basis, middle, transform = _khatri_gram_parts(query.operator)
+    dtype = query.result(frozenset())[1]
+    left, right = basis.left, basis.right
+    if basis.orientation in ("adjoint", "transpose"):
+        if basis.orientation == "transpose":
+            left, right = k.conj(left), k.conj(right)
+        if transform is not None:
+            q1, q2 = transform.H.factors
+            left = k.transpose(ask(apply(q1.T, k.transpose(left))))
+            right = k.transpose(ask(apply(q2.T, k.transpose(right))))
+        weights = ask(diagonal(middle))
+        values = k.matmul(
+            k.transpose(k.real(k.conj(left) * left)),
+            weights[:, None] * k.real(k.conj(right) * right),
+        )
+        return as_original(
+            k.reshape(values, shape=(basis.shape[0] if transform is None else transform.shape[0],)),
+            dtype,
+        )
+    if isinstance(middle, Identity):
+        return as_original(
+            k.sum(k.real(k.conj(left) * left), axis=1)
+            * k.sum(k.real(k.conj(right) * right), axis=1),
+            dtype,
+        )
+    # A diagonal on the feature coordinates need not separate into two axes.
+    weights = k.reshape(ask(diagonal(middle)), shape=(left.shape[1], right.shape[1]))
+    return as_original(
+        k.sum(
+            k.matmul(k.real(k.conj(left) * left), weights) * k.real(k.conj(right) * right), axis=1
+        ),
+        dtype,
+    )
+
+
 rules = (
+    solve_shifted_thin,
+    logdet_shifted_thin,
+    diagonal_shifted_thin_inverse,
+    sample_shifted_thin,
+    diagonal_khatri_rao_gram,
     thin_lowrank_svd,
     concat_lowrank,
     contract_psd_diagonal,

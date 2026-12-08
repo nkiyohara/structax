@@ -31,6 +31,7 @@ public import Structax.PolarWY
 public import Structax.PhiDeriv
 public import Structax.Preconditioning
 public import Structax.Protocols
+public import Structax.PushThrough
 public import Structax.RandNLA
 public import Structax.SamplingLsq
 public import Structax.Schur

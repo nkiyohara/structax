@@ -1366,6 +1366,7 @@ def test_bound_availability_for_every_operator_kind():
         a + d,
         a @ d,
         stx.kron(a, d),
+        stx.khatri_rao(matrix, matrix),
         stx.block_diag(a, d),
         stx.block([[a, d], [d, a]]),
         stx.hadamard(a, a),
