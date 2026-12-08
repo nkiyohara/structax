@@ -3698,6 +3698,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.state_space.LinearGaussianSSM.bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;bridge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.state_space.LinearGaussianSSM.sample" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -8103,6 +8114,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;filter
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.state_space.LinearGaussianSSM.bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;bridge
       </span>
     </span>
   </a>
@@ -17009,7 +17031,9 @@ s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.</p>
 
 
 <a href="#structax.structures.lti_ssm.van_loan_step" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">van_loan_step</span><span class="p">(</span><span class="n">drift</span><span class="p">,</span> <span class="n">diffusion</span><span class="p">,</span> <span class="n">dt</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">]</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">van_loan_step</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">drift</span><span class="p">,</span> <span class="n">diffusion</span><span class="p">,</span> <span class="n">dt</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">scaling</span><span class="o">=</span><span class="s2">"auto"</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -17024,7 +17048,9 @@ The caller promises that diffusion is Hermitian positive semidefinite.</p>
 <p>The upper-right block is the variation-of-constants integral
 M12 = integral exp(-(dt-s) A) Q exp(s A.H) ds. Consequently F M12 is
 integral exp(s A) Q exp(s A.H) ds, which is Hermitian without projection.
-No symmetrization, jitter, or division by dt is used, including at dt=0.</p>
+With scaling="auto", stiff steps are evaluated on a shorter interval, then
+composed by covariance doubling. scaling="none" evaluates the original block
+exponential. Small intervals retain the literal Van Loan product.</p>
 
 
     </div>
@@ -17132,7 +17158,8 @@ are marginalized, including when the observation noise has correlations.</p>
 have T-1 entries; T entries are also accepted, with entry zero unused.
 Observation matrices/noise have T entries. Initial mean/covariance default
 to zero/identity. Covariances must be positive definite; no jitter is added.
-Complex parameters describe proper complex Gaussian variables.</p>
+Complex parameters describe proper complex Gaussian variables. For stable
+time-invariant dynamics, init_cov="stationary" uses the infinite-time covariance.</p>
 <p><code>sample</code> infers T from time-varying parameters (or <code>times</code>). An entirely
 invariant model has a one-point sampling horizon; inference takes T from y.
 <code>count</code> requests independent trajectories, with a leading sample axis.
@@ -17254,6 +17281,40 @@ inverse identities in this domain module.</p>
 <p><code>parallel=True</code> uses the five-element Särkkä–García-Fernández operator
 with O(T) work and O(log T) scan depth, including on JAX under jit/vmap.
 Log densities are computed from the resulting causal innovations.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.state_space.LinearGaussianSSM.bridge" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">bridge</span>
+
+
+<a href="#structax.state_space.LinearGaussianSSM.bridge" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bridge</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x0</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">xT</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">length</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">start_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">end_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">count</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Condition the latent trajectory on independent start and end measurements.</p>
+<p>Omit a boundary noise covariance to fix that endpoint exactly. A supplied
+covariance must be positive definite. The starting prior is the model's
+initial Gaussian. Set length (number of states, at least two) for invariant
+dynamics, or use the grid provided at construction. A key requests one
+sample, or count independent samples with a leading sample axis.</p>
 
 
     </div>
@@ -21551,8 +21612,8 @@ by an iterative <code>method</code>, which then needs a <code>key</code> for its
 at the requested end. General eigenvalues are sorted by decreasing magnitude
 for a full spectrum, with ties in decreasing real and then imaginary order.
 Partial general spectra use magnitude at the requested end, largest by default.</p>
-<p>With a metric M, solve K V = M V Λ with Vᴴ M V = I. Promise Hermiticity
-of K and positive definiteness of M. Named LOBPCG uses actions of both.</p>
+<p>With a positive definite metric M, solve K V = M V Λ with unit M-norm
+columns. Hermitian K gives Vᴴ M V = I and also admits named LOBPCG.</p>
 <p>For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
 basis. First derivatives are available for full exact ordinary Hermitian
 spectra with separated eigenvalues and a locally fixed column phase.</p>
@@ -21577,16 +21638,28 @@ spectra with separated eigenvalues and a locally fixed column phase.</p>
   
       dataclass
    (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">left_metric</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">right_metric</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="./#structax.operators.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
    (structax.methods.Method)" href="./#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            SingularTriplets
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            SingularTriplets
 
 
   
@@ -21596,10 +21669,13 @@ spectra with separated eigenvalues and a locally fixed column phase.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return (U, s, V) as arrays with A = U diag(s) Vᴴ for the full thin SVD.</p>
-<p>Both bases have orthonormal columns and s is in descending order. The exact
-SVD has first derivatives at separated, positive singular values with a
-locally fixed column phase. RandomizedSVD triplets do not have derivative rules.</p>
+        <p>Return (U, s, V) in decreasing singular-value order.</p>
+<p>With SPD metrics M and N the bases satisfy Uᴴ M U = Vᴴ N V = I,
+A V = U diag(s), and Aᴴ M U = N V diag(s). An omitted metric is identity.
+With ordinary inner products the full thin SVD reconstructs A = U diag(s) Vᴴ.</p>
+<p>Exact triplets have first derivatives at separated, positive singular values
+with a locally fixed column phase. Metric derivatives include variations of
+both inner products. RandomizedSVD triplets do not have derivative rules.</p>
 
 
     </div>
