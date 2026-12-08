@@ -8,11 +8,13 @@ from ...errors import Unsupported
 from ...fields import static
 from ...ir import ask, check, guard, measure
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.scans import semiseparable_scan
 from ...methods import TaylorExp, tolerance
 from ...operators import Applied, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...rules.closure import as_original
-from ...rules.core import reduction
+from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.derivatives import operator_variation
 from ._common import Array, _columns, _register_action_kernel, _square
 
 
@@ -31,7 +33,12 @@ class PhiAction(Query):
 
 
 def phi_action(a: Operator, *rhs: Array, method: TaylorExp):
-    """Apply φ₀(A) B₀ + ⋯ + φₚ(A) Bₚ, where φⱼ(z) = Σₖ zᵏ/(k+j)!."""
+    """Apply φ₀(A) B₀ + ⋯ + φₚ(A) Bₚ, where φⱼ(z) = Σₖ zᵏ/(k+j)!.
+
+    AD evaluates the analytic Fréchet block identity with the specified Taylor
+    degree and scaling. It does not differentiate adaptive stopping decisions.
+    The derivative uses only operator actions and vector-sized block storage.
+    """
     _square(a)
     if not isinstance(method, TaylorExp):
         raise TypeError("phi_action needs TaylorExp")
@@ -157,3 +164,104 @@ def augmented_phi_action(
     values, passed = _taylor(action, rhs, bound, method)
     result = values[:n, 0] if vector_rhs else values[:n]
     return guard(result, check(kernels.all(passed), Status.NOT_CONVERGED))
+
+
+def _fixed_exp(action, rhs, method):
+    """A fixed polynomial recurrence, admissible in a differential region."""
+    degrees = kernels.arange(rhs, n=method.max_terms) + 1
+
+    def stage(value, _):
+        initial = kernels.concatenate((value[None], value[None]))
+
+        def term(state, degree):
+            following = action(state[0]) / (method.scale * degree)
+            return kernels.concatenate((following[None], (state[1] + following)[None])), degree
+
+        result, _ = semiseparable_scan(term, initial, degrees)
+        return result[1], kernels.sum(degrees)
+
+    value, _ = semiseparable_scan(stage, rhs, kernels.arange(rhs, n=method.scale))
+    return value
+
+
+def _phi_linearization(query, varied, sides):
+    """Upper block of exp([[M,dM],[0,M]]) with the nilpotent φ augmentation M.
+
+    ``varied`` and ``sides`` are affine proxies: differentiating this expression
+    inserts dA and dB, while both diagonal blocks stay fixed at the primal M.
+    No augmented matrix (of either dimension) is constructed.
+    """
+    a, fixed = query.operator, query.right_sides
+    n, p = a.shape[0], query.order
+    bottom = kernels.zeros((p, fixed.shape[-1]), dtype=fixed.dtype, like=fixed)
+    if p:
+        bottom = kernels.concatenate((bottom[:-1], bottom[-1:] + 1))
+    lower = kernels.concatenate((fixed[0], bottom))
+    upper = kernels.concatenate((sides[0], bottom * 0))
+    size = n + p
+
+    def primal(x):
+        image = ask(apply(a, x[:n]), columns=True)
+        if not p:
+            return image
+        tail = x[n:]
+        image += kernels.sum(fixed[1:] * tail[::-1, None, :], axis=0)
+        return kernels.concatenate((image, tail[1:], tail[:1] * 0))
+
+    def action(x):
+        upper, lower = x[:size], x[size:]
+        change = operator_variation(a, varied, lower[:n])
+        if p:
+            change += kernels.sum(sides[1:] * lower[n:][::-1, None, :], axis=0)
+            change = kernels.concatenate((change, bottom * 0))
+        return kernels.concatenate((primal(upper) + change, primal(lower)))
+
+    result = _fixed_exp(action, kernels.concatenate((upper, lower)), query.method)[:n]
+    return result[:, 0] if query.vector_rhs else result
+
+
+def _phi_adjoint_rhs(query, bar):
+    """All φₖ(A)ᴴ bar, using a single augmented fixed polynomial per order."""
+    a, p = query.operator, query.order
+    rhs = _columns(bar)
+    n, count = rhs.shape
+    if not int(n) or not int(count):
+        return kernels.broadcast_to(rhs[None], shape=query.right_sides.shape)
+    results = []
+    for order in range(p + 1):
+        # n-vector blocks avoid divisions by A and include singular operands.
+        zero = kernels.zeros(rhs.shape, dtype=rhs.dtype, like=rhs)
+        initial = kernels.concatenate(tuple(zero for _ in range(order)) + (rhs,))
+
+        def action(x):
+            image = ask(apply(a.H, x[:n]), columns=True)
+            if order:
+                image += x[n : 2 * n]
+                return kernels.concatenate((image, x[2 * n :], zero))
+            return image
+
+        result = _fixed_exp(action, initial, query.method)[:n]
+        results.append(result[None])
+    return kernels.concatenate(tuple(results))
+
+
+@tangent(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+def phi_action_tangent(query, value, d):
+    """Differentiate φ actions through the exact upper triangular Fréchet identity."""
+    if not int(value.shape[0]) or (value.ndim == 2 and not int(value.shape[1])):
+        return value * 0
+    return d(lambda q: _phi_linearization(query, q.operator, q.right_sides))
+
+
+@derivative(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+def phi_action_pullback(query, value, cotangent):
+    """Transpose the matrix-free Fréchet block action, using the real Hilbert pairing."""
+    sides = query.right_sides
+    if not int(value.shape[0]) or (value.ndim == 2 and not int(value.shape[1])):
+        return Pullback({"right_sides": sides * 0}, lambda _: kernels.real(kernels.sum(value * 0)))
+
+    def scalar(a):
+        change = _phi_linearization(query, a, sides * 0)
+        return kernels.real(kernels.sum(kernels.conj(cotangent) * change))
+
+    return Pullback({"right_sides": _phi_adjoint_rhs(query, cotangent)}, scalar)

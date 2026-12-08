@@ -14,6 +14,7 @@ from .operators import (
     Semiseparable,
     SemiseparableQR,
     SemiseparableTriangular,
+    StateResponse,
     block_causal_ssm,
     causal_ssm,
     compact_wy_transitions,
@@ -21,6 +22,7 @@ from .operators import (
     householder_transitions,
     semiseparable,
     semiseparable_triangular,
+    state_response,
 )
 from .rules import (
     apply_semiseparable_diagonal,
@@ -60,6 +62,8 @@ __all__ = [
     "Semiseparable",
     "SemiseparableQR",
     "SemiseparableTriangular",
+    "StateResponse",
+    "state_response",
     "causal_ssm",
     "diagonal_low_rank",
     "compact_wy_transitions",

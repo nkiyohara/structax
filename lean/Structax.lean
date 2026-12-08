@@ -27,6 +27,7 @@ public import Structax.Krylov
 public import Structax.KrylovSolvers
 public import Structax.LTI
 public import Structax.PolarWY
+public import Structax.PhiDeriv
 public import Structax.Preconditioning
 public import Structax.Protocols
 public import Structax.RandNLA

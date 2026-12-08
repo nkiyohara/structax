@@ -4,7 +4,7 @@ from ... import kernels
 from ...answers import Status
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...ir import ask, check, guard, measure
+from ...ir import ask, check, guard, hold, measure
 from ...ir.statistics import sample_mean
 from ...methods import SLQ, LanczosFunction, tolerance
 from ...operators import Applied
@@ -97,7 +97,7 @@ def trace_function_slq(a: Applied, method: SLQ, key: Array) -> Array:
     return as_original(sample_mean(samples), Trace(operator=a).result(frozenset())[1])
 
 
-def _projection(a, diagonal, off_diagonal, active):
+def _projection(a, diagonal, off_diagonal, active, *, parts=False):
     m = len(diagonal)
     eye = kernels.eye(n=m, dtype=diagonal[0].dtype)
     jacobi = eye * kernels.concatenate(tuple(d[None] for d in diagonal))
@@ -109,7 +109,8 @@ def _projection(a, diagonal, off_diagonal, active):
     nodes, vectors = kernels.eigh(jacobi)
     _, mapped, allowed, finite = _map_nodes(a, nodes)
     valid = kernels.all(kernels.where(active & kernels.ne(vectors[0], 0), allowed & finite, True))
-    return vectors @ (mapped * vectors[0]), valid
+    result = vectors @ (mapped * vectors[0]), valid
+    return (*result, nodes, vectors, mapped) if parts else result
 
 
 def _lanczos_column(a, vector, steps, rtol):
@@ -136,7 +137,9 @@ def _lanczos_column(a, vector, steps, rtol):
         active = resolved
 
     any_nodes = magnitude > 0
-    coordinates, valid = _projection(a, alpha, beta[:-1], any_nodes)
+    coordinates, valid, nodes, vectors, mapped = _projection(
+        a, alpha, beta[:-1], any_nodes, parts=True
+    )
     image = q @ coordinates
     error = kernels.constant(value=float("inf"), dtype=coordinates.dtype)
     if steps > 1:
@@ -148,7 +151,7 @@ def _lanczos_column(a, vector, steps, rtol):
     converged = error <= rtol * _length(image)
     value = kernels.where(any_nodes, magnitude * image, 0)
     valid &= kernels.isfinite(magnitude) & kernels.all(kernels.isfinite(value))
-    return value, iterations, converged, valid, error
+    return value, iterations, converged, valid, error, q @ vectors, nodes, mapped
 
 
 # Mapped callback statuses are reduced across columns by the map region.
@@ -161,7 +164,15 @@ def _lanczos_column(a, vector, steps, rtol):
     reference=KRYLOV,
 )
 def apply_function_lanczos(a: Applied, vector: Array, method: LanczosFunction) -> Array:
-    """Use a Lanczos projection of f(A) with an indicator from successive projections."""
+    """Use a Lanczos projection of f(A) with an indicator from successive projections.
+
+    AD holds each RHS's Krylov basis Q fixed and differentiates
+    Q f(Qᴴ A Q) Qᴴ b, using divided differences on the small projection.
+    This is the exact projected analytic derivative, not the derivative of
+    basis construction or stopping. It equals the full derivative for a
+    complete basis, or for variations staying in the held invariant space.
+    Primal convergence alone does not certify derivative convergence.
+    """
     dtype = working_precision(a, vector)
     n = int(a.shape[0])
     columns = _columns(kernels.astype(vector, dtype=dtype))
@@ -170,9 +181,12 @@ def apply_function_lanczos(a: Applied, vector: Array, method: LanczosFunction) -
         return kernels.zeros(vector.shape, dtype=dtype, like=vector)
     steps = min(n, method.steps)
     rtol = tolerance(method, columns.dtype)
-    values, iterations, passed, valid, error = kernels.map(
+    values, iterations, passed, valid, error, basis, nodes, mapped = kernels.map(
         lambda b: _lanczos_column(a, b, steps, rtol), columns.T, count=count
     )
+    hold("lanczos_basis", basis)
+    hold("lanczos_nodes", nodes)
+    hold("lanczos_values", mapped)
     if vector.ndim == 1:
         values, iterations, passed, valid, error = (
             values[0],

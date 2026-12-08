@@ -215,6 +215,7 @@ from .structures.semiseparable import (
     householder_transitions,
     semiseparable,
     semiseparable_triangular,
+    state_response,
 )
 from .structures.sparse_direct import (
     analyze_sparse,
@@ -281,6 +282,7 @@ __all__ = [
     "periodic_block_tridiagonal",
     "semiseparable",
     "semiseparable_triangular",
+    "state_response",
     "block_causal_ssm",
     "causal_ssm",
     "diagonal_low_rank",
