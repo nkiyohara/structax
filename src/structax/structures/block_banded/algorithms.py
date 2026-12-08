@@ -78,9 +78,12 @@ def _block_diagonal(blocks):
 
 def _adjoints_agree(blocks, opposite):
     adjoint = _adjoint(opposite)
-    scale = k.maximum(k.abs(blocks), k.abs(adjoint))
-    close = k.abs(blocks - adjoint) <= tolerance(blocks.shape[-1], scale.dtype) * scale
-    return k.all(k.isfinite(scale) & close)
+    magnitude = k.maximum(k.abs(blocks), k.abs(adjoint))
+    if blocks.shape[0] == 0 or blocks.shape[-1] == 0:
+        return k.all(k.isfinite(magnitude))
+    scale = k.reshape(k.max(magnitude, axis=(-2, -1)), shape=(blocks.shape[0], 1, 1))
+    close = k.abs(blocks - adjoint) <= tolerance(blocks.shape[-1], magnitude.dtype) * scale
+    return k.all(k.isfinite(magnitude) & close)
 
 
 def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:

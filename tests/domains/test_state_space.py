@@ -621,3 +621,41 @@ def test_numpy_generator_supplies_reproducible_independent_draws():
         first = model.sample(key).value[0]
         np.testing.assert_array_equal(first, model.sample(np.random.default_rng(1234)).value[0])
         assert not np.array_equal(first, model.sample(key).value[0])
+
+
+def test_continuous_matern_smoother_scales_block_hermitian_check():
+    lam = np.sqrt(3.0)
+    drift = np.array([[0.0, 1.0], [-(lam**2), -2.0 * lam]])
+    diffusion = np.array([[0.0, 0.0], [0.0, 4.0 * lam**3]])
+    obs = np.array([[1.0, 0.0]])
+    noise = np.array([[0.04]])
+    p0 = np.diag([1.0, lam**2])
+    grids = (
+        np.linspace(0.0, 1.6, 5),
+        np.cumsum(np.random.default_rng(3).uniform(0.1, 0.3, 40)),
+    )
+    for times in grids:
+        y = np.sin(times)[:, None]
+        with stx.use_backend("numpy"):
+            model = LinearGaussianSSM.from_continuous(
+                drift, diffusion, times, obs, noise, initial_covariance=p0
+            )
+            smoothed = model.smooth(y)
+            filtered = model.filter(y)
+            assert smoothed.ok and filtered.ok
+            np.testing.assert_allclose(
+                smoothed.value.log_likelihood, filtered.value.log_likelihood, rtol=1e-10, atol=1e-10
+            )
+        jax_model = LinearGaussianSSM.from_continuous(
+            jnp.asarray(drift),
+            jnp.asarray(diffusion),
+            jnp.asarray(times),
+            jnp.asarray(obs),
+            jnp.asarray(noise),
+            initial_covariance=jnp.asarray(p0),
+        )
+        jax_smoothed = jax_model.smooth(jnp.asarray(y))
+        assert jax_smoothed.ok
+        np.testing.assert_allclose(
+            np.asarray(jax_smoothed.value.mean), smoothed.value.mean, rtol=1e-10, atol=1e-10
+        )
