@@ -1,6 +1,12 @@
 {
-  "latest": null,
+  "latest": "0.1",
   "versions": [
+    {
+      "version": "0.1",
+      "title": "0.1",
+      "ref": "v0.1.0",
+      "url": "0.1/"
+    },
     {
       "version": "dev",
       "title": "dev",
