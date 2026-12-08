@@ -13,6 +13,7 @@ public import Structax.ConditionNumber
 public import Structax.Dense
 public import Structax.Derivatives
 public import Structax.Diagonal
+public import Structax.ExpClosures
 public import Structax.Displacement
 public import Structax.Estimators
 public import Structax.FactorUpdates
