@@ -1,11 +1,15 @@
 """Thin polar and Gram spectral queries, and compact rank-one update products."""
 
+from dataclasses import replace
 from functools import reduce
 from operator import matmul
 from typing import Any
 
-from .. import kernels
+from .. import checks, kernels
+from ..answers import Status
 from ..functions.matrix_functions import inv_sqrt
+from ..functions.polar import singular_nodes
+from ..functions.spectral import matrix_array, singular_triplets
 from ..ir import ask, check, guard, hold, verify
 from ..operators import (
     Applied,
@@ -14,18 +18,21 @@ from ..operators import (
     Identity,
     MatrixFunction,
     Product,
+    SingularValueMap,
     Sum,
     block,
     dense,
     same,
 )
-from ..properties import positive_definite
-from ..queries import Apply, Trace, apply, svdvals, working_precision
-from . import shapes, spectral
+from ..properties import full_column_rank, invertible, isometry, positive_definite, unitary
+from ..queries import Apply, Entries, Norm, Quad, Trace, apply, svdvals, working_precision
+from . import derivatives, norms, protocols, shapes, spectral, tangents
 from .closure_parts import weighted_dense_parts
-from .core import Pullback, derivative, factorization, reduction, tangent
-from .derivatives import _apply, _columns, _pair, apply_pullback
+from .core import Pullback, derivative, fact, factorization, reduction, tangent
+from .derivatives import _columns, _pair, apply_pullback, operator_variation
 from .forwarding import as_original
+from .lowrank import thin_parts
+from .protocols import _coordinates
 from .tangents import apply_tangent
 
 Array = Any
@@ -50,6 +57,8 @@ def polar_argument(a):
 
 
 def _is_polar(a):
+    if isinstance(a, SingularValueMap):
+        return _full_polar(a) and a.rank != 0
     parts = polar_argument(a)
     if parts is None:
         return False
@@ -57,29 +66,76 @@ def _is_polar(a):
     return function is inv_sqrt or function == MatrixFunction("power", -0.5)
 
 
+def _singular_forms(a):
+    x = a.operand if isinstance(a, SingularValueMap) else polar_argument(a)[0]
+    if isinstance(a, SingularValueMap) and a.rank == 0:
+        return ()
+    return (shapes.Request(x, shapes.isometric if thin_parts(x) is not None else shapes.dense),)
+
+
+def _singular_basis(x, stored):
+    if isinstance(stored, Dense):
+        if x.shape[0] >= x.shape[1]:
+            return kernels.svd(stored.oriented(stored.matrix))
+        adjoint = stored.H
+        v, sigma, uh = kernels.svd(adjoint.oriented(adjoint.matrix))
+        return uh.conj().T, sigma, v.conj().T
+
+    left, sigma, right = spectral.singular_parts(stored)
+    dtype = working_precision(x)
+    order = kernels.argsort(-sigma)
+    u = kernels.gather(matrix_array(left, dtype).T, order).T
+    vh = kernels.gather(matrix_array(right, dtype).conj().T, order)
+    return u, kernels.gather(sigma, order), vh
+
+
+def _full_polar(a):
+    return a.function is None and a.rank in (None, min(a.shape))
+
+
+@fact(
+    unitary,
+    when=invertible,
+    where=lambda a: _full_polar(a) and a.shape[0] == a.shape[1],
+    proof="Structax.PolarSVD.square_unitary",
+)
+def square_polar_unitary(a: SingularValueMap):
+    """A full square polar factor of an invertible map is unitary."""
+    return (a.operand,)
+
+
+@fact(
+    isometry,
+    when=full_column_rank,
+    where=lambda a: _full_polar(a) and a.shape[0] > a.shape[1],
+    proof="Structax.PolarSVD.compact_polar",
+)
+def tall_polar_isometry(a: SingularValueMap):
+    """A full tall polar factor of a full-column-rank map has orthonormal columns."""
+    return (a.operand,)
+
+
 @reduction(
     Apply,
     batchable=True,
     where=_is_polar,
-    forms=lambda a: (shapes.Request(polar_argument(a)[0], shapes.dense),),
+    forms=_singular_forms,
     proof="Structax.PolarWY.polar",
     reference=POLAR,
 )
-def apply_polar(a: Product, forms: Any, vector: Array) -> Array:
+def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Array:
     """Apply the thin polar factor U Vᴴ of X without forming its Gram matrix."""
-    x, function = polar_argument(a)
-    (stored,) = forms
-    m, n = x.shape
+    x, function = (a.operand, None) if isinstance(a, SingularValueMap) else polar_argument(a)
     dtype = apply(a, vector).result(frozenset())[1]
-    if m >= n:
-        u, sigma, vh = kernels.svd(stored.oriented(stored.matrix))
-    else:
-        adjoint = stored.H
-        v, sigma, uh = kernels.svd(adjoint.oriented(adjoint.matrix))
-        u, vh = uh.conj().T, v.conj().T
+    u, sigma, vh = _singular_basis(x, forms[0])
     finite = kernels.all(kernels.isfinite(sigma))
-    domain = verify(
-        positive_definite, function.operand, kernels.all(kernels.where(finite, sigma > 0, True))
+    positive = kernels.all(kernels.where(finite, sigma > 0, True)) & (
+        int(sigma.shape[0]) == min(map(int, x.shape))
+    )
+    domain = (
+        check(positive, Status.VIOLATED)
+        if function is None
+        else verify(positive_definite, function.operand, positive)
     )
     valid = check(
         finite
@@ -95,10 +151,16 @@ def apply_polar(a: Product, forms: Any, vector: Array) -> Array:
     return as_original(guard(value, valid, domain, resolved), dtype)
 
 
-def polar_variation(varied, rhs, held):
+def polar_variation(varied, rhs, held, fixed):
     """Apply the polar tangent through the Sylvester equation in singular coordinates."""
-    x, _ = polar_argument(varied)
+    x = varied.operand if isinstance(varied, SingularValueMap) else polar_argument(varied)[0]
     u, sigma, vh = held["u"], held["sigma"], held["vh"]
+    # A nested inverse or matrix function needs the saved input for its own variation.
+    if isinstance(fixed, SingularValueMap):
+        fixed_x = fixed.operand
+    else:
+        parts = polar_argument(fixed)
+        fixed_x = parts[0] if parts is not None else None
     n = sigma.shape[0]
     if not int(n):
         return kernels.zeros((x.shape[0], *rhs.shape[1:]), dtype=working_precision(x, rhs))
@@ -109,8 +171,10 @@ def polar_variation(varied, rhs, held):
     def row(i, s):
         vi = kernels.gather(vh, i).conj()
         ui = kernels.gather(uh, i).conj()
-        column = uh @ _apply(x, vi)
-        adjoint_column = vh @ _apply(x.H, ui)
+        column = uh @ operator_variation(fixed_x, x, vi)
+        adjoint_column = vh @ operator_variation(
+            fixed_x.H if fixed_x is not None else None, x.H, ui
+        )
         scale = kernels.maximum(s, sigma)
         skew = adjoint_column.conj() / scale - column.conj() / scale
         omega = skew / (s / scale + sigma / scale)
@@ -118,10 +182,10 @@ def polar_variation(varied, rhs, held):
 
     result = u @ kernels.map(row, (kernels.arange(n=n), sigma), count=n)
     if x.shape[0] > x.shape[1]:
-        change = _apply(x, v @ (coordinates / sigma[:, None]), columns=True)
+        change = operator_variation(fixed_x, x, v @ (coordinates / sigma[:, None]))
         result += change - u @ (uh @ change)
     elif x.shape[0] < x.shape[1]:
-        change = _apply(x, rhs_columns - v @ coordinates, columns=True)
+        change = operator_variation(fixed_x, x, rhs_columns - v @ coordinates)
         result += u @ ((uh @ change) / sigma[:, None])
     return as_original(result[:, 0] if rhs.ndim == 1 else result, working_precision(x, rhs))
 
@@ -136,7 +200,11 @@ def polar_variation(varied, rhs, held):
 def polar_tangent(query: Apply, value: Array, d: Any, *, held) -> Array:
     """Solve the polar Sylvester equation in the held singular bases."""
     u, vh = held["u"], held["vh"]
-    return d(lambda q: u @ (vh @ q.vector) + polar_variation(q.operator, query.vector, held))
+    return d(
+        lambda q: (
+            u @ (vh @ q.vector) + polar_variation(q.operator, query.vector, held, query.operator)
+        )
+    )
 
 
 @derivative(
@@ -153,8 +221,329 @@ def polar_pullback(query: Apply, value: Array, cotangent: Array, *, held) -> Pul
     adjoint = vh.conj().T @ (u.conj().T @ cotangent)
     return Pullback(
         {"vector": as_original(adjoint, b.dtype)},
-        lambda operator: _pair(cotangent, polar_variation(operator, b, held)),
+        lambda operator: _pair(cotangent, polar_variation(operator, b, held, query.operator)),
     )
+
+
+def _empty_basis(a):
+    dtype = working_precision(a)
+    u = kernels.zeros((a.shape[0], 0), dtype=dtype)
+    s = kernels.real(kernels.zeros((0,), dtype=dtype))
+    vh = kernels.zeros((0, a.shape[1]), dtype=dtype)
+    return u, s, vh, s
+
+
+def _map_data(a, forms):
+    if a.rank == 0:
+        return _empty_basis(a)
+    u, s, vh = _singular_basis(a.operand, forms[0])
+    finite = kernels.all(kernels.isfinite(s))
+    statuses = [check(finite)]
+    if a.function is None:
+        rank = min(map(int, a.shape)) if a.rank is None else a.rank
+        retained = s[:rank]
+        statuses.append(
+            check(
+                kernels.where(finite, kernels.all(retained > 0), True) & (rank <= int(s.shape[0])),
+                Status.VIOLATED,
+            )
+        )
+        if int(retained.shape[0]):
+            tail = s[rank] if rank < int(s.shape[0]) else 0
+            threshold = checks.tolerance(max(a.shape), s.dtype) * s[0]
+            separated = retained[-1] - tail > threshold
+            statuses.append(check(separated))
+            if rank < int(s.shape[0]):
+                statuses.append(
+                    check(kernels.where(separated, tail <= threshold, True), Status.VIOLATED)
+                )
+        weights = kernels.astype(kernels.arange(n=s.shape[0]) < rank, dtype=s.dtype)
+    else:
+        weights, allowed, resolved = singular_nodes(a, s)
+        zero = kernels.zeros((1,), dtype=s.dtype, like=s)
+        f0, allowed0, finite0 = singular_nodes(a, zero)
+        vanishes = kernels.all(allowed0 & finite0 & kernels.eq(f0, 0))
+        square_basis = a.shape[0] == a.shape[1] == s.shape[0]
+        statuses.extend(
+            (
+                check(
+                    kernels.all(allowed)
+                    & kernels.where(vanishes, True, kernels.all(s > 0) & square_basis),
+                    Status.VIOLATED,
+                ),
+                check(
+                    kernels.all(resolved)
+                    & kernels.where(
+                        vanishes, True, kernels.all(spectral.resolved_singular_values(a, s))
+                    )
+                ),
+            )
+        )
+    hold("u", u)
+    hold("sigma", s)
+    hold("vh", vh)
+    weights = guard(weights, *statuses)
+    hold("weights", weights)
+    return u, s, vh, weights
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: not _full_polar(a) or a.rank == 0,
+    forms=_singular_forms,
+    proof="Structax.PolarSVD.singular_function",
+)
+def apply_singular_map(a: SingularValueMap, forms, vector):
+    """Scale paired singular coordinates, including only resolved retained modes."""
+    u, _, vh, weights = _map_data(a, forms)
+    return as_original((u * weights) @ (vh @ vector), working_precision(a, vector))
+
+
+def _scalar_slope(fn, s):
+    if getattr(fn, "derivative", True) is None and fn.taylor is None:
+        return kernels.directional(
+            lambda x: fn.scalar(x) + 0 * x, (s,), (kernels.ones(s.shape, dtype=s.dtype),)
+        )
+    return fn.slope(s)
+
+
+def _variation_factors(varied, held, fixed):
+    """Two low-rank terms dF = L Vᴴ + U Rᴴ, including both normal components."""
+    u, s, vh, w = (held[name] for name in ("u", "sigma", "vh", "weights"))
+    v, uh = vh.conj().T, u.conj().T
+    x = varied.operand
+    image = operator_variation(fixed.operand, x, v)
+    projected = uh @ image
+    herm = (projected + projected.conj().T) / 2
+    skew = (projected - projected.conj().T) / 2
+    gap = s[:, None] - s
+    scale = kernels.maximum(s[:, None], s)
+    equal = kernels.eq(gap, 0)
+    zeros = kernels.eq(scale, 0)
+    safe = kernels.where(zeros, 1, scale)
+    diff = (w[:, None] - w) / kernels.where(equal, 1, gap)
+    total = s[:, None] / safe + s / safe
+    plus = (w[:, None] / safe + w / safe) / kernels.where(zeros, 1, total)
+    slope = 0
+    if varied.function is not None:
+        slope = _scalar_slope(varied.function, s)
+        # A rotation of a repeated singular space can split its computed nodes
+        # by a few ulps. The midpoint slope avoids subtractive cancellation.
+        close = kernels.abs(gap) <= checks.tolerance(max(varied.shape), s.dtype) * scale
+        midpoint = s[:, None] + (s - s[:, None]) / 2
+        diff = kernels.where(close, _scalar_slope(varied.function, midpoint), diff)
+    core = kernels.where(equal, slope, diff) * herm + kernels.where(zeros, slope, plus) * skew
+
+    left = u @ core
+    ratio = kernels.where(s > 0, w / kernels.where(s > 0, s, 1), slope)
+    if u.shape[0] > s.shape[0]:
+        left += (image - u @ projected) * ratio
+    if v.shape[0] > s.shape[0]:
+        right = (operator_variation(fixed.operand.H, x.H, u) - v @ projected.conj().T) * ratio
+    else:
+        right = kernels.zeros(v.shape, dtype=v.dtype)
+    return left, right
+
+
+def _singular_variation(varied, rhs, held, fixed):
+    left, right = _variation_factors(varied, held, fixed)
+    return left @ (held["vh"] @ rhs) + held["u"] @ (right.conj().T @ rhs)
+
+
+@tangent(
+    Apply,
+    specializes=apply_tangent,
+    producers=(apply_singular_map,),
+    proof="Structax.PolarSVD.loewner_blocks",
+)
+def singular_map_tangent(query: Apply, value, d, *, held):
+    """Differentiate the scalar images and paired singular subspaces."""
+    if query.operator.rank == 0:
+        return kernels.zeros(value.shape, dtype=value.dtype)
+    basis = held["u"] * held["weights"]
+    return d(
+        lambda q: (
+            basis @ (held["vh"] @ q.vector)
+            + _singular_variation(q.operator, query.vector, held, query.operator)
+        )
+    )
+
+
+@derivative(
+    Apply,
+    specializes=apply_pullback,
+    producers=(apply_singular_map,),
+    proof="Structax.PolarSVD.loewner_blocks",
+)
+def singular_map_pullback(query: Apply, value, cotangent, *, held):
+    """Transpose the real-linear singular-value differential with held bases."""
+    if query.operator.rank == 0:
+        return Pullback(
+            {"vector": kernels.zeros(query.vector.shape, dtype=query.vector.dtype)}, None
+        )
+    adjoint = held["vh"].conj().T @ ((held["u"] * held["weights"]).conj().T @ cotangent)
+    return Pullback(
+        {"vector": as_original(adjoint, query.vector.dtype)},
+        lambda op: _pair(cotangent, _singular_variation(op, query.vector, held, query.operator)),
+    )
+
+
+def _mapped_query(q):
+    return isinstance(q.operator, SingularValueMap) and q.method is None
+
+
+def _fixed_data(query, held):
+    if "weights" in held:
+        return held
+    if query.operator.rank == 0:
+        return dict(zip(("u", "sigma", "vh", "weights"), _empty_basis(query.operator), strict=True))
+    # Another reduction can win for a readout. Recover only fixed coordinates
+    # in that case, so differentiating a scalar query never varies an SVD.
+    u, s, v = ask(singular_triplets(query.operator.operand))
+    a = query.operator
+    if a.function is not None:
+        w = singular_nodes(a, s)[0]
+    else:
+        rank = min(map(int, a.shape)) if a.rank is None else a.rank
+        w = kernels.astype(kernels.arange(n=s.shape[0]) < rank, dtype=s.dtype)
+    return {"u": u, "sigma": s, "vh": v.conj().T, "weights": w}
+
+
+@reduction(Quad, forms=_singular_forms, batchable=True, proof="Matrix.dotProduct_mulVec")
+def quad_singular_map(a: SingularValueMap, forms, vector):
+    """Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases."""
+    u, _, vh, w = _map_data(a, forms)
+    return kernels.sum(vector.conj() * ((u * w) @ (vh @ vector)), axis=0)
+
+
+@reduction(Trace, forms=_singular_forms, proof="Structax.PolarSVD.singular_function")
+def trace_singular_map(a: SingularValueMap, forms):
+    """Contract paired columns to read the trace in singular coordinates."""
+    u, _, vh, w = _map_data(a, forms)
+    return kernels.sum((u * w) * vh.T)
+
+
+@reduction(Entries, forms=_singular_forms, proof="Structax.Protocols.entries_product")
+def entries_singular_map(a: SingularValueMap, forms, rows, cols):
+    """Gather the requested basis rows and contract their singular coordinates."""
+    u, _, vh, w = _map_data(a, forms)
+    rows, cols, statuses = _coordinates(a, rows, cols)
+    if not all(map(int, a.shape)):
+        return guard(kernels.zeros(rows.shape, dtype=working_precision(a)), *statuses)
+    return guard(
+        kernels.sum(kernels.gather(u, rows) * w * kernels.gather(vh.T, cols), axis=1), *statuses
+    )
+
+
+@reduction(Norm, forms=_singular_forms, proof="Structax.SelectionLowRank.frobenius_singular")
+def norm_singular_map(a: SingularValueMap, forms, ord):
+    """Unitary invariance reduces both norms to the mapped singular values."""
+    _, _, _, w = _map_data(a, forms)
+    if not int(w.shape[0]):
+        return kernels.sum(w)
+    return checks.column_norm(w) if ord == "fro" else kernels.max(kernels.abs(w))
+
+
+def _read_variation(q, a, value, data):
+    if a.rank == 0 or min(a.shape) == 0:
+        return kernels.zeros(value.shape, dtype=value.dtype)
+    u, vh, w = data["u"], data["vh"], data["weights"]
+    if isinstance(q, Norm):
+        if a.function is None:
+            return kernels.zeros((), dtype=value.dtype)
+        image = operator_variation(q.operator.operand, a.operand, vh.conj().T)
+        ds = kernels.real(kernels.sum(u.conj() * image, axis=0))
+        dw = ds * _scalar_slope(a.function, data["sigma"])
+        if q.ord == "fro":
+            return guard(
+                kernels.sum(dw * (w / kernels.where(value > 0, value, 1))), check(value > 0)
+            )
+        magnitudes = kernels.abs(w)
+        top = kernels.max(magnitudes)
+        leading = top - magnitudes <= checks.tolerance(max(a.shape), w.dtype) * top
+        unique = kernels.eq(kernels.sum(kernels.astype(leading, dtype="index")), 1)
+        return guard(
+            kernels.sum(kernels.where(leading, dw * kernels.where(w >= 0, 1, -1), 0)),
+            check(unique & (value > 0)),
+        )
+    left, right = _variation_factors(a, data, q.operator)
+    if isinstance(q, Trace):
+        return kernels.sum(left * vh.T) + kernels.sum(u * right.conj())
+    if isinstance(q, Entries):
+        rows, cols, statuses = _coordinates(a, q.rows, q.cols)
+        return guard(
+            kernels.sum(
+                kernels.gather(left, rows) * kernels.gather(vh.T, cols)
+                + kernels.gather(u, rows) * kernels.gather(right.conj(), cols),
+                axis=1,
+            ),
+            *statuses,
+        )
+    change = left @ (vh @ q.vector) + u @ (right.conj().T @ q.vector)
+    return kernels.sum(q.vector.conj() * change, axis=0)
+
+
+def _quad_actions(b, data):
+    weighted = data["u"] * data["weights"]
+    vh = data["vh"]
+    return weighted @ (vh @ b), vh.conj().T @ (weighted.conj().T @ b)
+
+
+def _read_tangent(query, value, d, *, held, original):
+    """Contract the singular-value differential with the requested scalar or entry functional."""
+    data = _fixed_data(original, held)
+    if isinstance(query, Quad):
+        image, adjoint = _quad_actions(query.vector, data)
+        return d(
+            lambda q: (
+                kernels.sum(q.vector.conj() * image + adjoint.conj() * q.vector, axis=0)
+                + _read_variation(original, q.operator, value, data)
+            )
+        )
+    return d(lambda q: _read_variation(original, q.operator, value, data))
+
+
+def _read_pullback(query, value, cotangent, *, held, original):
+    """Transpose the contraction of the singular-value differential in the real pairing."""
+    data = _fixed_data(original, held)
+    arguments = {}
+    if isinstance(query, Quad):
+        image, adjoint = _quad_actions(query.vector, data)
+        arguments["vector"] = as_original(
+            image * cotangent.conj() + adjoint * cotangent, query.vector.dtype
+        )
+    return Pullback(
+        arguments, lambda a: _pair(cotangent, _read_variation(original, a, value, data))
+    )
+
+
+def _readout_differentials():
+    for query, forward, reverse, predicate in (
+        (Trace, tangents.trace_tangent, derivatives.trace_pullback, _mapped_query),
+        (Entries, protocols.entries_tangent, protocols.entries_pullback, _mapped_query),
+        (Quad, tangents.quad_tangent, derivatives.quad_pullback, _mapped_query),
+        (
+            Norm,
+            norms.norm_tangent,
+            norms.norm_pullback,
+            lambda q: _mapped_query(q) and q.ord == "fro",
+        ),
+        (
+            Norm,
+            norms.spectral_norm_tangent,
+            norms.spectral_norm_pullback,
+            lambda q: _mapped_query(q) and q.ord == 2,
+        ),
+    ):
+        for base, decorator, body in (
+            (forward, tangent, _read_tangent),
+            (reverse, derivative, _read_pullback),
+        ):
+            rule = decorator(
+                query, where=predicate, specializes=base, proof="Structax.PolarSVD.loewner_blocks"
+            )(body)
+            yield replace(rule, name="singular_map_" + base.name)
 
 
 @reduction(
@@ -274,6 +663,16 @@ def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
 
 
 rules = (
+    quad_singular_map,
+    trace_singular_map,
+    entries_singular_map,
+    norm_singular_map,
+    *_readout_differentials(),
+    square_polar_unitary,
+    tall_polar_isometry,
+    apply_singular_map,
+    singular_map_tangent,
+    singular_map_pullback,
     apply_polar,
     polar_tangent,
     polar_pullback,

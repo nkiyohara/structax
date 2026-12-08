@@ -17,6 +17,7 @@ from .matrix_functions import (
     tanh,
     taylor_exp_action,
 )
+from .polar import polar, singular_value_function
 from .spectral import (
     Eigenpairs,
     KrylovProjection,
@@ -29,6 +30,8 @@ from .spectral import (
 rules = (*matrix_functions.rules, *spectral.rules)
 
 __all__ = [
+    "polar",
+    "singular_value_function",
     "Arnoldi",
     "ChebyshevPolynomial",
     "Eigenpairs",

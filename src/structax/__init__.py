@@ -49,6 +49,7 @@ from .functions.matrix_functions import (
     sinh,
     tanh,
 )
+from .functions.polar import polar, singular_value_function
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .limits import Limits, TargetProfile
 from .methods import (
@@ -248,6 +249,8 @@ except _PackageNotFoundError:
 register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
+    "polar",
+    "singular_value_function",
     # Operators and builders
     "hankel",
     "loewner",
