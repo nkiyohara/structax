@@ -14,7 +14,7 @@ scan in O(L N). Here a layer with a diagonal continuous transition, discretized 
 bilinear transform, learns a filter on four sequences of length 4,096, inside each
 framework's own module and optimizer.
 
-**You will use:** [`stx.lti_ssm`](../reference/core.md), `stx.bilinear_step`, an operator
+**You will use:** [`stx.lti_ssm`](../reference/structures.md), `stx.bilinear_step`, an operator
 applied to a matrix of sequences, and `stx.solve` for the inverse layer.
 
 === "JAX"

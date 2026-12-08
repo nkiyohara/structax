@@ -6,6 +6,10 @@ HTML `<details>` element, runs after the visible block before it in the same con
 tab, and in its namespace. When a ```text block follows a Python block, separated only by
 a blank line, the block's standard output must equal that text.
 
+A page generated from a notebook, one that begins with
+`<!-- generated-from: notebooks/<slug>.py -->`, runs as the notebook does: all its blocks
+in order, in one namespace, as a single test named `<page>-notebook`.
+
 Blocks may be indented inside content tabs (`=== "PyTorch"`) and admonitions. A test id
 names the page, the block and its tab, as in `second-order-training-3-pytorch`, so
 `pytest -k torch` selects the PyTorch tabs. A block that imports a missing optional
@@ -24,6 +28,7 @@ import jax
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+GENERATED = "<!-- generated-from: notebooks/"
 TAB_LABELS = ("JAX", "Flax NNX", "Flax Linen", "Equinox", "PyTorch", "NumPy / SciPy", "Lineax")
 
 FENCE = re.compile(
@@ -104,7 +109,12 @@ def _slug(label: str | None) -> str:
 def blocks(path: Path):
     """Each visible Python block of `path`, with the checks that follow it, as a pytest
     parameter: a tuple of `(code, output)` segments run in one namespace."""
-    parsed = _parse(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    parsed = _parse(text)
+    if text.startswith(GENERATED):
+        segments = tuple((b.code, b.output) for b in parsed)
+        yield pytest.param(path, segments, id=f"{path.stem}-notebook")
+        return
     groups: list[tuple[int, Block, list[Block]]] = []
     for index, block in enumerate(parsed, start=1):
         if block.check:

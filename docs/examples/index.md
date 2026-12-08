@@ -5,6 +5,29 @@ independent computation. Every code block runs as written; the examples that use
 PyTorch, Flax, Equinox or Lineax need the matching extra, as in
 `pip install "structax[torch]"`.
 
+## Notebooks
+
+Each notebook is a longer worked problem whose code blocks run in order, as cells do,
+each result checked against an independent computation and each figure drawn from
+the notebook's own results. Every notebook opens in Google Colab in one click or
+downloads as a Jupyter notebook; the page and the notebook come from one source.
+
+<div class="grid cards" markdown>
+
+-   **[Continuous-time Gaussian processes as state-space models](state-space-gp.md)**
+
+    *Statistics.* A Matérn-3/2 process on irregular times as an SDE: exact
+    discretization, sequential and parallel filters, a smoother that skips missing
+    data, linear-time hyperparameter gradients and bridges.
+
+-   **[Polar steps, Kronecker curvature and streamed recurrences](structured-optimization.md)**
+
+    *Optimization.* Orthogonalized updates through the exact polar factor and its
+    derivative, natural-gradient steps with a row-wise Kronecker Fisher against a
+    Kronecker-factored one, and a long recurrence streamed in chunks.
+
+</div>
+
 ## With your framework
 
 Each of these pages solves one task in several frameworks, in tabs. Pick your framework

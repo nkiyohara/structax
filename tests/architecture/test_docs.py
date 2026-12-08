@@ -2,12 +2,14 @@
 
 Regenerate the rules page with `PYTHONPATH=tests uv run python tests/architecture/test_docs.py`.
 Regenerate the figures with
-`uv run python -m benchmarks.figure`.
+`uv run python -m benchmarks.figure`, and the notebooks, their pages and their figures
+with `uv run python scripts/render_notebooks.py`.
 """
 
 import importlib.util
 import json
 import re
+import sys
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -162,6 +164,27 @@ def rules_page():
             statement = _first_sentence(rule.statement or "")
             lines.append(f"| `{rule.name}` | {rule.kind} | {statement} | {proof} |")
     return "\n".join(lines) + "\n"
+
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses look their module up here
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_notebooks_are_current():
+    # Checks without executing: the page tests run the code and compare its output.
+    notebooks = _script("render_notebooks")
+    assert notebooks.sources(), "no notebooks found"
+    assert notebooks.check() == []
+    generated = {
+        p.stem
+        for p in EXAMPLES.glob("*.md")
+        if p.read_text(encoding="utf-8").startswith("<!-- generated-from: notebooks/")
+    }
+    assert generated == {notebooks.parse(p).page for p in notebooks.sources()}
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "version_docs.py"
