@@ -666,6 +666,12 @@ RULE_NAMES = (
     "solvable_banded_qr",
     "slogdet_banded_q",
     "projected_inverse_qr",
+    "logdet_block_banded_pullback",
+    "logdet_block_banded_tangent",
+    "logabsdet_block_banded_pullback",
+    "logabsdet_block_banded_tangent",
+    "slogdet_block_banded_pullback",
+    "slogdet_block_banded_tangent",
 )
 
 
@@ -690,8 +696,8 @@ def test_exports_and_rule_inventory_are_preserved():
     assert Counter(rule.kind for rule in rules) == {
         "reduction": 22,
         "factorization": 11,
-        "tangent": 1,
-        "derivative": 1,
+        "tangent": 4,
+        "derivative": 4,
         "rewrite": 1,
     }
     assert all(rule in stx.default_rules for rule in rules)

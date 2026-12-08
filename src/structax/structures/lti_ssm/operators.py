@@ -549,10 +549,13 @@ def _mimo_lti(transition, b, c, *, length, d):
     if transition.shape != (r, r) or c.shape[1] != r:
         raise ValueError("transition, input and output state dimensions must match")
     dtype = working_dtype(transition.dtype, canonical_dtype(b), canonical_dtype(c))
-    unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
-    matrix = transition.matvec(unit)
+    if isinstance(transition, (Diagonal, Identity)):
+        matrix = _diagonal_values(transition, b, dtype)
+    else:
+        unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
+        matrix = transition.matvec(unit)
     return block_causal_ssm(
-        k.broadcast_to(matrix, shape=(length, r, r)),
+        k.broadcast_to(matrix, shape=(length, *matrix.shape)),
         k.broadcast_to(b, shape=(length, *b.shape)),
         k.broadcast_to(c, shape=(length, *c.shape)),
         d,

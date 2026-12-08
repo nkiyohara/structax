@@ -54,6 +54,20 @@ def matrix_affine_prefix(transfer, source):
 
 
 @kernel(
+    result=lambda transfer, source: (source.shape, source.dtype),
+    flops=lambda transfer, source: 34 * prod(source.shape),
+    memory=lambda transfer, source: 32 * (prod(transfer.shape) + prod(source.shape)),
+    depth=lambda transfer, source: 34 * transfer.shape[0],
+)
+def diagonal_affine_prefix(transfer, source):
+    """Affine prefixes with vector transitions and linear work and storage.
+
+    The depth bounds the sequential CPU sweep as well as the parallel JAX
+    accelerator scan, including its recurrence check and fallback.
+    """
+
+
+@kernel(
     result=lambda matrix, rhs: ((rhs.shape, rhs.dtype), ((), "bool")),
     flops=lambda matrix, rhs: (
         4 * prod(matrix.shape) * matrix.shape[-1] + 4 * prod(rhs.shape) * matrix.shape[-1]

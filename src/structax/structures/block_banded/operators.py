@@ -10,9 +10,21 @@ from typing import ClassVar
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...errors import Unsupported
-from ...fields import static
+from ...fields import ShapeOnlyArray, static
 from ...ir import guard
-from ...operators import Array, BlockDiagonal, Leaf, Operator, Stack, block, dense, diag, select
+from ...operators import (
+    Array,
+    BlockDiagonal,
+    Leaf,
+    Operator,
+    Stack,
+    Zero,
+    block,
+    dense,
+    diag,
+    identity,
+    select,
+)
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian
 from ...queries import Query, working_precision
@@ -74,6 +86,7 @@ class BlockBanded(Leaf):
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
     blocks: tuple[int, int] = static()
+    adjoint_upper: bool = static(default=False)
 
     @property
     def shape(self):
@@ -89,6 +102,8 @@ class BlockBanded(Leaf):
         transposed = self.orientation in ("transpose", "adjoint")
         conjugated = self.orientation in ("conjugate", "adjoint")
         for offset, band in zip(self.offsets, self.bands, strict=True):
+            if self.adjoint_upper and offset > 0:
+                band = _adjoint(band)
             if transposed:
                 offset, band = -offset, _transpose(band)
             yield offset, k.conj(band) if conjugated else band
@@ -166,8 +181,11 @@ def block_tridiagonal(diagonal, lower, *properties: Property, upper=None) -> Blo
         raise ValueError(
             "block_tridiagonal needs square diagonal blocks and max(0, N - 1) lower blocks"
         )
+    implicit_upper = upper is None and isinstance(lower, ShapeOnlyArray)
     if upper is None:
-        upper = _adjoint(lower)
+        # Retain the input slice itself: mapped constructors have no numerical
+        # values, and their leaves must preserve the identity of those slices.
+        upper = lower if implicit_upper else _adjoint(lower)
         properties = (*properties, hermitian)
     else:
         upper = array_input(upper, 3)
@@ -175,7 +193,8 @@ def block_tridiagonal(diagonal, lower, *properties: Property, upper=None) -> Blo
         raise ValueError("block_tridiagonal needs matching lower and upper block shapes")
     if count <= 1:
         return block_banded((diagonal,), (0,), *properties)
-    return block_banded((lower, diagonal, upper), (-1, 0, 1), *properties)
+    result = block_banded((lower, diagonal, upper), (-1, 0, 1), *properties)
+    return replace(result, adjoint_upper=implicit_upper)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -414,6 +433,16 @@ def periodic_block_tridiagonal(
     corner_lower, corner_upper = array_input(corner_lower, 2), array_input(corner_upper, 2)
     if corner_lower.shape != (width, width) or corner_upper.shape != (width, width):
         raise ValueError("periodic corner blocks must match the diagonal block shape")
+    if any(isinstance(x, ShapeOnlyArray) for x in (*core.bands, corner_lower, corner_upper)):
+        # Express the endpoint injections as operators, retaining each factory
+        # input slice unchanged even when the corners overlap existing bands.
+        unit = identity(width, dtype=core.dtype)
+        padding = Zero(((count - 1) * width, width), core.dtype)
+        first, last = block(((unit,), (padding,))), block(((padding,), (unit,)))
+        return assume(
+            core + last @ dense(corner_lower) @ first.H + first @ dense(corner_upper) @ last.H,
+            *properties,
+        )
     if count == 1:
         (diagonal,) = core.bands
         return block_banded(
