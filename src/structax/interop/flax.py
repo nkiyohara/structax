@@ -1,7 +1,7 @@
 """Flat parameter coordinates and linear maps for Flax NNX modules."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
@@ -40,10 +40,20 @@ class Space:
     """Selected NNX state in flat coordinates, with the remaining state frozen."""
 
     vector: jax.Array
-    _graphdef: Any
-    _unravel: Callable
-    _frozen: nnx.State
-    _filter: Any
+    _graphdef: Any = field(init=False, repr=False)
+    _unravel: Callable = field(init=False, repr=False)
+    _frozen: nnx.State = field(init=False, repr=False)
+    _filter: Any = field(init=False, repr=False)
+
+    @classmethod
+    def _create(cls, vector, graphdef, unravel, frozen, filter):
+        result = object.__new__(cls)
+        object.__setattr__(result, "vector", vector)
+        object.__setattr__(result, "_graphdef", graphdef)
+        object.__setattr__(result, "_unravel", unravel)
+        object.__setattr__(result, "_frozen", frozen)
+        object.__setattr__(result, "_filter", filter)
+        return result
 
     @property
     def size(self) -> int:
@@ -110,7 +120,7 @@ class Space:
     def tree_unflatten(cls, metadata, children):
         graphdef, unravel, restore, filter_spec = metadata
         vector, arrays = children
-        return cls(vector, graphdef, unravel, restore(arrays), filter_spec)
+        return cls._create(vector, graphdef, unravel, restore(arrays), filter_spec)
 
 
 def space(model: nnx.Module, filter_spec: Any = nnx.Param) -> Space:
@@ -122,7 +132,7 @@ def space(model: nnx.Module, filter_spec: Any = nnx.Param) -> Space:
     vector, unravel = ravel_pytree(selected)
     # Copy variable containers so later model updates do not change this space.
     frozen = jax.tree.map(lambda value: value, frozen)
-    return Space(vector, graphdef, unravel, frozen, filter_spec)
+    return Space._create(vector, graphdef, unravel, frozen, filter_spec)
 
 
 @dataclass(frozen=True)

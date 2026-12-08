@@ -25,13 +25,7 @@ from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variati
 from ..kernels import Poly, Work, astype
 from ..limits import Limits
 from ..methods import (
-    CG,
-    GMRES,
-    LOBPCG,
-    MINRES,
     Approx,
-    BlockGMRES,
-    FlexibleGMRES,
     Method,
     Nystrom,
     PivotedCholesky,
@@ -189,6 +183,21 @@ def _kernel_names(body):
         for argument in instruction.inputs:
             if isinstance(argument, Region):
                 yield from _kernel_names(argument.body)
+
+
+def _kernel_requirement(body, backend):
+    for instruction in body:
+        reason = backend.kernel_requirement(
+            instruction.op, tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
+        )
+        if reason:
+            return reason
+        for argument in instruction.inputs:
+            if isinstance(argument, Region):
+                reason = _kernel_requirement(argument.body, backend)
+                if reason:
+                    return reason
+    return None
 
 
 def _joint_answers(builder, rule, queries, answers):
@@ -404,6 +413,8 @@ class _Search:
         )
         if any(op not in self.available for op in _kernel_names(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
+        if reason := _kernel_requirement(body, by_name(self.backend)):
+            raise Unsupported(reason)
         verified = tuple((operand(a, self.backend), p) for a, p in builder.verified)
         relied_on = tuple((operand(a, self.backend), p) for a, p in premises(rule, operator))
         joint = Candidate(
@@ -978,7 +989,7 @@ class _Search:
         prefix_builder = self.builder(params)
         factory_choice = None
         matrix = query.operator
-        system = isinstance(query, Apply) and isinstance(query.method, (CG, MINRES, GMRES))
+        system = isinstance(query, Apply) and getattr(query.method, "_solves_system", False)
         if system:
             with prefix_builder:
                 matrix = operators.coefficient(query.operator)
@@ -1037,7 +1048,7 @@ class _Search:
         if setting is None or isinstance(setting, Operator):
             return setting, None
         if isinstance(setting, (Nystrom, PivotedCholesky)):
-            if not isinstance(method, (CG, MINRES, GMRES, FlexibleGMRES, BlockGMRES, LOBPCG)):
+            if not method._supports_preconditioner:
                 raise Unsupported(f"use {type(setting).__name__} with CG, MINRES, GMRES or LOBPCG")
             return self._named_preconditioner(a, setting)
         if callable(setting):
@@ -1282,6 +1293,9 @@ class _Search:
                     self.refusals[goal].append(
                         Refusal(goal, rule, reason, missing_kernel=unavailable)
                     )
+                    continue
+                if reason := _kernel_requirement(body, by_name(self.backend)):
+                    self.refusals[goal].append(Refusal(goal, rule, reason, option=reason))
                     continue
                 if self.varied:
                     moving, _ = variation(prefix, self.varied)

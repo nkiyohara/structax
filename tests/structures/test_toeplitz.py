@@ -90,7 +90,7 @@ def test_grid_actions_diagonals_norms(backend, complex_entries):
         (bccb(convert(periodic[..., 0, 0])), dense_grid(periodic[..., 0:1, 0:1], (2, 3), True)),
         (bttb(convert(signed), shape=(2, 3)), dense_grid(signed[..., None, None], (2, 3), False)),
         (
-            block_toeplitz(convert(col), convert(row)),
+            block_toeplitz(convert(col), row=convert(row)),
             dense_grid(np.concatenate((row[:0:-1], col)), (3,), False),
         ),
     ]
@@ -119,7 +119,7 @@ def test_block_toeplitz_implicit_row(backend, complex_entries):
     if complex_entries:
         col = col.astype(complex)
         col[1] += 0.1j
-    a = block_toeplitz(convert(col), None, sx.positive_definite, sx.hermitian)
+    a = block_toeplitz(convert(col), sx.positive_definite, sx.hermitian, row=None)
     h = np.concatenate((col[:0:-1].conj().swapaxes(-1, -2), col))
     expected = dense_grid(h, (3,), False)
     close(compute(sx.apply(a, convert(np.ones(6)))), expected @ np.ones(6))
@@ -405,7 +405,7 @@ def test_planned_gradients_and_dense_fallback():
     with use_backend("numpy"):
         c = np.array([[[3.0, 0.2], [-0.1, 4.0]], [[0.1, 0.2], [-0.1, 0.15]]])
         r = c * 0.3
-        a = block_toeplitz(c, r)
+        a = block_toeplitz(c, row=r)
         dense = dense_grid(np.concatenate((r[:0:-1], c)), (2,), False)
         result = sx.compute(sx.solve(a, np.arange(4.0)), rules=RULES, limits=sx.Limits(form=16))
         close(result, np.linalg.solve(dense, np.arange(4.0)))

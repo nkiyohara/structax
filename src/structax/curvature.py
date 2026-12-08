@@ -10,8 +10,20 @@ from math import isfinite, prod
 import numpy as np
 from array_api_compat import array_namespace
 
+from . import kernels
+from .answers import Status
 from .backends import arithmetic_dtype, backend_of
-from .operators import Dense, Operator, dense, diag, identity_like, kron, low_rank, orthonormal
+from .operators import (
+    Dense,
+    Factored,
+    Operator,
+    dense,
+    diag,
+    identity_like,
+    kron,
+    low_rank,
+    orthonormal,
+)
 from .properties import assume, hermitian, positive_definite, positive_semidefinite, unitary
 from .rules import default_rules, infer
 
@@ -105,6 +117,14 @@ def _positive_literal(value):
     return type(value) in (int, float) and value > 0
 
 
+def _guard_nonnegative(operator, value):
+    if type(value) in (int, float):
+        return operator
+    valid = kernels.isfinite(value) & (value >= 0)
+    status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
+    return Factored(operator, operator, status, properties=operator.properties)
+
+
 def _shift(a, damping, name="damping"):
     damping = _nonnegative(damping, name)
     if type(damping) in (int, float) and damping == 0:
@@ -112,7 +132,7 @@ def _shift(a, damping, name="damping"):
     shifted = a + identity_like(a) * damping
     if _positive_literal(damping) and positive_semidefinite in infer(a, default_rules):
         return assume(shifted, positive_definite)
-    return shifted
+    return _guard_nonnegative(shifted, damping)
 
 
 def _square_factor(factor, name, from_array):
@@ -180,21 +200,23 @@ def ekfac(qa, qg, scale, *, damping=0.0) -> Operator:
     damping = _nonnegative(damping, "damping")
     definiteness = positive_definite if _positive_literal(damping) else positive_semidefinite
     basis = kron(qa, qg)
-    return basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H
+    return _guard_nonnegative(
+        basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H, damping
+    )
 
 
-def gauss_newton(jacobian: Operator, *, weight=None, damping=0.0) -> Operator:
-    """Generalized Gauss–Newton `Jᴴ W J + damping I`, with identity weight by default.
+def gauss_newton(jacobian: Operator, *, weights=None, damping=0.0) -> Operator:
+    """Generalized Gauss–Newton `Jᴴ W J + damping I`, with identity weights by default.
 
-    A vector weight supplies a diagonal with promised nonnegative entries.
-    An operator weight retains its properties.
+    A weights vector supplies a diagonal with promised nonnegative entries.
+    A weights operator retains its properties.
     """
-    if weight is None:
+    if weights is None:
         gram = jacobian.H @ jacobian
     else:
-        metric = weight if isinstance(weight, Operator) else diag(weight, positive_semidefinite)
+        metric = weights if isinstance(weights, Operator) else diag(weights, positive_semidefinite)
         if metric.shape != (jacobian.shape[0],) * 2:
-            raise ValueError("weight must act on the output space of the Jacobian")
+            raise ValueError("weights must act on the output space of the Jacobian")
         gram = jacobian.H @ metric @ jacobian
     return _shift(gram, damping)
 
@@ -251,7 +273,9 @@ def _normalization_jacobian(x, eps, weight, *, center):
         if weight.shape != x.shape:
             raise ValueError("weight must have the same shape as x")
     diagonal = diag(weight / scale)
-    return diagonal @ (identity_like(diagonal) - low_rank(basis) / x.shape[0])
+    return _guard_nonnegative(
+        diagonal @ (identity_like(diagonal) - low_rank(basis) / x.shape[0]), eps
+    )
 
 
 def layernorm_jacobian(x, *, eps=1e-5, weight=None) -> Operator:

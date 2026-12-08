@@ -111,7 +111,7 @@ def trace_function_slq(a: Applied, method: SLQ, key: Array) -> Array:
         tri = kernels.lanczos_tridiagonal(
             lambda z: ask(apply(a.operand, z)), probes, steps=min(n, method.steps)
         )
-        nodes, weights = kernels.gauss_quadrature(tri.diagonal, tri.offdiagonal)
+        nodes, weights = kernels.gauss_quadrature(tri.diagonal, tri.off_diagonal)
         _, mapped = spectrum(a, nodes, ritz=True)
         samples = n * kernels.sum(weights * mapped, axis=0)
     return as_original(_mean(samples), Trace(operator=a).result(frozenset())[1])
@@ -134,12 +134,12 @@ class LanczosFunction(Method):
             self._real("rtol")
 
 
-def _projection(a, diagonal, offdiagonal, active):
+def _projection(a, diagonal, off_diagonal, active):
     m = len(diagonal)
     eye = kernels.eye(n=m, dtype=diagonal[0].dtype)
     jacobi = eye * kernels.concatenate(tuple(d[None] for d in diagonal))
     if m > 1:
-        off = kernels.concatenate(tuple(d[None] for d in offdiagonal))
+        off = kernels.concatenate(tuple(d[None] for d in off_diagonal))
         upper = kernels.pad(eye[:-1, :-1] * off, after=1)
         upper = kernels.pad(upper.T, before=1).T
         jacobi += upper + upper.T

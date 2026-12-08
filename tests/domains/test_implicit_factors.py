@@ -7,7 +7,7 @@ import pytest
 
 import structax as sx
 from structax.backends import by_name
-from structax.implicit import root
+from structax.implicit import find_root
 
 jax.config.update("jax_enable_x64", True)
 
@@ -42,7 +42,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             diagonal = torch.diag(0.3 * x**2) if backend == "torch" else jnp.diag(0.3 * x**2)
             return sx.dense(matrix + diagonal)
 
-        return root(
+        return find_root(
             lambda x, p: matrix @ x + 0.1 * x**3 - p,
             initial,
             p,
@@ -129,7 +129,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     derivative_method = sx.GMRES(rtol=0.5, preconditioner=None)
 
     def solve(p):
-        return root(
+        return find_root(
             lambda x, p: diagonal * x - p,
             array([0.0, 0.0, 0.0]),
             p,
@@ -173,7 +173,7 @@ def test_derivative_failure_preserves_primal_status(backend):
     p, unused = array([1.0, 2.0, 4.0]), array(3.0)
 
     def solve(p, unused):
-        return root(
+        return find_root(
             lambda x, p, unused: diagonal * x - p,
             array([1.0, 1.0, 1.0]),
             p,
@@ -203,9 +203,9 @@ def test_derivative_failure_preserves_primal_status(backend):
 @pytest.mark.parametrize("rtol", [-1, np.inf, np.nan])
 def test_adjoint_tolerance_validation(rtol):
     with pytest.raises(ValueError, match="derivative_rtol"):
-        root(lambda x: x, jnp.zeros(1), derivative_rtol=rtol)
+        find_root(lambda x: x, jnp.zeros(1), derivative_rtol=rtol)
     with pytest.raises(ValueError, match="iterative"):
-        root(lambda x: x, jnp.zeros(1), derivative_rtol=1e-4)
+        find_root(lambda x: x, jnp.zeros(1), derivative_rtol=1e-4)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -228,11 +228,11 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
     forward_method = sx.GMRES(rtol=1e-12, preconditioner=None)
 
     def solve(p):
-        return root(
+        return find_root(
             lambda x, p: diagonal * x + x**3 - p,
             array([0.0, 0.0]),
             p,
-            method=forward_method,
+            linear_method=forward_method,
             derivative_method="direct",
             limits=sx.Limits(form=4),
             atol=1e-12,
@@ -264,4 +264,6 @@ def test_direct_derivative_controls_validation():
         ("direct", 1e-5, "iterative"),
     ]:
         with pytest.raises(ValueError, match=message):
-            root(lambda x: x, jnp.zeros(1), derivative_method=method, derivative_rtol=tolerance)
+            find_root(
+                lambda x: x, jnp.zeros(1), derivative_method=method, derivative_rtol=tolerance
+            )

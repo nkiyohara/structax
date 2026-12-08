@@ -229,7 +229,7 @@ residual at run time, falling back to substitution when a check fails. Everywher
 including the CPU, other backends, short chains such as the $n = 4$ here, and other
 blocks such as `kron`, `banded` or dense ones, the solve is block substitution, with
 each diagonal block's own solve and each coupling's own product. Structured Jacobians of this shape also work
-in [`implicit.root`](../reference/implicit.md) and `implicit.minimize`.
+in [`implicit.find_root`](../reference/implicit.md) and `implicit.minimize`.
 
 ## Queries
 

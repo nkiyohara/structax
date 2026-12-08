@@ -248,7 +248,7 @@ def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
     with sx.use_backend("numpy"):
         for size in (8, 32):
             side = np.full((size - 1, 1, 1), -0.1)
-            operator = block_tridiagonal(side, np.full((size, 1, 1), 2.0), side)
+            operator = block_tridiagonal(np.full((size, 1, 1), 2.0), side, upper=side)
             prices = []
             for name, method in (("sweep", None), ("parallel", CyclicReduction())):
                 query = sx.solve(operator, np.ones(size), method=method)

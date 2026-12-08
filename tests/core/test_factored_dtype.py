@@ -342,7 +342,9 @@ def test_failed_prior_distribution_status(backend, status):
     op, _ = covariance("dense", array)
     limits = sx.Limits(working_dtype="float64", form=64)
     raw = Gaussian.from_covariance(op, limits=limits, check=False).factor()
-    prior = replace(raw, operator=replace(raw.operator, status=array(np.int32(status))))
+    prior = Gaussian.from_covariance(
+        replace(raw.operator, status=array(np.int32(status))), limits=limits, check=False
+    )
     x = array(np.ones(4, dtype=np.float32))
     post = prior.condition(sx.identity(4), x, noise=1.0)
     for model in (prior, post, prior.pushforward(sx.identity(4)), prior.marginal([0, 2])):
@@ -486,7 +488,7 @@ def test_literal_scaled_determinant_and_norm(backend, complex_weight):
 
 @pytest.mark.slow
 def test_implicit_root_with_retained_jacobian():
-    from structax.implicit import root
+    from structax.implicit import find_root
 
     with jax.enable_x64(), sx.use_backend("jax"):
         matrix = jnp.array([[2, 0.1], [0.1, 1]], dtype=jnp.float32)
@@ -495,7 +497,7 @@ def test_implicit_root_with_retained_jacobian():
         rhs = jnp.array([1, 2], dtype=jnp.float32)
 
         def solve(b):
-            return root(
+            return find_root(
                 lambda x, b: matrix @ x - b,
                 jnp.zeros_like(b),
                 b,

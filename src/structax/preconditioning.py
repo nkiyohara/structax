@@ -66,7 +66,6 @@ __all__ = [
     "ic0_preconditioner",
     "chan_preconditioner",
     "color_graph",
-    "lazy_nystrom",
     "probe_sparse",
     "strang_preconditioner",
 ]
@@ -192,13 +191,6 @@ def block_schur_preconditioner(
     return block(((pivot, None), (lower, schur)))
 
 
-def lazy_nystrom(rank, *, key, shift=None) -> Nystrom:
-    """Defer a fixed-rank Nyström preconditioner to a CG or LOBPCG plan."""
-    if key is None:
-        raise ValueError("lazy_nystrom needs an explicit key")
-    return Nystrom(rank, key=key, shift=shift)
-
-
 def _positive_integer(value):
     return isinstance(value, Integral) and not isinstance(value, bool) and value >= 1
 
@@ -237,7 +229,7 @@ def adaptive_nystrom(
 
     Frangella, Tropp and Udell, SIAM J. Matrix Anal. Appl. 44 (2023), §5.
     """
-    settings = lazy_nystrom(max_rank, key=key, shift=shift)
+    settings = Nystrom(max_rank, key=key, shift=shift)
     if not _positive_integer(block_size) or not _nonnegative(rtol):
         raise ValueError("adaptive_nystrom needs positive block_size and finite nonnegative rtol")
     n, m = map(int, a.shape)
@@ -309,7 +301,7 @@ def adaptive_nystrom(
         consistent = kernels.where(finite_gram, valid, True)
         correction = guard(correction, check(consistent, Status.VIOLATED), check(finite))
     basis = dense(vectors)
-    inverse = identity(n, canonical_dtype(omega)) + basis @ diag(correction) @ basis.H
+    inverse = identity(n, dtype=canonical_dtype(omega)) + basis @ diag(correction) @ basis.H
     return inv(assume(inverse, positive_definite))
 
 
@@ -529,7 +521,7 @@ def _shifted_axis(axis, weight, shift, dtype):
         return diag(weight * _as_dtype(axis.oriented(axis.values), dtype) + shift)
     if isinstance(axis, Identity):
         return diag(kernels.broadcast_to(weight + shift, shape=(n,)))
-    return axis * weight + identity(n, dtype) * shift
+    return axis * weight + identity(n, dtype=dtype) * shift
 
 
 @reduction(

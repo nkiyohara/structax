@@ -69,7 +69,7 @@ What a query returns, what a plan may use, and how planning fails.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [PlanningError, SearchBudgetExceeded, Unsupported]
+      members: [StructaxError, NumericalError, PlanningError, SearchBudgetExceeded, Unsupported]
 
 ## Operators
 
@@ -97,7 +97,7 @@ to stored entries. Transpose does not generally preserve row dominance.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, stack, batched, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
+      members: [Operator, Factored, Pseudoinverse, NullSpace, PositiveScalar, positive, dense, diag, identity, identity_like, triangular, orthonormal, permutation, select, sparse, banded, circulant, toeplitz, tridiagonal_toeplitz, fourier, sine, product, kron, kron_sum, block, block_diag, direct_sum, hadamard, inv, pinv, null_space, orth_complement, low_rank, linear, jacobian, hessian]
 
 ::: structax.operators.builders
     options:
@@ -265,7 +265,7 @@ Iterative and randomized methods. They run when explicitly selected or permitted
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [QRCholesky, Method, Approx, CG, MINRES, GMRES, LSMR, BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, Lanczos, LOBPCG, RandomizedSVD, Hutchinson, HutchPP, XTrace, XDiag, SLQ]
+      members: [QRCholesky, Method, Approx, CG, MINRES, GMRES, LSMR, BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, Lanczos, LOBPCG, RandomizedSVD, Hutchinson, HutchPP, XTrace, XDiag, SLQ, HagerHigham]
 
 ::: structax.functions.matrix_functions
     options:
@@ -311,7 +311,7 @@ Factories for a preconditioner, passed to an iterative method.
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [strang_preconditioner, chan_preconditioner, block_schur_preconditioner, block_jacobi_preconditioner, kronecker_nearest_preconditioner, ic0_preconditioner, adaptive_nystrom, lazy_nystrom]
+      members: [strang_preconditioner, chan_preconditioner, block_schur_preconditioner, block_jacobi_preconditioner, kronecker_nearest_preconditioner, ic0_preconditioner, adaptive_nystrom]
 
 ::: structax.rules.randnla
     options:

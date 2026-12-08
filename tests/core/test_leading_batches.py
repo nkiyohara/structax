@@ -61,7 +61,7 @@ def test_joint_queries(backend, family, columns):
         compiled = jax.jit(plan)(batch)
         close(compiled[0].value, result[0].value)
     flat = tuple(a.reshape((6, *a.shape[2:])) for a in arrays)
-    direct_sum = sx.stack(operator, *flat[:-1])
+    direct_sum = sx.direct_sum(operator, *flat[:-1])
     stacked_rhs = flat[-1].reshape((-1, columns) if columns is not None else (-1,))
     stacked = sx.compute((sx.solve(direct_sum, stacked_rhs), sx.logdet(direct_sum)))
     close(stacked[0].value, to_numpy(result[0].value).reshape(stacked_rhs.shape))
@@ -90,7 +90,7 @@ def test_broadcasting_cache(backend):
     close(plan(batch).value, np.ones((2, 3, 4)) / np.arange(1.0, 5))
     close(plan(other).value, np.ones((7, 4)) / np.arange(1.0, 5))
     assert not isinstance(batch, sx.Operator)
-    assert sx.batched(convert(np.ones((2, 4, 4)))).shape == (8, 8)
+    assert sx.direct_sum(sx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
 
 
 def test_failure_locality(backend):
@@ -110,7 +110,9 @@ def test_failure_locality(backend):
     assert result[2].status[1, 2] == sx.Status.OK
     close(result[0].value[0, 0], np.linalg.solve(matrix[0, 0], b[0, 0]))
     assert np.isfinite(to_numpy(result[0].diagnostics.backward_error[0, 0])).all()
-    direct_sum = sx.batched(convert(a.reshape(6, 4, 4)), sx.positive_definite)
+    direct_sum = sx.direct_sum(
+        lambda matrix: sx.dense(matrix, sx.positive_definite), convert(a.reshape(6, 4, 4))
+    )
     total = sx.compute(sx.logdet(direct_sum))
     assert total.status == sx.Status.VIOLATED
     assert np.isnan(to_numpy(total.value))

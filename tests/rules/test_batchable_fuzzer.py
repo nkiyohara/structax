@@ -110,15 +110,18 @@ def _operator(family, array):
     if family == "block_diag":
         return sx.block_diag(small, small)
     if family == "stack":
-        return sx.batched(array(np.stack((matrix[:2, :2], matrix[:2, :2]))), sx.positive_definite)
+        return sx.direct_sum(
+            lambda matrix: sx.dense(matrix, sx.positive_definite),
+            array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
+        )
     if family == "low_rank":
         return sx.low_rank(array(np.eye(4) + raw))
     if family == "block_banded":
         return block_tridiagonal(
-            array(np.ones((1, 2, 2)) / 20),
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
-            None,
+            array(np.ones((1, 2, 2)) / 20),
             sx.positive_definite,
+            upper=None,
         )
     if family.startswith("semiseparable"):
         args = (
@@ -181,6 +184,9 @@ def _compare(actual, expected):
     for field in fields(actual.diagnostics):
         left = getattr(actual.diagnostics, field.name)
         right = getattr(expected.diagnostics, field.name)
+        if left is None or right is None:
+            assert left is right
+            continue
         if field.metadata.get("static"):
             assert left == right
             continue
@@ -253,6 +259,9 @@ def _check_packed_equals_independent(
                 )
                 np.testing.assert_array_equal(np.asarray(packed.status)[j], single.status)
                 for field in fields(packed.diagnostics):
+                    if getattr(packed.diagnostics, field.name) is None:
+                        assert getattr(single.diagnostics, field.name) is None
+                        continue
                     if field.metadata.get("static"):
                         assert getattr(packed.diagnostics, field.name) == getattr(
                             single.diagnostics, field.name
@@ -493,6 +502,9 @@ def _check_specialized_rule_columns(
                 )
                 np.testing.assert_array_equal(np.asarray(packed.status)[j], independent.status)
                 for field in fields(packed.diagnostics):
+                    if getattr(packed.diagnostics, field.name) is None:
+                        assert getattr(independent.diagnostics, field.name) is None
+                        continue
                     if field.metadata.get("static"):
                         assert getattr(packed.diagnostics, field.name) == getattr(
                             independent.diagnostics, field.name

@@ -138,7 +138,7 @@ def test_integral_operators_have_inexact_numerical_answers(kind, dtype, name):
         lambda b: sx.circulant(b[0]),
         lambda b: sx.banded([b[0]], [0]),
         lambda b: sx.low_rank(b),
-        lambda b: sx.identity(2, b.dtype),
+        lambda b: sx.identity(2, dtype=b.dtype),
         lambda b: sx.linear(lambda x: x, (2, 2), b.dtype),
         lambda b: b[0, 0] * sx.identity(2),
         lambda b: False * sx.identity(2),
@@ -587,7 +587,7 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
             return basis @ basis.H
         return basis @ sx.diag(d).H @ basis.H
 
-    blocks = sx.stack(block, bases, entries)
+    blocks = sx.direct_sum(block, bases, entries)
     with Builder(properties=lambda op: infer(op, sx.rules.default_rules)):
         form = stack_form.body(blocks, (blocks,), requests=stack_form.forms(blocks, shape=shape))
         assert shape.parts(form) is not None
@@ -600,7 +600,7 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
 
 
 def test_stack_eigen_form_of_identities_has_no_array_inputs():
-    blocks = sx.stack(lambda _: sx.identity(2), np.empty((3, 0)))
+    blocks = sx.direct_sum(lambda _: sx.identity(2), np.empty((3, 0)))
     with Builder(properties=lambda op: infer(op, sx.rules.default_rules)):
         requests = stack_form.forms(blocks, shape=shapes.eigen)
         form = stack_form.body(blocks, (blocks,), requests=requests)
@@ -621,7 +621,7 @@ def test_block_actions_and_low_rank_recognition():
     lower = sx.block(((sx.identity(2), None), (sx.dense(b), sx.identity(2))))
     assert unit_block(lower) == "lower"
     assert unit_block(lower.H) == "upper"
-    original = sx.identity(3, a.dtype)
+    original = sx.identity(3, dtype=a.dtype)
     update = sx.low_rank(a)
     assert sx.positive_semidefinite in infer(update, sx.rules.default_rules)
     assert sx.positive_definite in infer(original + update, sx.rules.default_rules)
@@ -768,7 +768,7 @@ def test_congruences_request_only_the_magnitude_of_their_basis():
 
 @pytest.mark.parametrize("last_basis,last_block", [(1.0, 4.0), (0.0, 4.0), (1.0, -4.0)])
 def test_block_congruence_logdet_checks_basis_and_blocks(last_basis, last_block):
-    blocks = sx.stack(
+    blocks = sx.direct_sum(
         lambda d: sx.diag(d, sx.positive_definite), np.array([[1.0, 2.0], [3.0, last_block]])
     )
     basis = sx.diag(np.array([2.0, 1.0, 1.0, last_basis]))
@@ -821,8 +821,8 @@ def test_constant_determinant_contributions_inherit_saved_factor_status():
 
 def test_a_neutral_element_stays_when_it_promotes_the_result():
     a = sx.dense(np.eye(3, dtype=np.float32))
-    real_eye = sx.identity(3, np.float32)
-    complex_eye = sx.identity(3, np.complex128)
+    real_eye = sx.identity(3, dtype=np.float32)
+    complex_eye = sx.identity(3, dtype=np.complex128)
     real_zero = Zero((3, 3), np.float32)
     complex_zero = Zero((3, 3), np.complex128)
     assert same(a @ real_eye, a)
@@ -1010,7 +1010,7 @@ def test_a_weighted_identity_inherits_precision_through_weak_parts(backend, dtyp
 def test_a_weak_identity_gets_a_concrete_dtype_even_at_default_precision():
     for token, dtype in ((None, np.float64), ("complex", np.complex128)):
         part = sx.diag(np.ones(2, dtype))
-        weighted = 2 * sx.identity(2, token)
+        weighted = 2 * sx.identity(2, dtype=token)
         K = sx.kron(part, weighted)
         inherited = K.factors[1].terms[0].dtype
         assert K.factors[0] is part and isinstance(inherited, np.dtype) and inherited == dtype
@@ -1357,7 +1357,7 @@ def test_bound_availability_for_every_operator_kind():
         sx.block([[a, d], [d, a]]),
         sx.hadamard(a, a),
         sx.tensor_train((matrix[None, :, :, None],)),
-        sx.stack(sx.dense, matrix[None, :, :]),
+        sx.direct_sum(sx.dense, matrix[None, :, :]),
         sx.inv(a),
         sx.pinv(a),
         sx.null_space(a),
@@ -1365,7 +1365,7 @@ def test_bound_availability_for_every_operator_kind():
         Applied(a, MatrixFunction("exp")),
         FunctionVariation(FixedExpression(sx.exp(a)), sx.exp(a)),
         sx.kron(unknown, a),
-        sx.stack(
+        sx.direct_sum(
             lambda m: sx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),
             matrix[None, :, :],
         ),
@@ -1449,15 +1449,15 @@ def test_stack_requires_unchanged_slices_and_preserves_aliases():
         calls.append(a.shape)
         return sx.dense(a) @ sx.dense(a)
 
-    stacked = sx.stack(blocks, matrices)
+    stacked = sx.direct_sum(blocks, matrices)
     assert stacked.arrays()[0] is matrices
     assert len(stacked.arrays()) == 1
     for original in (stacked, stacked.H, sx.inv(stacked)):
         parts = original.block((matrices[1],))
         assert parts.shape == (2, 2)
     assert calls == [(2, 2)]
-    with pytest.raises(ValueError, match=r"block\.matrix"):
-        sx.stack(lambda m: sx.dense(2 * m), matrices)
+    with pytest.raises(TypeError, match="ShapeOnlyArray"):
+        sx.direct_sum(lambda m: sx.dense(2 * m), matrices)
 
 
 def test_mixed_bands_keep_the_promoted_diagonal_and_guard_singular_inverse():
@@ -1476,7 +1476,7 @@ def test_mixed_bands_keep_the_promoted_diagonal_and_guard_singular_inverse():
 def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
     matrices = np.array([[[2.0, 1.0], [0.0, 3.0]], [[1.0, 0.0], [-1.0, 2.0]]])
     weights = np.array([2 + 1j, 1 - 2j])
-    a = sx.stack(lambda w, m: sx.dense(m) * w, weights, matrices)
+    a = sx.direct_sum(lambda w, m: sx.dense(m) * w, weights, matrices)
     _, inputs = split((a, a.H, sx.inv(a.H)))
     assert len(inputs) == 2
     assert a.H.shape == (4, 4)

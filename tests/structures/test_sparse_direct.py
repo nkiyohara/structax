@@ -564,7 +564,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     b[:-1, 0], b[:-1, 1] = 1j, np.linspace(0.5, 1.5, 29)
     sparse_b = _reference(b)
     diagonal = sx.diagonal(sparse_b @ sx.inv(a) @ sparse_b.H)
-    block = sparse_direct.sparse_inverse_block(sparse_b, a, rows=(0, 29, 4), cols=(3, 0))
+    block = sparse_direct.sparse_inverse_block(a, sparse_b, rows=(0, 29, 4), cols=(3, 0))
     queries = diagonal, block
     p = _plan(queries)
     assert "diagonal_sparse_inverse_sandwich" in p.explain()
@@ -577,7 +577,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     np.testing.assert_allclose(block_answer.value, expected[np.ix_([0, 29, 4], [3, 0])], atol=3e-7)
     explicit = sx.factor(a, rules=RULES, limits=LIMITS)
     saved_cols = tuple(range(15))
-    saved = sparse_direct.sparse_inverse_block(sparse_b, explicit, rows=(0, 29, 4), cols=saved_cols)
+    saved = sparse_direct.sparse_inverse_block(explicit, sparse_b, rows=(0, 29, 4), cols=saved_cols)
     p = _plan(saved)
     assert "selected_sparse_inverse_block" in p.explain()
     assert not any(ins.op == "_sparse_eliminate" for ins in p.program.body)
@@ -589,7 +589,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     off = np.zeros((1, n), dtype=np.complex64)
     off[0, [0, n - 1]] = [1, 1j]
     missing = _reference(off)
-    q = sparse_direct.sparse_inverse_block(missing, a, rows=(0,), cols=(0,))
+    q = sparse_direct.sparse_inverse_block(a, missing, rows=(0,), cols=(0,))
     p = _plan(q)
     assert "solved_sparse_inverse_block" in p.explain()
     answer = p(q)
@@ -693,7 +693,7 @@ def test_sparse_inverse_block_variations():
 
     def observed(scale):
         a = static_sparse(scale * stored, rows, cols, matrix.shape, sx.positive_definite)
-        q = sparse_direct.sparse_inverse_block(left, a, right, rows=(1,), cols=(0, 1))
+        q = sparse_direct.sparse_inverse_block(a, left, right, rows=(1,), cols=(0, 1))
         return _answer(q).value.sum()
 
     left_dense = jnp.array([[1, 0, 0, 1]], dtype=stored.dtype)

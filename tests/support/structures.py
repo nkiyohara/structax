@@ -409,8 +409,8 @@ def structured_sample(seed):
         matrix[blocks[1:], :, blocks[:-1], :] = lower
         matrix[blocks[:-1], :, blocks[1:], :] = upper
         matrix = matrix.reshape(n * width, n * width)
-        arrays = ", ".join(map(gen.store, (lower, diagonal, upper)))
-        source = f"sx.block_tridiagonal({arrays})"
+        diag_code, lower_code, upper_code = map(gen.store, (diagonal, lower, upper))
+        source = f"sx.block_tridiagonal({diag_code}, {lower_code}, upper={upper_code})"
         invertible = True
     elif family == 3:
         rows = np.r_[np.arange(n), np.arange(n - 1), 0]

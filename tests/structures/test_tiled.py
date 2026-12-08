@@ -654,7 +654,7 @@ def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
         return jnp.exp(-0.5 * diff * diff)
 
     k_tiled = sx.assume(
-        sx.tiled_kernel(rbf, pts, tile_size=4) + 0.2 * sx.identity(10, np.float64),
+        sx.tiled_kernel(rbf, pts, tile_size=4) + 0.2 * sx.identity(10, dtype=np.float64),
         sx.positive_definite,
     )
     b = jnp.linspace(0.5, 1.5, 10, dtype=jnp.float64)
@@ -669,7 +669,7 @@ def test_wave4_cross_lane_default_rules_and_scipy_static_pattern():
     # 3. Block-tridiagonal & semiseparable both compose through default rules + shapes.root
     d_blocks = jnp.broadcast_to(4.0 * jnp.eye(2, dtype=jnp.float64), (4, 2, 2))
     l_blocks = jnp.broadcast_to(-0.4 * jnp.eye(2, dtype=jnp.float64), (3, 2, 2))
-    bt = sx.block_tridiagonal(l_blocks, d_blocks, None, sx.positive_definite)
+    bt = sx.block_tridiagonal(d_blocks, l_blocks, sx.positive_definite, upper=None)
     ss = sx.semiseparable(
         jnp.full((8,), 3.0, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),

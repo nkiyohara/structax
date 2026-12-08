@@ -490,7 +490,7 @@ class MatrixFunction(LiteralFields):
             return "complex"
         return "positive" if self.exponent < 0 else "nonnegative"
 
-    def __call__(self, a: "Operator") -> "Operator":
+    def __call__(self, a: Operator) -> Operator:
         """`f(a)`."""
         if not _square(a):
             raise ValueError("a matrix function needs a square operator")

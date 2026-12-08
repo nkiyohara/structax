@@ -30,7 +30,7 @@ from .api import (
 )
 from .backends import register_kinds, use_backend
 from .diagnostics import StructureReport, diagnose_structure
-from .errors import PlanningError, SearchBudgetExceeded, Unsupported
+from .errors import NumericalError, PlanningError, SearchBudgetExceeded, StructaxError, Unsupported
 from .functions.matrix_functions import (
     LanczosFunction,
     TaylorExp,
@@ -61,6 +61,7 @@ from .methods import (
     Chebyshev,
     FlexibleCG,
     FlexibleGMRES,
+    HagerHigham,
     Hutchinson,
     HutchPP,
     Lanczos,
@@ -77,12 +78,12 @@ from .operators import (
     Operator,
     PositiveScalar,
     banded,
-    batched,
     block,
     block_diag,
     circulant,
     dense,
     diag,
+    direct_sum,
     exp,
     fourier,
     hadamard,
@@ -108,7 +109,6 @@ from .operators import (
     sine,
     sparse,
     sqrt,
-    stack,
     toeplitz,
     triangular,
     tridiagonal_toeplitz,
@@ -124,7 +124,6 @@ from .preconditioning import (
     color_graph,
     ic0_preconditioner,
     kronecker_nearest_preconditioner,
-    lazy_nystrom,
     probe_sparse,
     strang_preconditioner,
 )
@@ -271,7 +270,7 @@ __all__ = [
     "diag",
     "identity",
     "identity_like",
-    "stack",
+    "direct_sum",
     "triangular",
     "orthonormal",
     "permutation",
@@ -288,7 +287,6 @@ __all__ = [
     "kron_sum",
     "product",
     "banded",
-    "batched",
     "block_banded",
     "block_bidiagonal",
     "block_tridiagonal",
@@ -436,9 +434,9 @@ __all__ = [
     "update_qr",
     "update_factor",
     "adaptive_nystrom",
-    "lazy_nystrom",
     "color_graph",
     "probe_sparse",
+    "HagerHigham",
     "Hutchinson",
     "HutchPP",
     "XTrace",
@@ -474,6 +472,8 @@ __all__ = [
     "TargetProfile",
     "Rules",
     "rules",
+    "StructaxError",
+    "NumericalError",
     "PlanningError",
     "SearchBudgetExceeded",
     "Unsupported",

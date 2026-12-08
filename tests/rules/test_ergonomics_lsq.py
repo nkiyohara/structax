@@ -75,7 +75,7 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     if complex_values:
         blocks = blocks + 1j * rng.normal(size=blocks.shape)
         rhs = rhs + 1j * rng.normal(size=rhs.shape)
-    a = sx.stack(lambda b: sx.dense(b, sx.full_column_rank), jnp.asarray(blocks))
+    a = sx.direct_sum(lambda b: sx.dense(b, sx.full_column_rank), jnp.asarray(blocks))
     matrix = block_diag(*blocks)
     rhs = jnp.asarray(rhs)
     query = sx.lstsq(a, rhs)
@@ -100,7 +100,7 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
 @pytest.mark.parametrize("options", [{"rtol": 1e-3}, {"rank": 1}])
 def test_stack_cutoff_and_rank_are_global(options):
     blocks = np.array([[[1.0], [0.0]], [[1e-6], [0.0]]])
-    a = sx.stack(lambda b: sx.dense(b, sx.full_column_rank), blocks)
+    a = sx.direct_sum(lambda b: sx.dense(b, sx.full_column_rank), blocks)
     query = sx.lstsq(a, np.ones(4), **options)
     if "rank" in options:
         # Full rank contradicts this promise at a precision that resolves both singular values.
@@ -133,7 +133,7 @@ def _coupled_design(complex_values, stacked, deficient=None):
     if deficient == "shared":
         shared[:, 1] = shared[:, 0]
     parts = (
-        sx.stack(sx.dense, jnp.asarray(local))
+        sx.direct_sum(sx.dense, jnp.asarray(local))
         if stacked
         else sx.block_diag(*(sx.dense(jnp.asarray(part)) for part in local))
     )
@@ -197,7 +197,9 @@ def precision():
 def test_block_least_squares_matches_dense_reference():
     blocks = np.array([[[1.0], [2.0]], [[3.0], [-1.0]]])
     matrix = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 3.0], [0.0, -1.0]])
-    operator = sx.stack(lambda block: sx.dense(block, sx.full_column_rank), jnp.asarray(blocks))
+    operator = sx.direct_sum(
+        lambda block: sx.dense(block, sx.full_column_rank), jnp.asarray(blocks)
+    )
     rhs = jnp.arange(1.0, 5.0)
     query = sx.lstsq(operator, rhs)
     plan = sx.plan(query, limits=sx.Limits(form=2))

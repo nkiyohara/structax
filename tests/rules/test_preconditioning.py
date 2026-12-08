@@ -147,7 +147,7 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
     correction = inverse.terms[1].factors[1].values
     assert np.count_nonzero(np.asarray(correction)) < rank
 
-    for pre in (preconditioner, pc.lazy_nystrom(rank, key=key(2), shift=0.5)):
+    for pre in (preconditioner, sx.Nystrom(rank, key=key(2), shift=0.5)):
         method = sx.CG(rtol=1e-10, max_iterations=25, preconditioner=pre)
         query = sx.solve(a, b, method=method)
         plan = sx.plan(query, limits=NO_FORM)

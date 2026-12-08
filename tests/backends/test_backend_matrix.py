@@ -233,7 +233,7 @@ def _block_banded(array, data):
     b = data([[4, -0.25], [0.125, 5]])
     c = data([[0.125, 0.25], [0.125, -0.25]])
     diagonal, lower, upper = np.stack((a, b)), c[None], (-c.T)[None]
-    operator = sx.block_tridiagonal(*map(array, (lower, diagonal, upper)))
+    operator = sx.block_tridiagonal(array(diagonal), array(lower), upper=array(upper))
     return Case(operator, np.block([[a, upper[0]], [lower[0], b]]), "solve")
 
 
@@ -453,7 +453,7 @@ def test_numpy_reduced_precision(numpy_cpu):
     assert result.ok and result.value.dtype == np.float16
     _close(result.value, rhs.astype(float) / d.astype(float), "float16", eps_multiple=1)
     a = numpy_cpu.array([[4, 1], [1, 3]], "float16")
-    with pytest.raises(sx.Unsupported, match="LAPACK kernels need float32 or higher"):
+    with pytest.raises(sx.PlanningError, match="float32 or higher"):
         sx.compute(sx.solve(sx.dense(a), rhs))
     bfloat16 = pytest.importorskip("ml_dtypes").bfloat16
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):

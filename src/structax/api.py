@@ -22,6 +22,7 @@ import numpy as np
 
 from . import kernels
 from .answers import Diagnostics, Result
+from .answers import unwrap as unwrap_results
 from .backends import backend_of, by_name, canonical_dtype, snapshot, storage_backend
 from .backends.base import Backend
 from .backends.batching import batch_implicit
@@ -359,13 +360,9 @@ def compute(
     return plan(queries, rules=rules, limits=limits, check=check)(queries)
 
 
-def unwrap(results: Any, *, mode: str = "auto") -> Any:
-    """Unwrap every Result in a tuple, list or mapping, checking each status."""
-    if isinstance(results, Result):
-        return results.unwrap(mode=mode)
-    if isinstance(results, (tuple, list, Mapping)):
-        return map_container(results, lambda _, child: unwrap(child, mode=mode))
-    raise TypeError(f"unwrap expects Result leaves; got {type(results).__name__}")
+def unwrap(results: Any, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> Any:
+    """Recursively check and unwrap Results inside values and PyTree containers."""
+    return unwrap_results(results, mode=mode)
 
 
 def plan(
@@ -754,7 +751,6 @@ class Plan:
         else:
             records, _ = self.call(*arrays)
         answers = []
-        known_diagnostics = {f.name for f in fields(Diagnostics) if not f.metadata.get("static")}
         for template, (value, status, measured) in zip(
             self.program.results[: len(records)], records, strict=True
         ):
@@ -763,13 +759,7 @@ class Plan:
                 Result(
                     value,
                     status,
-                    Diagnostics(
-                        **{
-                            name: value
-                            for name, value in diagnostics.items()
-                            if name in known_diagnostics
-                        }
-                    ),
+                    Diagnostics(**diagnostics),
                 )
             )
         template = self.structure.tree if isinstance(queries, Batch) else queries
@@ -849,7 +839,7 @@ class Plan:
         if count := column_loops(program):
             lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
         if not brief:
-            lines.append(str(self.cost(names, derivative=derivative)))
+            lines.append(str(self.cost(paths=names, derivative=derivative)))
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -877,27 +867,27 @@ class Plan:
 
     def cost(
         self,
-        names: Mapping[str, str] | None = None,
         *,
+        paths: Mapping[str, str] | None = None,
         derivative: Literal["reverse", "forward"] | None = None,
     ) -> Cost:
-        """The cost as a formula in the input sizes. `names` gives a letter to the size
+        """The cost as a formula in the input sizes. `paths` gives a letter to the size
         of the operator at a path, as in `{"K.terms[0].factors[0]": "m"}`. A composite's
         size is a formula in its stored leaves. Name right-hand sides by `y` or
         `y[i]`. To use the objects themselves, pass them to `sx.cost(queries, names=…)`.
         `derivative` includes the primal and derivative stages. Reverse cost estimates
         backend VJP work at three times the differentiated scalar regions."""
-        if names is not None and (
-            not isinstance(names, Mapping) or any(not isinstance(path, str) for path in names)
+        if paths is not None and (
+            not isinstance(paths, Mapping) or any(not isinstance(path, str) for path in paths)
         ):
             raise TypeError(
-                "Plan.cost names sizes by path, such as names={'K': 'n'}. "
+                "Plan.cost names sizes by path, such as paths={'K': 'n'}. "
                 "To name an operator, use sx.cost(queries, names={A: 'm'})."
             )
         program = self._derivative_program(derivative)
         return report.cost(
             self.assembled,
-            names,
+            paths,
             derivative=program,
             mode=derivative,
             derivative_work=self.reverse.work if derivative == "reverse" else None,
@@ -1128,7 +1118,7 @@ def _factor_query(function, source, dtype, key):
     return replace(query, key=key) if getattr(query, "key", None) is vector else query
 
 
-def to_dense(a: Operator, *, limits: Limits | None = None) -> Any:
+def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
     With no limits, allow up to 1,000,000 formed entries (8 MB in float64).
@@ -1139,7 +1129,7 @@ def to_dense(a: Operator, *, limits: Limits | None = None) -> Any:
     """
     with storage_backend(a.matrix if isinstance(a, Dense) else None):
         return compute(
-            matrix(a), limits=Limits(form=1_000_000) if limits is None else limits
+            matrix(a), rules=rules, limits=Limits(form=1_000_000) if limits is None else limits
         ).unwrap()
 
 
@@ -1149,20 +1139,22 @@ def explain(
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
     derivative: Literal["reverse", "forward"] | None = None,
-    **options: Any,
+    rules: Rules = default_rules,
+    limits: Limits = Limits(),
+    check: bool = True,
 ) -> str:
     """Explain the plan with optional names for operators and right-hand sides.
 
     `derivative` compiles reverse or forward derivative IR without numerical execution.
     """
-    planned = plan(queries, names=names, **options)
+    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
     if isinstance(queries, Batch):
         paths = _named_paths(planned.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
         if not brief:
             text += "\n" + str(
                 _batch_cost(
-                    planned.cost(paths, derivative=derivative),
+                    planned.cost(paths=paths, derivative=derivative),
                     queries.shape,
                     queries.structure.backend,
                 )
@@ -1179,7 +1171,9 @@ def cost(
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward"] | None = None,
-    **options: Any,
+    rules: Rules = default_rules,
+    limits: Limits = Limits(),
+    check: bool = True,
 ) -> Cost:
     """Report cost with named operator sizes and optional right-hand-side labels.
 
@@ -1187,9 +1181,9 @@ def cost(
     `derivative` includes primal and derivative stages, compiled without execution.
     Reverse work uses the same three-times AD estimate as forward directional regions.
     """
-    planned = plan(queries, names=names, **options)
+    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
     paths = _named_paths(planned.graph, split(queries)[1], names) if names else None
-    result = planned.cost(paths, derivative=derivative)
+    result = planned.cost(paths=paths, derivative=derivative)
     return (
         _batch_cost(result, queries.shape, queries.structure.backend)
         if isinstance(queries, Batch)

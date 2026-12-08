@@ -118,11 +118,11 @@ def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
     rules = Rules((closure.apply_leaf,))
     plan = sx.plan(queries, rules=rules)
     assert set(report.locations(plan.graph)) == {"K[0]", "K[1]"}
-    named = plan.cost({"K[0]": "m", "K[1]": "n"})
+    named = plan.cost(paths={"K[0]": "m", "K[1]": "n"})
     for names in ({left: "m", right: "n"}, [(left, "m"), (right, "n")]):
         assert str(sx.cost(queries, names=names, rules=rules)) == str(named)
         with pytest.raises(TypeError, match=r"by path.*sx\.cost\(queries, names="):
-            plan.cost(names)
+            plan.cost(paths=names)
     with pytest.raises(ValueError, match="not part of these queries"):
         sx.cost(queries, names={sx.dense(np.eye(3)): "m"}, rules=rules)
     assert str(named.queries["apply(K[0], y)"].flops) == "m^2"
@@ -330,13 +330,13 @@ def test_factor_cost_and_verification_come_from_chosen_instructions():
 
 def test_a_stack_names_its_block_size_and_reports_promises_on_the_sliced_operator():
     blocks = np.broadcast_to(np.eye(3), (4, 3, 3))
-    operator = sx.stack(lambda a: sx.dense(a, sx.positive_definite), blocks)
+    operator = sx.direct_sum(lambda a: sx.dense(a, sx.positive_definite), blocks)
     plan = sx.plan(sx.solve(operator, np.ones(12)))
     assert ("K.operand", sx.positive_definite) in plan.verified
     assert ("K.operand", sx.hermitian) in plan.relied_on
     assert "cholesky  (K.operand)" in plan.explain()
     assert "solve_triangular  (the root of K.operand)" in plan.explain()
-    named = plan.cost({"K.operand": "m"})
+    named = plan.cost(paths={"K.operand": "m"})
     assert named.sizes == {"m": 3}
     assert "m^3" in str(named.queries["solve(K, y)"].flops)
 
@@ -491,7 +491,7 @@ def test_a_gram_with_an_array_weight_needs_no_user_promise():
 
 def test_a_stack_fact_traces_the_promise_to_its_block_template():
     matrices = np.stack((2 * np.eye(2), 3 * np.eye(2)))
-    stack = sx.stack(lambda a: sx.dense(a, sx.positive_definite), matrices)
+    stack = sx.direct_sum(lambda a: sx.dense(a, sx.positive_definite), matrices)
     query = sx.solve(stack + sx.identity(4), np.ones(4), method=sx.CG(preconditioner=None))
     plan = sx.plan(query, limits=sx.Limits(form=0))
     assert plan.relied_on == (("K.terms[0].operand", sx.positive_definite),)

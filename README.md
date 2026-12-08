@@ -125,7 +125,7 @@ in `pip install "structax[torch]"`; the extras are `torch`, `flax`, `equinox` an
 |---|---|---|
 | `diag(d) + low_rank(U)` | Woodbury and the matrix determinant lemma on one small Cholesky | [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) |
 | `kron(A, B) + low_rank(u)` | Woodbury around a Kronecker product, factoring only the factors and the core | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
-| `block_tridiagonal(lower, diagonal)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
+| `block_tridiagonal(diagonal, lower)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
 | `lti_ssm(...)`, `causal_ssm(a, b, c, d)` | Scans and FFTs for a state-space layer and its inverse | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
 | `kron_sum(A, A)` | Bartels–Stewart on one Schur form of A, or ADI | [Lyapunov equations](https://nkiyohara.github.io/structax/latest/examples/lyapunov/) |
 | `kron_sum(T, T)`, `static_sparse(...)` | A sine transform, or sparse Cholesky after a fill-reducing ordering | [Poisson equation](https://nkiyohara.github.io/structax/latest/examples/poisson/) |

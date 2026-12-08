@@ -280,11 +280,22 @@ class Space:
     """The selected parameters of a PyTorch module in flat coordinates."""
 
     vector: Tensor
-    _snapshot: _ModuleSnapshot
-    _names: tuple[str, ...]
-    _coordinates: _Coordinates
-    _frozen_names: tuple[str, ...]
-    _frozen: tuple[Tensor, ...]
+    _snapshot: _ModuleSnapshot = field(init=False, repr=False)
+    _names: tuple[str, ...] = field(init=False, repr=False)
+    _coordinates: _Coordinates = field(init=False, repr=False)
+    _frozen_names: tuple[str, ...] = field(init=False, repr=False)
+    _frozen: tuple[Tensor, ...] = field(init=False, repr=False)
+
+    @classmethod
+    def _create(cls, vector, snapshot, names, coordinates, frozen_names, frozen):
+        result = object.__new__(cls)
+        object.__setattr__(result, "vector", vector)
+        object.__setattr__(result, "_snapshot", snapshot)
+        object.__setattr__(result, "_names", names)
+        object.__setattr__(result, "_coordinates", coordinates)
+        object.__setattr__(result, "_frozen_names", frozen_names)
+        object.__setattr__(result, "_frozen", frozen)
+        return result
 
     @property
     def size(self) -> int:
@@ -359,7 +370,7 @@ def space(
         example = next(iter(frozen.values()), None)
         dtype = example.dtype if _inexact(example) else torch.get_default_dtype()
         vector = torch.empty(0, dtype=dtype, device=getattr(example, "device", None))
-    return Space(
+    return Space._create(
         vector,
         _ModuleSnapshot.of(model, state.values(), resource_copies),
         tuple(parameters),

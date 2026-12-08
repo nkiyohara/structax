@@ -162,7 +162,7 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
         reference = _block_matrix(np.diag(d), np.tril(matrix))
     elif case == "stack":
         blocks = np.stack((matrix, matrix.T * 2))
-        operator = sx.stack(sx.dense, array(blocks))
+        operator = sx.direct_sum(sx.dense, array(blocks))
         reference = _block_matrix(*blocks)
     else:
         is_cg = case == "sparse_cg"

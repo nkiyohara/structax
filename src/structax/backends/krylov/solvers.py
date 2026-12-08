@@ -18,7 +18,7 @@ class _BatchedCG(NamedTuple):
     solving: Any
     iterations: Any
     diagonal: Any
-    offdiagonal: Any
+    off_diagonal: Any
     status: Any
 
 
@@ -37,7 +37,7 @@ class _LanczosColumns(NamedTuple):
     vector: Any
     basis: Any
     diagonal: Any
-    offdiagonal: Any
+    off_diagonal: Any
     active: Any
     status: Any
 
@@ -114,9 +114,9 @@ class Solvers(Recurrence):
         ok = self.zeros((), b, xp.int32)
         iterations = self.zeros((width,), b, xp.int32)
         diagonal = self.zeros((steps, tracked), real)
-        offdiagonal = self.zeros((max(0, steps - 1), tracked), real)
+        off_diagonal = self.zeros((max(0, steps - 1), tracked), real)
         if not n or not width:
-            return b, iterations == 0, iterations, diagonal + 1, offdiagonal, ok
+            return b, iterations == 0, iterations, diagonal + 1, off_diagonal, ok
 
         indices = xp.arange(width, device=getattr(b, "device", None))
         probes = (indices >= start) & (steps > 0)
@@ -146,7 +146,7 @@ class Solvers(Recurrence):
             value = xp.where(advance, s.value + alpha * direction, s.value)
             residual = xp.where(valid, s.residual - alpha * image, s.residual)
             inverse_alpha = xp.where(valid, m_scale / self.unit(alpha), 0)
-            diagonal, off = s.diagonal, s.offdiagonal
+            diagonal, off = s.diagonal, s.off_diagonal
             if steps and tracked:
                 # Write the current diagonal and the preceding off-diagonal. Unused
                 # rows are disconnected positive pivots and carry zero quadrature weight.
@@ -205,7 +205,7 @@ class Solvers(Recurrence):
             solving,
             iterations,
             diagonal + 1,
-            offdiagonal,
+            off_diagonal,
             ok,
         )
         s = self.while_loop(
@@ -216,7 +216,7 @@ class Solvers(Recurrence):
         status = xp.maximum(s.status, final_status)
         error = self.lengths((b - image) / scale)
         converged = xp.isfinite(error) & (error <= threshold) & (status == 0)
-        return x, converged, s.iterations, s.diagonal, s.offdiagonal, status
+        return x, converged, s.iterations, s.diagonal, s.off_diagonal, status
 
     def cg_lanczos(
         self,
@@ -369,7 +369,7 @@ class Solvers(Recurrence):
             converged,
             cg.iterations,
             lanczos.diagonal,
-            lanczos.offdiagonal[:-1],
+            lanczos.off_diagonal[:-1],
             status,
             xp.max(lanczos.status),
             ok,
@@ -929,7 +929,7 @@ class Solvers(Recurrence):
         atol,
         max_iterations,
         restart=30,
-        m_max=30,
+        history_size=30,
     ):
         """Residual shift with the tolerance measured against the original RHS."""
         xp = self.xp
@@ -967,7 +967,7 @@ class Solvers(Recurrence):
                     action,
                     residual,
                     precondition,
-                    m_max=m_max if solver == "flexible_cg" else 1,
+                    history_size=history_size if solver == "flexible_cg" else 1,
                     **options,
                 )
             elif solver == "bicgstab":
@@ -1125,10 +1125,12 @@ class Solvers(Recurrence):
 
         return self.columns(column, b, b.shape[0])
 
-    def flexible_cg(self, action, b, precondition=None, *, rtol, atol, max_iterations, m_max):
+    def flexible_cg(
+        self, action, b, precondition=None, *, rtol, atol, max_iterations, history_size
+    ):
         """Truncated flexible conjugate directions; saved directions have unit A norm."""
         xp = self.xp
-        width = min(m_max, max(1, max_iterations), max(1, b.shape[0]))
+        width = min(history_size, max(1, max_iterations), max(1, b.shape[0]))
 
         def column(rhs):
             zero = self.zeros((), rhs, xp.int32)

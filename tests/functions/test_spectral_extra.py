@@ -312,7 +312,7 @@ def test_det_poly_thin_repeated_spectrum_and_structured_direct_sums():
         structured(det_poly(gram, 7), limits=small).unwrap(), _minors(v @ v.T, 7)
     )
     entries = np.array([[2.0, 3.0], [5.0, 7.0]])
-    stack = sx.stack(sx.diag, entries)
+    stack = sx.direct_sum(sx.diag, entries)
     combined = sx.block_diag(gram, stack)
     dense = scipy.linalg.block_diag(v @ v.T, np.diag(entries.ravel()))
     np.testing.assert_allclose(

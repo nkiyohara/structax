@@ -318,7 +318,7 @@ class SparseInverseBlock(Query):
 
 
 def sparse_inverse_block(
-    left: StaticSparse, a: Operator, right: StaticSparse | None = None, *, rows, cols
+    a: Operator, left: StaticSparse, right: StaticSparse | None = None, *, rows, cols
 ) -> SparseInverseBlock:
     """Ask for a block of B A⁻¹ Cᴴ, with C = B by default."""
     right = left if right is None else right

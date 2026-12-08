@@ -328,7 +328,7 @@ def shared_lanczos(a: Operator, queries):
         projection = k.lanczos_tridiagonal(
             operator_product(a, q.method), probes, steps=min(n, q.method.steps)
         )
-        nodes, weights = k.gauss_quadrature(projection.diagonal, projection.offdiagonal)
+        nodes, weights = k.gauss_quadrature(projection.diagonal, projection.off_diagonal)
         valid = k.all(k.isfinite(nodes) & (nodes > 0))
         samples = n * k.sum(weights * k.log(k.where(nodes > 0, nodes, float("nan"))), axis=0)
     else:

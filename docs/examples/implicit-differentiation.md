@@ -208,7 +208,7 @@ differentiated, so the cost of a gradient does not grow with the number of Newto
 
 ## Entropic optimal transport
 
-`structax.implicit.root` does the same for a system of equations. Entropic optimal
+`structax.implicit.find_root` does the same for a system of equations. Entropic optimal
 transport between marginals a and b with cost C and regularization ε has the plan
 Πᵢⱼ = exp((αᵢ + βⱼ − Cᵢⱼ)/ε), where the duals α and β make the marginals of Π equal a
 and b (Cuturi, 2013). Fixing the last entry of β to zero removes the one redundant
@@ -228,7 +228,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as sx
-from structax.implicit import root
+from structax.implicit import find_root
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -259,7 +259,7 @@ def jacobian(dual, cost):
 def plan(cost):
     limits = sx.Limits(form=(m + n - 1) ** 2)
     start = jnp.zeros(m + n - 1)
-    dual = root(residual, start, cost, jacobian=jacobian, atol=1e-13, limits=limits)
+    dual = find_root(residual, start, cost, jacobian=jacobian, atol=1e-13, limits=limits)
     return transport(dual.value, cost)
 
 
@@ -294,7 +294,7 @@ transport cost 0.0916, its derivative -0.0755
 The Jacobian can be any operator Structax can solve with. In a time-stepping problem,
 where each step couples only to the one before it, return it as
 `sx.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be structured, such as
-`diag + low_rank` or `kron`, and `implicit.root` then solves with it without forming
+`diag + low_rank` or `kron`, and `implicit.find_root` then solves with it without forming
 it ([Operators and queries](../guide/operators-and-queries.md#a-block-bidiagonal-operator-with-structured-blocks)).
 
 ## References

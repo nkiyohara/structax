@@ -53,7 +53,7 @@ def system(complex_values=False):
 
 def method(kind, **kwargs):
     if kind is Chebyshev:
-        kwargs.update(low=1.0, high=7.0)
+        kwargs.update(bounds=(1.0, 7.0))
     return kind(rtol=1e-10, max_iterations=100, preconditioner=None, **kwargs)
 
 
@@ -131,7 +131,7 @@ def test_chebyshev_invalid_runtime_bounds(backend, bounds):
     _, convert = backend
     a, b = system()
     m = Chebyshev(
-        low=convert(np.asarray(bounds[0])), high=convert(np.asarray(bounds[1])), preconditioner=None
+        preconditioner=None, bounds=(convert(np.asarray(bounds[0])), convert(np.asarray(bounds[1])))
     )
     answer = sx.compute(query(convert(a), convert(b), m))
     assert int(answer.status) == sx.Status.VIOLATED
@@ -243,7 +243,7 @@ def test_nonlinear_preconditioner_kernel(backend, solver):
         atol=0.0,
         max_iterations=30,
         restart=4,
-        m_max=4,
+        history_size=4,
     )
     assert bool(done) and int(status) == 0
     np.testing.assert_allclose(value, np.linalg.solve(*system()), atol=1e-9)
@@ -315,9 +315,9 @@ def test_block_nonfinite_column_isolation(backend, kind):
 
 def test_chebyshev_runtime_bounds_reuse_one_jit_plan():
     a, b = map(jnp.asarray, system())
-    m = Chebyshev(low=jnp.array(1.0), high=jnp.array(7.0), preconditioner=None)
+    m = Chebyshev(preconditioner=None, bounds=(jnp.array(1.0), jnp.array(7.0)))
     plan = sx.plan(query(a, b, m))
-    run = jax.jit(lambda lo, hi: plan(query(a, b, replace(m, low=lo, high=hi))))
+    run = jax.jit(lambda lo, hi: plan(query(a, b, replace(m, bounds=(lo, hi)))))
     assert run(jnp.array(1.0), jnp.array(7.0)).ok
     assert int(run(jnp.array(-1.0), jnp.array(7.0)).status) == sx.Status.VIOLATED
 

@@ -524,7 +524,7 @@ def select_tiled_kernel(a: _SelectedKernel):
     """Expose the point kernel on its selected row and column grids."""
     selected = a._representation()
     if selected.dtype != a.dtype:
-        selected = identity(selected.shape[0], a.dtype) @ selected
+        selected = identity(selected.shape[0], dtype=a.dtype) @ selected
     yield assume(selected, *a.properties)
 
 

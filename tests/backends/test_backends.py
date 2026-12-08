@@ -38,7 +38,9 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     rhs = rng.normal(size=count * n)
 
     def queries(o, d, b):
-        blocks = sx.stack(lambda a, v: sx.banded((a, v, a), (-1, 0, 1), sx.positive_definite), o, d)
+        blocks = sx.direct_sum(
+            lambda a, v: sx.banded((a, v, a), (-1, 0, 1), sx.positive_definite), o, d
+        )
         return sx.solve(blocks, b), sx.logdet(blocks)
 
     with jax.enable_x64():

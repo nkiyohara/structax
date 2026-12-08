@@ -135,7 +135,7 @@ def test_global_cutoff(backend, structure):
     elif structure == "direct_sum":
         op, matrix = sx.block_diag(*operators), block_diag(*arrays)
     else:
-        op, matrix = sx.stack(sx.dense, backend(np.stack(arrays))), block_diag(*arrays)
+        op, matrix = sx.direct_sum(sx.dense, backend(np.stack(arrays))), block_diag(*arrays)
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2)
     cutoff = 0.02
     query = sx.lstsq(op, backend(rhs), rtol=cutoff)
@@ -364,7 +364,7 @@ def test_global_cutoff_rotated_complex(backend, structure, wide):
         op = sx.block_diag(*(sx.dense(backend(a)) for a in arrays))
         matrix = block_diag(*arrays)
     else:
-        op = sx.stack(sx.dense, backend(np.stack(arrays)))
+        op = sx.direct_sum(sx.dense, backend(np.stack(arrays)))
         matrix = block_diag(*arrays)
     cutoff = 0.02
     rhs = np.arange(matrix.shape[0] * 2).reshape(-1, 2) * (1 + 0.3j)

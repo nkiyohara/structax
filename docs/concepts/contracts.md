@@ -101,3 +101,19 @@ for examples.
 Every rule behind these contracts states an identity, and each one cites a Lean 4
 theorem: see [Lean proofs](lean-proofs.md) and the full
 [table of rules and theorems](rules-and-theorems.md).
+
+Public condition queries distinguish exact answers from estimates.
+`cond(A, ord=2)` uses exact singular values; `cond(A, method=sx.HagerHigham())`
+requests a deterministic 1-norm estimate, named in the plan. Exact 1-norm
+queries are available for supported structures; other structures receive a
+planning refusal suggesting the estimator.
+
+`sx.unwrap(tree)` checks every nested `Result`, including Results inside another
+Result's value, and preserves ordinary leaves. `Result.unwrap()` checks only that
+Result. Concrete failures raise `NumericalError`, with `status` and `diagnostics`;
+all library planning and numerical errors derive from `StructaxError`.
+
+`sx.direct_sum(fn, *arrays)` builds one operator coupling its blocks as a direct
+sum. `sx.batch(fn, *arrays, ndims=1)` builds independent leading batches of queries.
+Both callbacks receive shape-only slices and must arrange them without reading or
+computing their values. Persistence functions consistently take `(object, path)`.

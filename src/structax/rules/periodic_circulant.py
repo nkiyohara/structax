@@ -11,10 +11,10 @@ from ..operators import (
     Sum,
     circulant,
     dense,
+    direct_sum,
     fourier,
     identity,
     same,
-    stack,
 )
 from ..operators.builders import permutation_from_bijection
 from ..queries import SLogDet, slogdet
@@ -112,13 +112,13 @@ def blockwise_periodic_gram(a: Sum):
 
     def block(v, s=shift, w=weight):
         left = dense(v)
-        return Sum((s, w), (identity(d, unit.dtype), left @ left.H))
+        return Sum((s, w), (identity(d, dtype=unit.dtype), left @ left.H))
 
     if hasattr(shift, "dtype") or hasattr(weight, "dtype"):
         ones = kernels.ones((m,), dtype=unit.dtype, like=spectrum)
-        blocks = stack(block, grouped[:, :, None], shift * ones, weight * ones)
+        blocks = direct_sum(block, grouped[:, :, None], shift * ones, weight * ones)
     else:
-        blocks = stack(block, grouped[:, :, None])
+        blocks = direct_sum(block, grouped[:, :, None])
     modes = kernels.reshape(kernels.arange(n=m * d), shape=(d, m)).T
     permutation = permutation_from_bijection(kernels.reshape(modes, shape=(m * d,)))
     basis = fourier(m * d).H @ permutation.H

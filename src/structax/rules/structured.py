@@ -39,12 +39,12 @@ from ..operators import (
     Toeplitz,
     ToeplitzLevinson,
     diag,
+    direct_sum,
     fourier,
     identity,
     inv,
     same,
     sine,
-    stack,
 )
 from ..properties import assume, hermitian, positive_definite, unitary
 from ..queries import (
@@ -162,8 +162,8 @@ def diagonalize_tridiagonal_toeplitz(a: Toeplitz) -> Operator:
 
 def _sine_values(a):
     k = kernels.astype(kernels.arange(n=a.n), dtype=a.dtype) + 1
-    offdiagonal = a.column[1] if int(a.column.shape[0]) > 1 else 0
-    return a.column[0] + 2 * offdiagonal * kernels.cos(k * (pi / (int(a.n) + 1)))
+    off_diagonal = a.column[1] if int(a.column.shape[0]) > 1 else 0
+    return a.column[0] + 2 * off_diagonal * kernels.cos(k * (pi / (int(a.n) + 1)))
 
 
 @factorization(
@@ -454,11 +454,11 @@ def logdet_toeplitz(a: ToeplitzLevinson) -> Array:
 def _stack_part(blocks, shape, position):
     part = shape.parts(blocks.block())[position]
     if isinstance(part, Identity):
-        return identity(blocks.count * part.n, part.dtype)
+        return identity(blocks.count * part.n, dtype=part.dtype)
     arrays = blocks.arrays()
     if not arrays:
         return Stack(part, blocks.count)
-    return stack(lambda *slices: shape.parts(blocks.block(slices))[position], *arrays)
+    return direct_sum(lambda *slices: shape.parts(blocks.block(slices))[position], *arrays)
 
 
 @factorization(
@@ -504,7 +504,7 @@ def _block_query(query):
     )
 
 
-# The stack map reduces child statuses across RHS columns.
+# The direct_sum map reduces child statuses across RHS columns.
 @reduction(Query, batchable=False, where=_block_query, proof="Structax.Structured.blockwise")
 def blockwise(query: Query) -> Any:
     """A query on a direct sum of blocks is the same query on each block, combined: a

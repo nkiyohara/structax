@@ -35,7 +35,7 @@ class BatchedCG(NamedTuple):
     converged: Array
     iterations: Array
     diagonal: Array
-    offdiagonal: Array
+    off_diagonal: Array
 
 
 def _batched_cg_regions(action, b, precondition=None, *, max_iterations, steps, **options):
@@ -233,7 +233,7 @@ class CGLanczos(NamedTuple):
     converged: Array
     iterations: Array
     diagonal: Array
-    offdiagonal: Array
+    off_diagonal: Array
     solve_status: Array
     probe_status: Array
 
@@ -701,10 +701,10 @@ def lobpcg(
 
 class Tridiagonal(NamedTuple):
     """The Lanczos tridiagonal matrices of several starting vectors, one per column:
-    `diagonal` of shape (steps, m) and `offdiagonal` of shape (steps − 1, m)."""
+    `diagonal` of shape (steps, m) and `off_diagonal` of shape (steps − 1, m)."""
 
     diagonal: Array
-    offdiagonal: Array
+    off_diagonal: Array
 
 
 def _tridiagonal_types(action, starts, *, steps):
@@ -890,7 +890,8 @@ def _iterative_flops(action, b, x0, low, high, precondition=None, **options):
 
 def _iterative_memory(action, b, x0, low, high, precondition=None, **options):
     width = min(
-        b.shape[0], max(options.get("restart", 30), options.get("m_max", 30)) * prod(b.shape[1:])
+        b.shape[0],
+        max(options.get("restart", 30), options.get("history_size", 30)) * prod(b.shape[1:]),
     )
     if options.get("solver") == "block_cg":
         width = b.shape[0]
@@ -919,7 +920,7 @@ def iterative_solve(
     atol,
     max_iterations,
     restart=30,
-    m_max=30,
+    history_size=30,
 ):
     """Warm-start Krylov iteration; x0 and polynomial bounds are runtime operands."""
 

@@ -76,28 +76,28 @@ def eigh(a: Array) -> tuple[Array, Array]:
     reading the lower triangle only."""
 
 
-def _quadrature_types(diagonal, offdiagonal):
+def _quadrature_types(diagonal, off_diagonal):
     if len(diagonal.shape) != 2 or int(diagonal.shape[0]) < 1:
         raise ValueError("Gauss quadrature needs at least one diagonal entry per column")
     steps, count = diagonal.shape
-    if offdiagonal.shape != (steps - 1, count):
-        raise ValueError("The offdiagonal needs one fewer entry in each column")
-    dtype = real_inexact(diagonal, offdiagonal)
+    if off_diagonal.shape != (steps - 1, count):
+        raise ValueError("The off_diagonal needs one fewer entry in each column")
+    dtype = real_inexact(diagonal, off_diagonal)
     return (diagonal.shape, dtype), (diagonal.shape, dtype)
 
 
-def _quadrature_memory(diagonal, offdiagonal):
+def _quadrature_memory(diagonal, off_diagonal):
     steps, count = diagonal.shape
     return 2 * steps * count + (3 * steps**2 + 2 * steps if int(count) else 0)
 
 
 @kernel(
     result=_quadrature_types,
-    flops=lambda diagonal, offdiagonal: 9 * diagonal.shape[0] ** 3 * diagonal.shape[1],
+    flops=lambda diagonal, off_diagonal: 9 * diagonal.shape[0] ** 3 * diagonal.shape[1],
     memory=_quadrature_memory,
     kind="factorization",
 )
-def gauss_quadrature(diagonal: Array, offdiagonal: Array) -> tuple[Array, Array]:
+def gauss_quadrature(diagonal: Array, off_diagonal: Array) -> tuple[Array, Array]:
     """Nodes and weights of the Gauss quadrature of each column's Jacobi matrix: the
     eigenvalues of the symmetric tridiagonal matrix and the squared first components of
     its unit eigenvectors. G. H. Golub and J. H. Welsch, Math. Comp. 23 (1969)."""

@@ -47,7 +47,7 @@ diag[0] += np.linalg.inv(P0) - Qi
 diag[-1] -= A.T @ Qi @ A
 diag = (diag + diag.transpose(0, 2, 1)) / 2  # symmetric to the last bit, as promised
 lower = np.repeat((-Qi @ A)[None], n - 1, axis=0)
-J = sx.block_tridiagonal(lower, diag, None, sx.positive_definite)
+J = sx.block_tridiagonal(diag, lower, sx.positive_definite, upper=None)
 b = (y @ Ri @ H).reshape(-1)
 key = jax.random.key(1)
 
@@ -165,7 +165,9 @@ def log_likelihood(q):
     diag = jnp.tile((jnp.eye(d) + A.T @ A) / q + H.T @ H / r, (n, 1, 1))
     diag = diag.at[0].add(jnp.eye(d) - jnp.eye(d) / q).at[-1].add(-A.T @ A / q)
     diag = (diag + diag.transpose(0, 2, 1)) / 2
-    J = sx.block_tridiagonal(jnp.tile(-A / q, (n - 1, 1, 1)), diag, None, sx.positive_definite)
+    J = sx.block_tridiagonal(
+        diag, jnp.tile(-A / q, (n - 1, 1, 1)), sx.positive_definite, upper=None
+    )
     b = (y @ H).reshape(-1) / r
     x, logdet = sx.compute((sx.solve(J, b), sx.logdet(J)))
     quadratic = jnp.sum(y**2) / r - b @ x.value

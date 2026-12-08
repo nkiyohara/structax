@@ -14,7 +14,7 @@ import scipy.linalg as sla
 from support.cases import representative_cases
 
 import structax as sx
-from structax.operators import banded, circulant, fourier, sine, stack, toeplitz
+from structax.operators import banded, circulant, direct_sum, fourier, sine, toeplitz
 
 jax.config.update("jax_enable_x64", True)
 
@@ -113,8 +113,8 @@ def operators():
             np.kron(a, sla.toeplitz(np.r_[4.0, -1.0, np.zeros(n - 2)]))
             + np.kron(c, sla.toeplitz(np.r_[1.0, 0.5, np.zeros(n - 2)])),
         ),
-        "stack": lambda: (
-            stack(lambda block: sx.dense(block, sx.positive_definite), blocks),
+        "direct_sum": lambda: (
+            direct_sum(lambda block: sx.dense(block, sx.positive_definite), blocks),
             sla.block_diag(*blocks),
         ),
     }
@@ -130,7 +130,7 @@ CASES = [
     "general banded",
     "Kronecker sum over circulants",
     "Kronecker sum over a sine axis",
-    "stack",
+    "direct_sum",
 ]
 
 DEFINITE = [
@@ -139,7 +139,7 @@ DEFINITE = [
     "tridiagonal Toeplitz",
     "banded",
     "Kronecker sum over circulants",
-    "stack",
+    "direct_sum",
 ]
 
 

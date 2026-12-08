@@ -76,20 +76,20 @@ class Coordinates:
         return self.tree.unflatten(leaves)
 
 
-def batch_solve(solve, x0, args, batch_ndim, in_axes):
+def batch_solve(solve, x0, args, ndims, in_axes):
     """Map independent solves; parameter axes are explicit, never guessed."""
-    batch_ndim = index(batch_ndim)
-    if batch_ndim < 0:
-        raise ValueError("batch_ndim must be nonnegative")
-    if not batch_ndim:
+    ndims = index(ndims)
+    if ndims < 0:
+        raise ValueError("ndims must be nonnegative")
+    if not ndims:
         if in_axes is not None:
-            raise ValueError("in_axes requires batch_ndim > 0")
+            raise ValueError("in_axes requires ndims > 0")
         return solve(x0, *args)
     leaves = jax.tree.leaves(x0)
-    if not leaves or any(getattr(x, "ndim", 0) < batch_ndim for x in leaves):
-        raise ValueError("every state leaf needs batch_ndim leading axes")
-    shape = tuple(leaves[0].shape[:batch_ndim])
-    if any(tuple(x.shape[:batch_ndim]) != shape for x in leaves):
+    if not leaves or any(getattr(x, "ndim", 0) < ndims for x in leaves):
+        raise ValueError("every state leaf needs ndims leading axes")
+    shape = tuple(leaves[0].shape[:ndims])
+    if any(tuple(x.shape[:ndims]) != shape for x in leaves):
         raise ValueError("state leaves must have identical leading batch shapes")
     count = prod(shape)
     if not count:
@@ -99,9 +99,9 @@ def batch_solve(solve, x0, args, batch_ndim, in_axes):
         raise ValueError("in_axes must be None, 0, or one None/0 per positional argument")
 
     def collapse(x):
-        if tuple(x.shape[:batch_ndim]) != shape:
+        if tuple(x.shape[:ndims]) != shape:
             raise ValueError("mapped argument leaves must match the leading batch shape")
-        return x.reshape((count, *x.shape[batch_ndim:]))
+        return x.reshape((count, *x.shape[ndims:]))
 
     initial = jax.tree.map(collapse, x0)
     params = tuple(

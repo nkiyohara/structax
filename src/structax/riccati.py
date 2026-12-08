@@ -11,7 +11,7 @@ from array_api_compat import array_namespace, is_torch_array
 
 import structax as sx
 from structax.backends import backend_of, canonical_dtype
-from structax.implicit import root
+from structax.implicit import find_root
 
 
 def adjoint(x):
@@ -28,8 +28,8 @@ def equation_operator(closed, discrete):
     return sx.kron_sum(axis.H, axis.T)
 
 
-def checked_solve(a, b, limits):
-    return sx.compute(sx.solve(sx.dense(a, sx.positive_definite), b), limits=limits)
+def checked_solve(a, b, limits, rules):
+    return sx.compute(sx.solve(sx.dense(a, sx.positive_definite), b), limits=limits, rules=rules)
 
 
 def _stop(x):
@@ -93,6 +93,7 @@ def _solve(
     limits,
     derivative_method,
     derivative_rtol,
+    rules,
 ):
     if not isfinite(atol) or atol < 0:
         raise ValueError("atol must be finite and nonnegative")
@@ -117,11 +118,12 @@ def _solve(
         raise ValueError("x0 must have the shape of a")
     # Limits govern the constituent plans. No n² by n² coefficient is materialized.
     limits = sx.Limits(form=0) if limits is None else limits
+    rules = sx.rules.default_rules if rules is None else rules
 
     def feedback(x, a, b, r):
         if discrete:
-            return checked_solve(r + adjoint(b) @ x @ b, adjoint(b) @ x @ a, limits).value
-        return checked_solve(r, adjoint(b) @ x, limits).value
+            return checked_solve(r + adjoint(b) @ x @ b, adjoint(b) @ x @ a, limits, rules).value
+        return checked_solve(r, adjoint(b) @ x, limits, rules).value
 
     def residual(flat, a, b, q, r):
         x = flat.reshape(n, n)
@@ -143,7 +145,7 @@ def _solve(
     initial_stability, _ = stability_status(initial_closed, discrete, stability_margin)
     initial_status = xp.maximum(initial_status, initial_stability)
     initial = xp.where(initial_status == 0, x0, _scalar(xp, float("nan"), x0))
-    answer = root(
+    answer = find_root(
         residual,
         initial.reshape(-1),
         a,
@@ -154,6 +156,7 @@ def _solve(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        rules=rules,
         atol=atol,
         max_iterations=max_iterations,
     )
@@ -174,7 +177,7 @@ def _solve(
     diagnostics = replace(
         answer.diagnostics,
         residual_norm=xp.where(answer.ok, norm, answer.diagnostics.residual_norm),
-        error_indicator=gap,
+        stability_margin=gap,
         origin="dare" if discrete else "care",
     )
     return sx.Result(value, status, diagnostics)
@@ -193,6 +196,7 @@ def care(
     limits=None,
     derivative_method=None,
     derivative_rtol=None,
+    rules=None,
 ) -> sx.Result:
     """Solve AᴴX + XA − XBR⁻¹BᴴX + Q = 0 by damped Newton–Kleinman.
 
@@ -203,11 +207,11 @@ def care(
     JAX jit/jvp/grad and PyTorch autograd use implicit first derivatives, holding
     the initial iterate fixed. Directions must preserve the Hermitian promises.
     ``derivative_method`` and ``derivative_rtol`` select the implicit linear
-    solves as in :func:`structax.implicit.root`; Newton corrections remain direct.
+    solves as in :func:`structax.implicit.find_root`; Newton corrections remain direct.
 
     Success checks the original absolute Frobenius residual against ``atol`` and
     the closed-loop spectrum against ``stability_margin`` plus rounding tolerance.
-    Diagnostics ``error_indicator`` is the stability gap (positive is stable).
+    Diagnostics ``stability_margin`` is the stability gap (positive is stable).
     ``limits`` applies to the constituent linear solves, not total iteration cost.
     """
     return _solve(
@@ -223,6 +227,7 @@ def care(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        rules=rules,
     )
 
 
@@ -239,6 +244,7 @@ def dare(
     limits=None,
     derivative_method=None,
     derivative_rtol=None,
+    rules=None,
 ) -> sx.Result:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
@@ -260,6 +266,7 @@ def dare(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        rules=rules,
     )
 
 

@@ -34,7 +34,7 @@ def _operator_tree():
         max_nnz=9,
     ).H
     semiseparable = sx.semiseparable(d, a[:, :1], a[:, 1:], chunk_size=2)
-    block_banded = sx.block_tridiagonal(a[None], np.stack([a, a]), a.conj().T[None])
+    block_banded = sx.block_tridiagonal(np.stack([a, a]), a[None], upper=a.conj().T[None])
     core = np.reshape(a, (1, 2, 2, 1))
     return sx.block_diag(
         sx.assume(x.H, sx.invertible),
@@ -74,7 +74,7 @@ def test_operator_tree_preserves_structure_and_arrays(tmp_path, target):
     with use_backend("numpy"):
         original = _operator_tree()
         expected_structure, expected = split(original)
-        save_operator(path, original)
+        save_operator(original, path)
     precision = jax.enable_x64() if target == "jax" else nullcontext()
     with precision, use_backend(target):
         restored = load_operator(path, backend=target)
@@ -101,7 +101,7 @@ def test_custom_properties_and_python_complex_weights(tmp_path):
     with use_backend("numpy"):
         original = sx.assume(sx.dense(a) + (3 + 0.125j) * sx.diag(a.diagonal()), prop)
         path = tmp_path / "operator.npz"
-        save_operator(path, original)
+        save_operator(original, path)
         restored = load_operator(path, backend="numpy")
         assert restored.properties == original.properties
         assert restored.weights == original.weights
@@ -120,7 +120,7 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
         operator = sx.banded(bands, (-2, 0, 1))
         factor = sx.factor(operator, rules=rules, limits=limits)
         assert factor.ok and isinstance(factor.form.factors[0], BandedQ)
-        save_operator(path, factor)
+        save_operator(factor, path)
         restored = load_operator(path, backend="numpy")
         assert restored.status == factor.status
         np.testing.assert_array_equal(restored.form.matvec(rhs), factor.form.matvec(rhs))
@@ -134,7 +134,7 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
 
 def test_jax_x64_is_required_to_load_wide_arrays(tmp_path):
     path = tmp_path / "operator.npz"
-    save_operator(path, sx.dense(np.eye(2, dtype=np.float64)))
+    save_operator(sx.dense(np.eye(2, dtype=np.float64)), path)
     with jax.enable_x64(False):
         with pytest.raises(sx.Unsupported, match="enable JAX x64"):
             load_operator(path)
@@ -144,14 +144,14 @@ def test_jax_x64_is_required_to_load_wide_arrays(tmp_path):
 def test_opaque_actions_are_refused_without_replacing_checkpoint(tmp_path, kind):
     path = tmp_path / "operator.npz"
     a = np.array([3.0, 4.0])
-    save_operator(path, sx.diag(a))
+    save_operator(sx.diag(a), path)
     before = path.read_bytes()
     if kind == "Linear":
         opaque = sx.linear(lambda x: a * x, (2, 2), a.dtype)
     else:
         opaque = sx.tiled_kernel(lambda x, y: x[:, None] * y[None, :], a)
     with pytest.raises(sx.Unsupported, match=f"Cannot checkpoint {kind}.*rebuild"):
-        save_operator(path, opaque)
+        save_operator(opaque, path)
     assert path.read_bytes() == before
 
 
@@ -159,7 +159,7 @@ def test_opaque_actions_are_refused_without_replacing_checkpoint(tmp_path, kind)
 def test_unsafe_or_unknown_checkpoints_are_refused(tmp_path, bad):
     path = tmp_path / "invalid.npz"
     diagonal = sx.diag(np.array([2, 3], dtype=np.float32))
-    save_operator(path, sx.Factored(diagonal, diagonal, np.int32(sx.Status.OK)))
+    save_operator(sx.Factored(diagonal, diagonal, np.int32(sx.Status.OK)), path)
     with np.load(path, allow_pickle=False) as archive:
         entries = dict(archive)
     manifest = json.loads(entries["manifest"].tobytes())
@@ -196,7 +196,7 @@ def test_summaries_are_value_independent_and_compare_across_backends(tmp_path):
         planned = sx.plan(query(a, b), limits=sx.Limits(form=0))
         summary = plan_summary(planned)
         assert plan_summary(sx.plan(query(2 * a, -b), limits=planned.limits)) == summary
-        save_plan_metadata(path, planned)
+        save_plan_metadata(planned, path)
         assert json.loads(path.read_text()) == summary
         assert (
             plan_summary(sx.plan(query(a, b), check=False))["fingerprint"] != summary["fingerprint"]
@@ -229,7 +229,7 @@ def test_imported_lineax_function_plan_summary_and_export(tmp_path):
     operator_record = summary["queries"]["record"][1]["operator"]["record"][1]
     assert operator_record["function"] == {"callable": "structax.interop.lineax._LineaxAction"}
     path = tmp_path / "lineax-plan.json"
-    save_plan_metadata(path, planned)
+    save_plan_metadata(planned, path)
     assert json.loads(path.read_text()) == summary
 
 
@@ -237,7 +237,7 @@ def test_jax_export_after_loading_operator(tmp_path):
     export = pytest.importorskip("jax.export")
     pytest.importorskip("flatbuffers")
     path = tmp_path / "diagonal.npz"
-    save_operator(path, sx.diag(np.array([2, 4], dtype=np.float32)))
+    save_operator(sx.diag(np.array([2, 4], dtype=np.float32)), path)
     operator = load_operator(path)
     rhs = jnp.array([2, -3], dtype=jnp.float32)
     plan = sx.plan(sx.solve(operator, rhs))
@@ -260,7 +260,7 @@ def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     torch = pytest.importorskip("torch")
     checkpoint, weights_path = tmp_path / "operator.npz", tmp_path / "weights.pt"
     matrix = torch.tensor([[4, 1j], [-1j, 3]], dtype=torch.complex128, requires_grad=True)
-    save_operator(checkpoint, sx.dense(matrix, sx.positive_definite).H)
+    save_operator(sx.dense(matrix, sx.positive_definite).H, checkpoint)
     operator = load_operator(checkpoint, backend="torch")
     rhs = torch.tensor([2j, 4], dtype=torch.complex128)
     query = sx.solve(operator, rhs)
@@ -317,7 +317,7 @@ def test_wave5_cross_lane_serialization_and_numpy_execution(tmp_path):
         rhs = np.array([1.0, -0.5, 0.25, 2.0])
         for idx, op in enumerate((cauchy, hodlr_op, hss_op, semi)):
             path = tmp_path / f"wave5_{idx}.npz"
-            sx.save_operator(path, op)
+            sx.save_operator(op, path)
             restored = sx.load_operator(path, backend="numpy")
             res = sx.compute(sx.solve(restored, rhs), limits=sx.Limits(form=0))
             assert res.ok
@@ -370,7 +370,7 @@ def test_new_operator_record_is_discovered_without_registration(tmp_path, monkey
     monkeypatch.setattr(StoredScale, "__module__", "structax.testing")
     path = tmp_path / "scale.npz"
     operator = StoredScale(np.array([3.0], dtype=np.float32))
-    save_operator(path, operator)
+    save_operator(operator, path)
     restored = load_operator(path, backend="numpy")
     assert type(restored) is StoredScale
     np.testing.assert_array_equal(restored.values, operator.values)
@@ -384,7 +384,7 @@ def test_duplicate_operator_record_names_fail_clearly(monkeypatch, tmp_path):
 
     monkeypatch.setattr(Dense, "__module__", "structax.testing")
     with pytest.raises(ValueError, match="Duplicate checkpoint record name 'Dense'"):
-        save_operator(tmp_path / "duplicate.npz", sx.diag(np.ones(2)))
+        save_operator(sx.diag(np.ones(2)), tmp_path / "duplicate.npz")
 
 
 def test_plan_disk_cache_roundtrip_without_search(tmp_path, monkeypatch):

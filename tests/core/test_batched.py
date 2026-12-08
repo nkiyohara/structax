@@ -27,12 +27,12 @@ def blocks():
 
 def test_batched_queries_and_block_verification():
     matrices = blocks()
-    a = sx.batched(matrices, sx.positive_definite)
+    a = sx.direct_sum(lambda matrix: sx.dense(matrix, sx.positive_definite), matrices)
     rhs = jnp.arange(6.0)
     key = jax.random.key(2)
 
     def queries(matrices):
-        a = sx.batched(matrices, sx.positive_definite)
+        a = sx.direct_sum(lambda matrix: sx.dense(matrix, sx.positive_definite), matrices)
         return (sx.solve(a, rhs), sx.logdet(a), sx.diagonal(a), sx.sample(a, key, count=2))
 
     plan = sx.plan(queries(matrices), limits=LIMITS)
@@ -59,7 +59,7 @@ def test_batched_differentials():
     rhs = jnp.arange(6.0)
 
     def actual(matrices):
-        a = sx.batched(matrices, sx.positive_definite)
+        a = sx.direct_sum(lambda matrix: sx.dense(matrix, sx.positive_definite), matrices)
         x, logdet = sx.compute((sx.solve(a, rhs), sx.logdet(a)), limits=LIMITS)
         return jnp.sum(x.value**2) + logdet.value
 
@@ -75,7 +75,11 @@ def test_batched_differentials():
 
     def sample(matrices):
         return sx.compute(
-            sx.sample(sx.batched(matrices, sx.positive_definite), jax.random.key(8)), limits=LIMITS
+            sx.sample(
+                sx.direct_sum(lambda matrix: sx.dense(matrix, sx.positive_definite), matrices),
+                jax.random.key(8),
+            ),
+            limits=LIMITS,
         ).value
 
     tangent = jax.jvp(sample, (matrices,), (direction,))[1]
@@ -91,7 +95,7 @@ def test_batched_differentials():
 
 def test_rectangular_and_indefinite_blocks():
     matrices = jnp.arange(12.0).reshape(2, 2, 3)
-    a = sx.batched(matrices)
+    a = sx.direct_sum(sx.dense, matrices)
     assert a.shape == (4, 6)
     rhs = jnp.arange(6.0)
     answer = sx.compute(a @ rhs, limits=LIMITS)
@@ -101,7 +105,7 @@ def test_rectangular_and_indefinite_blocks():
     with pytest.raises(ValueError, match="square"):
         sx.solve(a, jnp.ones(4))
     indefinite = jnp.array([[[1.0, 2.0], [2.0, 1.0]], [[2.0, 3.0], [1.0, -1.0]]])
-    a = sx.batched(indefinite)
+    a = sx.direct_sum(sx.dense, indefinite)
     results = sx.compute((sx.solve(a, jnp.ones(4)), sx.slogdet(a)), limits=LIMITS)
     assert all(result.ok for result in results)
     close(results[0].value, jnp.linalg.solve(indefinite, jnp.ones((2, 2, 1))).ravel())
@@ -111,17 +115,22 @@ def test_rectangular_and_indefinite_blocks():
 
 def test_batched_validation():
     for array in (np.ones((3, 3)), np.ones((2, 3, 3, 3))):
-        with pytest.raises(ValueError, match="rank 3"):
-            sx.batched(array)
-    with pytest.raises(ValueError, match="nonempty batch"):
-        sx.batched(np.empty((0, 2, 2)))
+        with pytest.raises(ValueError, match="rank 2"):
+            sx.direct_sum(sx.dense, array)
+    with pytest.raises(ValueError, match="nonempty leading axis"):
+        sx.direct_sum(sx.dense, np.empty((0, 2, 2)))
 
 
 def test_batched_torch_grad():
     torch = pytest.importorskip("torch")
     matrices = torch.tensor(np.asarray(blocks()), requires_grad=True)
     with sx.use_backend("torch"):
-        answer = sx.compute(sx.logdet(sx.batched(matrices, sx.positive_definite)), limits=LIMITS)
+        answer = sx.compute(
+            sx.logdet(
+                sx.direct_sum(lambda matrix: sx.dense(matrix, sx.positive_definite), matrices)
+            ),
+            limits=LIMITS,
+        )
     assert answer.ok
     answer.value.backward()
     close(matrices.grad, torch.linalg.inv(matrices.detach()).mT)

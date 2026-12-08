@@ -150,7 +150,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
     properties = core.properties_of(a).intersection(definiteness)
     body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
     if body.dtype != a.dtype:
-        batched_terms[0] = identity(widths[1 - axis], a.dtype) @ batched_terms[0]
+        batched_terms[0] = identity(widths[1 - axis], dtype=a.dtype) @ batched_terms[0]
         body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
     blocks = Stack(body, count)
     if axis == 0:
@@ -232,7 +232,7 @@ def distribute_kron_lowrank_over_diagonal(
     The products cannot be collected back into the Kronecker sum."""
     index, axis, base = choice
     factor, other = a.terms[index].factors[axis], a.terms[index].factors[1 - axis]
-    unit = identity(other.shape[0], other.dtype)
+    unit = identity(other.shape[0], dtype=other.dtype)
 
     weight = a.weights[index]
     terms, weights = list(a.terms), list(a.weights)
@@ -242,7 +242,7 @@ def distribute_kron_lowrank_over_diagonal(
         if i == base:
             continue
         left, *center, right = update.factors
-        middle = reduce(matmul, center) if center else identity(left.shape[1], update.dtype)
+        middle = reduce(matmul, center) if center else identity(left.shape[1], dtype=update.dtype)
         terms.append(
             _on_axis(axis, left, unit) @ _on_axis(axis, middle, other) @ _on_axis(axis, right, unit)
         )
@@ -286,7 +286,7 @@ def kron_axes(coefficient):
         axes[j], weights[j] = term.factors[j], w
     for j, axis in enumerate(axes):
         if axis is None:
-            axes[j] = identity(sizes[j][0], coefficient.dtype)
+            axes[j] = identity(sizes[j][0], dtype=coefficient.dtype)
     return tuple(axes), tuple(weights), shift, False
 
 
@@ -453,7 +453,7 @@ def _inverse_sum_blocks(a, forms, requests):
     other_weights = weights[:selected] + weights[selected + 1 :]
     sizes = tuple(axis.shape[0] for axis in remaining)
     terms = tuple(
-        kron(*(axis if i == j else identity(size, a.dtype) for j, size in enumerate(sizes)))
+        kron(*(axis if i == j else identity(size, dtype=a.dtype) for j, size in enumerate(sizes)))
         for i, axis in enumerate(remaining)
     )
     count = basis.shape[0]
@@ -466,7 +466,7 @@ def _inverse_sum_blocks(a, forms, requests):
     )
     block = Sum(
         (*batched_weights, values),
-        (*batched, identity(int(a.shape[0]) // int(count), a.dtype)),
+        (*batched, identity(int(a.shape[0]) // int(count), dtype=a.dtype)),
         properties=properties,
     )
     return selected, basis, Stack(block, count), tuple(axis.shape[0] for axis in axes)

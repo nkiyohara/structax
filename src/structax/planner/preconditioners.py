@@ -110,7 +110,7 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     violated = check(consistent, Status.VIOLATED)
     resolved = check(kernels.all(kernels.isfinite(correction)))
     basis = dense(vectors)
-    eye = identity(n, omega.dtype)
+    eye = identity(n, dtype=omega.dtype)
     inverse = eye + basis @ diag(guard(correction, violated, resolved)) @ basis.H
     return inv(assume(inverse, positive_definite))
 
@@ -149,7 +149,7 @@ def pivoted_cholesky(
     resolved = check(
         (shift > 0) & kernels.isfinite(remainder) & kernels.all(kernels.isfinite(values))
     )
-    eye, basis = identity(n, entries.dtype), dense(vectors)
+    eye, basis = identity(n, dtype=entries.dtype), dense(vectors)
     shift = guard(shift, violated, resolved)
     inverse = (eye + basis @ diag(guard(-update / values, violated, resolved)) @ basis.H) * (
         1 / shift

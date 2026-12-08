@@ -36,15 +36,15 @@ class Functions(Recurrence):
         diagonal, off, statuses = mapper(column, starts.T, count=count)
         return diagonal.T, off.T, xp.max(statuses)
 
-    def gauss_quadrature(self, diagonal, offdiagonal):
+    def gauss_quadrature(self, diagonal, off_diagonal):
         xp = self.xp
         steps, count = diagonal.shape
-        if steps < 1 or offdiagonal.shape != (steps - 1, count):
+        if steps < 1 or off_diagonal.shape != (steps - 1, count):
             raise ValueError("Gauss quadrature needs columns of lengths steps and steps − 1")
-        dtype = xp.result_type(diagonal, offdiagonal)
+        dtype = xp.result_type(diagonal, off_diagonal)
         if not xp.isdtype(dtype, ("real floating", "complex floating")):
             dtype = xp.asarray(0.0).dtype
-        diagonal, offdiagonal = xp.astype(diagonal, dtype), xp.astype(offdiagonal, dtype)
+        diagonal, off_diagonal = xp.astype(diagonal, dtype), xp.astype(off_diagonal, dtype)
         if count == 0:
             empty = xp.real(diagonal)
             return empty, empty
@@ -55,7 +55,7 @@ class Functions(Recurrence):
             return nodes, xp.where(xp.isfinite(nodes), weights, float("nan"))
 
         mapper = self.sequential_map or self.map
-        nodes, weights = mapper(column, diagonal.T, offdiagonal.T, count=count)
+        nodes, weights = mapper(column, diagonal.T, off_diagonal.T, count=count)
         return nodes.T, weights.T
 
     def _log_projection_gradient(self, diagonal, off):

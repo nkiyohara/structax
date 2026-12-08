@@ -82,6 +82,30 @@ class Backend(Protocol):
     receives them as functions. A missing name makes plans that need it fail at
     planning time, with the name in the message."""
 
+    def kernel_requirement(self, name: str, dtypes: tuple[Any, ...]) -> str | None:
+        """A static capability refusal, or None when this kernel accepts its dtypes."""
+        lapack = {
+            "cholesky",
+            "lu",
+            "solve_triangular",
+            "eigh",
+            "qr",
+            "svd",
+            "schur",
+            "hessenberg",
+            "sylvester_triangular",
+        }
+        if self.name in ("numpy", "torch") and name in lapack:
+            # These adapters promote their floating operands together before LAPACK.
+            # A half-precision factor with a float32 RHS is therefore supported.
+            dtype = working_dtype(*dtypes)
+            if isinstance(dtype, np.dtype) and dtype.name in ("float16", "bfloat16"):
+                return (
+                    f"{name} on the {self.name} backend requires float32 or higher precision; "
+                    'use float32 inputs or Limits(working_dtype="float32")'
+                )
+        return None
+
     def batch_kernel(self, name, arrays, shapes, options, count):
         """Optional native leading-axis dispatch, with unbatched input shapes.
 

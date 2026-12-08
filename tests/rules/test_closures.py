@@ -212,7 +212,7 @@ def test_gems_and_builders(backend):
     for f in (sx.exp, sx.cosh, sx.sqrt, sx.inv_sqrt, lambda a: sx.power(a, -0.5)):
         assert sx.positive_definite in infer(f(a), sx.rules.default_rules)
     column, row = backend(np.array([1.0, 2.0, 3.0])), backend(np.array([3.0, 4.0, 5.0]))
-    value(sx.apply(sx.hankel(column, row), backend(np.ones(3))), np.array([6.0, 9.0, 12.0]))
+    value(sx.apply(sx.hankel(column, row=row), backend(np.ones(3))), np.array([6.0, 9.0, 12.0]))
     mu, lam, w, v = map(backend, ([1.0, 2.0, 3.0], [4.0, 5.0], [2.0, 4.0, 8.0], [3.0, 7.0]))
     expected = (np.asarray(w)[:, None] - np.asarray(v)) / (
         np.asarray(mu)[:, None] - np.asarray(lam)
@@ -355,7 +355,7 @@ def test_rectangular_hankel_and_complex_loewner(backend, shape):
     r = 1 + np.arange(n) + 0.5j
     entries = np.concatenate((c, r[1:]))
     expected = entries[np.arange(m)[:, None] + np.arange(n)]
-    h = sx.hankel(backend(c), backend(r))
+    h = sx.hankel(backend(c), row=backend(r))
     value(sx.apply(h, backend(np.ones(n))), expected @ np.ones(n))
     mu = np.arange(m) + 1j
     lam = np.arange(n) + 2j

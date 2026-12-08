@@ -1,17 +1,30 @@
-"""The errors Structax raises before any numerical work starts.
+"""Errors raised by planning and explicit result checks.
 
-Numerical trouble is never an exception: it is the `Status` of an answer.
+Numerical trouble is returned as `Status`; explicitly unwrapping failure raises NumericalError.
 """
 
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 
-class Unsupported(Exception):
+class StructaxError(Exception):
+    """Base class for Structax planning, capability and numerical errors."""
+
+
+class NumericalError(StructaxError, RuntimeError):
+    """A failed Result explicitly unwrapped by the caller."""
+
+    def __init__(self, message, *, status, diagnostics):
+        self.status = status
+        self.diagnostics = diagnostics
+        super().__init__(message)
+
+
+class Unsupported(StructaxError):
     """An operation that this operator, backend or rule does not provide."""
 
 
-class PlanningError(Exception):
+class PlanningError(StructaxError):
     """No plan answers the queries under the given rules, limits and promises.
 
     The message has four parts: the query, where in the expression planning stopped,

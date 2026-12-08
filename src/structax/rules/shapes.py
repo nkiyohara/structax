@@ -144,7 +144,7 @@ def _solvable(a: Operator) -> tuple[Operator, ...] | None:
 
 def _eigen(a: Operator) -> tuple[Operator, ...] | None:
     if isinstance(a, (Diagonal, Identity)):
-        return identity(a.shape[0], a.dtype), a
+        return identity(a.shape[0], dtype=a.dtype), a
     for basis, diagonal, right in _sandwiches(a):
         if _square(basis) and same(inv(basis), right):
             return basis, diagonal
@@ -226,7 +226,7 @@ def _update_parts(term) -> tuple[Operator, Operator, Operator]:
         parts = tuple(_kron_update_axis(part) for part in term.factors)
         return tuple(kron(*axis) for axis in zip(*parts, strict=True))
     left, *parts, last = term.factors
-    middle = reduce(matmul, parts) if parts else identity(left.shape[1], term.dtype)
+    middle = reduce(matmul, parts) if parts else identity(left.shape[1], dtype=term.dtype)
     return left, middle, last
 
 
@@ -236,15 +236,15 @@ def _kron_update_axis(part):
         left, middle, right = _update_parts(part)
         if middle.shape[0] != middle.shape[1]:
             left, right = lowrank_factors(left, middle, right)
-            middle = identity(left.shape[1], part.dtype)
+            middle = identity(left.shape[1], dtype=part.dtype)
         return left, middle, right
     if rows < columns:
-        unit = identity(rows, part.dtype)
+        unit = identity(rows, dtype=part.dtype)
         return unit, unit, part
     if columns < rows:
-        unit = identity(columns, part.dtype)
+        unit = identity(columns, dtype=part.dtype)
         return part, unit, unit
-    unit = identity(rows, part.dtype)
+    unit = identity(rows, dtype=part.dtype)
     return unit, part, unit
 
 
@@ -269,7 +269,7 @@ def _weighted_middle(middle, weight):
         return middle
     if isinstance(middle, Sum):
         # Put the scalar on an identity to keep the middle's weights as separate leaves.
-        return (identity(middle.shape[0], middle.dtype) * weight) @ middle
+        return (identity(middle.shape[0], dtype=middle.dtype) * weight) @ middle
     return middle * weight
 
 
@@ -288,7 +288,7 @@ def weighted_lowrank_parts(
 
     updates = tuple((*_update_parts(a.terms[i]), a.weights[i]) for i in indices)
     if (basis := _grouped_gram(updates)) is not None:
-        return base, basis, identity(basis.shape[1], basis.dtype), basis.H, 1
+        return base, basis, identity(basis.shape[1], dtype=basis.dtype), basis.H, 1
     if all(middle.shape[0] == middle.shape[1] for _, middle, _, _ in updates):
         basis = block((tuple(left for left, _, _, _ in updates),))
         right = block(tuple((right,) for _, _, right, _ in updates))
@@ -299,7 +299,13 @@ def weighted_lowrank_parts(
         *(lowrank_factors(u, _weighted_middle(m, w), v) for u, m, v, w in updates), strict=True
     )
     basis = block((left,))
-    return base, basis, identity(basis.shape[1], basis.dtype), block(tuple((p,) for p in right)), 1
+    return (
+        base,
+        basis,
+        identity(basis.shape[1], dtype=basis.dtype),
+        block(tuple((p,) for p in right)),
+        1,
+    )
 
 
 def adjoint_update_bases(left, right):
@@ -340,7 +346,7 @@ def lowrank_factors(left, middle, right):
 def lowrank_core(base, left, right, weight, dtype):
     """The shared Woodbury and determinant core for A + w X Y."""
     projected = right @ lowrank_base_inverse(base) @ left
-    core = identity(right.shape[0], dtype) + projected * weight
+    core = identity(right.shape[0], dtype=dtype) + projected * weight
     if (
         _positive_literal(weight)
         and adjoint_update_bases(left, right)
@@ -366,7 +372,7 @@ def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
         small = lowrank_core(base, left, right, weight, dtype)
     else:
         root = lowrank_gram_root(base, basis)
-        small = identity(root.shape[0], dtype) + (root @ middle @ root) * weight
+        small = identity(root.shape[0], dtype=dtype) + (root @ middle @ root) * weight
     return assume(small, positive_definite if definite else hermitian)
 
 
@@ -444,7 +450,7 @@ def congruent_product(a: Operator) -> tuple[Operator, Operator] | None:
         return None
     basis = reduce(matmul, factors[:count])
     middle = factors[count : len(factors) - count]
-    return basis, reduce(matmul, middle) if middle else identity(basis.shape[1], basis.dtype)
+    return basis, reduce(matmul, middle) if middle else identity(basis.shape[1], dtype=basis.dtype)
 
 
 def gram_factor(a):
@@ -455,7 +461,7 @@ def gram_factor(a):
 
 def _congruence(a: Operator) -> tuple[Operator, ...] | None:
     if isinstance(a, (Diagonal, Identity)):
-        return identity(a.shape[0], a.dtype), a
+        return identity(a.shape[0], dtype=a.dtype), a
     parts = congruent_product(a)
     if parts:
         basis, middle = parts
@@ -466,7 +472,7 @@ def _congruence(a: Operator) -> tuple[Operator, ...] | None:
 
 def _blockwise(a: Operator) -> tuple[Operator, ...] | None:
     if isinstance(a, (BlockDiagonal, Stack)):
-        return (identity(a.shape[0], a.dtype), a) if _square(a) else None
+        return (identity(a.shape[0], dtype=a.dtype), a) if _square(a) else None
     parts = congruent_product(a)
     if parts is not None:
         basis, blocks = parts
@@ -497,7 +503,7 @@ def _unitary_reduction(a, band):
         )
 
     if is_core(a) and _square(a):
-        return identity(a.shape[0], a.dtype), a
+        return identity(a.shape[0], dtype=a.dtype), a
     if isinstance(a, Product) and len(a.factors) == 3:
         basis, core, right = a.factors
         if isinstance(basis, Orthonormal) and _square(basis) and is_core(core):
@@ -546,7 +552,7 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     triangular or diagonal. A Kronecker product or direct sum combines these parts."""
     if isinstance(a, Zero) or not min(map(int, a.shape)):
         m, n = a.shape
-        return Zero((m, 0), a.dtype), identity(0, a.dtype), Zero((n, 0), a.dtype)
+        return Zero((m, 0), a.dtype), identity(0, dtype=a.dtype), Zero((n, 0), a.dtype)
     if isinstance(a, (Kronecker, BlockDiagonal)):
         parts = a.factors if isinstance(a, Kronecker) else a.blocks
         axes = tuple(_isometric(part) for part in parts)
@@ -555,10 +561,10 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
         combine = kron if isinstance(a, Kronecker) else block_diag
         return tuple(combine(*parts) for parts in zip(*axes, strict=True))
     if isinstance(a, (Fourier, Permutation, Sine)):
-        unit = identity(a.shape[0], a.dtype)
+        unit = identity(a.shape[0], dtype=a.dtype)
         return a, unit, unit
     if isinstance(a, Orthonormal):
-        unit = identity(min(a.shape, key=int), a.dtype)
+        unit = identity(min(a.shape, key=int), dtype=a.dtype)
         return (a, unit, unit) if int(a.shape[0]) >= int(a.shape[1]) else (unit, unit, a.H)
     factors = a.factors if isinstance(a, Product) else (a,)
     centers = [

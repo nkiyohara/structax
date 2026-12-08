@@ -84,8 +84,8 @@ def test_batched_kernel_solutions_and_tridiagonals(backend, preconditioned):
     np.testing.assert_array_equal(result.iterations, [1, n, 0])
     np.testing.assert_allclose(result.diagonal[:1, 0], reference.diagonal[:1, 0])
     np.testing.assert_allclose(result.diagonal[:, 1], reference.diagonal[:, 1], atol=1e-11)
-    np.testing.assert_allclose(result.offdiagonal[:, 1], reference.offdiagonal[:, 1], atol=1e-11)
-    np.testing.assert_array_equal(result.offdiagonal[:, [0, 2]], 0)
+    np.testing.assert_allclose(result.off_diagonal[:, 1], reference.off_diagonal[:, 1], atol=1e-11)
+    np.testing.assert_array_equal(result.off_diagonal[:, [0, 2]], 0)
     assert np.all(np.asarray(result.diagonal) > 0)
 
 

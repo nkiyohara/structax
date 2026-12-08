@@ -12,7 +12,7 @@ import structax as sx
 from structax import kernels
 from structax.ir import Value
 from structax.ir.program import deepest_repeats
-from structax.operators import Diagonal, Product, Sum, stack
+from structax.operators import Diagonal, Product, Sum, direct_sum
 from structax.planner.assemble import assemble
 from structax.planner.extract import choice_score, extract, select, total
 from structax.planner.fusion import ColumnAgreement
@@ -267,7 +267,7 @@ def test_a_form_of_each_slice_is_paid_per_block():
     left = rng.integers(-3, 4, size=(count, rows, inner)).astype(np.float32)
     right = rng.integers(-3, 4, size=(count, inner, rows)).astype(np.float32)
     rhs = rng.integers(-3, 4, size=(count, rows)).astype(np.float32)
-    operator = stack(lambda a, b: sx.dense(a) @ sx.dense(b), left, right)
+    operator = direct_sum(lambda a, b: sx.dense(a) @ sx.dense(b), left, right)
     query = sx.apply(operator, rhs.reshape(-1))
     base = Rules((structured.blockwise, form_product))
     direct, formed, both = (

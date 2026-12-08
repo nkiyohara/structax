@@ -59,9 +59,18 @@ class Space(eqx.Module):
     """The selected array parameters of an Equinox model in flat coordinates."""
 
     vector: jax.Array
-    _frozen: Any
-    _mask: Any = eqx.field(static=True)
-    _unravel: Callable = eqx.field(static=True)
+    _frozen: Any = eqx.field(init=False)
+    _mask: Any = eqx.field(static=True, init=False)
+    _unravel: Callable = eqx.field(static=True, init=False)
+
+    @classmethod
+    def _create(cls, vector, frozen, mask, unravel):
+        result = object.__new__(cls)
+        object.__setattr__(result, "vector", vector)
+        object.__setattr__(result, "_frozen", frozen)
+        object.__setattr__(result, "_mask", mask)
+        object.__setattr__(result, "_unravel", unravel)
+        return result
 
     @property
     def size(self) -> int:
@@ -108,7 +117,7 @@ def space(model: Any, filter_spec: Any = eqx.is_inexact_array) -> Space:
         raise TypeError("Select only inexact array parameters with filter_spec")
     mask = jax.tree.map(lambda _, parameter: parameter is not None, model, parameters)
     vector, unravel = ravel_pytree(parameters)
-    return Space(vector, frozen, mask, unravel)
+    return Space._create(vector, frozen, mask, unravel)
 
 
 @dataclass(frozen=True)

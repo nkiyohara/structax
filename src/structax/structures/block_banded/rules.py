@@ -91,7 +91,7 @@ def apply_structured_block_bidiagonal(a: BlockBidiagonal, vector: Array) -> Arra
 )
 def empty_block_banded(a: BlockBanded | BlockBidiagonal):
     """The empty square map is the identity."""
-    yield identity(0, a.dtype)
+    yield identity(0, dtype=a.dtype)
 
 
 @factorization(

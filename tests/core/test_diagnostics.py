@@ -163,7 +163,7 @@ def test_implicit_uses_unified_diagnostics():
     from structax import implicit
 
     assert not hasattr(implicit, "_RootDiagnostics")
-    result = implicit.root(lambda x: x - 2, jnp.array([0.0]))
+    result = implicit.find_root(lambda x: x - 2, jnp.array([0.0]))
     assert type(result.diagnostics) is Diagnostics
     assert float(result.diagnostics.residual_norm) < 1e-10
 
@@ -246,7 +246,7 @@ def operator_case(name, array):
 def test_condition_queries(backend, kind):
     _, array = backend
     a, dense = operator_case(kind, array)
-    query = (cond(a), rcond(a))
+    query = (cond(a, method=sx.HagerHigham()), rcond(a, method=sx.HagerHigham()))
     plan = sx.plan(query, rules=RULES)
     result, reciprocal = plan(query)
     assert result.ok and reciprocal.ok
@@ -263,7 +263,7 @@ def test_condition_queries(backend, kind):
 def test_unitary_norm_distinction(backend):
     _, array = backend
     a, _ = operator_case("orthonormal", array)
-    one, two = sx.compute((cond(a), cond(a, p=2)), rules=RULES)
+    one, two = sx.compute((cond(a, method=sx.HagerHigham()), cond(a, ord=2)), rules=RULES)
     assert host(one.value) == pytest.approx(2)
     assert host(two.value) == pytest.approx(1)
 
@@ -271,10 +271,10 @@ def test_unitary_norm_distinction(backend):
 def test_condition_saved_factors_and_jit():
     a = sx.dense(jnp.array([[4.0, 1.0], [0.2, 3.0]]))
     saved = sx.factor(a)
-    query = cond(saved)
+    query = cond(saved, method=sx.HagerHigham())
     plan = sx.plan(query, rules=RULES)
     assert not any(ins.op in ("lu", "cholesky") for ins in plan.program.body)
-    result = jax.jit(lambda op: plan(cond(op)))(saved)
+    result = jax.jit(lambda op: plan(cond(op, method=sx.HagerHigham())))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
 
@@ -284,8 +284,8 @@ def test_condition_validation_and_singular_reciprocal(backend):
     a = sx.diag(array(np.array([0.0, 2.0])))
     result = sx.compute(rcond(a), rules=RULES)
     assert result.ok and float(result.value) == 0
-    with pytest.raises(ValueError, match="p="):
-        cond(a, p=3)
+    with pytest.raises(ValueError, match="ord="):
+        cond(a, ord=3)
     with pytest.raises(ValueError, match="nonempty"):
         cond(sx.identity(0))
 
@@ -524,7 +524,7 @@ def test_condition_complex_scale_and_determinism(backend):
     results = []
     for scale in (1.0, -2.0, 3j):
         operator = sx.dense(array(matrix * scale))
-        query = cond(operator)
+        query = cond(operator, method=sx.HagerHigham())
         plan = sx.plan(query, rules=RULES)
         first, second = plan(query), plan(query)
         assert first.ok
@@ -536,7 +536,9 @@ def test_condition_complex_scale_and_determinism(backend):
 def test_lowrank_condition_respects_formation_limit():
     with use_backend("numpy"):
         operator, matrix = operator_case("lowrank", np.asarray)
-        result = sx.compute(cond(operator), rules=RULES, limits=sx.Limits(form=1))
+        result = sx.compute(
+            cond(operator, method=sx.HagerHigham()), rules=RULES, limits=sx.Limits(form=1)
+        )
         assert result.ok
         assert float(result.value) == pytest.approx(np.linalg.cond(matrix, 1), rel=0.15)
 
@@ -544,7 +546,7 @@ def test_lowrank_condition_respects_formation_limit():
 def test_general_singular_condition_retains_solve_failure():
     with use_backend("numpy"):
         operator = sx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
-        result = sx.compute(rcond(operator), rules=RULES)
+        result = sx.compute(rcond(operator, method=sx.HagerHigham()), rules=RULES)
         assert result.status == Status.UNRESOLVED
         assert np.isnan(result.value)
 

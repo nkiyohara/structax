@@ -15,7 +15,7 @@ import structax as sx
 from structax import kernels
 from structax.errors import Unsupported
 from structax.ir import Region, ask
-from structax.operators import Dense, Diagonal, Product, stack
+from structax.operators import Dense, Diagonal, Product, direct_sum
 from structax.planner.goals import Form
 from structax.planner.structure import join, slots, split
 from structax.queries import Apply, LeastSquares, LogDet, Trace, lstsq
@@ -435,7 +435,7 @@ def test_factor_keeps_all_requested_forms_in_either_order(reverse, tmp_path):
     serve = (sx.logdet, sx.svdvals)
     factor = sx.factor(operator, serve[::-1] if reverse else serve)
     path = tmp_path / "factor.npz"
-    sx.save_operator(path, factor)
+    sx.save_operator(factor, path)
     for saved in (factor, sx.load_operator(path)):
         queries = tuple(function(saved) for function in serve)
         plan = sx.plan(queries, limits=sx.Limits(form=0))
@@ -651,7 +651,9 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
     blocks = blocks @ blocks.swapaxes(-1, -2) + 3 * np.eye(3)
     scales = 1 + rng.random((4, 3))
     rhs = rng.normal(size=(4, 3, 2))
-    operator = stack(lambda a, d: sx.dense(a, sx.positive_definite) @ sx.diag(d), blocks, scales)
+    operator = direct_sum(
+        lambda a, d: sx.dense(a, sx.positive_definite) @ sx.diag(d), blocks, scales
+    )
     query = sx.solve(operator, rhs.reshape(-1, 2))
     answer = sx.compute(query)
     expected = np.linalg.solve(blocks * scales[:, None, :], rhs).reshape(-1, 2)
@@ -674,7 +676,9 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
 
         arrays = (diagonal,)
         with pytest.raises(ValueError, match="input and output vectors"):
-            sx.stack(lambda x, b: lti_ssm(sx.diag(x), b, b, length=2), diagonal, diagonal[:, :2])
+            sx.direct_sum(
+                lambda x, b: lti_ssm(sx.diag(x), b, b, length=2), diagonal, diagonal[:, :2]
+            )
     else:
 
         def make(x, g):
@@ -682,9 +686,9 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
 
         arrays = (diagonal, generators)
         with pytest.raises(ValueError, match="matching shape"):
-            sx.stack(make, diagonal, generators[:, :2])
+            sx.direct_sum(make, diagonal, generators[:, :2])
 
-    stacked = sx.stack(make, *arrays)
+    stacked = sx.direct_sum(make, *arrays)
     explicit = sx.block_diag(*(make(*parts) for parts in zip(*arrays, strict=True)))
     assert stacked.shape == explicit.shape
     rhs = jax.numpy.arange(1.0, stacked.shape[1] + 1)

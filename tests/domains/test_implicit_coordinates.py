@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import structax as sx
-from structax.implicit import minimize, root
+from structax.implicit import find_root, minimize
 
 jax.config.update("jax_enable_x64", True)
 
@@ -33,7 +33,7 @@ def test_tree_root_derivatives(arrays):
         return jax.tree.map(lambda x: x**2 - parameter, state)
 
     def solve(p):
-        return root(residual, initial, p, atol=1e-12)
+        return find_root(residual, initial, p, atol=1e-12)
 
     p = array(4.0)
     if xp is jnp:
@@ -102,7 +102,7 @@ def test_complex_nd_root(arrays, realify):
         return 2 * x + x.conj() - p if realify else (2 + 1j) * x - p
 
     def solve(p):
-        return root(residual, initial, p, holomorphic=not realify).value
+        return find_root(residual, initial, p, holomorphic=not realify).value
 
     expected = _numpy(p).real / 3 + 1j * _numpy(p).imag if realify else _numpy(p) / (2 + 1j)
     tangent = _numpy(seed).real / 3 + 1j * _numpy(seed).imag if realify else _numpy(seed) / (2 + 1j)
@@ -126,12 +126,12 @@ def test_leading_batch_status_isolation(arrays):
     p = array([[[4.0], [5.0]], [[9.0], [16.0]]])
 
     def solve(p):
-        return root(
+        return find_root(
             lambda x, p, scale: {"x": scale * x["x"] ** 2 - p},
             initial,
             p,
             array(1.0),
-            batch_ndim=2,
+            ndims=2,
             in_axes=(0, None),
             max_iterations=1,
         )
@@ -162,7 +162,7 @@ def test_leading_batch_minimize(arrays):
     xp, array = arrays
     p = array([[2.0, 3.0], [4.0, 5.0]])
     result = minimize(
-        lambda x, p: ((x - p) ** 2).sum(), array(np.zeros((2, 2))), p, batch_ndim=1, in_axes=0
+        lambda x, p: ((x - p) ** 2).sum(), array(np.zeros((2, 2))), p, ndims=1, in_axes=0
     )
     assert result.ok and result.status.shape == (2,)
     np.testing.assert_allclose(_numpy(result.value), _numpy(p))
@@ -180,7 +180,7 @@ def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
         assert x["a"].shape == (1, 2) and x["b"].shape == ()
         return sx.diag(array([2.0, 2.0, 3.0]))
 
-    result = root(residual, initial, p, jacobian=jacobian, limits=sx.Limits(form=0))
+    result = find_root(residual, initial, p, jacobian=jacobian, limits=sx.Limits(form=0))
     assert result.ok
     np.testing.assert_allclose(_numpy(result.value["a"]), 1.5)
     np.testing.assert_allclose(_numpy(result.value["b"]), 1)
@@ -189,17 +189,17 @@ def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
 def test_coordinate_validation(arrays):
     xp, array = arrays
     with pytest.raises(TypeError, match="inexact"):
-        root(lambda x: x, {"x": xp.asarray([1], dtype=xp.int32)})
+        find_root(lambda x: x, {"x": xp.asarray([1], dtype=xp.int32)})
     with pytest.raises(TypeError, match="structure"):
-        root(lambda x: (x["x"],), {"x": array([1.0])})
+        find_root(lambda x: (x["x"],), {"x": array([1.0])})
     with pytest.raises(TypeError, match="shape"):
-        root(lambda x: x.reshape(-1), array([[1.0, 2.0]]))
+        find_root(lambda x: x.reshape(-1), array([[1.0, 2.0]]))
     with pytest.raises(TypeError, match="holomorphic"):
-        root(lambda x: x, {"r": array(0.0), "z": array(0.0) + 0j})
+        find_root(lambda x: x, {"r": array(0.0), "z": array(0.0) + 0j})
+    with pytest.raises(ValueError, match="ndims"):
+        find_root(lambda x: x, array([1.0]), in_axes=0)
     with pytest.raises(ValueError, match="batch"):
-        root(lambda x: x, array([1.0]), in_axes=0)
-    with pytest.raises(ValueError, match="batch"):
-        root(lambda x: x, {"a": array(np.ones((2, 1))), "b": array(np.ones((3, 1)))}, batch_ndim=1)
+        find_root(lambda x: x, {"a": array(np.ones((2, 1))), "b": array(np.ones((3, 1)))}, ndims=1)
 
 
 def test_mixed_complex_tree_realification(arrays):
@@ -207,7 +207,7 @@ def test_mixed_complex_tree_realification(arrays):
     initial = {"r": array(0.0), "z": array(0.0) + 0j}
 
     def solve(p):
-        return root(
+        return find_root(
             lambda x, p: {"r": x["r"] - p, "z": 2 * x["z"] + x["z"].conj() - (3 + 2j) * p},
             initial,
             p,

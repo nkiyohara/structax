@@ -26,7 +26,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     matrices[:, 1, 0] = 1.5 * diagonal[:, 0]  # Require a pivot swap.
     matrices.requires_grad_()
     rhs = torch.arange(1, 7, dtype=diagonal.real.dtype).to(diagonal.dtype).view(3, 2)
-    query = sx.solve(sx.stack(sx.dense, matrices), rhs.flatten())
+    query = sx.solve(sx.direct_sum(sx.dense, matrices), rhs.flatten())
     plan = sx.plan(query)
     assert any(ins.op == "map" for ins in plan.program.body)
     answer = plan(query)
@@ -35,7 +35,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     torch.testing.assert_close(answer.value.reshape_as(rhs), dense)
     with jax.enable_x64():
         reference = sx.compute(
-            sx.solve(sx.stack(sx.dense, matrices.detach().numpy()), rhs.flatten().numpy())
+            sx.solve(sx.direct_sum(sx.dense, matrices.detach().numpy()), rhs.flatten().numpy())
         )
     np.testing.assert_allclose(answer.value.detach(), reference.value, rtol=1e-5, atol=1e-6)
     (gradient,) = torch.autograd.grad(answer.value.abs().square().sum(), matrices)
@@ -156,7 +156,7 @@ def test_compiled_direct_solve(name):
     elif name == "stack":
         entries = torch.stack((a, 2 * a))
         b, exact = b.repeat(2), torch.block_diag(*entries)
-        queries = sx.solve(sx.stack(sx.dense, entries), b)
+        queries = sx.solve(sx.direct_sum(sx.dense, entries), b)
     elif name == "woodbury":
         u = off.new_tensor([[1.0], [-0.5], [0.25]])
         operator = sx.diag(d, sx.positive_definite) + sx.low_rank(u)

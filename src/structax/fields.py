@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import field, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import cache, cached_property
 from struct import pack
 from typing import Any
@@ -169,3 +169,24 @@ def shared_leaves(leaves, indices=None):
     for index, value in zip(indices, leaves, strict=True):
         distinct.setdefault(index, value)
     return tuple(distinct.values()), indices
+
+
+@dataclass(frozen=True, eq=False)
+class ShapeOnlyArray:
+    """A structural input slice: shape and dtype, with no numerical values."""
+
+    shape: tuple[int, ...]
+    dtype: Any
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+    def __bool__(self):
+        raise TypeError("shape-only inputs have no numerical values")
+
+    def __eq__(self, other):
+        raise TypeError("shape-only inputs have no numerical values")
+
+    def __ne__(self, other):
+        raise TypeError("shape-only inputs have no numerical values")

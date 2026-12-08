@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
 from operator import index
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -15,10 +15,11 @@ import structax as sx
 from ._implicit_coords import batch_solve, coordinate_solve
 from .backends import backend_of, by_name, canonical_dtype, register_kinds
 from .curvature import bfgs_inverse
+from .fields import static
 
 
 @dataclass(frozen=True)
-class BFGS:
+class BFGS(sx.Method):
     """BFGS primal iterations; implicit derivatives use the exact final Hessian.
 
     ``scale`` is the positive initial inverse-Hessian scale. ``solve`` optionally
@@ -26,24 +27,24 @@ class BFGS:
     The full history is retained, bounded by ``max_iterations``.
     """
 
-    scale: float = 1.0
-    solve: object = None
+    scale: float = static(default=1.0)
+    solve: sx.Method | None = None
 
     def __post_init__(self):
-        if not isfinite(self.scale) or self.scale <= 0:
-            raise ValueError("scale must be finite and positive")
+        self._real("scale", positive=True)
+        if self.solve is not None and not isinstance(self.solve, sx.Method):
+            raise TypeError("BFGS solve must be a Method or None")
 
 
 @dataclass(frozen=True)
 class LBFGS(BFGS):
     """BFGS with only the most recent ``history_size`` curvature pairs."""
 
-    history_size: int = 10
+    history_size: int = static(default=10)
 
     def __post_init__(self):
         super().__post_init__()
-        if index(self.history_size) <= 0:
-            raise ValueError("history_size must be positive")
+        self._count("history_size")
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ class _LinearState:
         return self.structure.unflatten(self.arrays)
 
 
-register_kinds(_LinearState)
+register_kinds(_LinearState, BFGS, LBFGS)
 
 
 def _derivative_method(method, derivative_method, derivative_rtol):
@@ -65,6 +66,8 @@ def _derivative_method(method, derivative_method, derivative_rtol):
         if selected != "direct":
             raise ValueError('derivative_method must be a linear method, "direct", or None')
         selected = None
+    if selected is not None and not isinstance(selected, sx.Method):
+        raise TypeError("derivative_method must be a Method, direct, or None")
     if derivative_rtol is not None:
         if not isfinite(derivative_rtol) or derivative_rtol < 0:
             raise ValueError("derivative_rtol must be finite and nonnegative")
@@ -272,12 +275,12 @@ def _torch_root(
     atol,
     max_iterations,
     rules,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     iteration=None,
     primal_solver=None,
     certify=None,
-    origin="root",
+    origin="find_root",
 ):
     import torch
 
@@ -433,12 +436,12 @@ def _vector_root(
     atol=1e-10,
     max_iterations=50,
     rules=None,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     iteration=None,
     primal_solver=None,
     certify=None,
-    origin="root",
+    origin="find_root",
 ) -> sx.Result:
     """Vector root primitive with pluggable primal iteration and final certificate."""
     if is_torch_array(x0):
@@ -718,18 +721,23 @@ def _vector_minimize(
     x0,
     *args,
     hessian=None,
-    method=None,
+    method: BFGS | LBFGS | None = None,
+    linear_method: sx.Method | None = None,
     constraints=None,
     limits=None,
     atol=1e-10,
     max_iterations=50,
     rules=None,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     check_minimum=True,
 ) -> sx.Result:
     """One vector-coordinate minimization path for all primal methods."""
-    optimizer = method if isinstance(method, BFGS) else None
+    if method is not None and not isinstance(method, BFGS):
+        raise TypeError(
+            "minimize method must be BFGS(), LBFGS(), or None; use linear_method for Newton solves"
+        )
+    optimizer = method
     if optimizer is not None and constraints is not None:
         raise ValueError("BFGS and LBFGS currently support unconstrained minimization only")
     max_iterations = index(max_iterations)
@@ -751,7 +759,12 @@ def _vector_minimize(
         raise TypeError("minimize needs a one-dimensional real floating point x0")
     xp = array_namespace(x0)
     n = x0.shape[0]
-    linear_method = optimizer.solve if optimizer is not None else method
+    if optimizer is not None:
+        if linear_method is not None:
+            raise ValueError(
+                "linear_method applies to Newton; use BFGS.solve for derivative solves"
+            )
+        linear_method = optimizer.solve
     if constraints is None:
         m = 0
     else:
@@ -850,20 +863,20 @@ def _vector_minimize(
     return sx.Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
 
 
-def root(
+def find_root(
     residual,
     x0,
     *args,
     jacobian=None,
-    method=None,
+    linear_method: sx.Method | None = None,
     limits=None,
     atol=1e-10,
     max_iterations=50,
     rules=None,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     holomorphic=True,
-    batch_ndim=0,
+    ndims=0,
     in_axes=None,
 ) -> sx.Result:
     """Solve ``residual(x, *args) = 0`` by damped Newton iteration.
@@ -873,14 +886,14 @@ def root(
     an operator on flattened coordinates in JAX tree order, with each leaf in
     row-major order. The default uses AD. Up to 256 default coordinates receive
     a dense formation budget; larger systems need structure, an iterative
-    ``method`` or explicit ``limits``.
+    ``linear_method`` or explicit ``limits``.
 
     Complex states are holomorphic by default. ``holomorphic=False`` represents
     each complex leaf by its real entries followed by its imaginary entries;
     mixed real/complex trees are then allowed. A supplied Jacobian must act on
     these real coordinates. Returned values retain the original shapes/dtypes.
 
-    ``batch_ndim`` identifies independent leading state axes. The function sees
+    ``ndims`` identifies independent leading state axes. The function sees
     one state at a time. Arguments are shared unless ``in_axes=0`` maps every
     argument, or a tuple of None/0 selects mapped arguments. Mapped argument
     leaves share the state batch shape. Status and diagnostics have that shape.
@@ -891,7 +904,7 @@ def root(
     with respect to ``args`` use the implicit equation at the returned point;
     ``x0`` only selects a solution branch and has zero derivative.
 
-    ``method`` controls Newton's linear solves. ``derivative_method`` defaults to
+    ``linear_method`` controls Newton's linear solves. ``derivative_method`` defaults to
     that method; ``derivative_method="direct"`` explicitly selects direct solves.
     ``derivative_rtol`` overrides the iterative relative tolerance
     for both JVP and VJP. Direct derivatives retain one factor at the final
@@ -899,8 +912,10 @@ def root(
     Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
     Only first derivatives are supported.
     """
+    if linear_method is not None and not isinstance(linear_method, sx.Method):
+        raise TypeError("linear_method must be a Method or None")
     options = dict(
-        method=method,
+        method=linear_method,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
@@ -921,7 +936,7 @@ def root(
         ),
         x0,
         args,
-        batch_ndim,
+        ndims,
         in_axes,
     )
 
@@ -931,21 +946,22 @@ def minimize(
     x0,
     *args,
     hessian=None,
-    method=None,
+    method: BFGS | LBFGS | None = None,
+    linear_method: sx.Method | None = None,
     constraints=None,
     check_minimum=True,
     limits=None,
     atol=1e-10,
     max_iterations=50,
     rules=None,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
-    batch_ndim=0,
+    ndims=0,
     in_axes=None,
 ) -> sx.Result:
     """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
-    States may be arrays or PyTrees, with the batching controls of :func:`root`.
+    States may be arrays or PyTrees, with the batching controls of :func:`find_root`.
     Complex leaves use real coordinates; Hessians and constraint columns act on
     that flattened order (real then imaginary per complex leaf). Constraints
     are shared across independent batches. Constrained results are
@@ -953,9 +969,10 @@ def minimize(
     Arguments and the numeric leaves of ``constraints=(A, b)`` are differentiable.
 
     ``BFGS()`` and ``LBFGS(history_size=10)`` select Armijo quasi-Newton iterations;
-    other methods select Newton's linear solver. Constraints cannot be combined
+    `method=None` selects Newton, with `linear_method` choosing its linear solver.
+    Constraints cannot be combined
     with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
-    equation, using the same derivative controls as :func:`root`.
+    equation, using the same derivative controls as :func:`find_root`.
 
     By default, Hessian/KKT inertia certifies strict local minimality, including
     stationary initial states. Singular solutions are UNRESOLVED and negative
@@ -963,8 +980,11 @@ def minimize(
     stationarity, useful for matrix-free solves without a certificate budget.
     Certificates obey ``limits`` and do not establish global convexity.
     """
+    if linear_method is not None and not isinstance(linear_method, sx.Method):
+        raise TypeError("linear_method must be a Method or None")
     options = dict(
         method=method,
+        linear_method=linear_method,
         constraints=constraints,
         check_minimum=check_minimum,
         limits=limits,
@@ -980,7 +1000,7 @@ def minimize(
         ),
         x0,
         args,
-        batch_ndim,
+        ndims,
         in_axes,
     )
 
@@ -1094,17 +1114,17 @@ def fixed_point(
     regularization=1e-8,
     atol=1e-10,
     max_iterations=50,
-    derivative_method=None,
+    derivative_method: sx.Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     limits=None,
     rules=None,
     holomorphic=True,
-    batch_ndim=0,
+    ndims=0,
     in_axes=None,
 ) -> sx.Result:
     """Solve ``x = function(x, *args)`` with Anderson acceleration.
 
-    Coordinates and batches follow :func:`root`. ``history_size=0`` selects
+    Coordinates and batches follow :func:`find_root`. ``history_size=0`` selects
     ordinary damped fixed-point iteration; otherwise at most ``history_size``
     recent points are mixed by a regularized residual least-squares solve.
     ``damping`` is in (0, 1], and ``regularization`` is positive, relative to the
@@ -1124,6 +1144,8 @@ def fixed_point(
     Anderson, *Iterative Procedures for Nonlinear Integral Equations*, JACM 1965,
     DOI: 10.1145/321296.321305.
     """
+    derivative_method = _derivative_method(None, derivative_method, derivative_rtol)
+    derivative_rtol = None
     history_size = index(history_size)
     if history_size < 0:
         raise ValueError("history_size must be nonnegative")
@@ -1160,9 +1182,9 @@ def fixed_point(
         ),
         x0,
         args,
-        batch_ndim,
+        ndims,
         in_axes,
     )
 
 
-__all__ = ["BFGS", "LBFGS", "fixed_point", "minimize", "root"]
+__all__ = ["BFGS", "LBFGS", "fixed_point", "minimize", "find_root"]

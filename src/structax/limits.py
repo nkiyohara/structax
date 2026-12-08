@@ -143,6 +143,17 @@ class Limits:
     working_dtype: str | np.dtype | type | None = None
 
     def __post_init__(self):
+        if self.target is not None:
+            if not isinstance(getattr(self.target, "name", None), str) or not callable(
+                getattr(self.target, "estimate", None)
+            ):
+                raise TypeError(
+                    "Limits.target must be a hashable CostModel with name and estimate()"
+                )
+            try:
+                hash(self.target)
+            except TypeError:
+                raise TypeError("Limits.target must be hashable") from None
         if self.working_dtype is not None:
             try:
                 dtype = np.dtype(self.working_dtype)

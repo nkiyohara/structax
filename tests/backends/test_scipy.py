@@ -262,7 +262,7 @@ def test_import_native_actions_and_roundtrip(complex_entries, orientation):
                 sx.compute(a @ x, limits=sx.Limits(form=0)).unwrap(), expected @ x
             )
     assert calls == Counter(matvec=1, matmat=1, rmatvec=1, rmatmat=1)
-    exported = interop.to_scipy_linear_operator(wrapped, plan_limits=sx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(wrapped, limits=sx.Limits(form=0))
     for a, expected in ((exported, reference), (exported.H, reference.conj().T)):
         for k in (None, 1, 3):
             x = np.ones((a.shape[1],) if k is None else (a.shape[1], k))
@@ -304,7 +304,7 @@ def sparse_cases():
     block_banded[:2, 6:9] = blocks[1][0]
     return {
         "diagonal": (d, np.diag(diagonal)),
-        "identity": (sx.identity(3, np.complex128), np.eye(3, dtype=complex)),
+        "identity": (sx.identity(3, dtype=np.complex128), np.eye(3, dtype=complex)),
         "zero": (Zero((2, 3), np.dtype(complex)), np.zeros((2, 3), complex)),
         "banded": (sx.banded(bands, (-1, 0, 1)), banded),
         "permutation": (sx.permutation(np.array([2, 0, 1])), np.eye(3)[[2, 0, 1]]),
@@ -383,7 +383,7 @@ def test_composites(kind, complex_entries):
         "factored": (sx.inv(sx.factor(dense)), np.linalg.inv(matrix)),
     }
     a, expected = cases[kind]
-    exported = interop.to_scipy_linear_operator(a, plan_limits=sx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(a, limits=sx.Limits(form=0))
     for a, reference in ((exported, expected), (exported.H, expected.conj().T)):
         for k in (None, 1, 3):
             shape = (a.shape[1],) if k is None else (a.shape[1], k)
@@ -408,7 +408,7 @@ def test_recursive_structures(kind):
         a = sx.semiseparable(np.arange(4.0) + 5, u, v)
         lower = np.tril(u @ v.T, -1)
         expected = np.diag(np.arange(4.0) + 5) + lower + lower.conj().T
-    exported = interop.to_scipy_linear_operator(a, plan_limits=sx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(a, limits=sx.Limits(form=0))
     np.testing.assert_allclose(exported @ np.eye(4), expected)
     np.testing.assert_allclose(exported.H @ np.eye(4), expected.conj().T)
 
@@ -417,7 +417,7 @@ def test_recursive_structures(kind):
 def test_scipy_iterative_algorithms():
     reference = np.diag(np.arange(1.0, 7.0)) + 0.1 * np.ones((6, 6))
     a = sx.diag(np.arange(1.0, 7.0)) + sx.low_rank(np.ones((6, 1)) / np.sqrt(10))
-    op = interop.to_scipy_linear_operator(a, plan_limits=sx.Limits(form=0))
+    op = interop.to_scipy_linear_operator(a, limits=sx.Limits(form=0))
     rhs = np.arange(6.0) + 1
     for solver in (spla.cg, spla.gmres):
         x, info = solver(op, rhs, rtol=1e-12)
@@ -452,7 +452,7 @@ def test_inverse_reuses_factors_and_snapshot(monkeypatch):
         monkeypatch.setitem(backend.kernels, name, counted)
     matrix = np.array([[4.0, 1.0], [2.0, 3.0]])
     expected = np.linalg.inv(matrix)
-    op = interop.to_scipy_linear_operator(sx.inv(sx.dense(matrix)), plan_limits=sx.Limits(form=0))
+    op = interop.to_scipy_linear_operator(sx.inv(sx.dense(matrix)), limits=sx.Limits(form=0))
     prepared = calls.copy()
     assert sum(prepared.values()) > 0
     matrix[:] = 0
@@ -468,7 +468,7 @@ def test_status_errors_and_planning_limits():
     with pytest.raises(RuntimeError):
         op @ np.ones(2)
     with pytest.raises(sx.PlanningError):
-        interop.to_scipy_linear_operator(sx.dense(np.eye(3)), plan_limits=sx.Limits(flops=0))
+        interop.to_scipy_linear_operator(sx.dense(np.eye(3)), limits=sx.Limits(flops=0))
     with pytest.raises(TypeError, match="SciPy LinearOperator"):
         interop.from_scipy_linear_operator(np.eye(2))
     with pytest.raises(TypeError, match="Structax Operator"):
@@ -490,7 +490,7 @@ def test_empty_sparse_structures():
 @pytest.mark.parametrize("dtype", ["real", "complex", np.float32, np.complex64])
 def test_identity_scalar_types(dtype):
     expected = {"real": np.float64, "complex": np.complex128}.get(dtype, dtype)
-    result = interop.to_scipy(sx.identity(2, dtype))
+    result = interop.to_scipy(sx.identity(2, dtype=dtype))
     assert result.dtype == np.dtype(expected)
     np.testing.assert_array_equal(result.toarray(), np.eye(2, dtype=expected))
 
@@ -508,7 +508,7 @@ def test_plan_options_and_reuse(monkeypatch):
 
     monkeypatch.setattr(interop, "plan", recorded)
     op = interop.to_scipy_linear_operator(
-        sx.diag(np.arange(3.0) + 1), plan_limits=limits, check=False, rules=rules
+        sx.diag(np.arange(3.0) + 1), limits=limits, check=False, rules=rules
     )
     assert len(calls) == 4
     assert all(options == dict(limits=limits, check=False, rules=rules) for _, options in calls)

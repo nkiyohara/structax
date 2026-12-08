@@ -281,7 +281,7 @@ def block_stack(n: int, rng: np.random.Generator) -> Built:
     blocks = _spd(rng, side, (n // side,))
 
     def queries(values, rhs):
-        operator = sx.stack(_positive, values)
+        operator = sx.direct_sum(_positive, values)
         return sx.solve(operator, rhs), sx.logdet(operator)
 
     def dense(values, rhs):

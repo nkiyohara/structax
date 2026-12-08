@@ -111,7 +111,10 @@ def concat_lowrank(a: Sum):
     parts = [thin_parts(p) for p in a.terms]
     left = block((tuple(u for u, _ in parts),))
     core = block_diag(
-        *(identity(u.shape[1], a.dtype) * w for (u, _), w in zip(parts, a.weights, strict=True))
+        *(
+            identity(u.shape[1], dtype=a.dtype) * w
+            for (u, _), w in zip(parts, a.weights, strict=True)
+        )
     )
     right = block(tuple((v,) for _, v in parts))
     return left @ core @ right

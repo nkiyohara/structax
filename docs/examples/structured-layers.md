@@ -7,7 +7,7 @@ factors it or takes its determinant without forming the dense matrix. This page 
 determinantal point processes, structured linear layers, the log determinants of
 normalizing flows, and the Gram matrix of a Khatri–Rao product.
 
-**You'll use:** `sx.low_rank`, `sx.kron`, `sx.batched`, `sx.permutation`, `sx.select`
+**You'll use:** `sx.low_rank`, `sx.kron`, `sx.direct_sum`, `sx.permutation`, `sx.select`
 and `sx.hadamard` ([Operators and queries](../guide/operators-and-queries.md)); `sx.logdet`
 and `sx.logabsdet`; `sx.cost` and `Limits`
 ([Planning and limits](../guide/planning-and-limits.md)).
@@ -108,14 +108,14 @@ lora = sx.dense(w0) + sx.low_rank(B, A.T)
 
 left, right = rng.normal(size=(2, k, k, k))
 P = sx.permutation(np.arange(d).reshape(k, k).T.ravel())
-monarch = P.H @ sx.batched(left) @ P @ sx.batched(right)
+monarch = P.H @ sx.direct_sum(sx.dense, left) @ P @ sx.direct_sum(sx.dense, right)
 
 h2 = sx.dense(np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2))
 walsh = sx.kron(*[h2] * 10)
 
 angles = rng.uniform(0, 2 * np.pi, d // 2)
 cos, sin = np.cos(angles), np.sin(angles)
-rope = sx.batched(np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2))
+rope = sx.direct_sum(sx.dense, np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2))
 
 layers = {"LoRA": lora, "Monarch": monarch, "Walsh–Hadamard": walsh, "RoPE": rope}
 limits = sx.Limits(form=0)

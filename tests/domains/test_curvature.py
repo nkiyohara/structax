@@ -118,7 +118,7 @@ def test_gauss_newton_dense(weighted):
     weight = jnp.array([0.5, 1.5, 0.2]) if weighted else None
     expected = j.conj().T @ (j if weight is None else weight[:, None] * j)
     _check_action(
-        cx.gauss_newton(sx.dense(j), weight=weight, damping=0.1), expected + 0.1 * jnp.eye(2)
+        cx.gauss_newton(sx.dense(j), weights=weight, damping=0.1), expected + 0.1 * jnp.eye(2)
     )
 
 
@@ -133,7 +133,7 @@ def test_gauss_newton_jacobian_and_fisher_with_cg():
     j = jax.jacfwd(coordinates)(x)
     p = jax.nn.softmax(coordinates(x))
     weight = cx.softmax_fisher(p)
-    h = cx.gauss_newton(jacobian, weight=weight, damping=0.2)
+    h = cx.gauss_newton(jacobian, weights=weight, damping=0.2)
     expected = j.T @ (jnp.diag(p) - jnp.outer(p, p)) @ j + 0.2 * jnp.eye(x.size)
     rhs = jnp.linspace(0.1, 0.5, x.size)
     solution = sx.compute(sx.solve(h, rhs, method=sx.CG(rtol=1e-13)), limits=sx.Limits(form=0))

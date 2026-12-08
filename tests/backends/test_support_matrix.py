@@ -351,8 +351,8 @@ def test_float16_dense_factorization_refused(backend, spd):
         ):
             sx.compute(query)
     else:
-        with pytest.raises(NotImplementedError, match="not implemented for 'Half'"):
-            sx.compute(query)
+        with pytest.raises(sx.PlanningError, match="float32 or higher"):
+            sx.plan(query)
 
 
 def test_bfloat16_arithmetic_refused(backend):

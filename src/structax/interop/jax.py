@@ -1,7 +1,7 @@
 """Flat parameter coordinates and linear maps for ordinary JAX PyTrees."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
@@ -83,8 +83,16 @@ class Space:
     """
 
     vector: jax.Array
-    _coordinates: _Coordinates
-    _frozen: tuple[Any, ...]
+    _coordinates: _Coordinates = field(init=False, repr=False)
+    _frozen: tuple[Any, ...] = field(init=False, repr=False)
+
+    @classmethod
+    def _create(cls, vector, coordinates, frozen):
+        result = object.__new__(cls)
+        object.__setattr__(result, "vector", vector)
+        object.__setattr__(result, "_coordinates", coordinates)
+        object.__setattr__(result, "_frozen", frozen)
+        return result
 
     @property
     def size(self) -> int:
@@ -137,7 +145,7 @@ class Space:
     def tree_unflatten(cls, metadata, children):
         coordinates, restore = metadata
         vector, arrays = children
-        return cls(vector, coordinates, restore(arrays))
+        return cls._create(vector, coordinates, restore(arrays))
 
 
 def space(tree: Any, filter_spec: Any = None) -> Space:
@@ -162,7 +170,7 @@ def space(tree: Any, filter_spec: Any = None) -> Space:
         raise TypeError("Select only inexact array parameters with filter_spec")
     vector, unravel = ravel_pytree(parameters)
     frozen = tuple(None if flag else value for flag, value in zip(mask, leaves, strict=True))
-    return Space(vector, _Coordinates(definition, selected, unravel), frozen)
+    return Space._create(vector, _Coordinates(definition, selected, unravel), frozen)
 
 
 @dataclass(frozen=True)

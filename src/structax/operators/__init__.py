@@ -32,7 +32,7 @@ applies and never needs a choice:
   pseudoinverse is its adjoint, and transposition goes through a pseudoinverse;
 - a subexpression with a promise of its own is kept as a unit, so the promise is never
   spread over, or lost from, its parts;
-- `inv` passes through a stack as through any direct sum, and `.H` and `.T` apply to
+- `inv` passes through a direct_sum as through any direct sum, and `.H` and `.T` apply to
   its blocks; the blocks are put in normal form when they are rebuilt;
 - declared properties are a field of the operator, not a wrapper around it;
 - an identity without a dtype, alone or inside a part without a dtype, takes the dtype
@@ -47,13 +47,13 @@ Building an expression never touches array values, apart from arithmetic on scal
 from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
 from .builders import (
     banded,
-    batched,
     block,
     block_diag,
     circulant,
     coefficient,
     dense,
     diag,
+    direct_sum,
     exp,
     fourier,
     hadamard,
@@ -77,7 +77,6 @@ from .builders import (
     sine,
     sparse,
     sqrt,
-    stack,
     toeplitz,
     triangular,
     tridiagonal_toeplitz,
@@ -190,10 +189,9 @@ __all__ = [
     "circulant",
     "toeplitz",
     "banded",
-    "batched",
     "fourier",
     "sine",
-    "stack",
+    "direct_sum",
     "sqrt",
     "exp",
     "log",

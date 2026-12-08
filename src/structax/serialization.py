@@ -187,9 +187,9 @@ def _atomic_write(path, write):
             temp.unlink(missing_ok=True)
 
 
-def save_operator(path, a: Operator) -> None:
+def save_operator(operator: Operator, path) -> None:
     """Save an operator to a NumPy archive with a versioned JSON manifest."""
-    if not isinstance(a, Operator):
+    if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
     seen = {}
@@ -202,7 +202,7 @@ def save_operator(path, a: Operator) -> None:
             seen[identity] = index
         return seen[identity]
 
-    manifest = {"version": _VERSION, "operator": _encode(a, store)}
+    manifest = {"version": _VERSION, "operator": _encode(operator, store)}
     arrays["manifest"] = np.frombuffer(_json(manifest).encode("ascii"), dtype=np.uint8)
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
 
@@ -360,7 +360,7 @@ def plan_summary(plan) -> dict:
     return {**core, "backend": plan.backend.name, "fingerprint": fingerprint}
 
 
-def save_plan_metadata(path, plan) -> None:
+def save_plan_metadata(plan, path) -> None:
     """Save the plan summary as JSON."""
     summary = _json(plan_summary(plan))
     _atomic_write(path, lambda stream: stream.write((summary + "\n").encode("ascii")))
@@ -704,4 +704,4 @@ def load_or_save_plan(cache_dir, key, build_plan, *, rules=None):
         return plan
 
 
-__all__ += ["load_or_save_plan", "load_plan", "plan_cache_key", "save_plan"]
+__all__ += ["load_plan", "save_plan"]

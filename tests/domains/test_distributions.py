@@ -619,11 +619,11 @@ def test_method_configuration_precision_and_statuses(backend):
     methods = {Apply: sx.CG(rtol=1e-10), LogDet: sx.SLQ(16, steps=3), Diag: sx.XDiag(8)}
     model = Gaussian.from_covariance(sx.diag(a([1.0, 2.0, 3.0])), method=methods, check=False)
     equal(
-        model.log_prob(a([1.0, 1.0, 1.0])).unwrap(),
+        model.log_prob(a([1.0, 1.0, 1.0]), key=0).unwrap(),
         multivariate_normal.logpdf(np.ones(3), cov=np.diag([1.0, 2.0, 3.0])),
         atol=1e-7,
     )
-    estimate = model.variance()
+    estimate = model.variance(key=0)
     assert np.isfinite(host(estimate.diagnostics.standard_error)).all()
     equal(estimate.unwrap(), [1.0, 2.0, 3.0], atol=1.0)
     cg = Gaussian.from_precision(
@@ -746,7 +746,7 @@ def test_jit_method_mapping_and_single_estimator():
     @jax.jit
     def evaluate(diagonal):
         g = Gaussian.from_precision(sx.diag(diagonal), jnp.ones(3), method=method, check=False)
-        return g.log_prob(jnp.zeros(3))
+        return g.log_prob(jnp.zeros(3), key=jax.random.key(0))
 
     equal(
         evaluate(jnp.array([1.0, 2.0, 3.0])).unwrap(),
@@ -754,7 +754,7 @@ def test_jit_method_mapping_and_single_estimator():
     )
     g = Gaussian.from_covariance(sx.diag(jnp.array([1.0, 2.0, 3.0])), method=sx.SLQ(8, steps=3))
     equal(
-        g.log_prob(jnp.ones(3)).unwrap(),
+        g.log_prob(jnp.ones(3), key=jax.random.key(0)).unwrap(),
         multivariate_normal.logpdf(np.ones(3), cov=np.diag([1.0, 2.0, 3.0])),
     )
 
@@ -850,8 +850,12 @@ def test_large_scale_methods_without_formation():
         model = Gaussian.from_covariance(
             sx.diag(np.full(n, 2.0)), method=methods, limits=sx.Limits(form=0)
         )
-        equal(model.log_prob(np.ones(n)).unwrap(), -0.5 * n * (0.5 + np.log(4 * np.pi)), rtol=1e-9)
-        estimate = model.variance()
+        equal(
+            model.log_prob(np.ones(n), key=0).unwrap(),
+            -0.5 * n * (0.5 + np.log(4 * np.pi)),
+            rtol=1e-9,
+        )
+        estimate = model.variance(key=0)
         assert np.all(estimate.ok) and estimate.value.shape == (n,)
         equal(estimate.value.mean(), 2.0, atol=0.001)
 

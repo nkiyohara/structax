@@ -37,7 +37,7 @@ def cases():
     yield "dense tall", sx.dense(tall), tall
     yield "diagonal", sx.diag(square[0]), np.diag(square[0])
     eye = np.eye(5, dtype=np.complex64)
-    yield "identity", sx.identity(5, np.complex64), eye
+    yield "identity", sx.identity(5, dtype=np.complex64), eye
     zero = np.zeros_like(wide)
     yield "zero", Zero(zero.shape, zero.dtype), zero
     yield "unit lower", sx.triangular(square, unit=True), np.tril(square, -1) + eye
@@ -93,7 +93,7 @@ def cases():
 
     for name, mat in (("square", square), ("rectangular", wide)):
         batch = np.stack((mat, 2j * mat, -mat, mat.conj()))
-        yield f"stack {name}", sx.stack(sx.dense, batch), direct_sum(*batch)
+        yield f"stack {name}", sx.direct_sum(sx.dense, batch), direct_sum(*batch)
 
     yield "product", a @ sx.dense(tall), wide @ tall
     d = column[:4]

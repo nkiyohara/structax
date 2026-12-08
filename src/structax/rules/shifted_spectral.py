@@ -149,15 +149,15 @@ class ReflectiveTridiagonal(Leaf):
         return self
 
 
-def reflective_tridiagonal(n: int, center=2.0, neighbor=-1.0, *properties: Property):
+def reflective_tridiagonal(n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property):
     """Build the stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁."""
     n = index(n)
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")
-    center, neighbor = array_input(center, 0), array_input(neighbor, 0)
-    if any(canonical_dtype(v).kind == "c" for v in (center, neighbor)):
+    diagonal, off_diagonal = array_input(diagonal, 0), array_input(off_diagonal, 0)
+    if any(canonical_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
         raise ValueError("the symmetric reflective stencil needs real coefficients")
-    return assume(ReflectiveTridiagonal(center, neighbor, n), *properties)
+    return assume(ReflectiveTridiagonal(diagonal, off_diagonal, n), *properties)
 
 
 @fact(hermitian, symmetric, proof="Structax.SpectralExtra.reflective_diagonalization")
@@ -412,7 +412,7 @@ class _ShiftedBatch(Query):
 
 def _shifted(a, shift, method):
     coefficient = a + shift * identity(a.shape[0])
-    return assume(coefficient, positive_definite) if isinstance(method, CG) else coefficient
+    return assume(coefficient, positive_definite) if type(method) is CG else coefficient
 
 
 def shifted_solves(a: Operator, b: Array, shifts, *, method=None):
@@ -437,7 +437,7 @@ def shifted_solves(a: Operator, b: Array, shifts, *, method=None):
     group = tuple(
         i
         for i, m in enumerate(methods)
-        if isinstance(m, CG) and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
+        if type(m) is CG and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
     )
 
     family = {}

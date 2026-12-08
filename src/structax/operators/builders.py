@@ -11,8 +11,8 @@ from operator import add, index
 import numpy as np
 
 from .. import kernels
-from ..backends import arithmetic_dtype, backend_of
-from ..fields import map_leaves
+from ..backends import arithmetic_dtype, backend_of, canonical_dtype
+from ..fields import ShapeOnlyArray, map_leaves
 from ..properties import (
     Property,
     assume,
@@ -84,7 +84,7 @@ def diag(values: Array, *properties: Property) -> Operator:
     return assume(Diagonal(array_input(values, 1)), *properties)
 
 
-def identity(n: int, dtype: DType = None) -> Operator:
+def identity(n: int, *, dtype: DType = None) -> Operator:
     """The identity on 𝔽ⁿ."""
     size = static_size(n, "identity order")
     if dtype is not None and not (isinstance(dtype, str) and dtype in ("real", "complex")):
@@ -98,7 +98,7 @@ def identity_like(a: Operator, *, dtype: DType = None) -> Operator:
         raise TypeError("identity_like expects an operator")
     if not _square(a):
         raise ValueError(f"identity_like needs a square operator, got {a.shape}")
-    return identity(a.shape[0], a.dtype if dtype is None else dtype)
+    return identity(a.shape[0], dtype=a.dtype if dtype is None else dtype)
 
 
 def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Operator:
@@ -281,9 +281,9 @@ def product(*factors: Operator) -> Operator:
                 continue
         remaining.append(part)
     if not remaining:
-        return identity(factors[0].shape[0], dtype)
+        return identity(factors[0].shape[0], dtype=dtype)
     if not _same_dtype(promote_dtypes(*(p.dtype for p in remaining)), dtype):
-        remaining.insert(0, identity(factors[0].shape[0], dtype))
+        remaining.insert(0, identity(factors[0].shape[0], dtype=dtype))
     return _product_on_support(tuple(remaining))
 
 
@@ -311,7 +311,7 @@ def kron_sum(*operators: Operator) -> Operator:
         raise TypeError("kron_sum needs operator arguments")
     if not all(_square(a) for a in operators):
         raise ValueError("kron_sum needs square operators")
-    units = tuple(identity(a.shape[0], a.dtype) for a in operators)
+    units = tuple(identity(a.shape[0], dtype=a.dtype) for a in operators)
     return reduce(add, (kron(*units[:i], a, *units[i + 1 :]) for i, a in enumerate(operators)))
 
 
@@ -419,7 +419,7 @@ def toeplitz(
     return assume(Toeplitz(column, row, n), *properties)
 
 
-def hankel(column: Array, row: Array | None = None, *properties: Property) -> Operator:
+def hankel(column: Array, *properties: Property, row: Array | None = None) -> Operator:
     """Hankel matrix with the given first column and last row.
 
     The first row entry is ignored; omitted trailing entries are zero.
@@ -445,12 +445,14 @@ def hankel(column: Array, row: Array | None = None, *properties: Property) -> Op
     return assume(result, *properties)
 
 
-def tridiagonal_toeplitz(n: int, diagonal=2.0, offdiagonal=-1.0, *properties: Property) -> Operator:
+def tridiagonal_toeplitz(
+    n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property
+) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients."""
     n = index(n)
     if n < 1:
         raise ValueError("a tridiagonal Toeplitz matrix needs positive order")
-    coefficients = (diagonal, offdiagonal)
+    coefficients = (diagonal, off_diagonal)
     arrays = tuple(array_input(value, 0) for value in coefficients)
     native = tuple(value for value in coefficients if hasattr(value, "shape"))
     backend = backend_of(*native)
@@ -498,36 +500,28 @@ def sine(n: int) -> Operator:
     return Sine(n)
 
 
-def stack(function: Callable[..., Operator], *arrays: Array) -> Operator:
+def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
     """The direct sum of `function(a₀[i], a₁[i], …)` for every i, where every array has
     the same leading axis. `function` is called once, to learn the structure of a block;
     the arrays are stored whole. `function` may only arrange the slices into an operator:
     every array of the block must be one of the slices it was given, unchanged."""
     if not arrays or any(not a.shape for a in arrays):
-        raise ValueError("stack needs at least one array with a leading axis")
+        raise ValueError("direct_sum needs at least one array with a leading axis")
     count = arrays[0].shape[0]
     if not int(count) or any(a.shape[0] != count for a in arrays):
-        raise ValueError("stack arrays must have the same nonempty leading axis")
-    slices = tuple(a[0] for a in arrays)
+        raise ValueError("direct_sum arrays must have the same nonempty leading axis")
+    slices = tuple(ShapeOnlyArray(tuple(a.shape[1:]), canonical_dtype(a)) for a in arrays)
     operand = function(*slices)
     if not isinstance(operand, Operator):
-        raise TypeError("stack function must return an operator")
+        raise TypeError("direct_sum function must return an operator")
     by_slice = dict(zip(map(id, slices), arrays, strict=True))
 
     def batched(path, value):
         if id(value) not in by_slice:
-            raise ValueError(f"stack block{path} must be an unchanged input slice")
+            raise ValueError(f"direct_sum block{path} must be an unchanged input slice")
         return by_slice[id(value)]
 
     return Stack(map_leaves(operand, batched), count)
-
-
-def batched(matrices: Array, *properties: Property) -> Operator:
-    """The block diagonal of a (batch, rows, columns) array, promising each block."""
-    matrices = array_input(matrices, 3)
-    if not int(matrices.shape[0]):
-        raise ValueError("batched needs a nonempty batch axis")
-    return stack(lambda matrix: dense(matrix, *properties), matrices)
 
 
 def sqrt(a: Operator) -> Operator:
@@ -668,9 +662,11 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
-            return identity(n, dtype)
+            return identity(n, dtype=dtype)
         if isinstance(a, (Identity, Permutation, Fourier, Sine)) and rank in (None, n):
-            return identity(n, dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+            return (
+                identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+            )
     return NullSpace(a, rtol=rtol, rank=rank)
 
 

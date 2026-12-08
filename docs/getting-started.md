@@ -38,7 +38,7 @@ K2 = sx.kron(sx.dense(A), sx.dense(B))  # A ⊗ B
 blocks = rng.standard_normal((5, 2, 2))
 diagonal = blocks @ blocks.transpose(0, 2, 1) + 4 * np.eye(2)
 lower = 0.5 * rng.standard_normal((4, 2, 2))
-K3 = sx.block_tridiagonal(lower, diagonal, None, sx.positive_definite)
+K3 = sx.block_tridiagonal(diagonal, lower, sx.positive_definite, upper=None)
 
 np.testing.assert_allclose(sx.to_dense(K1), np.diag(d) + U @ U.T)
 np.testing.assert_allclose(sx.to_dense(K2), np.kron(A, B))
@@ -192,7 +192,7 @@ rng = np.random.default_rng(0)
 blocks = rng.standard_normal((50, 3, 3))
 diagonal = blocks @ blocks.transpose(0, 2, 1) + 6 * np.eye(3)
 lower = 0.5 * rng.standard_normal((49, 3, 3))
-P = sx.block_tridiagonal(lower, diagonal, None, sx.positive_definite)
+P = sx.block_tridiagonal(diagonal, lower, sx.positive_definite, upper=None)
 
 with sx.inspect() as report:
     F = sx.factor(P, serve=(sx.solve, sx.logdet))

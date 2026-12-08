@@ -251,7 +251,7 @@ def _identity_family(operators):
 def _non_identity_eigen(operators):
     other = next((a for a in operators if shapes.identity_weight(a) is None), None)
     if other is None:
-        other = identity(operators[0].shape[0], operators[0].dtype)
+        other = identity(operators[0].shape[0], dtype=operators[0].dtype)
     return ((shapes.Request(other, shapes.eigen),),)
 
 
@@ -336,7 +336,7 @@ def _axes(a):
     terms = []
     for term in a.terms:
         if isinstance(term, Identity):
-            parts = tuple(identity(p.shape[0], term.dtype) for p in template)
+            parts = tuple(identity(p.shape[0], dtype=term.dtype) for p in template)
         elif isinstance(term, Kronecker):
             parts = term.factors
         else:

@@ -122,7 +122,7 @@ def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch)
     assert cost == sx.cost(queries, derivative=mode, limits=sx.Limits(column_loops=0))
     assert "Derivative" in sx.explain(queries, derivative=mode, names={operator.terms[0]: "D"})
     assert any("primal:" in label for label in cost.queries)
-    assert str(plan.cost({"K.terms[0]": "n"}, derivative=mode))
+    assert str(plan.cost(paths={"K.terms[0]": "n"}, derivative=mode))
     derivative = plan.reverse.scalar_program if mode == "reverse" else plan.forward.program
     assert counts(derivative)["cholesky"] == counts(derivative)["lu"] == 0
     assert column_loops(derivative) == 0

@@ -10,12 +10,12 @@ from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from math import prod
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
+from ..answers import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from ..backends import backend_of, working_dtype
 from ..fields import array_leaves, literal_key
 from ..kernels import declare
@@ -453,9 +453,13 @@ def norm_witness(direction: Value) -> None:
     current().norm_direction = direction
 
 
-def measure(name: Literal["iterations", "standard_error", "error_indicator"], value: Value) -> None:
+def measure(name: DiagnosticName, value: Value) -> None:
     """Record a diagnostic of the answer being computed. It appears in the answer's
     `Diagnostics`."""
+    if name not in DIAGNOSTIC_FIELDS:
+        raise ValueError(
+            f"unknown diagnostic {name!r}; expected one of {sorted(DIAGNOSTIC_FIELDS)}"
+        )
     current().diagnostics[name] = value
 
 

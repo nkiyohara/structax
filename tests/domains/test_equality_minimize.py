@@ -125,7 +125,7 @@ def test_default_hessian_kkt_solvers(method):
             d,
             c,
             constraints=(a, b),
-            method=method,
+            linear_method=method,
             limits=sx.Limits(form=16),
             atol=1e-12,
         )

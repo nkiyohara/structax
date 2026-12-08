@@ -1595,7 +1595,7 @@ def test_lanczos_quadrature_declaration_checks_steps_and_costs_each_column():
         nodes, weights = k.gauss_quadrature(*tridiagonal)
         left, right = k.log_quadrature_factors(lambda v: matrix @ v, start, steps=steps)
         assert left.shape == right.shape == (n, count * steps)
-        with pytest.raises(ValueError, match="offdiagonal"):
+        with pytest.raises(ValueError, match="off_diagonal"):
             k.gauss_quadrature(tridiagonal.diagonal, tridiagonal.diagonal)
     assert nodes.shape == weights.shape == (steps, count)
     instructions = {ins.op: ins for ins in builder.body}

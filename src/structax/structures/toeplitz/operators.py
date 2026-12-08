@@ -179,10 +179,10 @@ def bttb(kernel, *properties: Property, shape) -> BTTB:
     return assume(BTTB(kernel, grid), *properties)
 
 
-def block_toeplitz(first_col, first_row=None, *properties: Property) -> BlockToeplitz:
+def block_toeplitz(column, *properties: Property, row=None) -> BlockToeplitz:
     """Build Toeplitz blocks; omission of the first row requires square blocks."""
-    column = array_input(first_col, 3)
-    row = None if first_row is None else array_input(first_row, 3)
+    column = array_input(column, 3)
+    row = None if row is None else array_input(row, 3)
     if any(n < 1 for n in column.shape) or (row is not None and row.shape != column.shape):
         raise ValueError("block Toeplitz rows and columns need matching nonempty block storage")
     if row is None and column.shape[1] != column.shape[2]:

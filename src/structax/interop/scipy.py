@@ -140,7 +140,7 @@ def from_scipy_linear_operator(
 
 
 def to_scipy_linear_operator(
-    operator: Operator, *, plan_limits: Limits | None = None, check: bool = True, rules=None
+    operator: Operator, *, limits: Limits | None = None, check: bool = True, rules=None
 ) -> LinearOperator:
     """Snapshot any plannable Structax operator as a host SciPy LinearOperator.
 
@@ -148,7 +148,7 @@ def to_scipy_linear_operator(
     vector plans and one-column matrix plans are prepared immediately; each new
     matrix width or input dtype gets a cached plan on first use. Factorizations
     required by inverse actions are saved once and reused. No dense conversion is
-    requested: the planner respects ``plan_limits`` (including ``Limits(form=0)``).
+    requested: the planner respects ``limits`` (including ``Limits(form=0)``).
     Callbacks closed over by black-box operators must accept NumPy inputs.
 
     Non-OK results raise ``RuntimeError`` through ``Result.unwrap()``. SciPy solvers
@@ -156,7 +156,7 @@ def to_scipy_linear_operator(
     """
     if not isinstance(operator, Operator):
         raise TypeError("to_scipy_linear_operator expects a Structax Operator")
-    limits = Limits() if plan_limits is None else plan_limits
+    limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
     with use_backend("numpy"):
         structure, arrays = split(operator, backend="numpy")

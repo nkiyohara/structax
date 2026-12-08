@@ -150,7 +150,7 @@ class Recurrence:
         )
         return _LanczosBasis(steps, basis, diag, off, direction, scale, status)
 
-    def _jacobi_matrix(self, diagonal, offdiagonal):
+    def _jacobi_matrix(self, diagonal, off_diagonal):
         xp = self.xp
-        lower = xp.diag(offdiagonal, -1)
+        lower = xp.diag(off_diagonal, -1)
         return xp.diag(diagonal) + lower + xp.conj(lower.T)

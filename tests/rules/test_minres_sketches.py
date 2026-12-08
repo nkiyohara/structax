@@ -38,8 +38,7 @@ def test_unwrap_containers_and_explicit_materialization():
     assert values["x"].first == 8
     assert values["x"].second[0] == 8
     assert sx.unwrap(([], {})) == ([], {})
-    with pytest.raises(TypeError, match="Result leaves.*int"):
-        sx.unwrap([result, 2])
+    assert sx.unwrap([result, 2]) == [8, 2]
     with pytest.raises(sx.PlanningError, match="form="):
         sx.to_dense(sx.identity(10_000))
     with pytest.raises(sx.PlanningError):

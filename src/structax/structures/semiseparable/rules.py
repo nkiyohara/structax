@@ -315,7 +315,7 @@ def fuse_semiseparable_bands(a: Sum, *, choice: int):
 )
 def empty_semiseparable(a: Semiseparable | SemiseparableTriangular):
     """The unique linear map on the zero-dimensional space is the identity."""
-    yield identity(0, a.dtype)
+    yield identity(0, dtype=a.dtype)
 
 
 @factorization(

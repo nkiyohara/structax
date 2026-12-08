@@ -88,7 +88,7 @@ def factor_out_product(a: Sum) -> Iterator[Operator]:
             weights = (a.weights[i], a.weights[j])
 
             def remainder(part):
-                unit = identity(part.shape[0], a.dtype)
+                unit = identity(part.shape[0], dtype=a.dtype)
                 return Sum(weights, (part, unit) if isinstance(x, Product) else (unit, part))
 
             if same(product.factors[0], bare):
@@ -223,7 +223,7 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     (first, upper), (lower, last) = a.rows
     if first.shape[0] != first.shape[1] or last.shape[0] != last.shape[1]:
         return
-    first_id, last_id = (identity(part.shape[0], part.dtype) for part in (first, last))
+    first_id, last_id = (identity(part.shape[0], dtype=part.dtype) for part in (first, last))
 
     def lower_unit(part):
         return block(((first_id, None), (part, last_id)))
@@ -233,7 +233,7 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
 
     if isinstance(lower, Zero) or isinstance(upper, Zero):
         # An explicitly typed zero block can set the dtype of the whole operator.
-        diagonal = identity(a.shape[0], a.dtype) @ block_diag(first, last)
+        diagonal = identity(a.shape[0], dtype=a.dtype) @ block_diag(first, last)
         if isinstance(lower, Zero) and isinstance(upper, Zero):
             yield diagonal
         elif isinstance(lower, Zero):

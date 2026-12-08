@@ -257,8 +257,8 @@ def test_periodic_phase_and_weights_are_dynamic():
 
 def _complement(v):
     matrix = sx.dense(v)
-    return sx.identity(v.shape[0], v.dtype) - sx.inv(
-        sx.identity(v.shape[0], v.dtype) + matrix @ matrix.H
+    return sx.identity(v.shape[0], dtype=v.dtype) - sx.inv(
+        sx.identity(v.shape[0], dtype=v.dtype) + matrix @ matrix.H
     )
 
 
@@ -345,7 +345,7 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
     basis[0] /= np.sqrt(2)
     rhs = np.arange(1.0, n + 1)
     np.testing.assert_allclose(sx.compute(sx.cosine(n) @ rhs).unwrap(), basis @ rhs, atol=1e-12)
-    operator = sx.reflective_tridiagonal(n, center=3.0, neighbor=-1.0)
+    operator = sx.reflective_tridiagonal(n, diagonal=3.0, off_diagonal=-1.0)
     matrix = np.diag([2.0, 3.0, 3.0, 3.0, 2.0]) - np.eye(n, k=1) - np.eye(n, k=-1)
     query = sx.solve(operator, rhs)
     plan = sx.plan(query, limits=sx.Limits(form=0))

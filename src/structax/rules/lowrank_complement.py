@@ -70,7 +70,7 @@ def lowrank_inverse_complement(a: Sum):
     if isinstance(v, Zero):
         yield v
     else:
-        yield v @ inv(identity(v.shape[1], v.dtype) + v.H @ v) @ v.H
+        yield v @ inv(identity(v.shape[1], dtype=v.dtype) + v.H @ v) @ v.H
 
 
 def is_lowrank_complement(query):

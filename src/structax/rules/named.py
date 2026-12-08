@@ -279,8 +279,7 @@ def _iterative(a, vector, method, solver):
     initial = (
         kernels.zeros(shape=rhs.shape, dtype=rhs.dtype) if method.x0 is None else _rhs(a, method.x0)
     )
-    low = getattr(method, "low", 1.0)
-    high = getattr(method, "high", 1.0)
+    low, high = getattr(method, "bounds", (1.0, 1.0))
     result = iterative_solve(
         lambda v: ask(apply(a, v)),
         rhs,
@@ -295,7 +294,7 @@ def _iterative(a, vector, method, solver):
         if method.max_iterations is None
         else method.max_iterations,
         restart=getattr(method, "restart", 30),
-        m_max=getattr(method, "m_max", 30),
+        history_size=getattr(method, "history_size", 30),
     )
     return _solution(result)
 
@@ -757,7 +756,7 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
 
 
 def _log_quadrature(tridiagonal, n):
-    nodes, weights = kernels.gauss_quadrature(tridiagonal.diagonal, tridiagonal.offdiagonal)
+    nodes, weights = kernels.gauss_quadrature(tridiagonal.diagonal, tridiagonal.off_diagonal)
     valid = kernels.isfinite(nodes) & (nodes > 0)
     logs = kernels.log(kernels.where(valid, nodes, float("nan")))
     samples = n * kernels.sum(weights * logs, axis=0)

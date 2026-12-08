@@ -160,7 +160,7 @@ def test_entries_match_independent_dense(array, kind, orientation):
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), np.diag(diagonal)]])
     elif kind == "stack":
         matrices = np.stack([matrix, matrix * 2])
-        a = sx.stack(sx.dense, array(matrices))
+        a = sx.direct_sum(sx.dense, array(matrices))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), matrix * 2]])
     elif kind == "hadamard":
         a, matrix = sx.hadamard(a, a), matrix * matrix
@@ -264,7 +264,7 @@ def test_inertia_structural(array, kind):
     elif kind == "blocks":
         a, expected = sx.block_diag(a, sx.identity(2)), [3, 1, 1]
     elif kind == "stack":
-        a, expected = sx.stack(sx.diag, array(np.stack([d, -d]))), [2, 2, 2]
+        a, expected = sx.direct_sum(sx.diag, array(np.stack([d, -d]))), [2, 2, 2]
     elif kind == "positive":
         a, expected = (
             sx.diag(array(np.array([2.0, 3.0])), sx.positive_definite) + sx.identity(2),

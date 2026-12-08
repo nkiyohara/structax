@@ -39,7 +39,7 @@ def test_jax_reference(discrete, complex):
     result = jax.jit(solver)(*map(jnp.asarray, args))
     assert result.ok, result
     assert result.diagnostics.residual_norm < 1e-10
-    assert result.diagnostics.error_indicator > 0
+    assert result.diagnostics.stability_margin > 0
     np.testing.assert_allclose(result.value, reference(*args), atol=2e-10, rtol=2e-10)
 
 

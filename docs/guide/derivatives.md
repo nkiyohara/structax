@@ -201,18 +201,15 @@ np.testing.assert_allclose(tangent, jax.jvp(dense, (s, c), (ds, dc))[1], rtol=1e
 gradient = jax.grad(lambda s: structured(s, c).sum())(s)
 np.testing.assert_allclose(gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 
-try:  # without the Hermitian promise there is no unitary eigenbasis to reuse
-    jax.grad(lambda s: sx.compute(sx.apply(sx.dense(c) @ sx.exp(sx.dense(s)), x)).value.sum())(s)
-except sx.Unsupported as error:
-    print(error)
+# Without the Hermitian promise, the derivative can use the saved Schur form.
+general_gradient = jax.grad(
+    lambda s: sx.compute(sx.apply(sx.dense(c) @ sx.exp(sx.dense(s)), x)).value.sum()
+)(s)
+np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 ```
 
-```text
-No admissible derivative for Apply(Product): nested matrix-function differentiation needs the saved eigenbasis; differentiating a matrix function inside a larger expression needs a saved unitary eigenbasis, or ask for the function query on its own
-```
-
-The refusal is raised when the derivative is planned, before anything runs. Only first
-derivatives are available; a second derivative of a plan is not supported yet.
+The derivative is planned before execution and reuses the saved eigen or Schur form.
+Only first derivatives are available; a second derivative of a plan is not supported yet.
 
 Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of [Golub and Pereyra, *The Differentiation of Pseudo-Inverses and Nonlinear
@@ -323,10 +320,10 @@ inverse variations use mathematical solve identities; no iteration is differenti
 
 ## Roots and optima
 
-Both `root` and `minimize` accept `atol=1e-10` and `max_iterations=50`. The tolerance
-bounds the absolute residual norm for `root` and the gradient norm for `minimize`.
+Both `find_root` and `minimize` accept `atol=1e-10` and `max_iterations=50`. The tolerance
+bounds the absolute residual norm for `find_root` and the gradient norm for `minimize`.
 
-`structax.implicit.root(residual, x0, *args, jacobian=...)` solves
+`structax.implicit.find_root(residual, x0, *args, jacobian=...)` solves
 $F(x, \theta) = 0$ by damped Newton steps, each a Structax solve with the Jacobian you
 supply as an operator. The Newton iteration is not differentiated. At a regular root
 the implicit function theorem gives
@@ -346,7 +343,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as sx
-from structax.implicit import root
+from structax.implicit import find_root
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(4)
@@ -363,7 +360,7 @@ def jacobian(x, theta):
 
 
 def solve(theta):
-    return root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=sx.Limits(form=0))
+    return find_root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=sx.Limits(form=0))
 
 
 answer = solve(0.3)
@@ -418,7 +415,7 @@ np.testing.assert_allclose(jax.grad(lambda t: objective(fit(t), t))(0.7), 0.5 * 
 ```
 
 A root that is not found has status `NOT_CONVERGED` or `UNRESOLVED`, a NaN value and
-NaN derivatives. `root` and `minimize` also accept PyTorch tensors, with reverse mode
+NaN derivatives. `find_root` and `minimize` also accept PyTorch tensors, with reverse mode
 through `torch.autograd`. See the [implicit reference](../reference/implicit.md).
 
 ## PyTorch
@@ -451,3 +448,11 @@ print(fit.status_name, logdet.status_name)
 ```text
 OK OK
 ```
+
+`find_root(..., linear_method=sx.GMRES())` selects the Newton linear solver.
+`minimize(..., method=None, linear_method=sx.CG())` uses Newton steps, while
+`method=BFGS()` or `method=LBFGS(history_size=10)` selects a quasi-Newton optimizer.
+`derivative_method=` controls implicit differentiation independently; `"direct"`
+selects exact solves with the same default formation budget as an unspecified
+direct derivative. `ndims=` identifies independent leading batch axes for
+`find_root`, `minimize`, and `fixed_point`.

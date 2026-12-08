@@ -8,7 +8,7 @@ from support.cases import representative_cases
 
 import structax as sx
 from structax.backends import jax_parallel, use_backend
-from structax.implicit import minimize, root
+from structax.implicit import find_root, minimize
 from structax.structures.block_banded import BlockBidiagonal
 
 NO_FORM = sx.Limits(form=0)
@@ -127,11 +127,11 @@ def test_jax_transforms(kind, parallel, monkeypatch):
 
 @pytest.mark.parametrize("batched", [False, True])
 def test_stacked_blocks(batched):
-    d = sx.stack(sx.diag, jnp.full((5, 3), 2.0))
+    d = sx.direct_sum(sx.diag, jnp.full((5, 3), 2.0))
     off = (
-        sx.batched(jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
+        sx.direct_sum(sx.dense, jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
         if batched
-        else sx.stack(
+        else sx.direct_sum(
             lambda a, u: sx.diag(a) + sx.low_rank(u),
             jnp.full((4, 3), 0.1),
             jnp.full((4, 3, 1), 0.02),
@@ -176,7 +176,7 @@ def test_range_fallback(monkeypatch):
     # The reduction overflows while the original equation has a finite constant solution.
     _, valid = jax_parallel._structured_candidate(d, off, u, v, rhs)
     assert not valid
-    a = BlockBidiagonal(sx.stack(sx.diag, d), sx.stack(sx.diag, off[1:]))
+    a = BlockBidiagonal(sx.direct_sum(sx.diag, d), sx.direct_sum(sx.diag, off[1:]))
     result = sx.compute(sx.solve(a, rhs.reshape(-1)), limits=NO_FORM)
     assert result.ok
     np.testing.assert_array_equal(result.value, 2.0**600)
@@ -242,10 +242,10 @@ def test_implicit_root(kind):
         return coupling.matvec(x) + 0.1 * x**3 - t * target
 
     def jacobian(x, t):
-        return BlockBidiagonal(sx.stack(sx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
+        return BlockBidiagonal(sx.direct_sum(sx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
 
     def solution(t):
-        return root(residual, jnp.zeros(12), t, jacobian=jacobian, limits=NO_FORM, atol=1e-13)
+        return find_root(residual, jnp.zeros(12), t, jacobian=jacobian, limits=NO_FORM, atol=1e-13)
 
     answer = jax.jit(solution)(jnp.array(0.7))
     assert answer.ok
@@ -268,7 +268,7 @@ def test_implicit_minimize():
 
     def hessian(x, t):
         return BlockBidiagonal(
-            sx.stack(sx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
+            sx.direct_sum(sx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
             tuple(sx.diag(jnp.zeros(2)) for _ in range(2)),
         )
 
@@ -312,7 +312,7 @@ def test_logdet_derivatives(lower):
 def test_identity_pivots_and_arbitrary_dense_pivots():
     for d in (
         tuple(sx.identity(2) for _ in range(3)),
-        sx.batched(jnp.tile(jnp.array([[[2.0, 0.3], [-0.2, 1.5]]]), (3, 1, 1))),
+        sx.direct_sum(sx.dense, jnp.tile(jnp.array([[[2.0, 0.3], [-0.2, 1.5]]]), (3, 1, 1))),
     ):
         off = tuple(sx.identity(2) for _ in range(2))
         a = BlockBidiagonal(d, off)
@@ -377,8 +377,8 @@ def test_dplr_range_fallback(monkeypatch, ratio):
     if ratio > 1:
         assert not valid
     operator = BlockBidiagonal(
-        sx.stack(sx.diag, d),
-        sx.stack(
+        sx.direct_sum(sx.diag, d),
+        sx.direct_sum(
             lambda a, u, v: sx.diag(a) + sx.low_rank(u, v), a[1:], u[1:], v[1:].swapaxes(1, 2)
         ),
     )
@@ -435,7 +435,7 @@ def test_public_builder(storage, lower):
     elif storage == "block_diagonal":
         bands = sx.block_diag(*diagonal_blocks), sx.block_diag(*off_blocks)
     elif storage == "stack":
-        bands = sx.batched(diagonal), sx.batched(off)
+        bands = sx.direct_sum(sx.dense, diagonal), sx.direct_sum(sx.dense, off)
     else:
         bands = (diagonal, off) if storage == "array" else (diagonal.tolist(), off.tolist())
         diagonal = np.tril(diagonal) if lower else np.triu(diagonal)

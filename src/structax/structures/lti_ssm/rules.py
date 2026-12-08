@@ -157,7 +157,7 @@ def query_lti_toeplitz(query: Query, forms: tuple[Operator, ...]):
     coefficient = a.operand if isinstance(a, Inverse) else a
     form = _oriented_toeplitz(coefficient, forms[0])
     if not coefficient.length:
-        form = identity(0, coefficient.dtype)
+        form = identity(0, dtype=coefficient.dtype)
     if isinstance(query, (SLogDet, LogAbsDet)) and coefficient.length:
         form = diag(ask(diagonal(form)))
     operator = inv(form) if isinstance(a, Inverse) else form

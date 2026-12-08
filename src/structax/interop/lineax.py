@@ -136,7 +136,7 @@ def from_lineax(operator: lx.AbstractLinearOperator) -> Operator:
         size = operator.in_size()
         if size == operator.out_size() and len(dtypes) == 1:
             (dtype,) = dtypes
-            result = identity(size, dtype)
+            result = identity(size, dtype=dtype)
         else:
             result = _by_action(operator, *spaces)
     elif isinstance(operator, lx.TridiagonalLinearOperator):

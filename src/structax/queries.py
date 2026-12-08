@@ -357,8 +357,11 @@ def sample(
 ) -> Sample:
     """A draw from the Gaussian with covariance `a`, or `count` draws as columns."""
     is_square(a)
-    if count is not None and count < 0:
-        raise ValueError("count must be nonnegative")
+    if count is not None:
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise TypeError("count must be a nonnegative int or None, excluding bool")
+        if count < 0:
+            raise ValueError("count must be nonnegative")
     return Sample(operator=a, key=key, count=count, method=method)
 
 

@@ -26,13 +26,15 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 
 import enum
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass, fields
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
 
 from .backends import backend_of, canonical_dtype
-from .fields import Structured, is_structure, static
+from .errors import NumericalError
+from .fields import Structured, is_structure, map_container, static
 
 Array = Any
 T = TypeVar("T")
@@ -62,7 +64,11 @@ def _failed_status(code, diagnostics=None):
     status = Status(int(code))
     parts = diagnostics._parts() if diagnostics is not None else ()
     details = ", ".join((status.name, *parts))
-    raise RuntimeError(f"Structax result failed with {details}. {_remedies[status]}")
+    raise NumericalError(
+        f"Structax result failed with {details}. {_remedies[status]}",
+        status=status,
+        diagnostics=diagnostics,
+    )
 
 
 def _dtype(value):
@@ -70,8 +76,31 @@ def _dtype(value):
 
 
 def _summary(value):
+    if value is None or isinstance(value, (Result, Diagnostics)):
+        return repr(value)
+    if isinstance(value, Mapping):
+        return "{" + ", ".join(f"{key!r}: {_summary(child)}" for key, child in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_summary, value)) + "]"
+    if isinstance(value, Structured):
+        return (
+            type(value).__name__
+            + "("
+            + ", ".join(
+                f"{field.name}={_summary(getattr(value, field.name))}"
+                for field in fields(value)
+                if not field.metadata.get("static")
+            )
+            + ")"
+        )
     if isinstance(value, tuple):
         return "(" + ", ".join(map(_summary, value)) + ("," if len(value) == 1 else "") + ")"
+    if not hasattr(value, "shape") and not is_structure(value):
+        from jax.tree_util import tree_leaves
+
+        leaves = tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
+        if any(leaf is not value for leaf in leaves):
+            return type(value).__name__ + "(" + ", ".join(map(_summary, leaves)) + ")"
     return f"{tuple(getattr(value, 'shape', ()))} {_dtype(value)}"
 
 
@@ -111,12 +140,13 @@ def _status_text(status):
 
 @dataclass(frozen=True, repr=False)
 class Diagnostics(Structured):
-    """What was measured while answering. A field that does not apply is NaN.
+    """What was measured while answering. Unavailable measurements are NaN or None.
 
     `backward_error` is `‖b − A x‖ / (‖A‖ ‖x‖ + ‖b‖)` for a solve, per column, with
     ‖A‖ bounded from the structure, or ‖A x‖ in place of ‖A‖ ‖x‖ when no bound is known.
     `iterations` counts the steps of an iterative method. `standard_error` is the
-    estimated standard deviation of a randomized estimate.
+    estimated standard deviation of a randomized estimate. `stability_margin` is
+    the signed stability gap of a Riccati solution, positive on the stable side.
     """
 
     backward_error: Array = float("nan")
@@ -126,6 +156,7 @@ class Diagnostics(Structured):
     residual_norm: Array = float("nan")
     rhs_norm: Array = float("nan")
     condition_estimate: Array = float("nan")
+    stability_margin: Any = None
     origin: str | None = static(default=None)
 
     def _parts(self):
@@ -135,6 +166,8 @@ class Diagnostics(Structured):
             if field.name == "origin":
                 if value:
                     parts.append(f"origin={value!r}")
+                continue
+            if value is None:
                 continue
             text = _summary(value)
             kind = _dtype(value).kind
@@ -152,6 +185,21 @@ class Diagnostics(Structured):
 
     def __repr__(self):
         return f"Diagnostics({', '.join(self._parts())})"
+
+
+DiagnosticName = Literal[
+    "backward_error",
+    "iterations",
+    "standard_error",
+    "error_indicator",
+    "residual_norm",
+    "rhs_norm",
+    "condition_estimate",
+    "stability_margin",
+]
+DIAGNOSTIC_FIELDS = frozenset(
+    field.name for field in fields(Diagnostics) if not field.metadata.get("static")
+)
 
 
 @dataclass(frozen=True, repr=False)
@@ -186,7 +234,7 @@ class Result(Structured, Generic[T]):
         ok = self.status == int(Status.OK)
         return ok if isinstance(ok, bool) else ok.all()
 
-    def unwrap(self, mode: str = "auto") -> T:
+    def unwrap(self, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> T:
         """Return the value with a host, functional JAX, or backend assertion check.
 
         ``auto`` checks concrete statuses on the host and traced statuses through the
@@ -295,3 +343,26 @@ def ok(tree):
     code = status(tree)
     answer = code == int(Status.OK)
     return bool(answer) if _is_concrete(code) else answer
+
+
+def unwrap(tree, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto"):
+    """Check and unwrap every nested Result, preserving ordinary leaves and containers."""
+    if mode not in ("auto", "raise", "checkify", "assert"):
+        raise ValueError("unwrap mode must be 'auto', 'raise', 'checkify', or 'assert'")
+    if isinstance(tree, Result):
+        return unwrap(tree.unwrap(mode=mode), mode=mode)
+    if isinstance(tree, Structured):
+        result = copy(tree)
+        for field in fields(tree):
+            if not field.metadata.get("static"):
+                object.__setattr__(result, field.name, unwrap(getattr(tree, field.name), mode=mode))
+        return result
+    if isinstance(tree, (tuple, list, Mapping)):
+        return map_container(tree, lambda _, child: unwrap(child, mode=mode))
+    if not is_structure(tree) and not hasattr(tree, "shape"):
+        from jax.tree_util import tree_flatten, tree_unflatten
+
+        leaves, structure = tree_flatten(tree, is_leaf=lambda value: isinstance(value, Result))
+        if any(leaf is not tree for leaf in leaves):
+            return tree_unflatten(structure, [unwrap(leaf, mode=mode) for leaf in leaves])
+    return tree

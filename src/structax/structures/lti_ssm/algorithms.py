@@ -67,7 +67,7 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
     """Discretize a continuous transition and input by the bilinear transform."""
     b, dt, dtype = _step_inputs(transition, b, dt)
     if not b.shape[0] and isinstance(transition, Dense):
-        return identity(0, dtype), k.astype(b, dtype=dtype)
+        return identity(0, dtype=dtype), k.astype(b, dtype=dtype)
     half = k.astype(dt, dtype=dtype) / 2
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
@@ -88,7 +88,7 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
         matrix = k.astype(transition.oriented(transition.matrix), dtype=dtype)
-        unit = identity(transition.shape[0], dtype)
+        unit = identity(transition.shape[0], dtype=dtype)
         scaled = transition * half
         system = _eye(transition.shape[0], b) - half * matrix
         discrete_b, valid = _core_solve(system, k.astype(dt * b, dtype=dtype))

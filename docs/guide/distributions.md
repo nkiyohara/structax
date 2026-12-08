@@ -275,8 +275,9 @@ reported once as `(n,)`, since every channel shares it.
 `{sx.queries.Apply: sx.CG(), sx.queries.LogDet: sx.SLQ(32),
 sx.queries.Diag: sx.XDiag(32)}`. Solves use the application policy, determinants use
 the determinant policy, and variances use the diagonal policy. Randomized query
-policies use a reproducible backend-native seed of zero; sample keys remain supplied
-by the caller. A single `CG` configures solves, `SLQ` configures determinants, and
+policies require an explicit caller `key=` on `log_prob`, `log_prob_queries`,
+`variance`, and `kl_divergence`; sampling also requires a key. Reusing a key reproduces
+the estimate. A single `CG`, `MINRES`, or `GMRES` configures solves, `SLQ` configures determinants, and
 `XDiag` configures variances. `Lanczos` configures sampling and whitening through
 core matrix-function actions; its `max_iterations` sets the projection size (at most
 30 by default). Unconfigured quantities use the core's exact planner.
@@ -328,3 +329,10 @@ degrees of freedom and scales the Schur complement by the residual quadratic.
 Partition conditioning accepts one output, since different output channels would
 in general require different scale operators. NumPy and PyTorch samples accept
 integer seeds or their native generators; JAX accepts integer seeds or random keys.
+
+Constructors accept `rules=` for custom reductions, and `factor()` preserves that
+rule set unless another is supplied explicitly. Unsupported method settings fail at
+construction. The standard error reported by a real Gaussian log density is half
+the log-determinant standard error when the quadratic term is exact. When several
+uncertain estimates contribute and their covariance is unknown, the aggregate
+standard error is unset. Diagnostic origins survive distribution composition.

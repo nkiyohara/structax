@@ -152,15 +152,18 @@ def block_banded(
     return assume(BlockBanded(bands, offsets, blocks), *properties)
 
 
-def block_tridiagonal(lower, diag, upper=None, *properties: Property) -> BlockBanded:
+def block_tridiagonal(diagonal, lower, *properties: Property, upper=None) -> BlockBanded:
     """Build a block tridiagonal map. Omit upper to use the adjoints of lower.
 
     With upper omitted, the diagonal blocks must be Hermitian. Empty maps use
     zero blocks in each band.
     """
-    lower, diag = array_input(lower, 3), array_input(diag, 3)
-    count = diag.shape[0]
-    if diag.shape[1] != diag.shape[2] or lower.shape != (max(0, count - 1), *diag.shape[1:]):
+    lower, diagonal = array_input(lower, 3), array_input(diagonal, 3)
+    count = diagonal.shape[0]
+    if diagonal.shape[1] != diagonal.shape[2] or lower.shape != (
+        max(0, count - 1),
+        *diagonal.shape[1:],
+    ):
         raise ValueError(
             "block_tridiagonal needs square diagonal blocks and max(0, N - 1) lower blocks"
         )
@@ -172,8 +175,8 @@ def block_tridiagonal(lower, diag, upper=None, *properties: Property) -> BlockBa
     if upper.shape != lower.shape:
         raise ValueError("block_tridiagonal needs matching lower and upper block shapes")
     if count <= 1:
-        return block_banded((diag,), (0,), *properties)
-    return block_banded((lower, diag, upper), (-1, 0, 1), *properties)
+        return block_banded((diagonal,), (0,), *properties)
+    return block_banded((lower, diagonal, upper), (-1, 0, 1), *properties)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -420,7 +423,7 @@ def periodic_block_tridiagonal(
     See L. G. Molinari, Linear Algebra Appl. 429 (2008), for block tridiagonal
     matrices with corners. The `core_properties` apply before adding the corners.
     """
-    core = block_tridiagonal(lower, diag, upper, *core_properties)
+    core = block_tridiagonal(diag, lower, *core_properties, upper=upper)
     count, width = core.blocks[0], core.bands[0].shape[1]
     corner_lower, corner_upper = array_input(corner_lower, 2), array_input(corner_upper, 2)
     if corner_lower.shape != (width, width) or corner_upper.shape != (width, width):
@@ -433,7 +436,7 @@ def periodic_block_tridiagonal(
     if count == 2:
         lower, diagonal, upper = core.bands
         return block_tridiagonal(
-            k.add(lower, corner_lower), diagonal, k.add(upper, corner_upper), *properties
+            diagonal, k.add(lower, corner_lower), *properties, upper=k.add(upper, corner_upper)
         )
     first = k.arange(core.bands[0], n=width)
     endpoints = select(k.concatenate((first, first + (count - 1) * width)), core.shape[0]).H

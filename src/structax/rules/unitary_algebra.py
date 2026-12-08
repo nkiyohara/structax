@@ -51,13 +51,13 @@ def unitary_adjoint_pair(a: Product):
 @reduction(Apply, batchable=True, when=_unitary_pair, where=_pair, proof=_CANCEL)
 def apply_unitary_cancellation(a: Product, vector):
     """U Uᴴ and Uᴴ U both act as identity for square unitary U."""
-    return identity(a.shape[0], a.dtype).matvec(vector)
+    return identity(a.shape[0], dtype=a.dtype).matvec(vector)
 
 
 @factorization(shapes.diagonal, when=_unitary_pair, where=_pair, proof=_CANCEL)
 def cancel_unitary(a: Product):
     """A unitary times its adjoint is the identity."""
-    return identity(a.shape[0], a.dtype)
+    return identity(a.shape[0], dtype=a.dtype)
 
 
 def _unitary_pair_choices(a):

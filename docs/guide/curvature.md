@@ -10,7 +10,9 @@ variances and `sx.sample` for a posterior draw. Core Structax never imports this
 The builders add no damping unless you pass `damping`. Factors given as arrays are
 promised positive semidefinite, and a positive Python number `damping` makes the damped
 result positive definite. A damping you differentiate needs one more step; see
-[damping you differentiate](#damping-you-differentiate).
+[damping you differentiate](#damping-you-differentiate). Array-valued `damping` and
+normalization `eps` are checked at execution: negative or non-finite values give
+`VIOLATED` and masked NaNs.
 
 ## K-FAC
 
@@ -105,7 +107,7 @@ OK OK OK
 
 ## Generalized Gauss–Newton
 
-`gauss_newton(J, weight=W, damping=λ)` is $J^\mathsf{H} W J + \lambda I$ ([Schraudolph,
+`gauss_newton(J, weights=W, damping=λ)` is $J^\mathsf{H} W J + \lambda I$ ([Schraudolph,
 *Fast Curvature Matrix-Vector Products for Second-Order Gradient Descent*, Neural
 Computation 2002](https://doi.org/10.1162/08997660260028683)). `J` can be
 `sx.jacobian(f, x)`, known only by its products, and `W` the Fisher metric of the
@@ -133,7 +135,7 @@ def logits(theta):
 
 p = jax.nn.softmax(logits(theta))
 H = curvature.gauss_newton(
-    sx.jacobian(logits, theta), weight=curvature.softmax_fisher(p), damping=0.1
+    sx.jacobian(logits, theta), weights=curvature.softmax_fisher(p), damping=0.1
 )
 g = jnp.asarray(rng.standard_normal(30))
 step = sx.compute(sx.solve(H, g, method=sx.CG(rtol=1e-12)), limits=sx.Limits(form=0))
@@ -222,7 +224,7 @@ except sx.PlanningError as error:
 cannot answer  logdet(K)
   at       K
   missing  eigh: forming the matrix needs 90000 entries; the limit is 4800
-           logdet_lowrank_update [update K.terms[0]]: the update needs a positive definite base
+           logdet_lowrank_update [update within K]: the update needs a positive definite base
   options  wrap positive scalar weights with sx.positive(s)
            limits=sx.Limits(form=90000)
            sx.assume(K, sx.positive_definite) with method=sx.SLQ(probes=4), key=...

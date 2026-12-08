@@ -48,7 +48,7 @@ def test_astype_preserves_structure_entries_and_shared_arrays(family, source, ta
     diagonal = sx.diag(values, *properties)
     dense = sx.dense(entries, *properties).T
     sparse = sx.sparse(values, coord, coord, (3, 3), *properties)
-    identity = sx.assume(sx.identity(3, source), *properties)
+    identity = sx.assume(sx.identity(3, dtype=source), *properties)
     banded = sx.banded((values,), (0,), *properties)
     zero = Zero((3, 3))
     selection = sx.select(picks, 3).H
@@ -190,7 +190,7 @@ def test_action_only_device_moves_keep_model_dtype(family):
 def test_stack_cast_and_saved_factorization(family):
     make, _ = family
     entries = make(np.array([[2.0, 3.0], [4.0, 5.0]], dtype=np.float32))
-    stacked = sx.stack(lambda row: sx.diag(row, sx.positive_definite), entries)
+    stacked = sx.direct_sum(lambda row: sx.diag(row, sx.positive_definite), entries)
     cast = stacked.astype("complex128")
     assert cast.dtype == np.dtype("complex128") and cast.count == 2
     assert cast.block().properties == stacked.block().properties

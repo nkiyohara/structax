@@ -295,7 +295,7 @@ def _remedies(graph, index, paths, operators, question):
                 [r for r in failures if r.missing_kernel in candidate.kernels],
             )
 
-    if isinstance(query, Apply) and isinstance(query.method, (CG, MINRES, GMRES)):
+    if isinstance(query, Apply) and getattr(query.method, "_solves_system", False):
         with Builder(graph.inputs, default_dtype=graph.default_dtype):
             no_solve = coefficient(query.operator) is None
         if no_solve and try_plan(graph.limits, method=None) is None:
@@ -324,7 +324,7 @@ def _remedies(graph, index, paths, operators, question):
         if failed is None:
             prefix = label.rpartition(")")[0].split(", method=")[0]
             yield f"sx.{prefix}, method={name}{suffix})", ()
-            if isinstance(method, CG):
+            if type(method) is CG:
                 for path, operator in operators.items():
                     if isinstance(
                         operator, Toeplitz

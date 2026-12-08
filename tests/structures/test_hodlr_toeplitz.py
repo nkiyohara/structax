@@ -269,8 +269,8 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
     else:
         c, r, d, e = (entries((3, 2, 2)) for _ in range(4))
         a, b = (
-            block_toeplitz(native(c, backend), native(r, backend)),
-            block_toeplitz(native(d, backend), native(e, backend)),
+            block_toeplitz(native(c, backend), row=native(r, backend)),
+            block_toeplitz(native(d, backend), row=native(e, backend)),
         )
         matrices = tuple(
             dense_grid(np.concatenate((row[:0:-1], col)), (3,), False)
@@ -370,9 +370,11 @@ def test_block_toeplitz_implicit_and_rectangular(backend, orientation):
             if implicit
             else rng.normal(size=shape) + 1j * rng.normal(size=shape)
         )
-        left = block_toeplitz(native(column, backend), None if implicit else native(row, backend))
+        left = block_toeplitz(
+            native(column, backend), row=None if implicit else native(row, backend)
+        )
         right = block_toeplitz(
-            native(column.copy(), backend), None if implicit else native(row.copy(), backend)
+            native(column.copy(), backend), row=None if implicit else native(row.copy(), backend)
         )
         matrix = dense_grid(np.concatenate((row[:0:-1], column)), (3,), False)
         op = sx.hadamard(orient(left, orientation), orient(right, orientation))

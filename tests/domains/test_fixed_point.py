@@ -154,7 +154,7 @@ def test_fixed_point_batch(arrays):
         lambda x, p: 0.8 * x + p,
         array(np.zeros((3, 1))),
         p,
-        batch_ndim=1,
+        ndims=1,
         in_axes=0,
         damping=0.8,
         atol=1e-11,

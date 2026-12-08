@@ -23,7 +23,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 
 from .backends import canonical_dtype
-from .fields import Structured, key_field, static
+from .fields import Structured, array_leaves, key_field, static
 from .operators import Operator
 from .properties import Property, invertible, positive_definite
 
@@ -33,6 +33,8 @@ class Method(Structured):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
     exact: ClassVar[bool] = False
+    _solves_system: ClassVar[bool] = False
+    _supports_preconditioner: ClassVar[bool] = False
 
     preconditioner_requirement: ClassVar[Property] = invertible
 
@@ -77,6 +79,8 @@ class Method(Structured):
                 settings.append(f"{field.name}={name or '<factory>'}")
             elif hasattr(value, "shape"):
                 settings.append(f"{field.name}=<array>")
+            elif isinstance(value, tuple) and array_leaves(value):
+                settings.append(f"{field.name}=<array tuple>")
             elif value != field.default:
                 settings.append(f"{field.name}={value!r}")
         kind = type(self)
@@ -209,14 +213,9 @@ def _cg_spectral_steps(n, lower, upper, rtol):
 
 
 @dataclass(frozen=True)
-class CG(_Iteration):
-    """Conjugate gradients for `inv(K) @ b` with positive definite K.
-
-    Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
-    `x0` is an optional runtime array with the solution shape.
-    """
-
-    preconditioner_requirement: ClassVar[Property] = positive_definite
+class _Krylov(_Iteration):
+    _solves_system: ClassVar[bool] = True
+    _supports_preconditioner: ClassVar[bool] = True
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
@@ -226,6 +225,17 @@ class CG(_Iteration):
     def __post_init__(self):
         super().__post_init__()
         _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
+
+
+@dataclass(frozen=True)
+class CG(_Krylov):
+    """Conjugate gradients for `inv(K) @ b` with positive definite K.
+
+    Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
+    `x0` is an optional runtime array with the solution shape.
+    """
+
+    preconditioner_requirement: ClassVar[Property] = positive_definite
 
     @classmethod
     def from_spectrum(
@@ -270,7 +280,7 @@ class CG(_Iteration):
 
 
 @dataclass(frozen=True)
-class MINRES(_Iteration):
+class MINRES(_Krylov):
     """Minimum residual iteration for Hermitian, possibly indefinite systems.
 
     The preconditioner must be positive definite. Stops at `rtol · ‖b‖ + atol`.
@@ -278,19 +288,10 @@ class MINRES(_Iteration):
     """
 
     preconditioner_requirement: ClassVar[Property] = positive_definite
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-    max_iterations: int | None = static(default=None)
-    x0: Any = dataclass_field(default=None, kw_only=True)
-    preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
-
-    def __post_init__(self):
-        super().__post_init__()
-        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
 
 
 @dataclass(frozen=True)
-class GMRES(_Iteration):
+class GMRES(_Krylov):
     """Restarted GMRES for `inv(K) @ b` with invertible K, preconditioned on the right.
 
     Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
@@ -298,17 +299,11 @@ class GMRES(_Iteration):
     Y. Saad and M. H. Schultz, SIAM J. Sci. Stat. Comput. 7 (1986).
     """
 
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-    max_iterations: int | None = static(default=None)
-    x0: Any = dataclass_field(default=None, kw_only=True)
     restart: int = static(default=30)
-    preconditioner: Preconditioner | Nystrom | PivotedCholesky = "auto"
 
     def __post_init__(self):
         super().__post_init__()
         self._count("restart")
-        _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
 
 
 @dataclass(frozen=True)
@@ -339,7 +334,7 @@ class LSMR(_Iteration):
 
 
 @dataclass(frozen=True)
-class BiCGSTAB(GMRES):
+class BiCGSTAB(_Krylov):
     """Stabilized biconjugate gradients with right preconditioning.
 
     Van der Vorst, SIAM J. Sci. Stat. Comput. 13 (1992).
@@ -348,41 +343,63 @@ class BiCGSTAB(GMRES):
 
 
 @dataclass(frozen=True)
-class Chebyshev(CG):
+class Chebyshev(_Krylov):
     """Chebyshev semi-iteration with spectral bounds on the preconditioned operator.
 
-    Bounds are checked at execution: 0 < low <= high. The polynomial recurrence
+    Bounds are checked at execution: 0 < bounds[0] <= bounds[1]. The polynomial recurrence
     uses no inner products; true residual norms still govern stopping.
     """
 
-    low: Any = 1.0
-    high: Any = 1.0
+    preconditioner_requirement: ClassVar[Property] = positive_definite
 
-
-@dataclass(frozen=True)
-class FlexibleCG(CG):
-    """Flexible conjugate directions with a rolling A-orthogonalization window."""
-
-    m_max: int = static(default=30)
+    bounds: tuple[Any, Any] = (1.0, 1.0)
 
     def __post_init__(self):
         super().__post_init__()
-        self._count("m_max")
+        if not isinstance(self.bounds, tuple) or len(self.bounds) != 2:
+            raise ValueError("Chebyshev bounds must be a (lower, upper) pair")
 
 
 @dataclass(frozen=True)
-class FlexibleGMRES(GMRES):
+class FlexibleCG(_Krylov):
+    """Flexible conjugate directions with a rolling A-orthogonalization window."""
+
+    preconditioner_requirement: ClassVar[Property] = positive_definite
+
+    history_size: int = static(default=30)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("history_size")
+
+
+@dataclass(frozen=True)
+class FlexibleGMRES(_Krylov):
     """Flexible right-preconditioned GMRES storing each preconditioned direction."""
 
+    restart: int = static(default=30)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("restart")
+
 
 @dataclass(frozen=True)
-class BlockCG(CG):
+class BlockCG(_Krylov):
     """Block conjugate gradients using the shared multi-column Krylov space."""
 
+    preconditioner_requirement: ClassVar[Property] = positive_definite
+
 
 @dataclass(frozen=True)
-class BlockGMRES(GMRES):
+class BlockGMRES(_Krylov):
     """Restarted block GMRES with rank-revealing deflation."""
+
+    restart: int = static(default=30)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("restart")
 
 
 @dataclass(frozen=True)
@@ -433,6 +450,7 @@ class LOBPCG(_Iteration):
     preconditioner_requirement: ClassVar[Property] = positive_definite
     rtol: float | None = static(default=None)
     max_iterations: int | None = static(default=None)
+    _supports_preconditioner: ClassVar[bool] = True
     preconditioner: Preconditioner | Nystrom | PivotedCholesky = None
 
     def __post_init__(self):
@@ -557,3 +575,12 @@ class QRCholesky(Method):
     """
 
     exact: ClassVar[bool] = True
+
+
+@dataclass(frozen=True)
+class HagerHigham(Method):
+    """Deterministic lower estimate of the induced 1-norm condition number.
+
+    Five Hager iterations with Higham's alternating-vector safeguard. This is an
+    estimate, not an exact condition number or a certified forward-error bound.
+    """

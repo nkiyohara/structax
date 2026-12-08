@@ -20,6 +20,7 @@ import numpy as np
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
+    ShapeOnlyArray,
     Structured,
     array_leaves,
     dataclass_fields,
@@ -195,12 +196,6 @@ class Batch(Structured):
     ndims: tuple[int, ...] = static()
 
 
-@dataclass(frozen=True, eq=False)
-class _BatchSlice:
-    shape: tuple[int, ...]
-    dtype: Any
-
-
 def batch_queries(function, arrays, ndims):
     """Bind a structural factory using shape-only slices, without reading values."""
     if isinstance(ndims, tuple):
@@ -221,7 +216,7 @@ def batch_queries(function, arrays, ndims):
         shapes.append(tuple(array.shape[:count]))
         counts.append(count)
         proxy = shared.setdefault(
-            (id(array), count), _BatchSlice(tuple(array.shape[count:]), canonical_dtype(array))
+            (id(array), count), ShapeOnlyArray(tuple(array.shape[count:]), canonical_dtype(array))
         )
         proxies.append(proxy)
         bindings[id(proxy)] = array, count
