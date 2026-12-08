@@ -32,6 +32,8 @@ differentiates the mathematics rather than the factorization.
 
 ```sh
 pip install structax
+# For NVIDIA GPUs, install CUDA-enabled JAX alongside Structax:
+pip install "jax[cuda12]" structax
 ```
 
 ## A first example
@@ -185,6 +187,18 @@ Planning and compiling happen on the first call and take from a second to a few 
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
   <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
+
+On one NVIDIA RTX 6000 Ada (48 GB) in float64, after JIT compilation (median of 15 calls, with backward-error checks enabled):
+
+| Problem | Size | Structax | Baseline on GPU |
+|---|---|---|---|
+| Diagonal + rank-50 solve and log determinant | n = 16,384 | 1.1 ms | 1,482 ms (dense JAX, 2.1 GB) |
+| Diagonal + rank-50 solve and log determinant | n = 100,000 | 2.1 ms | OOM (dense needs 80 GB) |
+| Diagonal + rank-50 solve and log determinant | n = 1,000,000 | 36 ms | OOM (dense needs 8 TB) |
+| Sum of two Kronecker products, solve and logdet | n = 16,384 (128²) | 11 ms | 1,351 ms (dense JAX, 2.1 GB) |
+| Sum of two Kronecker products, solve and logdet | n = 65,536 (256²) | 32 ms | 34 GB dense matrix |
+| 2D 5-point Laplacian solve (`Limits(form=0)`) | n = 1,000,000 (1000²) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
+| `LinearGaussianSSM.filter` (d = 4, `parallel=True`) | T = 32,768 | 9.0 ms | 3,891 ms (sequential scan, 430×) |
 
 ## What a plan guarantees
 

@@ -428,6 +428,39 @@ np.testing.assert_allclose(gradient, jax.grad(lambda t: dense_solution(t).sum())
 The [Lineax example](../examples/lineax.md) converts a Lineax tridiagonal operator and
 solves the same system with both libraries.
 
+## GPU execution
+
+Structax compiles plans to standard JAX and PyTorch array primitives, so the same code
+runs on CPU or GPU without changes once a CUDA-enabled JAX or PyTorch build is installed
+(for JAX, `pip install "jax[cuda12]" structax`; Structax depends only on `jax` and leaves
+an existing GPU/TPU installation untouched).
+
+Two structural advantages become especially pronounced on GPU:
+
+- **VRAM bounds.** Dense float64 matrices exhaust 48 GB VRAM around $n \approx 75{,}000$.
+  With `Limits(form=0)` (or a small core cap), Structax never forms the ambient matrix.
+- **Parallel scans.** Associative prefix scans such as
+  `LinearGaussianSSM.filter(y, parallel=True)` reduce depth from $O(T)$ to $O(\log T)$
+  and saturate GPU cores.
+
+Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
+15 calls, with backward-error checks included):
+
+| Problem | Size | Structax | Baseline on GPU |
+|---|---|---|---|
+| Diagonal + rank-50 solve and log determinant | $n = 16{,}384$ | 1.1 ms | 1,482 ms (dense JAX, 2.1 GB) |
+| Diagonal + rank-50 solve and log determinant | $n = 100{,}000$ | 2.1 ms | OOM (dense needs 80 GB) |
+| Diagonal + rank-50 solve and log determinant | $n = 1{,}000{,}000$ | 36 ms | OOM (dense needs 8 TB) |
+| Sum of two Kronecker products, solve and logdet | $n = 16{,}384$ ($128^2$) | 11 ms | 1,351 ms (dense JAX, 2.1 GB) |
+| 2D 5-point Laplacian solve (`Limits(form=0)`) | $n = 1{,}000{,}000$ ($1000^2$) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
+| `LinearGaussianSSM.filter` ($d = 4$, `parallel=True`) | $T = 32{,}768$ | 9.0 ms | 3,891 ms (sequential scan, 430×) |
+
+**Current JAX CUDA caveat:** JAX does not yet ship CUDA lowerings for `schur` or
+`hessenberg`. Non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester
+and Lyapunov solves, and generalized Schur pencils therefore run on CPU under JAX; all
+Cholesky, Hermitian eigensolvers, Krylov iterations, sketches, transforms, sparse
+factorizations, parallel scans, sampling and derivatives run natively on GPU.
+
 ## Lean
 
 `structax.interop.lean` exports the theorems a plan relies on as Lean 4 source.

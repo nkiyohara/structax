@@ -11,6 +11,13 @@ Structax needs Python 3.11 or later and JAX.
 pip install structax
 ```
 
+On an NVIDIA GPU, install a CUDA-enabled JAX build alongside Structax (Structax depends
+only on `jax`, so an existing GPU or TPU installation is never overwritten):
+
+```sh
+pip install "jax[cuda12]" structax
+```
+
 Optional integrations are extras: `structax[torch]` for PyTorch, `structax[flax]`,
 `structax[equinox]` and `structax[lineax]` for those JAX libraries. Every example here
 enables 64-bit JAX, which float64 and complex128 inputs need.
