@@ -117,6 +117,12 @@ def search(
     engine = _Search(
         rules, limits, inputs, structure.backend, {inputs[i] for i in varied or ()}, default_dtype
     )
+    engine.form_limit = limits.form_limit(
+        inputs,
+        dimension=max(
+            (int(n) for q in query_leaves(structure.tree) for n in q.operator.shape), default=0
+        ),
+    )
     roots = tuple(answer_call(q, structure.backend) for q in query_leaves(join(structure, inputs)))
     with engine.context:
         for goal, _ in roots:
@@ -453,6 +459,28 @@ class _Search:
             found = tuple(self._form(goal) if isinstance(goal, Form) else self._answer(goal))
         finally:
             self.active.remove(goal)
+        if (
+            isinstance(goal, Form)
+            and goal.shape in (shapes.root, shapes.eigen)
+            and goal not in self.placeholders
+            and len(found) > 1
+            and any(c.rule is not None for c in found)
+        ):
+            # Producers with the same representation differ only in how they compute
+            # its arrays. Bind consumers once, leaving every producer available to
+            # global selection. In particular, equivalent eigen forms of inverse
+            # blocks must not multiply the consumers into a Cartesian product.
+            # Weaker forms retain the stronger form's identity and names.
+            structure, values = split(found[0].result, backend=self.backend)
+            alternatives = (split(c.result, backend=self.backend) for c in found[1:])
+            if all(
+                s == structure
+                and tuple(v.repeats for v in leaves) == tuple(v.repeats for v in values)
+                for s, leaves in alternatives
+            ):
+                self.placeholders[goal] = join(
+                    structure, tuple(Value(v.shape, v.dtype, repeats=v.repeats) for v in values)
+                )
         self.candidates[goal] = found
         self.refusals[goal] = tuple(self.refusals[goal])
         return found

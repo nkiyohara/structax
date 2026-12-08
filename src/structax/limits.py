@@ -119,8 +119,9 @@ class Limits:
     """The resources a plan may use. A plan that needs more is not a candidate.
 
     `form` is the largest matrix, in entries, that a plan may form from an operator
-    that does not already store one. `None` allows no more than the largest array among
-    the inputs, so by default a plan never holds a matrix bigger than one you gave it.
+    that does not already store one. `None` allows no more entries than the largest
+    input array or the longest vector dimension of the queried operators. This permits
+    small axis factors without materializing a full structured matrix.
 
     `memory` and `flops` cap the plan's cost formula evaluated at the input sizes.
     `column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
@@ -162,9 +163,11 @@ class Limits:
                 raise ValueError(f"Limits.{name} must be a nonnegative integer")
             object.__setattr__(self, name, int(value))
 
-    def form_limit(self, inputs) -> int:
+    def form_limit(self, inputs, *, dimension=0) -> int:
         """The most entries a formed matrix may have: `form` when it is set, otherwise
-        the size of the largest of the arrays `inputs`."""
+        the largest input array or queried vector dimension."""
         if self.form is not None:
             return self.form
-        return max((prod(map(int, value.shape)) for value in inputs), default=0)
+        return max(
+            int(dimension), max((prod(map(int, value.shape)) for value in inputs), default=0)
+        )

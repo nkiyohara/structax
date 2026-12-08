@@ -7,6 +7,7 @@ from ..errors import Unsupported
 from ..ir import ask
 from ..operators import (
     Applied,
+    BlockDiagonal,
     Inverse,
     Operator,
     Stack,
@@ -51,7 +52,16 @@ def _to_solve_with(a: Operator) -> Any:
         return (shapes.Request(a, shapes.eigen),)
     coefficient = _coefficient(a)
     subject = a if coefficient is None else coefficient
-    options = [(shapes.Request(subject, shapes.solvable),)]
+    # A direct sum delegates these queries to its blocks. Factoring the whole sum
+    # here multiplies independent per-block choices, including factors of inverses
+    # that the block queries can answer directly through the original coefficients.
+    if isinstance(a, BlockDiagonal):
+        return ()
+    options = (
+        []
+        if shapes.solvable.parts(subject) is not None
+        else [(shapes.Request(subject, shapes.solvable),)]
+    )
     if isinstance(a, Inverse):
         options.append((shapes.Request(subject, shapes.blockwise),))
     if shapes.homogeneous_leaf_sum(subject):
@@ -63,9 +73,12 @@ def _to_solve_with(a: Operator) -> Any:
     Query,
     batchable=True,
     where=lambda query: (
-        isinstance(query, (LogDet, SLogDet, LogAbsDet, Diag))
-        or isinstance(query, Apply)
-        and (isinstance(query.operator, Applied) or _coefficient(query.operator) is not None)
+        (
+            isinstance(query, (LogDet, SLogDet, LogAbsDet, Diag))
+            or isinstance(query, Apply)
+            and (isinstance(query.operator, Applied) or _coefficient(query.operator) is not None)
+        )
+        and bool(_to_solve_with(query.operator))
     ),
     forms=_to_solve_with,
     proof="Structax.Closure.through_a_form",
