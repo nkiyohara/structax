@@ -149,9 +149,8 @@ def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=Non
 
     The output vector c gives the finite state recurrence. The alternative
     c_tilde gives the output vector in the resolvent sampled on the Fourier grid.
-    Both conventions use a bilinear output pairing. Matrix B and C select
-    the pre-update MIMO convention y[t] = C s[t] + D x[t], with
-    s[t+1] = A s[t] + B x[t]; D is then the entire diagonal block.
+    Both conventions use a bilinear output pairing. For all channel counts,
+    s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].
     """
     if (c is None) == (c_tilde is None):
         raise ValueError("supply exactly one of c and c_tilde")
@@ -548,14 +547,8 @@ def _mimo_lti(transition, b, c, *, length, d):
     r = b.shape[0]
     if transition.shape != (r, r) or c.shape[1] != r:
         raise ValueError("transition, input and output state dimensions must match")
-    dtype = working_dtype(transition.dtype, canonical_dtype(b), canonical_dtype(c))
-    if isinstance(transition, (Diagonal, Identity)):
-        matrix = _diagonal_values(transition, b, dtype)
-    else:
-        unit = k.one_hot(k.arange(b, n=r), n=r, dtype=dtype)
-        matrix = transition.matvec(unit)
     return block_causal_ssm(
-        k.broadcast_to(matrix, shape=(length, *matrix.shape)),
+        transition,
         k.broadcast_to(b, shape=(length, *b.shape)),
         k.broadcast_to(c, shape=(length, *c.shape)),
         d,

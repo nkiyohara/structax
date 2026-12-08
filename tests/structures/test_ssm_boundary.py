@@ -98,8 +98,8 @@ def _reference(kind, data):
                 y = left[j, :, k]
                 at = at @ (np.eye(len(h)) - right[j, 0, k] * np.outer(y, y.conj()))
         if mimo:
-            rows.append(c[j] @ h + d[j] @ u[t])
             h = at @ h + b[j] @ u[t]
+            rows.append(c[j] @ h + d[j] @ u[t])
         else:
             h = at @ h + b[j, :, None] * u[t]
             rows.append(c[j, None, :] @ h + d[j] * u[t])
@@ -232,13 +232,12 @@ def test_empty_and_singleton(kind, columns):
         assert stx.plan(query, limits=LIMITS).reverse.scalar_program
 
 
-def test_boundary_validation_and_legacy_transition_conventions():
+def test_boundary_requires_complete_transitions():
     a = jnp.full((2, 2), 0.5)
     b = jnp.ones((3, 2))
     op = stx.causal_ssm(a, b, b)
-    y, h = stx.compute(stx.state_response(op, jnp.zeros(3), initial_state=jnp.ones(2))).value
-    _close(y, [2, 1, 0.5])
-    _close(h, [0.25, 0.25])
+    with pytest.raises(ValueError, match="all T transitions"):
+        stx.state_response(op, jnp.zeros(3), initial_state=jnp.ones(2))
     with pytest.raises(ValueError, match="initial_state"):
         stx.state_response(op, jnp.ones(3), initial_state=jnp.ones(3))
     with pytest.raises(ValueError, match="orientation"):
@@ -298,12 +297,79 @@ def test_rectangular_mimo_vector_boundary(backend):
 def test_zero_default_boundary_and_block_final_transition():
     b = jnp.ones((3, 2, 1))
     c = jnp.ones((3, 1, 2))
-    # Historical T-1 block storage pads the final transition with zero.
+    # T-1 transitions suffice for ordinary application with zero initial state.
     op = stx.block_causal_ssm(jnp.full((2, 2), 0.5), b, c)
-    y, h = stx.compute(stx.state_response(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS).value
-    _close(y, [0, 2, 5])
-    _close(h, [3, 3])
+    with pytest.raises(ValueError, match="all T transitions"):
+        stx.state_response(op, jnp.ones(3))
+    _close(
+        stx.compute(stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS).unwrap(), [2, 5, 8.5]
+    )
     scalar = stx.causal_ssm(None, b[:, :, 0], c[:, 0, :])
     y, h = stx.compute(stx.state_response(scalar, jnp.ones(3)), limits=LIMITS).value
     _close(y, [2, 4, 6])
     _close(h, [3, 3])
+
+
+@pytest.mark.parametrize("stationary", [False, True])
+def test_explicit_channel_preserves_state_timing(stationary):
+    with stx.use_backend("numpy"):
+        a, b, c, d, u, h, *_ = _data("dense")
+        if stationary:
+            transition = stx.dense(a[0])
+            scalar = stx.lti_ssm(transition, b[0], c[0], length=len(b), d=d[0])
+            block = stx.lti_ssm(transition, b[0, :, None], c[0, None, :], length=len(b), d=d[0])
+        else:
+            scalar = stx.causal_ssm(a, b, c, d)
+            block = stx.causal_ssm(a, b[:, :, None], c[:, None, :], d[:, None, None])
+
+        def response(op):
+            return stx.compute(stx.state_response(op, u, initial_state=h), limits=LIMITS).unwrap()
+
+        for x, y in zip(response(scalar), response(block), strict=True):
+            _close(x, y)
+
+
+def test_stationary_actions_preserve_implicit_operators():
+    calls = []
+
+    def action(x, matrix):
+        calls.append(x.shape)
+        return matrix @ x
+
+    with stx.use_backend("numpy"):
+        a = np.diag([0.3, -0.25, 0.8])
+        d = np.array([[2.0, 0.5], [0.5, 1.0]])
+
+        def make(m):
+            return stx.linear(action, m.shape, m.dtype, inputs=(m,), adjoint=action)
+
+        transition, direct = make(a), make(d)
+        b, c = np.eye(3, 2), np.eye(2, 3)
+        op = stx.lti_ssm(transition, b, c, length=4, d=direct)
+        assert op.transitions is transition and op.d is direct and not calls
+        x = np.arange(8.0)
+        h = np.ones(3)
+        rows = []
+        for u in x.reshape(4, 2):
+            h = a @ h + b @ u
+            rows.append(c @ h + d @ u)
+        query = stx.state_response(op, x, initial_state=np.ones(3))
+        y, terminal = stx.compute(query, limits=stx.Limits(form=0, column_loops=0)).unwrap()
+        _close(y, np.concatenate(rows))
+        _close(terminal, h)
+
+
+def test_stationary_diagonal_feedthrough_solve():
+    with stx.use_backend("numpy"):
+        a = stx.lti_ssm(
+            stx.diag(np.array([0.3, -0.25])),
+            np.eye(2),
+            np.eye(2),
+            length=2,
+            d=stx.diag(np.array([2.0, 1.0])),
+        )
+        diag = np.diag([3.0, 2.0])
+        matrix = np.block([[diag, np.zeros((2, 2))], [np.diag([0.3, -0.25]), diag]])
+        rhs = np.arange(4.0)
+        result = stx.compute(stx.solve(a, rhs), limits=stx.Limits(form=0, column_loops=0))
+        _close(result.unwrap(), np.linalg.solve(matrix, rhs))

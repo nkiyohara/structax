@@ -20,7 +20,9 @@ from ...kernels.scans import (
     semiseparable_factor_scan,
     semiseparable_scan,
 )
+from ...operators import Diagonal, Identity, Operator, Zero
 from ...operators.helpers import promote_dtypes
+from ...rules.shapes import identity_weight
 
 
 @dataclass(frozen=True)
@@ -55,13 +57,13 @@ def transition_map(function, transitions):
     return None if transitions is None else function(transitions)
 
 
-def boundary_scan(transition, b, c, d, vector, state, *, updated, adjoint=False):
+def boundary_scan(transition, b, c, d, vector, state, *, complete_diagonal=False, adjoint=False):
     """One sequential affine sweep, including its boundary, or its Hilbert adjoint.
 
     All channel generators have a leading time axis. A callable transition is
     time invariant; array transitions can be diagonal, dense, or narrow DPLR.
     In adjoint mode ``state`` is the terminal cotangent and ``vector`` is the
-    output cotangent. D is the complete instantaneous input/output coefficient.
+    output cotangent. A complete diagonal includes the instantaneous C B term.
     """
     n, r, p = b.shape
     q = c.shape[1]
@@ -75,7 +77,8 @@ def boundary_scan(transition, b, c, d, vector, state, *, updated, adjoint=False)
         structured = isinstance(transition, DiagonalLowRank)
         stationary = callable(transition)
         steps = () if stationary else tuple(transition) if structured else (transition,)
-        arrays = (source, b, c, d, *steps)
+        direct = () if callable(d) else (d,)
+        arrays = (source, b, c, *direct, *steps)
         if adjoint:
             arrays = tuple(k.flip(x) for x in arrays)
 
@@ -92,17 +95,20 @@ def boundary_scan(transition, b, c, d, vector, state, *, updated, adjoint=False)
                 return (k.conj(a) if adjoint else a)[:, None] * h
             return (k.conj(a).T if adjoint else a) @ h
 
-        def step(h, u, bt, ct, dt, *entries):
+        def step(h, u, bt, ct, *entries):
+            if callable(d):
+                output = d(u, adjoint=adjoint)
+            else:
+                dt, *entries = entries
+                output = (k.conj(dt).T if adjoint else dt) @ u
             if adjoint:
-                output = k.conj(bt).T @ h + k.conj(dt).T @ u
                 feedback = k.conj(ct).T @ u
-                previous = (
-                    transfer(h + feedback, entries) if updated else transfer(h, entries) + feedback
-                )
-                return previous, output
+                previous = h + feedback
+                output = output + k.conj(bt).T @ (h if complete_diagonal else previous)
+                return transfer(previous, entries), output
             previous = transfer(h, entries)
-            output = ct @ (previous if updated else h) + dt @ u
-            return previous + bt @ u, output
+            updated = previous + bt @ u
+            return updated, output + ct @ (previous if complete_diagonal else updated)
 
         state, output = semiseparable_scan(step, state, *arrays)
         if adjoint:
@@ -624,9 +630,56 @@ def general_substitute(factors, vector, *, transposed=False):
     return guard(result, check(valid & k.all(k.isfinite(result))))
 
 
-def block_data(a, dtype):
-    """Read an oriented block recurrence in its traversal order."""
-    transition, b, c, d = tuple(_cast(x, dtype) for x in (a.transitions, a.b, a.c, a.d))
+def _block_transitions(a):
+    transition = a.transitions
+    if not isinstance(transition, Operator) and transition.shape[0] < a.b.shape[0]:
+        # Application starts at zero, so the first transition drops out.
+        return k.pad(transition, before=1)
+    return transition
+
+
+def block_parameters(a, dtype, action):
+    """Read stored arrays or bind a stationary operator to its planned action."""
+
+    def parameter(x):
+        if isinstance(x, Operator):
+            return lambda h, *, adjoint: action(x.H if adjoint else x, h)
+        return _cast(x, dtype)
+
+    return tuple(parameter(x) for x in (_block_transitions(a), a.b, a.c, a.d))
+
+
+def block_diagonal(a, dtype, form):
+    blocks = k.matmul(_cast(a.c, dtype), _cast(a.b, dtype))
+    if isinstance(a.d, Zero):
+        return blocks
+    weight = identity_weight(a.d)
+    if isinstance(a.d, Diagonal):
+        weight = a.d.matvec(k.ones((a.d.shape[1],), dtype=dtype, like=a.b))
+    if weight is not None:
+        index = k.arange(a.b, n=a.b.shape[2])
+        return k.where(k.eq(index[:, None], index), blocks + weight, blocks)
+    d = form(a.d) if isinstance(a.d, Operator) else a.d
+    return blocks + _cast(d, dtype)
+
+
+def block_data(a, dtype, form):
+    """Read the equivalent input-state recurrence in its traversal order."""
+    n, r, _ = a.b.shape
+    transition = _block_transitions(a)
+    if isinstance(transition, Diagonal):
+        entries = transition.checked_values()
+        if transition.orientation in ("conjugate", "adjoint"):
+            entries = k.conj(entries)
+        transition = k.broadcast_to(entries, shape=(n, r))
+    elif isinstance(transition, Identity):
+        transition = k.ones((n, r), dtype=dtype, like=a.b)
+    elif isinstance(transition, Operator):
+        entries = form(transition)
+        transition = k.broadcast_to(entries, shape=(n, r, r))
+    transition, b, c = (_cast(x, dtype) for x in (transition, a.b, a.c))
+    d = block_diagonal(a, dtype, form)
+    c = c * transition[:, None, :] if transition.ndim == 2 else k.matmul(c, transition)
     if a.orientation in ("conjugate", "adjoint"):
         transition, b, c, d = tuple(k.conj(x) for x in (transition, b, c, d))
     if _transposed(a):
@@ -635,7 +688,11 @@ def block_data(a, dtype):
     return transition, b, c, d
 
 
-def block_action(a, vector, *, inverse=False):
+def _direct_action(op, x):
+    return op.matvec(x)
+
+
+def block_action(a, vector, *, inverse=False, action=_direct_action, form=None):
     from ...kernels.semisep_mimo import (
         diagonal_affine_prefix,
         matrix_affine_prefix,
@@ -647,10 +704,17 @@ def block_action(a, vector, *, inverse=False):
         if inverse
         else promote_dtypes(a.dtype, canonical_dtype(vector))
     )
-    transition, b, c, d = block_data(a, dtype)
-    n = int(b.shape[0])
+    n = int(a.b.shape[0])
     if not n:
         return k.zeros((a.shape[0], *vector.shape[1:]), dtype=dtype, like=vector)
+    if not inverse and (isinstance(a.transitions, Operator) or isinstance(a.d, Operator)):
+        transition, b, c, d = block_parameters(a, dtype, action)
+        conjugate = a.orientation in ("transpose", "conjugate")
+        rhs = _cast(k.conj(vector) if conjugate else vector, dtype)
+        state = k.zeros((a.b.shape[1], *rhs.shape[1:]), dtype=dtype, like=rhs)
+        values, _ = boundary_scan(transition, b, c, d, rhs, state, adjoint=_transposed(a))
+        return k.conj(values) if conjugate else values
+    transition, b, c, d = block_data(a, dtype, form)
     vector_rhs = len(vector.shape) == 1
     columns = 1 if vector_rhs else vector.shape[1]
     inputs = k.reshape(_cast(vector, dtype), shape=(n, d.shape[2], columns))

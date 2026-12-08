@@ -10,7 +10,7 @@ from ...backends import canonical_dtype, register_kinds, snapshot, working_dtype
 from ...fields import static
 from ...ir import guard
 from ...kernels.scans import length
-from ...operators import Array, Leaf, Operator
+from ...operators import Array, Leaf, Operator, Zero, dense, identity, select
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume
 from ...queries import Query, apply, working_precision
@@ -206,9 +206,7 @@ def causal_ssm(
 
     Ordinary application starts at zero. The transition can include the step into
     the first row, or start with the step from row zero to row one.
-    Matrix generators B:(T,r,p) and C:(T,q,r) select the pre-update
-    vector recurrence documented by `BlockSemiseparable`, with D as the
-    entire diagonal block. Scalar generators retain their updated-state convention.
+    All channel counts use the updated state for the output, y[t] = C[t] h[t+1] + D[t] u[t].
     """
     if len(np.shape(b)) == 3:
         return block_causal_ssm(a, b, c, d)
@@ -308,7 +306,13 @@ def _validate(diagonal, u, v, transitions, chunk_size):
 
 
 def _dtype(*arrays):
-    return promote_dtypes(*(canonical_dtype(x) for x in arrays if x is not None))
+    return promote_dtypes(
+        *(
+            x.dtype if isinstance(x, Operator) else canonical_dtype(x)
+            for x in arrays
+            if x is not None
+        )
+    )
 
 
 def _orient(generators, orientation):
@@ -328,28 +332,33 @@ def _orient(generators, orientation):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class BlockSemiseparable(Leaf):
-    """Causal block map y[t] = C[t] s[t] + D[t] x[t].
+    """Causal block map y[t] = C[t] s[t+1] + D[t] x[t].
 
     s[0] = 0 and s[t+1] = A[t] s[t] + B[t] x[t]. Coordinates are
     time-major: reshape (T*p, k) to (T, p, k), including for a single RHS.
-    Unlike the historical scalar constructor, D is the entire diagonal block.
+    The instantaneous diagonal block is C[t] B[t] + D[t].
     """
 
-    transitions: Array
+    transitions: Array | Operator
     b: Array
     c: Array
-    d: Array
+    d: Array | Operator
     serializable: ClassVar[bool] = True
 
     def __post_init__(self):
-        if any(len(x.shape) != 3 for x in (self.b, self.c, self.d)):
+        if any(len(x.shape) != 3 for x in (self.b, self.c)):
             raise ValueError("block state parameters must have a leading time dimension")
         n, r, p = self.b.shape
         q = self.c.shape[1]
+        if isinstance(self.transitions, Operator):
+            transition_valid = self.transitions.shape == (r, r)
+        else:
+            steps, *state_shape = self.transitions.shape
+            transition_valid = steps in (n, max(0, n - 1)) and tuple(state_shape) in ((r,), (r, r))
         if (
-            self.transitions.shape not in ((n, r), (n, r, r))
+            not transition_valid
             or self.c.shape != (n, q, r)
-            or self.d.shape != (n, q, p)
+            or self.d.shape != ((q, p) if isinstance(self.d, Operator) else (n, q, p))
         ):
             raise ValueError("expected A:(T,r) or (T,r,r), B:(T,r,p), C:(T,q,r), D:(T,q,p)")
 
@@ -372,55 +381,62 @@ class BlockSemiseparable(Leaf):
         return block_action(self, x)
 
     def norm_bound(self):
-        # Absolute action on ones bounds every row sum; the row-sum vector's
-        # Euclidean norm bounds the Frobenius and hence spectral norm.
+        n = int(self.b.shape[0])
+        if not n:
+            return 0
         dtype = working_dtype(self.dtype)
-        absolute = replace(
-            self,
-            transitions=k.abs(self.transitions),
-            b=k.abs(self.b),
-            c=k.abs(self.c),
-            d=k.abs(self.d),
-        )
-        ones = k.ones((self.shape[1],), dtype=dtype, like=self.b)
-        return length(absolute.matvec(ones))
+
+        if not isinstance(self.transitions, Operator) and not isinstance(self.d, Operator):
+            absolute = replace(
+                self,
+                transitions=k.abs(self.transitions),
+                b=k.abs(self.b),
+                c=k.abs(self.c),
+                d=k.abs(self.d),
+            )
+            ones = k.ones((self.shape[1],), dtype=dtype, like=self.b)
+            return length(absolute.matvec(ones))
+
+        def bound(x):
+            return x.norm_bound() if isinstance(x, Operator) else length(_cast(x, dtype))
+
+        transition, direct = bound(self.transitions), bound(self.d)
+        if transition is None or direct is None:
+            return None
+        growth = k.power(k.maximum(transition, 1), exponent=n - 1)
+        return n * growth * bound(self.b) * bound(self.c) + direct
 
 
 def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
-    """Build the pre-update vector state recurrence with time-major coordinates.
+    """Build the post-update vector state recurrence with time-major coordinates.
 
-    A has T transitions (the final outgoing transition is unused by outputs).
-    A may also have T-1 transitions, in which case the final step is zero.
+    A may be a stationary operator or T stored transitions. For zero-boundary
+    application, T-1 transitions omit the step into the first state.
     Missing D means zero; a scalar D means a scaled rectangular identity.
     """
     b, c = array_input(b, 3), array_input(c, 3)
     n, r, p = b.shape
     q = c.shape[1]
-    dtype = _dtype(b, c)
     if a is None:
-        a = k.ones((n, r), dtype=dtype, like=b)
-    else:
+        a = identity(r, dtype=_dtype(b, c))
+    elif not isinstance(a, Operator):
         a = array_input(a, len(np.shape(a)))
-        dtype = _dtype(a, b, c)
-        if a.shape[0] == max(0, n - 1) and n:
-            a = k.pad(a, after=1)
-    if isinstance(d, Operator):
-        unit = k.one_hot(k.arange(b, n=p), n=p, dtype=working_dtype(d.dtype, dtype))
-        d = d.matvec(unit)
-    if d is not None and type(d) not in (int, float, complex) and len(np.shape(d)) == 0:
-        scalar = array_input(d, 0)
-        dtype = _dtype(b, c, a, scalar)
-        unit = k.one_hot(k.arange(b, n=q), n=p, dtype=dtype)
-        d = unit * scalar
-    if d is None or type(d) in (int, float, complex):
-        if type(d) is complex:
-            dtype = promote_dtypes(dtype, np.dtype("complex128"))
-        unit = k.one_hot(k.arange(b, n=q), n=p, dtype=dtype)
-        d = k.broadcast_to(unit * (0 if d is None else d), shape=(n, q, p))
-    else:
-        d = array_input(d, len(np.shape(d)))
-        if len(d.shape) == 2:
-            d = k.broadcast_to(d, shape=(n, q, p))
+    dtype = _dtype(a, b, c)
+    if d is None:
+        d = Zero((q, p), dtype)
+    elif not isinstance(d, Operator):
+        rank = len(np.shape(d))
+        if rank == 0:
+            unit = identity(p, dtype=dtype)
+            if q != p:
+                indices = k.arange(b, n=min(q, p))
+                projection = select(indices, max(q, p), distinct=True)
+                unit = projection if q < p else projection.T
+            d = unit * snapshot(d)
+        elif rank == 2:
+            d = dense(snapshot(array_input(d, 2)))
+        else:
+            d = array_input(d, 3)
     return BlockSemiseparable(*(snapshot(x) for x in (a, b, c, d)))
 
 
@@ -492,14 +508,11 @@ class StateResponse(Query):
 def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
     """Query ``(outputs, terminal_state)`` together, sharing exactly one state scan.
 
-    Scalar causal_ssm and finite scalar lti_ssm update h = A h + b u before
-    reading y = c h + d u. Block/MIMO recurrences read y = C h + D u before
-    updating h = A h + B u. Both return the state after the last update.
-
-    Inputs/outputs are time-major, as in apply. For k RHS columns the boundary
-    has shape (state, k); for a vector it has shape (state,). Omission means zero.
-    Supply all T transitions when streaming: scalar T-1 storage implies an
-    identity first transition, while block T-1 storage implies a zero last step.
+    Every channel count updates h = A h + B u and then reads y = C h + D u.
+    The terminal state is h after all T updates. Inputs and outputs are time-major.
+    For k RHS columns the boundary has shape (state, k), or (state,) for a vector.
+    The initial state defaults to zero. Supply all T time-varying transitions
+    for a boundary query, or specify the identity by omitting transitions.
     Empty sequences return the initial state. Transposed maps and c_tilde LTI
     resolvents do not specify this causal boundary problem.
     """
@@ -512,6 +525,17 @@ def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
         initial_state = array_input(initial_state, len(shape))
         if initial_state.shape != shape:
             raise ValueError(f"initial_state must have shape {shape}")
+    if (
+        isinstance(a, BlockSemiseparable)
+        and not isinstance(a.transitions, Operator)
+        and a.transitions.shape[0] != a.b.shape[0]
+    ) or (
+        isinstance(a, SemiseparableTriangular)
+        and a.v.shape[0]
+        and a.transitions is not None
+        and a.initial_transition is None
+    ):
+        raise ValueError("state_response requires all T transitions for the terminal state")
     return StateResponse(operator=a, vector=vector, initial_state=initial_state)
 
 

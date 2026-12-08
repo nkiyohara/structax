@@ -13,12 +13,12 @@ from ..operators import (
     Diagonal,
     Identity,
     Inverse,
-    KhatriRao,
     Kronecker,
     Operator,
     Orthonormal,
     PositiveScalar,
     Product,
+    RowwiseKron,
     Sum,
     block,
     block_diag,
@@ -579,7 +579,7 @@ def sample_shifted_thin(a: Sum, key: Any, count: int | None):
     return _spectral_action(basis, k.sqrt(sigma), k.sqrt(shifted) - k.sqrt(sigma), vector)
 
 
-def _khatri_gram_parts(a):
+def _rowwise_gram_parts(a):
     parts = shapes.congruent_product(a)
     if parts is None:
         return None
@@ -591,7 +591,7 @@ def _khatri_gram_parts(a):
         transform, basis = basis.factors
         if not isinstance(transform, Kronecker) or len(transform.factors) != 2:
             return None
-    if not isinstance(basis, KhatriRao):
+    if not isinstance(basis, RowwiseKron):
         return None
     if transform is not None and basis.orientation not in ("transpose", "adjoint"):
         return None
@@ -600,12 +600,12 @@ def _khatri_gram_parts(a):
 
 @reduction(
     Diag,
-    where=lambda q: not q.offset and _khatri_gram_parts(q.operator) is not None,
+    where=lambda q: not q.offset and _rowwise_gram_parts(q.operator) is not None,
     proof="Structax.PushThrough.khatri_rao_diagonal",
 )
-def diagonal_khatri_rao_gram(query: Diag):
+def diagonal_rowwise_kron_gram(query: Diag):
     """Row norms or weighted feature variances, including a Kronecker basis change."""
-    basis, middle, transform = _khatri_gram_parts(query.operator)
+    basis, middle, transform = _rowwise_gram_parts(query.operator)
     dtype = query.result(frozenset())[1]
     left, right = basis.left, basis.right
     if basis.orientation in ("adjoint", "transpose"):
@@ -645,7 +645,7 @@ rules = (
     logdet_shifted_thin,
     diagonal_shifted_thin_inverse,
     sample_shifted_thin,
-    diagonal_khatri_rao_gram,
+    diagonal_rowwise_kron_gram,
     thin_lowrank_svd,
     concat_lowrank,
     contract_psd_diagonal,

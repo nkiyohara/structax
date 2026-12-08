@@ -9,12 +9,11 @@ from typing import ClassVar
 
 from .. import kernels
 from ..backends import (
-    backend_of,
     canonical_dtype,
     register_kinds,
-    storage_backend,
     working_dtype,
 )
+from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, check, guard, hold
@@ -42,7 +41,7 @@ from ..operators import (
     select,
 )
 from ..operators.helpers import action_input, array_input, promote_dtypes, static_size
-from ..operators.khatri_rao import khatri_rao
+from ..operators.rowwise_kron import rowwise_kron
 from ..properties import (
     assume,
     hermitian,
@@ -60,9 +59,19 @@ from ..queries import (
     action_dtype,
     apply,
     norm,
+    trace,
     working_precision,
 )
-from ..rules import Pullback, core_rules, derivative, infer, properties_of, reduction, tangent
+from ..rules import (
+    Pullback,
+    core_rules,
+    derivative,
+    infer,
+    properties_of,
+    reduction,
+    rewrite,
+    tangent,
+)
 from ..rules.derivatives import svdvals_pullback
 from ..rules.differentials import singular_value_separation
 from ..rules.norms import norm_pullback, norm_tangent
@@ -124,38 +133,6 @@ def _trace_dense(matrix, shape, axes, keep):
     return kernels.sum(entries, axis=2)
 
 
-def _dense_partial(a, shape, axes, keep):
-    # Structax.TensorOps.partialTrace_adjoint
-    permutation = axis_permutation(shape, keep + axes).H
-    count = prod(_at_modes(shape, axes))
-    out = prod(_at_modes(shape, keep))
-
-    def value(matrix):
-        return _trace_dense(matrix, shape, axes, keep)
-
-    def jvp(args, tangents, result):
-        (direction,) = tangents
-        return (
-            kernels.zeros(result.shape, dtype=result.dtype, like=result)
-            if direction is None
-            else value(direction)
-        )
-
-    def vjp(args, result, cotangent):
-        if cotangent is None:
-            return (None,)
-        index = kernels.arange(cotangent, n=count)
-        diagonal = kernels.eq(index[:, None], index)
-        grouped = kernels.where(diagonal[None, :, None, :], cotangent[:, None, :, None], 0)
-        grouped = kernels.reshape(grouped, shape=(out * count, out * count))
-        restored = permutation.matvec(grouped)
-        return (kernels.transpose(permutation.matvec(kernels.transpose(restored))),)
-
-    with storage_backend(a.matrix):
-        matrix = backend_of(a.matrix).implicit(value, jvp=jvp, vjp=vjp)(a.matrix)
-    return a.in_orientation(dense(matrix))
-
-
 def _trace_train(a, axes):
     """Contract one physical diagonal at a time and absorb its bond transfer."""
     cores = []
@@ -199,11 +176,7 @@ def _trace_kron(a, shape, axes, keep):
         if isinstance(part, Identity):
             scalars.append(shape[axis])
         else:
-            local = partial_trace(part, shape=(shape[axis],), axes=0)
-            if isinstance(local, Dense):
-                scalars.append(local.oriented(local.matrix)[0, 0])
-            else:
-                kept.append(local)
+            kept.append(partial_trace(part, shape=(shape[axis],), axes=0))
     result = kron(*kept) if kept else identity(1, dtype=a.dtype)
     if result.dtype != a.dtype:
         result = identity(result.shape[0], dtype=a.dtype) @ result
@@ -231,62 +204,116 @@ def _trace_by_projections(a, shape, axes, keep):
     return reduce(add, (projection @ a @ projection.H for projection in slices))
 
 
-def partial_trace(A: Operator, *, shape: tuple[int, ...], axes: int | tuple[int, ...]) -> Operator:
-    """Trace out square subsystems in a row-major tensor decomposition of A.
+@dataclass(frozen=True, repr=False, eq=False)
+class PartialTrace(Leaf):
+    """A subsystem contraction over the stored entries or tensor-train cores."""
+
+    operand: Operator
+    tensor_shape: tuple[int, ...] = static()
+    axes: tuple[int, ...] = static()
+    serializable: ClassVar[bool] = True
+
+    @property
+    def shape(self):
+        keep = _complement(self.axes, len(self.tensor_shape))
+        return (prod(_at_modes(self.tensor_shape, keep)),) * 2
+
+    @property
+    def dtype(self):
+        return self.operand.dtype
+
+    def contracted(self):
+        a = self.in_orientation(self.operand)
+        if isinstance(a, TensorTrain):
+            return _trace_train(a, self.axes)
+        if isinstance(a, Diagonal):
+            values = a.checked_values()
+            if a.orientation in ("adjoint", "conjugate"):
+                values = kernels.conj(values)
+            grid = kernels.reshape(values, shape=self.tensor_shape)
+            return diag(kernels.reshape(kernels.sum(grid, axis=self.axes), shape=self.shape[:1]))
+        keep = _complement(self.axes, len(self.tensor_shape))
+        matrix = _trace_dense(a.matrix, self.tensor_shape, self.axes, keep)
+        return a.in_orientation(dense(matrix))
+
+    def matvec(self, x):
+        return self.contracted().matvec(x)
+
+    def norm_bound(self):
+        return prod(_at_modes(self.tensor_shape, self.axes)) * self.operand.norm_bound()
+
+
+@rewrite(proof="Structax.TensorOps.partialTrace_eq_sum")
+def contract_partial_trace(a: PartialTrace):
+    """Expose the contracted dense, diagonal, or tensor-train form to other queries."""
+    yield assume(a.contracted(), *a.properties)
+
+
+@reduction(Trace, proof="Structax.TensorOps.partialTrace_adjoint")
+def trace_partial_trace(a: PartialTrace) -> Array:
+    """Tracing the retained coordinates completes the trace of the original operator."""
+    return ask(trace(a.in_orientation(a.operand)))
+
+
+def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int, ...]) -> Operator:
+    """Trace out square subsystems in a row-major tensor decomposition of a.
 
     Negative axes count from the end. Retained subsystems are ordered by increasing
     mode index. Tracing all modes gives a 1 × 1 operator, and tracing no modes
-    returns A. The adjoint of the contraction inserts an identity on the traced
+    returns a. The adjoint of the contraction inserts an identity on the traced
     grid and restores the original axis order.
     """
-    if not isinstance(A, Operator):
+    if not isinstance(a, Operator):
         raise TypeError("partial_trace expects an operator")
     shape = tuple(static_size(n, "subsystem size") for n in shape)
     size = prod(shape)
-    if A.shape != (size, size):
+    if a.shape != (size, size):
         raise ValueError(f"subsystem shape {shape} requires an operator of shape {(size, size)}")
     axes = tuple(sorted(_modes(axes, len(shape), "axes")))
     if not axes or all(shape[i] == 1 for i in axes):
-        return A
+        return a
 
     keep = _complement(axes, len(shape))
     out = prod(_at_modes(shape, keep))
-    if not size or isinstance(A, Zero):
-        result = Zero((out, out), A.dtype)
-    elif isinstance(A, Identity):
-        result = identity(out, dtype=A.dtype) * prod(_at_modes(shape, axes))
-    elif isinstance(A, Sum):
+    if not size or isinstance(a, Zero):
+        result = Zero((out, out), a.dtype)
+    elif isinstance(a, Identity):
+        result = identity(out, dtype=a.dtype) * prod(_at_modes(shape, axes))
+    elif isinstance(a, Sum):
         # Structax.TensorOps.partialTrace_add and partialTrace_smul
         result = Sum(
-            A.weights, tuple(partial_trace(part, shape=shape, axes=axes) for part in A.terms)
+            a.weights, tuple(partial_trace(part, shape=shape, axes=axes) for part in a.terms)
         )
-    elif isinstance(A, Kronecker) and tuple(p.shape for p in A.factors) == tuple(
+    elif isinstance(a, Kronecker) and tuple(p.shape for p in a.factors) == tuple(
         (n, n) for n in shape
     ):
-        result = _trace_kron(A, shape, axes, keep)
-    elif isinstance(A, TensorTrain) and tuple(c.shape[1:3] for c in A.cores) == tuple(
+        result = _trace_kron(a, shape, axes, keep)
+    elif isinstance(a, TensorTrain) and tuple(c.shape[1:3] for c in a.cores) == tuple(
         (n, n) for n in shape
     ):
-        with storage_backend(A.cores[0]):
-            result = _trace_train(A, axes)
-    elif isinstance(A, Dense):
-        result = _dense_partial(A, shape, axes, keep)
-    elif isinstance(A, Diagonal):
-        with storage_backend(A.values):
-            values = A.checked_values()
-            if A.orientation in ("adjoint", "conjugate"):
-                values = kernels.conj(values)
-            grid = kernels.reshape(values, shape=shape)
-            result = diag(kernels.reshape(kernels.sum(grid, axis=axes), shape=(out,)))
+        result = PartialTrace(a, shape, axes)
+    elif isinstance(a, (Dense, Diagonal)):
+        result = PartialTrace(a, shape, axes)
     else:
-        result = _trace_blocks(A, shape, axes) if isinstance(A, BlockDiagonal) else None
+        result = _trace_blocks(a, shape, axes) if isinstance(a, BlockDiagonal) else None
         if result is None:
-            result = _trace_by_projections(A, shape, axes, keep)
+            result = _trace_by_projections(a, shape, axes, keep)
 
-    preserved = infer(A, core_rules) & _TRACE_PROPERTIES
+    preserved = infer(a, core_rules) & _TRACE_PROPERTIES
     if any(shape[i] == 0 for i in axes):
         preserved -= {positive_definite}
     return assume(result, *preserved)
+
+
+def _leading_modes(tensor, modes):
+    """Move the named modes to the front, leaving all other axes in order."""
+    axes = list(range(len(tensor.shape)))
+    for dst, axis in enumerate(modes):
+        src = axes.index(axis)
+        if src != dst:
+            tensor = kernels.moveaxis(tensor, source=src, destination=dst)
+            axes.insert(dst, axes.pop(src))
+    return tensor
 
 
 def _cp_side(factors, x, rank, *, project):
@@ -303,17 +330,24 @@ def _cp_side(factors, x, rank, *, project):
     dims = tuple(int(factor.shape[0]) for factor in factors)
     largest = max(range(len(dims)), key=dims.__getitem__)
     order = (largest, *_complement((largest,), len(dims)))
-    permutation = axis_permutation(dims, order)
+
+    def permute(value, *, reverse=False):
+        shape = _at_modes(dims, order) if reverse else dims
+        grid = kernels.reshape(value, shape=(*shape, *value.shape[1:]))
+        source, destination = (0, largest) if reverse else (largest, 0)
+        moved = kernels.moveaxis(grid, source=source, destination=destination)
+        return kernels.reshape(moved, shape=value.shape)
+
     first, *tail = (factors[i] for i in order)
     if len(factors) == 2:
-        side = khatri_rao(kernels.transpose(first), kernels.transpose(tail[0]))
+        side = rowwise_kron(kernels.transpose(first), kernels.transpose(tail[0]))
         if project:
-            return side.matvec(permutation.matvec(x))
-        return permutation.H.matvec(side.T.matvec(x))
+            return side.matvec(permute(x))
+        return permute(side.T.matvec(x), reverse=True)
     width = prod(x.shape[1:])
     if project:
         grid = kernels.reshape(
-            permutation.matvec(x), shape=(dims[largest], prod(dims) // dims[largest] * width)
+            permute(x), shape=(dims[largest], prod(dims) // dims[largest] * width)
         )
         grid = kernels.matmul(kernels.transpose(first), grid)
         tail_sizes = _at_modes(dims, order[1:])
@@ -327,11 +361,15 @@ def _cp_side(factors, x, rank, *, project):
         grid = kernels.transpose(factor)[:, :, None] * grid[:, None, :]
         grid = kernels.reshape(grid, shape=(rank, prod(grid.shape[1:])))
     output = kernels.reshape(kernels.matmul(first, grid), shape=(prod(dims), *x.shape[1:]))
-    return permutation.H.matvec(output)
+    return permute(output, reverse=True)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class _CPUnfold(Leaf):
+class CPUnfold(Leaf):
+    """A CP unfolding stored as its two ordered groups of mode factors."""
+
+    serializable: ClassVar[bool] = True
+
     row_factors: tuple[Array, ...]
     column_factors: tuple[Array, ...]
     weights: Array | None
@@ -395,16 +433,16 @@ class _CPUnfold(Leaf):
 
 
 def cp_unfold(
-    factors: Sequence[Array], weights: Array | None = None, *, rows: int | tuple[int, ...]
+    factors: Sequence[Array], weights: Array | None = None, *, row_modes: int | tuple[int, ...]
 ) -> Operator:
     """Unfold a CP tensor with factors of shape (mode_size, rank).
 
-    Row modes follow the order given in rows. Column modes follow increasing
+    Row modes follow the order given in row_modes. Column modes follow increasing
     mode index. Both groups are flattened in row-major order, with empty groups
     of size one. Each entry is the sum over rank of the product of the corresponding
     factor entries times its weight. The factors enter with no conjugation.
     The adjoint swaps the mode groups and conjugates the factors and weights.
-    Extend the planner with this module's rules for rank-space Gram reductions.
+    Norms and normal traces contract the mode Grams in rank space.
 
     The factored action is justified by Structax.TensorOps.cp_unfold.
     """
@@ -418,39 +456,71 @@ def cp_unfold(
         weights = array_input(weights, 1)
         if weights.shape != (rank,):
             raise ValueError("CP weights must have one entry per factor column")
-    rows = _modes(rows, len(factors), "rows")
-    return _CPUnfold(
+    rows = _modes(row_modes, len(factors), "row_modes")
+    return CPUnfold(
         _at_modes(factors, rows), _at_modes(factors, _complement(rows, len(factors))), weights, rank
     )
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class _TuckerCore(Dense):
-    """The stored middle factor of a Tucker unfolding."""
+class TuckerCore(Leaf):
+    """A stored Tucker tensor and its row-major unfolding order."""
 
-    serializable: ClassVar[bool] = False
+    core: Array
+    row_modes: tuple[int, ...] = static()
+    serializable: ClassVar[bool] = True
+
+    @property
+    def shape(self):
+        cols = _complement(self.row_modes, len(self.core.shape))
+        return self._size(
+            tuple(prod(_at_modes(self.core.shape, modes)) for modes in (self.row_modes, cols))
+        )
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.core)
+
+    def entries(self):
+        core = _leading_modes(self.core, self.row_modes)
+        return self.oriented(kernels.reshape(core, shape=self._size(self.shape)))
+
+    def matvec(self, x):
+        return kernels.matmul(self.entries(), x)
+
+    def norm_bound(self):
+        return dense(self.entries()).norm_bound()
+
+
+@rewrite(proof="Structax.TensorOps.tucker_mode_product")
+def unfold_tucker_core(a: TuckerCore):
+    """Expose the permuted core as stored entries, including for an identity basis."""
+    yield dense(a.entries(), *a.properties)
 
 
 def _tucker_factor(factor):
     if isinstance(factor, Dense) and isometry in implied(factor.properties):
         # A stored orthonormal basis retains its column promise across T then H.
-        with storage_backend(factor.matrix):
-            return assume(orthonormal(factor.oriented(factor.matrix)), *factor.properties)
+        if factor.orientation in ("plain", "conjugate"):
+            basis = replace(orthonormal(factor.matrix), orientation=factor.orientation)
+            return assume(basis, *factor.properties)
+        # A transposed rectangular array can promise orthonormal rows in storage.
+        # Its stored orientation already carries the caller's isometry promise.
     return factor if isinstance(factor, Operator) else dense(factor)
 
 
 def tucker_unfold(
-    core: Array, factors: Sequence[Array | Operator], *, rows: int | tuple[int, ...]
+    core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...]
 ) -> Operator:
     """Unfold a Tucker tensor with factors of shape (mode_size, core_size).
 
-    Row modes follow rows in the given order, and column modes follow increasing
+    Row modes follow row_modes in the given order, and column modes follow increasing
     mode index. Flattening is row-major. The matrix is L @ G @ C.T, where G
     is the unfolded core and L and C apply the mode factors by successive
     contractions. No conjugation appears in the tensor entries. The adjoint gives
     the conjugate-transposed action. Factors may also be operators, for example
-    orthonormal(U) to declare an isometry. Extend the planner with this module's
-    rules for isometric Gram, singular-value and norm reductions.
+    orthonormal(U) to declare an isometry. Isometric factors preserve the
+    core singular values and Frobenius norm.
 
     The mode-product identity is Structax.TensorOps.tucker_mode_product.
     """
@@ -458,17 +528,10 @@ def tucker_unfold(
     core = array_input(core, len(factors))
     if any(f.shape[1] != n for f, n in zip(factors, core.shape, strict=True)):
         raise ValueError("Tucker factor column counts must match the core mode sizes")
-    rows = _modes(rows, len(factors), "rows")
+    rows = _modes(row_modes, len(factors), "row_modes")
     cols = _complement(rows, len(factors))
-    order = rows + cols
-    with storage_backend(core):
-        if order != tuple(range(core.ndim)):
-            core = kernels.moveaxis(core, source=order, destination=tuple(range(core.ndim)))
-        core = kernels.reshape(
-            core, shape=(prod(core.shape[: len(rows)]), prod(core.shape[len(rows) :]))
-        )
     parts = [kron(*_at_modes(factors, rows))] if rows else []
-    parts.append(_TuckerCore(core))
+    parts.append(TuckerCore(core, rows))
     if cols:
         parts.append(kron(*_at_modes(factors, cols)).T)
     return product(*parts)
@@ -486,19 +549,38 @@ def _cp_gram(factors, rank, dtype):
 
 
 def _cp_norm_squared(a, dtype):
+    factors = a.row_factors + a.column_factors
+    if not a.rank or 0 in a.shape:
+        return kernels.real(kernels.zeros((), dtype=dtype, like=factors[0]))
+    if len(factors) == 1:
+        # Combining the columns before squaring avoids forming a Gram matrix.
+        columns = _cast(factors[0], dtype)
+        if a.weights is not None:
+            columns = columns * _cast(a.weights, dtype)
+        entries = kernels.sum(columns, axis=1)
+        squared = kernels.sum(kernels.real(kernels.conj(entries) * entries))
+        scale = kernels.max(kernels.sum(kernels.abs(columns), axis=1))
+        resolved = kernels.max(kernels.abs(entries)) > tolerance(a.rank, dtype) * scale
+        return guard(squared, check(kernels.where(kernels.eq(scale, 0), True, resolved)))
     left = _cp_gram(a.row_factors, a.rank, dtype)
     right = _cp_gram(a.column_factors, a.rank, dtype)
     gram = left * right
     if a.weights is not None:
         weights = _cast(a.weights, dtype)
         gram = kernels.conj(weights)[:, None] * gram * weights[None, :]
-    return kernels.real(kernels.sum(gram))
+    squared = kernels.real(kernels.sum(gram))
+    magnitude = kernels.sum(kernels.abs(gram))
+    terms = int(a.rank) ** 2 + sum(int(f.shape[0]) for f in factors)
+    resolved = kernels.where(
+        kernels.eq(magnitude, 0), True, squared > tolerance(terms, dtype) * magnitude
+    )
+    return guard(squared, check(resolved & kernels.isfinite(magnitude)))
 
 
 def _cp_normal_factor(a):
     if len(a.factors) == 2:
         left, right = a.factors
-        if isinstance(right, _CPUnfold) and same(left, right.H):
+        if isinstance(right, CPUnfold) and same(left, right.H):
             return right
     return None
 
@@ -535,14 +617,14 @@ def apply_cp_normal(a: Product, vector: Array) -> Array:
 )
 def trace_cp_normal(a: Product) -> Array:
     """The trace of a CP normal operator is the Frobenius norm squared."""
-    return _cast(_cp_norm_squared(_cp_normal_factor(a), a.dtype), a.dtype)
+    return _cast(_cp_norm_squared(_cp_normal_factor(a), working_precision(a)), a.dtype)
 
 
 @reduction(
     Norm,
     proof="Structax.TensorOps.cp_gram",
 )
-def cp_frobenius_norm(a: _CPUnfold, ord: str | int) -> Array:
+def cp_frobenius_norm(a: CPUnfold, ord: str | int) -> Array:
     """Compute the CP Frobenius norm from the Hadamard product of the mode Grams."""
     if ord != "fro":
         raise Unsupported("CP Gram contractions give the Frobenius norm")
@@ -588,7 +670,7 @@ def _isometric(a):
 def _tucker_parts(a):
     if isinstance(a, Product):
         for i, core in enumerate(a.factors):
-            if isinstance(core, _TuckerCore):
+            if isinstance(core, TuckerCore):
                 left = product(*a.factors[:i]) if i else identity(core.shape[0])
                 right = (
                     product(*a.factors[i + 1 :]).H
@@ -610,8 +692,7 @@ def tucker_frobenius_norm(a: Product, ord: str | int) -> Array:
     if ord != "fro":
         raise Unsupported("the core Frobenius reduction requires ord='fro'")
     _, core, _ = _tucker_parts(a)
-    core = replace(core, matrix=_cast(core.matrix, working_precision(a)))
-    return ask(norm(core))
+    return ask(norm(dense(_cast(core.entries(), working_precision(a)))))
 
 
 @reduction(
@@ -622,7 +703,7 @@ def tucker_frobenius_norm(a: Product, ord: str | int) -> Array:
 def tucker_singular_values(a: Product, k: int | None) -> Array:
     """Read the singular values from the unfolded core and pad to the ambient size."""
     _, core, _ = _tucker_parts(a)
-    entries = _cast(core.oriented(core.matrix), working_precision(a))
+    entries = _cast(core.entries(), working_precision(a))
     left, values, right_h = kernels.svd(entries)
     values = guard(values, check(kernels.all(kernels.isfinite(values))))
     hold("left", left)
@@ -689,7 +770,7 @@ def tucker_singular_values_tangent(query: SVDvals, value: Array, d, *, held) -> 
 
 def _tucker_normal_parts(a):
     for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
-        if i and i + 2 < len(a.factors) and isinstance(a.factors[i + 2], _TuckerCore):
+        if i and i + 2 < len(a.factors) and isinstance(a.factors[i + 2], TuckerCore):
             if same(left, right.H) and _isometric(right):
                 return a.factors[:i] + a.factors[i + 2 :]
     return None
@@ -708,6 +789,9 @@ def apply_tucker_normal(a: Product, vector: Array) -> Array:
 
 
 rules = (
+    contract_partial_trace,
+    trace_partial_trace,
+    unfold_tucker_core,
     apply_cp_normal,
     trace_cp_normal,
     cp_frobenius_norm,

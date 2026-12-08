@@ -9,7 +9,7 @@ from .helpers import Array, array_input, promote_dtypes
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class KhatriRao(Leaf):
+class RowwiseKron(Leaf):
     """The matrix with row i equal to ``left[i] ⊗ right[i]``.
 
     Actions contract the reshaped argument against each factor. Neither the
@@ -51,7 +51,7 @@ class KhatriRao(Leaf):
         return k.reshape(result, shape=(n, *x.shape[1:]))
 
 
-def khatri_rao(left: Array, right: Array) -> KhatriRao:
+def rowwise_kron(left: Array, right: Array) -> RowwiseKron:
     """Row-wise tensor product of two matrices with the same number of rows.
 
     The result has shape ``(N, d1 * d2)`` and stores only the two input arrays.
@@ -59,5 +59,5 @@ def khatri_rao(left: Array, right: Array) -> KhatriRao:
     """
     left, right = array_input(left, 2), array_input(right, 2)
     if left.shape[0] != right.shape[0]:
-        raise ValueError("khatri_rao factors must have the same number of rows")
-    return KhatriRao(left, right)
+        raise ValueError("rowwise_kron factors must have the same number of rows")
+    return RowwiseKron(left, right)

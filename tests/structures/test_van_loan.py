@@ -19,7 +19,7 @@ def precision():
 def test_ou_zero_tiny_and_irregular_intervals():
     dt = np.array([0.0, 1e-20, 1e-10, 0.13, 0.7, 2.0])
     with stx.use_backend("numpy"):
-        f, q = stx.van_loan_step(np.array([[-0.8]]), np.array([[1.7]]), dt)
+        f, q = stx.van_loan_step(np.array([[-0.8]]), np.array([[1.7]]), dt).unwrap()
     np.testing.assert_allclose(f[:, 0, 0], np.exp(-0.8 * dt), rtol=3e-15)
     np.testing.assert_allclose(q[:, 0, 0], -1.7 * np.expm1(-1.6 * dt) / 1.6, rtol=3e-15)
     assert q[0, 0, 0] == 0
@@ -39,7 +39,7 @@ def test_matern_companion_closed_form(order):
     nilpotent = a + lam * np.eye(order)
     with stx.use_backend("numpy"):
         for dt in (0.03, 0.2, 0.9):
-            f, q = stx.van_loan_step(a, diffusion, dt)
+            f, q = stx.van_loan_step(a, diffusion, dt).unwrap()
             exact = np.eye(order) + dt * nilpotent
             if order == 3:
                 exact += dt**2 / 2 * nilpotent @ nilpotent
@@ -58,7 +58,7 @@ def test_independent_quadrature_and_unmodified_hermiticity(complex):
     diffusion = b @ b.conj().T
     with stx.use_backend("numpy"):
         for dt in (0.0, 1e-12, 0.17, 0.6):
-            f, q = stx.van_loan_step(a, diffusion, dt)
+            f, q = stx.van_loan_step(a, diffusion, dt).unwrap()
             reference, _ = quad_vec(
                 lambda s: expm(s * a) @ diffusion @ expm(s * a.conj().T),
                 0,
@@ -78,7 +78,7 @@ def test_independent_quadrature_and_unmodified_hermiticity(complex):
 def test_jax_jit_grad_jvp_vmap(dt):
     a = jnp.array([[-0.6, 0.2], [-0.1, -0.7]])
     q = jnp.array([[0.8, 0.1], [0.1, 0.5]])
-    run = jax.jit(stx.van_loan_step)
+    run = jax.jit(lambda a, q, t: stx.van_loan_step(a, q, t).value)
     (f, cov), (df, dq) = jax.jvp(lambda t: run(a, q, t), (jnp.array(dt),), (jnp.array(1.0),))
     np.testing.assert_allclose(df, a @ f, atol=2e-15)
     np.testing.assert_allclose(dq, f @ q @ f.T, atol=2e-15)
@@ -87,7 +87,7 @@ def test_jax_jit_grad_jvp_vmap(dt):
     )
     assert all(np.isfinite(g).all() for g in gradients)
     intervals = jnp.array([0.0, 1e-20, dt, 0.8])
-    batched = jax.jit(jax.vmap(lambda t: stx.van_loan_step(a, q, t)))(intervals)
+    batched = jax.jit(jax.vmap(lambda t: stx.van_loan_step(a, q, t).value))(intervals)
     direct = run(a, q, intervals)
     for x, y in zip(batched, direct, strict=True):
         np.testing.assert_allclose(x, y, atol=1e-15)
@@ -99,7 +99,7 @@ def test_complex_jax_parameter_derivatives():
     direction = jnp.array([[0.2j, 0.1], [-0.2j, 0.3]])
 
     def fn(a):
-        return sum(jnp.real(x).sum() for x in stx.van_loan_step(a, q, 0.2))
+        return sum(jnp.real(x).sum() for x in stx.van_loan_step(a, q, 0.2).value)
 
     _, tangent = jax.jvp(fn, (a,), (direction,))
     reverse = jnp.real(jnp.sum(jax.grad(fn)(a) * direction))
@@ -115,12 +115,12 @@ def test_torch_autograd(dt):
     q = torch.tensor([[0.8, 0.1], [0.1, 0.5]], dtype=torch.float64, requires_grad=True)
     t = torch.tensor(dt, dtype=torch.float64, requires_grad=True)
     with stx.use_backend("torch"):
-        f, covariance = stx.van_loan_step(a, q, t)
+        f, covariance = stx.van_loan_step(a, q, t).unwrap()
         gradients = torch.autograd.grad(f.sum() + covariance.sum(), (a, q, t))
         expected = (a @ f + f @ q @ f.T).sum()
         torch.testing.assert_close(gradients[-1], expected, atol=3e-15, rtol=3e-15)
         assert all(torch.isfinite(g).all() for g in gradients)
-        fs, qs = stx.van_loan_step(a, q, torch.tensor([0.0, dt], dtype=torch.float64))
+        fs, qs = stx.van_loan_step(a, q, torch.tensor([0.0, dt], dtype=torch.float64)).unwrap()
         torch.testing.assert_close(fs[1], f)
         torch.testing.assert_close(qs[1], covariance)
 
@@ -128,7 +128,7 @@ def test_torch_autograd(dt):
 def test_empty_intervals_and_shape_validation():
     with stx.use_backend("numpy"):
         a, q = -np.eye(2), np.eye(2)
-        assert stx.van_loan_step(a, q, np.empty(0))[0].shape == (0, 2, 2)
+        assert stx.van_loan_step(a, q, np.empty(0)).unwrap()[0].shape == (0, 2, 2)
         for drift, diffusion, dt in ((a[:, :1], q, 0.1), (a, q, np.ones((2, 1))), (a, q, 0.1j)):
             with pytest.raises(ValueError):
                 stx.van_loan_step(drift, diffusion, dt)
@@ -140,7 +140,7 @@ def test_high_precision_covariance_integral():
         drift = np.diag([-0.7 + 0.3j, -1.1 - 0.2j])
         diffusion = np.array([[0.8, 0.1 + 0.2j], [0.1 - 0.2j, 0.5]])
         for dt in (1e-18, 0.37):
-            _, covariance = stx.van_loan_step(drift, diffusion, dt)
+            _, covariance = stx.van_loan_step(drift, diffusion, dt).unwrap()
             reference = np.empty((2, 2), dtype=complex)
             for i in range(2):
                 for j in range(2):
@@ -150,3 +150,35 @@ def test_high_precision_covariance_integral():
                         * mp.quad(lambda s: mp.exp(rate * s), [0, mp.mpf(dt)])
                     )
             np.testing.assert_allclose(covariance, reference, atol=0, rtol=8e-16)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.parametrize("scaling", ["auto", "none"])
+def test_checked_inputs_before_exponential(backend, scaling):
+    from support.arrays import host, native
+
+    def run(a, q, t):
+        return stx.van_loan_step(a, q, t, scaling=scaling)
+
+    if backend == "jax":
+        run = jax.jit(run)
+    with stx.use_backend(backend):
+        a, intervals = native((-100 * np.eye(2), np.array([0.0, 0.2, -0.5, np.inf])), backend)
+        for q, expected in (
+            (np.eye(2), [0, 0, stx.Status.VIOLATED, stx.Status.UNRESOLVED]),
+            (np.array([[1.0, 0.9], [-0.9, 1.0]]), [3, 3, 3, 2]),
+            (np.array([[1.0, 2.0], [2.0, 1.0]]), [3, 3, 3, 2]),
+            (np.diag([1.0, np.nan]), [2, 2, 2, 2]),
+        ):
+            result = run(a, native(q, backend), intervals)
+            np.testing.assert_array_equal(host(result.status), expected)
+            for values in result.value:
+                assert np.isnan(host(values)[np.asarray(expected) != 0]).all()
+        bad = run(native(np.diag([np.inf, -1.0]), backend), native(np.eye(2), backend), intervals)
+        np.testing.assert_array_equal(host(bad.status), np.full(4, stx.Status.UNRESOLVED))
+
+
+def test_negative_python_interval_before_float32_rounding():
+    with stx.use_backend("numpy"):
+        q = np.eye(1, dtype=np.float32)
+        assert stx.van_loan_step(-q, q, -1e-100).status_name == "VIOLATED"

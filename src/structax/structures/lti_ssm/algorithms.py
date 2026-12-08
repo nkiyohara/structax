@@ -5,6 +5,7 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
+from ...answers import Diagnostics, Result, Status
 from ...errors import Unsupported
 from ...ir import ask
 from ...operators import (
@@ -189,13 +190,15 @@ def _compose_doublings(pair, steps, backend):
     return lax.fori_loop(0, 64, checkpoint(group), pair)
 
 
-def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> tuple[Array, Array]:
+def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
     """Return the exact transition and integrated diffusion of a linear SDE.
 
     ``drift`` and ``diffusion`` are square arrays; diffusion is the instantaneous
     covariance, not its square root. ``dt`` is a real, nonnegative scalar or a
     vector of intervals. Vector intervals add a leading axis to both outputs.
-    The caller promises that diffusion is Hermitian positive semidefinite.
+    The result contains (transition, covariance) and one status per interval.
+    Negative intervals and violations of Hermitian positive semidefiniteness
+    report VIOLATED. Nonfinite inputs or outputs report UNRESOLVED.
 
     Van Loan, *Computing Integrals Involving the Matrix Exponential*, IEEE TAC
     23 (1978), https://doi.org/10.1109/TAC.1978.1101743.
@@ -218,15 +221,46 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> tuple[Array, Array
     n = drift.shape[0]
     if not n or drift.shape != (n, n) or diffusion.shape != (n, n):
         raise ValueError("drift and diffusion must have the same nonempty square shape")
-    if not hasattr(dt, "shape"):
-        dt = _scalar(dt, k.real(drift))
-    if len(dt.shape) not in (0, 1) or canonical_dtype(dt).kind == "c":
-        raise ValueError("dt must be a real scalar or a one-dimensional array")
     dtype = np.result_type(canonical_dtype(drift), canonical_dtype(diffusion))
     if dtype.kind not in "fc":
         dtype = np.dtype("float64")
+    elif dtype == np.float16:
+        dtype = np.dtype("float32")
     drift, diffusion = k.astype(drift, dtype=dtype), k.astype(diffusion, dtype=dtype)
     xp = array_namespace(drift)
+    if hasattr(dt, "shape"):
+        if len(dt.shape) not in (0, 1) or canonical_dtype(dt).kind == "c":
+            raise ValueError("dt must be a real scalar or a one-dimensional array")
+        nonnegative, finite_dt = dt >= 0, xp.isfinite(dt)
+    else:
+        # A negative Python interval can round to signed zero in the working dtype.
+        supplied = np.asarray(dt)
+        if supplied.ndim not in (0, 1) or supplied.dtype.kind not in "biuf":
+            raise ValueError("dt must be a real scalar or a one-dimensional array")
+        device = getattr(drift, "device", None)
+        nonnegative = xp.asarray(supplied >= 0, device=device)
+        finite_dt = xp.asarray(np.isfinite(supplied), device=device)
+        dt = xp.asarray(supplied, dtype=xp.real(drift).dtype, device=device)
+    finite = xp.all(xp.isfinite(drift)) & xp.all(xp.isfinite(diffusion))
+    diffusion = xp.where(finite, diffusion, xp.zeros_like(diffusion))
+    drift = xp.where(finite, drift, xp.zeros_like(drift))
+    scale = xp.max(xp.abs(xp.real(diffusion)))
+    if dtype.kind == "c":
+        scale = xp.maximum(scale, xp.max(xp.abs(xp.imag(diffusion))))
+    normalized = diffusion / xp.where(scale > 0, scale, 1)
+    tol = 8 * n * np.finfo(dtype).eps
+    hermitian = xp.max(xp.abs(normalized - k.conj(k.transpose(normalized)))) <= tol
+    diagonal_ok = xp.all(k.real(k.diagonal(diffusion)) >= 0)
+    least = xp.min(xp.linalg.eigvalsh(xp.where(hermitian, normalized, xp.zeros_like(normalized))))
+    status = xp.where(least < 0, int(Status.UNRESOLVED), int(Status.OK))
+    admissible = hermitian & diagonal_ok & (least >= -tol) & nonnegative
+    status = xp.where(admissible, status, int(Status.VIOLATED))
+    status = xp.astype(
+        xp.where(finite & finite_dt & xp.isfinite(least), status, int(Status.UNRESOLVED)),
+        xp.int32,
+    )
+    status = xp.where((status == 0) & ~xp.isfinite(dt), int(Status.UNRESOLVED), status)
+    diagnostics = Diagnostics(origin="van_loan_step")
     backend = backend_of(drift).name
     if scaling == "auto":
         magnitude = xp.max(xp.abs(drift))
@@ -237,7 +271,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> tuple[Array, Array
 
     if len(dt.shape) == 1 and not dt.shape[0]:
         empty = k.zeros((0, n, n), dtype=dtype, like=drift)
-        return empty, empty
+        return Result((empty, empty), status, diagnostics)
 
     def step(interval):
         h = interval
@@ -273,15 +307,33 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> tuple[Array, Array
         if scaling == "auto":
             transition, covariance = _compose_doublings((transition, covariance), steps, backend)
             covariance = covariance * amplitude
-        valid = k.isfinite(interval) & (interval >= 0)
-        return tuple(k.where(valid, value, float("nan")) for value in (transition, covariance))
+        return transition, covariance
+
+    def checked(interval, code):
+        if backend == "jax":
+            from jax import lax
+
+            def invalid(t):
+                missing = xp.full_like(drift, float("nan"))
+                return missing, missing
+
+            f, q = lax.cond(code == 0, step, invalid, interval)
+        elif code == 0:
+            f, q = step(interval)
+        else:
+            missing = xp.full_like(drift, float("nan"))
+            return missing, missing, code
+        resolved = xp.all(xp.isfinite(f)) & xp.all(xp.isfinite(q))
+        code = xp.where((code == 0) & ~resolved, int(Status.UNRESOLVED), code)
+        return xp.where(code == 0, f, float("nan")), xp.where(code == 0, q, float("nan")), code
 
     if not len(dt.shape):
-        return step(dt)
-    # Native batching keeps JAX's compiled program independent of the interval count.
-    if backend == "jax":
+        f, q, status = checked(dt, status)
+    elif backend == "jax":
         from jax import lax
 
-        return lax.map(step, dt)
-    rows = [step(dt[i]) for i in range(dt.shape[0])]
-    return tuple(k.concatenate(tuple(row[j][None] for row in rows)) for j in (0, 1))
+        f, q, status = lax.map(lambda pair: checked(*pair), (dt, status))
+    else:
+        rows = [checked(t, code) for t, code in zip(dt, status, strict=True)]
+        f, q, status = (xp.stack(column) for column in zip(*rows, strict=True))
+    return Result((f, q), status, diagnostics)
