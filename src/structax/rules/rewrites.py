@@ -25,7 +25,7 @@ from ..operators import (
     power,
     same,
 )
-from ..properties import hermitian, positive_definite
+from ..properties import hermitian, invertible, positive_definite
 from .core import properties_of, rewrite
 from .shapes import (
     LowRankChoice,
@@ -214,9 +214,10 @@ def _block_complement(diagonal, lower, pivot, upper):
 )
 def eliminate_block(a: Block) -> Iterator[Operator]:
     """[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]],
-    and the same with the roles of A and D exchanged. Both are offered. When B or C is
-    zero the complement is D itself, so a block-triangular matrix factors without a
-    Schur complement, and with both zero the matrix is A ⊕ D."""
+    and the same with the roles of A and D exchanged. Structural zero pivots are
+    excluded; a zero opposite diagonal requires a promised invertible pivot.
+    When B or C is zero the complement is D itself, so a block-triangular matrix
+    factors without a Schur complement, and with both zero the matrix is A ⊕ D."""
     if len(a.rows) != 2 or len(a.rows[0]) != 2 or unit_block(a) is not None:
         return
     (first, upper), (lower, last) = a.rows
@@ -243,18 +244,28 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
             yield diagonal @ lower_unit(inv(last) @ lower)
         return
 
-    pivot = inv(first)
-    yield (
-        lower_unit(lower @ pivot)
-        @ block_diag(first, _block_complement(last, lower, pivot, upper))
-        @ upper_unit(pivot @ upper)
-    )
-    pivot = inv(last)
-    yield (
-        upper_unit(upper @ pivot)
-        @ block_diag(_block_complement(first, upper, pivot, lower), last)
-        @ lower_unit(pivot @ lower)
-    )
+    # A structural zero cannot be an elimination pivot. In particular, the
+    # multiplier block in a KKT system must not win merely because it is small.
+    # With a zero opposite diagonal, require an invertibility promise: a full
+    # system can be invertible even when its remaining diagonal block is singular.
+    if not isinstance(first, Zero) and (
+        not isinstance(last, Zero) or invertible in properties_of(first)
+    ):
+        pivot = inv(first)
+        yield (
+            lower_unit(lower @ pivot)
+            @ block_diag(first, _block_complement(last, lower, pivot, upper))
+            @ upper_unit(pivot @ upper)
+        )
+    if not isinstance(last, Zero) and (
+        not isinstance(first, Zero) or invertible in properties_of(last)
+    ):
+        pivot = inv(last)
+        yield (
+            upper_unit(upper @ pivot)
+            @ block_diag(_block_complement(first, upper, pivot, lower), last)
+            @ lower_unit(pivot @ lower)
+        )
 
 
 @rewrite(proof="Structax.Updates.inv_unit_block")

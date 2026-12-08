@@ -1,5 +1,6 @@
-"""Damped Newton solves with first-order implicit derivatives on JAX and PyTorch."""
+"""Roots, stationary points and accelerated fixed points with implicit derivatives."""
 
+from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
 from operator import index
@@ -7,11 +8,94 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
-from array_api_compat import is_torch_array
+from array_api_compat import array_namespace, is_torch_array
 
 import structax as sx
 
-from .backends import backend_of, by_name, canonical_dtype
+from ._implicit_coords import batch_solve, coordinate_solve
+from .backends import backend_of, by_name, canonical_dtype, register_kinds
+from .curvature import bfgs_inverse
+
+
+@dataclass(frozen=True)
+class BFGS:
+    """BFGS primal iterations; implicit derivatives use the exact final Hessian.
+
+    ``scale`` is the positive initial inverse-Hessian scale. ``solve`` optionally
+    names the linear method used for implicit derivatives, such as ``sx.CG()``.
+    The full history is retained, bounded by ``max_iterations``.
+    """
+
+    scale: float = 1.0
+    solve: object = None
+
+    def __post_init__(self):
+        if not isfinite(self.scale) or self.scale <= 0:
+            raise ValueError("scale must be finite and positive")
+
+
+@dataclass(frozen=True)
+class LBFGS(BFGS):
+    """BFGS with only the most recent ``history_size`` curvature pairs."""
+
+    history_size: int = 10
+
+    def __post_init__(self):
+        super().__post_init__()
+        if index(self.history_size) <= 0:
+            raise ValueError("history_size must be positive")
+
+
+@dataclass(frozen=True)
+class _LinearState:
+    arrays: tuple
+    structure: object = field(metadata={"static": True})
+
+    @property
+    def operator(self):
+        return self.structure.unflatten(self.arrays)
+
+
+register_kinds(_LinearState)
+
+
+def _derivative_method(method, derivative_method, derivative_rtol):
+    selected = method if derivative_method is None else derivative_method
+    if isinstance(selected, str):
+        if selected != "direct":
+            raise ValueError('derivative_method must be a linear method, "direct", or None')
+        selected = None
+    if derivative_rtol is not None:
+        if not isfinite(derivative_rtol) or derivative_rtol < 0:
+            raise ValueError("derivative_rtol must be finite and nonnegative")
+        if selected is None or not hasattr(selected, "rtol"):
+            raise ValueError("derivative_rtol requires an iterative method or derivative_method")
+        selected = replace(selected, rtol=derivative_rtol)
+    return selected
+
+
+def _save_linear(operator, method, limits, rules):
+    # Newton's last step used the Jacobian at the PREVIOUS point. Factor at the
+    # returned point once, in the primal, and retain it for every derivative solve.
+    # Iterative methods retain the operator without forcing a dense factorization.
+    saved = (
+        sx.factor(operator, serve=sx.solve, limits=limits, rules=rules)
+        if method is None
+        else operator
+    )
+    arrays, structure = jax.tree.flatten(saved)
+    return _LinearState(tuple(arrays), structure)
+
+
+def _no_tangent(tree):
+    def zero(x):
+        if is_torch_array(x):
+            import torch
+
+            return torch.zeros_like(x)
+        return jnp.zeros_like(x)
+
+    return jax.tree.map(zero, tree)
 
 
 def _default_limits(n, coefficient, method, limits):
@@ -124,7 +208,7 @@ def _newton(evaluate, step, x0, atol, max_iterations):
     status = jnp.where(
         (status == sx.Status.OK) & (point.norm > atol), jnp.int32(sx.Status.NOT_CONVERGED), status
     )
-    return jnp.where(status == sx.Status.OK, point.x, jnp.nan), status, iterations, point.norm
+    return point.x, status, iterations, point.norm
 
 
 def _operator_at(derivative, function, args):
@@ -178,7 +262,22 @@ def _torch_newton(evaluate, step, x, atol, max_iterations):
 
 
 def _torch_root(
-    residual, x0, args, coefficient, *, method, limits, atol, max_iterations, rules, objective=None
+    residual,
+    x0,
+    args,
+    coefficient,
+    *,
+    method,
+    limits,
+    atol,
+    max_iterations,
+    rules,
+    derivative_method=None,
+    derivative_rtol=None,
+    iteration=None,
+    primal_solver=None,
+    certify=None,
+    origin="root",
 ):
     import torch
 
@@ -193,6 +292,7 @@ def _torch_root(
         )
 
     backend = by_name("torch")
+    derivative_method = _derivative_method(method, derivative_method, derivative_rtol)
     limits = _default_limits(x0.shape[0], coefficient, method, limits)
     rules = sx.rules.default_rules if rules is None else rules
     restore, arrays = split_args(args)
@@ -212,53 +312,61 @@ def _torch_root(
         return f
 
     if coefficient is None:
-        derivative, function = (
-            (_root_jacobian, residual) if objective is None else (sx.hessian, objective)
-        )
         if all(is_torch_array(p) for p in args):
-            operator_at = partial(derivative, function)
+            operator_at = partial(_root_jacobian, residual)
         else:
 
             def flat_function(x, *params):
-                return function(x, *restore(params))
+                return residual(x, *restore(params))
 
-            operator_at = partial(derivative, flat_function)
+            operator_at = partial(_root_jacobian, flat_function)
     else:
 
         def operator_at(x, *params):
             return coefficient(x, *restore(params))
 
-    def solve(operator, rhs):
-        return sx.compute(sx.solve(operator, rhs, method=method), limits=limits, rules=rules)
+    def solve(operator, rhs, selected=method):
+        return sx.compute(sx.solve(operator, rhs, method=selected), limits=limits, rules=rules)
 
     def primal(initial, params):
         with torch.no_grad():
-            x, status, iterations, norm = _torch_newton(
-                lambda x: evaluate(x, params),
-                lambda x, rhs: solve(operator_at(x, *params), rhs),
-                initial,
-                atol,
-                max_iterations,
+            if primal_solver is None:
+                x, status, iterations, norm = (iteration or _torch_newton)(
+                    lambda x: evaluate(x, params),
+                    lambda x, rhs: solve(operator_at(x, *params), rhs),
+                    initial,
+                    atol,
+                    max_iterations,
+                )
+            else:
+                x, status, iterations, norm = primal_solver(initial, restore(params))
+            if status == sx.Status.OK and certify is not None:
+                status = int(certify(x, restore(params)))
+            saved = (
+                _save_linear(operator_at(x, *params), derivative_method, limits, rules)
+                if x.numel()
+                else ()
             )
             if status != sx.Status.OK:
                 x = torch.full_like(x, float("nan"))
         return (
             x,
-            x.new_tensor(status, dtype=torch.int32),
-            x.new_tensor(iterations, dtype=torch.int32),
+            torch.as_tensor(status, dtype=torch.int32, device=x.device),
+            torch.as_tensor(iterations, dtype=torch.int32, device=x.device),
             norm,
+            saved,
         )
 
     def pullback(inputs, result, cotangents):
         _, params = inputs
-        x, status, _, _ = result
-        bar, _, _, _ = cotangents
+        x, status, _, _, saved = result
+        bar, _, _, _, _ = cotangents
         if bar is None:
             return None, (None,) * len(params)
         if status == sx.Status.OK:
             if not x.numel():
                 return None, tuple(torch.zeros_like(p) if p.requires_grad else None for p in params)
-            dual = solve(operator_at(x, *params).H, bar)
+            dual = solve(saved.operator.H, bar, derivative_method)
             if dual.ok:
                 return None, backend.vjp(lambda p: evaluate(x, p), params, -dual.value)
 
@@ -269,10 +377,11 @@ def _torch_root(
     def tangent(inputs, directions, result):
         _, params = inputs
         _, dparams = directions
-        x, status, _, _ = result
+        x, status, _, _, saved = result
+        zeros = _no_tangent(saved)
         if status == sx.Status.OK:
             if not x.numel():
-                return torch.zeros_like(x), None, None, None
+                return torch.zeros_like(x), None, None, None, zeros
             from torch.autograd import forward_ad
 
             diff_indices = [
@@ -300,21 +409,21 @@ def _torch_root(
                     _, df = forward_ad.unpack_dual(evaluate(x, dual_params))
                     if df is None:
                         df = torch.zeros_like(x)
-            dx = solve(operator_at(x, *params), -df)
+            dx = solve(saved.operator, -df, derivative_method)
             if dx.ok:
-                return dx.value.to(x.dtype), None, None, None
-        return torch.full_like(x, float("nan")), None, None, None
+                return dx.value.to(x.dtype), None, None, None, zeros
+        return torch.full_like(x, float("nan")), None, None, None, zeros
 
     solve_root = backend.implicit(primal, vjp=pullback, jvp=tangent)
-    x, status, iterations, norm = solve_root(x0.detach(), arrays)
+    x, status, iterations, norm, _ = solve_root(x0.detach(), arrays)
     norm = norm.detach()
     missing = torch.full_like(norm, float("nan"))
     return sx.Result(
-        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin="root")
+        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin=origin)
     )
 
 
-def root(
+def _vector_root(
     residual,
     x0,
     *args,
@@ -324,26 +433,14 @@ def root(
     atol=1e-10,
     max_iterations=50,
     rules=None,
+    derivative_method=None,
+    derivative_rtol=None,
+    iteration=None,
+    primal_solver=None,
+    certify=None,
+    origin="root",
 ) -> sx.Result:
-    """Solve ``residual(x, *args) = 0`` with damped Newton steps.
-
-    The residual and ``x0`` are inexact vectors of the same shape and field. Supply
-    ``jacobian(x, *args)`` as a Structax operator to use structure. The default
-    Jacobian uses automatic differentiation. Complex residuals must be holomorphic.
-    When ``jacobian``, ``method`` and ``limits`` are all omitted, up to 256 coordinates
-    get a dense formation budget of ``n*n``. Larger problems require a structured
-    ``jacobian=``, an iterative ``method=`` such as ``sx.GMRES()``, or explicit
-    ``limits=sx.Limits(form=n*n)``. Explicit controls retain their usual limits.
-
-    Success requires a finite point with residual norm at most ``atol``. Diagnostics
-    give the final ``residual_norm`` and the number of Newton steps attempted.
-    ``max_iterations`` bounds the number of Newton steps.
-    At a regular root, first-order derivatives with respect to ``args`` use the
-    Jacobian at the solution. The initial guess selects the solution branch. Pass
-    changing parameters through ``args`` and close over fixed configuration.
-    PyTorch tensors support forward and reverse mode through ``torch.autograd``
-    and ``torch.func.jvp``.
-    """
+    """Vector root primitive with pluggable primal iteration and final certificate."""
     if is_torch_array(x0):
         return _torch_root(
             residual,
@@ -355,6 +452,12 @@ def root(
             atol=atol,
             max_iterations=max_iterations,
             rules=rules,
+            derivative_method=derivative_method,
+            derivative_rtol=derivative_rtol,
+            iteration=iteration,
+            primal_solver=primal_solver,
+            certify=certify,
+            origin=origin,
         )
 
     x0 = jnp.asarray(x0)
@@ -376,46 +479,66 @@ def root(
         raise TypeError("residual must return an inexact array with the shape and field of x0")
 
     backend = by_name("jax")
+    derivative_method = _derivative_method(method, derivative_method, derivative_rtol)
     limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = sx.rules.default_rules if rules is None else rules
     if jacobian is None:
         jacobian = _operator_at(_root_jacobian, residual, args)
 
-    def solve(operator, rhs):
-        return sx.compute(sx.solve(operator, rhs, method=method), limits=limits, rules=rules)
+    def solve(operator, rhs, selected=method):
+        return sx.compute(sx.solve(operator, rhs, method=selected), limits=limits, rules=rules)
 
     def primal(initial, params):
         def evaluate(x):
             f = residual(x, *params)
             return _Point(x, f, _norm(f))
 
-        return _newton(
-            evaluate, lambda x, rhs: solve(jacobian(x, *params), rhs), initial, atol, max_iterations
-        )
+        if primal_solver is None:
+            x, status, iterations, norm = (iteration or _newton)(
+                evaluate,
+                lambda x, rhs: solve(jacobian(x, *params), rhs),
+                initial,
+                atol,
+                max_iterations,
+            )
+        else:
+            x, status, iterations, norm = primal_solver(initial, params)
+        if certify is not None:
+            status = jax.lax.cond(
+                status == sx.Status.OK, lambda: certify(x, params), lambda: status
+            )
+        saved = _save_linear(jacobian(x, *params), derivative_method, limits, rules)
+        return jnp.where(status == sx.Status.OK, x, jnp.nan), status, iterations, norm, saved
 
     def tangent(inputs, directions, result):
         _, params = inputs
         _, dparams = directions
-        x, status, _, _ = result
+        x, status, _, _, saved = result
 
         def differentiate():
             _, df = jax.jvp(lambda p: residual(x, *p), (params,), (dparams,))
-            return solve(jacobian(x, *params), -df).value.astype(x.dtype)
+            return solve(saved.operator, -df, derivative_method).value.astype(x.dtype)
 
         dx = jax.lax.cond(status == sx.Status.OK, differentiate, lambda: jnp.full_like(x, jnp.nan))
-        return dx, None, None, None
+        return dx, None, None, None, _no_tangent(saved)
 
     def pullback(inputs, result, cotangents):
         _, params = inputs
-        x, status, _, _ = result
-        bar, _, _, _ = cotangents
+        x, status, _, _, saved = result
+        bar, _, _, _, _ = cotangents
         if bar is None:
             return None, jax.tree.map(lambda _: None, params)
 
         def differentiate():
             rhs = bar.astype(jnp.result_type(x.dtype, spec.dtype))
-            dual = solve(jacobian(x, *params).H, rhs).value.astype(spec.dtype)
-            return backend.vjp(lambda p: residual(x, *p), params, -dual)
+            dual = solve(saved.operator.H, rhs, derivative_method)
+            return jax.lax.cond(
+                dual.ok,
+                lambda: backend.vjp(
+                    lambda p: residual(x, *p), params, -dual.value.astype(spec.dtype)
+                ),
+                failed,
+            )
 
         def failed():
             def invalid(p):
@@ -431,13 +554,375 @@ def root(
     initial = jax.lax.stop_gradient(x0)
     if initial.size:
         solve_root = backend.implicit(primal, jvp=tangent, vjp=pullback)
-        x, status, iterations, norm = solve_root(initial, args)
+        x, status, iterations, norm, _ = solve_root(initial, args)
     else:
         x, status, iterations = initial, jnp.int32(sx.Status.OK), jnp.int32(0)
         norm = _norm(jnp.empty((0,), dtype=spec.dtype))
     missing = jnp.full_like(norm, jnp.nan)
     return sx.Result(
-        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin="root")
+        x, status, sx.Diagnostics(missing, iterations, missing, residual_norm=norm, origin=origin)
+    )
+
+
+def _loop(predicate, body, state, torch_mode):
+    if torch_mode:
+        while predicate(state):
+            state = body(state)
+        return state
+    return jax.lax.while_loop(predicate, body, state)
+
+
+def _quasi_newton(
+    objective, gradient, initial, params, optimizer, atol, max_iterations, rules, limits
+):
+    xp = array_namespace(initial)
+    torch_mode = is_torch_array(initial)
+    capacity = (
+        min(optimizer.history_size, max_iterations)
+        if isinstance(optimizer, LBFGS)
+        else max_iterations
+    )
+    capacity = max(1, capacity)
+    history = xp.broadcast_to(xp.zeros_like(initial)[:, None], (initial.shape[0], capacity))
+
+    def evaluate(x):
+        g = gradient(x, *params)
+        return x, g, _norm(g), objective(x, *params)
+
+    def finite(point):
+        x, _, norm, value = point
+        return xp.all(xp.isfinite(x)) & xp.isfinite(norm) & xp.isfinite(value)
+
+    def advance(state):
+        point, steps, changes, iterations, _ = state
+        x, g, norm, value = point
+        approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
+        direction = sx.compute(
+            sx.apply(approximation, -g), rules=rules, limits=replace(limits, form=0)
+        )
+        delta = xp.astype(direction.value, initial.dtype)
+        slope = g @ delta
+
+        def trial(scale):
+            candidate = evaluate(x + scale * delta)
+            accepted = finite(candidate) & (candidate[3] <= value + 1e-4 * scale * slope)
+            return candidate, accepted
+
+        def halve(search):
+            attempts, scale, _, _ = search
+            scale = scale / 2
+            return attempts + 1, scale, *trial(scale)
+
+        one = xp.ones_like(norm)
+        _, _, candidate, accepted = _loop(
+            lambda search: (search[0] < 25) & ~search[3],
+            halve,
+            (0, one, *trial(one)),
+            torch_mode,
+        )
+        accepted = accepted & (slope < 0) & direction.ok
+        step, change = candidate[0] - x, candidate[1] - g
+        curvature = step @ change
+        reliable = accepted & (curvature > 1e-12 * _norm(step) * _norm(change))
+        steps = xp.where(reliable, xp.concat((steps[:, 1:], step[:, None]), axis=1), steps)
+        changes = xp.where(reliable, xp.concat((changes[:, 1:], change[:, None]), axis=1), changes)
+        point = tuple(
+            xp.where(accepted, new, old) for new, old in zip(candidate, point, strict=True)
+        )
+        status = xp.astype(xp.where(accepted, sx.Status.OK, sx.Status.NOT_CONVERGED), xp.int32)
+        status = xp.maximum(status, direction.status)
+        return point, steps, changes, iterations + 1, status
+
+    point = evaluate(initial)
+    status = xp.astype(xp.where(finite(point), sx.Status.OK, sx.Status.UNRESOLVED), xp.int32)
+    iterations = xp.astype(xp.zeros_like(point[2]), xp.int32)
+    point, _, _, iterations, status = (
+        _loop(
+            lambda state: (
+                (state[4] == sx.Status.OK) & (state[0][2] > atol) & (state[3] < max_iterations)
+            ),
+            advance,
+            (point, history, history, iterations, status),
+            torch_mode,
+        )
+        if max_iterations
+        else (point, history, history, iterations, status)
+    )
+    status = xp.astype(
+        xp.where(
+            (status == sx.Status.OK) & (point[2] > atol),
+            sx.Status.NOT_CONVERGED,
+            status,
+        ),
+        xp.int32,
+    )
+    return xp.where(status == sx.Status.OK, point[0], float("nan")), status, iterations, point[2]
+
+
+def _minimum_certificate(operator, positive, negative, limits, rules):
+    operator = sx.assume(operator, sx.hermitian)
+    try:
+        # Prefer algebraic sign counts and checked sparse LDL. Dense eigh can
+        # also supply a congruence, so exclude it here: rounded eigenvalues need
+        # the scale-relative resolution check below, even in inertia queries.
+        counts = sx.compute(
+            sx.inertia(operator),
+            limits=limits,
+            rules=rules.without("inertia_spectral", "eigh"),
+        )
+    except sx.PlanningError:
+        spectrum = sx.compute(sx.eigvals(operator), limits=limits, rules=rules)
+        xp = array_namespace(spectrum.value)
+        values = xp.real(spectrum.value)
+        # A tiny computed eigenvalue of a rank-deficient KKT matrix is not a
+        # certificate of regularity. This is a resolution check, not truncation
+        # or regularization of the solve.
+        scale = xp.max(xp.abs(values)) if values.shape[0] else xp.sum(values)
+        threshold = values.shape[0] * xp.finfo(values.dtype).eps * scale
+        p, n = (
+            xp.sum(xp.astype(values > threshold, xp.int32)),
+            xp.sum(xp.astype(values < -threshold, xp.int32)),
+        )
+        z = values.shape[0] - p - n
+        status = spectrum.status
+    else:
+        xp = array_namespace(counts.value)
+        p, n, z = counts.value
+        status = counts.status
+    code = xp.where(
+        z > 0,
+        sx.Status.UNRESOLVED,
+        xp.where(
+            (p == positive) & (n == negative),
+            sx.Status.OK,
+            sx.Status.VIOLATED,
+        ),
+    )
+    return xp.astype(xp.where(status == sx.Status.OK, code, status), xp.int32)
+
+
+def _objective_hessian(objective, args, torch_mode):
+    if not torch_mode:
+        return _operator_at(sx.hessian, objective, args)
+    from .interop.torch import split_args
+
+    def coefficient(x, *params):
+        restore, arrays = split_args(params)
+        return sx.hessian(lambda u, *p: objective(u, *restore(p)), x, *arrays)
+
+    return coefficient
+
+
+def _vector_minimize(
+    objective,
+    x0,
+    *args,
+    hessian=None,
+    method=None,
+    constraints=None,
+    limits=None,
+    atol=1e-10,
+    max_iterations=50,
+    rules=None,
+    derivative_method=None,
+    derivative_rtol=None,
+    check_minimum=True,
+) -> sx.Result:
+    """One vector-coordinate minimization path for all primal methods."""
+    optimizer = method if isinstance(method, BFGS) else None
+    if optimizer is not None and constraints is not None:
+        raise ValueError("BFGS and LBFGS currently support unconstrained minimization only")
+    max_iterations = index(max_iterations)
+    if not isfinite(atol) or atol < 0 or max_iterations < 0:
+        raise ValueError(
+            "atol must be finite and nonnegative, and max_iterations must be nonnegative"
+        )
+    torch_mode = is_torch_array(x0)
+    if torch_mode:
+        import torch
+
+        # Register operators as tensor pytrees even without an outer backend context.
+        by_name("torch")
+        gradient = torch.func.grad(objective)
+    else:
+        x0 = jnp.asarray(x0)
+        gradient = jax.grad(objective)
+    if x0.ndim != 1 or canonical_dtype(x0).kind != "f":
+        raise TypeError("minimize needs a one-dimensional real floating point x0")
+    xp = array_namespace(x0)
+    n = x0.shape[0]
+    linear_method = optimizer.solve if optimizer is not None else method
+    if constraints is None:
+        m = 0
+    else:
+        a, b = constraints
+        a = a if isinstance(a, sx.Operator) else sx.dense(a)
+        m = a.shape[0]
+        if a.shape[1] != n or getattr(b, "shape", None) != (m,):
+            raise ValueError("constraints require A of shape (m, n) and b of shape (m,)")
+        if (
+            a.dtype not in (None, "real") and canonical_dtype(a.dtype).kind != "f"
+        ) or canonical_dtype(b).kind != "f":
+            raise TypeError("constraints must be real floating point")
+    limits = _default_limits(n + m, hessian, linear_method, limits)
+    rules = sx.rules.default_rules if rules is None else rules
+    if hessian is None:
+        hessian = _objective_hessian(objective, args, torch_mode)
+
+    if constraints is None:
+
+        def certify(x, params):
+            return _minimum_certificate(hessian(x, *params), n, 0, limits, rules)
+
+        def quasi_newton(initial, params):
+            return _quasi_newton(
+                objective,
+                gradient,
+                initial,
+                params,
+                optimizer,
+                atol,
+                max_iterations,
+                rules,
+                limits,
+            )
+
+        return _vector_root(
+            gradient,
+            x0,
+            *args,
+            jacobian=hessian,
+            method=linear_method,
+            limits=limits,
+            atol=atol,
+            max_iterations=max_iterations,
+            rules=rules,
+            primal_solver=quasi_newton if optimizer is not None else None,
+            certify=certify if check_minimum else None,
+            derivative_method=derivative_method,
+            derivative_rtol=derivative_rtol,
+            origin="minimize",
+        )
+
+    def residual(z, params, operator, target):
+        x, multiplier = z[:n], z[n:]
+        primal_action = sx.compute(sx.apply(operator, x), limits=limits, rules=rules).value
+        dual_action = sx.compute(sx.apply(operator.H, multiplier), limits=limits, rules=rules).value
+        return xp.concat(
+            (
+                gradient(x, *params) + dual_action,
+                primal_action - target,
+            )
+        )
+
+    def kkt(z, params, operator, target):
+        return sx.assume(
+            sx.block(
+                [
+                    [hessian(z[:n], *params), operator.H],
+                    [operator, None],
+                ]
+            ),
+            sx.hermitian,
+        )
+
+    def certify(z, params):
+        return _minimum_certificate(kkt(z, *params), n, m, limits, rules)
+
+    initial = xp.concat((x0, xp.zeros_like(b)))
+    answer = _vector_root(
+        residual,
+        initial,
+        args,
+        a,
+        b,
+        jacobian=kkt,
+        method=linear_method,
+        limits=limits,
+        atol=atol,
+        max_iterations=max_iterations,
+        rules=rules,
+        certify=certify if check_minimum else None,
+        derivative_method=derivative_method,
+        derivative_rtol=derivative_rtol,
+        origin="minimize",
+    )
+    return sx.Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
+
+
+def root(
+    residual,
+    x0,
+    *args,
+    jacobian=None,
+    method=None,
+    limits=None,
+    atol=1e-10,
+    max_iterations=50,
+    rules=None,
+    derivative_method=None,
+    derivative_rtol=None,
+    holomorphic=True,
+    batch_ndim=0,
+    in_axes=None,
+) -> sx.Result:
+    """Solve ``residual(x, *args) = 0`` by damped Newton iteration.
+
+    States may be scalars, ND arrays or PyTrees of inexact arrays. The residual
+    preserves their tree, leaf shapes and fields. ``jacobian(x, *args)`` returns
+    an operator on flattened coordinates in JAX tree order, with each leaf in
+    row-major order. The default uses AD. Up to 256 default coordinates receive
+    a dense formation budget; larger systems need structure, an iterative
+    ``method`` or explicit ``limits``.
+
+    Complex states are holomorphic by default. ``holomorphic=False`` represents
+    each complex leaf by its real entries followed by its imaginary entries;
+    mixed real/complex trees are then allowed. A supplied Jacobian must act on
+    these real coordinates. Returned values retain the original shapes/dtypes.
+
+    ``batch_ndim`` identifies independent leading state axes. The function sees
+    one state at a time. Arguments are shared unless ``in_axes=0`` maps every
+    argument, or a tuple of None/0 selects mapped arguments. Mapped argument
+    leaves share the state batch shape. Status and diagnostics have that shape.
+    JAX maps solves with vmap; PyTorch executes the batch sequentially.
+
+    Success requires a finite state and residual norm <= ``atol``. Failures
+    return NaN values and first derivatives with the failure status. Derivatives
+    with respect to ``args`` use the implicit equation at the returned point;
+    ``x0`` only selects a solution branch and has zero derivative.
+
+    ``method`` controls Newton's linear solves. ``derivative_method`` defaults to
+    that method; ``derivative_method="direct"`` explicitly selects direct solves.
+    ``derivative_rtol`` overrides the iterative relative tolerance
+    for both JVP and VJP. Direct derivatives retain one factor at the final
+    point, including when no Newton steps are needed, and never refactor in AD.
+    Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
+    Only first derivatives are supported.
+    """
+    options = dict(
+        method=method,
+        limits=limits,
+        atol=atol,
+        max_iterations=max_iterations,
+        rules=rules,
+        derivative_method=derivative_method,
+        derivative_rtol=derivative_rtol,
+    )
+    return batch_solve(
+        lambda initial, *params: coordinate_solve(
+            _vector_root,
+            residual,
+            initial,
+            params,
+            jacobian,
+            not holomorphic,
+            options,
+            residual=True,
+        ),
+        x0,
+        args,
+        batch_ndim,
+        in_axes,
     )
 
 
@@ -447,58 +932,237 @@ def minimize(
     *args,
     hessian=None,
     method=None,
+    constraints=None,
+    check_minimum=True,
     limits=None,
     atol=1e-10,
     max_iterations=50,
     rules=None,
+    derivative_method=None,
+    derivative_rtol=None,
+    batch_ndim=0,
+    in_axes=None,
 ) -> sx.Result:
-    """Find a stationary point of a real scalar objective in real coordinates.
+    """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
-    Supply ``hessian(x, *args)`` as a Structax operator to use structure. The default
-    is ``sx.hessian``. Success requires a gradient norm at most ``atol``, within
-    ``max_iterations`` Newton steps. A stationary point is a minimum when the
-    objective is strictly convex around it.
+    States may be arrays or PyTrees, with the batching controls of :func:`root`.
+    Complex leaves use real coordinates; Hessians and constraint columns act on
+    that flattened order (real then imaginary per complex leaf). Constraints
+    are shared across independent batches. Constrained results are
+    ``(state, multiplier)``, satisfying ``grad(f) + A.H @ multiplier = 0``.
+    Arguments and the numeric leaves of ``constraints=(A, b)`` are differentiable.
 
-    When ``hessian``, ``method`` and ``limits`` are all omitted, up to 256 coordinates
-    get a dense formation budget of ``n*n``. Larger problems require a structured
-    ``hessian=``, an iterative ``method=`` such as ``sx.MINRES()``, or explicit
-    ``limits=sx.Limits(form=n*n)``. Explicit controls retain their usual limits.
+    ``BFGS()`` and ``LBFGS(history_size=10)`` select Armijo quasi-Newton iterations;
+    other methods select Newton's linear solver. Constraints cannot be combined
+    with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
+    equation, using the same derivative controls as :func:`root`.
+
+    By default, Hessian/KKT inertia certifies strict local minimality, including
+    stationary initial states. Singular solutions are UNRESOLVED and negative
+    feasible curvature is VIOLATED. Set ``check_minimum=False`` to request only
+    stationarity, useful for matrix-free solves without a certificate budget.
+    Certificates obey ``limits`` and do not establish global convexity.
     """
-    if is_torch_array(x0):
-        import torch
-
-        if x0.is_complex():
-            raise TypeError("minimize needs real coordinates")
-        return _torch_root(
-            torch.func.grad(objective),
-            x0,
-            args,
-            hessian,
-            method=method,
-            limits=limits,
-            atol=atol,
-            max_iterations=max_iterations,
-            rules=rules,
-            objective=objective,
-        )
-
-    if jnp.iscomplexobj(x0):
-        raise TypeError("minimize needs real coordinates")
-    limits = _default_limits(jnp.size(x0), hessian, method, limits)
-    if hessian is None:
-        hessian = _operator_at(sx.hessian, objective, args)
-
-    return root(
-        jax.grad(objective),
-        x0,
-        *args,
-        jacobian=hessian,
+    options = dict(
         method=method,
+        constraints=constraints,
+        check_minimum=check_minimum,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
         rules=rules,
+        derivative_method=derivative_method,
+        derivative_rtol=derivative_rtol,
+    )
+    return batch_solve(
+        lambda initial, *params: coordinate_solve(
+            _vector_minimize, objective, initial, params, hessian, True, options
+        ),
+        x0,
+        args,
+        batch_ndim,
+        in_axes,
     )
 
 
-__all__ = ["minimize", "root"]
+def _anderson_weights(residuals, active, regularization):
+    """Constrained least squares on a small, scaled residual Gram matrix."""
+    # Scale before squaring and keep the ridge above Gram rounding error. This
+    # prevents finite, collinear float32 histories from producing a singular solve.
+    regularization = max(
+        regularization, 10 * residuals.shape[0] * float(jnp.finfo(canonical_dtype(residuals)).eps)
+    )
+    if is_torch_array(residuals):
+        import torch
+
+        scale = residuals.abs().amax()
+        residuals = residuals / torch.where(scale > 0, scale, 1)
+        gram = residuals.conj() @ residuals.mT
+        scale = gram.abs().amax()
+        gram = gram / torch.where(scale > 0, scale, 1)
+        diagonal = torch.where(active, regularization, 1).to(gram.dtype)
+        weights = torch.linalg.solve(gram + torch.diag(diagonal), active.to(gram.dtype))
+        return weights / weights.sum()
+    scale = jnp.max(jnp.abs(residuals), initial=0)
+    residuals = residuals / jnp.where(scale > 0, scale, 1)
+    gram = residuals.conj() @ residuals.T
+    scale = jnp.max(jnp.abs(gram), initial=0)
+    gram = gram / jnp.where(scale > 0, scale, 1)
+    diagonal = jnp.where(active, regularization, 1).astype(gram.dtype)
+    weights = jnp.linalg.solve(gram + jnp.diag(diagonal), active.astype(gram.dtype))
+    return weights / jnp.sum(weights)
+
+
+def _anderson(
+    evaluate, step, initial, atol, max_iterations, *, history_size, damping, regularization
+):
+    del step  # Fixed-point iteration never requests a Newton step.
+    capacity = max(1, min(history_size, initial.shape[0] + 1))
+    if is_torch_array(initial):
+        import torch
+
+        x = initial
+        residual = evaluate(x)
+        norm = _norm(residual)
+        iterations, points, images = 0, [], []
+        while (
+            x.isfinite().all() and norm.isfinite() and norm > atol and iterations < max_iterations
+        ):
+            image = (x - residual).to(initial.dtype)
+            points = [*points, x][-capacity:]
+            images = [*images, image][-capacity:]
+            if history_size and len(points) > 1:
+                xs, fs = torch.stack(points), torch.stack(images)
+                weights = _anderson_weights(
+                    fs - xs,
+                    torch.ones(len(points), dtype=torch.bool, device=x.device),
+                    regularization,
+                )
+                candidate = weights @ ((1 - damping) * xs + damping * fs)
+                x = torch.where(candidate.isfinite().all(), candidate, x - damping * residual)
+            else:
+                x = x - damping * residual
+            x = x.to(initial.dtype)
+            residual = evaluate(x)
+            norm = _norm(residual)
+            iterations += 1
+        finite = x.isfinite().all() and norm.isfinite()
+        status = (
+            sx.Status.UNRESOLVED
+            if not finite
+            else sx.Status.OK
+            if norm <= atol
+            else sx.Status.NOT_CONVERGED
+        )
+        return x, status, iterations, norm
+
+    def more(state):
+        point, iterations, _, _ = state
+        return point.finite() & (point.norm > atol) & (iterations < max_iterations)
+
+    def advance(state):
+        point, iterations, points, images = state
+        slot = iterations % capacity
+        points = points.at[slot].set(point.x)
+        images = images.at[slot].set((point.x - point.residual).astype(initial.dtype))
+        candidate = point.x - damping * point.residual
+        if history_size:
+            active = jnp.arange(capacity) <= iterations
+            weights = _anderson_weights(images - points, active, regularization)
+            accelerated = weights @ ((1 - damping) * points + damping * images)
+            candidate = jnp.where(jnp.all(jnp.isfinite(accelerated)), accelerated, candidate)
+        return evaluate(candidate.astype(initial.dtype)), iterations + 1, points, images
+
+    storage = jnp.zeros((capacity, initial.size), dtype=initial.dtype)
+    state = evaluate(initial), jnp.int32(0), storage, storage
+    point, iterations, _, _ = jax.lax.while_loop(more, advance, state) if max_iterations else state
+    status = jnp.where(
+        ~point.finite(),
+        sx.Status.UNRESOLVED,
+        jnp.where(point.norm <= atol, sx.Status.OK, sx.Status.NOT_CONVERGED),
+    ).astype(jnp.int32)
+    return point.x, status, iterations, point.norm
+
+
+def fixed_point(
+    function,
+    x0,
+    *args,
+    residual_jacobian=None,
+    history_size=5,
+    damping=1.0,
+    regularization=1e-8,
+    atol=1e-10,
+    max_iterations=50,
+    derivative_method=None,
+    derivative_rtol=None,
+    limits=None,
+    rules=None,
+    holomorphic=True,
+    batch_ndim=0,
+    in_axes=None,
+) -> sx.Result:
+    """Solve ``x = function(x, *args)`` with Anderson acceleration.
+
+    Coordinates and batches follow :func:`root`. ``history_size=0`` selects
+    ordinary damped fixed-point iteration; otherwise at most ``history_size``
+    recent points are mixed by a regularized residual least-squares solve.
+    ``damping`` is in (0, 1], and ``regularization`` is positive, relative to the
+    largest Gram entry, with a dtype-dependent rounding floor. The small history
+    system uses O(history_size**2) storage,
+    besides O(history_size * coordinates) for the points. Nonfinite accelerated
+    proposals fall back to one damped fixed-point step.
+
+    AD solves ``(I - J_function) dx = d_function`` at the returned point, without
+    differentiating the iteration history. An optional ``residual_jacobian`` supplies the
+    Jacobian of the RESIDUAL ``x - function(x, *args)`` in flattened coordinates.
+    ``derivative_method`` controls both derivative directions; direct derivatives
+    save a factor in the primal. Success requires the fixed-point residual norm
+    <= ``atol``. Divergence/exhaustion returns a failure status and NaN values
+    and derivatives. Anderson acceleration does not guarantee convergence.
+
+    Anderson, *Iterative Procedures for Nonlinear Integral Equations*, JACM 1965,
+    DOI: 10.1145/321296.321305.
+    """
+    history_size = index(history_size)
+    if history_size < 0:
+        raise ValueError("history_size must be nonnegative")
+    if not isfinite(damping) or not 0 < damping <= 1:
+        raise ValueError("damping must be finite and in (0, 1]")
+    if not isfinite(regularization) or regularization <= 0:
+        raise ValueError("regularization must be finite and positive")
+    iteration = partial(
+        _anderson, history_size=history_size, damping=damping, regularization=regularization
+    )
+    options = dict(
+        method=derivative_method,
+        derivative_method=derivative_method,
+        derivative_rtol=derivative_rtol,
+        limits=limits,
+        rules=rules,
+        atol=atol,
+        max_iterations=max_iterations,
+        iteration=iteration,
+        origin="fixed_point",
+    )
+
+    return batch_solve(
+        lambda initial, *params: coordinate_solve(
+            _vector_root,
+            function,
+            initial,
+            params,
+            residual_jacobian,
+            not holomorphic,
+            options,
+            residual=True,
+            fixed=True,
+        ),
+        x0,
+        args,
+        batch_ndim,
+        in_axes,
+    )
+
+
+__all__ = ["BFGS", "LBFGS", "fixed_point", "minimize", "root"]

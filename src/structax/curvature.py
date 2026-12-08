@@ -26,7 +26,68 @@ __all__ = [
     "layernorm_jacobian",
     "rmsnorm_jacobian",
     "dirichlet_fisher",
+    "bfgs",
+    "bfgs_inverse",
 ]
+
+
+def _bfgs_history(s, y, scale, inverse):
+    s, y = _array(s), _array(y)
+    if s.ndim != 2 or s.shape != y.shape:
+        raise ValueError("s and y must have the same (dimension, history) shape")
+    if arithmetic_dtype(s).kind != "f" or arithmetic_dtype(y).kind != "f":
+        raise TypeError("BFGS histories must be real floating point arrays")
+    scale = _nonnegative(scale, "scale")
+    xp = array_namespace(s, y)
+    # Zero pairs are padding, allowing a fixed-size history under jit. Any other
+    # pair must have positive curvature. Invalid data propagate into query status.
+    valid = xp.all(xp.isfinite(s)) & xp.all(xp.isfinite(y)) & (scale > 0)
+    left, right = s[:, :0], y[:, :0]
+    for i in range(s.shape[1]):
+        step, change = s[:, i], y[:, i]
+        curvature = step @ change
+        padding = xp.all(step == 0) & xp.all(change == 0)
+        valid = valid & (padding | (curvature > 0))
+        denominator = xp.where(padding, 1.0, curvature)
+        vector = change if inverse else step
+        product = scale * vector + left @ (right.T @ vector)
+        if inverse:
+            coefficient = (1 + change @ product / denominator) / denominator
+            u = xp.stack((step, product), axis=1)
+            v = xp.stack((coefficient * step - product / denominator, -step / denominator), axis=1)
+        else:
+            pivot = step @ product
+            valid = valid & (padding | (pivot > 0))
+            pivot = xp.where(padding, 1.0, pivot)
+            u = xp.stack((product, change), axis=1)
+            v = xp.stack((-product / pivot, change / denominator), axis=1)
+        left = xp.concat((left, u), axis=1)
+        right = xp.concat((right, v), axis=1)
+    weight = xp.where(valid, xp.ones_like(xp.sum(s)) * scale, float("nan"))
+    base = identity_like(diag(s[:, 0] if s.shape[1] else xp.sum(s, axis=1))) * weight
+    return assume(base + low_rank(left, right), hermitian)
+
+
+def bfgs(s, y, *, scale=1.0) -> Operator:
+    """BFGS Hessian from chronological step and gradient-change columns.
+
+    Start at ``scale * I`` and retain a rank-at-most-``2 * history`` update.
+    Construction costs O(n m²), storage and application O(n m); no n-by-n
+    array is formed. Keeping only recent columns gives limited-memory BFGS.
+    Zero pairs are padding. Other pairs require ``s[:, i] @ y[:, i] > 0``;
+    invalid histories yield non-OK, NaN query results. No damping is added.
+    """
+    return _bfgs_history(s, y, scale, False)
+
+
+def bfgs_inverse(s, y, *, scale=1.0) -> Operator:
+    """Inverse BFGS as ``scale * I + U V.T``, equivalent to the two-loop action.
+
+    ``scale`` scales the initial inverse Hessian. Thus this is the inverse of
+    ``bfgs(s, y, scale=1 / scale)``. The history conventions, complexity and
+    invalid-data behavior are those of :func:`bfgs`.
+    """
+    return _bfgs_history(s, y, scale, True)
 
 
 def _nonnegative(value, name):

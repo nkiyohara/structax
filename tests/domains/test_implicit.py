@@ -368,7 +368,8 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
         grad_modes.clear()
         rhs_bar, cubic_bar = torch.autograd.grad(answer.value, (rhs, cubic), cotangent)
     assert grad_modes == [True]
-    assert len(report.calls) == answer.diagnostics.iterations + 1
+    # Newton solves, one retained final factor, and a solve using that factor.
+    assert len(report.calls) == answer.diagnostics.iterations + 2
     assert not report.has_form_matrix
     torch.testing.assert_close(answer.value, target, atol=1e-12, rtol=0)
     matrix = torch.diag(diagonal + 3 * cubic.detach() * target**2)
@@ -547,6 +548,7 @@ def test_equinox_space_minimize_and_data_gradients():
             strength,
             hessian=hessian,
             method=sx.CG(preconditioner=None, rtol=1e-13),
+            check_minimum=False,
             limits=sx.Limits(form=0),
         )
 
@@ -586,6 +588,7 @@ def test_torch_space_minimize_and_data_gradients(torch):
         strength,
         hessian=hessian,
         method=sx.CG(preconditioner=None, rtol=1e-13),
+        check_minimum=False,
         limits=sx.Limits(form=0),
     )
     assert answer.ok
@@ -754,7 +757,11 @@ def test_implicit_default_budget_respects_explicit_controls(backend, kind):
     derivative = sx.jacobian if kind == "root" else sx.hessian
     with pytest.raises(sx.PlanningError):
         solve(function, x, **{derivative_name: lambda point: derivative(function, point)})
-    assert solve(function, x, method=sx.GMRES(preconditioner=None), limits=sx.Limits(form=0)).ok
+    # A matrix-free stationarity solve does not request a minimum certificate.
+    options = {"check_minimum": False} if kind == "minimize" else {}
+    assert solve(
+        function, x, method=sx.GMRES(preconditioner=None), limits=sx.Limits(form=0), **options
+    ).ok
 
 
 def test_implicit_default_dense_cap_is_explicit():

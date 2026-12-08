@@ -30,7 +30,18 @@ LAYERS = (
     ),
     (("planner",), ("rules",)),
     (("api", "diagnostics", "serialization", "structax"), ("planner",)),
-    (("distributions", "curvature", "implicit", "interop", "experimental"), ("api",)),
+    (
+        (
+            "distributions",
+            "curvature",
+            "implicit",
+            "_implicit_coords",
+            "riccati",
+            "interop",
+            "experimental",
+        ),
+        ("api",),
+    ),
 )
 
 ALLOWED_CYCLE_EDGES = frozenset(
