@@ -387,7 +387,7 @@ def test_every_rule_has_a_declared_theorem():
         if rule.proof.startswith("Structax.") and rule.proof not in declared
     ]
     external = [rule for rule in rules if not rule.proof.startswith("Structax.")]
-    assert len(external) == 13
+    assert len(external) == 14
     assert {rule.proof for rule in external} == MATHLIB_PROOFS
     assert {rule.proof for rule in rules} <= declared | MATHLIB_PROOFS
 
