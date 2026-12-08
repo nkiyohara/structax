@@ -24,7 +24,8 @@ restored. A cell tagged `figure` draws with `notebooks/svgplot.py` and calls
 outputs. `--check` executes nothing: it checks that each notebook's cells match its
 source, that each page is the one its notebook renders to, and that each figure file
 is the scheme variant of the figure stored in the notebook. Name notebooks to render
-only those.
+only those. After editing only prose, `--reuse-outputs` rewrites the outputs from the
+outputs already stored, without executing.
 """
 
 from __future__ import annotations
@@ -355,10 +356,34 @@ def figures(outputs: list[list[dict]]) -> dict[Path, str]:
 # Commands -----------------------------------------------------------------------------
 
 
-def render(path: Path) -> list[Path]:
-    """Execute one notebook and write its `.ipynb`, page and figures."""
+def reused_outputs(notebook: Notebook, path: Path) -> list[list[dict]] | None:
+    """The outputs stored in the `.ipynb`, aligned with the source's cells, if its code
+    cells are unchanged; prose may differ."""
+    if not path.exists():
+        return None
+    stored = json.loads(path.read_text(encoding="utf-8"))["cells"]
+    code = [
+        ("".join(c["source"]), c.get("outputs", []))
+        for c in stored
+        if c["cell_type"] == "code" and "colab-only" not in c.get("metadata", {}).get("tags", [])
+    ]
+    wanted = [c for c in notebook.cells if c.kind == "code" and "colab-only" not in c.tags]
+    if [source for source, _ in code] != [c.source for c in wanted]:
+        return None
+    produced = iter(outputs for _, outputs in code)
+    return [
+        next(produced) if c.kind == "code" and "colab-only" not in c.tags else []
+        for c in notebook.cells
+    ]
+
+
+def render(path: Path, *, reuse: bool = False) -> list[Path]:
+    """Execute one notebook and write its `.ipynb`, page and figures. With `reuse`, keep
+    the stored outputs instead when no code cell has changed."""
     notebook = parse(path)
-    outputs = execute(notebook)
+    outputs = reused_outputs(notebook, path.with_suffix(".ipynb")) if reuse else None
+    if outputs is None:
+        outputs = execute(notebook)
     written = {
         path.with_suffix(".ipynb"): to_ipynb(notebook, outputs),
         PAGES / f"{notebook.page}.md": to_markdown(notebook, outputs),
@@ -402,6 +427,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("names", nargs="*", help="notebooks to render, by slug; all if none")
     parser.add_argument("--check", action="store_true", help="check, without executing")
+    parser.add_argument(
+        "--reuse-outputs",
+        action="store_true",
+        help="keep the stored outputs of a notebook whose code cells are unchanged",
+    )
     args = parser.parse_args(argv)
     paths = sources(args.names)
     if args.check:
@@ -412,7 +442,7 @@ def main(argv=None) -> int:
             print(f"{len(paths)} notebooks current")
         return 1 if problems else 0
     for path in paths:
-        for written in render(path):
+        for written in render(path, reuse=args.reuse_outputs):
             print(written.relative_to(ROOT))
     return 0
 

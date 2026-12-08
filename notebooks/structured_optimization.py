@@ -21,8 +21,13 @@
 # once, so its state is carried from one chunk to the next. Each is a structured
 # operator, and each is checked here against a dense computation.
 #
-# **You will use:** `stx.polar`, `stx.singular_value_function`, `stx.rowwise_kron`,
-# `stx.kron`, `stx.causal_ssm` and `stx.state_response`.
+# **You'll use:** `stx.polar` and `stx.singular_value_function`
+# ([Matrix functions](../reference/functions.md)), `stx.rowwise_kron` and `stx.kron`
+# ([Operators](../reference/operators.md)), and `stx.causal_ssm` with
+# `stx.state_response` ([Structured families](../reference/structures.md)).
+#
+# The sizes are kept small so that the notebook runs quickly on a CPU. In Colab, a GPU
+# runtime runs the same cells unchanged, with larger matrices and longer sequences.
 
 # %%
 import jax
@@ -99,7 +104,11 @@ figure = Figure(
     "stx.singular_value_function",
 )
 panel = figure.panel(
-    xlabel="index of the singular value", ylabel="singular value", yscale="log", ylim=(1e-4, 10)
+    xlabel="index of the singular value",
+    ylabel="singular value",
+    yscale="log",
+    ylim=(1e-4, 10),
+    legend="lower left",
 )
 index = np.arange(1, n + 1)
 panel.line(index, s, color="muted", label="gradient G")
