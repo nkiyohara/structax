@@ -1,7 +1,7 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
 from ..methods import Arnoldi, LanczosFunction, TaylorExp
-from . import matrix_functions, spectral
+from . import matrix_functions, spectral, subspaces
 from .matrix_functions import (
     ChebyshevPolynomial,
     PhiAction,
@@ -25,7 +25,10 @@ from .spectral import (
     krylov_projection,
     singular_triplets,
 )
+from .subspaces import principal_angles
 
+# The registry imports the spectral query rules as a group.
+spectral.rules += subspaces.rules
 rules = (*matrix_functions.rules, *spectral.rules)
 
 __all__ = [
@@ -46,6 +49,7 @@ __all__ = [
     "krylov_projection",
     "matrix_functions",
     "phi_action",
+    "principal_angles",
     "rules",
     "scalar_function",
     "sin",

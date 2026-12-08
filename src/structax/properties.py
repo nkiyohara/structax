@@ -34,6 +34,7 @@ hermitian = Property("hermitian", (normal,))
 skew_hermitian = Property("skew_hermitian", (normal,))  # Aᴴ = -A.
 symmetric = Property("symmetric")
 invertible = Property("invertible")
+symplectic = Property("symplectic")  # Real matrices preserving the standard symplectic form.
 diagonally_dominant = Property("diagonally_dominant", (invertible,))  # Strict row dominance.
 full_column_rank = Property("full_column_rank")
 full_row_rank = Property("full_row_rank")
@@ -54,15 +55,21 @@ def assume(a: "Operator", *properties: Property) -> "Operator":
         raise TypeError("assume expects properties")
     if properties and (reason := shape_conflict(a.shape, properties)):
         raise ValueError(reason)
+    if symplectic in implied(properties) and (
+        a.dtype == "complex" or getattr(a.dtype, "kind", None) == "c"
+    ):
+        raise ValueError("symplectic requires a real operator")
     return replace(a, properties=a.properties.union(properties))
 
 
 def shape_conflict(shape, properties):
     """Explain a promise contradicted by the dimensions alone, if there is one."""
     rows, cols = map(int, shape)
+    required = implied(properties)
+    if symplectic in required and (rows != cols or rows % 2):
+        return f"symplectic requires an even square operator, got {(rows, cols)}"
     if rows == cols:
         return None
-    required = implied(properties)
     if required.intersection((normal, symmetric, invertible, positive_diagonal)):
         names = ", ".join(sorted(p.name for p in properties))
         return f"{names} requires a square operator, got {(rows, cols)}"
