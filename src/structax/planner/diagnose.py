@@ -11,7 +11,17 @@ from ..fields import map_nodes
 from ..ir import Builder, Value
 from ..kernels import Poly
 from ..methods import CG, GMRES, MINRES, SLQ, Method
-from ..operators import Applied, Inverse, Operator, Product, coefficient, inverse_operand
+from ..operators import (
+    Applied,
+    Inverse,
+    Operator,
+    PositiveScalar,
+    Product,
+    Sum,
+    Toeplitz,
+    coefficient,
+    inverse_operand,
+)
 from ..properties import assume
 from ..queries import Apply, LogDet, Query
 from . import report
@@ -197,7 +207,14 @@ def _remedies(graph, index, paths, operators, question):
                 options["k"] = 1
         return options
 
-    def try_plan(limits, declarations=(), method=unchanged):
+    def unknown_real_weight(weight):
+        return (
+            not isinstance(weight, PositiveScalar)
+            and hasattr(weight, "dtype")
+            and weight.dtype.kind in "iuf"
+        )
+
+    def try_plan(limits, declarations=(), method=unchanged, *, positive_weights=False):
         changes = {operand(operators[path], backend): props for path, props in declarations}
 
         def update(node):
@@ -211,10 +228,17 @@ def _remedies(graph, index, paths, operators, question):
                 props = changes.get(operand(node, backend))
                 if props:
                     return assume(node, *props)
+            if positive_weights and isinstance(node, Sum):
+                return replace(
+                    node,
+                    weights=tuple(
+                        PositiveScalar(w) if unknown_real_weight(w) else w for w in node.weights
+                    ),
+                )
             return node
 
         tree = join(graph.structure, graph.inputs)
-        if method is not unchanged or changes:
+        if method is not unchanged or changes or positive_weights:
             tree = map_nodes(tree, update)
         structure, _ = split(tree, backend=backend)
         return failed_trial(graph, structure, limits, expand=search)
@@ -236,6 +260,17 @@ def _remedies(graph, index, paths, operators, question):
             continue
         if try_plan(graph.limits, group) is None:
             yield _describe(group), repaired
+    if any(
+        isinstance(a, Sum) and any(map(unknown_real_weight, a.weights)) for a in operators.values()
+    ):
+        guidance = "wrap positive scalar weights with sx.positive(s)"
+        if try_plan(graph.limits, positive_weights=True) is None:
+            yield guidance, ()
+        elif (
+            isinstance(query, Apply)
+            and try_plan(graph.limits, method=CG(), positive_weights=True) is None
+        ):
+            yield f"{guidance} and use method=sx.CG()", ()
     for entries in sorted({r.entries for r in failures if r.entries is not None}):
         text, limits = _settings(graph.limits, form=entries)
         if try_plan(limits) is None:
@@ -289,6 +324,18 @@ def _remedies(graph, index, paths, operators, question):
         if failed is None:
             prefix = label.rpartition(")")[0].split(", method=")[0]
             yield f"sx.{prefix}, method={name}{suffix})", ()
+            if isinstance(method, CG):
+                for path, operator in operators.items():
+                    if isinstance(
+                        operator, Toeplitz
+                    ) and properties.positive_definite in properties.implied(operator.properties):
+                        yield (
+                            "consider Chan circulant preconditioning with "
+                            f"sx.CG(preconditioner=sx.chan_preconditioner({path})); "
+                            f"sx.strang_preconditioner({path}) is also an option when "
+                            "its positive definiteness is established",
+                            (),
+                        )
             continue
         nested = _nested_solve(
             graph.rules,

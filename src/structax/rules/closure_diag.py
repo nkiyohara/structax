@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..ir import ask, guard
+from ..ir import ask, check, guard
 from ..operators import (
     BlockDiagonal,
     Dense,
@@ -18,6 +18,7 @@ from ..operators import (
     Kronecker,
     Operator,
     Permutation,
+    PositiveScalar,
     Product,
     Selection,
     Sparse,
@@ -26,6 +27,7 @@ from ..operators import (
     Zero,
     diag,
     hadamard,
+    inv,
     selected_kronecker_positions,
 )
 from ..queries import (
@@ -35,6 +37,7 @@ from ..queries import (
     apply,
     diagonal,
     trace,
+    working_precision,
 )
 from . import shapes
 from .closure_parts import Array, _checked_reciprocal, _selected_principal
@@ -299,6 +302,26 @@ def diagonal_sum(a: Sum, offset: int) -> Array:
     """A diagonal of a weighted sum is the weighted sum of those diagonals."""
     return reduce(
         add, (w * ask(diagonal(term, offset)) for w, term in zip(a.weights, a.terms, strict=True))
+    )
+
+
+@reduction(
+    Diag,
+    where=lambda a: isinstance(a.operand, Sum) and len(a.operand.terms) == 1,
+    proof="Structax.Closure.solve_weighted",
+)
+def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
+    """diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal."""
+    (weight,), (part,) = a.operand.weights, a.operand.terms
+    values = ask(diagonal(inv(part), offset))
+    if isinstance(weight, PositiveScalar):
+        # The scalar's kernel protocol already checks finiteness and positivity.
+        return values / weight
+    if not hasattr(weight, "dtype"):
+        weight = kernels.constant(value=weight, dtype=working_precision(a))
+    return guard(
+        values / weight,
+        check(kernels.isfinite(weight) & kernels.ne(weight, 0)),
     )
 
 
@@ -651,6 +674,7 @@ rules = (
     diagonal_selected_kronecker,
     diagonal_sparse,
     diagonal_sum,
+    diagonal_inverse_weighted,
     diagonal_hadamard,
     diagonal_kron,
     diagonal_kron_entries,
