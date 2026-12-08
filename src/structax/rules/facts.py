@@ -279,7 +279,7 @@ def normal_function(a: Applied) -> tuple[Operator, ...]:
 
 
 def _positive_function_kind(a, domain):
-    from ..functions.matrix_functions import cosh, inv_sqrt
+    from ..functions.matrix_functions.scalar import cosh, inv_sqrt
 
     if domain == "hermitian":
         return a.function.name == "exp" or a.function is cosh
