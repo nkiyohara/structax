@@ -66,8 +66,9 @@ exclude = ["lean/.lake"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 markers = ["slow: the full fuzzer and benchmark checks; run them with -m slow"]
-addopts = "-m 'not slow'"
+addopts = "--import-mode=importlib -m 'not slow'"
 
 [tool.ruff]
 target-version = "py311"

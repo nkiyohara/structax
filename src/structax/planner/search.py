@@ -983,9 +983,7 @@ class _Search:
                 self.refusals[goal].append(Refusal(goal, None, str(exc)))
                 return
         expressions = (
-            self._expressions(goal, matrix)
-            if query.method is None
-            else ((matrix, (), (), False),)
+            self._expressions(goal, matrix) if query.method is None else ((matrix, (), (), False),)
         )
         for operator, rewrites, prefix, from_saved_form in expressions:
             rewritten = replace(query, operator=operator)

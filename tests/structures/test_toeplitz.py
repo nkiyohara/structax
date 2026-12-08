@@ -1,0 +1,455 @@
+"""Dense-reference checks for Toeplitz statistics and multilevel convolution."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.cases import representative_cases
+from support.toeplitz import dense_grid, dense_toeplitz
+
+import structax as sx
+from structax.backends import by_name, canonical_dtype, use_backend
+from structax.backends.toeplitz import register_toeplitz
+from structax.kernels.toeplitz import (
+    toeplitz_grid_sample,
+    toeplitz_gs_diagonal,
+    toeplitz_innovations,
+)
+from structax.rules import default_rules
+from structax.structures.toeplitz import (
+    CirculantEmbedding,
+    bccb,
+    bccb_preconditioner,
+    block_circulant,
+    block_toeplitz,
+    bttb,
+)
+
+RULES = default_rules
+
+LIMITS = sx.Limits(form=0)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def register_backends():
+    import importlib.util
+
+    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
+    for name in names:
+        register_toeplitz(by_name(name), canonical_dtype)
+    with jax.enable_x64():
+        yield
+
+
+@pytest.fixture(params=["numpy", "jax", "torch"])
+def backend(request):
+    name = request.param
+    if name == "torch":
+        torch = pytest.importorskip("torch")
+
+        convert = torch.as_tensor
+        key = torch.tensor(42)
+    elif name == "jax":
+        convert = jnp.asarray
+        key = jax.random.key(42)
+    else:
+        convert = np.asarray
+        key = np.array(42)
+    with use_backend(name):
+        yield name, convert, key
+
+
+def compute(q, **kwargs):
+    return sx.compute(q, limits=LIMITS, rules=RULES, **kwargs)
+
+
+def array(x):
+    return x.detach().numpy() if hasattr(x, "detach") else np.asarray(x)
+
+
+def close(result, expected, *, tol=2e-11):
+    assert np.all(array(result.ok)), result
+    np.testing.assert_allclose(array(result.value), expected, atol=tol, rtol=tol)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_grid_actions_diagonals_norms(backend, complex_entries):
+    _, convert, _ = backend
+    rng = np.random.default_rng(41)
+
+    def values(shape):
+        x = rng.normal(size=shape)
+        return x + 1j * rng.normal(size=shape) if complex_entries else x
+
+    periodic = values((2, 3, 2, 2))
+    signed = values((3, 5))
+    col, row = values((3, 2, 3)), values((3, 2, 3))
+    examples = [
+        (block_circulant(convert(periodic)), dense_grid(periodic, (2, 3), True)),
+        (bccb(convert(periodic[..., 0, 0])), dense_grid(periodic[..., 0:1, 0:1], (2, 3), True)),
+        (bttb(convert(signed), shape=(2, 3)), dense_grid(signed[..., None, None], (2, 3), False)),
+        (
+            block_toeplitz(convert(col), convert(row)),
+            dense_grid(np.concatenate((row[:0:-1], col)), (3,), False),
+        ),
+    ]
+    for a, matrix in examples:
+        for op, target in [
+            (a, matrix),
+            (a.T, matrix.T),
+            (a.H, matrix.conj().T),
+            (a.conj(), matrix.conj()),
+        ]:
+            rhs = values((target.shape[1], 2))
+            close(compute(sx.apply(op, convert(rhs))), target @ rhs)
+            for offset in (-2, 0, 3):
+                close(compute(sx.diagonal(op, offset=offset)), np.diagonal(target, offset=offset))
+            close(compute(sx.norm(op)), np.linalg.norm(target))
+            assert float(array(op.norm_bound())) >= np.linalg.norm(target, 2) - 1e-12
+            if target.shape[0] == target.shape[1]:
+                close(compute(sx.trace(op)), np.trace(target))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_block_toeplitz_implicit_row(backend, complex_entries):
+    _, convert, _ = backend
+    col = np.array([[[3.0, 0.2], [0.2, 4.0]], [[0.1, 0.2], [-0.1, 0.1]], [[0.05, 0], [0.1, 0.05]]])
+    if complex_entries:
+        col = col.astype(complex)
+        col[1] += 0.1j
+    a = block_toeplitz(convert(col), None, sx.positive_definite, sx.hermitian)
+    h = np.concatenate((col[:0:-1].conj().swapaxes(-1, -2), col))
+    expected = dense_grid(h, (3,), False)
+    close(compute(sx.apply(a, convert(np.ones(6)))), expected @ np.ones(6))
+    pre = bccb_preconditioner(a)
+    q = sx.solve(
+        a, convert(np.arange(6.0)), method=sx.CG(preconditioner=pre, rtol=1e-10, max_iterations=30)
+    )
+    close(compute(q), np.linalg.solve(expected, np.arange(6.0)), tol=2e-8)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_bccb_solve_statistics_spectrum(backend, complex_entries):
+    _, convert, _ = backend
+    h = np.zeros((3, 2, 2), dtype=complex if complex_entries else float)
+    h[0] = [[5, 0.3], [0.3, 4]]
+    h[1] = [[0.2, 0.1], [-0.1, 0.15]]
+    if complex_entries:
+        h[1] += 0.1j
+    h[2] = h[1].conj().T
+    a = block_circulant(convert(h), sx.hermitian, sx.positive_definite)
+    matrix = dense_grid(h, (3,), True)
+    for op, target in [(a, matrix), (a.T, matrix.T), (a.H, matrix.conj().T)]:
+        rhs = np.arange(12.0).reshape(6, 2)
+        close(compute(sx.solve(op, convert(rhs))), np.linalg.solve(target, rhs))
+        inv = np.linalg.inv(target)
+        close(compute(sx.diagonal(sx.inv(op))), np.diag(inv))
+        close(compute(sx.trace(sx.inv(op))), np.trace(inv))
+        det = compute(sx.slogdet(op))
+        assert np.all(array(det.ok))
+        np.testing.assert_allclose(array(det.value[0]), np.linalg.slogdet(target)[0], atol=1e-12)
+        np.testing.assert_allclose(array(det.value[1]), np.linalg.slogdet(target)[1], atol=1e-12)
+        close(compute(sx.logdet(op)), np.linalg.slogdet(target)[1])
+        close(compute(sx.eigvals(op)), np.linalg.eigvalsh(target))
+        close(compute(sx.svdvals(op)), np.linalg.svd(target, compute_uv=False))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_toeplitz_inverse_statistics(backend, complex_entries):
+    _, convert, _ = backend
+    c = np.array([3.0, 0.2, -0.15, 0.1, 0.03])
+    r = np.array([100.0, -0.1, 0.3, 0.05, -0.02])
+    if complex_entries:
+        c = c.astype(complex)
+        r = r.astype(complex)
+        c[1:] += 0.1j
+        r[1:] -= 0.05j
+    for row in (None, r):
+        a = sx.toeplitz(
+            convert(c),
+            *((sx.positive_definite,) if row is None else ()),
+            row=None if row is None else convert(row),
+        )
+        matrix = dense_toeplitz(c, row)
+        for op, target in [(a, matrix), (a.T, matrix.T), (a.H, matrix.conj().T)]:
+            close(compute(sx.diagonal(sx.inv(op))), np.diag(np.linalg.inv(target)))
+            close(compute(sx.trace(sx.inv(op))), np.trace(np.linalg.inv(target)))
+
+
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_innovations_exact_root_covariance(backend, complex_entries):
+    _, convert, _ = backend
+    # This PD covariance has a negative minimal zero-padded embedding eigenvalue.
+    c = np.array([1.0, 0.9, 0.81, 0.729])
+    if complex_entries:
+        c = c * np.exp(0.4j * np.arange(4))
+    matrix = dense_toeplitz(c)
+    for inverse in (False, True):
+        root, refuted, resolved = toeplitz_innovations(
+            convert(c), convert(np.eye(4, dtype=c.dtype)), inverse=inverse
+        )
+        assert not array(refuted) and array(resolved)
+        root = array(root)
+        np.testing.assert_allclose(
+            root @ root.conj().T, np.linalg.inv(matrix) if inverse else matrix, atol=2e-12
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_sampling_covariances_and_determinism(backend, complex_entries):
+    _, convert, key = backend
+    c = np.array([2.0, 0.3, 0.1])
+    if complex_entries:
+        c = c * np.exp(0.4j * np.arange(3))
+    h = np.concatenate((c, c[1:][::-1].conj()))
+    examples = [
+        (sx.toeplitz(convert(c), sx.positive_definite), dense_toeplitz(c)),
+        (
+            bccb(convert(h), sx.positive_definite, sx.hermitian),
+            dense_grid(h[:, None, None], (5,), True),
+        ),
+    ]
+    for a, matrix in examples:
+        for inverse in (False, True):
+            op = sx.inv(a) if inverse else a
+            q = sx.sample(op, key, count=20000)
+            result = compute(q)
+            assert np.all(array(result.ok))
+            values = array(result.value)
+            np.testing.assert_allclose(
+                values @ values.conj().T / values.shape[1],
+                np.linalg.inv(matrix) if inverse else matrix,
+                atol=0.055,
+                rtol=0.055,
+            )
+            np.testing.assert_array_equal(array(compute(q).value), values)
+
+
+def test_embedding_and_false_promises(backend):
+    _, convert, key = backend
+    a = sx.toeplitz(convert(np.array([1.0, 0.9, 0.81, 0.729])), sx.positive_definite)
+    assert np.all(array(compute(sx.sample(a, key)).ok))
+    bad = compute(sx.sample(a, key, method=CirculantEmbedding()))
+    assert int(array(bad.status)) == int(sx.Status.VIOLATED)
+    assert np.all(np.isnan(array(bad.value)))
+    good = sx.toeplitz(convert(np.array([2.0, 0.2, 0.1])), sx.positive_definite)
+    assert np.all(array(compute(sx.sample(good, key, method=CirculantEmbedding())).ok))
+    assert np.all(array(compute(sx.sample(sx.inv(good), key, method=CirculantEmbedding())).ok))
+    for c in ([1.0, 2.0, 0.0], [-1.0, 0.0, 0.0]):
+        bad = sx.toeplitz(convert(np.array(c)), sx.positive_definite)
+        result = compute(sx.sample(bad, key))
+        assert int(array(result.status)) == int(sx.Status.VIOLATED)
+        assert np.all(np.isnan(array(result.value)))
+    first = convert(np.array([0.0, 1.0]))
+    _, valid = toeplitz_gs_diagonal(first, first)
+    assert not array(valid)
+
+
+def test_closures_and_chan(backend):
+    _, convert, _ = backend
+    h = np.array([[3.0, 0.1, 0.2], [0.2, 0.3, 0.1]])
+    a = bccb(convert(h))
+    b = bccb(convert(h * 0.3))
+    dense = dense_grid(h[..., None, None], (2, 3), True)
+    rhs = np.arange(6.0)
+    for op, matrix in [
+        (a + b, 1.3 * dense),
+        (a @ b, 0.3 * dense @ dense),
+        (a + 2 * sx.identity(6), dense + 2 * np.eye(6)),
+    ]:
+        close(compute(sx.apply(op, convert(rhs))), matrix @ rhs)
+        close(compute(sx.diagonal(op)), np.diag(matrix))
+    signed = np.arange(15.0).reshape(3, 5) / 100
+    t = bttb(convert(signed), shape=(2, 3))
+    matrix = dense_grid(signed[..., None, None], (2, 3), False)
+    pre = bccb_preconditioner(t)
+    result = array(pre.matvec(convert(np.eye(6))))
+    # Nearest circulant is the average over simultaneous periodic translations.
+    expected = np.zeros_like(matrix)
+    coords = np.arange(6).reshape(2, 3)
+    for i in range(2):
+        for j in range(3):
+            perm = np.roll(coords, (i, j), (0, 1)).ravel()
+            expected += matrix[np.ix_(perm, perm)] / 6
+    np.testing.assert_allclose(result, expected, atol=1e-13)
+
+
+def test_jax_jit_grad_vmap():
+    c = jnp.array([3.0, 0.2, 0.1])
+
+    def objective(c):
+        return jnp.sum(bccb(c).matvec(jnp.arange(3.0)) ** 2)
+
+    actual = jax.jit(jax.grad(objective))(c)
+    reference = jax.grad(
+        lambda c: jnp.sum((c[(jnp.arange(3)[:, None] - jnp.arange(3)) % 3] @ jnp.arange(3.0)) ** 2)
+    )(c)
+    np.testing.assert_allclose(actual, reference, atol=1e-12)
+    result = jax.jit(jax.vmap(lambda x: bccb(x).matvec(jnp.arange(3.0))))(jnp.stack((c, 2 * c)))
+    np.testing.assert_allclose(result[1], 2 * result[0])
+
+    def root_loss(c):
+        root, _, _ = toeplitz_innovations(c, jnp.eye(3), inverse=True)
+        return jnp.sum(root**2)
+
+    np.testing.assert_allclose(
+        jax.jit(jax.grad(root_loss))(c),
+        jax.grad(
+            lambda c: jnp.trace(jnp.linalg.inv(c[jnp.abs(jnp.arange(3)[:, None] - jnp.arange(3))]))
+        )(c),
+        atol=1e-12,
+    )
+    q = sx.diagonal(sx.inv(sx.toeplitz(c, sx.positive_definite)))
+    plan = sx.plan(q, rules=RULES, limits=LIMITS)
+    close(jax.jit(plan)(q), np.diag(np.linalg.inv(dense_toeplitz(np.asarray(c)))))
+
+
+def test_torch_autograd():
+    torch = pytest.importorskip("torch")
+
+    with use_backend("torch"):
+        c = torch.tensor([3.0, 0.2, 0.1], dtype=torch.float64, requires_grad=True)
+        root, _, _ = toeplitz_innovations(c, torch.eye(3, dtype=c.dtype), inverse=True)
+        loss = (root**2).sum()
+        actual = torch.autograd.grad(loss, c)[0]
+        ix = torch.abs(torch.arange(3)[:, None] - torch.arange(3))
+        expected = torch.autograd.grad(torch.trace(torch.linalg.inv(c[ix])), c)[0]
+        torch.testing.assert_close(actual, expected)
+        value = bccb(c).matvec(torch.arange(3, dtype=c.dtype)).square().sum()
+        assert torch.isfinite(torch.autograd.grad(value, c)[0]).all()
+
+
+def test_cost_and_limits():
+    with use_backend("numpy"):
+        a = sx.toeplitz(np.array([3.0, 0.2, 0.1]), sx.positive_definite)
+        q = sx.diagonal(sx.inv(a))
+        plan = sx.plan(q, rules=RULES, limits=LIMITS)
+        instructions = [i for i in plan.program.body if i.op == "toeplitz_gs_diagonal"]
+        assert instructions and instructions[0].work.flops == 24
+        with pytest.raises(sx.PlanningError):
+            sx.plan(sx.sample(a, np.array(2)), rules=RULES, limits=sx.Limits(form=0, flops=1))
+
+
+@pytest.mark.parametrize("complex_entries", [False, True])
+def test_block_fourier_root_covariance(backend, complex_entries):
+    _, convert, _ = backend
+    h = np.zeros((3, 2, 2), dtype=complex if complex_entries else float)
+    h[0] = [[3.0, 0.2], [0.2, 4.0]]
+    h[1] = [[0.2, 0.1], [-0.1, 0.15]]
+    if complex_entries:
+        h[1] += 0.05j
+    h[2] = h[1].conj().T
+    matrix = dense_grid(h, (3,), True)
+    for inverse in (False, True):
+        root, herm, refuted, resolved = toeplitz_grid_sample(
+            convert(h),
+            convert(np.eye(6, dtype=h.dtype)),
+            grid=(3,),
+            orientation="plain",
+            inverse=inverse,
+        )
+        assert array(herm) and not array(refuted) and array(resolved)
+        root = array(root)
+        np.testing.assert_allclose(
+            root @ root.conj().T, np.linalg.inv(matrix) if inverse else matrix, atol=2e-12
+        )
+
+
+def test_rectangular_singular_and_general_eigenvalues(backend):
+    _, convert, _ = backend
+    h = np.arange(12.0).reshape(2, 2, 3) / 10
+    a = block_circulant(convert(h))
+    dense = dense_grid(h, (2,), True)
+    close(compute(sx.svdvals(a)), np.linalg.svd(dense, compute_uv=False))
+    close(compute(sx.svdvals(a.T)), np.linalg.svd(dense.T, compute_uv=False))
+    close(compute(sx.diagonal(a.T + a.T)), 2 * np.diag(dense.T))
+    c = np.array([2.0 + 0.3j, 0.2 + 0.1j, -0.1 + 0.15j, 0.1 - 0.2j])
+    expected = np.fft.fft(c)
+    expected = expected[np.lexsort((-expected.imag, -expected.real, -abs(expected)))]
+    close(compute(sx.eigvals(bccb(convert(c)))), expected)
+
+
+def test_zero_endpoint_singular_and_nonfinite(backend):
+    _, convert, key = backend
+    a = sx.toeplitz(convert(np.array([0.0, 1.0])), row=convert(np.array([0.0, 1.0])))
+    answer = sx.compute(
+        sx.diagonal(sx.inv(a)), rules=RULES.without("diagonal_by_columns"), limits=LIMITS
+    )
+    assert int(array(answer.status)) == int(sx.Status.UNRESOLVED)
+    assert np.isnan(array(answer.value)).all()
+    singular = bccb(convert(np.zeros(3)))
+    answer = compute(sx.solve(singular, convert(np.ones(3))))
+    assert not np.all(array(answer.ok)) and np.isnan(array(answer.value)).all()
+    a = sx.toeplitz(convert(np.array([2.0, np.inf, 0.1])), sx.positive_definite)
+    answer = compute(sx.sample(a, key))
+    assert int(array(answer.status)) == int(sx.Status.UNRESOLVED)
+
+
+def test_planned_gradients_and_dense_fallback():
+    c = jnp.array([3.0, 0.2, 0.2])
+
+    def objective(c):
+        a = bccb(c, sx.positive_definite, sx.hermitian)
+        return compute(sx.logdet(a)).value + jnp.sum(compute(sx.solve(a, jnp.arange(3.0))).value)
+
+    def reference(c):
+        matrix = c[(jnp.arange(3)[:, None] - jnp.arange(3)) % 3]
+        return jnp.linalg.slogdet(matrix)[1] + jnp.sum(jnp.linalg.solve(matrix, jnp.arange(3.0)))
+
+    np.testing.assert_allclose(jax.jit(jax.grad(objective))(c), jax.grad(reference)(c), atol=2e-12)
+    with use_backend("numpy"):
+        c = np.array([[[3.0, 0.2], [-0.1, 4.0]], [[0.1, 0.2], [-0.1, 0.15]]])
+        r = c * 0.3
+        a = block_toeplitz(c, r)
+        dense = dense_grid(np.concatenate((r[:0:-1], c)), (2,), False)
+        result = sx.compute(sx.solve(a, np.arange(4.0)), rules=RULES, limits=sx.Limits(form=16))
+        close(result, np.linalg.solve(dense, np.arange(4.0)))
+
+
+def test_complex_weighted_closure(backend):
+    _, convert, _ = backend
+    c = convert(np.array([3.0, 0.1, 0.1]))
+    a = bccb(c, sx.positive_definite, sx.hermitian)
+    matrix = dense_grid(array(c)[:, None, None], (3,), True)
+    close(compute(sx.diagonal(a + (1 + 0.3j) * bccb(c))), (2 + 0.3j) * np.diag(matrix))
+    close(compute(sx.logdet(a + sx.identity(3))), np.linalg.slogdet(matrix + np.eye(3))[1])
+
+
+def test_explicit_embedding_jit():
+    q = sx.sample(
+        sx.toeplitz(jnp.array([3.0, 0.2, 0.1]), sx.positive_definite),
+        jax.random.key(3),
+        method=CirculantEmbedding(),
+    )
+    plan = sx.plan(q, rules=RULES, limits=LIMITS)
+    close(jax.jit(plan)(q), array(plan(q).value))
+
+
+@pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
+def test_grid_actions_diagonals_norms_smoke(backend, complex_entries):
+    test_grid_actions_diagonals_norms(backend, complex_entries)
+
+
+@pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
+def test_block_toeplitz_implicit_row_smoke(backend, complex_entries):
+    test_block_toeplitz_implicit_row(backend, complex_entries)
+
+
+@pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
+def test_bccb_solve_statistics_spectrum_smoke(backend, complex_entries):
+    test_bccb_solve_statistics_spectrum(backend, complex_entries)
+
+
+@pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
+def test_toeplitz_inverse_statistics_smoke(backend, complex_entries):
+    test_toeplitz_inverse_statistics(backend, complex_entries)
+
+
+@pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
+def test_sampling_covariances_and_determinism_smoke(backend, complex_entries):
+    test_sampling_covariances_and_determinism(backend, complex_entries)

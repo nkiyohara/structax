@@ -1,0 +1,336 @@
+"""Circulant rounding, checked scalar composition, and actionable solve diagnostics."""
+
+from types import SimpleNamespace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.cases import representative_cases
+
+import structax as sx
+from structax.ir import run
+from structax.planner.structure import split
+from structax.rules.core import infer
+from structax.rules.structured import circulant_column
+
+jax.config.update("jax_enable_x64", True)
+
+PD = sx.positive_definite
+
+
+@pytest.fixture(params=["numpy", "jax", "torch"])
+def backend(request):
+    name = request.param
+    if name == "torch":
+        torch = pytest.importorskip("torch")
+
+        def convert(x):
+            return torch.as_tensor(np.asarray(x).copy())
+
+        key = torch.tensor(31)
+    elif name == "jax":
+        convert, key = jnp.asarray, jax.random.key(31)
+    else:
+        convert, key = np.asarray, np.asarray(31)
+    with sx.use_backend(name):
+        yield name, convert, key
+
+
+def array(value):
+    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
+
+
+def circulant_dense(column):
+    return np.column_stack([np.roll(column, i) for i in range(len(column))])
+
+
+@pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
+def test_rounded_hermitian_circulant_solve(backend, scale):
+    _, convert, _ = backend
+    n = 9
+    rng = np.random.default_rng(0)
+    lam = 1 + rng.uniform(0, 1, n)
+    lam = (lam + np.roll(lam[::-1], 1)) / 2
+    c = np.real(np.fft.ifft(lam)) * scale
+    result = sx.compute(sx.solve(sx.circulant(convert(c), PD), convert(np.ones(n))))
+    assert result.ok
+    np.testing.assert_allclose(
+        array(result.value), np.linalg.solve(circulant_dense(c), np.ones(n)), rtol=3e-14
+    )
+
+
+@pytest.mark.parametrize("complex_column", [False, True])
+def test_circulant_rejects_genuine_hermitian_violations(backend, complex_column):
+    _, convert, _ = backend
+    c = np.array([3.0, 0.2, 0.0, 0.2])
+    if complex_column:
+        c = c.astype(complex)
+        c[0] += 1e-3j
+    else:
+        c[1] += 1e-3
+    result = sx.compute(sx.solve(sx.circulant(convert(c), PD), convert(np.ones(4))))
+    assert result.status == sx.Status.VIOLATED
+
+
+def test_complex_hermitian_circulant_retains_complex_actions(backend):
+    _, convert, _ = backend
+    eigenvalues = 1 + np.random.default_rng(4).uniform(size=9)
+    column = np.fft.ifft(eigenvalues)
+    rhs = np.arange(1.0, 10.0)
+    result = sx.compute(sx.solve(sx.circulant(convert(column), PD), convert(rhs)))
+    assert result.ok and array(result.value).dtype.kind == "c"
+    np.testing.assert_allclose(
+        array(result.value), np.linalg.solve(circulant_dense(column), rhs), rtol=3e-14, atol=3e-14
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["logdet", "inverse_trace"])
+def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
+    name, convert, _ = backend
+    n = 12
+    k = np.arange(n)
+    c = np.exp(-np.minimum(k, n - k) / 2.0) + (k == 0)
+    u = np.random.default_rng(0).standard_normal((n, 3)) / 4
+    base = circulant_dense(c) + u @ u.T
+
+    def f(s):
+        a = sx.circulant(convert(c), PD) + sx.positive(s) * sx.identity(n) + sx.low_rank(convert(u))
+        query = sx.logdet(a) if kind == "logdet" else sx.trace(sx.inv(a))
+        return sx.compute(query).value
+
+    s = convert(0.7)
+    inverse = np.linalg.inv(base + 0.7 * np.eye(n))
+    expected = (
+        np.linalg.slogdet(base + 0.7 * np.eye(n))[1] if kind == "logdet" else np.trace(inverse)
+    )
+    derivative = np.trace(inverse) if kind == "logdet" else -np.trace(inverse @ inverse)
+    np.testing.assert_allclose(array(f(s)), expected, rtol=3e-14)
+    if name == "jax":
+        actual = jax.jit(jax.grad(f))(s)
+    elif name == "torch":
+        s.requires_grad_()
+        actual = pytest.importorskip("torch").autograd.grad(f(s), s)[0]
+    else:
+        # NumPy supplies primal arithmetic; its derivative is checked by differences.
+        actual = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
+    np.testing.assert_allclose(
+        array(actual), derivative, rtol=2e-9 if name == "numpy" else 3e-14, atol=3e-14
+    )
+
+
+def sample_base(kind, convert):
+    d = np.array([1.3, 1.8])
+    t = np.array([[2.0, 0.2], [0.2, 2.0]])
+    diagonal = sx.diag(convert(d), PD)
+    tridiagonal = sx.toeplitz(convert([2.0, 0.2]), PD, n=2)
+    if kind == "diag":
+        return sx.diag(convert(np.tile(d, 2)), PD), np.diag(np.tile(d, 2))
+    if kind == "circulant":
+        c = np.array([2.0, 0.2, 0.1, 0.2])
+        return sx.circulant(convert(c), PD), circulant_dense(c)
+    if kind == "tridiag":
+        matrix = 2 * np.eye(4) + 0.2 * (np.eye(4, k=1) + np.eye(4, k=-1))
+        return sx.toeplitz(convert([2.0, 0.2]), PD, n=4), matrix
+    if kind == "kron_tt":
+        return sx.kron(tridiagonal, tridiagonal), np.kron(t, t)
+    if kind == "kron_dd":
+        return sx.kron(diagonal, diagonal), np.diag(np.kron(d, d))
+    if kind == "kron_sum":
+        return sx.kron_sum(tridiagonal, tridiagonal), np.kron(t, np.eye(2)) + np.kron(np.eye(2), t)
+    return sx.block_diag(diagonal, tridiagonal), np.block(
+        [[np.diag(d), np.zeros((2, 2))], [np.zeros((2, 2)), t]]
+    )
+
+
+SAMPLE_CASES = [
+    (kind, composition)
+    for kind in ("diag", "circulant", "tridiag", "kron_tt", "kron_dd", "kron_sum", "block_diag")
+    for composition in ("weighted_update", "shift_update")
+] + [("kron_dd", "scaled")]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind,composition", SAMPLE_CASES)
+def test_positive_samples_exact_covariance_and_derivatives(backend, kind, composition):
+    name, convert, key = backend
+    base, matrix = sample_base(kind, convert)
+    u = np.random.default_rng(2).standard_normal((4, 2)) / 4
+    update = sx.low_rank(convert(u))
+
+    def covariance(s):
+        weight = sx.positive(s)
+        if composition == "weighted_update":
+            return base + weight * update
+        if composition == "shift_update":
+            return base + weight * sx.identity(4) + update
+        return weight * base
+
+    expected = (
+        matrix + 0.7 * u @ u.T
+        if composition == "weighted_update"
+        else matrix + 0.7 * np.eye(4) + u @ u.T
+        if composition == "shift_update"
+        else 0.7 * matrix
+    )
+    query = sx.sample(covariance(convert(0.7)), key, count=64)
+    plan = sx.plan(query, limits=sx.Limits(form=0))
+    if composition != "scaled":
+        assert "sample_sum" in plan.explain()
+    # Replay the actual sampling program on orthogonal independent noise coordinates.
+    # Their output Gram matrix is the exact covariance, without Monte Carlo error.
+    position = 0
+
+    def normal(key, *, shape, dtype):
+        nonlocal position
+        rows, columns = map(int, shape)
+        complex_draw = np.dtype(dtype).kind == "c"
+        width = rows * (2 if complex_draw else 1)
+        assert position + width <= columns
+        real = np.eye(columns)[position : position + rows]
+        if complex_draw:
+            real = (real + 1j * np.eye(columns)[position + rows : position + width]) / np.sqrt(2)
+        position += width
+        return convert(real.astype(dtype))
+
+    numerical = SimpleNamespace(kernels={**plan.backend.kernels, "normal": normal})
+    _, inputs = split(query, backend=name)
+    output = run(plan.program, inputs, numerical)[0]
+    assert int(array(output.status)) == sx.Status.OK
+    z = array(output.value)
+    np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
+
+    def f(s):
+        return sx.compute(
+            sx.sample(covariance(s), key, count=3), limits=sx.Limits(form=0)
+        ).value.sum()
+
+    s = convert(0.7)
+    difference = (array(f(s + 1e-5)) - array(f(s - 1e-5))) / 2e-5
+    if name == "jax":
+        derivative = jax.grad(f)(s)
+        np.testing.assert_allclose(
+            jax.jvp(f, (s,), (convert(1.0),))[1], derivative, rtol=3e-13, atol=3e-13
+        )
+    elif name == "torch":
+        s.requires_grad_()
+        derivative = pytest.importorskip("torch").autograd.grad(f(s), s)[0]
+    else:
+        derivative = (f(s + 2e-5) - f(s - 2e-5)) / 4e-5
+    np.testing.assert_allclose(array(derivative), difference, rtol=2e-8, atol=2e-9)
+    for bad in (0.0, -0.1, np.nan, np.inf):
+        failed = plan(sx.sample(covariance(convert(bad)), key, count=64))
+        assert failed.status == sx.Status.VIOLATED
+        assert np.isnan(array(failed.value)).all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("n", [8, 16])
+def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
+    _, convert, _ = backend
+    a = sx.toeplitz(convert([3.0, 0.2]), PD, n=n)
+    base = sx.kron(a, a)
+    literal = sx.plan(sx.diagonal(sx.inv(2.0 * base)), limits=sx.Limits(form=0))
+    query = sx.diagonal(sx.inv(sx.positive(convert(2.0)) * base))
+    promised = sx.plan(query, limits=sx.Limits(form=0))
+    assert "diagonal_kron" in promised.explain()
+    assert "diagonal_by_columns" not in promised.explain()
+    # The only extra work is the fixed-size runtime scalar promise check.
+    assert promised.program.work.flops.value == literal.program.work.flops.value + 6
+    np.testing.assert_allclose(
+        array(promised(query).value),
+        array(literal(sx.diagonal(sx.inv(2.0 * base))).value),
+        rtol=3e-14,
+    )
+    for bad in (0.0, -1.0, np.nan, np.inf):
+        failed = promised(sx.diagonal(sx.inv(sx.positive(convert(bad)) * base)))
+        assert failed.status == sx.Status.VIOLATED
+        assert np.isnan(array(failed.value)).all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("offset", [-2, 0, 3])
+def test_scaled_inverse_diagonal_offsets_and_derivative(offset):
+    a = sx.toeplitz(jnp.array([3.0, 0.2]), PD, n=3)
+    base = sx.kron(a, a)
+    dense = np.kron(
+        3 * np.eye(3) + 0.2 * (np.eye(3, k=1) + np.eye(3, k=-1)),
+        3 * np.eye(3) + 0.2 * (np.eye(3, k=1) + np.eye(3, k=-1)),
+    )
+    expected = np.diagonal(np.linalg.inv(dense), offset=offset).sum()
+
+    def f(s):
+        return sx.compute(sx.diagonal(sx.inv(sx.positive(s) * base), offset=offset)).value.sum()
+
+    np.testing.assert_allclose(f(jnp.asarray(2.0)), expected / 2, rtol=3e-14, atol=1e-15)
+    np.testing.assert_allclose(jax.grad(f)(jnp.asarray(2.0)), -expected / 4, rtol=3e-14, atol=1e-15)
+
+
+def test_unconstrained_array_shift_gets_positive_guidance():
+    a = sx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD)
+    with pytest.raises(sx.PlanningError) as error:
+        sx.plan(
+            sx.solve(a + jnp.asarray(0.7) * sx.identity(5), jnp.ones(5), method=sx.CG()),
+            limits=sx.Limits(form=0),
+        )
+    assert any("sx.positive(s)" in option for option in error.value.options)
+    constrained = a + sx.positive(jnp.asarray(0.7)) * sx.identity(5)
+    assert PD in infer(constrained, sx.rules.default_rules)
+    assert sx.compute(
+        sx.solve(constrained, jnp.ones(5), method=sx.CG()), limits=sx.Limits(form=0)
+    ).ok
+
+
+def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
+    a = sx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD) + sx.diag(jnp.arange(1.0, 6.0), PD)
+    assert PD in infer(a, sx.rules.default_rules)
+    with pytest.raises(sx.PlanningError) as error:
+        sx.plan(sx.solve(a, jnp.ones(5)), limits=sx.Limits(form=0))
+    options = " ".join(error.value.options)
+    assert "sx.CG()" in options
+    assert "sx.chan_preconditioner" in options and "sx.strang_preconditioner" in options
+    preconditioner = sx.chan_preconditioner(a.terms[0])
+    assert sx.compute(
+        sx.solve(a, jnp.ones(5), method=sx.CG(preconditioner=preconditioner)),
+        limits=sx.Limits(form=0),
+    ).ok
+
+
+@pytest.fixture(autouse=False)
+def precision():
+    with jax.enable_x64():
+        yield
+
+
+@pytest.mark.usefixtures("precision")
+@pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
+def test_public_circulant_column_respects_orientation(orientation):
+    column = np.array([4.0, 0.5 + 0.2j, -0.1j])
+    matrix = column[(np.arange(3)[:, None] - np.arange(3)) % 3]
+    if orientation in ("transpose", "adjoint"):
+        matrix = matrix.T
+    if orientation in ("conjugate", "adjoint"):
+        matrix = matrix.conj()
+    operator = sx.operators.Circulant(column, orientation=orientation)
+    np.testing.assert_array_equal(circulant_column(operator), matrix[:, 0])
+
+
+@pytest.mark.parametrize(*representative_cases(("kind", ["logdet", "inverse_trace"])))
+def test_circulant_shift_update_value_and_reverse_derivative_smoke(backend, kind):
+    test_circulant_shift_update_value_and_reverse_derivative(backend, kind)
+
+
+@pytest.mark.parametrize(*representative_cases(("kind,composition", SAMPLE_CASES)))
+def test_positive_samples_exact_covariance_and_derivatives_smoke(backend, kind, composition):
+    test_positive_samples_exact_covariance_and_derivatives(backend, kind, composition)
+
+
+@pytest.mark.parametrize(*representative_cases(("n", [8, 16])))
+def test_positive_scaled_inverse_uses_kronecker_diagonal_smoke(backend, n):
+    test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n)
+
+
+@pytest.mark.parametrize(*representative_cases(("offset", [-2, 0, 3])))
+def test_scaled_inverse_diagonal_offsets_and_derivative_smoke(offset):
+    test_scaled_inverse_diagonal_offsets_and_derivative(offset)
