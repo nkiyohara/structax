@@ -10,37 +10,39 @@ nav = [
   { "Get started" = "getting-started.md" },
   { "Examples" = [
     "examples/index.md",
-    { "Notebooks" = [
-      { "State-space Gaussian processes" = "examples/state-space-gp.md" },
-      { "Polar steps and Kronecker curvature" = "examples/structured-optimization.md" },
-      { "Stiff PDEs and exponential integrators" = "examples/stiff-pdes.md" },
-      { "Optimal transport and Bures–Wasserstein" = "examples/optimal-transport-bures.md" },
-      { "Dynamical systems and LQR" = "examples/dynamical-systems-lqr.md" },
-      { "Wavelets and randomized estimation" = "examples/wavelets-and-sketching.md" },
-      { "Partial traces and tensor unfoldings" = "examples/tensor-contractions.md" },
-    ] },
-    { "With your framework" = [
-      { "GP hyperparameters" = "examples/gp-hyperparameters.md" },
-      { "Second-order training" = "examples/second-order-training.md" },
-      { "Laplace uncertainty" = "examples/laplace-uncertainty.md" },
-      { "Implicit differentiation" = "examples/implicit-differentiation.md" },
-      { "State-space layers" = "examples/state-space-layers.md" },
-      { "Sparse matrices" = "examples/sparse-matrices.md" },
-      { "Lineax" = "examples/lineax.md" },
-    ] },
-    { "Statistics and ML" = [
+    { "Gaussian processes & state-space" = [
+      { "State-space GPs" = "examples/state-space-gp.md" },
       { "Gaussian processes" = "examples/gaussian-processes.md" },
       { "Gaussian models" = "examples/gaussian-models.md" },
       { "Kalman smoothing" = "examples/kalman-smoothing.md" },
-      { "Structured layers and determinants" = "examples/structured-layers.md" },
     ] },
-    { "Science and engineering" = [
+    { "Differential equations & dynamics" = [
+      { "Stiff PDEs" = "examples/stiff-pdes.md" },
       { "Poisson equation" = "examples/poisson.md" },
-      { "Deblurring" = "examples/deblurring.md" },
+      { "Dynamical systems & LQR" = "examples/dynamical-systems-lqr.md" },
+      { "Lyapunov & Gramians" = "examples/lyapunov.md" },
       { "Graphs" = "examples/graphs.md" },
+    ] },
+    { "Optimization, transport & ML" = [
+      { "Polar & Kronecker curvature" = "examples/structured-optimization.md" },
+      { "Optimal transport & Bures" = "examples/optimal-transport-bures.md" },
+      { "Structured layers" = "examples/structured-layers.md" },
+      { "Implicit differentiation" = "examples/implicit-differentiation.md" },
+    ] },
+    { "Signals, tensors & sketching" = [
+      { "Deblurring" = "examples/deblurring.md" },
       { "Signals" = "examples/signals.md" },
+      { "Wavelets & sketching" = "examples/wavelets-and-sketching.md" },
+      { "Tensor contractions" = "examples/tensor-contractions.md" },
       { "Tensor trains" = "examples/tensor-trains.md" },
-      { "Lyapunov and Gramians" = "examples/lyapunov.md" },
+    ] },
+    { "Framework integrations" = [
+      { "GP hyperparameters" = "examples/gp-hyperparameters.md" },
+      { "Second-order training" = "examples/second-order-training.md" },
+      { "Laplace uncertainty" = "examples/laplace-uncertainty.md" },
+      { "State-space layers" = "examples/state-space-layers.md" },
+      { "Sparse matrices" = "examples/sparse-matrices.md" },
+      { "Lineax" = "examples/lineax.md" },
     ] },
   ] },
   { "Guides" = [

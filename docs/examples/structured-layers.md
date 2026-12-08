@@ -318,7 +318,17 @@ def flow_jacobians(x, pixels, rng, M=16):
 
     W = rng.normal(size=(3, 3))
     conv = stx.kron(stx.identity(pixels), stx.dense(W))
-    parameters = {"u": u, "w": w, "slope": slope, "R1": R1, "R2": R2, "slopes": slopes, "W": W}
+    parameters = {
+        "u": u,
+        "w": w,
+        "slope": slope,
+        "Q1": Q1,
+        "R1": R1,
+        "R2": R2,
+        "c": c,
+        "slopes": slopes,
+        "W": W,
+    }
     return (planar, sylvester, conv), parameters
 
 
@@ -330,7 +340,28 @@ pixels = 64 * 64
 
 queries = tuple(stx.logabsdet(J) for J in (planar, sylvester, conv))
 small_core = stx.Limits(form=M * M)
-log_dets = [result.unwrap() for result in stx.compute(queries, limits=small_core)]
+
+
+@jax.jit
+def flow_log_dets(x_in):
+    slope = 1 - jnp.tanh(parameters["w"] @ x_in + 0.2) ** 2
+    slopes = 1 - jnp.tanh(parameters["R2"] @ parameters["Q1"].T @ x_in + parameters["c"]) ** 2
+    p_op = stx.identity(d) + stx.low_rank(
+        parameters["u"][:, None], (slope * parameters["w"])[:, None]
+    )
+    s_op = stx.identity(d) + stx.dense(parameters["Q1"] @ parameters["R1"]) @ stx.diag(
+        slopes
+    ) @ stx.dense(parameters["R2"] @ parameters["Q1"].T)
+    return tuple(
+        r.unwrap()
+        for r in stx.compute(
+            (stx.logabsdet(p_op), stx.logabsdet(s_op), stx.logabsdet(conv)),
+            limits=small_core,
+        )
+    )
+
+
+log_dets = list(flow_log_dets(x))
 print(stx.explain(queries[1], limits=small_core, brief=True))
 ```
 

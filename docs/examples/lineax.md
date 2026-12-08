@@ -35,7 +35,8 @@ Lineax ever forms the $2000 \times 2000$ matrix.
 **Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
 
 **You will use:** `stx.kron`,
-[`to_lineax` and `from_lineax`](../reference/interop.md#structax.interop.lineax),
+[`to_lineax`](../reference/interop.md#structax.interop.lineax.to_lineax) and
+[`from_lineax`](../reference/interop.md#structax.interop.lineax.from_lineax),
 `lx.linear_solve` with `lx.CG`, and `jax.grad` through either solve.
 
 ## A Kronecker covariance on a grid
