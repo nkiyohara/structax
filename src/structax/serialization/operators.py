@@ -13,10 +13,12 @@ from array_api_compat import is_jax_array, is_torch_array
 
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
+from ..fields import Structured
+from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
 from ..properties import Property
-from ..structures.sparse_direct import SparseOrdering
+from ..structures.sparse_direct import SparseAnalysis, SparseOrdering, SparseQRAnalysis
 
 _VERSION = 1
 
@@ -28,7 +30,16 @@ def _library_version():
 def _record_types():
     """Discover stored operator records after the public package loads its families."""
     import_module("structax")
-    records = {kind.__name__: kind for kind in (Property, MatrixFunction)}
+    records = {
+        kind.__name__: kind for kind in (Property, MatrixFunction, SparseAnalysis, SparseQRAnalysis)
+    }
+    for kind in Structured.__subclasses__():
+        if kind.__module__ == "structax.structures.hierarchical.operators" and kind.__name__ in {
+            "_ULVNode",
+            "_SymmetricNode",
+            "_InverseNode",
+        }:
+            records[kind.__name__] = kind
     pending = list(Operator.__subclasses__())
     seen = set()
     while pending:
@@ -37,9 +48,14 @@ def _record_types():
             continue
         seen.add(kind)
         pending.extend(kind.__subclasses__())
+        if kind.__module__ == "structax.structures.tensor_ops" and kind.__name__ in {
+            "_CPUnfold",
+            "_TuckerCore",
+        }:
+            records[kind.__name__.lstrip("_")] = kind
+            continue
         if (
             not kind.__module__.startswith("structax.")
-            or kind.__name__.startswith("_")
             or kind.shape is Operator.shape
             or not kind.serializable
         ):
@@ -86,6 +102,10 @@ def _encode(value, array=None, *, records=None):
     if isinstance(value, np.dtype):
         return {"dtype": value.str}
     if isinstance(value, Poly):
+        if array is not None:
+            # A retained factor has concrete dimensions. Symbolic size formulas
+            # describe the plan that produced it, not its stored data.
+            return int(value)
         return {"formula": str(value), "value": child(value.value)}
     if isinstance(value, Enum):
         if array is None or kind is SparseOrdering:
@@ -98,8 +118,13 @@ def _encode(value, array=None, *, records=None):
     if kind is dict:
         # Query dictionaries preserve the order in which queries were planned.
         return {"dict": [[child(key), child(part)] for key, part in value.items()]}
-    if records.get(kind.__name__) is kind:
-        return {"record": [kind.__name__, _record(value, child)]}
+    if isinstance(value, MatrixFunction) and BUILTIN_SCALAR_FUNCTIONS.get(value.name) is value:
+        return {"builtin_scalar": value.name}
+    name = kind.__name__
+    if name not in records:
+        name = name.lstrip("_")
+    if records.get(name) is kind:
+        return {"record": [name, _record(value, child)]}
     if array is None:
         if value is Ellipsis:
             return {"ellipsis": True}
@@ -151,6 +176,10 @@ def _decode(value, array, *, records=None):
         return {"tuple": tuple, "list": list, "frozenset": frozenset}[tag](map(child, data))
     if tag == "dict":
         return {child(key): child(part) for key, part in data}
+    if tag == "builtin_scalar":
+        if data not in BUILTIN_SCALAR_FUNCTIONS:
+            raise ValueError(f"Unknown built-in scalar function {data!r}")
+        return BUILTIN_SCALAR_FUNCTIONS[data]
     if tag == "record":
         name, parts = data
         kind = records.get(name)

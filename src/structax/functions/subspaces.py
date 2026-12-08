@@ -7,11 +7,13 @@ from typing import ClassVar
 from .. import checks, kernels
 from ..answers import Status
 from ..backends import working_dtype
+from ..fields import array_leaves
 from ..ir import check, guard, hold, verify
-from ..operators import Array, Operator, Orthonormal, dense
-from ..properties import isometry
+from ..operators import Array, Dense, Operator, Orthonormal, dense
+from ..properties import isometry, unitary
 from ..queries import Query, real_dtype, working_precision
-from ..rules.core import Pullback, derivative, reduction, tangent
+from ..rules import shapes
+from ..rules.core import Pullback, derivative, properties_of, reduction, tangent
 from .spectral import matrix_array
 
 _PROOF = "Structax.SymplecticAngles."
@@ -46,14 +48,14 @@ class PrincipalAngles(Query):
         return self.operator.shape[1:], real_dtype(self.operator)
 
 
-def principal_angles(U: Operator | Array, V: Operator | Array) -> Query:
+def principal_angles(u: Operator | Array, v: Operator | Array) -> Query:
     """Return the principal angles between column-orthonormal U and V.
 
     The result contains min(p, q) angles in [0, π/2]. Derivatives are defined
     for separated angles in the interior of that interval.
     """
-    u = U if isinstance(U, Operator) else dense(U)
-    v = V if isinstance(V, Operator) else dense(V)
+    u = u if isinstance(u, Operator) else dense(u)
+    v = v if isinstance(v, Operator) else dense(v)
     if u.shape[0] != v.shape[0]:
         raise ValueError("principal angle frames must have the same number of rows")
     wide, narrow = (u, v) if int(u.shape[1]) >= int(v.shape[1]) else (v, u)
@@ -68,14 +70,14 @@ def _frame_check(frame, entries):
     gram = entries.conj().T @ entries
     eye = kernels.eye(n=gram.shape[0], dtype=gram.dtype)
     tolerance = min(0.25, checks.tolerance(entries.shape[0], entries.dtype))
-    valid = (
-        kernels.all(kernels.isfinite(entries))
-        & kernels.all(kernels.isfinite(gram))
-        & kernels.all(kernels.abs(gram - eye) <= tolerance * kernels.maximum(1, kernels.abs(gram)))
+    finite = kernels.all(kernels.isfinite(entries))
+    valid = kernels.all(kernels.isfinite(gram)) & kernels.all(
+        kernels.abs(gram - eye) <= tolerance * kernels.maximum(1, kernels.abs(gram))
     )
+    valid = kernels.where(finite, valid, True)
     if isinstance(frame, Orthonormal) and frame.orientation in ("plain", "conjugate"):
-        return verify(isometry, frame, valid)
-    return check(valid, Status.VIOLATED)
+        return check(finite), verify(isometry, frame, valid)
+    return check(finite), check(valid, Status.VIOLATED)
 
 
 def _arcsin(x):
@@ -84,14 +86,67 @@ def _arcsin(x):
     return kernels.log(kernels.sqrt((1 - x) * (1 + x)) + 1j * x).imag
 
 
-@reduction(PrincipalAngles, proof=_PROOF + "principal_angles_complement", reference=_BJORCK_GOLUB)
-def frame_principal_angles(a: _Frames):
+def _stored(frame):
+    return isinstance(frame, (Dense, Orthonormal))
+
+
+def _frame_forms(a):
+    if int(a.wide.shape[1]) > int(a.wide.shape[0]):
+        return ()
+    return tuple(
+        shapes.Request(frame, shapes.dense) for frame in (a.wide, a.narrow) if not _stored(frame)
+    )
+
+
+def _full_frame(a):
+    for frame, other in ((a.wide, a.narrow), (a.narrow, a.wide)):
+        if frame.shape[0] == frame.shape[1] and unitary in properties_of(frame):
+            if _stored(other) or isometry in properties_of(other):
+                return True
+    return False
+
+
+def _needs_verification(frame):
+    return _stored(frame) or bool(array_leaves(frame))
+
+
+@reduction(
+    PrincipalAngles,
+    where=_full_frame,
+    forms=lambda a: tuple(
+        shapes.Request(frame, shapes.dense)
+        for frame in (a.wide, a.narrow)
+        if _needs_verification(frame) and not _stored(frame)
+    ),
+    proof=_PROOF + "principal_angles_complement",
+)
+def full_space_angles(a: _Frames, forms):
+    """Every column of an orthonormal frame belongs to the full space."""
+    formed = iter(forms)
+    statuses = []
+    for frame in (a.wide, a.narrow):
+        if _needs_verification(frame):
+            entries = _frame_matrix(frame if _stored(frame) else next(formed))
+            statuses.extend(_frame_check(frame, entries))
+    return guard(kernels.zeros(a.shape[1:], dtype=real_dtype(a)), *statuses)
+
+
+@reduction(
+    PrincipalAngles,
+    forms=_frame_forms,
+    proof=_PROOF + "principal_angles_complement",
+    reference=_BJORCK_GOLUB,
+)
+def frame_principal_angles(a: _Frames, forms):
     """Match descending overlap singular values with ascending residual singular values."""
     if int(a.wide.shape[1]) > int(a.wide.shape[0]):
         values = kernels.zeros(a.shape[1:], dtype=real_dtype(a))
         return guard(values, check(kernels.constant(value=False, dtype=bool), Status.VIOLATED))
-    u, v = _frame_matrix(a.wide), _frame_matrix(a.narrow)
-    statuses = (_frame_check(a.wide, u), _frame_check(a.narrow, v))
+    formed = iter(forms)
+    u, v = (
+        _frame_matrix(frame if _stored(frame) else next(formed)) for frame in (a.wide, a.narrow)
+    )
+    statuses = (*_frame_check(a.wide, u), *_frame_check(a.narrow, v))
     if not int(v.shape[1]):
         return guard(kernels.zeros((0,), dtype=real_dtype(a), like=v), *statuses)
 
@@ -158,8 +213,13 @@ def principal_angles_tangent(query: PrincipalAngles, value, d, *, held):
 def principal_angles_pullback(query: PrincipalAngles, value, cotangent, *, held):
     """Transpose the singular-value variation in the real inner product."""
     if not held:
-        return Pullback({})
+        return Pullback({}, lambda _: kernels.zeros((), dtype=value.dtype))
     return Pullback({}, lambda a: kernels.sum(cotangent * _angle_variation(value, held, a)))
 
 
-rules = (frame_principal_angles, principal_angles_tangent, principal_angles_pullback)
+rules = (
+    full_space_angles,
+    frame_principal_angles,
+    principal_angles_tangent,
+    principal_angles_pullback,
+)

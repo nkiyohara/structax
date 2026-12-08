@@ -5,7 +5,7 @@ from functools import partial
 import numpy as np
 
 from .. import kernels
-from ..operators import MatrixFunction, Operator, SingularValueMap, exp, log, polar, power, sqrt
+from ..operators import MatrixFunction, Operator, SingularValueMap, exp, log, power, sqrt
 from .matrix_functions import cos, cosh, scalar_function, sin, sinh, tanh
 from .matrix_functions.scalar import _map_nodes
 
@@ -39,4 +39,4 @@ def singular_nodes(a, nodes):
     return kernels.real(mapped), allowed & kernels.eq(kernels.imag(mapped), 0), finite
 
 
-__all__ = ["polar", "singular_value_function"]
+__all__ = ["singular_value_function"]

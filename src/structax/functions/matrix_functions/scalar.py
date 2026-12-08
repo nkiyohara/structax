@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import KW_ONLY, dataclass
 from math import factorial
 from math import log as scalar_log
+from types import MappingProxyType
 
 from ... import kernels
 from ...checks import tolerance as roundoff
@@ -165,6 +166,11 @@ inv_sqrt = scalar_function(
     lambda x: 1 / kernels.sqrt(x),
     derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
     domain="positive",
+)
+
+
+BUILTIN_SCALAR_FUNCTIONS = MappingProxyType(
+    {f.name: f for f in (sin, cos, sinh, cosh, tanh, inv_sqrt)}
 )
 
 

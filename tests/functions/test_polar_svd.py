@@ -59,7 +59,8 @@ def test_polar_and_procrustes(backend, shape):
         (1, (2, 2), stx.Status.UNRESOLVED),
         (1, (2, 1), stx.Status.VIOLATED),
         (2, (1, 0), stx.Status.VIOLATED),
-        (0, (2, 0), stx.Status.OK),
+        (0, (2, 0), stx.Status.VIOLATED),
+        (0, (0, 0), stx.Status.OK),
     ],
 )
 def test_polar_rank_contract(rank, s, status):
@@ -67,7 +68,7 @@ def test_polar_rank_contract(rank, s, status):
         op = stx.polar(stx.dense(np.diag(s).astype(float)), rank=rank)
         ans = stx.compute(op @ np.ones(2))
         assert ans.status == status
-        if rank == 0:
+        if status == stx.Status.OK:
             np.testing.assert_array_equal(ans.value, np.zeros(2))
         else:
             assert np.isnan(ans.value).all()
@@ -199,7 +200,7 @@ def test_jax_rectangular_differential(kind):
         else:
 
             def make(x):
-                op = stx.dense(x)
+                op = stx.dense(0 * x if kind == "zero" else x)
                 if kind in ("polar", "zero"):
                     return stx.polar(op, rank=0 if kind == "zero" else None)
                 return stx.singular_value_function(
@@ -278,9 +279,9 @@ def test_metric_equations(backend, side):
     a = _complex(31, (3, 5))
     c, d = _complex(32, (3, 3)), _complex(33, (5, 5))
     m, n = c.conj().T @ c + np.eye(3), d.conj().T @ d + np.eye(5)
-    left = stx.dense(backend(m)) if side != "right" else None
-    right = stx.dense(backend(n)) if side != "left" else None
-    q = stx.singular_triplets(stx.dense(backend(a)), 2, left_metric=left, right_metric=right)
+    left = stx.dense(backend(m), stx.positive_definite) if side != "right" else None
+    right = stx.dense(backend(n), stx.positive_definite) if side != "left" else None
+    q = stx.singular_triplets(stx.dense(backend(a)), k=2, left_metric=left, right_metric=right)
     u, s, v = map(np.asarray, stx.compute(q).unwrap())
     if left is None:
         m = np.eye(3)
@@ -315,7 +316,9 @@ def test_structured_metric_factors(kind, rule):
             m = np.kron(np.diag([1, 2]), np.diag([1, 2, 3]))
         n = np.diag(np.arange(4) + 2.0)
         query = stx.singular_triplets(
-            stx.dense(a), left_metric=metric, right_metric=stx.diag(np.diag(n))
+            stx.dense(a),
+            left_metric=stx.assume(metric, stx.positive_definite),
+            right_metric=stx.diag(np.diag(n), stx.positive_definite),
         )
         plan = stx.plan(query, limits=stx.Limits(form=0))
         assert rule in {r.name for r in plan.rules_used}
@@ -336,7 +339,10 @@ def test_metric_differentials(shape):
         m, n = metrics(x)
         return stx.compute(
             stx.singular_triplets(
-                stx.dense(x), 2, left_metric=stx.dense(m), right_metric=stx.dense(n)
+                stx.dense(x),
+                k=2,
+                left_metric=stx.dense(m, stx.positive_definite),
+                right_metric=stx.dense(n, stx.positive_definite),
             )
         ).value
 
@@ -351,8 +357,8 @@ def test_keyed_metric_triplets():
         a = np.eye(9, 6) * np.array([4.0, 2.0, 0.0, 0.0, 0.0, 0.0])
         query = stx.singular_triplets(
             stx.dense(a),
-            1,
-            left_metric=stx.diag(np.arange(9) + 1.0),
+            k=1,
+            left_metric=stx.diag(np.arange(9) + 1.0, stx.positive_definite),
             method=stx.RandomizedSVD(oversampling=1),
             key=np.asarray(7),
         )
@@ -366,8 +372,12 @@ def test_metric_contracts():
         a = stx.dense(np.eye(3, 2))
         with pytest.raises(ValueError, match="shape"):
             stx.singular_triplets(a, left_metric=stx.identity(2))
+        with pytest.raises(stx.PlanningError):
+            stx.compute(stx.singular_triplets(a, right_metric=stx.dense(np.eye(2))))
         for m in (np.diag([2.0, -1]), np.array([[2.0, 1.0], [0.0, 3.0]])):
-            answer = stx.compute(stx.singular_triplets(a, right_metric=stx.dense(m)))
+            answer = stx.compute(
+                stx.singular_triplets(a, right_metric=stx.dense(m, stx.positive_definite))
+            )
             assert answer.status == stx.Status.VIOLATED
 
 
@@ -385,7 +395,7 @@ def test_torch_real_pairing(kind):
             return stx.compute(stx.polar(op, rank=2) @ b).value
         if kind == "scalar":
             return stx.compute(stx.singular_value_function(op, stx.sin) @ b).value
-        metric = stx.dense(x.mH @ x + torch.eye(2))
+        metric = stx.dense(x.mH @ x + torch.eye(2), stx.positive_definite)
         return stx.compute(stx.singular_triplets(stx.dense(x), right_metric=metric)).value[1]
 
     with stx.use_backend("torch"):
@@ -397,3 +407,112 @@ def test_torch_real_pairing(kind):
         torch.testing.assert_close(
             torch.vdot(seed, dy).real, torch.vdot(grad.flatten(), da.flatten()).real
         )
+
+
+@pytest.mark.parametrize(
+    "column", [[2.0, 0.2, 0.04, 0.2], [2.0, 0.2, 0.0, 0.1], [0.0, 1.0, 2.0, 2.0, 1.0]]
+)
+def test_real_circulant_singular_vectors(backend, column):
+    c = stx.circulant(backend(np.array(column)))
+    u, s, v = map(np.asarray, stx.compute(stx.singular_triplets(c)).unwrap())
+    matrix = np.asarray(stx.to_dense(c))
+    np.testing.assert_allclose(s, np.linalg.svd(matrix, compute_uv=False), atol=1e-13)
+    np.testing.assert_allclose((u * s) @ v.T, matrix, atol=1e-13)
+    for basis in (u, v):
+        np.testing.assert_allclose(basis.T @ basis, np.eye(len(s)), atol=1e-13)
+
+
+@pytest.mark.parametrize("solver", [None, stx.GMRES(), stx.BiCGSTAB(), stx.LSMR()])
+def test_checked_singular_map_solves(backend, solver):
+    a = np.array([[1.0, 0.2], [0.1, 2.0]])
+    b = backend(np.array([1.0, 2.0]))
+    op = stx.dense(backend(a), stx.invertible)
+    for mapped, values in (
+        (stx.polar(op), np.ones_like),
+        (stx.singular_value_function(op, stx.sin), np.sin),
+    ):
+        query = stx.lstsq if isinstance(solver, stx.LSMR) else stx.solve
+        x = stx.compute(query(mapped, b, method=solver)).unwrap()
+        np.testing.assert_allclose(_reference(a, values) @ np.asarray(x), b, atol=1e-8)
+        if solver is None:
+            np.testing.assert_allclose(stx.compute(stx.lstsq(mapped, b)).unwrap(), x)
+
+
+def test_diagonal_singular_operations_without_formation(backend):
+    a = stx.diag(backend(np.array([-2.0, 0.1, 3.0])))
+    b = backend(np.ones(3))
+    strict = stx.Limits(form=0, column_loops=0)
+    for op, expected in (
+        (stx.polar(a), [-1, 1, 1]),
+        (stx.polar(a, rtol=0.1), [-1, 0, 1]),
+        (stx.singular_value_function(a, stx.sin), np.sin([-2.0, 0.1, 3.0])),
+    ):
+        np.testing.assert_allclose(stx.compute(op @ b, limits=strict).unwrap(), expected)
+    metric = stx.diag(backend(np.array([4.0, 2.0, 1.0])), stx.positive_definite)
+    u, s, v = stx.compute(stx.singular_triplets(a, left_metric=metric), limits=strict).unwrap()
+    np.testing.assert_allclose(s, [4.0, 3.0, 0.1 * np.sqrt(2.0)])
+    np.testing.assert_allclose(
+        np.asarray(u) * np.asarray(s), np.asarray(v) * np.array([-2.0, 0.1, 3.0])[:, None]
+    )
+
+
+@pytest.mark.parametrize("width", [1, 3])
+def test_rank_deficient_stored_gram_root(backend, width):
+    u = np.array([[1.0], [2.0]]) * np.ones((1, width))
+    gram = stx.assume(stx.low_rank(backend(u)), stx.positive_semidefinite)
+    root = np.asarray(stx.compute(stx.root(gram), limits=stx.Limits(form=4)).unwrap())
+    np.testing.assert_allclose(root @ root.T, u @ u.T)
+    assert root.shape == (2, 2)
+
+
+@pytest.mark.parametrize("name", ["jax", "torch"])
+@pytest.mark.parametrize("product", [True, False])
+def test_fixed_polar_in_composed_derivatives(name, product):
+    torch = pytest.importorskip("torch") if name == "torch" else None
+    array = torch.as_tensor if torch else jnp.asarray
+    matrix = np.array([[1.0, 0.2], [0.1, 2.0]])
+    expected = np.trace(_reference(matrix, np.ones_like)) if product else 2.0
+
+    def f(t):
+        varying = stx.diag(t * array(np.ones(2)))
+        op = fixed @ varying if product else fixed + varying
+        return stx.compute(stx.trace(op), limits=stx.Limits(form=16)).value
+
+    with stx.use_backend(name), jax.enable_x64():
+        fixed = stx.polar(stx.dense(array(matrix), stx.invertible))
+        point, direction = array(np.array(0.5)), array(np.array(1.0))
+        if torch:
+            reverse = torch.func.grad(f)(point)
+            _, forward = torch.func.jvp(f, (point,), (direction,))
+        else:
+            reverse = jax.jit(jax.grad(f))(point)
+            _, forward = jax.jvp(f, (point,), (direction,))
+        np.testing.assert_allclose(forward, expected, rtol=1e-7)
+        np.testing.assert_allclose(reverse, expected, rtol=1e-7)
+
+
+@pytest.mark.parametrize("name", ["jax", "torch"])
+def test_varying_nested_polar_derivative(name):
+    torch = pytest.importorskip("torch") if name == "torch" else None
+    array = torch.as_tensor if torch else jnp.asarray
+    a = np.array([[1.0, 0.2], [0.1, 2.0]])
+    change = np.array([[0.0, 1.0], [0.0, 0.0]])
+
+    def f(t):
+        varied = stx.dense(array(a) + t * array(change), stx.invertible)
+        return stx.compute(stx.trace(stx.polar(varied) + stx.identity(2))).value
+
+    with stx.use_backend(name), jax.enable_x64():
+        point, direction = array(np.array(0.5)), array(np.array(1.0))
+        if torch:
+            reverse = torch.func.grad(f)(point)
+            _, forward = torch.func.jvp(f, (point,), (direction,))
+        else:
+            reverse = jax.grad(f)(point)
+            _, forward = jax.jvp(f, (point,), (direction,))
+        # For a positive-determinant 2x2 matrix the polar trace is
+        # 2 tr(A) / hypot(tr(A), A[0,1] - A[1,0]).
+        delta = a[0, 1] + 0.5 - a[1, 0]
+        expected = -2 * np.trace(a) * delta / np.hypot(np.trace(a), delta) ** 3
+        np.testing.assert_allclose(forward, expected, rtol=1e-9)
+        np.testing.assert_allclose(reverse, expected, rtol=1e-9)

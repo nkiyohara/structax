@@ -1,6 +1,7 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
 from ..methods import Arnoldi, LanczosFunction, TaylorExp
+from ..operators import polar
 from . import compatible, matrix_functions, pencils, spectral, subspaces
 from .compatible import compatible_solve
 from .matrix_functions import (
@@ -19,7 +20,7 @@ from .matrix_functions import (
     taylor_exp_action,
 )
 from .pencils import generalized_schur, pencil_eigenpairs
-from .polar import polar, singular_value_function
+from .polar import singular_value_function
 from .spectral import (
     Eigenpairs,
     KrylovProjection,

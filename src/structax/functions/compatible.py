@@ -8,8 +8,8 @@ from ..answers import Status
 from ..backends import register_kinds, working_dtype
 from ..ir import ask, check, guard
 from ..methods import CG, GMRES, MINRES, Method, tolerance
-from ..operators import Array, Dense, Operator
-from ..properties import hermitian, positive_definite, positive_semidefinite
+from ..operators import Array, Dense, Diagonal, Operator
+from ..properties import Property, hermitian, positive_definite, positive_semidefinite
 from ..queries import (
     Apply,
     Query,
@@ -86,13 +86,17 @@ def apply_kernel_shift(a: _KernelShift, vector):
 
 @dataclass(frozen=True, repr=False, kw_only=True)
 class CompatibleSolve(Query):
+    """A Hermitian solve with a complete kernel basis and an orthogonal solution."""
+
     vector: Array
 
-    def result(self, properties):
+    def result(self, properties: frozenset[Property]):
         return self.vector.shape, working_precision(self.operator, self.vector)
 
 
-def compatible_solve(a: Operator, b, *, kernel: Operator, method=None) -> Query:
+def compatible_solve(
+    a: Operator, b: Array, *, kernel: Operator, method: Method | None = None
+) -> Query:
     """Solve Ax=b with Nᴴx=0, for Hermitian A with complete orthonormal kernel basis N.
 
     Hermiticity must be declared or inferred from structure. Compatibility
@@ -110,6 +114,39 @@ def compatible_solve(a: Operator, b, *, kernel: Operator, method=None) -> Query:
     if method is not None and not isinstance(method, (CG, MINRES, GMRES)):
         raise ValueError("compatible_solve supports CG, MINRES and GMRES")
     return CompatibleSolve(operator=_KernelShift(a, kernel), vector=b, method=method)
+
+
+@reduction(
+    CompatibleSolve,
+    when=hermitian,
+    where=lambda a: isinstance(a.coefficient, Diagonal),
+    proof="Structax.CompatibleQZ.full_rank",
+)
+def diagonal_kernel_solve(a: _KernelShift, vector):
+    """Divide on the nonzero diagonal and verify the dimension and supplied null frame."""
+    values = kernels.astype(ask(diagonal(a.coefficient)), dtype=working_precision(a))
+    nonzero = kernels.ne(values, 0)
+    dimension = kernels.sum(kernels.astype(nonzero, dtype="index"))
+    complete = kernels.eq(dimension, int(a.shape[0]) - int(a.kernel.shape[1]))
+    magnitude = kernels.abs(values)
+    cutoff = checks.tolerance(a.shape[0], values.dtype) * kernels.max(magnitude)
+    resolved = kernels.all(kernels.where(nonzero, magnitude > cutoff, True))
+    divisors = kernels.where(nonzero, values, 1)
+    if vector.ndim == 2:
+        nonzero, divisors = nonzero[:, None], divisors[:, None]
+    x = kernels.where(nonzero, vector / divisors, 0)
+    finite = kernels.all(kernels.isfinite(values))
+    symmetric = kernels.all(kernels.eq(values.imag, 0))
+    return _verify_solution(
+        a,
+        vector,
+        guard(
+            x,
+            check(complete & resolved & finite),
+            check(kernels.where(finite, symmetric, True), Status.VIOLATED),
+        ),
+        None,
+    )
 
 
 @reduction(
@@ -236,6 +273,7 @@ rules = (
     hermitian_kernel_shift,
     definite_kernel_shift,
     apply_kernel_shift,
+    diagonal_kernel_solve,
     resolved_kernel_solve,
     iterative_kernel_solve,
     compatible_tangent,

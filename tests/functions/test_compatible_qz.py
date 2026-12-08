@@ -264,3 +264,18 @@ def test_metric_hermitian_promise(backend):
     metric = stx.dense(arr(np.array([[1.0, 2.0], [0.0, 1.0]])), stx.positive_definite)
     a = stx.dense(arr(np.array([[3.0, 1.0], [0.0, 1.0]])))
     assert int(stx.compute(stx.eigenpairs(a, metric=metric, k=1)).status) == stx.Status.VIOLATED
+
+
+def test_diagonal_schur_and_compatible_solve_without_formation(backend):
+    _, array = backend
+    strict = stx.Limits(form=0, column_loops=0)
+    a = stx.diag(array(np.array([0.0, 2.0, -3.0])), stx.hermitian)
+    b = stx.diag(array(np.array([1.0, 0.0, 3.0])))
+    s, t, q, z = map(np.asarray, stx.compute(stx.generalized_schur(a, b), limits=strict).unwrap())
+    np.testing.assert_allclose(q @ s @ z.conj().T, np.diag([0.0, 2.0, -3.0]))
+    np.testing.assert_allclose(q @ t @ z.conj().T, np.diag([1.0, 0.0, 3.0]))
+    basis = stx.dense(array(np.eye(3)[:, :1].copy()))
+    solution = stx.compute(
+        stx.compatible_solve(a, array(np.array([0.0, 4.0, 6.0])), kernel=basis), limits=strict
+    )
+    np.testing.assert_allclose(solution.unwrap(), [0.0, 2.0, -2.0])

@@ -14,7 +14,6 @@ from importlib import import_module as _import_module
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _version
 
-from . import rules
 from .answers import Diagnostics, Result, Status, ok, status
 from .api import (
     Batch,
@@ -24,15 +23,13 @@ from .api import (
     calibrate_target,
     compute,
     cost,
+    default_rules,
     explain,
     factor,
     inspect,
     plan,
     to_dense,
     unwrap,
-)
-from .api import (
-    default_rules as default_rules,
 )
 from .backends import register_kinds, use_backend
 from .diagnostics import StructureReport, diagnose_structure
@@ -51,7 +48,7 @@ from .functions.matrix_functions import (
     tanh,
 )
 from .functions.pencils import generalized_schur, pencil_eigenpairs
-from .functions.polar import polar, singular_value_function
+from .functions.polar import singular_value_function
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .functions.subspaces import principal_angles
 from .limits import Limits, TargetProfile
@@ -122,6 +119,7 @@ from .operators import (
     orthonormal,
     permutation,
     pinv,
+    polar,
     positive,
     power,
     product,
@@ -130,6 +128,7 @@ from .operators import (
     sine,
     sparse,
     sqrt,
+    symplectic_form,
     toeplitz,
     triangular,
     tridiagonal_toeplitz,
@@ -198,7 +197,6 @@ from .rules.randnla import (
     nystrom_operator,
     randomized_svd_operator,
 )
-from .rules.symplectic import symplectic_form
 from .serialization import (
     load_operator,
     load_plan,
@@ -226,7 +224,7 @@ from .structures.semiseparable import (
     semiseparable_triangular,
     state_response,
 )
-from .structures.sketch import SparseSketch, sparse_sketch
+from .structures.sketch import sparse_sketch
 from .structures.sparse_direct import (
     analyze_sparse,
     analyze_sparse_qr,
@@ -245,7 +243,7 @@ from .structures.tensor_train import (
 )
 from .structures.tiled import convolve, tiled_kernel
 from .structures.toeplitz import bccb, bccb_preconditioner, block_circulant, block_toeplitz, bttb
-from .structures.wavelet import Wavelet, wavelet
+from .structures.wavelet import wavelet
 
 try:
     __version__ = _version("structax")
@@ -258,8 +256,6 @@ except _PackageNotFoundError:
 register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
-    "polar",
-    "singular_value_function",
     # Operators and builders
     "hankel",
     "loewner",
@@ -280,7 +276,6 @@ __all__ = [
     "axis_permutation",
     "select",
     "sparse",
-    "SparseSketch",
     "sparse_sketch",
     "static_sparse",
     "analyze_sparse",
@@ -301,16 +296,12 @@ __all__ = [
     "periodic_block_tridiagonal",
     "semiseparable",
     "semiseparable_triangular",
-    "state_response",
     "block_causal_ssm",
     "causal_ssm",
     "diagonal_low_rank",
     "compact_wy_transitions",
     "householder_transitions",
     "lti_ssm",
-    "bilinear_step",
-    "zoh_step",
-    "van_loan_step",
     "hodlr",
     "hss",
     "hodlr_compress",
@@ -324,6 +315,8 @@ __all__ = [
     "block",
     "block_diag",
     "circulant",
+    "polar",
+    "singular_value_function",
     "exp",
     "log",
     "power",
@@ -338,7 +331,6 @@ __all__ = [
     "fourier",
     "sine",
     "cosine",
-    "Wavelet",
     "wavelet",
     "reflective_tridiagonal",
     "tridiagonal_toeplitz",
@@ -390,7 +382,12 @@ __all__ = [
     "positive_diagonal",
     "positive_semidefinite",
     "positive_definite",
+    # State discretization
+    "bilinear_step",
+    "zoh_step",
+    "van_loan_step",
     # Queries
+    "state_response",
     "Query",
     "entries",
     "cond",
@@ -489,7 +486,7 @@ __all__ = [
     "Limits",
     "TargetProfile",
     "Rules",
-    "rules",
+    "default_rules",
     "StructaxError",
     "NumericalError",
     "PlanningError",

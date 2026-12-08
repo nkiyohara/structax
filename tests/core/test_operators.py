@@ -367,9 +367,9 @@ def test_slots_facts_and_shapes():
     assert same(shapes.eigen.parts(spectral)[0], basis)
     assert same(shapes.congruence.parts(spectral)[1], diagonal)
     a = stx.dense(values, stx.positive_definite)
-    assert stx.hermitian in infer(a, stx.rules.default_rules)
-    assert stx.positive_definite in infer(a + a, stx.rules.default_rules)
-    assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.rules.default_rules)
+    assert stx.hermitian in infer(a, stx.default_rules)
+    assert stx.positive_definite in infer(a + a, stx.default_rules)
+    assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.default_rules)
     b = np.ones(2)
     structure, arrays = split({"quantities": [stx.apply(root, b), stx.slogdet(root)]})
     assert len(slots(structure)) == len(arrays) == 2
@@ -482,9 +482,7 @@ def test_shared_complex_pencils_preserve_term_order_on_each_axis():
     weights = (1.5, -0.25)
     expression = weights[0] * stx.kron(a, b) + weights[1] * stx.kron(b, a)
     eye = Value((4, 4), first.dtype)
-    with Builder(
-        (*specs, eye), properties=lambda op: infer(op, stx.rules.default_rules)
-    ) as builder:
+    with Builder((*specs, eye), properties=lambda op: infer(op, stx.default_rules)) as builder:
         requests = factorizations.separate_axes.forms(expression)
         forms = tuple(factorizations.pencil.body(req.operators, req.operators) for req in requests)
         factored = factorizations.separate_axes.body(expression, forms)
@@ -517,9 +515,7 @@ def test_partial_separation_preserves_tensor_order_on_equal_sized_axes(axis):
     symbols = tuple(Value(v.shape, v.dtype) for v in arrays)
     rhs = np.arange(1, 9, dtype=np.float64).reshape(8, 1)
     vector = Value(rhs.shape, rhs.dtype)
-    with Builder(
-        (*symbols, vector), properties=lambda op: infer(op, stx.rules.default_rules)
-    ) as ir:
+    with Builder((*symbols, vector), properties=lambda op: infer(op, stx.default_rules)) as ir:
         operator = join(structure, symbols)
         rule = factorizations.separate_one_axis
         requests = rule.forms(operator)[axis]
@@ -594,7 +590,7 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
         return basis @ stx.diag(d).H @ basis.H
 
     blocks = stx.direct_sum(block, bases, entries)
-    with Builder(properties=lambda op: infer(op, stx.rules.default_rules)):
+    with Builder(properties=lambda op: infer(op, stx.default_rules)):
         form = stack_form.body(blocks, (blocks,), requests=stack_form.forms(blocks, shape=shape))
         assert shape.parts(form) is not None
     expected = bases
@@ -607,7 +603,7 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
 
 def test_stack_eigen_form_of_identities_has_no_array_inputs():
     blocks = stx.direct_sum(lambda _: stx.identity(2), np.empty((3, 0)))
-    with Builder(properties=lambda op: infer(op, stx.rules.default_rules)):
+    with Builder(properties=lambda op: infer(op, stx.default_rules)):
         requests = stack_form.forms(blocks, shape=shapes.eigen)
         form = stack_form.body(blocks, (blocks,), requests=requests)
     assert same(form, stx.identity(6))
@@ -629,8 +625,8 @@ def test_block_actions_and_low_rank_recognition():
     assert unit_block(lower.H) == "upper"
     original = stx.identity(3, dtype=a.dtype)
     update = stx.low_rank(a)
-    assert stx.positive_semidefinite in infer(update, stx.rules.default_rules)
-    assert stx.positive_definite in infer(original + update, stx.rules.default_rules)
+    assert stx.positive_semidefinite in infer(update, stx.default_rules)
+    assert stx.positive_definite in infer(original + update, stx.default_rules)
     _, left, middle, right = lowrank_split(original + update, 1)
     assert same(left, right)
     assert middle.shape == (2, 2)
@@ -910,19 +906,19 @@ def test_psd_congruence_distinguishes_complex_transposes_and_adjoints():
     middle = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
     real = np.arange(6.0).reshape(3, 2)
     for x in (stx.dense(real), stx.dense(real + 1j)):
-        assert stx.positive_semidefinite in infer(x @ middle @ x.H, stx.rules.default_rules)
-        facts = infer(x @ middle @ x.T, stx.rules.default_rules)
+        assert stx.positive_semidefinite in infer(x @ middle @ x.H, stx.default_rules)
+        facts = infer(x @ middle @ x.T, stx.default_rules)
         assert (stx.positive_semidefinite in facts) == (x.dtype.kind != "c")
 
 
 def test_only_positive_literal_weights_infer_definiteness_of_a_sum():
     part = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
     positive = stx.identity(2)
-    semidefinite = infer(0.5 * part + 2 * part, stx.rules.default_rules)
+    semidefinite = infer(0.5 * part + 2 * part, stx.default_rules)
     assert stx.positive_semidefinite in semidefinite and stx.positive_definite not in semidefinite
-    assert stx.positive_definite in infer(part + 0.5 * positive, stx.rules.default_rules)
+    assert stx.positive_definite in infer(part + 0.5 * positive, stx.default_rules)
     for weight in (-0.5, 1j, np.array(0.5)):
-        facts = infer(part + weight * positive, stx.rules.default_rules)
+        facts = infer(part + weight * positive, stx.default_rules)
         assert stx.positive_semidefinite not in facts and stx.positive_definite not in facts
 
 
@@ -1364,7 +1360,7 @@ def test_bound_availability_for_every_operator_kind():
         stx.sine(3),
         stx.cosine(3),
         stx.wavelet(4),
-        stx.sparse_sketch(3, 4, key=1),
+        stx.sparse_sketch((3, 4), key=1),
         stx.symplectic_form(2),
         stx.polar(a),
         stx.cp_unfold((np.ones((2, 2)), np.ones((3, 2))), rows=0),

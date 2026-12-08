@@ -427,13 +427,13 @@ def test_shared_scans_do_not_import_semiseparable():
     }
 
 
-def test_rules_define_no_leaf_or_query_subclasses():
+def test_rules_define_no_operator_or_query_subclasses():
     from importlib import import_module
 
     for module in _structax_modules():
         if module.startswith("structax.rules."):
             import_module(module)
-    from structax.operators import Leaf
+    from structax.operators import Operator
     from structax.queries import Query
 
     def subclasses(base):
@@ -443,7 +443,7 @@ def test_rules_define_no_leaf_or_query_subclasses():
 
     assert not [
         cls
-        for base in (Leaf, Query)
+        for base in (Operator, Query)
         for cls in subclasses(base)
         if cls.__module__.startswith("structax.rules.")
     ]

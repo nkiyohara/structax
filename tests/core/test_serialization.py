@@ -114,7 +114,7 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
     )
     rhs = np.arange(1.0, 6.0)
     limits = stx.Limits(form=0)
-    rules = stx.rules.default_rules.without("banded_lu")
+    rules = stx.default_rules.without("banded_lu")
     path = tmp_path / "qr.npz"
     with use_backend("numpy"):
         operator = stx.banded(bands, (-2, 0, 1))
@@ -346,11 +346,12 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert TiledKernel.__dict__["serializable"] is False
     concrete = set(concrete_kinds(stx.Operator))
     assert {kind for kind in concrete if not kind.serializable} == {Linear, TiledKernel}
-    assert set(_record_types().values()) == {
-        stx.Property,
-        stx.operators.MatrixFunction,
-        *(kind for kind in concrete if kind.serializable),
+    public_operators = {
+        kind
+        for kind in _record_types().values()
+        if issubclass(kind, stx.Operator) and not kind.__name__.startswith("_")
     }
+    assert public_operators == {kind for kind in concrete if kind.serializable}
 
 
 def test_new_operator_record_is_discovered_without_registration(tmp_path, monkeypatch):
@@ -425,3 +426,46 @@ def test_plan_compile_jax_and_numpy():
         res = compiled(q)
         assert res.ok
         np.testing.assert_allclose(res.value, np.linalg.solve(a_np, b_np))
+
+
+@pytest.mark.parametrize("target", ["numpy", "jax", "torch"])
+def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
+    path = tmp_path / "factor.npz"
+    strict = stx.Limits(form=0, column_loops=0)
+    with use_backend("numpy"):
+        a = stx.static_sparse(np.array([2.0, 3.0]), (0, 1), (0, 1), (2, 2))
+        h = stx.hss(
+            (2 * np.eye(2), 3 * np.eye(2)),
+            (np.ones((2, 1)),) * 2,
+            b_generators=((np.array([[0.1]]),),),
+        )
+        cases = (
+            stx.factor(a, stx.lstsq, limits=strict),
+            stx.factor(h, stx.solve, limits=strict),
+            stx.factor(stx.assume(h, stx.positive_definite), limits=strict),
+            stx.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), rows=(0,)),
+            stx.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), rows=(0,)),
+        )
+    with jax.enable_x64():
+        for op in cases:
+            with use_backend("numpy"):
+                save_operator(op, path)
+                expected = stx.to_dense(op)
+            with use_backend(target):
+                restored = load_operator(path, backend=target)
+                assert type(restored) is type(op)
+                np.testing.assert_allclose(stx.to_dense(restored), expected)
+
+
+@pytest.mark.parametrize("fn", [stx.sin, stx.cos, stx.sinh, stx.cosh, stx.tanh, stx.inv_sqrt])
+def test_builtin_function_identity_roundtrip(tmp_path, fn):
+    with use_backend("numpy"):
+        a = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+        path = tmp_path / "scalar.npz"
+        for op in (fn(a), stx.singular_value_function(a, fn)):
+            save_operator(op, path)
+            restored = load_operator(path, backend="numpy")
+            assert restored.function is fn
+            np.testing.assert_allclose(stx.to_dense(restored), stx.to_dense(op))
+        with pytest.raises(stx.Unsupported, match="Cannot checkpoint"):
+            save_operator(stx.scalar_function(fn.name, lambda x: x)(a), path)

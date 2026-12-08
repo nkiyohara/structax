@@ -54,12 +54,12 @@ def test_spectral_queries_share_the_same_default_end():
 
 
 def test_every_rule_states_its_mathematics():
-    for rule in stx.rules.default_rules:
+    for rule in stx.default_rules:
         assert rule.statement, rule.name
 
 
 def test_rule_names_are_unique():
-    names = Counter(rule.name for rule in stx.rules.default_rules)
+    names = Counter(rule.name for rule in stx.default_rules)
     assert [name for name, count in names.items() if count > 1] == []
 
 
@@ -68,7 +68,7 @@ def test_exact_rules_name_a_proof():
     identity: a plan's correctness rests on them."""
     unproved = [
         rule.name
-        for rule in stx.rules.default_rules
+        for rule in stx.default_rules
         if (rule.kind in ("rewrite", "factorization") or rule.method is stx.Method)
         and rule.proof is None
     ]
@@ -76,17 +76,17 @@ def test_exact_rules_name_a_proof():
 
 
 def test_published_methods_are_credited():
-    for rule in stx.rules.default_rules:
+    for rule in stx.default_rules:
         if rule.method not in (None, stx.Method):
             assert rule.reference, rule.name
 
 
 def test_rules_and_signatures_have_readable_repr():
-    rule = next(iter(stx.rules.default_rules))
+    rule = next(iter(stx.default_rules))
     assert repr(rule) == f"Rule({rule.kind!r}, {rule.name!r})"
     assert repr(stx.rules.Rules((rule,))) == "Rules(1 rule)"
-    expected = f"Rules({len(stx.rules.default_rules.rules)} rules)"
-    assert repr(stx.rules.default_rules) == expected
+    expected = f"Rules({len(stx.default_rules.rules)} rules)"
+    assert repr(stx.default_rules) == expected
     assert str(inspect.signature(stx.compute).parameters["rules"]).endswith(f"= {expected}")
 
 
@@ -136,3 +136,13 @@ def test_selected_public_names_are_exported():
     ):
         assert hasattr(stx, name), name
         assert name in stx.__all__, name
+
+
+def test_public_builders_and_default_registry():
+    assert "default_rules" in stx.__all__ and "rules" not in stx.__all__
+    assert not hasattr(stx, "Wavelet") and not hasattr(stx, "SparseSketch")
+    assert (
+        inspect.signature(stx.singular_triplets).parameters["k"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert stx.polar.__module__ == stx.symplectic_form.__module__ == "structax.operators.builders"

@@ -260,9 +260,6 @@ def weight_dtype(weight):
     return canonical_dtype(weight)
 
 
-_weight_dtype = weight_dtype
-
-
 def weight_value(weight, dtype):
     """Resolve a scalar weight in the surrounding expression's arithmetic dtype."""
     if isinstance(weight, PositiveScalar):

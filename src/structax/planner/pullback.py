@@ -24,6 +24,7 @@ from ..errors import Unsupported
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.trace import project, variation
 from ..rules import infer
+from ..rules.polar_wy import linearize_nested_singular_maps
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
@@ -89,6 +90,7 @@ class Reverse:
         moving = {
             v: point if differentiable(v) else v for v, point in zip(original, varied, strict=True)
         }
+        primal_slots = {point: v for v, point in moving.items() if v is not point}
         builder = Builder(
             inputs,
             properties=lambda op: infer(op, self.rules),
@@ -107,6 +109,7 @@ class Reverse:
                 query = make_query(goal, actuals)
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving[v] for v in actuals))
+                variable = linearize_nested_singular_maps(variable, primal_slots)
                 recomputed = ()
                 if not rule.holds_forms:
                     fixed = query

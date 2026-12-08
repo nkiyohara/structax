@@ -337,3 +337,19 @@ def test_original_solve_promise_and_incoming_status():
         original = stx.dense(np.eye(2))
         stale = Factored(original, original, np.array(int(stx.Status.VIOLATED), dtype=np.int32))
         assert _compute(stx.logabsdet(stx.exp(stale))).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.parametrize("shift", [6.0, 10.0])
+def test_shifted_hermitian_exponential_backward_error(backend, shift):
+    with _backend(backend) as array:
+        a = stx.dense(array(np.array([[shift, 0.2], [0.2, shift]])), stx.positive_definite)
+        traced = stx.partial_trace(
+            stx.kron(a, stx.diag(array(np.array([0.4, 0.6])))), shape=(2, 2), axes=1
+        )
+        b = array(np.array([1.0, 2.0]))
+        result = stx.compute(stx.solve(stx.exp(traced), b), limits=stx.Limits(form=16))
+        x = np.asarray(result.unwrap())
+        small = np.array([[np.cosh(0.2), np.sinh(0.2)], [np.sinh(0.2), np.cosh(0.2)]])
+        np.testing.assert_allclose(np.exp(shift) * small @ x, b, rtol=1e-14)
+        assert result.diagnostics.backward_error < 1e-14

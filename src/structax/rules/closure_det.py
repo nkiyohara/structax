@@ -10,7 +10,9 @@ import numpy as np
 from .. import kernels
 from ..answers import Status
 from ..errors import Unsupported
+from ..fields import array_leaves
 from ..ir import ask, check, guard, verify
+from ..kernels.semisep_mimo import mimo_block_slogdet
 from ..operators import (
     Applied,
     Block,
@@ -20,6 +22,7 @@ from ..operators import (
     Identity,
     Inverse,
     Kronecker,
+    Leaf,
     Operator,
     Orthonormal,
     Permutation,
@@ -79,6 +82,22 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     matrix = Dense(a.matrix, orientation=a.orientation)
     phase, _ = ask(slogdet(matrix))
     return phase, kernels.constant(value=0, dtype=logdet(a).result(frozenset())[1])
+
+
+@reduction(
+    SLogDet,
+    when=unitary,
+    where=lambda a: not isinstance(a, Identity) and not array_leaves(a),
+    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    proof="Structax.Closure.logabsdet_unitary",
+)
+def slogdet_unitary_form(a: Leaf, forms):
+    """Read the phase of a storage-free unitary transform from its budgeted dense form."""
+    stored = forms[0]
+    entries = kernels.astype(stored.oriented(stored.matrix), dtype=working_precision(a))
+    phase, _, finite = mimo_block_slogdet(entries)
+    zero = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    return guard(phase, check(finite)), zero
 
 
 @reduction(SLogDet, proof="Structax.Closure.det_mul")
@@ -454,6 +473,7 @@ rules = (
     slogdet_inverse,
     slogdet_leaf,
     slogdet_orthonormal,
+    slogdet_unitary_form,
     slogdet_congruent,
     logabsdet_unitary,
     logabsdet_product,
