@@ -1,6 +1,9 @@
 module
 
 public import Structax.Semiseparable
+public import Structax.PolarWY
+public import Structax.Derivatives
+public import Mathlib.LinearAlgebra.Matrix.Kronecker
 public import Mathlib.LinearAlgebra.Matrix.Block
 public import Mathlib.LinearAlgebra.Matrix.SchurComplement
 
@@ -106,5 +109,78 @@ theorem block_inverse_diagonal [DecidableEq n] [DecidableEq p]
 theorem block_logdet {ι : Type*} [Fintype ι] (d : ι → ℝ) (h : ∀ i, 0 < d i) :
     Real.log (∏ i, d i) = ∑ i, Real.log (d i) :=
   Real.log_prod (fun i _ ↦ (h i).ne')
+
+omit [Fintype q] in
+/-- A diagonal-minus-low-rank transition acts through its narrow update coordinates. -/
+theorem structured_transition [DecidableEq r]
+    (w : r → R) (U : Matrix r p R) (V : Matrix p r R) (s : Matrix r q R) :
+    (Matrix.diagonal w - U * V) * s = Matrix.diagonal w * s - U * (V * s) := by
+  simp [Matrix.sub_mul, Matrix.mul_assoc]
+
+omit [Fintype q] in
+/-- Eliminating the unit-triangular update coordinates gives the compact chunk action.
+The diagonal propagation need not be invertible or positive. -/
+theorem ut_chunk_transition [DecidableEq p]
+    (D : Matrix r r R) (U : Matrix r p R) (V : Matrix p r R)
+    (T E : Matrix p p R) (hT : T * E = 1) (s : Matrix r q R)
+    (b : Matrix p q R) :
+    let z := E * (V * s + b)
+    T * z = V * s + b ∧
+      D * s - U * z = (D - U * E * V) * s - U * E * b := by
+  dsimp only
+  constructor
+  · rw [← Matrix.mul_assoc, hT, Matrix.one_mul]
+  · simp only [Matrix.mul_add, Matrix.sub_mul, Matrix.mul_assoc]
+    abel
+
+/-- Appending a Householder factor uses the existing compact WY identity. -/
+theorem householder_recurrence {𝕜 : Type*} [RCLike 𝕜]
+    [DecidableEq r] [DecidableEq p] [DecidableEq q]
+    (U : Matrix r p 𝕜) (V : Matrix p r 𝕜) (T M : Matrix p p 𝕜)
+    (u : Matrix r q 𝕜) (v : Matrix q r 𝕜) (hT : T * M = 1) :
+    let next := Matrix.fromBlocks T (-(T * (V * u))) 0 1
+    (1 - U * T * V) * (1 - u * v) =
+      1 - Matrix.fromCols U u * next * Matrix.fromRows V v ∧
+    next * Matrix.fromBlocks M (V * u) 0 1 = 1 :=
+  Structax.PolarWY.wy_append U V T M u v hT
+
+/-- Tensor generator pairings are products of the original pairings. -/
+theorem hadamard_generators (u v : r → R) (s t : p → R) :
+    (fun i : r × p ↦ u i.1 * s i.2) ⬝ᵥ (fun i : r × p ↦ v i.1 * t i.2) =
+      (u ⬝ᵥ v) * (s ⬝ᵥ t) := by
+  simp only [dotProduct, Fintype.sum_prod_type]
+  rw [Finset.sum_mul]
+  simp only [Finset.mul_sum]
+  apply Finset.sum_congr rfl
+  intro i _
+  apply Finset.sum_congr rfl
+  intro j _
+  ring
+
+/-- Tensor transition products preserve the separate generator products. -/
+theorem hadamard_transitions (A B : Matrix r r R) (C D : Matrix p p R) :
+    Matrix.kronecker (A * B) (C * D) =
+      Matrix.kronecker A C * Matrix.kronecker B D :=
+  Matrix.mul_kronecker_mul A B C D
+
+omit [Fintype p] [Fintype q] in
+/-- Concatenating skipped intervals contracts their transition products exactly. -/
+theorem subsequence_contraction [DecidableEq r]
+    (earlier later : List (Matrix r r R)) (u : Matrix q r R) (v : Matrix r p R) :
+    u * (later ++ earlier).prod * v = u * later.prod * earlier.prod * v := by
+  simp only [List.prod_append, Matrix.mul_assoc]
+
+/-- Positive scalar Schur pivots determine the logarithmic determinant. -/
+theorem logdet_pivots [DecidableEq n] (A : Matrix n n ℝ) (d : n → ℝ)
+    (hdet : A.det = ∏ i, d i) (hpos : ∀ i, 0 < d i) :
+    Real.log A.det = ∑ i, Real.log (d i) := by
+  rw [hdet]
+  exact Real.log_prod (fun i _ ↦ (hpos i).ne')
+
+/-- The selected-inverse pairing for logdet is Jacobi's exact differential. -/
+theorem logdet_derivative [DecidableEq n] (A H : Matrix n n ℂ)
+    (hreal : A.det.im = 0) (hpos : 0 < A.det.re) :
+    HasDerivAt (fun t : ℝ ↦ Real.log (A + t • H).det.re) (A⁻¹ * H).trace.re 0 :=
+  Structax.Derivatives.logdet A H hreal hpos
 
 end Structax.SemiseparableMIMO

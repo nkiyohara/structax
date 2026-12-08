@@ -84,3 +84,22 @@ def mimo_block_slogdet(matrix):
 )
 def semisep_matrix_exponential(matrix):
     """The matrix exponential, including singular and complex matrices."""
+
+
+@kernel(
+    result=lambda d, u, v, w, left, right, rhs, **_: ((rhs.shape, rhs.dtype), ((), "bool")),
+    flops=lambda d, u, v, w, left, right, rhs, chunk_size=1, inverse=False: (
+        24 * u.shape[0] * chunk_size * u.shape[1] * (left.shape[2] + 1) ** 2
+        + 16 * prod(rhs.shape) * u.shape[1] * (left.shape[2] + 1)
+        + 8 * u.shape[0] * chunk_size**2 * (left.shape[2] + 1) ** 3
+    ),
+    memory=lambda d, u, v, w, left, right, rhs, chunk_size=1, **_: (
+        16 * prod(u.shape) * chunk_size * (left.shape[2] + 1) ** 2 + 8 * prod(rhs.shape)
+    ),
+)
+def semisep_structured_action(d, u, v, w, left, right, rhs, *, chunk_size=1, inverse=False):
+    """Compact UT elimination for diagonal-minus-low-rank state transitions.
+
+    The unit lower triangle has chunk_size * update_rank coordinates.
+    No state-by-state matrix is allocated or multiplied.
+    """

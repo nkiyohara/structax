@@ -4,16 +4,18 @@ from typing import Any
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...ir import ask, guard, verify
+from ...ir import ask, guard, hold, verify
 from ...operators import (
     Array,
     Banded,
     Dense,
     Diagonal,
+    Hadamard,
     Identity,
     Inverse,
     Operator,
     Product,
+    Selection,
     Sum,
     diag,
     identity,
@@ -23,9 +25,20 @@ from ...operators import (
 from ...properties import hermitian, positive_definite
 from ...queries import Apply, Diag, LogAbsDet, LogDet, Query, SLogDet, Trace, logabsdet, slogdet
 from ...rules import shapes
-from ...rules.core import fact, factorization, properties_of, reduction, rewrite
+from ...rules.core import (
+    Pullback,
+    derivative,
+    fact,
+    factorization,
+    properties_of,
+    reduction,
+    rewrite,
+)
+from ...rules.derivatives import logdet_pullback
 from ...rules.forwarding import forward_query
+from ...rules.polar_wy import WY
 from .algorithms import (
+    DiagonalLowRank,
     _cast,
     _diagonal,
     _diagonal_steps,
@@ -713,7 +726,11 @@ rules += (
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: _is_triangle_inverse(a) and not _has_chunks(a.operand),
+    where=lambda a: (
+        _is_triangle_inverse(a)
+        and not _has_chunks(a.operand)
+        and not isinstance(a.operand.transitions, DiagonalLowRank)
+    ),
     proof="Structax.SemiseparableMIMO.inverse_recurrence",
 )
 def solve_semiseparable_parallel(a: Inverse, vector: Array) -> Array:
@@ -750,3 +767,177 @@ rules += (logdet_block_semiseparable,)
 
 
 rules += (factor_semiseparable_general, solve_semiseparable_qr, slogdet_semiseparable_qr)
+
+
+@reduction(
+    Apply,
+    batchable=False,
+    where=lambda a: (
+        isinstance(a.transitions, DiagonalLowRank)
+        or isinstance(getattr(a, "upper_transitions", None), DiagonalLowRank)
+    ),
+    proof="Structax.SemiseparableMIMO.ut_chunk_transition",
+    reference=WY,
+)
+def apply_semiseparable_structured(
+    a: Semiseparable | SemiseparableTriangular, vector: Array
+) -> Array:
+    """Apply diagonal-minus-low-rank transitions by compact block elimination."""
+    return a.matvec(vector)
+
+
+rules += (apply_semiseparable_structured,)
+
+
+def _kronecker_rows(left, right):
+    return k.reshape(
+        left[:, :, None] * right[:, None, :],
+        shape=(left.shape[0], left.shape[1] * right.shape[1]),
+    )
+
+
+def _hadamard_sides(left, right, n, dtype):
+    from .algorithms import _full_steps
+
+    u, v, t = left
+    p, q, z = right
+    if _diagonal_steps(t) and _diagonal_steps(z):
+        t = k.ones((max(0, n - 1), u.shape[1]), dtype=dtype, like=u) if t is None else t
+        z = k.ones((max(0, n - 1), p.shape[1]), dtype=dtype, like=p) if z is None else z
+        steps = _kronecker_rows(t, z)
+    else:
+        t = _full_steps(t, n, u.shape[1], u, dtype)
+        z = _full_steps(z, n, p.shape[1], p, dtype)
+        rank = u.shape[1] * p.shape[1]
+        steps = k.reshape(
+            t[:, :, None, :, None] * z[:, None, :, None, :],
+            shape=(max(0, n - 1), rank, rank),
+        )
+    return _kronecker_rows(u, p), _kronecker_rows(v, q), steps
+
+
+def _semiseparable_hadamard(a):
+    return isinstance(a.left, Semiseparable) and isinstance(a.right, Semiseparable)
+
+
+@rewrite(where=_semiseparable_hadamard, proof="Structax.SemiseparableMIMO.hadamard_generators")
+def hadamard_semiseparable(a: Hadamard):
+    """Kronecker generator spaces multiply corresponding matrix entries."""
+    left, right = a.left, a.right
+    sides = [x._sides()[::-1] if _transposed(x) else x._sides() for x in (left, right)]
+    lower, upper = (_hadamard_sides(x, y, a.shape[0], a.dtype) for x, y in zip(*sides, strict=True))
+    yield Semiseparable(
+        _diagonal(left) * _diagonal(right), *lower, *upper, properties=properties_of(a)
+    )
+
+
+def _selected_semiseparable(a):
+    if len(a.factors) != 3:
+        return False
+    left, middle, right = a.factors
+    return (
+        isinstance(left, Selection)
+        and isinstance(right, Selection)
+        and isinstance(middle, Semiseparable)
+        and left.distinct
+        and left.orientation in ("plain", "conjugate")
+        and right.orientation in ("transpose", "adjoint")
+        and left.same_picks(right)
+    )
+
+
+@rewrite(where=_selected_semiseparable, proof="Structax.SemiseparableMIMO.subsequence_contraction")
+def select_semiseparable(a: Product):
+    """Contract transition intervals between strictly ascending selected coordinates."""
+    from ...answers import Status
+    from ...ir import check
+    from .algorithms import contract_subsequence
+
+    selection, source, _ = a.factors
+    indices = selection.checked_indices()
+    valid = check(k.all(indices[1:] > indices[:-1]), otherwise=Status.VIOLATED)
+    sides = source._sides()[::-1] if _transposed(source) else source._sides()
+    contracted = []
+    for reverse, (u, v, t) in enumerate(sides):
+        contracted.append(
+            (
+                guard(k.gather(u, indices), valid),
+                k.gather(v, indices),
+                contract_subsequence(
+                    t, indices, source.shape[0], u.shape[1], u, source.dtype, reverse=bool(reverse)
+                ),
+            )
+        )
+    yield Semiseparable(
+        guard(k.gather(_diagonal(source), indices), valid),
+        *contracted[0],
+        *contracted[1],
+        properties=properties_of(a),
+    )
+
+
+@reduction(
+    LogDet,
+    when=(hermitian, positive_definite),
+    where=lambda a: (
+        not isinstance(a.transitions, DiagonalLowRank)
+        and not isinstance(a.upper_transitions, DiagonalLowRank)
+    ),
+    proof="Structax.SemiseparableMIMO.logdet_pivots",
+    reference=_CELERITE,
+)
+def logdet_semiseparable(a: Semiseparable) -> Array:
+    """Sum the logarithms of Schur pivots, retaining the original generators."""
+    root, _, _, _, valid = cholesky_generators(a)
+    for name in ("diagonal", "u", "v", "transitions", "upper_u", "upper_v", "upper_transitions"):
+        array = getattr(a, name)
+        if array is not None:
+            hold(name, array)
+    return guard(2 * k.sum(k.log(root)), verify(positive_definite, a, valid))
+
+
+@derivative(
+    LogDet,
+    specializes=logdet_pullback,
+    producers=(logdet_semiseparable,),
+    where=lambda q: (
+        isinstance(q.operator, Semiseparable)
+        and not isinstance(q.operator.transitions, DiagonalLowRank)
+        and not isinstance(q.operator.upper_transitions, DiagonalLowRank)
+    ),
+    proof="Structax.SemiseparableMIMO.logdet_derivative",
+    reference=_CELERITE,
+)
+def logdet_semiseparable_pullback(
+    query: LogDet, value: Array, cotangent: Array, *, held
+) -> Pullback:
+    """Pair generator variations with two linear-time Schur/adjoint sweeps."""
+    from .algorithms import logdet_generator_gradients, logdet_two_sided_gradients
+
+    names = ("diagonal", "u", "v", "transitions")
+    if "upper_u" in held:
+        names += ("upper_u", "upper_v", "upper_transitions")
+    original = Semiseparable(*(held.get(name) for name in names))
+    gradients = (
+        logdet_generator_gradients(original)
+        if original.upper_u is None
+        else logdet_two_sided_gradients(original)
+    )
+
+    def scalar(operator):
+        arrays = tuple(getattr(operator, name) for name in names)
+        return cotangent * sum(
+            k.real(k.sum(k.conj(g) * x))
+            for g, x in zip(gradients, arrays, strict=True)
+            if g is not None
+        )
+
+    return Pullback({}, scalar)
+
+
+rules += (
+    hadamard_semiseparable,
+    select_semiseparable,
+    logdet_semiseparable,
+    logdet_semiseparable_pullback,
+)

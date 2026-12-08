@@ -226,7 +226,105 @@ def register_semisep_mimo(backend, dtype_of):
         valid = k.all(k.isfinite(log)) & k.all(sign != 0)
         return sign, log, valid
 
+    def structured_action(d, u, v, w, left, right, rhs, *, chunk_size=1, inverse=False):
+        n, state = u.shape
+        rank = left.shape[-1]
+        width = chunk_size
+        count = (n + width - 1) // width
+        pad = count * width - n
+        finite = k.all(k.isfinite(rhs))
+        for a in (d, u, v, w, left, right):
+            finite = finite & k.all(k.isfinite(a))
+        if inverse:
+            finite = finite & k.all(d != 0)
+
+        def blocks(a, fill=0):
+            tail = zeros((pad, *a.shape[1:]), a) + fill
+            return k.reshape(k.concatenate((a, tail)), shape=(count, width, *a.shape[1:]))
+
+        d, u, v, w, left, right, x = (
+            blocks(a, fill)
+            for a, fill in ((d, 1), (u, 0), (v, 0), (w, 1), (left, 0), (right, 0), (rhs, 0))
+        )
+        vh = k.conj(right)
+        one = zeros((count, state), u) + 1
+        zero = zeros((count, state), u)
+        # P[i,j] = product(w[j:i]); explicit products avoid division by
+        # zero decays and cancellation in prefix quotients.
+        products = []
+        for i in range(width + 1):
+            row = [zero] * (width + 1)
+            product = one
+            row[i] = product
+            for j in range(i - 1, -1, -1):
+                product = w[:, j] * product
+                row[j] = product
+            products.append(k.concatenate(tuple(a[:, None] for a in row), axis=1))
+        products = k.concatenate(tuple(a[:, None] for a in products), axis=1)
+        prefix = products[:, :width, 0]
+        propagation = products[:, :width, 1:]
+        # propagation[i,j] vanishes unless j < i.
+        einsum = xp.einsum
+        cross = einsum("bidr,bijd,bjds->birjs", vh, propagation, left)
+        cross = k.reshape(cross, shape=(count, width * rank, width * rank))
+        unit = k.one_hot(k.arange(u, n=width * rank), n=width * rank, dtype=dtype_of(u.dtype))
+        triangle = cross + unit
+        incoming_update = k.reshape(vh * prefix[:, :, :, None], shape=(count, width, state, rank))
+        incoming_update = k.reshape(
+            k.moveaxis(incoming_update, source=3, destination=2),
+            shape=(count, width * rank, state),
+        )
+        injection = w * v
+        forcing = einsum("bidr,bijd,bjd->birj", vh, propagation, injection)
+        eye = k.one_hot(k.arange(u, n=width), n=width, dtype=dtype_of(u.dtype))
+        forcing = forcing + einsum("bidr,bid,ij->birj", vh, v, eye)
+        forcing = k.reshape(forcing, shape=(count, width * rank, width))
+        solved = k._semiseparable_block_solve(
+            triangle, k.concatenate((forcing, incoming_update), axis=2)
+        )
+        zx, zh = solved[:, :, :width], solved[:, :, width:]
+        output_update = einsum("bid,bijd,bjdr->bijr", u, propagation, left)
+        output_update = k.reshape(output_update, shape=(count, width, width * rank))
+        local = einsum("bid,bijd,bjd->bij", u, propagation, injection) - output_update @ zx
+        response = u * prefix - output_update @ zh
+        outgoing = products[:, width, 1:]
+        panel = k.reshape(
+            k.moveaxis(outgoing[:, :, :, None] * left, source=2, destination=1),
+            shape=(count, state, width * rank),
+        )
+        inject = k.moveaxis(outgoing * injection, source=2, destination=1) - panel @ zx
+        decay = products[:, width, 0]
+        if inverse:
+            local = local + d[:, :, None] * eye
+            solved = k._semiseparable_block_solve(local, k.concatenate((x, response), axis=2))
+            values, response = solved[:, :, : rhs.shape[1]], solved[:, :, rhs.shape[1] :]
+        else:
+            values = local @ x
+
+        initial = zeros((state, rhs.shape[1]), rhs)
+
+        def step(state_value, arrays):
+            dec, pan, coord, inj, resp, source, value = arrays
+            emitted = value - resp @ state_value if inverse else value + resp @ state_value
+            inputs = emitted if inverse else source
+            updated = dec[:, None] * state_value - pan @ (coord @ state_value) + inj @ inputs
+            return updated, emitted
+
+        arrays = (decay, panel, zh, inject, response, x, values)
+        if is_jax:
+            _, outputs = lax.scan(step, initial, arrays)
+        else:
+            outputs = []
+            for i in range(count):
+                initial, emitted = step(initial, tuple(a[i] for a in arrays))
+                outputs.append(emitted[None])
+            outputs = k.concatenate(tuple(outputs))
+        result = k.reshape(outputs, shape=(count * width, rhs.shape[1]))[:n]
+        valid = finite & k.all(k.isfinite(solved)) & k.all(k.isfinite(result))
+        return result, valid
+
     backend.kernels.update(
+        semisep_structured_action=structured_action,
         semisep_banded_qr=qr,
         semisep_qr_substitute=substitute,
         matrix_affine_prefix=prefix,

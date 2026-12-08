@@ -13,7 +13,16 @@ from ...kernels.scans import length
 from ...operators import Array, Leaf, Operator
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume
-from .algorithms import _apply, _cast, _diagonal_steps, _side_bound, _transpose, _transposed
+from .algorithms import (
+    DiagonalLowRank,
+    _apply,
+    _cast,
+    _diagonal_steps,
+    _side_bound,
+    _transpose,
+    _transposed,
+    transition_map,
+)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -65,8 +74,10 @@ class Semiseparable(Leaf):
         return _apply(self, x)
 
     def has_specialized_apply(self) -> bool:
-        return _diagonal_steps(self.transitions) or (
-            self.upper_u is not None and _diagonal_steps(self.upper_transitions)
+        return (
+            isinstance(self.transitions, DiagonalLowRank)
+            or _diagonal_steps(self.transitions)
+            or (self.upper_u is not None and _diagonal_steps(self.upper_transitions))
         )
 
     def norm_bound(self):
@@ -77,7 +88,7 @@ class Semiseparable(Leaf):
 
     def slice_principal(self, start: int, stop: int, valid):
         def sliced(x, lo=start, hi=stop):
-            return None if x is None else guard(x[lo:hi], valid)
+            return transition_map(lambda a: guard(a[lo:hi], valid), x)
 
         return replace(
             self,
@@ -135,7 +146,7 @@ class SemiseparableTriangular(Leaf):
         return _apply(self, x)
 
     def has_specialized_apply(self) -> bool:
-        return _diagonal_steps(self.transitions)
+        return isinstance(self.transitions, DiagonalLowRank) or _diagonal_steps(self.transitions)
 
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
@@ -196,7 +207,7 @@ def causal_ssm(
     c, b, a = _inputs(c, b, a)
     n = b.shape[0]
     if a is not None and a.shape[0] == n:
-        a = a[1:]
+        a = transition_map(lambda x: x[1:], a)
     dtype = _dtype(b, c)
     diagonal = k.sum(_cast(c, dtype) * _cast(b, dtype), axis=1)
     if d is not None:
@@ -208,9 +219,64 @@ def causal_ssm(
     return SemiseparableTriangular(diagonal, c, b, a, chunk_size=chunk_size)
 
 
+def diagonal_low_rank(diagonal, left, right) -> DiagonalLowRank:
+    """Store A[t] = diag(diagonal[t]) − left[t] right[t]ᴴ without dense expansion.
+
+    Rank-one factors may have shape (steps, state); higher ranks have shape
+    (steps, state, rank). No invertibility or sign assumption is made.
+    """
+    diagonal = array_input(diagonal, 2)
+    left, right = (array_input(x, len(np.shape(x))) for x in (left, right))
+    left = left[:, :, None] if len(left.shape) == 2 else left
+    right = right[:, :, None] if len(right.shape) == 2 else right
+    if left.shape != right.shape or left.shape[:2] != diagonal.shape or len(left.shape) != 3:
+        raise ValueError("expected diagonal:(steps,state), factors:(steps,state,rank)")
+    return DiagonalLowRank(diagonal, left, right)
+
+
+def compact_wy_transitions(y, t, scale=None) -> DiagonalLowRank:
+    """Store scale · (I − Y T Yᴴ), with compact WY panels Y and small factors T.
+
+    Y has shape (steps,state,rank), T has shape (steps,rank,rank).
+    Scale may be scalar or have shape (steps,) or (steps,state).
+    """
+    y, t = array_input(y, 3), array_input(t, 3)
+    n, state, rank = y.shape
+    if t.shape != (n, rank, rank):
+        raise ValueError("the compact WY triangular factor must match the panel rank")
+    w = k.ones((n, state), dtype=_dtype(y, t), like=y)
+    if scale is not None:
+        if type(scale) not in (int, float, complex):
+            scale = array_input(scale, len(np.shape(scale)))
+            if len(scale.shape) == 1:
+                scale = scale[:, None]
+        w = w * scale
+    return diagonal_low_rank(w, w[:, :, None] * k.matmul(y, t), y)
+
+
+def householder_transitions(y, beta, scale=None) -> DiagonalLowRank:
+    """Store scale · ∏ⱼ(I − beta[j] y[j] y[j]ᴴ), in left-to-right order.
+
+    The compact upper unit-triangular solve is the representation used by
+    rules.polar_wy.apply_compact_wy: T = (I + strictUpper(Vᴴ U))⁻¹.
+    Zero beta and negative eigenvalues are allowed, without division by beta.
+    """
+    y, beta = array_input(y, 3), array_input(beta, 2)
+    n, _, rank = y.shape
+    if beta.shape != (n, rank):
+        raise ValueError("beta must have shape (steps,rank)")
+    u = y * beta[:, None, :]
+    cross = k.matmul(k.conj(_transpose(y)), u)
+    unit = k.one_hot(k.arange(y, n=rank), n=rank, dtype=_dtype(y, beta))
+    triangular = k.map(
+        lambda a: k.solve_triangular(a, unit, lower=False, unit=True), cross, count=n
+    )
+    return compact_wy_transitions(y, beta[:, :, None] * triangular, scale)
+
+
 def _inputs(u, v, transitions):
     if transitions is not None:
-        transitions = array_input(transitions, len(np.shape(transitions)))
+        transitions = transition_map(lambda x: array_input(x, len(np.shape(x))), transitions)
     return tuple(array_input(x, 2) if x is not None else None for x in (u, v)) + (transitions,)
 
 
@@ -238,9 +304,13 @@ def _orient(generators, orientation):
     if orientation in ("transpose", "adjoint"):
         u, v = v, u
         if transitions is not None and len(transitions.shape) == 3:
-            transitions = _transpose(transitions)
+            if isinstance(transitions, DiagonalLowRank):
+                w, left, right = transitions
+                transitions = DiagonalLowRank(w, k.conj(right), k.conj(left))
+            else:
+                transitions = _transpose(transitions)
     if orientation in ("conjugate", "adjoint"):
-        return tuple(k.conj(x) if x is not None else None for x in (u, v, transitions))
+        return tuple(transition_map(k.conj, x) for x in (u, v, transitions))
     return u, v, transitions
 
 
