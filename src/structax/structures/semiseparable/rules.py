@@ -23,7 +23,18 @@ from ...operators import (
     same,
 )
 from ...properties import hermitian, positive_definite
-from ...queries import Apply, Diag, LogAbsDet, LogDet, Query, SLogDet, Trace, logabsdet, slogdet
+from ...queries import (
+    Apply,
+    Diag,
+    LogAbsDet,
+    LogDet,
+    Query,
+    SLogDet,
+    Trace,
+    logabsdet,
+    matrix,
+    slogdet,
+)
 from ...rules import shapes
 from ...rules.core import (
     Pullback,
@@ -48,6 +59,9 @@ from .algorithms import (
     _solve_triangle,
     _steps,
     _transposed,
+    block_action,
+    block_diagonal,
+    block_parameters,
     boundary_scan,
     cholesky_generators,
     inverse_diagonal,
@@ -646,10 +660,18 @@ rules += (
 )
 
 
+def _planned_action(op, x):
+    return ask(Apply(operator=op, vector=x), columns=True)
+
+
+def _planned_matrix(op):
+    return ask(matrix(op))
+
+
 @reduction(Apply, batchable=True, proof="Structax.SemiseparableMIMO.affine_prefix")
 def apply_block_semiseparable(a: BlockSemiseparable, vector: Array) -> Array:
-    """Apply the block recurrence using associative matrix prefixes."""
-    return a.matvec(vector)
+    """Apply the block recurrence by state actions or stored affine prefixes."""
+    return block_action(a, vector, action=_planned_action)
 
 
 @reduction(
@@ -659,10 +681,8 @@ def apply_block_semiseparable(a: BlockSemiseparable, vector: Array) -> Array:
     proof="Structax.SemiseparableMIMO.inverse_recurrence",
 )
 def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
-    """Close the state feedback through D inverse before a parallel prefix."""
-    from .algorithms import block_action
-
-    return block_action(a.operand, vector, inverse=True)
+    """Close the state feedback through the instantaneous diagonal block."""
+    return block_action(a.operand, vector, inverse=True, form=_planned_matrix)
 
 
 @reduction(
@@ -674,9 +694,8 @@ def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
     """Multiply determinant phases and sum log magnitudes of the diagonal blocks."""
     from ...ir import check
     from ...kernels.semisep_mimo import mimo_block_slogdet
-    from .algorithms import block_data
 
-    *_, d = block_data(a, working_dtype(a.dtype))
+    d = _oriented_entries(a, block_diagonal(a, working_dtype(a.dtype), _planned_matrix))
     sign, log, valid = mimo_block_slogdet(d)
     return guard(k.prod(sign), check(valid)), guard(k.sum(log), check(valid))
 
@@ -693,7 +712,7 @@ def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
 def diagonal_block_semiseparable(query: Diag) -> Array:
     """Flatten the scalar diagonals of the diagonal blocks in time order."""
     a = query.operator
-    d = _oriented_entries(a, _cast(a.d, a.dtype))
+    d = _oriented_entries(a, block_diagonal(a, a.dtype, _planned_matrix))
     return k.reshape(k.map(lambda x: k.diagonal(x), d, count=d.shape[0]), shape=(a.shape[0],))
 
 
@@ -714,10 +733,11 @@ def diagonal_inv_block_semiseparable(query: Diag) -> Array:
 
     a = query.operator.operand
     dtype = working_dtype(a.dtype)
-    n, p, _ = a.d.shape
-    unit = k.one_hot(k.arange(a.d, n=p), n=p, dtype=dtype)
+    d = block_diagonal(a, dtype, _planned_matrix)
+    n, p, _ = d.shape
+    unit = k.one_hot(k.arange(d, n=p), n=p, dtype=dtype)
     rhs = k.broadcast_to(unit, shape=(n, p, p))
-    solved, valid = mimo_block_solve(_cast(a.d, dtype), rhs)
+    solved, valid = mimo_block_solve(d, rhs)
     values = _oriented_entries(
         a, k.reshape(k.map(lambda x: k.diagonal(x), solved, count=n), shape=(a.shape[0],))
     )
@@ -761,7 +781,7 @@ rules += (solve_semiseparable_parallel,)
 )
 def logdet_block_semiseparable(a: BlockSemiseparable) -> Array:
     """A positive block triangle has positive diagonal blocks."""
-    d = _cast(a.d, working_dtype(a.dtype))
+    d = block_diagonal(a, working_dtype(a.dtype), _planned_matrix)
 
     def block_log(block):
         root = k.cholesky(block)
@@ -1066,18 +1086,6 @@ def _boundary_response(a, vector, state, *, adjoint=False):
         if transition is None:
             transition = k.ones((n, r), dtype=dtype, like=vector)
         elif int(n):
-            if first is None:
-                if isinstance(transition, DiagonalLowRank):
-                    w, left, right = transition
-                    first = DiagonalLowRank(
-                        k.ones((1, r), dtype=dtype, like=vector),
-                        k.zeros((1, *left.shape[1:]), dtype=dtype, like=vector),
-                        k.zeros((1, *right.shape[1:]), dtype=dtype, like=vector),
-                    )
-                elif transition.ndim == 2:
-                    first = k.ones((1, r), dtype=dtype, like=vector)
-                else:
-                    first = k.eye(n=r, dtype=dtype)[None]
             if isinstance(transition, DiagonalLowRank):
                 transition = DiagonalLowRank(
                     *(k.concatenate((x, y)) for x, y in zip(first, transition, strict=True))
@@ -1085,7 +1093,7 @@ def _boundary_response(a, vector, state, *, adjoint=False):
             else:
                 transition = k.concatenate((first, transition))
     elif kind == "block":
-        transition, b, c, diagonal = (_cast(x, dtype) for x in (a.transitions, a.b, a.c, a.d))
+        transition, b, c, diagonal = block_parameters(a, dtype, _planned_action)
     else:
         b, c = _cast(a.b, dtype), _cast(a.c, dtype)
         diagonal = k.sum(c * b) + (0 if a.d is None else _cast(a.d, dtype))
@@ -1097,7 +1105,14 @@ def _boundary_response(a, vector, state, *, adjoint=False):
             return ask(Apply(operator=a.transition.H if adjoint else a.transition, vector=h))
 
     return boundary_scan(
-        transition, b, c, diagonal, vector, state, updated=kind != "block", adjoint=adjoint
+        transition,
+        b,
+        c,
+        diagonal,
+        vector,
+        state,
+        complete_diagonal=kind != "block",
+        adjoint=adjoint,
     )
 
 

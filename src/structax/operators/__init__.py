@@ -191,7 +191,7 @@ __all__ = [
     "Leaf",
     "Entrywise",
     "Dense",
-    "KhatriRao",
+    "RowwiseKron",
     "Diagonal",
     "Identity",
     "Triangular",
@@ -242,7 +242,7 @@ __all__ = [
     "linear",
     "product",
     "kron",
-    "khatri_rao",
+    "rowwise_kron",
     "kron_sum",
     "block",
     "block_diag",
@@ -277,14 +277,14 @@ __all__ = [
 
 def __getattr__(name: str):
     # Load the independent leaf after the expression package has initialized.
-    if name in {"KhatriRao", "khatri_rao"}:
+    if name in {"RowwiseKron", "rowwise_kron"}:
         from importlib import import_module
 
-        module = import_module(".khatri_rao", __name__)
-        globals().update(KhatriRao=module.KhatriRao, khatri_rao=module.khatri_rao)
+        module = import_module(".rowwise_kron", __name__)
+        globals().update(RowwiseKron=module.RowwiseKron, rowwise_kron=module.rowwise_kron)
         return globals()[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | {"KhatriRao", "khatri_rao"})
+    return sorted(set(globals()) | {"RowwiseKron", "rowwise_kron"})

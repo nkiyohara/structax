@@ -178,7 +178,7 @@ def test_shifted_thin_invalid_dynamic_values(backend, sigma, d):
 
 @pytest.mark.parametrize("complex_", [False, True])
 @pytest.mark.parametrize("columns", [False, True])
-def test_khatri_rao_actions_and_gram_closures(backend, complex_, columns):
+def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
     _, array = backend
     rng = np.random.default_rng(8)
     left, right = rng.normal(size=(7, 2)), rng.normal(size=(7, 3))
@@ -186,7 +186,7 @@ def test_khatri_rao_actions_and_gram_closures(backend, complex_, columns):
         left = left + 1j * rng.normal(size=left.shape)
         right = right + 1j * rng.normal(size=right.shape)
     score = (left[:, :, None] * right[:, None, :]).reshape(7, 6)
-    a = stx.khatri_rao(array(left), array(right))
+    a = stx.rowwise_kron(array(left), array(right))
     limits = stx.Limits(form=0)
     for operator, matrix in (
         (a, score),
@@ -217,7 +217,9 @@ def test_khatri_rao_actions_and_gram_closures(backend, complex_, columns):
     )
 
 
-@pytest.mark.parametrize("feature", ["push", "solve", "logdet", "diagonal", "sample", "khatri"])
+@pytest.mark.parametrize(
+    "feature", ["push", "solve", "logdet", "diagonal", "sample", "rowwise_kron"]
+)
 def test_jax_jit_grad_jvp(feature):
     rng = np.random.default_rng(5)
     u = jnp.asarray(np.linalg.qr(rng.normal(size=(7, 2)))[0])
@@ -235,9 +237,9 @@ def test_jax_jit_grad_jvp(feature):
             a = stx.diag(diagonal, stx.positive_definite) + basis @ basis.H
             query = stx.inv(a) @ basis @ jnp.ones(2)
             ref = jnp.linalg.solve(jnp.diag(diagonal) + u @ u.T, u @ jnp.ones(2))
-        elif feature == "khatri":
+        elif feature == "rowwise_kron":
             left, right = u * t, jnp.reshape(jnp.arange(21.0), (7, 3)) / 10
-            kr = stx.khatri_rao(left, right)
+            kr = stx.rowwise_kron(left, right)
             query = stx.diagonal(kr.H @ kr)
             ref = jnp.sum(jnp.reshape(left[:, :, None] * right[:, None, :], (7, 6)) ** 2, axis=0)
         elif feature == "sample":
@@ -275,14 +277,14 @@ def test_jax_jit_grad_jvp(feature):
         )
 
 
-@pytest.mark.parametrize("feature", ["spectral", "push", "khatri"])
+@pytest.mark.parametrize("feature", ["spectral", "push", "rowwise_kron"])
 def test_torch_autograd(feature):
     torch = pytest.importorskip("torch")
     t = torch.tensor(0.7, dtype=torch.float64, requires_grad=True)
     u = torch.linalg.qr(torch.arange(14.0, dtype=torch.float64).reshape(7, 2) + torch.eye(7, 2))[0]
     with stx.use_backend("torch"):
-        if feature == "khatri":
-            a = stx.khatri_rao(t * u, u)
+        if feature == "rowwise_kron":
+            a = stx.rowwise_kron(t * u, u)
             actual = stx.compute(stx.diagonal(a.H @ a), limits=stx.Limits(form=0)).value.sum()
             ref = ((t * u)[:, :, None] * u[:, None, :]).square().sum()
         else:
@@ -320,9 +322,9 @@ def test_torch_autograd(feature):
         )
 
 
-def test_khatri_rao_contractions_do_not_allocate_score_matrix():
+def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     rng = np.random.default_rng(5)
-    a = stx.khatri_rao(rng.normal(size=(17, 3)), rng.normal(size=(17, 4)))
+    a = stx.rowwise_kron(rng.normal(size=(17, 3)), rng.normal(size=(17, 4)))
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
     gram = q.H @ a.H @ stx.diag(np.arange(1.0, 18)) @ a @ q
     plan = stx.plan((gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(form=0))
@@ -341,14 +343,14 @@ def test_push_through_checks_original_operator_and_keeps_column_status():
     assert np.isfinite(result.diagnostics.backward_error[0])
 
 
-def test_khatri_rao_complex_basis_change_jax_grad():
+def test_rowwise_kron_complex_basis_change_jax_grad():
     left = jnp.array([[1.0 + 2j, 0.2], [-0.5j, 2], [0.3, 1j]])
     right = jnp.array([[0.2j, 1], [1.2, 0.5j], [2, 0.3]])
     q1 = jnp.array([[1, 1j], [1j, 1]]) / jnp.sqrt(2.0)
     weights = jnp.array([1.0, -0.2, 2.0])
 
     def actual(t):
-        a = stx.khatri_rao(left * t, right)
+        a = stx.rowwise_kron(left * t, right)
         q = stx.kron(stx.orthonormal(q1), stx.identity(2, dtype=left.dtype))
         answer = stx.compute(
             stx.diagonal(q.H @ a.H @ stx.diag(weights) @ a @ q), limits=stx.Limits(form=0)

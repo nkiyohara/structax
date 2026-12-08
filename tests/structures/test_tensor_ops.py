@@ -91,9 +91,10 @@ def test_partial_trace_kronecker_and_train(backend, axes):
         reduced = stx.partial_trace(original, shape=shape, axes=axes)
         if not axes:
             assert reduced is original
-        if isinstance(original, TensorTrain) and len(axes) < len(shape):
-            assert isinstance(reduced, TensorTrain)
-            assert len(reduced.cores) == len(shape) - len(axes)
+        if isinstance(original, TensorTrain) and 0 < len(axes) < len(shape):
+            contracted = reduced.contracted()
+            assert isinstance(contracted, TensorTrain)
+            assert len(contracted.cores) == len(shape) - len(axes)
         assert all(v.shape != full.shape for v in array_leaves(reduced))
         expected = trace_reference(full, shape, axes)
         x = random(rng, (expected.shape[1], 2))
@@ -158,8 +159,8 @@ def test_cp_and_tucker_unfoldings(backend, rows, complex):
     )
     weights = random(rng, (3,), complex=complex)
     core = random(rng, ranks, complex=complex)
-    cp = stx.cp_unfold(backend.array(cp_factors), backend.array(weights), rows=rows)
-    tucker = stx.tucker_unfold(backend.array(core), backend.array(tucker_factors), rows=rows)
+    cp = stx.cp_unfold(backend.array(cp_factors), backend.array(weights), row_modes=rows)
+    tucker = stx.tucker_unfold(backend.array(core), backend.array(tucker_factors), row_modes=rows)
     references = (
         cp_reference(cp_factors, weights, rows),
         tucker_reference(core, tucker_factors, rows),
@@ -182,9 +183,11 @@ def test_factored_spectrum_norm_and_normal_equations(backend):
     ranks = (2, 2, 2)
     factors = tuple(np.linalg.qr(random(rng, (n, 2)))[0] for n in (3, 3, 4))
     core = random(rng, ranks)
-    cp = stx.cp_unfold(backend.array(factors), rows=rows)
+    cp = stx.cp_unfold(backend.array(factors), row_modes=rows)
     tucker = stx.tucker_unfold(
-        backend.array(core), tuple(stx.orthonormal(f) for f in backend.array(factors)), rows=rows
+        backend.array(core),
+        tuple(stx.orthonormal(f) for f in backend.array(factors)),
+        row_modes=rows,
     )
 
     c = cp_reference(factors, np.ones(2), rows)
@@ -227,7 +230,7 @@ def test_isometric_tucker_reductions_keep_the_promoted_dtype(backend):
         stx.orthonormal(complex_basis),
     )
     core = backend.array(np.arange(8, dtype=np.float32).reshape(2, 2, 2))
-    a = stx.tucker_unfold(core, factors, rows=(1, 2))
+    a = stx.tucker_unfold(core, factors, row_modes=(1, 2))
     x = backend.array(np.ones(3, dtype=np.float32))
     queries = (stx.norm(a), stx.apply(a.H @ a, x))
     n, applied = (
@@ -286,7 +289,7 @@ def test_dense_partial_trace_derivatives_and_identity_insertion(backend):
     a = random(rng, (24, 24))
 
     def observed(a):
-        return stx.partial_trace(stx.dense(a), shape=shape, axes=axes).matrix
+        return stx.to_dense(stx.partial_trace(stx.dense(a), shape=shape, axes=axes))
 
     def reference(a):
         return trace_reference(a, shape, axes)
@@ -332,7 +335,7 @@ def test_parameter_and_rhs_derivatives(backend, family, complex):
         parameters = (*[draw((n, 3)) for n in shape], draw((3,)))
 
         def build(p):
-            return stx.cp_unfold(p[:-1], p[-1], rows=rows)
+            return stx.cp_unfold(p[:-1], p[-1], row_modes=rows)
 
         def reference(p):
             return cp_reference(p[:-1], p[-1], rows)
@@ -340,7 +343,7 @@ def test_parameter_and_rhs_derivatives(backend, family, complex):
         parameters = (draw((2,) * 4), *(draw((n, 2)) for n in shape))
 
         def build(p):
-            return stx.tucker_unfold(p[0], p[1:], rows=rows)
+            return stx.tucker_unfold(p[0], p[1:], row_modes=rows)
 
         def reference(p):
             return tucker_reference(p[0], p[1:], rows)
@@ -361,7 +364,7 @@ def test_cp_norm_derivatives_without_column_maps(backend):
     weights = random(rng, (2,))
 
     def observed(w, *factors):
-        a = stx.cp_unfold(factors, w, rows=(2, 0))
+        a = stx.cp_unfold(factors, w, row_modes=(2, 0))
         return stx.compute(stx.norm(a), rules=TENSOR_RULES, limits=MATRIX_FREE).unwrap()
 
     def expected(w, *factors):
@@ -376,7 +379,9 @@ def test_tucker_singular_value_derivatives(backend):
     factors = tuple(np.linalg.qr(random(rng, (n, 2)))[0] for n in (3, 4, 3))
 
     def observed(g):
-        a = stx.tucker_unfold(g, tuple(stx.orthonormal(f) for f in backend.array(factors)), rows=1)
+        a = stx.tucker_unfold(
+            g, tuple(stx.orthonormal(f) for f in backend.array(factors)), row_modes=1
+        )
         return stx.compute(
             stx.svdvals(a, k=2), limits=stx.Limits(form=0), rules=TENSOR_RULES
         ).unwrap()
@@ -395,11 +400,11 @@ def test_shape_validation_and_empty_modes():
     with pytest.raises(ValueError, match="requires an operator of shape"):
         stx.partial_trace(a, shape=(2, 3), axes=0)
     with pytest.raises(ValueError, match="column count"):
-        stx.cp_unfold([np.ones((2, 2)), np.ones((3, 4))], rows=0)
+        stx.cp_unfold([np.ones((2, 2)), np.ones((3, 4))], row_modes=0)
     with pytest.raises(ValueError, match="one entry"):
-        stx.cp_unfold([np.ones((2, 2))], np.ones(3), rows=0)
+        stx.cp_unfold([np.ones((2, 2))], np.ones(3), row_modes=0)
     with pytest.raises(ValueError, match="core mode sizes"):
-        stx.tucker_unfold(np.ones((2, 2)), [np.ones((3, 2)), np.ones((2, 4))], rows=1)
+        stx.tucker_unfold(np.ones((2, 2)), [np.ones((3, 2)), np.ones((2, 4))], row_modes=1)
     with stx.use_backend("numpy"):
         left = stx.dense(np.eye(2, dtype=np.float32))
         right = stx.identity(3, dtype=np.float64)
@@ -409,5 +414,84 @@ def test_shape_validation_and_empty_modes():
         a = stx.partial_trace(stx.identity(0), shape=(0, 2), axes=0)
         assert stx.positive_definite not in a.properties
         close(action(a, np.ones(2)), np.zeros(2))
-        a = stx.cp_unfold([np.empty((2, 0)), np.empty((3, 0))], rows=0)
+        a = stx.cp_unfold([np.empty((2, 0)), np.empty((3, 0))], row_modes=0)
         close(action(a, np.ones(3)), np.zeros(2))
+
+
+def test_cp_cancellation_norm_and_normal_trace(backend):
+    factor = backend.array(np.array([[1.0, 1.0], [1.0, 1.0 + 1e-8]]))
+    weights = backend.array(np.array([1.0, -1.0]))
+    cp = stx.cp_unfold([factor], weights, row_modes=0)
+    reference = np.linalg.norm(host(factor) @ host(weights))
+    for query, expected in ((stx.norm(cp), reference), (stx.trace(cp.H @ cp), reference**2)):
+        close(stx.compute(query, limits=MATRIX_FREE).unwrap(), expected, atol=0)
+    # The same column embedded into a two-mode CP has a cancelling signed Gram sum.
+    cp = stx.cp_unfold([factor, backend.array(np.ones((1, 2)))], weights, row_modes=0)
+    for query in (stx.norm(cp), stx.trace(cp.H @ cp)):
+        assert stx.compute(query, limits=MATRIX_FREE).status_name == "UNRESOLVED"
+
+
+def test_tensor_builders_inside_batch(backend):
+    batch = np.arange(48.0).reshape(3, 4, 4)
+
+    def trace_query(a):
+        return stx.trace(stx.partial_trace(a=stx.dense(a), shape=(2, 2), axes=0))
+
+    close(
+        stx.compute(stx.batch(trace_query, backend.array(batch)), limits=MATRIX_FREE).unwrap(),
+        batch.trace(axis1=1, axis2=2),
+    )
+
+    x = backend.array(np.array([2.0, -1.0]))
+
+    def apply_partial(a):
+        return stx.apply(stx.partial_trace(stx.dense(a), shape=(2, 2), axes=0), x)
+
+    close(
+        stx.compute(stx.batch(apply_partial, backend.array(batch)), limits=MATRIX_FREE).unwrap(),
+        np.stack([trace_reference(a, (2, 2), (0,)) @ host(x) for a in batch]),
+    )
+
+    cores = np.arange(24.0).reshape(3, 2, 2, 2)
+    factors = tuple(stx.identity(2) for _ in range(3))
+
+    def apply_core(core):
+        return stx.apply(stx.tucker_unfold(core, factors, row_modes=(2, 0)), x)
+
+    close(
+        stx.compute(stx.batch(apply_core, backend.array(cores)), limits=MATRIX_FREE).unwrap(),
+        np.stack([unfold_reference(core, (2, 0)) @ host(x) for core in cores]),
+    )
+
+    def apply_cp(f):
+        return stx.apply(stx.cp_unfold((f, f, f), row_modes=(0, 1)), x)
+
+    def core_norm(core):
+        return stx.norm(stx.tucker_unfold(core, factors, row_modes=(2, 0)))
+
+    close(
+        stx.compute(stx.batch(core_norm, backend.array(cores)), limits=MATRIX_FREE).unwrap(),
+        np.linalg.norm(cores.reshape(3, -1), axis=1),
+    )
+
+    factors = cores[:, 0]
+    close(
+        stx.compute(stx.batch(apply_cp, backend.array(factors)), limits=MATRIX_FREE).unwrap(),
+        np.stack([cp_reference((f, f, f), np.ones(2), (0, 1)) @ host(x) for f in factors]),
+    )
+
+
+def test_unfolding_checkpoints(backend, tmp_path):
+    rng = np.random.default_rng(13)
+    factors = backend.array(tuple(random(rng, (size, 2)) for size in (2, 3, 4)))
+    core = backend.array(random(rng, (2, 2, 2)))
+    weights = backend.array(random(rng, (2,)))
+    for op in (
+        stx.cp_unfold(factors, weights, row_modes=(2, 0)),
+        stx.tucker_unfold(core, factors, row_modes=(2, 0)),
+    ):
+        path = tmp_path / "operator.npz"
+        stx.save_operator(op.H, path)
+        restored = stx.load_operator(path, backend=backend.name)
+        x = backend.array(random(rng, (op.shape[0],)))
+        close(action(restored, x), host(action(op.H, x)))
