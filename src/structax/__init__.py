@@ -473,7 +473,7 @@ __all__ = [
 
 
 _LAZY_MODULES = frozenset(
-    {"implicit", "riccati", "distributions", "curvature", "interop", "state_space"}
+    {"implicit", "riccati", "distributions", "curvature", "interop", "state_space", "scaling"}
 )
 
 
