@@ -209,12 +209,44 @@ np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum(
 ```
 
 The derivative is planned before execution and reuses the saved eigen or Schur form.
-Only first derivatives are available; a second derivative of a plan is not supported yet.
+Only first derivatives are available; a second derivative of a plan raises
+`stx.Unsupported`.
 
 Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of [Golub and Pereyra, *The Differentiation of Pseudo-Inverses and Nonlinear
 Least Squares Problems Whose Variables Separate*, SIAM J. Numer. Anal. 1973](https://doi.org/10.1137/0710036),
 written as further least-squares queries with the operator held fixed.
+
+## Derivatives of Krylov and Taylor actions
+
+A named method that evaluates $f(A)\,b$ approximately has the derivative of its own
+approximation, which is planned like any other query.
+
+`LanczosFunction` and `ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
+return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The derivative holds $Q_k$
+fixed and differentiates that expression, with Fréchet divided differences of $f$ on
+the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
+eigenvector is differentiated. This is the full derivative of $f(A)\,b$ when the basis
+is complete, or when the variation stays inside the held invariant subspace. Otherwise
+the directions outside the subspace are projected out; at early breakdown, and for a
+zero right-hand side, whose held subspace is empty, that loss can be large. Primal
+convergence alone does not certify that the derivative has converged: when you need
+derivatives in more directions, take more steps. The small projection may be formed
+under `Limits(form=0)`; $A$ never is.
+
+`phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
+block Fréchet identity
+
+$$
+\mathrm{d}\big(\varphi_j(A)\big)\,B = \big[\varphi_j(\mathcal A)\big]_{12}\,B,\qquad
+\mathcal A = \begin{bmatrix} A & \mathrm{d}A \\ 0 & A \end{bmatrix},
+$$
+
+applied at the Taylor degree and scaling of the primal, with operator actions and vector
+storage throughout. It approximates the analytic derivative to that Taylor accuracy, and
+the adaptive stopping choices are held fixed; raise `max_terms` or `scale` when the
+derivative needs more accuracy than the value. Complex inputs use real-Hilbert
+pullbacks.
 
 ## Samples and estimators
 

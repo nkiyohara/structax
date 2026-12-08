@@ -90,10 +90,23 @@ Change the expression for K, and Structax chooses different rules while the
     Every result has a status, and a direct solve is checked against the matrix as you
     wrote it. [Results and failures](guide/results-and-failures.md)
 
--   **Real derivatives**
+-   **Exact unless you ask**
+
+    No jitter, truncation or silent switch to an iteration. Krylov solvers and
+    randomized estimators run when you name one.
+    [Contracts](concepts/contracts.md)
+
+-   **Derivatives of the mathematics**
 
     `jax.jit`, `jax.grad`, `jax.jvp` and `jax.vmap` work, and the derivative of a solve
-    is another solve. [Derivatives](guide/derivatives.md)
+    is another solve with the same factors. [Derivatives](guide/derivatives.md)
+
+-   **Models built on operators**
+
+    Gaussian and Student-t distributions, curvature for second-order training,
+    linear-Gaussian state-space models, Riccati equations and matrix scaling.
+    [Distributions](guide/distributions.md) ·
+    [State space and control](guide/state-space-and-control.md)
 
 -   **Your framework**
 
@@ -124,8 +137,9 @@ Change the expression for K, and Structax chooses different rules while the
 
     From the expression to the program that runs, in five steps.
 
--   **[API reference](reference/core.md)**
+-   **[API reference](reference/index.md)**
 
-    Every public name.
+    Every public name, page by page: planning, operators, structured families,
+    functions, queries, methods, properties and the domain modules.
 
 </div>

@@ -6,62 +6,72 @@ blocks, and every query applies to the result.
 
 ## Operators
 
-Each table lists a group of constructors. The [API reference](../reference/core.md)
+Each table lists a group of builders. The [API reference](../reference/operators.md)
 has their signatures; this page shows how they combine.
 
 Stored matrices hold their entries, or define them from a few numbers.
 
-| Constructor | Matrix |
+| Builder | Matrix |
 |---|---|
 | `dense(M)`, `diag(d)`, `identity(n)`, `identity_like(A)` | A stored array, a diagonal, the identity |
 | `triangular(M)`, `orthonormal(Q)` | Triangular; orthonormal columns |
-| `permutation(p)`, `select(indices, n)` | A permutation; rows of the identity |
+| `permutation(p)`, `select(indices, n)`, `axis_permutation(shape, axes)` | A permutation; rows of the identity; a transposition of tensor axes |
 | `low_rank(U, V)` | $U V^{\mathsf H}$, or $U U^{\mathsf H}$ without `V` |
+| `sparse_sketch((m, n), key=key)` | A sparse random sign embedding |
 
 Banded and displacement-structured matrices use linear storage when bandwidth, block
 size and displacement rank remain fixed.
 
-| Constructor | Matrix |
+| Builder | Matrix |
 |---|---|
 | `banded(bands, offsets)` | Banded, one array per diagonal |
-| `toeplitz(c, row=r)`, `tridiagonal_toeplitz(n, d, off)`, `circulant(c)` | Toeplitz; symmetric tridiagonal stencil; circulant |
+| `toeplitz(c, row=r)`, `circulant(c)`, `hankel(c, row=r)` | Toeplitz; circulant; Hankel |
+| `tridiagonal_toeplitz(n, d, off)`, `reflective_tridiagonal(n, d, off)` | Symmetric tridiagonal stencils, with Dirichlet or reflecting ends |
 | `block_banded(...)`, `block_tridiagonal(...)` | Block-banded, with block Cholesky, LU and cyclic reduction |
 | `block_bidiagonal(diagonal, off_diagonal)` | Block bidiagonal, from arrays or from structured blocks such as `diag + low_rank` and `kron` |
+| `block_toeplitz(column, row=...)`, `bttb(kernel, shape=...)`, `bccb(kernel)` | Block and multilevel Toeplitz and circulant |
 | `cauchy_like(...)`, `toeplitz_to_cauchy_like(...)` | Displacement structure, factored by pivoted GKO |
 
 Composites build a larger operator from smaller ones without forming it.
 
-| Constructor | Matrix |
+| Builder | Matrix |
 |---|---|
 | `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]` | Sum, product, scaling, adjoint, transpose, submatrix |
 | `kron(A, B, ...)`, `kron_sum(A, B, ...)` | Kronecker product; Kronecker sum along separate axes |
+| `rowwise_kron(L, R)` | Row $i$ is $L_{i,:} \otimes R_{i,:}$ |
 | `block([[A, B], [C, D]])`, `block_diag(A, B)` | Block matrix; direct sum |
-| `stack(f, *arrays)`, `batched(matrices, *properties)` | A batch of small operators, or a 3D array as a block diagonal |
-| `inv(A)`, `pinv(A)`, `sqrt(A)`, `exp(A)`, `log(A)`, `power(A, p)` | Inverse, pseudoinverse and functions of a square operator |
+| `direct_sum(f, *arrays)` | One small operator per index of a leading axis, as a direct sum |
+| `hadamard(A, B)` | Entrywise product |
+| `inv(A)`, `pinv(A)`, `null_space(A)`, `orth_complement(A)`, `polar(A)` | Inverse, pseudoinverse, kernel and cokernel projectors, polar factor |
+| `sqrt(A)`, `exp(A)`, `log(A)`, `power(A, p)`, `singular_value_function(A, f)` | [Functions](../reference/functions.md) of a square operator or of its singular values |
+| `partial_trace(A, shape=, axes=)`, `cp_unfold(...)`, `tucker_unfold(...)` | A partial trace; CP and Tucker unfoldings, with `row_modes=` naming the row modes |
 
 Sparse, state-space and hierarchical operators carry a pattern the planner can use.
 
-| Constructor | Matrix |
+| Builder | Matrix |
 |---|---|
 | `sparse(values, rows, cols, shape)` | Coordinate sparse, applied by its entries |
 | `static_sparse(...)` | A fixed pattern with symbolic analysis: sparse Cholesky, $LDL^{\mathsf H}$, selected inversion |
 | `semiseparable(...)`, `causal_ssm(a, b, c, d)` | Semiseparable; a time-varying causal state-space map, solved row by row or, with a static `chunk_size` such that 1 < `chunk_size` < n, in parallel blocks |
+| `block_causal_ssm(a, b, c, d)` | A causal state-space map with a vector state and structured transitions |
 | `lti_ssm(transition, b, c, length=L)` | A time-invariant state-space convolution |
 | `hodlr(...)`, `hss(...)` | Hierarchical low rank, with hierarchical Cholesky and ULV |
 
 Matrix-free operators are known only by their action.
 
-| Constructor | Matrix |
+| Builder | Matrix |
 |---|---|
 | `tiled_kernel(k, X, Y)` | $k(x_i, y_j)$, evaluated tile by tile, never stored |
-| `convolve(kernel, shape, boundary=...)` | Multidimensional convolution |
-| `fourier(n)`, `sine(n)`, `cosine(n)` | Unitary Fourier, sine and cosine transforms |
+| `convolve(kernel, input_shape, boundary=...)` | Multidimensional convolution |
+| `fourier(n)`, `sine(n)`, `cosine(n)`, `wavelet(n)` | Unitary Fourier, sine, cosine and periodic wavelet transforms |
 | `linear(f, shape, dtype)` | A linear function |
 | `jacobian(f, x)`, `hessian(f, x)` | The Jacobian or Hessian of a function at a point |
 | `tensor_train(cores)` | A matrix product operator |
 
-`stx.assume(A, stx.positive_definite)` adds a promise to any expression; the constructors
+`stx.assume(A, stx.positive_definite)` adds a promise to any expression; the builders
 take properties as trailing arguments, as in `stx.diag(d, stx.positive_definite)`.
+[State space and control](state-space-and-control.md) covers the causal state-space
+builders in depth.
 
 ## A diagonal plus a low-rank term
 
@@ -231,23 +241,204 @@ blocks such as `kron`, `banded` or dense ones, the solve is block substitution, 
 each diagonal block's own solve and each coupling's own product. Structured Jacobians of this shape also work
 in [`implicit.find_root`](../reference/implicit.md) and `implicit.minimize`.
 
+## Selections and axis permutations
+
+`stx.select(indices, n)` is the $k \times n$ matrix whose rows are rows of the identity,
+so $S A S^{\mathsf H}$ is the submatrix of $A$ on those indices. With `distinct=True` the
+indices are promised pairwise distinct, and a principal submatrix of a diagonal is
+again diagonal; each execution checks the promise, and duplicate or out-of-range indices
+give `VIOLATED`. Without it, repeated rows keep their off-diagonal correlations. A static
+`slice(start, stop)` or `range(start, stop)` selects a contiguous block, and principal
+slices of banded, Toeplitz and semiseparable operators keep their storage.
+
+`stx.axis_permutation(shape, axes)` transposes the axes of a tensor flattened in
+row-major order: for `shape=(m, n)` and `axes=(1, 0)` it is the commutation matrix,
+$\operatorname{vec}(X) \mapsto \operatorname{vec}(X^{\mathsf T})$. It stores the
+dimensions only and applies by reshape and transpose; it is orthogonal, so its
+`logabsdet` is exactly zero and its sign is the parity of the axis permutation.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(9)
+d = rng.uniform(1.0, 2.0, 8)
+D = stx.diag(d, stx.positive_definite)
+S = stx.select(np.array([1, 4, 6]), 8, distinct=True)
+B = S @ D @ S.H  # a principal submatrix of a diagonal is diagonal
+query = stx.solve(B, jnp.ones(3))
+x = stx.compute(query, limits=stx.Limits(form=0))
+np.testing.assert_allclose(x.value, 1 / d[[1, 4, 6]])
+
+P = stx.axis_permutation((3, 4), (1, 0))  # vec(X) to vec(Xᵀ), row-major
+X = rng.standard_normal((3, 4))
+y = stx.compute(stx.apply(P, jnp.asarray(X.ravel())), limits=stx.Limits(form=0))
+np.testing.assert_allclose(y.value, X.T.ravel())
+print(x.status_name, P.shape, float(stx.compute(stx.logabsdet(P)).value))
+print(stx.explain(query, limits=stx.Limits(form=0), names={B: "B"}, brief=True))
+```
+
+```text
+OK (12, 12) 0.0
+solve(B, y)
+  through_a_form  (B)
+    select_diagonal  (B)
+    solve_diagonal  (the diagonal of B)
+```
+
+Builders that take no arrays, such as `select` with a `slice`, use the selected
+backend; for PyTorch, build them inside `with stx.use_backend("torch"):`.
+
+## Row-wise Kronecker products
+
+`stx.rowwise_kron(L, R)` stores two arrays with $N$ rows and represents the
+$N \times d_1 d_2$ matrix whose row $i$ is $L_{i,:} \otimes R_{i,:}$, with the right
+index varying fastest (the face-splitting product, a transposed Khatri–Rao product).
+Its actions contract the reshaped argument with both factors and never form the matrix.
+The Gram action $R^{\mathsf H} W R$ with diagonal $W$, and the diagonals of
+$R R^{\mathsf H}$ and $R^{\mathsf H} W R$, are read from the factors under
+`Limits(form=0)`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(10)
+N, p, q = 1000, 3, 4
+left, right = rng.standard_normal((N, p)), rng.standard_normal((N, q))
+R = stx.rowwise_kron(jnp.asarray(left), jnp.asarray(right))  # row i is left[i] ⊗ right[i]
+w = jnp.asarray(rng.uniform(1.0, 2.0, N))
+W = stx.diag(w, stx.positive_definite)
+queries = (stx.diagonal(R @ R.H), stx.diagonal(R.H @ W @ R))
+scores, gram = stx.compute(queries, limits=stx.Limits(form=0))
+
+dense = np.einsum("ni,nj->nij", left, right).reshape(N, p * q)
+np.testing.assert_allclose(scores.value, np.sum(dense**2, axis=1), rtol=1e-12)
+np.testing.assert_allclose(gram.value, np.einsum("n,ni,ni->i", w, dense, dense), rtol=1e-12)
+print(R.shape, scores.status_name, gram.status_name)
+```
+
+```text
+(1000, 12) OK OK
+```
+
+## Low-rank updates without forming them
+
+For an isometric $U$ (columns promised orthonormal) and a scalar $\sigma$,
+
+$$
+A = \sigma I + U \operatorname{diag}(d)\, U^{\mathsf H}
+$$
+
+has eigenvalues $\sigma + d_i$ on the range of $U$ and $\sigma$ on its orthogonal
+complement. Solves, log determinants, inverse diagonals and samples use this thin
+spectrum and never form a square matrix, at $O(nr)$ per vector and $O(r)$ for the log
+determinant. Log determinants, samples and the positive definite promise need
+$\sigma > 0$ and $\sigma + d_i > 0$; solves and inverse diagonals accept any nonzero
+real or complex shifted spectrum. Dynamic values are checked when the plan runs.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(11)
+n, r = 2000, 4
+Q, _ = np.linalg.qr(rng.standard_normal((n, r)))
+U = stx.orthonormal(jnp.asarray(Q))
+d = jnp.asarray(rng.uniform(1.0, 3.0, r))
+A = stx.assume(0.5 * stx.identity(n) + U @ stx.diag(d) @ U.H, stx.positive_definite)
+y = jnp.asarray(rng.standard_normal(n))
+queries = (stx.solve(A, y), stx.logdet(A), stx.diagonal(stx.inv(A)))
+x, logdet, variances = stx.compute(queries, limits=stx.Limits(form=0))
+
+np.testing.assert_allclose(x.value, 2 * y - Q @ ((2 - 1 / (0.5 + d)) * (Q.T @ y)), rtol=1e-10)
+np.testing.assert_allclose(logdet.value, (n - r) * np.log(0.5) + np.log(0.5 + d).sum(), rtol=1e-12)
+print(x.status_name, logdet.status_name, variances.status_name)
+print(stx.explain(queries[1], limits=stx.Limits(form=0), names={A: "A"}, brief=True))
+```
+
+```text
+OK OK OK
+logdet(A)
+  logdet_shifted_thin  (A)
+    diagonal_stored  (A.terms[1].factors[1])
+```
+
+When $A$ is invertible, the push-through identity
+
+$$
+(A + U C U^{\mathsf H})^{-1} U = A^{-1} U (I + C U^{\mathsf H} A^{-1} U)^{-1}
+$$
+
+solves a small $k \times k$ system instead of the $n \times n$ one, and the plan checks
+the answer against the updated operator as written. The plan sees the identity only
+while $U$ and the product with it remain symbolic: an array computed eagerly, such as
+`X.T @ b`, has lost that structure. Write `U = stx.dense(X.T)` and keep `U @ b` in the
+expression.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(12)
+n, k = 500, 3
+a = rng.uniform(1.0, 2.0, n)
+A = stx.diag(jnp.asarray(a), stx.positive_definite)
+X = rng.standard_normal((k, n))
+U = stx.dense(jnp.asarray(X.T))  # n x k, kept symbolic
+C = stx.diag(jnp.ones(k), stx.positive_definite)
+b = jnp.asarray(rng.standard_normal(k))
+query = stx.apply(stx.inv(A + U @ C @ U.H) @ U, b)
+z = stx.compute(query, limits=stx.Limits(form=k * k))
+
+dense = np.diag(a) + X.T @ X
+np.testing.assert_allclose(z.value, np.linalg.solve(dense, X.T @ b), rtol=1e-10)
+rule = stx.explain(query, limits=stx.Limits(form=k * k), brief=True).splitlines()[1].split()[0]
+print(z.status_name, rule)
+```
+
+```text
+OK apply_push_through
+```
+
 ## Queries
 
 | Query | Quantity |
 |---|---|
-| `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares |
+| `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
+| `compatible_solve(A, b, kernel=N)` | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
 | `logdet(A)`, `logabsdet(A)`, `slogdet(A)` | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
 | `diagonal(A)`, `trace(A)` | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
-| `matrix(A)` | All entries of $A$, subject to the plan's formation and work limits |
+| `matrix(A)`, `entries(A, rows, cols)` | All entries of $A$, within the plan's limits; selected entries |
 | `quad(A, b)` | $b^{\mathsf H} A b$, such as `quad(inv(K), y)` |
-| `eigvals(A)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and unit-norm right eigenvectors (orthonormal for Hermitian/normal problems; with `metric=M`, Hermitian $A$ and positive definite $M$, $A V = M V \Lambda$ and $V^{\mathsf H} M V = I$) |
-| `svdvals(A)`, `singular_triplets(A, k=None)` | Singular values; thin SVD $(U, \sigma, V)$ |
+| `norm(A, ord)`, `cond(A, ord)`, `rcond(A)` | Frobenius or spectral norm; condition number in the 1-norm or 2-norm |
+| `inertia(A)` | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
+| `root(A)`, `sample(A, key, count=None)` | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
+| `eigvals(A)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and unit-norm right eigenvectors (orthonormal for Hermitian or normal problems; with `metric=M`, Hermitian $A$ and positive definite $M$, $A V = M V \Lambda$ and $V^{\mathsf H} M V = I$) |
+| `svdvals(A)`, `singular_triplets(A, k=None, left_metric=M, right_metric=N)` | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ for positive definite metrics |
+| `generalized_schur(A, B)`, `pencil_eigenpairs(A, B)` | The QZ decomposition of the pencil $(A, B)$; its eigenvalues $\alpha / \beta$ and eigenvectors |
+| `principal_angles(U, V)` | The angles between the ranges of two orthonormal bases |
 | `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
 | `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
 | `chebyshev_polys(A, b, coefficients, interval=...)` | Several Chebyshev series in $A$ applied to $b$, sharing one recurrence |
 | `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
 | `det_poly(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
-| `sample(A, key, count=None)` | Draws from $\mathcal N(0, A)$ |
 
 A query takes any operator, so the quantity is written as the mathematics states it:
 the diagonal of an inverse is `diagonal(inv(K))`, and the trace term of a likelihood
@@ -413,8 +604,8 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `Lanczos` | `eigvals`, `svdvals`, `eigenpairs`, `krylov_projection` | [Lanczos, 1950](https://doi.org/10.6028/jres.045.026) |
 | `Arnoldi` | `eigenpairs`, `krylov_projection` | |
 | `LOBPCG` | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
-| `LanczosFunction` | Hermitian matrix-function actions | |
-| `ADI` | Sylvester and Lyapunov solves on Kronecker sums | |
+| `LanczosFunction`, `ArnoldiFunction` | Matrix-function actions $f(A)\,b$, Hermitian and general | |
+| `ADI` | Sylvester and Lyapunov solves on Kronecker sums, with shifts or spectral bounds | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
 | `SLQ` | `logdet`, by stochastic Lanczos quadrature | [Ubaru, Chen and Saad, 2017](https://doi.org/10.1137/16M1104974) |
 | `Hutchinson` | `trace` and `diagonal`, including offsets | [Hutchinson, 1989](https://doi.org/10.1080/03610918908812806) |
 | `HutchPP` | `trace` | [Meyer, Musco, Musco and Woodruff, 2021](https://arxiv.org/abs/2010.09649) |
@@ -422,7 +613,9 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `TaylorExp` | `exp(A) @ b` and `phi_action` | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
 
 `stx.Approx()` offers `HutchPP` for traces, `Hutchinson` for diagonals and `MINRES` for
-Hermitian indefinite solves. `XTrace` and `XDiag` are used only when you name them.
+Hermitian indefinite solves. `XTrace` and `XDiag` are used only when you name them. The
+[methods reference](../reference/methods.md) lists every method, preconditioner and
+randomized approximation with its settings.
 
 ### A saddle-point system with MINRES
 

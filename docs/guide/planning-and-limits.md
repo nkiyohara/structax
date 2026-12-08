@@ -82,7 +82,7 @@ Suggestions (check before promising):
 
 Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
 `positive_definite` is tested only for nonempty Hermitian inputs of order at most 512;
-otherwise it is `None`. The [`StructureReport`](../reference/core.md) fields hold each
+otherwise it is `None`. The [`StructureReport`](../reference/planning.md#structax.diagnostics.StructureReport) fields hold each
 observation.
 
 ## Derivative plans and column loops
@@ -283,6 +283,8 @@ than inferred from the whole-program measurement. Neither record retains input a
 | `memory` | The plan's stored entries, evaluated at the input sizes |
 | `budget` | Maximum count in each search stage: expanded goals, proposed fusions, extraction assignments and candidate policies checked against work limits |
 | `target` | Optional cost model for ranking candidates that meet the limits |
+| `column_loops` | The number of matrix-column maps a plan may use, derivative maps included; `0` forbids them, `None` leaves them unrestricted |
+| `working_dtype` | A wider precision for intermediate work, such as `"float64"`; query values and input derivatives keep their own dtypes |
 
 A plan over a limit is refused before it runs. It is never replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would

@@ -15,7 +15,7 @@ never imports an adapter, and each one needs only its own library.
 | Equinox | `interop.equinox.space(model, filter_spec)`, `interop.equinox.linear(module, x)` | The same for an `eqx.Module`, selected by an Equinox filter | `structax[equinox]` |
 | PyTorch | Tensors directly; `interop.torch.space(model)`, `interop.torch.linear(module, x)`, `interop.torch.from_torch_sparse(t)` | Plans that run on PyTorch with `torch.autograd`; parameter coordinates of an `nn.Module`; sparse tensors as operators | `structax[torch]` |
 | NumPy | `with stx.use_backend("numpy"):` | Eager plans on NumPy arrays, returning NumPy arrays; no derivatives | `structax` |
-| SciPy | `interop.scipy.from_scipy(m)`, `interop.scipy.to_scipy(a)` | A SciPy sparse matrix as an operator, and back | `structax` |
+| SciPy | `interop.scipy.from_scipy(m)`, `interop.scipy.to_scipy(a)`, `from_scipy_linear_operator`, `to_scipy_linear_operator` | A SciPy sparse matrix or `LinearOperator` as an operator, and back | `structax` |
 | Lineax | `interop.lineax.from_lineax(op)`, `interop.lineax.to_lineax(K)` | Lineax operators as Structax operators, and Structax plans as Lineax operators | `structax[lineax]` |
 
 The [interop reference](../reference/interop.md) lists every function. The
