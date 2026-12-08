@@ -514,10 +514,10 @@ class _Search:
             choices.append(((role, operand(part, self.backend)), value))
         return choices
 
-    def _expressions(self, goal, operator):
+    def _expressions(self, goal, operator, *, original=False):
         seen = set()
         with self.builder() as initial:
-            start = self._saved_form(operator)
+            start = self._saved_form(operator, original=original)
         queue = deque([(start, (), tuple(initial.body), start is not operator)])
         if self.saved_forms:
             inverse = isinstance(start, Inverse)
@@ -615,8 +615,15 @@ class _Search:
         structure, values = split(form, backend=self.backend)
         return join(structure, tuple(guard(v, status) for v in values))
 
-    def _saved_form(self, operator):
+    def _saved_form(self, operator, *, original=False):
         if isinstance(operator, Factored):
+            # Primary forms need their guard bindings even without extra saved forms.
+            self.saved_inputs.add(operator.status)
+            if original:
+                return self._guarded_form(
+                    self._saved_form(operator.original, original=True), operator.status
+                )
+            self.saved_inputs.update(operand(operator.form, self.backend).values)
             primary = self._guarded_form(operator.form, operator.status)
             for source, form in operator.saved_forms:
                 # The status guard scopes each operand to its own snapshot.
@@ -632,14 +639,14 @@ class _Search:
                 self.saved_inputs.add(operator.status)
             return primary
         if isinstance(operator, tuple):
-            return tuple(self._saved_form(v) for v in operator)
+            return tuple(self._saved_form(v, original=original) for v in operator)
         if not isinstance(operator, Operator) or isinstance(operator, operators.Stack):
             return operator
         updates = {}
         for f in fields(operator):
             if not f.metadata.get("static"):
                 part = getattr(operator, f.name)
-                new = self._saved_form(part)
+                new = self._saved_form(part, original=original)
                 if new is not part:
                     updates[f.name] = new
         if isinstance(operator, Inverse) and "operand" in updates:
@@ -883,17 +890,34 @@ class _Search:
         )
         params = tuple(params)
         query = make_query(goal, params)
+
+        def answers(query):
+            candidates = tuple(self._answer_with_method(goal, params, query))
+            if (
+                not candidates
+                and query.method is None
+                and any(
+                    isinstance(part, Factored) for part in operators.operators_in(query.operator)
+                )
+            ):
+                # Compact solve forms can lack forward actions. Only fall back to
+                # the guarded original when the saved representations cannot serve
+                # this query, preserving factor reuse and cancellation otherwise.
+                yield from self._answer_with_method(goal, params, query, original=True)
+            else:
+                yield from candidates
+
         if not isinstance(query.method, Approx):
-            yield from self._answer_with_method(goal, params, query)
+            yield from answers(query)
             return
 
-        yield from self._answer_with_method(goal, params, replace(query, method=None))
+        yield from answers(replace(query, method=None))
         with self._structural("Approx method offers"):
             methods = self.rules.approximate_methods(query)
         for method in methods:
-            yield from self._answer_with_method(goal, params, replace(query, method=method))
+            yield from answers(replace(query, method=method))
 
-    def _answer_with_method(self, goal, params, query):
+    def _answer_with_method(self, goal, params, query, *, original=False):
         settings = (
             operand(query.method, self.backend)
             if query.method is not None and uses_approx(goal)
@@ -983,7 +1007,7 @@ class _Search:
                 self.refusals[goal].append(Refusal(goal, None, str(exc)))
                 return
         expressions = (
-            self._expressions(goal, matrix)
+            self._expressions(goal, matrix, original=original)
             if query.method is None
             else ((matrix, (), (), False),)
         )

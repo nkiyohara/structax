@@ -17,7 +17,7 @@ from .backends import arithmetic_dtype, canonical_dtype, working_dtype
 from .fields import Structured, key_field, static
 from .methods import Approx, Method
 from .operators import Component, Leaf, Operator, Sum, inv
-from .operators.helpers import array_input, spectral_rank
+from .operators.helpers import array_input, spectral_rank, weight_dtype
 from .properties import Property, hermitian
 
 Array = Any
@@ -441,7 +441,7 @@ def working_precision(operator, *arrays):
             yield part.dtype
         elif isinstance(part, Operator):
             if isinstance(part, Sum):
-                yield from (canonical_dtype(w) for w in part.weights if hasattr(w, "dtype"))
+                yield from (weight_dtype(w) for w in part.weights)
             for item in fields(part):
                 if not item.metadata.get("static"):
                     yield from sources(getattr(part, item.name))

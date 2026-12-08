@@ -873,6 +873,12 @@ def factor(
 
     def retain(node):
         if isinstance(node, Operator):
+            # A diagonal is already a solve representation. Replacing it with
+            # its sampling root product can lose the diagonal and positive
+            # definite structure needed by surrounding low-rank updates.
+            # Requested root arrays remain available in the additional forms.
+            if shapes.diagonal.parts(node) is not None:
+                return node
             subject = operand(node, backend.name)
             saved = chosen.get(subject)
             if saved is not None:

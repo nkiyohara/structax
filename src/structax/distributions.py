@@ -590,12 +590,26 @@ class Gaussian(Structured):
                 update = B.H @ weight
                 inner = identity(cols, L.dtype) + update @ B
             inner = _positive_operator(inner)
-            correction = self._compute(apply(L @ inv(inner) @ update, residual))
-            prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
-            location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
+            correction_operator = L @ inv(inner) @ update
             covariance = _positive_operator(L @ inv(inner) @ L.H)
             if isinstance(self.operator, Factored):
-                location = _result(location.value, location, status=self.operator.status)
+                # The retained root can have a wider dtype than the public operator.
+                # Keep the whitened expressions as equal forms of the original
+                # update, so the planner owns both precision and status boundaries.
+                posterior = _positive_operator(
+                    inv(self._precision + observation.H @ weight @ observation)
+                )
+                covariance = Factored(
+                    posterior, covariance, self.operator.status, properties=posterior.properties
+                )
+                correction_operator = Factored(
+                    posterior @ observation.H @ weight,
+                    correction_operator,
+                    self.operator.status,
+                )
+            correction = self._compute(apply(correction_operator, residual))
+            prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
+            location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
             return replace(self, operator=covariance, _parameter=location, _form="covariance")
         backproject = observation.H @ weight
         precision = self._precision
@@ -721,6 +735,9 @@ class Gaussian(Structured):
             )
             answer = self._compute(query)
             value = answer.value
+        # A retained root works in its saved precision; only the final public
+        # coordinates adopt the dtype of the distribution and observations.
+        value = kernels.astype(value, dtype=working_precision(self.operator, x, mean.value))
         answer = _result(value, mean, answer, status=status)
         value = kernels.moveaxis(
             kernels.reshape(answer.value, shape=(self.operator.shape[0], *batch)),

@@ -27,7 +27,7 @@ from ..properties import (
     isometry,
     positive_semidefinite,
 )
-from .positive import PositiveScalar
+from .positive import PositiveScalar, checked_positive
 
 Array = Any
 
@@ -247,9 +247,10 @@ def _inexact_kind(dtype):
     return "real" if isinstance(dtype, np.dtype) and dtype.kind in "biu" else dtype
 
 
-def _weight_dtype(weight):
+def weight_dtype(weight):
+    """The structural dtype of a scalar weight, retaining weak Python literals."""
     if isinstance(weight, PositiveScalar):
-        return _weight_dtype(weight.value)
+        return weight_dtype(weight.value)
     if type(weight) is int:
         return None
     if type(weight) is float:
@@ -257,6 +258,18 @@ def _weight_dtype(weight):
     if type(weight) is complex:
         return "complex"
     return canonical_dtype(weight)
+
+
+_weight_dtype = weight_dtype
+
+
+def weight_value(weight, dtype):
+    """Resolve a scalar weight in the surrounding expression's arithmetic dtype."""
+    if isinstance(weight, PositiveScalar):
+        weight = checked_positive(weight, dtype=dtype)
+    if not hasattr(weight, "dtype"):
+        return kernels.constant(value=weight, dtype=dtype)
+    return weight if weight.dtype == dtype else kernels.astype(weight, dtype=dtype)
 
 
 def array_input(value, rank, *, entries=True):

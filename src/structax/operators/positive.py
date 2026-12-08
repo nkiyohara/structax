@@ -7,7 +7,7 @@ from typing import Any, ClassVar
 
 from .. import kernels as k
 from ..answers import Status
-from ..backends import canonical_dtype, register_kinds
+from ..backends import canonical_dtype, register_kinds, working_dtype
 from ..fields import Structured
 from ..kernels.array import check, guard
 
@@ -23,16 +23,33 @@ def positive_literal(value):
     )
 
 
-def checked_positive(value):
+def checked_positive(value, *, like=None, dtype=None):
     """Check positivity with kernels, retaining the check on symbolic results."""
     if isinstance(value, PositiveScalar):
         value = value.value
+    if positive_literal(value):
+        # Construction already checked literals. Keep them weak until arithmetic
+        # supplies an array dtype, just like the corresponding bare Python scalar.
+        return value
     if not hasattr(value, "dtype"):
         value = k.constant(value=value, dtype="real")
+    if canonical_dtype(value).kind in "iu":
+        if isinstance(like, PositiveScalar):
+            like = like.value
+        if dtype is None and like is not None:
+            peer = canonical_dtype(like) if hasattr(like, "dtype") else type(like)
+            if canonical_dtype(peer).kind in "fc":
+                dtype = working_dtype(canonical_dtype(value), peer)
+        if dtype is not None:
+            if getattr(dtype, "kind", None) == "c":
+                dtype = dtype.type(0).real.dtype
+            value = k.astype(value, dtype=dtype)
     valid = k.isfinite(value) & (value > 0)
     status = check(valid, otherwise=int(Status.VIOLATED))
-    # Eager guards carry no status channel; also mask the value for direct array use.
-    return guard(k.where(valid, value, float("nan")), status)
+    # Integer entries have no NaN. Their invalid sentinel is zero, with the same
+    # status guard; inexact arithmetic checks after adopting the operand's dtype.
+    fill = 0 if canonical_dtype(value).kind in "iu" else float("nan")
+    return guard(k.where(valid, value, fill), status)
 
 
 @dataclass(frozen=True)
@@ -72,9 +89,9 @@ class PositiveScalar(Structured):
         value = self.value
         return canonical_dtype(value if hasattr(value, "dtype") else type(value))
 
-    def __structax_value__(self):
+    def __structax_value__(self, *, like=None):
         """The checked numerical operand consumed by kernels."""
-        return checked_positive(self)
+        return checked_positive(self, like=like)
 
     def conjugate(self):
         return self
@@ -83,47 +100,47 @@ class PositiveScalar(Structured):
 
     def __mul__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self) * checked_positive(other))
+            return positive(checked_positive(self, like=other) * checked_positive(other, like=self))
         if isinstance(other, Structured):
             return NotImplemented
-        value = checked_positive(self) * other
+        value = checked_positive(self, like=other) * other
         return positive(value) if positive_literal(other) else value
 
     __rmul__ = __mul__
 
     def __truediv__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self) / checked_positive(other))
+            return positive(checked_positive(self, like=other) / checked_positive(other, like=self))
         if isinstance(other, Structured):
             return NotImplemented
-        value = checked_positive(self) / other
+        value = checked_positive(self, like=other) / other
         return positive(value) if positive_literal(other) else value
 
     def __rtruediv__(self, other):
         if isinstance(other, Structured):
             return NotImplemented
-        value = other / checked_positive(self)
+        value = other / checked_positive(self, like=other)
         return positive(value) if positive_literal(other) else value
 
     def __add__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self) + checked_positive(other))
+            return positive(checked_positive(self, like=other) + checked_positive(other, like=self))
         if isinstance(other, Structured):
             return NotImplemented
-        value = checked_positive(self) + other
+        value = checked_positive(self, like=other) + other
         return positive(value) if positive_literal(other) else value
 
     __radd__ = __add__
 
     def __sub__(self, other):
         if isinstance(other, PositiveScalar):
-            other = checked_positive(other)
+            other = checked_positive(other, like=self)
         elif isinstance(other, Structured):
             return NotImplemented
-        return checked_positive(self) - other
+        return checked_positive(self, like=other) - other
 
     def __rsub__(self, other):
-        return other - checked_positive(self)
+        return other - checked_positive(self, like=other)
 
     def __neg__(self):
         return -checked_positive(self)
@@ -134,7 +151,9 @@ class PositiveScalar(Structured):
     def __pow__(self, exponent):
         if not isinstance(exponent, Real) or isinstance(exponent, bool):
             return NotImplemented
-        value = checked_positive(self)
+        value = checked_positive(self, dtype=working_dtype(self.dtype))
+        if positive_literal(value):
+            return positive(value**exponent)
         powered = k.power(value, exponent=exponent)
         # In particular, NaN**0 must not erase a violated input promise.
         return positive(k.where(k.isfinite(value), powered, float("nan")))

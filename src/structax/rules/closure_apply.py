@@ -24,6 +24,7 @@ from ..operators import (
     Triangular,
     selected_kronecker_positions,
 )
+from ..operators.helpers import weight_value
 from ..properties import positive_definite
 from ..queries import (
     Apply,
@@ -36,6 +37,7 @@ from ..queries import (
 from . import core, shapes
 from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
+from .forwarding import as_original
 from .lowrank import thin_parts
 
 
@@ -86,10 +88,11 @@ def apply_leaf(a: Leaf, vector: Array) -> Array:
 @reduction(Apply, batchable=True, proof="Structax.Closure.add_mulVec")
 def apply_sum(a: Sum, vector: Array) -> Array:
     """(Σ wₜ Aₜ) x = Σ wₜ (Aₜ x)."""
+    dtype = apply(a, vector).result(frozenset())[1]
     return reduce(
         add,
         (
-            w * ask(apply(term, vector), columns=True)
+            weight_value(w, dtype) * as_original(ask(apply(term, vector), columns=True), dtype)
             for w, term in zip(a.weights, a.terms, strict=True)
         ),
     )
@@ -334,8 +337,7 @@ def quad_from_apply(a: Operator, vector: Array, method: Method | None, key: Arra
 def solve_weighted(a: Inverse, vector: Array) -> Array:
     """A scalar multiple shares its operand's solve and factorization."""
     (weight,), (part,) = a.operand.weights, a.operand.terms
-    if not hasattr(weight, "dtype"):
-        weight = kernels.constant(value=weight, dtype=working_precision(a, vector))
+    weight = weight_value(weight, working_precision(a, vector))
     return guard(
         ask(solve(part, vector), columns=True) / weight,
         check(kernels.isfinite(weight) & kernels.ne(weight, 0)),

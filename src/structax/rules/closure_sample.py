@@ -14,6 +14,7 @@ from ..operators import (
     Product,
     Sum,
 )
+from ..operators.helpers import weight_value
 from ..queries import (
     Sample,
     apply,
@@ -105,7 +106,7 @@ def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
     return reduce(
         add,
         (
-            (kernels.sqrt(weight) if hasattr(weight, "dtype") else sqrt(weight.real))
+            kernels.sqrt(kernels.real(weight_value(weight, dtype)))
             * _subsample(term, subkey, count, dtype)
             for weight, term, subkey in zip(a.weights, a.terms, keys, strict=True)
         ),

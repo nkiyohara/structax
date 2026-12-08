@@ -1,0 +1,494 @@
+"""Retained factors, weak scalar weights, and public precision boundaries."""
+
+from dataclasses import replace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as sx
+from structax.distributions import Gaussian, StudentT
+from structax.operators.helpers import weight_dtype
+from structax.operators.positive import checked_positive
+
+
+@pytest.fixture(params=("numpy", "jax", "torch"))
+def backend(request):
+    name = request.param
+    if name == "torch":
+        torch = pytest.importorskip("torch")
+
+        def array(value):
+            return torch.as_tensor(np.asarray(value).copy())
+    else:
+        array = np.asarray if name == "numpy" else jnp.asarray
+    with jax.enable_x64(), sx.use_backend(name):
+        yield name, array
+
+
+def host(value):
+    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
+
+
+def assert_answer(answer, expected=None, dtype="float32", atol=2e-5):
+    assert np.all(host(answer.ok)), host(answer.status)
+    assert host(answer.value).dtype == np.dtype(dtype)
+    if expected is not None:
+        np.testing.assert_allclose(host(answer.value), expected, rtol=atol, atol=atol)
+
+
+FAMILIES = (
+    "dense",
+    "diagonal",
+    "lowrank",
+    "lowrank_diagonal",
+    "banded",
+    "block_banded",
+    "toeplitz",
+    "circulant",
+    "kronecker",
+    "hodlr",
+    "hss",
+    "semiseparable",
+    "static_sparse",
+)
+
+
+def covariance(family, array, dtype="float32"):
+    def a(x):
+        return array(np.asarray(x, dtype=dtype))
+
+    d = np.full(4, 2.0)
+    u = np.arange(8).reshape(4, 2) / 20
+    if family in ("lowrank", "lowrank_diagonal"):
+        base = (
+            sx.identity(4) if family == "lowrank" else sx.diag(a(np.ones(4)), sx.positive_definite)
+        )
+        return sx.positive(a(1.2)) * sx.low_rank(a(u)) + sx.positive(
+            0.2
+        ) * base, 1.2 * u @ u.T + 0.2 * np.eye(4)
+    matrix = np.diag(d) + np.diag(np.full(3, 0.1), 1) + np.diag(np.full(3, 0.1), -1)
+    if family == "dense":
+        op = sx.dense(a(matrix), sx.positive_definite)
+    elif family == "diagonal":
+        matrix = np.diag(d)
+        op = sx.diag(a(d), sx.positive_definite)
+    elif family == "banded":
+        op = sx.banded((a(d), a([0.1] * 3), a([0.1] * 3)), (0, 1, -1), sx.positive_definite)
+    elif family == "block_banded":
+        op = sx.block_banded(
+            (
+                a(matrix[:2, :2][None].repeat(2, 0)),
+                a([[[0, 0], [0.1, 0]]]),
+                a([[[0, 0.1], [0, 0]]]),
+            ),
+            (0, 1, -1),
+            sx.positive_definite,
+        )
+    elif family == "toeplitz":
+        op = sx.toeplitz(a([2, 0.1, 0, 0]), sx.positive_definite)
+    elif family == "circulant":
+        matrix[0, 3] = matrix[3, 0] = 0.1
+        op = sx.circulant(a([2, 0.1, 0, 0.1]), sx.positive_definite)
+    elif family == "kronecker":
+        small = np.array([[2, 0.1], [0.1, 2]])
+        matrix = np.kron(small, small)
+        op = sx.kron(
+            sx.dense(a(small), sx.positive_definite), sx.dense(a(small), sx.positive_definite)
+        )
+    elif family in ("hodlr", "hss"):
+        basis = a([[0.1], [0.1]])
+        matrix[:2, 2:] = matrix[2:, :2] = 0.01
+        leaves = (a(matrix[:2, :2]), a(matrix[2:, 2:]))
+        if family == "hodlr":
+            op = sx.hodlr(leaves, (((basis, basis),),), sx.positive_definite)
+        else:
+            op = sx.assume(
+                sx.hss(leaves, (basis, basis), b_generators=((a([[1]]),),)), sx.positive_definite
+            )
+    elif family == "semiseparable":
+        matrix = np.eye(4) * 1.99 + np.ones((4, 4)) * 0.01
+        op = sx.semiseparable(
+            a(d), a(np.full((4, 1), 0.1)), a(np.full((4, 1), 0.1)), None, sx.positive_definite
+        )
+    else:
+        rows, cols = np.nonzero(matrix)
+        op = sx.static_sparse(
+            a(matrix[rows, cols]),
+            tuple(map(int, rows)),
+            tuple(map(int, cols)),
+            (4, 4),
+            sx.positive_definite,
+        )
+    return op, matrix
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("wide", (False, True))
+def test_factored_operator_families(backend, family, wide):
+    _, array = backend
+    op, matrix = covariance(family, array)
+    limits = sx.Limits(working_dtype="float64" if wide else None)
+    factored = sx.factor(op, limits=limits)
+    assert factored.dtype == np.dtype("float32")
+    b = array(np.arange(4, dtype=np.float32) / 4)
+    for check in (False, True):
+        for query, reference in (
+            (sx.apply(factored, b), matrix @ host(b)),
+            (sx.solve(factored, b), np.linalg.solve(matrix, host(b))),
+            (sx.diagonal(sx.inv(factored)), np.diag(np.linalg.inv(matrix))),
+            (sx.logdet(factored), np.linalg.slogdet(matrix)[1]),
+        ):
+            assert_answer(sx.compute(query, limits=limits, check=check), reference)
+    for status in (sx.Status.VIOLATED, sx.Status.UNRESOLVED):
+        failed = replace(factored, status=array(np.int32(status)))
+        for query in (sx.apply(failed, b), sx.solve(failed, b)):
+            answer = sx.compute(query, limits=limits, check=False)
+            assert np.all(host(answer.status) == int(status))
+            assert np.all(np.isnan(host(answer.value)))
+
+
+@pytest.mark.parametrize("wide", (False, True))
+@pytest.mark.parametrize("status", (sx.Status.OK, sx.Status.VIOLATED, sx.Status.UNRESOLVED))
+def test_factored_embedded_status(backend, wide, status):
+    _, array = backend
+    op, matrix = covariance("dense", array)
+    limits = sx.Limits(working_dtype="float64" if wide else None)
+    factored = replace(sx.factor(op, limits=limits), status=array(np.int32(status)), saved_forms=())
+    root = factored.form.factors[0]
+    unit = sx.identity(4, dtype=np.float32)
+    cases = (
+        (sx.inv(factored), np.linalg.inv(matrix)),
+        (unit @ sx.inv(factored), np.linalg.inv(matrix)),
+        (factored + unit, matrix + np.eye(4)),
+        (sx.kron(factored, sx.identity(2)), np.kron(matrix, np.eye(2))),
+        (
+            sx.block(((factored, unit), (unit, factored))),
+            np.block([[matrix, np.eye(4)], [np.eye(4), matrix]]),
+        ),
+        (factored @ root, matrix @ host(root.matrix)),
+        (sx.inv(factored) @ root, np.linalg.solve(matrix, host(root.matrix))),
+    )
+    for expression, reference in cases:
+        for check in (False, True):
+            b = array(np.ones(expression.shape[1], dtype=np.float32))
+            answer = sx.compute(sx.apply(expression, b), limits=limits, check=check)
+            if status == sx.Status.OK:
+                expected_dtype = expression.dtype
+                assert_answer(answer, reference @ host(b), dtype=expected_dtype)
+            else:
+                assert np.all(host(answer.status) == int(status))
+                assert np.all(np.isnan(host(answer.value)))
+
+
+@pytest.mark.parametrize("family", ("dense", "lowrank", "qr", "banded", "toeplitz"))
+@pytest.mark.parametrize("rows", (2, 5))
+@pytest.mark.parametrize("wide", (False, True))
+def test_condition_retained_root(backend, family, rows, wide):
+    _, array = backend
+    op, matrix = covariance("lowrank" if family == "qr" else family, array)
+    limits = sx.Limits(form=64, working_dtype="float64" if wide else None)
+    rng = np.random.default_rng(12)
+    design = rng.normal(size=(rows, 4)).astype(np.float32) / 3
+    y = rng.normal(size=(rows, 2)).astype(np.float32)
+    weights = np.linspace(0.8, 1.2, rows).astype(np.float32)
+    H = design @ np.linalg.inv(matrix)
+    posterior = np.linalg.inv(np.linalg.inv(matrix) + H.T @ np.diag(weights) @ H)
+    expected = posterior @ H.T @ (weights[:, None] * y)
+    for check in (False, True):
+        raw = Gaussian.from_covariance(op, limits=limits, check=check)
+        serve = (lambda a: sx.root(a, method=sx.QRCholesky()),) if family == "qr" else None
+        prior = raw.factor(serve=serve)
+        assert prior.operator.dtype == np.dtype("float32")
+        if wide and family != "lowrank":
+            assert prior.operator.form.dtype == np.dtype("float64")
+        assert_answer(prior.mean(), np.zeros(4))
+        assert_answer(prior.sample(0))
+        observation = sx.dense(array(design)) @ sx.inv(prior.operator)
+        post = prior.condition(
+            observation, array(y), noise_precision=sx.diag(array(weights), sx.positive_semidefinite)
+        )
+        assert post.operator.dtype == np.dtype("float32")
+        assert_answer(post.mean(), expected)
+        assert_answer(post.variance(), np.diag(posterior))
+        assert_answer(post.sample(1))
+        assert_answer(post.log_prob(array(np.zeros((4, 2), dtype=np.float32))))
+        assert_answer(sx.compute(sx.matrix(post._covariance), limits=limits), posterior)
+        unfactored = raw.condition(
+            sx.dense(array(H.astype(np.float32))),
+            array(y),
+            noise_precision=sx.diag(array(weights), sx.positive_semidefinite),
+        )
+        assert_answer(unfactored.mean(), expected)
+
+
+@pytest.mark.parametrize("x64", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "complex64"))
+@pytest.mark.parametrize(
+    "weight_kind", ("raw", "positive", "integer", "array", "array_integer", "wide")
+)
+def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
+    name, array = backend
+    if name == "jax" and not x64 and weight_kind == "wide":
+        pytest.skip("explicit float64 requires JAX x64")
+    with jax.enable_x64(x64):
+        u = np.arange(8).reshape(4, 2).astype(dtype) / 20
+        if dtype == "complex64":
+            u = u * np.complex64(1 + 0.2j)
+        scale = sx.positive(array(np.float32(1.2)))
+        weight = 0.2
+        if weight_kind in ("positive", "wide"):
+            weight = sx.positive(weight)
+        elif weight_kind == "integer":
+            weight = sx.positive(1)
+        elif weight_kind == "array":
+            weight = sx.positive(array(np.float32(weight)))
+        elif weight_kind == "array_integer":
+            weight = sx.positive(array(np.int32(1)))
+        unit = sx.identity(4, dtype=np.float64 if weight_kind == "wide" else None)
+        op = scale * sx.low_rank(array(u)) + weight * unit
+        expected_dtype = (
+            np.dtype("complex128" if dtype == "complex64" else "float64")
+            if weight_kind == "wide"
+            else np.dtype(dtype)
+        )
+        assert op.dtype == expected_dtype
+        matrix = 1.2 * u.astype(
+            np.complex128 if dtype == "complex64" else np.float64
+        ) @ u.conj().T + (1 if weight_kind in ("integer", "array_integer") else 0.2) * np.eye(4)
+        b = array(np.ones(4, dtype=dtype))
+        for query, reference, result_dtype in (
+            (sx.apply(op, b), matrix @ host(b), expected_dtype),
+            (sx.solve(op, b), np.linalg.solve(matrix, host(b)), expected_dtype),
+            (sx.diagonal(sx.inv(op)), np.diag(np.linalg.inv(matrix)), expected_dtype),
+            (
+                sx.logdet(op),
+                np.linalg.slogdet(matrix)[1],
+                np.empty((), dtype=expected_dtype).real.dtype,
+            ),
+        ):
+            assert_answer(sx.compute(query), reference, dtype=result_dtype)
+        prior = Gaussian.from_covariance(op, check=False).factor()
+        assert_answer(prior.sample(0), dtype=expected_dtype)
+
+
+def test_positive_literal_arithmetic(backend):
+    _, array = backend
+    p = sx.positive(0.2)
+    assert weight_dtype(p) == "real"
+    for value in (p * p, p / p, 2 / p, p**0.5, p + p):
+        assert weight_dtype(value) == "real"
+    for value in (p * array(np.float32(2)), array(np.float32(2)) / p, p / array(np.float32(2))):
+        assert host(checked_positive(value)).dtype == np.dtype("float32")
+    for integer in (0, -1):
+        invalid = sx.positive(array(np.int32(integer)))
+        assert np.isnan(host(checked_positive(invalid**0)))
+        op = invalid * sx.identity(4)
+        result = sx.compute(sx.apply(op, array(np.ones(4, dtype=np.float32))), check=False)
+        assert np.all(host(result.status) == int(sx.Status.VIOLATED))
+        assert np.all(np.isnan(host(result.value)))
+    op = p * sx.identity(4)
+    assert_answer(sx.compute(sx.apply(op, array(np.ones(4, dtype=np.float32)))), np.full(4, 0.2))
+
+
+@pytest.mark.parametrize("family", ("dense", "lowrank", "banded", "toeplitz"))
+def test_distribution_boundaries(backend, family):
+    _, array = backend
+    op, matrix = covariance(family, array)
+    limits = sx.Limits(form=64, working_dtype="float64")
+    x = array(np.arange(4, dtype=np.float32) / 5)
+    raw = Gaussian.from_covariance(op, limits=limits)
+    factored = raw.factor()
+    for model in (raw, factored):
+        assert_answer(model.mean(), np.zeros(4))
+        assert_answer(model.variance(), np.diag(matrix))
+        assert_answer(model.sample(0))
+        assert_answer(model.log_prob(x))
+        assert_answer(model.kl_divergence(raw), 0)
+        assert_answer(model.whiten(x))
+        assert_answer(model.unwhiten(model.whiten(x).value), host(x))
+        for transformed in (
+            model.marginal([2, 0]),
+            model.pushforward(sx.dense(array(np.eye(4, dtype=np.float32)[:2]))),
+        ):
+            assert_answer(transformed.mean())
+            assert_answer(transformed.variance())
+            assert_answer(transformed.sample(1))
+    student = StudentT.from_scale(5, op, limits=limits)
+    for model in (student, student.factor()):
+        assert_answer(model.mean(), np.zeros(4))
+        assert_answer(model.sample(0))
+        assert_answer(model.log_prob(x))
+        conditional = model.condition([0], x[:1])
+        assert_answer(conditional.mean())
+        assert_answer(conditional.sample(1))
+
+
+@pytest.mark.parametrize("status", (sx.Status.VIOLATED, sx.Status.UNRESOLVED))
+def test_failed_prior_distribution_status(backend, status):
+    _, array = backend
+    op, _ = covariance("dense", array)
+    limits = sx.Limits(working_dtype="float64", form=64)
+    raw = Gaussian.from_covariance(op, limits=limits, check=False).factor()
+    prior = replace(raw, operator=replace(raw.operator, status=array(np.int32(status))))
+    x = array(np.ones(4, dtype=np.float32))
+    post = prior.condition(sx.identity(4), x, noise=1.0)
+    for model in (prior, post, prior.pushforward(sx.identity(4)), prior.marginal([0, 2])):
+        for answer in (model.mean(), model.variance(), model.sample(0)):
+            assert np.all(host(answer.status) == int(status))
+            assert np.all(np.isnan(host(answer.value)))
+
+
+@pytest.mark.parametrize("family", ("dense", "lowrank"))
+@pytest.mark.parametrize("wide", (False, True))
+@pytest.mark.parametrize("rows", (2, 5))
+def test_condition_jit_grad(family, wide, rows):
+    with jax.enable_x64(), sx.use_backend("jax"):
+        rng = np.random.default_rng(42)
+        u = jnp.asarray(rng.normal(size=(4, 2)) / 5, dtype=jnp.float32)
+        h = jnp.asarray(rng.normal(size=(rows, 4)) / 3, dtype=jnp.float32)
+        y = jnp.asarray(rng.normal(size=rows), dtype=jnp.float32)
+        limits = sx.Limits(form=64, working_dtype="float64" if wide else None)
+
+        def objective(scale):
+            op = sx.positive(scale) * sx.low_rank(u) + sx.positive(0.4) * sx.identity(4)
+            if family == "dense":
+                op = sx.dense(
+                    scale * (u @ u.T) + 0.4 * jnp.eye(4, dtype=jnp.float32), sx.positive_definite
+                )
+            prior = Gaussian.from_covariance(op, limits=limits).factor()
+            observation = sx.dense(h) @ sx.inv(prior.operator)
+            return jnp.sum(prior.condition(observation, y, noise=1.0).mean().value)
+
+        def reference(scale):
+            k = scale * (u @ u.T) + 0.4 * jnp.eye(4, dtype=jnp.float32)
+            design = jnp.linalg.solve(k, h.T).T
+            precision = jnp.linalg.inv(k) + design.T @ design
+            return jnp.sum(jnp.linalg.solve(precision, design.T @ y))
+
+        scale = jnp.float32(1.2)
+        value, gradient = jax.jit(jax.value_and_grad(objective))(scale)
+        expected, derivative = jax.value_and_grad(reference)(scale)
+        assert value.dtype == gradient.dtype == jnp.float32
+        np.testing.assert_allclose(value, expected, rtol=2e-5, atol=2e-5)
+        np.testing.assert_allclose(gradient, derivative, rtol=2e-4, atol=2e-5)
+
+
+def test_saved_root_retains_conditioning_accuracy(backend):
+    _, array = backend
+    rng = np.random.default_rng(9)
+    q, _ = np.linalg.qr(rng.normal(size=(5, 5)))
+    matrix = ((q * np.geomspace(1, 1e-5, 5)) @ q.T).astype(np.float32)
+    y = rng.normal(size=5).astype(np.float32)
+    limits = sx.Limits(form=100, working_dtype="float64")
+    prior = Gaussian.from_covariance(
+        sx.dense(array(matrix), sx.positive_definite), limits=limits
+    ).factor()
+    root = host(prior.operator.form.factors[0].matrix)
+    assert root.dtype == np.float64
+    np.testing.assert_allclose(root @ root.T, matrix.astype(np.float64), rtol=1e-14, atol=1e-14)
+    post = prior.condition(sx.identity(5), array(y), noise=0.01)
+    expected = np.linalg.solve(
+        np.linalg.inv(matrix.astype(np.float64)) + 100 * np.eye(5), 100 * y.astype(np.float64)
+    )
+    assert_answer(post.mean(), expected, atol=1e-7)
+
+
+def test_curvature_with_retained_factors(backend):
+    from structax.curvature import gauss_newton, kfac
+
+    _, array = backend
+    small = np.array([[2, 0.2], [0.2, 1]], dtype=np.float32)
+    limits = sx.Limits(form=64, working_dtype="float64")
+    part = sx.factor(sx.dense(array(small), sx.positive_definite), limits=limits)
+    for op, matrix in (
+        (kfac(part, part, damping=0.1), np.kron(small, small) + 0.1 * np.eye(4)),
+        (gauss_newton(part, damping=0.1), small.T @ small + 0.1 * np.eye(2)),
+    ):
+        b = array(np.ones(op.shape[0], dtype=np.float32))
+        assert_answer(sx.compute(sx.solve(op, b), limits=limits), np.linalg.solve(matrix, host(b)))
+
+
+@pytest.mark.parametrize(
+    "kind", ("diagonal", "hadamard", "kron", "block", "selection", "permutation", "fourier", "sine")
+)
+@pytest.mark.parametrize("dtype", ("float32", "complex64"))
+def test_weak_weight_compositions(backend, kind, dtype):
+    _, array = backend
+    diagonal = np.array([2, 3], dtype=dtype)
+    base = sx.diag(array(diagonal), sx.positive_definite)
+    scaled = sx.positive(0.2) * base
+    matrix = np.diag(0.2 * diagonal)
+    if kind == "hadamard":
+        op = sx.hadamard(scaled, base)
+        matrix *= np.diag(diagonal)
+    elif kind == "kron":
+        op = sx.kron(scaled, sx.identity(2))
+        matrix = np.kron(matrix, np.eye(2))
+    elif kind == "block":
+        op = sx.block(((scaled, sx.identity(2)), (sx.identity(2), scaled)))
+        matrix = np.block([[matrix, np.eye(2)], [np.eye(2), matrix]])
+    elif kind in ("selection", "permutation"):
+        indices = array(np.array([1, 0], dtype=np.int32))
+        transform = sx.select(indices, 2) if kind == "selection" else sx.permutation(indices)
+        op = transform @ scaled @ transform.H
+        matrix = matrix[::-1, ::-1]
+    elif kind in ("fourier", "sine"):
+        transform = sx.fourier(2) if kind == "fourier" else sx.sine(2)
+        op = transform @ scaled @ transform.H
+        transform_dense = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
+        matrix = transform_dense @ matrix @ transform_dense.T
+    else:
+        op = scaled
+    expected_dtype = "complex64" if dtype == "complex64" or kind == "fourier" else "float32"
+    b = array(np.ones(op.shape[0], dtype=dtype))
+    for query, expected in (
+        (sx.apply(op, b), matrix @ host(b)),
+        (sx.diagonal(op), np.diag(matrix)),
+        (sx.diagonal(sx.inv(op)), np.diag(np.linalg.inv(matrix))),
+        (sx.solve(op, b), np.linalg.solve(matrix, host(b))),
+    ):
+        assert_answer(sx.compute(query, limits=sx.Limits(form=64)), expected, dtype=expected_dtype)
+
+
+@pytest.mark.parametrize("complex_weight", (False, True))
+def test_literal_scaled_determinant_and_norm(backend, complex_weight):
+    _, array = backend
+    diagonal = np.array([2, 3], dtype=np.complex64 if complex_weight else np.float32)
+    weight = 0.2 + 0.1j if complex_weight else sx.positive(0.2)
+    op = weight * sx.diag(array(diagonal), sx.positive_definite)
+    w = 0.2 + 0.1j if complex_weight else 0.2
+    sign, magnitude = sx.compute(sx.slogdet(op)).value
+    expected_sign, expected_magnitude = np.linalg.slogdet(w * np.diag(diagonal))
+    assert host(sign).dtype == diagonal.dtype
+    assert host(magnitude).dtype == np.dtype("float32")
+    np.testing.assert_allclose(host(sign), expected_sign, atol=1e-6)
+    np.testing.assert_allclose(host(magnitude), expected_magnitude, atol=1e-6)
+    assert_answer(sx.compute(sx.norm(op)), np.linalg.norm(w * diagonal), atol=1e-6)
+
+
+def test_implicit_root_with_retained_jacobian():
+    from structax.implicit import root
+
+    with jax.enable_x64(), sx.use_backend("jax"):
+        matrix = jnp.array([[2, 0.1], [0.1, 1]], dtype=jnp.float32)
+        limits = sx.Limits(working_dtype="float64")
+        factored = sx.factor(sx.dense(matrix, sx.positive_definite), limits=limits)
+        rhs = jnp.array([1, 2], dtype=jnp.float32)
+
+        def solve(b):
+            return root(
+                lambda x, b: matrix @ x - b,
+                jnp.zeros_like(b),
+                b,
+                jacobian=lambda x, b: factored,
+                limits=limits,
+                atol=1e-6,
+            ).value
+
+        actual = jax.jit(solve)(rhs)
+        np.testing.assert_allclose(actual, np.linalg.solve(host(matrix), host(rhs)), atol=1e-6)
+        assert actual.dtype == jnp.float32
+        gradient = jax.grad(lambda b: jnp.sum(solve(b)))(rhs)
+        np.testing.assert_allclose(gradient, np.linalg.solve(host(matrix).T, np.ones(2)), atol=1e-6)

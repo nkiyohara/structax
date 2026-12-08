@@ -30,6 +30,7 @@ from ..operators import (
     inv,
     selected_kronecker_positions,
 )
+from ..operators.helpers import weight_value
 from ..queries import (
     Diag,
     Query,
@@ -89,7 +90,9 @@ def diagonal_outer(query: Diag) -> Array:
         scales.append(ask(diagonal(parts.pop(0)))[:count])
     while len(parts) > 1 and shapes.diagonal_expression(parts[-1]):
         scales.append(ask(diagonal(parts.pop()))[:count])
-    return reduce(mul, scales) * ask(diagonal(reduce(matmul, parts)))
+    dtype = query.result(frozenset())[1]
+    values = (*scales, ask(diagonal(reduce(matmul, parts))))
+    return reduce(mul, (as_original(value, dtype) for value in values))
 
 
 def _thin_product_halves(a: Product) -> tuple[Operator, Operator]:
@@ -300,8 +303,13 @@ def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
 @reduction(Diag, proof="Structax.Closure.diag_add")
 def diagonal_sum(a: Sum, offset: int) -> Array:
     """A diagonal of a weighted sum is the weighted sum of those diagonals."""
+    dtype = diagonal(a, offset).result(frozenset())[1]
     return reduce(
-        add, (w * ask(diagonal(term, offset)) for w, term in zip(a.weights, a.terms, strict=True))
+        add,
+        (
+            weight_value(w, dtype) * as_original(ask(diagonal(term, offset)), dtype)
+            for w, term in zip(a.weights, a.terms, strict=True)
+        ),
     )
 
 
