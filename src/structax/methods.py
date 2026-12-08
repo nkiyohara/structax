@@ -687,15 +687,23 @@ class Arnoldi(_Iteration):
 
 @dataclass(frozen=True)
 class ArnoldiFunction(_Iteration):
-    """Unrestarted, twice-orthogonalized Arnoldi action for analytic functions.
+    """Arnoldi approximation of f(A) b for an analytic f and a general square A.
 
-    Each RHS uses at most `steps` basis vectors. The stopping indicator compares
-    successive projections and the projection defect against `rtol`. It estimates
-    convergence without bounding forward error for nonnormal operators.
+    Builds an unrestarted, twice-orthogonalized Krylov basis Q for each
+    right-hand side and returns Q f(Qᴴ A Q) Qᴴ b. Use it with a matrix function
+    of a non-Hermitian operator, as in ``stx.apply(stx.exp(A), b,
+    method=stx.ArnoldiFunction())``; `stx.LanczosFunction` is the Hermitian
+    counterpart.
 
-    AD holds each basis Q fixed and differentiates Q f(Qᴴ A Q) Qᴴ b. This gives
-    the full Fréchet derivative for a complete basis. At partial dimension
+    Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. This
+    gives the full Fréchet derivative for a complete basis. At partial dimension
     the derivative describes the projected model, including at breakdown.
+
+    Args:
+        steps: The largest number of basis vectors per right-hand side.
+        rtol: The stopping tolerance on the indicator, which compares successive
+            projections and the projection defect. It estimates convergence
+            without bounding forward error for nonnormal operators.
     """
 
     steps: int = static(default=30)

@@ -1,4 +1,17 @@
-"""Multivariate distributions built from Structax operators."""
+"""Multivariate distributions built from Structax operators.
+
+`Gaussian` holds a mean and a covariance or precision operator, or an explicit
+affine support, and answers densities, draws, conditioning, marginals,
+pushforwards, KL divergences and squared 2-Wasserstein distances through planned
+queries. `StudentT` does the same for a scale or inverse-scale operator. Every
+answer is a checked `stx.Result`.
+
+    import structax.distributions as dist
+
+    prior = dist.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
+    posterior = prior.condition(stx.dense(H), y, noise=stx.diag(r, stx.positive_definite))
+    log_p = posterior.log_prob(x)
+"""
 
 from collections.abc import Mapping
 from copy import copy
@@ -809,11 +822,22 @@ class Gaussian(Structured):
     def expected_quad(
         self, quadratic, *, linear=None, offset=None, key=None, method=None
     ) -> Result[Any]:
-        """Return E[(A x - b)ᴴ Q (A x - b)] in one shared query bundle.
+        """E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.
 
-        ``quadratic`` is Q, ``linear`` is A (identity by default), and
-        ``offset`` is b (zero by default). Multiple mean columns return one
-        expectation per column. Complex values use conjugate inner products.
+        The expectation is (A μ − b)ᴴ Q (A μ − b) + tr(Q A Σ Aᴴ). Multiple mean
+        columns return one expectation per column. Complex values use conjugate
+        inner products.
+
+        Args:
+            quadratic: The m × m operator Q.
+            linear: The m × n operator A. Defaults to the identity.
+            offset: The vector b, of length m. Defaults to zero.
+            key: A random key, for a stochastic trace `method`.
+            method: A `stx.Method` for the trace term, such as `stx.Hutchinson()`.
+                By default the trace is exact.
+
+        Returns:
+            A `Result` holding the expectation.
         """
         if not isinstance(quadratic, Operator):
             raise TypeError("quadratic must be an operator")
@@ -1009,13 +1033,31 @@ class Gaussian(Structured):
     def condition(
         self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
     ) -> "Gaussian":
-        """Condition on a linear observation y of x.
+        """Condition on a linear observation y = H x + ε.
 
-        With no noise, the posterior lies on the affine support observation @ x = y.
-        The rank of the observation on the prior support defaults to the smaller
-        dimension. Supply its exact rank for redundant observations. This path forms
-        the rectangular observation design within the model's limits and checks
+        With noise, the prior must be positive definite and the posterior is too.
+        With neither `noise` nor `noise_precision`, the observation is exact: the
+        posterior lies on the affine support H x = y. That path forms the
+        rectangular observation design within the model's limits and checks
         consistency for each observation column.
+
+        Args:
+            observation: The m × n operator H.
+            y: The observation, of length m.
+            noise: The covariance of ε, a positive definite operator or a positive
+                scalar. Exclusive with `noise_precision`. With neither, the
+                observation is exact.
+            noise_precision: The precision of ε, a positive semidefinite operator;
+                a zero eigenvalue ignores that direction of y.
+            rank: For exact conditioning, the rank of H on the prior support.
+                Defaults to the smaller dimension; supply the exact rank for
+                redundant observations.
+
+        Returns:
+            The posterior `Gaussian`.
+
+        Raises:
+            ValueError: If shapes disagree, or `rank` is given with noise.
         """
         if not isinstance(observation, Operator):
             raise TypeError("observation must be an operator")
@@ -1468,10 +1510,22 @@ class Gaussian(Structured):
         return [(left, aligned.value)], (*left_parts, *right_parts, aligned)
 
     def wasserstein2_squared(self, other: "Gaussian") -> Result:
-        """Squared 2-Wasserstein distance between real positive definite Gaussians.
+        """The squared 2-Wasserstein (Bures–Wasserstein) distance to another Gaussian.
 
-        Returns one distance per mean column. The covariance term is the
-        squared residual of square-root factors aligned by orthogonal Procrustes.
+        For real laws N(μ₁, Σ₁) and N(μ₂, Σ₂) this is
+        ‖μ₁ − μ₂‖² + tr Σ₁ + tr Σ₂ − 2 tr (Σ₁^½ Σ₂ Σ₁^½)^½. The covariance term is
+        computed as the squared residual of square-root factors aligned by
+        orthogonal Procrustes, which avoids the nested square root.
+
+        Args:
+            other: A real, positive definite `Gaussian` with the same event size.
+
+        Returns:
+            A `Result` with one distance per mean column.
+
+        Raises:
+            ValueError: If either law is complex or has an affine support, or the
+                event sizes differ.
         """
         if self.operator.shape != other.operator.shape or self._complex() or other._complex():
             raise ValueError("Wasserstein distance requires real laws with equal event dimensions")
@@ -1810,10 +1864,20 @@ class StudentT(Structured):
         return replace(self, operator=selected.operator, loc=selected._parameter, form="scale")
 
     def condition_on(self, indices, values) -> "StudentT":
-        """Condition on coordinates B; return remaining coordinates in ascending order.
+        """The conditional law of the other coordinates given ``x[indices] = values``.
 
-        Indices are static. A single output is required because different channels
-        generally have different conditional scales.
+        The result is again Student-t, with ν + |B| degrees of freedom for |B|
+        observed coordinates, and a scale inflated by (ν + δ) / (ν + |B|), where δ
+        is the squared Mahalanobis distance of the observed residual.
+
+        Args:
+            indices: Static, distinct coordinates B, a nonempty proper subset.
+            values: The observed values, a vector of length |B|. A single output is
+                required, because different channels generally have different
+                conditional scales.
+
+        Returns:
+            A `StudentT` over the remaining coordinates, in ascending order.
         """
         n = self.operator.shape[0]
         observed = tuple(int(i) for i in indices)

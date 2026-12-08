@@ -1,5 +1,12 @@
 """Linear Gaussian trajectories, built above the structured linear algebra API.
 
+`LinearGaussianSSM` describes a discrete or continuous-discrete linear Gaussian
+state-space model. Its methods filter (`filter`, returning `FilteringState`),
+smooth (`smooth`, returning `SmoothingState`), condition on two endpoints
+(`bridge`, returning `BridgeState`), evaluate the exact marginal log likelihood,
+and sample. Each is a planned structured computation with linear work in the
+number of time steps.
+
 A transition at index t maps x[t] to x[t+1]. Observation matrices map x[t]
 to y[t]. A boolean mask uses True for observed coordinates. Missing coordinates
 are marginalized, including when the observation noise has correlations.
@@ -35,7 +42,14 @@ __all__ = ["LinearGaussianSSM", "SmoothingState", "FilteringState", "BridgeState
 
 @dataclass(frozen=True)
 class SmoothingState(Structured):
-    """Posterior moments; cross_covariances[t] is Cov(x[t], x[t+1] | y)."""
+    """Smoothed posterior moments of the states given all observations.
+
+    Attributes:
+        mean: E[x[t] | y], of shape ``(T, d)``.
+        covariances: Cov(x[t] | y), of shape ``(T, d, d)``.
+        cross_covariances: Cov(x[t], x[t+1] | y), of shape ``(T − 1, d, d)``.
+        log_likelihood: The exact marginal log density log p(y).
+    """
 
     mean: Any
     covariances: Any
@@ -45,7 +59,14 @@ class SmoothingState(Structured):
 
 @dataclass(frozen=True)
 class BridgeState(Structured):
-    """Endpoint-conditioned state moments, lag-one covariances and optional draws."""
+    """State moments conditioned on the two endpoint measurements, and optional draws.
+
+    Attributes:
+        mean: The conditional means, of shape ``(T, d)``.
+        covariances: The conditional covariances, of shape ``(T, d, d)``.
+        cross_covariances: The lag-one covariances, of shape ``(T − 1, d, d)``.
+        samples: Draws of shape ``(count, T, d)`` when a key was given, else None.
+    """
 
     mean: Any
     covariances: Any
@@ -55,7 +76,13 @@ class BridgeState(Structured):
 
 @dataclass(frozen=True)
 class FilteringState(Structured):
-    """Causal posterior moments and the marginal log density of all observations."""
+    """Filtered moments of each state given the observations up to its time.
+
+    Attributes:
+        mean: E[x[t] | y[0..t]], of shape ``(T, d)``.
+        covariances: Cov(x[t] | y[0..t]), of shape ``(T, d, d)``.
+        log_likelihood: The exact marginal log density log p(y) of all observations.
+    """
 
     mean: Any
     covariances: Any
@@ -317,17 +344,28 @@ def _combine(left, right):
 class LinearGaussianSSM(Structured):
     """A discrete or continuous-discrete linear Gaussian state-space model.
 
-    Matrices may be invariant or have leading time axes. Transition/noise arrays
-    have T-1 entries; T entries are also accepted, with entry zero unused.
-    Observation matrices/noise have T entries. Initial mean/covariance default
-    to zero/identity. Covariances must be positive definite; no jitter is added.
-    Complex parameters describe proper complex Gaussian variables. For stable
-    time-invariant dynamics, initial_covariance="stationary" uses the infinite-time covariance.
+    The model is x[0] ~ N(m₀, P₀), x[t+1] = F[t] x[t] + w[t] with
+    w[t] ~ N(0, Q[t]), and y[t] = H[t] x[t] + v[t] with v[t] ~ N(0, R[t]).
+    Matrices may be invariant or have leading time axes. Covariances must be
+    positive definite; no jitter is added. Complex parameters describe proper
+    complex Gaussian variables. Build a model sampled from a continuous SDE with
+    `from_continuous`.
 
-    ``sample`` infers T from time-varying parameters (or ``times``). An entirely
-    invariant model has a one-point sampling horizon; inference takes T from y.
-    ``count`` requests independent trajectories, with a leading sample axis.
-    Limits and rules apply to every constituent structured linear algebra plan.
+    `sample` infers T from time-varying parameters (or ``times``); an entirely
+    invariant model has a one-point sampling horizon. Inference takes T from y.
+
+    Args:
+        transitions: F, of shape ``(d, d)``, or ``(T − 1, d, d)`` for a time-varying
+            model. T entries are also accepted, with entry zero unused.
+        process_noise: Q, with the same conventions as `transitions`.
+        observation_matrices: H, of shape ``(m, d)`` or ``(T, m, d)``.
+        observation_noise: R, of shape ``(m, m)`` or ``(T, m, m)``.
+        initial_mean: m₀, of shape ``(d,)``. Defaults to zero.
+        initial_covariance: P₀, of shape ``(d, d)``. Defaults to the identity.
+            For stable time-invariant dynamics, ``"stationary"`` uses the
+            infinite-time covariance.
+        limits: Resource limits applied to every constituent plan.
+        rules: The rules every constituent plan may use.
     """
 
     transitions: Any
@@ -459,7 +497,25 @@ class LinearGaussianSSM(Structured):
         limits=None,
         rules=None,
     ):
-        """Discretize a continuous SDE at strictly increasing, finite real times."""
+        """Sample the continuous SDE dx = A x dt + dβ at the given observation times.
+
+        Each transition and process noise is the exact `stx.van_loan_step` over
+        the interval between consecutive times.
+
+        Args:
+            drift: The drift A, of shape ``(d, d)``.
+            diffusion: The diffusion Q, the instantaneous covariance of dβ.
+            times: Strictly increasing, finite real observation times, of length T.
+            observation_matrices: H, as for the constructor.
+            observation_noise: R, as for the constructor.
+            initial_mean: m₀ at the first time. Defaults to zero.
+            initial_covariance: P₀ at the first time. Defaults to the identity.
+            limits: Resource limits applied to every constituent plan.
+            rules: The rules every constituent plan may use.
+
+        Returns:
+            A `LinearGaussianSSM` on the T observation times.
+        """
         if backend_of(drift, diffusion, times).name == "jax":
             import jax.numpy as jnp
 
@@ -571,11 +627,21 @@ class LinearGaussianSSM(Structured):
         return f, q, h, r, mean, p, y, mask, status
 
     def smooth(self, y, *, mask=None):
-        """Return exact posterior moments and log p(y) in one joint precision plan.
+        """Exact smoothed moments and log p(y), from one joint precision plan.
 
-        Both forward and reverse derivatives use linear work/storage in T. The
-        public selected-inverse column derivatives are bypassed by the block
-        inverse identities in this domain module.
+        The states' joint precision given y is block tridiagonal, so one planned
+        factorization of it gives every marginal, the lag-one covariances and the
+        log likelihood. Forward and reverse derivatives use work and storage
+        linear in T, through block inverse identities rather than a differentiated
+        factorization.
+
+        Args:
+            y: Observations of shape ``(T, m)``.
+            mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
+                observed. Missing coordinates are marginalized.
+
+        Returns:
+            A `Result` whose value is a `SmoothingState`.
         """
         f, q, h, r, mean, p, y, mask, status = self._prepare(y, mask)
         xp = array_namespace(f)
@@ -622,16 +688,35 @@ class LinearGaussianSSM(Structured):
         )
 
     def log_likelihood(self, y, *, mask=None):
-        """Return the exact marginal log density with linear-time derivatives."""
+        """The exact marginal log density log p(y), with linear-time derivatives.
+
+        Args:
+            y: Observations of shape ``(T, m)``.
+            mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
+                observed. Missing coordinates are marginalized.
+
+        Returns:
+            A `Result` whose value is the scalar log density.
+        """
         result = self.filter(y, mask=mask)
         return Result(result.value.log_likelihood, result.status, result.diagnostics)
 
     def filter(self, y, *, mask=None, parallel=False):
-        """Return causal Kalman moments using Joseph updates or an associative scan.
+        """Kalman filter moments, by Joseph-form updates or an associative scan.
 
-        ``parallel=True`` uses the five-element Särkkä–García-Fernández operator
-        with O(T) work and O(log T) scan depth, including on JAX under jit/vmap.
-        Log densities are computed from the resulting causal innovations.
+        The log likelihood is computed from the causal innovations.
+
+        Args:
+            y: Observations of shape ``(T, m)``.
+            mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
+                observed. Missing coordinates are marginalized.
+            parallel: Use the five-element associative operator of Särkkä and
+                García-Fernández, with O(T) work and O(log T) scan depth,
+                including on JAX under ``jit`` and ``vmap``. The default is a
+                sequential scan.
+
+        Returns:
+            A `Result` whose value is a `FilteringState`.
         """
         f, q, h, r, mean, p, y, mask, status = self._prepare(y, mask)
         xp = array_namespace(f)
@@ -695,11 +780,24 @@ class LinearGaussianSSM(Structured):
     ):
         """Condition the latent trajectory on independent start and end measurements.
 
-        Omit a boundary noise covariance to fix that endpoint exactly. A supplied
-        covariance must be positive definite. The starting prior is the model's
-        initial Gaussian. Set length (number of states, at least two) for invariant
-        dynamics, or use the grid provided at construction. A key requests one
-        draw by default. Draws have shape (count, length, state dimension).
+        The starting prior is the model's initial Gaussian, and the measurements
+        observe the first and last states directly.
+
+        Args:
+            start: The measurement of the first state, of shape ``(d,)``.
+            end: The measurement of the last state, of shape ``(d,)``.
+            length: The number of states, at least two, for invariant dynamics.
+                Defaults to the grid given at construction.
+            start_noise: The positive definite noise covariance of `start`. Omit it
+                to fix the first state exactly.
+            end_noise: The positive definite noise covariance of `end`. Omit it to
+                fix the last state exactly.
+            key: A random key, to also draw trajectories.
+            count: The number of draws when `key` is given.
+
+        Returns:
+            A `Result` whose value is a `BridgeState`. Draws have shape
+            ``(count, length, d)``.
         """
         length = self._length if length is None else index(length)
         if length is None or length < 2:
@@ -800,7 +898,16 @@ class LinearGaussianSSM(Structured):
         return _result(BridgeState(mean, cov, cross, draws), status)
 
     def sample(self, key, *, count=None):
-        """Draw (states, observations), shapes (T,d)/(T,m) or (count,T,d)/(count,T,m)."""
+        """Draw states and observations from the model.
+
+        Args:
+            key: A random key.
+            count: The number of independent trajectories. With the default, one.
+
+        Returns:
+            A `Result` whose value is ``(states, observations)``, of shapes
+            ``(T, d)`` and ``(T, m)``, or ``(count, T, d)`` and ``(count, T, m)``.
+        """
         if count is not None and (isinstance(count, bool) or index(count) < 0):
             raise ValueError("count must be a nonnegative integer")
         xp = array_namespace(self.transitions)

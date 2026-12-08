@@ -3,11 +3,27 @@
 Describe a matrix by how it is built, ask for quantities of it, and Structax finds a
 way to compute them together:
 
+    import structax as stx
+
     K = stx.kron(A, B) + stx.kron(C, D)
     x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
 
-The names fall into five groups: operators, properties, queries, methods and the entry
-points. `stx.rules` is the extension interface.
+The names fall into five groups:
+
+- Operators: builders such as `stx.diag`, `stx.kron`, `stx.block_tridiagonal` and
+  `stx.causal_ssm`, and maps of them such as `stx.inv`, `stx.exp` and `stx.polar`.
+- Properties: promises such as `stx.positive_definite`, attached with `stx.assume`
+  or passed to a builder.
+- Queries: quantities such as `stx.solve`, `stx.logdet`, `stx.diagonal`,
+  `stx.sample` and `stx.singular_triplets`. A query is lazy.
+- Methods: named algorithms such as `stx.CG` and `stx.SLQ`, for a query that
+  should not be answered exactly.
+- Entry points: `stx.compute` answers queries together as checked `stx.Result`
+  values; `stx.plan`, `stx.explain` and `stx.cost` inspect the plan first.
+
+Domain packages import on first use: `stx.distributions`, `stx.state_space`,
+`stx.riccati`, `stx.scaling`, `stx.curvature`, `stx.implicit` and `stx.interop`.
+`stx.rules` is the extension interface.
 """
 
 from importlib import import_module as _import_module

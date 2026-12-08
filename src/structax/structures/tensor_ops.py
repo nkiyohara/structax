@@ -206,7 +206,10 @@ def _trace_by_projections(a, shape, axes, keep):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class PartialTrace(Leaf):
-    """A subsystem contraction over the stored entries or tensor-train cores."""
+    """A subsystem contraction over the stored entries or tensor-train cores.
+
+    Built by `partial_trace` for dense, diagonal and tensor-train operands.
+    """
 
     operand: Operator
     tensor_shape: tuple[int, ...] = static()
@@ -256,12 +259,26 @@ def trace_partial_trace(a: PartialTrace) -> Array:
 
 
 def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int, ...]) -> Operator:
-    """Trace out square subsystems in a row-major tensor decomposition of a.
+    """The partial trace of a over some subsystems of a row-major tensor product space.
 
-    Negative axes count from the end. Retained subsystems are ordered by increasing
-    mode index. Tracing all modes gives a 1 × 1 operator, and tracing no modes
-    returns a. The adjoint of the contraction inserts an identity on the traced
-    grid and restores the original axis order.
+    With ``shape = (n₁, …, n_d)``, `a` acts on 𝔽^(n₁⋯n_d), and the result sums the
+    diagonal over the traced modes. For a Kronecker product,
+    ``partial_trace(kron(A, B), shape=(m, n), axes=1)`` is ``trace(B) · A``. Sums,
+    Kronecker products, block-diagonal, dense, diagonal and tensor-train operators
+    are traced in their own structure. The adjoint of the contraction inserts an
+    identity on the traced modes and restores the original axis order.
+
+    Args:
+        a: A square operator of order ``prod(shape)``.
+        shape: The static subsystem sizes.
+        axes: The modes to trace out. Negative axes count from the end.
+
+    Returns:
+        A square operator on the retained modes, in increasing mode order. Tracing
+        all modes gives a 1 × 1 operator, and tracing no modes returns `a`.
+
+    Raises:
+        ValueError: If `a` does not have shape ``(prod(shape), prod(shape))``.
     """
     if not isinstance(a, Operator):
         raise TypeError("partial_trace expects an operator")
@@ -366,7 +383,11 @@ def _cp_side(factors, x, rank, *, project):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class CPUnfold(Leaf):
-    """A CP unfolding stored as its two ordered groups of mode factors."""
+    """A CP unfolding stored as its two ordered groups of mode factors.
+
+    Built by `cp_unfold`. Actions pass through rank space, so the unfolded tensor
+    is never formed.
+    """
 
     serializable: ClassVar[bool] = True
 
@@ -435,16 +456,27 @@ class CPUnfold(Leaf):
 def cp_unfold(
     factors: Sequence[Array], weights: Array | None = None, *, row_modes: int | tuple[int, ...]
 ) -> Operator:
-    """Unfold a CP tensor with factors of shape (mode_size, rank).
+    """A matrix unfolding of a CP (canonical polyadic) tensor, kept in factored form.
 
-    Row modes follow the order given in row_modes. Column modes follow increasing
-    mode index. Both groups are flattened in row-major order, with empty groups
-    of size one. Each entry is the sum over rank of the product of the corresponding
-    factor entries times its weight. The factors enter with no conjugation.
-    The adjoint swaps the mode groups and conjugates the factors and weights.
-    Norms and normal traces contract the mode Grams in rank space.
+    The tensor has entries T[i₁, …, i_d] = Σᵣ wᵣ F₁[i₁, r] ⋯ F_d[i_d, r], with no
+    conjugation. Row modes follow the order given in `row_modes`; column modes
+    follow increasing mode index. Both groups are flattened in row-major order, and
+    an empty group has size one. The adjoint swaps the mode groups and conjugates
+    the factors and weights. Norms and normal traces contract the mode Gram
+    matrices in rank space. The factored action is justified by
+    `Structax.TensorOps.cp_unfold`.
 
-    The factored action is justified by Structax.TensorOps.cp_unfold.
+    Args:
+        factors: One array of shape ``(mode_size, rank)`` per mode, with a common
+            rank.
+        weights: Optional weights w of shape ``(rank,)``. Defaults to ones.
+        row_modes: Keyword-only. The mode or modes that index the rows.
+
+    Returns:
+        An operator with ``prod(mode sizes of row_modes)`` rows.
+
+    Raises:
+        ValueError: If the factors' ranks differ or `weights` has the wrong length.
     """
     factors = tuple(array_input(f, 2) for f in factors)
     if not factors:
@@ -464,7 +496,10 @@ def cp_unfold(
 
 @dataclass(frozen=True, repr=False, eq=False)
 class TuckerCore(Leaf):
-    """A stored Tucker tensor and its row-major unfolding order."""
+    """A stored Tucker core and its row-major unfolding order.
+
+    The middle factor G of the product L G Cᵀ that `tucker_unfold` returns.
+    """
 
     core: Array
     row_modes: tuple[int, ...] = static()
@@ -512,17 +547,27 @@ def _tucker_factor(factor):
 def tucker_unfold(
     core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...]
 ) -> Operator:
-    """Unfold a Tucker tensor with factors of shape (mode_size, core_size).
+    """A matrix unfolding of a Tucker tensor G ×₁ U₁ ⋯ ×_d U_d, kept in factored form.
 
-    Row modes follow row_modes in the given order, and column modes follow increasing
-    mode index. Flattening is row-major. The matrix is L @ G @ C.T, where G
-    is the unfolded core and L and C apply the mode factors by successive
-    contractions. No conjugation appears in the tensor entries. The adjoint gives
-    the conjugate-transposed action. Factors may also be operators, for example
-    orthonormal(U) to declare an isometry. Isometric factors preserve the
-    core singular values and Frobenius norm.
+    Row modes follow `row_modes` in the given order, and column modes follow
+    increasing mode index. Flattening is row-major. The matrix is L G Cᵀ, where G
+    is the unfolded core (a `TuckerCore` operator) and L and C are Kronecker
+    products of the row and column factors. No conjugation appears in the tensor
+    entries. Isometric factors preserve the core's singular values and Frobenius
+    norm. The mode-product identity is `Structax.TensorOps.tucker_mode_product`.
 
-    The mode-product identity is Structax.TensorOps.tucker_mode_product.
+    Args:
+        core: An array with one axis per mode.
+        factors: One factor per mode, of shape ``(mode_size, core_size)``, as an
+            array or an operator; pass ``stx.orthonormal(U)`` to promise an
+            isometry.
+        row_modes: Keyword-only. The mode or modes that index the rows.
+
+    Returns:
+        The product operator L G Cᵀ.
+
+    Raises:
+        ValueError: If a factor's column count differs from its core mode size.
     """
     factors = tuple(_tucker_factor(f) for f in factors)
     core = array_input(core, len(factors))

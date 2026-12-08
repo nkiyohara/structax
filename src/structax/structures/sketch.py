@@ -79,13 +79,24 @@ def _seed(key):
 
 
 def sparse_sketch(shape: tuple[int, int], *, key, sparsity: int = 1, dtype=None) -> Operator:
-    """Build a reusable sketch with ``sparsity`` uniformly chosen buckets per column.
+    """A sparse random sign embedding with ``sparsity`` nonzeros per column.
 
-    Each column samples without replacement and has independent signs of magnitude
-    ``1 / sqrt(sparsity)``. Supply a concrete integer seed or backend key. The draw
-    occurs at construction, so the operator can be reused inside transformations.
-    The stored arrays follow the key's backend or the selected backend for an integer
-    seed. With ``sparsity=1`` this is CountSketch.
+    Each column picks ``sparsity`` distinct rows uniformly and gives them
+    independent signs of magnitude ``1 / sqrt(sparsity)``. With ``sparsity=1``
+    this is CountSketch. The draw happens once, at construction, so the same
+    operator can be reused inside transformations.
+
+    Args:
+        shape: The static pair ``(rows, cols)``: the sketch maps 𝔽^cols to 𝔽^rows.
+        key: A concrete integer seed or backend random key. The stored arrays
+            follow the key's backend, or the selected backend for an integer seed.
+        sparsity: Nonzeros per column, between 1 and ``rows``.
+        dtype: A floating or complex dtype. By default the sketch takes its dtype
+            from what it meets.
+
+    Raises:
+        ValueError: If `sparsity` is out of range.
+        TypeError: If `key` is neither an integer seed nor a single backend key.
     """
     rows, cols = shape
     rows = static_size(rows, "sketch rows")

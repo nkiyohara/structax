@@ -251,7 +251,19 @@ class Sample(Query):
 def apply(
     a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None
 ) -> Apply:
-    """`a @ b`, planned and checked."""
+    """`a @ b`, planned and checked.
+
+    Args:
+        a: An m × n operator.
+        b: An array of shape ``(n,)`` or ``(n, k)``.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+
+    Returns:
+        A lazy query. `stx.compute` returns a `Result` with a value of shape ``(m,)``
+        or ``(m, k)``.
+    """
     vector_shape(a, b)
     return Apply(operator=a, vector=b, method=method, key=key)
 
@@ -259,12 +271,36 @@ def apply(
 def solve(
     a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None
 ) -> Apply:
-    """`a⁻¹ b`: the same query as `apply(inv(a), b)`."""
+    """`a⁻¹ b`: the same query as `apply(inv(a), b)`.
+
+    A direct solve is `OK` only after its residual is checked against `a` as
+    written, unless `stx.compute` is called with ``check=False``.
+
+    Args:
+        a: A square operator.
+        b: An array of shape ``(n,)`` or ``(n, k)``.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+
+    Returns:
+        A lazy query, answered by `stx.compute`.
+    """
     return apply(inv(a), b, method=method, key=key)
 
 
 def quad(a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None) -> Quad:
-    """`bᴴ a b`. With `inv(K)` this is the quadratic form of a Gaussian."""
+    """`bᴴ a b`, one value per column of `b`.
+
+    With ``inv(K)`` this is the quadratic form bᴴ K⁻¹ b of a Gaussian density.
+
+    Args:
+        a: A square operator.
+        b: An array of shape ``(n,)`` or ``(n, k)``.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+    """
     is_square(a)
     vector_shape(a, b)
     return Quad(operator=a, vector=b, method=method, key=key)
@@ -276,7 +312,16 @@ def diagonal(
     """Read the entries of `a` whose column minus row is `offset`.
 
     Positive offsets are above the main diagonal and negative offsets are below it.
-    Offsets outside the matrix give an empty vector.
+    Offsets outside the matrix give an empty vector. With ``inv(K)`` this asks for
+    the diagonal of K⁻¹, such as the marginal variances of a Gaussian with
+    precision K.
+
+    Args:
+        a: Any operator.
+        offset: The static diagonal offset, column index minus row index.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
     """
     return Diag(operator=a, offset=offset, method=method, key=key)
 
@@ -289,25 +334,60 @@ def matrix(a: Operator) -> Matrix:
 
 
 def trace(a: Operator, *, method: Method | None = None, key: Array | None = None) -> Trace:
-    """The trace of `a`."""
+    """The trace of a square operator.
+
+    Args:
+        a: A square operator.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors. A stochastic
+            estimator such as `stx.Hutchinson()` needs one.
+    """
     is_square(a)
     return Trace(operator=a, method=method, key=key)
 
 
 def logdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> LogDet:
-    """`log det a` for positive definite `a`. An indefinite `a` answers `VIOLATED`."""
+    """`log det a` for positive definite `a`. An indefinite `a` answers `VIOLATED`.
+
+    For other square operators, use `logabsdet` or `slogdet`.
+
+    Args:
+        a: A square operator, promised or inferred positive definite.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors. Stochastic
+            Lanczos quadrature, `stx.SLQ()`, needs one.
+    """
     is_square(a)
     return LogDet(operator=a, method=method, key=key)
 
 
 def logabsdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> LogAbsDet:
-    """log |det A|, for a square operator."""
+    """log |det A|, for a square operator.
+
+    Args:
+        a: A square operator.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+    """
     is_square(a)
     return LogAbsDet(operator=a, method=method, key=key)
 
 
 def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = None) -> SLogDet:
-    """The phase of `det a` and `log |det a|`."""
+    """The phase of `det a` and `log |det a|`, as a pair.
+
+    The phase is det a / |det a|: ±1 for a real operator, a unit complex number
+    otherwise.
+
+    Args:
+        a: A square operator.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+    """
     is_square(a)
     return SLogDet(operator=a, method=method, key=key)
 
@@ -321,7 +401,22 @@ def lstsq(
     method: Method | None = None,
     key: Array | None = None,
 ) -> LeastSquares:
-    """The minimum-norm least-squares solution of `a x ≈ b`, for any shape of `a`."""
+    """The minimum-norm least-squares solution of `a x ≈ b`, for any shape of `a`.
+
+    Args:
+        a: An m × n operator.
+        b: An array of shape ``(m,)`` or ``(m, k)``.
+        rtol: Treat singular values at or below ``rtol · σ_max`` as zero. The
+            truncation is part of the problem stated.
+        rank: Promise the exact rank of `a`. Exclusive with `rtol`.
+        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+            the planner chooses an exact one from the structure.
+        key: A random key, for a method that draws random vectors.
+
+    Returns:
+        A lazy query whose value has shape ``(n,)`` or ``(n, k)``. It is `OK` when
+        the residual is orthogonal to the range of `a` to working precision.
+    """
     _require_array(b)
     arithmetic_dtype(b)
     if len(b.shape) not in (1, 2) or int(b.shape[0]) != int(a.shape[0]):
@@ -333,8 +428,15 @@ def lstsq(
 def svdvals(
     a: Operator, *, k: int | None = None, method: Method | None = None, key: Array | None = None
 ) -> SVDvals:
-    """The singular values of `a`, in decreasing order. A few of them, `k`, can be found
-    by an iterative `method`, which then needs a `key` for its start."""
+    """The singular values of `a`, in decreasing order.
+
+    Args:
+        a: Any operator.
+        k: The number of largest singular values to return. Defaults to all of them.
+        method: An iterative method for a few of them, such as `stx.Lanczos()` or
+            `stx.RandomizedSVD()`.
+        key: A random key for the iterative method's start.
+    """
     k = spectral_count(k, min(a.shape, key=int), method)
     return SVDvals(operator=a, k=k, method=method, key=key)
 
@@ -347,8 +449,20 @@ def eigvals(
     method: Method | None = None,
     key: Array | None = None,
 ) -> Eigvals:
-    """The eigenvalues of `a`. A few of them, `k`, can be found by an iterative `method`,
-    which then needs a `key` for its start."""
+    """The eigenvalues of a square operator.
+
+    A full Hermitian spectrum is real and in ascending order. A general spectrum is
+    complex, in decreasing magnitude order.
+
+    Args:
+        a: A square operator.
+        k: The number of eigenvalues at one end of a Hermitian spectrum. Defaults to
+            all of them.
+        which: ``"largest"`` or ``"smallest"``, for `k`.
+        method: An iterative method for a few of them, such as `stx.Lanczos()` or
+            `stx.LOBPCG()`.
+        key: A random key for the iterative method's start.
+    """
     is_square(a)
     k = spectral_count(k, a.shape[0], method)
     if which not in ("largest", "smallest"):
@@ -359,7 +473,20 @@ def eigvals(
 def sample(
     a: Operator, key: Array, *, count: int | None = None, method: Method | None = None
 ) -> Sample:
-    """A draw from the Gaussian with covariance `a`, or `count` draws as columns."""
+    """A draw from the Gaussian with covariance `a`, or `count` draws as columns.
+
+    The draw is S z for a factor S with a = S Sᴴ and standard normal z. Its
+    derivative with respect to `a` is that of the chosen factor.
+
+    Args:
+        a: A square positive semidefinite operator.
+        key: A random key for z.
+        count: The number of independent draws. With the default, one draw of
+            shape ``(n,)``; otherwise an array of shape ``(n, count)``.
+        method: A `stx.Method` for the draw, such as `stx.CG()` for the
+            perturbation solve of ``sample(inv(P), key)`` with precision P, or
+            `stx.CirculantEmbedding()` for a Toeplitz covariance.
+    """
     is_square(a)
     if count is not None:
         if isinstance(count, bool) or not isinstance(count, int):

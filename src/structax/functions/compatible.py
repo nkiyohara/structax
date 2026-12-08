@@ -97,12 +97,30 @@ class CompatibleSolve(Query):
 def compatible_solve(
     a: Operator, b: Array, *, kernel: Operator, method: Method | None = None
 ) -> Query:
-    """Solve Ax=b with Nᴴx=0, for Hermitian A with complete orthonormal kernel basis N.
+    """Solve A x = b with Nᴴ x = 0, for a singular Hermitian A with kernel basis N.
 
-    Hermiticity must be declared or inferred from structure. Compatibility
-    is checked independently for each column. Kernel completeness
-    is a caller promise for matrix-free iterations. CG additionally requires
-    positive semidefiniteness. An empty basis gives the ordinary solve.
+    When the columns of N are an orthonormal basis of ker A and b is orthogonal to
+    them, the system has exactly one solution orthogonal to the kernel, which this
+    returns. A column of b with a component in the kernel has no solution; it is
+    `VIOLATED` and NaN, column by column. A graph Laplacian, whose kernel holds the
+    constant vectors, is a typical case.
+
+    Args:
+        a: A square operator, declared or inferred `stx.hermitian`.
+        b: An array of shape ``(n,)`` or ``(n, k)``.
+        kernel: An n × r operator whose columns are an orthonormal basis of the
+            kernel of `a`, such as ``stx.orthonormal(N)``. Completeness of the basis
+            is a promise for matrix-free iterations. An empty basis, r = 0, gives
+            the ordinary solve.
+        method: `stx.CG()`, `stx.MINRES()` or `stx.GMRES()`, or a direct method by
+            default. CG also requires `a` to be positive semidefinite.
+
+    Returns:
+        A lazy query whose value has the shape of `b`.
+
+    Raises:
+        ValueError: If `kernel` has the wrong number of rows or more columns than
+            rows, or `method` is not one of those above.
     """
     is_square(a)
     vector_shape(a, b)

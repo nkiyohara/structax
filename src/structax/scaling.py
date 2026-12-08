@@ -1,4 +1,11 @@
-"""Balanced scaling of positive kernels by alternating marginal normalization."""
+"""Balanced scaling of positive kernels by alternating marginal normalization.
+
+`matrix_scaling` finds positive vectors u and v such that diag(u) K diag(v) has
+prescribed row and column sums, by Sinkhorn–Knopp iteration in log coordinates.
+The kernel may be a structured operator, stored log entries, or a callable that
+evaluates log entries block by block, so a large K need not be stored. The answer
+is a `ScalingSolution` with implicit first derivatives.
+"""
 
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -415,6 +422,32 @@ def matrix_scaling(
     The derivative fixes log_v[0] at zero and uses Structax CG by default. Valid
     marginal perturbations preserve equal total mass. The omitted column equation
     chooses a representative of the cotangent on this constrained domain.
+
+    Args:
+        row_sums: The positive row sums, of length m.
+        col_sums: The positive column sums, of length n, with the same total.
+        kernel: An m × n operator with positive real entries. Exclusive with
+            `log_kernel`.
+        log_kernel: An m × n array of finite log entries, or a callable
+            ``log_kernel(i, j, *parameters)`` returning the block of log entries
+            for index vectors i and j.
+        parameters: Arrays passed to a callable `log_kernel`, to differentiate
+            through.
+        rtol: The relative tolerance on the marginal residuals.
+        max_iterations: The largest number of alternating normalizations.
+        limits: Resource limits for the constituent plans.
+        rules: The rules the constituent plans may use.
+        derivative_method: The method for the implicit derivative's solve, or
+            ``"direct"``. Defaults to unpreconditioned `stx.CG`.
+        derivative_rtol: The tolerance for an iterative `derivative_method`.
+        tile_size: The block size for a callable `log_kernel`.
+
+    Returns:
+        A `Result` whose value is a `ScalingSolution`.
+
+    Raises:
+        ValueError: If neither or both of `kernel` and `log_kernel` are given, or
+            the shapes disagree.
     """
     if (kernel is None) == (log_kernel is None):
         raise ValueError("supply exactly one of kernel and log_kernel")

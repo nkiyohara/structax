@@ -52,10 +52,21 @@ class RowwiseKron(Leaf):
 
 
 def rowwise_kron(left: Array, right: Array) -> RowwiseKron:
-    """Row-wise tensor product of two matrices with the same number of rows.
+    """The row-wise Kronecker (face-splitting) product of two matrices.
 
-    The result has shape ``(N, d1 * d2)`` and stores only the two input arrays.
-    The right factor's column is the fastest varying output coordinate.
+    Row i of the result is ``left[i] ⊗ right[i]``, so the right factor's column is
+    the fastest varying output coordinate. The operator stores only the two input
+    arrays; neither its action nor its adjoint forms the product.
+
+    Args:
+        left: An N × d1 array.
+        right: An N × d2 array with the same number of rows.
+
+    Returns:
+        A `RowwiseKron` operator of shape ``(N, d1 * d2)``.
+
+    Raises:
+        ValueError: If the factors have different numbers of rows.
     """
     left, right = array_input(left, 2), array_input(right, 2)
     if left.shape[0] != right.shape[0]:

@@ -92,19 +92,39 @@ def _pencil(a, b):
 
 
 def generalized_schur(a: Operator, b: Operator) -> GeneralizedSchur:
-    """Return complex triangular S, T and unitary Q, Z with A=Q S Zᴴ, B=Q T Zᴴ.
+    """The complex generalized Schur (QZ) decomposition of the pencil (A, B).
 
-    Uses SciPy LAPACK on CPU, a JAX host callback, or eager CPU PyTorch.
+    Computes upper-triangular S and T and unitary Q and Z with A = Q S Zᴴ and
+    B = Q T Zᴴ. The generalized eigenvalues are the ratios S[i, i] / T[i, i].
+    The decomposition runs on the CPU, through SciPy's LAPACK, a JAX host callback
+    or eager PyTorch, and has no derivative rules.
+
+    Args:
+        a: A square operator.
+        b: A square operator of the same shape.
+
+    Returns:
+        A lazy query whose value is ``(S, T, Q, Z)``, four complex n × n arrays.
     """
     return GeneralizedSchur(operator=_pencil(a, b))
 
 
 def pencil_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
-    """Return ((alpha, beta), V) in LAPACK order with unit right eigenvectors.
+    """The homogeneous eigenvalues and right eigenvectors of the pencil (A, B).
 
-    The first result has shape (2, n). Its columns satisfy β A v = α B v.
-    β=0 represents infinity and (0,0) is unresolved. Uses the same CPU
-    boundary as generalized_schur. Neither query supplies QZ derivatives.
+    Each eigenvalue is a pair (α, β) with β A v = α B v, so that λ = α / β. A pair
+    with β = 0 is an infinite eigenvalue, and (0, 0) marks a singular pencil, which
+    is unresolved. The eigenvalues are in LAPACK order. The computation runs on the
+    CPU, as in `generalized_schur`, and has no derivative rules.
+
+    Args:
+        a: A square operator.
+        b: A square operator of the same shape.
+
+    Returns:
+        A lazy query whose value is ``(alpha_beta, V)``: a complex array of shape
+        ``(2, n)`` whose rows are α and β, and an n × n array of unit-norm right
+        eigenvectors as columns.
     """
     return PencilEigenpairs(operator=_pencil(a, b))
 

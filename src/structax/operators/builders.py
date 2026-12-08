@@ -80,18 +80,42 @@ from .leaves import (
 
 
 def dense(matrix: Array, *properties: Property) -> Operator:
-    """A stored matrix."""
+    """A stored matrix.
+
+    Args:
+        matrix: A two-dimensional array of shape ``(m, n)``.
+        *properties: Promises about the matrix, such as `stx.positive_definite`.
+
+    Returns:
+        An m × n operator that holds `matrix` as given.
+    """
     matrix = array_input(matrix, 2)
     return assume(Dense(matrix), *properties)
 
 
 def diag(values: Array, *properties: Property) -> Operator:
-    """The diagonal matrix with these entries."""
+    """The diagonal matrix with these entries.
+
+    Args:
+        values: A one-dimensional array of length ``n``.
+        *properties: Promises about the matrix, such as `stx.positive_definite` when
+            every entry is positive.
+
+    Returns:
+        The n × n operator diag(values).
+    """
     return assume(Diagonal(array_input(values, 1)), *properties)
 
 
 def identity(n: int, *, dtype: DType = None) -> Operator:
-    """The identity on 𝔽ⁿ."""
+    """The identity on 𝔽ⁿ.
+
+    Args:
+        n: The static order.
+        dtype: The entry dtype, or ``"real"`` or ``"complex"`` to fix only the field.
+            With the default, the identity takes its dtype from the operators and
+            vectors it meets.
+    """
     size = static_size(n, "identity order")
     if dtype is not None and not (isinstance(dtype, str) and dtype in ("real", "complex")):
         dtype = arithmetic_dtype(dtype)
@@ -108,7 +132,13 @@ def identity_like(a: Operator, *, dtype: DType = None) -> Operator:
 
 
 def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Operator:
-    """The lower or upper triangle of `matrix`, as a triangular operator."""
+    """The lower or upper triangle of `matrix`, as a triangular operator.
+
+    Args:
+        matrix: A square array. Entries outside the chosen triangle are ignored.
+        lower: Keep the lower triangle if true, the upper triangle otherwise.
+        unit: Treat the diagonal as ones, ignoring the stored diagonal.
+    """
     matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) != int(matrix.shape[1]):
         raise ValueError("a triangular matrix must be square")
@@ -116,7 +146,12 @@ def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Oper
 
 
 def orthonormal(matrix: Array) -> Operator:
-    """A matrix whose columns you promise are orthonormal."""
+    """A matrix whose columns you promise are orthonormal.
+
+    Args:
+        matrix: An m × k array with m ≥ k and Qᴴ Q = I. The promise is not checked
+            when the operator is built.
+    """
     matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) < int(matrix.shape[1]):
         raise ValueError("orthonormal columns require rows >= columns")
@@ -137,8 +172,18 @@ def axis_permutation(shape: Sequence[int], axes: Sequence[int]) -> Operator:
 
     The result is a square orthogonal operator of order ``prod(shape)``. Applying
     it uses only reshape and transpose, including for multiple right-hand sides.
-    ``axes`` must contain every axis exactly once; negative axes are accepted.
     For example, ``axis_permutation((4, 4), (1, 0))`` is the commutation matrix.
+
+    Args:
+        shape: The static tensor shape of the input vector.
+        axes: Every axis of `shape` exactly once, in the output order, as for
+            ``transpose``. Negative axes count from the end.
+
+    Returns:
+        The operator taking ``x`` to ``x.reshape(shape).transpose(axes).ravel()``.
+
+    Raises:
+        ValueError: If `axes` is not a permutation of the tensor axes.
     """
     shape = tuple(static_size(d, "tensor dimension") for d in shape)
     axes = tuple(index(axis) for axis in axes)
@@ -157,15 +202,26 @@ def permutation_from_bijection(indices: Array) -> Permutation:
 
 
 def select(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
-    """The selection `x ↦ x[indices]` of entries of a vector of length `n`, repeats
-    allowed: a k × n operator for k indices. `select(i, n).H @ y` adds y back into
-    those entries. An index outside [0, n) makes the answer `VIOLATED`. NumPy indices
-    retain their bounds when transferred to JAX; enable `jax_enable_x64` for
-    coordinates and dimensions that require 64-bit indexing.
+    """The selection `x ↦ x[indices]` of entries of a vector of length `n`.
 
-    ``distinct=True`` promises pairwise distinct indices; duplicates report VIOLATED.
-    A static ``slice(start, stop)`` or ``range(start, stop)`` records contiguity for
-    structured principal-submatrix closures, without inspecting array values.
+    For k indices this is a k × n operator, and `select(i, n).H @ y` adds y back
+    into those entries. Repeated indices are allowed unless `distinct` is set. An
+    index outside [0, n) makes the answer `VIOLATED`. NumPy indices retain their
+    bounds when transferred to JAX; enable `jax_enable_x64` for coordinates and
+    dimensions that require 64-bit indexing.
+
+    Args:
+        indices: A one-dimensional integer array, or a static ``slice(start, stop)``
+            or ``range(start, stop)`` with step 1. A slice or range records
+            contiguity, so a principal submatrix of a structured operator can keep
+            its structure, without inspecting array values; it also implies
+            `distinct`.
+        n: The static length of the input vector.
+        distinct: Promise pairwise distinct indices. Duplicates report `VIOLATED`.
+
+    Raises:
+        ValueError: If a slice or range has a step other than 1, or a range leaves
+            [0, n].
     """
     n = static_size(n, "selection size n")
     interval = None
@@ -191,10 +247,20 @@ def select(indices: Array | slice | range, n: int, *, distinct: bool = False) ->
 def sparse(
     values: Array, rows: Array, cols: Array, shape: tuple[int, int], *properties: Property
 ) -> Operator:
-    """The m × n matrix with `values[k]` at `(rows[k], cols[k])`, from three
-    one-dimensional arrays of equal length; entries at the same coordinates add. The
-    shape is static. A coordinate outside the shape makes the answer `VIOLATED`. As for
-    `select`, enable `jax_enable_x64` for coordinates beyond the range of 32 bits."""
+    """The m × n matrix with `values[k]` at `(rows[k], cols[k])`.
+
+    Entries at the same coordinates add. A coordinate outside the shape makes the
+    answer `VIOLATED`. As for `select`, enable `jax_enable_x64` for coordinates
+    beyond the range of 32 bits. For a pattern known when the plan is built, which
+    allows a fill-reducing ordering and sparse Cholesky, use `static_sparse`.
+
+    Args:
+        values: A one-dimensional array of entries.
+        rows: Row indices, of the same length as `values`.
+        cols: Column indices, of the same length as `values`.
+        shape: The static pair ``(m, n)``.
+        *properties: Promises about the matrix, such as `stx.hermitian`.
+    """
     if not isinstance(shape, (tuple, list)):
         raise TypeError("sparse shape must be a pair of static nonnegative integers")
     if len(shape) != 2:
@@ -218,8 +284,21 @@ def linear(
     adjoint: Callable[..., Array] | None = None,
     inputs: Sequence[Array] = (),
 ) -> Operator:
-    """A map known only by its action, called as `function(x, *inputs)`. Without
-    `adjoint`, the adjoint action comes from the backend's reverse-mode derivative."""
+    """A map known only by its action, called as `function(x, *inputs)`.
+
+    Without `adjoint`, the adjoint action comes from the backend's reverse-mode
+    derivative of `function`.
+
+    Args:
+        function: The action ``x ↦ A x``, called as ``function(x, *inputs)`` on a
+            vector of length n or an n × k block.
+        shape: The static pair ``(m, n)``.
+        dtype: The entry dtype of A.
+        *properties: Promises about the map, such as `stx.positive_definite`.
+        adjoint: The action ``y ↦ Aᴴ y``, called as ``adjoint(y, *inputs)``.
+        inputs: Arrays the action depends on. Passing them here, rather than closing
+            over them, lets derivatives and transformations reach them.
+    """
     if len(shape) != 2:
         raise ValueError("linear requires a pair of nonnegative dimensions")
     size = tuple(static_size(n, "linear dimension") for n in shape)
@@ -259,7 +338,11 @@ def _product_on_support(factors):
 
 
 def product(*factors: Operator) -> Operator:
-    """The matrix product of the factors, in order."""
+    """The matrix product of the factors, in order. ``a @ b`` is ``product(a, b)``.
+
+    Raises:
+        ValueError: If adjacent factors have incompatible shapes.
+    """
     if not factors:
         raise ValueError("product needs at least one factor")
     if not all(isinstance(factor, Operator) for factor in factors):
@@ -316,9 +399,12 @@ def product(*factors: Operator) -> Operator:
 
 
 def kron(*factors: Operator) -> Operator:
-    """The Kronecker product, acting on row-major flattened arrays:
-    for stored matrices a and b, `kron(dense(a), dense(b)).matvec(X.ravel())` equals
-    `(a @ X @ b.T).ravel()`."""
+    """The Kronecker product A₁ ⊗ A₂ ⊗ ⋯, acting on row-major flattened arrays.
+
+    For stored matrices a and b, `kron(dense(a), dense(b)).matvec(X.ravel())` equals
+    `(a @ X @ b.T).ravel()`. The factors may have any shapes; nested Kronecker
+    products are flattened.
+    """
     if not factors:
         raise ValueError("kron needs at least one factor")
     parts = tuple(
@@ -332,7 +418,14 @@ def kron(*factors: Operator) -> Operator:
 
 
 def kron_sum(*operators: Operator) -> Operator:
-    """The sum of square operators acting on separate Kronecker axes, in order."""
+    """The Kronecker sum A ⊕ B = A ⊗ I + I ⊗ B, and its extension to more terms.
+
+    Each square operator acts on its own axis of a row-major tensor, in order. A
+    Sylvester or Lyapunov equation is a solve with ``kron_sum(A, B)``.
+
+    Raises:
+        ValueError: If fewer than two operators are given, or one is not square.
+    """
     if len(operators) < 2:
         raise ValueError("kron_sum needs at least two operators")
     if not all(isinstance(a, Operator) for a in operators):
@@ -344,7 +437,15 @@ def kron_sum(*operators: Operator) -> Operator:
 
 
 def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
-    """A block matrix from rows of blocks. `None` is a zero block."""
+    """A block matrix from rows of blocks.
+
+    Args:
+        rows: A rectangular grid of operators. `None` is a zero block; each block row
+            and block column needs at least one operator to fix its size.
+
+    Raises:
+        ValueError: If the grid is ragged or the block sizes disagree.
+    """
     rows = tuple(tuple(row) for row in rows)
     if not rows or not rows[0] or any(len(row) != len(rows[0]) for row in rows):
         raise ValueError("block requires a nonempty rectangular grid")
@@ -370,7 +471,7 @@ def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
 
 
 def block_diag(*blocks: Operator) -> Operator:
-    """The direct sum of the blocks."""
+    """The block-diagonal matrix with these blocks, which need not be square."""
     if not blocks:
         raise ValueError("block_diag needs at least one block")
     parts = tuple(
@@ -384,7 +485,7 @@ def block_diag(*blocks: Operator) -> Operator:
 
 
 def hadamard(a: Operator, b: Operator) -> Operator:
-    """The entrywise product of two operators of one shape."""
+    """The entrywise (Hadamard) product A ∘ B of two operators of one shape."""
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
     if isinstance(a, Sparse) and isinstance(b, Entrywise):
@@ -421,7 +522,13 @@ def hadamard(a: Operator, b: Operator) -> Operator:
 
 
 def circulant(column: Array, *properties: Property) -> Operator:
-    """The circulant matrix with this first column."""
+    """The circulant matrix with this first column, diagonalized by `fourier`.
+
+    Args:
+        column: A nonempty one-dimensional array c, so that entry (i, j) is
+            c[(i − j) mod n].
+        *properties: Promises about the matrix.
+    """
     column = array_input(column, 1)
     if not int(column.shape[0]):
         raise ValueError("a circulant needs a nonempty column")
@@ -431,10 +538,20 @@ def circulant(column: Array, *properties: Property) -> Operator:
 def toeplitz(
     column: Array, *properties: Property, row: Array | None = None, n: int | None = None
 ) -> Operator:
-    """The Toeplitz matrix with this first column, and this first row when given (its
-    first entry is ignored). Without `row`, the entries above the diagonal are the
-    conjugates of those below and the diagonal is `column[0]`, so the matrix is
-    Hermitian when that entry is real. With `n`, entries beyond those given are zero."""
+    """The Toeplitz matrix with this first column, and this first row when given.
+
+    Without `row`, the entries above the diagonal are the conjugates of those below
+    and the diagonal is `column[0]`, so the matrix is Hermitian when that entry is
+    real.
+
+    Args:
+        column: The first column, with between one and n entries.
+        *properties: Promises about the matrix.
+        row: The first row, with between one and n entries. Its first entry is
+            ignored.
+        n: The order. Entries beyond those given are zero. Defaults to the length
+            of `column`.
+    """
     column = array_input(column, 1)
     row = None if row is None else array_input(row, 1)
     n = column.shape[0] if n is None else n
@@ -476,7 +593,17 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
 def tridiagonal_toeplitz(
     n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property
 ) -> Operator:
-    """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients."""
+    """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
+
+    The defaults give the second-difference matrix with Dirichlet boundaries,
+    diagonalized by `sine`.
+
+    Args:
+        n: The static order.
+        diagonal: The real diagonal entry.
+        off_diagonal: The real entry on the first sub- and superdiagonal.
+        *properties: Promises about the matrix.
+    """
     n = index(n)
     if n < 1:
         raise ValueError("a tridiagonal Toeplitz matrix needs positive order")
@@ -502,7 +629,14 @@ def tridiagonal_toeplitz(
 
 
 def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property) -> Operator:
-    """The square banded matrix with `bands[i]` on the diagonal at `offsets[i]`."""
+    """The square banded matrix with `bands[i]` on the diagonal at `offsets[i]`.
+
+    Args:
+        bands: One-dimensional arrays. The band at offset k of an n × n matrix has
+            n − |k| entries.
+        offsets: Distinct diagonal offsets, positive above the main diagonal.
+        *properties: Promises about the matrix.
+    """
     bands = tuple(array_input(band, 1) for band in bands)
     offsets = tuple(offsets)
     if not bands or len(bands) != len(offsets) or len(set(offsets)) != len(offsets):
@@ -580,9 +714,11 @@ def log(a: Operator) -> Operator:
 
 
 def power(a: Operator, p: float) -> Operator:
-    """`aᵖ` for a square operator: any integer `p` (excluding zero eigenvalues when
-    `p < 0`); for non-integer `p`, nonnegative real eigenvalues, and positive real
-    eigenvalues when `p < 0`.
+    """`aᵖ` for a square operator.
+
+    Any integer `p` is allowed, excluding zero eigenvalues when `p < 0`. A
+    non-integer `p` needs nonnegative real eigenvalues, and positive real eigenvalues
+    when `p < 0`.
 
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
@@ -591,7 +727,14 @@ def power(a: Operator, p: float) -> Operator:
 
 
 def inv(a: Operator) -> Operator:
-    """The inverse, as a map. Nothing is computed until a query asks."""
+    """The inverse, as a map. Nothing is computed until a query asks.
+
+    `inv` distributes over products, Kronecker products and block-diagonal
+    matrices, and returns the adjoint of a unitary operator.
+
+    Raises:
+        ValueError: If `a` is not square.
+    """
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
     if isinstance(a, Identity):
@@ -649,10 +792,14 @@ def inv(a: Operator) -> Operator:
 def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
     """The Moore–Penrose pseudoinverse as a map.
 
-    `rtol` discards singular values at or below `rtol * sigma_max`, as in `lstsq`.
-    Alternatively, `rank` promises the exact rank so that zero singular modes can
-    be identified to working precision. With neither, only resolved nonzero
-    singular values and exact zeros are accepted.
+    With neither `rtol` nor `rank`, only resolved nonzero singular values and exact
+    zeros are accepted.
+
+    Args:
+        a: Any operator.
+        rtol: Discard singular values at or below ``rtol · σ_max``, as in `lstsq`.
+        rank: Promise the exact rank, so that zero singular modes can be identified
+            to working precision. Exclusive with `rtol`.
     """
     rank = spectral_rank(a, rtol, rank)
     if rank is None and not a.properties:
@@ -685,7 +832,11 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
 def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
     """The orthogonal projector onto the kernel of `a`, on its input space.
 
-    With `rtol`, the kernel includes the discarded right singular directions.
+    Args:
+        a: Any operator.
+        rtol: Include right singular directions with singular values at or below
+            ``rtol · σ_max`` in the kernel.
+        rank: Promise the exact rank of `a`. Exclusive with `rtol`.
     """
     rank = spectral_rank(a, rtol, rank)
     if not a.properties:
@@ -701,7 +852,10 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
 
 
 def orth_complement(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
-    """The orthogonal projector onto the complement of the range of `a`."""
+    """The orthogonal projector onto the complement of the range of `a`.
+
+    This is ``null_space(a.H, rtol=rtol, rank=rank)``, on the output space of `a`.
+    """
     return null_space(a.H, rtol=rtol, rank=rank)
 
 
@@ -724,14 +878,23 @@ def coefficient(a):
 
 
 def low_rank(u: Array, v: Array | None = None) -> Operator:
-    """`U Vᴴ`, or `U Uᴴ` without `v`: `dense(u) @ dense(v).H`."""
+    """`U Vᴴ`, or `U Uᴴ` without `v`: `dense(u) @ dense(v).H`.
+
+    Args:
+        u: An m × k array.
+        v: An n × k array. Defaults to `u`, which gives a Hermitian positive
+            semidefinite term.
+    """
     left = dense(u)
     right = left if v is None else dense(v)
     return left @ right.H
 
 
 def cosine(n: int) -> Cosine:
-    """The normalized DCT-II with rows ordered from constant to highest frequency."""
+    """The orthogonal DCT-II on ℝⁿ, with rows ordered from constant to highest frequency.
+
+    It diagonalizes `reflective_tridiagonal`, the stencil with Neumann boundaries.
+    """
     n = index(n)
     if n < 1:
         raise ValueError("a cosine transform needs positive order")
@@ -741,7 +904,17 @@ def cosine(n: int) -> Cosine:
 def reflective_tridiagonal(
     n: int, diagonal: Any = 2.0, off_diagonal: Any = -1.0, *properties: Property
 ) -> ReflectiveTridiagonal:
-    """Build the stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁."""
+    """The symmetric tridiagonal stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.
+
+    The defaults give the second-difference matrix with Neumann boundaries,
+    diagonalized by `cosine`.
+
+    Args:
+        n: The static order.
+        diagonal: The real diagonal coefficient.
+        off_diagonal: The real coefficient on the neighbours.
+        *properties: Promises about the matrix.
+    """
     n = index(n)
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")
@@ -752,7 +925,15 @@ def reflective_tridiagonal(
 
 
 def symplectic_form(m: int, *, dtype: DType = None) -> Operator:
-    """Return the canonical real 2m × 2m form, mapping (q, p) to (p, −q)."""
+    """The canonical symplectic form J = [[0, I], [−I, 0]] of order 2m.
+
+    J maps (q, p) to (p, −q). It is real, orthogonal and skew-symmetric, with
+    J² = −I. A matrix S is symplectic when Sᵀ J S = J; see `stx.symplectic`.
+
+    Args:
+        m: The static half-order.
+        dtype: A signed real dtype. By default J takes its dtype from what it meets.
+    """
     size = static_size(m, "symplectic form half-order")
     if dtype not in (None, "real"):
         dtype = arithmetic_dtype(dtype)
@@ -762,9 +943,20 @@ def symplectic_form(m: int, *, dtype: DType = None) -> Operator:
 
 
 def polar(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
-    """Build the polar factor Uᵣ Vᵣᴴ on the resolved singular subspace.
+    """The polar factor Uᵣ Vᵣᴴ of a, from its thin SVD restricted to r singular pairs.
 
-    By default the input must have full rank. Supply its exact rank or a
-    relative singular-value cutoff to select the retained subspace.
+    For a of full rank, A = (U Vᴴ)(V Σ Vᴴ) is the polar decomposition, and U Vᴴ is
+    the nearest matrix with orthonormal columns (or rows) in the Frobenius norm. By
+    default the input must have full rank; a rank-deficient input is `UNRESOLVED`
+    unless `rank` or `rtol` selects the retained subspace.
+
+    Args:
+        a: Any operator, square or rectangular.
+        rtol: Retain singular values above ``rtol · σ_max``.
+        rank: Promise the exact rank r. Exclusive with `rtol`.
+
+    Returns:
+        A lazy operator of the shape of `a`. Use `singular_value_function` for
+        U diag(f(s)) Vᴴ with other scalar maps.
     """
     return SingularValueMap(a, rank=spectral_rank(a, rtol, rank), rtol=rtol)
