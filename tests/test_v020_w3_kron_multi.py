@@ -252,10 +252,6 @@ def test_torch_implicit_derivative(product):
     np.testing.assert_allclose(grad, expected, atol=2e-12, rtol=2e-12)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Coordinator integration: planner/search.py must dispatch explicit ResidualAction rules",
-)
 def test_checked_exponential_inverse_integration():
     with use_backend("numpy"):
         arrays = (np.array([[0.1, -0.2], [0.3, 0.1]]),) * 3
