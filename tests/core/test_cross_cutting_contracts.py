@@ -513,12 +513,14 @@ def _bound_cases(large, small):
 
 
 def test_operator_norm_registry():
+    from structax.interop import scipy as _scipy_interop  # noqa: F401
+
     # These base classes and implicit actions explicitly inherit the no-bound protocol.
     unbounded = set(
         """
         Operator Leaf Entrywise ProductExpression Applied Inverse Linear Pseudoinverse
         FunctionVariation SingularValueMap BandedLU ToeplitzLevinson _Frames _MetricMap
-        _Pencil _PointKernel _RestrictedKernel
+        _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )
     kinds = {c for c in _descendants(stx.Operator) if c.__module__.startswith("structax.")}
