@@ -28,14 +28,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..properties import (
-    hermitian,
-    normal,
-    positive_definite,
-    positive_semidefinite,
-    skew_hermitian,
-    unitary,
-)
+from ..properties import hermitian, positive_definite
 from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, slogdet, solve
 from . import shapes
 from .closure import as_original
@@ -414,24 +407,22 @@ def _one_sided_axes(coefficient):
     return (*axes, False) if axes is not None else None
 
 
-_NORMAL_PROPERTIES = frozenset(
-    {normal, hermitian, positive_definite, positive_semidefinite, skew_hermitian, unitary}
-)
+def _all_dense(axis):
+    return (
+        all(_all_dense(factor) for factor in axis.factors)
+        if isinstance(axis, Kronecker)
+        else isinstance(axis, Dense)
+    )
 
 
 def _one_sided_forms(coefficient):
     parts = _one_sided_axes(coefficient)
     if parts is None:
         return
-    axes, _, shift = parts
-    # Keep the two-sided dense Sylvester, conjugate Stein, and normal Kronecker
-    # algorithms. A stored dense small axis costs no formation; every other
-    # request observes Limits.
-    if all(isinstance(axis, Dense) for axis in axes) and (
-        not shift
-        or _stein_axis(coefficient) is not None
-        or all(bool(axis.properties & _NORMAL_PROPERTIES) for axis in axes)
-    ):
+    axes, _, _ = parts
+    # Keep the two-sided dense Sylvester, conjugate Stein, and multi-axis
+    # Kronecker algorithms when every factor is already dense.
+    if all(_all_dense(axis) for axis in axes):
         return
     for axis in axes:
         if int(axis.shape[0]) > 0:

@@ -42,7 +42,11 @@ def arrays(request):
 
 
 def host(x):
-    return x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
+    return (
+        x.detach().resolve_conj().resolve_neg().cpu().numpy()
+        if hasattr(x, "detach")
+        else np.asarray(x)
+    )
 
 
 def close(actual, expected, tol=2e-11):

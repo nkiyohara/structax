@@ -198,7 +198,11 @@ def _banded_eigh(ab, *, vectors=False):
         return _jax_band_eigh(ab, vectors=vectors)
     from scipy.linalg import eig_banded, eigh_tridiagonal
 
-    data = ab.detach().cpu().numpy() if "torch" in name else np.asarray(ab)
+    data = (
+        ab.detach().resolve_conj().resolve_neg().cpu().numpy()
+        if "torch" in name
+        else np.asarray(ab)
+    )
     if not np.isfinite(data).all():
         values = np.full(data.shape[1], np.nan, dtype=data.real.dtype)
         result = (
