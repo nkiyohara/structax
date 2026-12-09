@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from math import pi, prod, sqrt
+from math import pi, sqrt
 from operator import add
 from typing import ClassVar
 
@@ -252,68 +252,6 @@ class Permutation(Leaf):
         if self.orientation in ("adjoint", "transpose"):
             indices = kernels.inverse_permutation(indices)
         return kernels.gather(action_input(self, x), indices)
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class AxisPermutation(Leaf):
-    """Tensor-axis transposition in row-major order, with no stored index array."""
-
-    serializable: ClassVar[bool] = True
-    directly_solvable: ClassVar[bool] = True
-
-    tensor_shape: tuple[int, ...] = static()
-    axes: tuple[int, ...] = static()
-    scalar_type: DType = static(default=None, kw_only=True)
-
-    @property
-    def shape(self):
-        n = prod(self.tensor_shape)
-        return n, n
-
-    @property
-    def dtype(self):
-        return self.scalar_type
-
-    def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
-
-    def determinant_sign(self):
-        """Each inverted pair swaps a × b axes in every remaining tensor block."""
-        dims = self.tensor_shape
-        size = prod(dims)
-        if not size:
-            return 1
-        exponent = sum(
-            (dims[i] * (dims[i] - 1) // 2)
-            * (dims[j] * (dims[j] - 1) // 2)
-            * (size // (dims[i] * dims[j]))
-            for p, i in enumerate(self.axes)
-            for j in self.axes[p + 1 :]
-            if i > j
-        )
-        return -1 if exponent % 2 else 1
-
-    def _inverse_axes(self):
-        return tuple(self.axes.index(i) for i in range(len(self.axes)))
-
-    def _transform(self, adjoint):
-        if self.orientation in ("transpose", "adjoint"):
-            return replace(self, orientation="plain")
-        return replace(
-            self,
-            tensor_shape=tuple(self.tensor_shape[i] for i in self.axes),
-            axes=self._inverse_axes(),
-            orientation="plain",
-        )
-
-    def matvec(self, x):
-        shape, axes = self.tensor_shape, self.axes
-        if self.orientation in ("transpose", "adjoint"):
-            shape, axes = tuple(shape[i] for i in axes), self._inverse_axes()
-        x = action_input(self, x)
-        tensor = kernels.reshape(x, shape=(*shape, *x.shape[1:]))
-        tensor = kernels.moveaxis(tensor, source=axes, destination=tuple(range(len(axes))))
-        return kernels.reshape(tensor, shape=x.shape)
 
 
 @dataclass(frozen=True, repr=False, eq=False)

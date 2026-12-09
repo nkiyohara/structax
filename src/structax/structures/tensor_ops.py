@@ -8,12 +8,11 @@ from operator import add, mul
 from typing import ClassVar
 
 from .. import kernels
+from ..algebra import Axis, Factor, OpenHypergraph, Signature, Space, Spider
 from ..backends import (
     canonical_dtype,
     register_kinds,
-    working_dtype,
 )
-from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, check, guard, hold
@@ -40,9 +39,7 @@ from ..operators import (
     same,
     select,
 )
-from ..operators.expressions import column_norm_product
-from ..operators.helpers import action_input, array_input, promote_dtypes, static_size
-from ..operators.rowwise_kron import rowwise_kron
+from ..operators.helpers import array_input, static_size
 from ..properties import (
     assume,
     hermitian,
@@ -75,7 +72,6 @@ from ..rules import (
 )
 from ..rules.derivatives import svdvals_pullback
 from ..rules.differentials import singular_value_separation
-from ..rules.norms import norm_pullback, norm_tangent
 from ..rules.tangents import svdvals_tangent
 from .tensor_train import TensorTrain
 
@@ -334,124 +330,13 @@ def _leading_modes(tensor, modes):
     return tensor
 
 
-def _cp_side(factors, x, rank, *, project):
-    """Project onto, or expand from, rank coordinates with the given mode factors."""
-    if not factors:
-        if project:
-            return kernels.broadcast_to(x, shape=(rank, *x.shape[1:]))
-        return kernels.reshape(kernels.sum(x, axis=0), shape=(1, *x.shape[1:]))
-    if len(factors) == 1:
-        (factor,) = factors
-        return kernels.matmul(kernels.transpose(factor) if project else factor, x)
-    # Project the largest mode first and expand it last. The intermediate rank
-    # grid excludes that mode, and the final matmul emits only the output.
-    dims = tuple(int(factor.shape[0]) for factor in factors)
-    largest = max(range(len(dims)), key=dims.__getitem__)
-    order = (largest, *_complement((largest,), len(dims)))
-
-    def permute(value, *, reverse=False):
-        shape = _at_modes(dims, order) if reverse else dims
-        grid = kernels.reshape(value, shape=(*shape, *value.shape[1:]))
-        source, destination = (0, largest) if reverse else (largest, 0)
-        moved = kernels.moveaxis(grid, source=source, destination=destination)
-        return kernels.reshape(moved, shape=value.shape)
-
-    first, *tail = (factors[i] for i in order)
-    if len(factors) == 2:
-        side = rowwise_kron(kernels.transpose(first), kernels.transpose(tail[0]))
-        if project:
-            return side.matvec(permute(x))
-        return permute(side.T.matvec(x), reverse=True)
-    width = prod(x.shape[1:])
-    if project:
-        grid = kernels.reshape(
-            permute(x), shape=(dims[largest], prod(dims) // dims[largest] * width)
-        )
-        grid = kernels.matmul(kernels.transpose(first), grid)
-        tail_sizes = _at_modes(dims, order[1:])
-        for i, (factor, n) in enumerate(zip(tail, tail_sizes, strict=True)):
-            grid = kernels.reshape(grid, shape=(rank, n, prod(tail_sizes[i + 1 :]) * width))
-            grid = kernels.sum(grid * kernels.transpose(factor)[:, :, None], axis=1)
-        return kernels.reshape(grid, shape=(rank, *x.shape[1:]))
-
-    grid = kernels.reshape(x, shape=(rank, width))
-    for factor in reversed(tail):
-        grid = kernels.transpose(factor)[:, :, None] * grid[:, None, :]
-        grid = kernels.reshape(grid, shape=(rank, prod(grid.shape[1:])))
-    output = kernels.reshape(kernels.matmul(first, grid), shape=(prod(dims), *x.shape[1:]))
-    return permute(output, reverse=True)
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class CPUnfold(Leaf):
-    """A CP unfolding stored as its two ordered groups of mode factors.
-
-    Built by `cp_unfold`. Actions pass through rank space, so the unfolded tensor
-    is never formed.
-    """
-
-    serializable: ClassVar[bool] = True
-
-    row_factors: tuple[Array, ...]
-    column_factors: tuple[Array, ...]
-    weights: Array | None
-    rank: int = static()
-
-    @property
-    def shape(self):
-        return self._size(
-            tuple(
-                prod(factor.shape[0] for factor in factors)
-                for factors in (self.row_factors, self.column_factors)
-            )
-        )
-
-    @property
-    def dtype(self):
-        arrays = self.row_factors + self.column_factors
-        if self.weights is not None:
-            arrays += (self.weights,)
-        return promote_dtypes(*(canonical_dtype(x) for x in arrays))
-
-    def norm_bound(self):
-        dtype = working_dtype(self.dtype)
-        factors = self.row_factors + self.column_factors
-        if not self.rank:
-            return kernels.real(kernels.constant(value=0, dtype=dtype))
-        if self.weights is not None:
-            factors += (self.weights[None, :],)
-        return kernels.sum(column_norm_product(kernels.astype(f, dtype=dtype) for f in factors))
-
-    def _oriented_factors(self):
-        left, right = self.row_factors, self.column_factors
-        if self.orientation in ("transpose", "adjoint"):
-            left, right = right, left
-        return left, right
-
-    def _entries(self, x, dtype):
-        x = _cast(x, dtype)
-        return kernels.conj(x) if self.orientation in ("adjoint", "conjugate") else x
-
-    def matvec(self, x):
-        x = action_input(self, x)
-        dtype = canonical_dtype(x)
-        if not self.rank or 0 in self.shape or 0 in x.shape[1:]:
-            return kernels.zeros((self.shape[0], *x.shape[1:]), dtype=dtype, like=x)
-        left, right = self._oriented_factors()
-        coordinates = _cp_side(
-            tuple(self._entries(f, dtype) for f in right), x, self.rank, project=True
-        )
-        if self.weights is not None:
-            w = self._entries(self.weights, dtype)
-            coordinates = coordinates * (w if x.ndim == 1 else w[:, None])
-        return _cp_side(
-            tuple(self._entries(f, dtype) for f in left), coordinates, self.rank, project=False
-        )
-
-
 def cp_unfold(
-    factors: Sequence[Array], weights: Array | None = None, *, row_modes: int | tuple[int, ...]
-) -> Operator:
+    factors: Sequence[Array],
+    weights: Array | None = None,
+    mode: int = 0,
+    *,
+    row_modes: int | tuple[int, ...] | None = None,
+) -> OpenHypergraph:
     """A matrix unfolding of a CP (canonical polyadic) tensor, kept in factored form.
 
     The tensor has entries T[i₁, …, i_d] = Σᵣ wᵣ F₁[i₁, r] ⋯ F_d[i_d, r], with no
@@ -466,7 +351,8 @@ def cp_unfold(
         factors: One array of shape ``(mode_size, rank)`` per mode, with a common
             rank.
         weights: Optional weights w of shape ``(rank,)``. Defaults to ones.
-        row_modes: Keyword-only. The mode or modes that index the rows.
+        mode: The row mode, defaulting to the first mode.
+        row_modes: An ordered group of row modes, overriding `mode`.
 
     Returns:
         An operator with ``prod(mode sizes of row_modes)`` rows.
@@ -484,10 +370,15 @@ def cp_unfold(
         weights = array_input(weights, 1)
         if weights.shape != (rank,):
             raise ValueError("CP weights must have one entry per factor column")
-    rows = _modes(row_modes, len(factors), "row_modes")
-    return CPUnfold(
-        _at_modes(factors, rows), _at_modes(factors, _complement(rows, len(factors))), weights, rank
+    rows = _modes(mode if row_modes is None else row_modes, len(factors), "row_modes")
+    rank_axis = Axis(rank)
+    modes = tuple(Axis(f.shape[0]) for f in factors)
+    wires = (*map(Spider, modes), Spider(rank_axis, weights))
+    generators = tuple(
+        Factor(f, Signature(Space((rank_axis,)), Space((axis,))), (i, len(modes)))
+        for i, (f, axis) in enumerate(zip(factors, modes, strict=True))
     )
+    return OpenHypergraph(generators, wires, rows, _complement(rows, len(modes)))
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -557,7 +448,8 @@ def tucker_unfold(
         factors: One factor per mode, of shape ``(mode_size, core_size)``, as an
             array or an operator; pass ``stx.orthonormal(U)`` to promise an
             isometry.
-        row_modes: Keyword-only. The mode or modes that index the rows.
+        mode: The row mode, defaulting to the first mode.
+        row_modes: An ordered group of row modes, overriding `mode`.
 
     Returns:
         The product operator L G Cᵀ.
@@ -582,124 +474,15 @@ def _adjoint(x):
     return kernels.conj(kernels.transpose(x))
 
 
-def _cp_gram(factors, rank, dtype):
-    if not factors:
-        return kernels.ones((rank, rank), dtype=dtype)
-    arrays = (_cast(f, dtype) for f in factors)
-    return reduce(mul, (kernels.matmul(_adjoint(f), f) for f in arrays))
-
-
-def _cp_norm_squared(a, dtype):
-    factors = a.row_factors + a.column_factors
-    if not a.rank or 0 in a.shape:
-        return kernels.real(kernels.zeros((), dtype=dtype, like=factors[0]))
-    if len(factors) == 1:
-        # Combining the columns before squaring avoids forming a Gram matrix.
-        columns = _cast(factors[0], dtype)
-        if a.weights is not None:
-            columns = columns * _cast(a.weights, dtype)
-        entries = kernels.sum(columns, axis=1)
-        squared = kernels.sum(kernels.real(kernels.conj(entries) * entries))
-        scale = kernels.max(kernels.sum(kernels.abs(columns), axis=1))
-        resolved = kernels.max(kernels.abs(entries)) > tolerance(a.rank, dtype) * scale
-        return guard(squared, check(kernels.where(kernels.eq(scale, 0), True, resolved)))
-    left = _cp_gram(a.row_factors, a.rank, dtype)
-    right = _cp_gram(a.column_factors, a.rank, dtype)
-    gram = left * right
-    if a.weights is not None:
-        weights = _cast(a.weights, dtype)
-        gram = kernels.conj(weights)[:, None] * gram * weights[None, :]
-    squared = kernels.real(kernels.sum(gram))
-    magnitude = kernels.sum(kernels.abs(gram))
-    terms = int(a.rank) ** 2 + sum(int(f.shape[0]) for f in factors)
-    resolved = kernels.where(
-        kernels.eq(magnitude, 0), True, squared > tolerance(terms, dtype) * magnitude
-    )
-    return guard(squared, check(resolved & kernels.isfinite(magnitude)))
-
-
-def _cp_normal_factor(a):
-    if len(a.factors) == 2:
-        left, right = a.factors
-        if isinstance(right, CPUnfold) and same(left, right.H):
-            return right
-    return None
-
-
 @reduction(
     Apply,
-    where=lambda a: _cp_normal_factor(a) is not None,
+    where=lambda a: a.spokes is not None or a.permutation_axes is not None,
     batchable=True,
-    proof="Structax.TensorOps.cp_gram",
+    proof="Structax.TensorOps.cp_unfold",
 )
-def apply_cp_normal(a: Product, vector: Array) -> Array:
-    """Apply a CP normal operator through the row-side rank-by-rank Gram matrix."""
-    b = _cp_normal_factor(a)
-    vector = action_input(b, vector)
-    dtype = canonical_dtype(vector)
-    if not b.rank or 0 in b.shape or 0 in vector.shape[1:]:
-        return kernels.zeros(vector.shape, dtype=dtype, like=vector)
-
-    left, right = b._oriented_factors()
-    right = tuple(b._entries(f, dtype) for f in right)
-    projected = _cp_side(right, vector, b.rank, project=True)
-    gram = _cp_gram(left, b.rank, dtype)
-    if b.orientation in ("adjoint", "conjugate"):
-        gram = kernels.conj(gram)
-    if b.weights is not None:
-        weights = b._entries(b.weights, dtype)
-        gram = kernels.conj(weights)[:, None] * gram * weights[None, :]
-    coordinates = kernels.matmul(gram, projected)
-    return _cp_side(tuple(kernels.conj(f) for f in right), coordinates, b.rank, project=False)
-
-
-@reduction(
-    Trace, where=lambda a: _cp_normal_factor(a) is not None, proof="Structax.TensorOps.cp_gram"
-)
-def trace_cp_normal(a: Product) -> Array:
-    """The trace of a CP normal operator is the Frobenius norm squared."""
-    return _cast(_cp_norm_squared(_cp_normal_factor(a), working_precision(a)), a.dtype)
-
-
-@reduction(
-    Norm,
-    proof="Structax.TensorOps.cp_gram",
-)
-def cp_frobenius_norm(a: CPUnfold, ord: str | int) -> Array:
-    """Compute the CP Frobenius norm from the Hadamard product of the mode Grams."""
-    if ord != "fro":
-        raise Unsupported("CP Gram contractions give the Frobenius norm")
-    squared = _cp_norm_squared(a, working_precision(a))
-    return kernels.sqrt(kernels.maximum(squared, 0))
-
-
-def _cp_norm_variation(a, value):
-    denominator = kernels.where(value > 0, 2 * value, 1)
-    return _cp_norm_squared(a, working_precision(a)) / denominator
-
-
-@derivative(
-    Norm,
-    producers=(cp_frobenius_norm,),
-    specializes=norm_pullback,
-    proof="Structax.SelectionLowRank.frobenius_differential",
-)
-def cp_norm_pullback(query: Norm, value: Array, cotangent: Array) -> Pullback:
-    """Differentiate the rank-space sum for the squared Frobenius norm."""
-    valid = check(value > 0)
-    return Pullback({}, lambda a: guard(cotangent * _cp_norm_variation(a, value), valid))
-
-
-@tangent(
-    Norm,
-    producers=(cp_frobenius_norm,),
-    specializes=norm_tangent,
-    proof="Structax.SelectionLowRank.frobenius_differential",
-)
-def cp_norm_tangent(query: Norm, value: Array, d) -> Array:
-    """Differentiate the CP Frobenius norm without projecting ambient columns."""
-    valid = check(value > 0)
-    return guard(d(lambda q: _cp_norm_variation(q.operator, value)), valid)
+def apply_spider_map(a: OpenHypergraph, vector: Array) -> Array:
+    """Apply a permutation or a single-spider map directly to batched inputs."""
+    return a.matvec(vector)
 
 
 def _isometric(a):
@@ -830,14 +613,10 @@ def apply_tucker_normal(a: Product, vector: Array) -> Array:
 
 
 rules = (
+    apply_spider_map,
     contract_partial_trace,
     trace_partial_trace,
     unfold_tucker_core,
-    apply_cp_normal,
-    trace_cp_normal,
-    cp_frobenius_norm,
-    cp_norm_pullback,
-    cp_norm_tangent,
     tucker_frobenius_norm,
     tucker_singular_values,
     tucker_singular_values_pullback,

@@ -328,7 +328,8 @@ def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
     gram = q.H @ a.H @ stx.diag(np.arange(1.0, 18)) @ a @ q
     plan = stx.plan((gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(form=0))
-    assert all(output.shape != (17, 12) for ins in plan.program.body for output in ins.outputs)
+    assert plan.program.peak_formation == 0
+    assert "spider_variance" in plan.explain()
 
 
 def test_push_through_checks_original_operator_and_keeps_column_status():
@@ -485,3 +486,32 @@ def test_push_through_large_float32_core_norm(backend):
     assert value.dtype == np.float32
     np.testing.assert_allclose(value, u[:, 0].astype(float) / (1 + 1e20), rtol=2e-6)
     assert np.isfinite(_host(answer.diagnostics.backward_error))
+
+
+def test_rowwise_woodbury_streams_the_compound_bond():
+    with stx.use_backend("numpy"):
+        rng = np.random.default_rng(18)
+        left, right = (rng.normal(size=(47, d)) for d in (2, 3))
+        basis = stx.rowwise_kron(left, right)
+        term = stx.low_rank(basis)
+        diagonal = np.linspace(1, 2, 47)
+        coefficient = stx.diag(diagonal, stx.positive_definite) + term
+        rhs = rng.normal(size=(6, 2))
+        query = (stx.inv(coefficient) @ basis) @ rhs
+        plan = stx.plan(query, limits=stx.Limits(form=36, column_loops=0))
+        assert "woodbury" in plan.explain()
+        assert "stream capacitance columns" in plan.explain()
+        assert plan.program.peak_formation <= 36
+        r = np.einsum("ij,ik->ijk", left, right).reshape(47, 6)
+        _check(plan(query), np.linalg.solve(np.diag(diagonal) + r @ r.T, r @ rhs))
+
+
+def test_multiple_rhs_keep_rowwise_factors_implicit():
+    with stx.use_backend("numpy"):
+        rng = np.random.default_rng(64)
+        left, right = rng.normal(size=(7, 2)), rng.normal(size=(7, 3))
+        rhs = rng.normal(size=(6, 16))
+        query = stx.rowwise_kron(left, right) @ rhs
+        plan = stx.plan(query)
+        assert plan.program.peak_formation == 0
+        _check(plan(query), np.einsum("ij,ik,jkl->il", left, right, rhs.reshape(2, 3, 16)))

@@ -148,7 +148,7 @@ def test_unrepresentable_complex_factor_norms_cancel(backend):
 
 
 def test_compiled_torch_checked_factor_bounds():
-    from structax.planner.structure import split
+    from structax.planner.structure import join, split
 
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
@@ -159,9 +159,18 @@ def test_compiled_torch_checked_factor_bounds():
             for operator, magnitude in zip(_operators(1, one), magnitudes, strict=True)
         )
         plan = stx.plan(queries)
-        _, arrays = split(queries)
-        answers, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
-        for value, status, _ in answers:
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        structure, arrays = split(queries)
+
+        def checked_solutions(*values):
+            answers = plan(join(structure, values))
+            return tuple((a.value, a.status) for a in answers)
+
+        # Capture the mixed plan's tensor program before full-graph compilation.
+        numerical = make_fx(checked_solutions)(*arrays)
+        answers = torch.compile(numerical, backend="eager", fullgraph=True)(*arrays)
+        for value, status in answers:
             assert status == stx.Status.OK
             torch.testing.assert_close(value, one)
 

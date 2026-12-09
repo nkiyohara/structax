@@ -7,11 +7,14 @@ from ..operators import (
     Applied,
     BlockDiagonal,
     Component,
+    Diagonal,
+    Identity,
     Inverse,
     Kronecker,
     Operator,
     Product,
     Sum,
+    same,
 )
 from ..properties import implied
 from ..queries import (
@@ -21,6 +24,7 @@ from ..queries import (
     LogAbsDet,
     LogDet,
     Matrix,
+    Norm,
     Quad,
     Sample,
     SLogDet,
@@ -73,6 +77,11 @@ def operator_node(graph, op):
     sig = matrix_signature(op)
     if isinstance(op, OpenHypergraph):
         node = add_hypergraph(graph, op, lift=_factor)
+        if (basis := op.gram_operand()) is not None:
+            normal = graph.add(
+                FactoredNode(op.signature, "spider_normal", (operator_node(graph, basis),))
+            )
+            node = graph.union(node, normal)
     elif (inverse := op.explicit_inverse()) is not None:
         source = operator_node(graph, inverse)
         node = graph.add(InverseNode(sig, source))
@@ -137,6 +146,8 @@ def query_node(graph, query):
     if type(query) in (Apply, Quad):
         solve = isinstance(op, Inverse)
         a = operator_node(graph, op.operand if solve else op)
+        if solve and graph[a].signature.dom != graph[a].signature.cod:
+            a = reshape(graph, a, matrix_signature(op.operand))
         cod = graph[a].signature.cod if solve else graph[a].signature.dom
         b = query.vector
         # Vectors have flattened coordinates at the Operator boundary.
@@ -155,7 +166,46 @@ def query_node(graph, query):
         if isinstance(query, Quad):
             return graph.add(FactoredNode(Signature(dom=sig.dom), "quadratic", (rhs, action)))
         return action
+    if isinstance(op, OpenHypergraph):
+        if isinstance(query, Norm) and query.ord == "fro" and op.spokes:
+            return graph.add(FactoredNode(Signature(), "spider_norm", (operator_node(graph, op),)))
+        if isinstance(query, (Trace, Diag)) and (basis := op.gram_operand()) is not None:
+            if isinstance(query, Trace):
+                return graph.add(
+                    FactoredNode(Signature(), "spider_trace", (operator_node(graph, basis),))
+                )
+            if not query.offset and (basis.spokes.rows is None or basis.spokes.cols is None):
+                return _variance(graph, basis, Identity(basis.shape[0]), ())
+    if isinstance(query, Diag) and not query.offset and isinstance(op, Product):
+        parts = op.factors
+        transform = ()
+        if len(parts) >= 4 and isinstance(parts[-1], Kronecker) and same(parts[0], parts[-1].H):
+            transform = parts[-1].factors
+            parts = parts[1:-1]
+        if (
+            len(parts) in (2, 3)
+            and isinstance(basis := parts[-1], OpenHypergraph)
+            and basis.spokes
+            and same(parts[0], basis.H)
+            and (len(parts) == 2 or isinstance(parts[1], (Identity, Diagonal)))
+            and (basis.spokes.rows is None or basis.spokes.cols is None)
+            and (
+                not transform
+                or (
+                    basis.spokes.rows is None
+                    and tuple(q.shape[0] for q in transform) == basis.dom.shape
+                )
+            )
+        ):
+            return _variance(
+                graph, basis, parts[1] if len(parts) == 3 else Identity(basis.shape[0]), transform
+            )
     a = operator_node(graph, op)
+    if (
+        isinstance(query, (SLogDet, LogAbsDet, LogDet))
+        and graph[a].signature.cod != graph[a].signature.dom
+    ):
+        a = reshape(graph, a, matrix_signature(op))
     if isinstance(query, Sample):
         key = graph.add(AtomNode(Signature(), "key", graph.bind(query.key)))
         return graph.add(QueryNode("sample", (a, key), parameter=query.count))
@@ -180,3 +230,9 @@ def query_node(graph, query):
             )
         )
     return graph.add(QueryNode(kinds[type(query)], (a,)))
+
+
+def _variance(graph, basis, weights, transform):
+    space_out = Space(tuple(Axis(q.shape[1]) for q in transform)) if transform else basis.dom
+    parts = tuple(operator_node(graph, op) for op in (basis, weights, *transform))
+    return graph.add(FactoredNode(Signature(cod=space_out), "spider_variance", parts))

@@ -10,7 +10,8 @@ from math import prod
 from numbers import Number
 
 from ..algebra import Axis, Factor, OpenHypergraph, Signature, Space, Spider
-from ..algebra.topology import connectivity
+from ..algebra.spokes import Spokes
+from ..algebra.topology import boundary_order, connectivity
 from ..fields import array_leaves
 from .properties import (
     ClassFacts,
@@ -79,6 +80,20 @@ class HypergraphNode:
     @cached_property
     def wires(self):
         return tuple(map(Spider, self.wire_axes))
+
+    @cached_property
+    def permutation_axes(self):
+        if not self.ports and self.scalar == 1 and not any(self.wire_weights):
+            return boundary_order(self.cod_ports, self.dom_ports)
+        return None
+
+    @cached_property
+    def spokes(self):
+        if self.scalar == 1:
+            layout = Spokes.match(self.ports, self.cod_ports, self.dom_ports)
+            if layout and all(i == layout.center or not w for i, w in enumerate(self.wire_weights)):
+                return layout
+        return None
 
     def cut_sides(self):
         """Only bonds separating *all* row ports from *all* column ports bound matrix rank."""
@@ -562,6 +577,8 @@ class EGraph:
                 return ClassFacts(identity=True)
             case FactoredNode(form="product"):
                 return _product_facts(fs)
+            case FactoredNode(form="spider_normal"):
+                return ClassFacts(positive_semidefinite=True)
             case FactoredNode(form="woodbury"):
                 return ClassFacts(invertible=True)
             case FactoredNode(form="fourier_spectrum"):
@@ -601,6 +618,7 @@ def _network_facts(h, facts, signatures):
     result = ClassFacts(
         diagonal_axes=diagonal,
         identity=identity,
+        unitary=h.permutation_axes is not None,
         bandwidth=(0, 0)
         if diagonal and len(diagonal) == len(h.cod_ports) == len(h.dom_ports)
         else None,

@@ -15,6 +15,9 @@ from array_api_compat import array_namespace
 from .. import checks
 from .. import kernels as k
 from ..algebra import Axis, Signature, Space
+from ..algebra.evaluate import permute_action
+from ..algebra.spokes import gram, normal_action, star_action, star_matrix
+from ..algebra.topology import permutation_sign
 from ..answers import Diagnostics, Result, Status
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..fields import array_leaves
@@ -31,6 +34,7 @@ from ..operators import (
     Selection,
     Triangular,
 )
+from ..operators.helpers import promote_dtypes
 from .extract import ExtractedPlan, extract
 from .graph import (
     AtomNode,
@@ -85,6 +89,7 @@ class _Map:
     adjoint: Callable | None = None
     diagonal: object = None
     stored: object = None
+    spokes: tuple | None = None
     status: object = 0
     # Keep the forward action when saturation rewrites a solve as an inverse apply.
     forward: Callable | None = None
@@ -108,6 +113,9 @@ class _Map:
             return self.stored
         if self.diagonal is not None:
             return array_namespace(self.diagonal).diag(self.diagonal)
+        if self.spokes is not None:
+            rows, cols, weights, rank, _ = self.spokes
+            return star_matrix(rows, cols, weights, rank)
         n = self.sig.dom.size
         if not n:
             return k.zeros((self.sig.cod.size, 0), dtype=canonical_dtype(self.like), like=self.like)
@@ -298,6 +306,104 @@ def _network(node, tree, parts, bindings, like):
         return _stack([evaluate(b[:, j]).reshape((-1,)) for j in range(b.shape[1])], axis=1)
 
     return _Map(node.signature, like, action)
+
+
+def _permutation(node, like):
+    axes = node.permutation_axes
+    sig = node.signature
+    inverse = tuple(axes.index(i) for i in range(len(axes)))
+
+    def action(x):
+        return permute_action(x, sig.dom.shape, axes)
+
+    def adjoint(x):
+        return permute_action(x, sig.cod.shape, inverse)
+
+    def determinant():
+        return (
+            k.constant(value=permutation_sign(sig.dom.shape, axes), dtype="real"),
+            k.constant(value=0, dtype="real"),
+        )
+
+    return _Map(sig, like, action, adjoint, determinant, adjoint)
+
+
+def _spider_map(node, parts, bindings, like):
+    sig = node.signature
+    layout = node.spokes
+    entries = [
+        p.tensor.conj() if c else p.tensor for p, c in zip(parts, node.conjugated, strict=True)
+    ]
+    weight = node.wire_weights[layout.center]
+    if weight is not None:
+        weight = _wire(weight, bindings, array_namespace(like))
+    dtype = promote_dtypes(
+        *(canonical_dtype(a) for a in entries),
+        canonical_dtype(weight) if weight is not None else None,
+    )
+    entries = [k.astype(a, dtype=dtype) for a in entries]
+    rows, cols = layout.matrices(entries)
+    weights = None if weight is None else k.astype(weight, dtype=dtype)
+    data = rows, cols, weights, node.wire_axes[layout.center].size, (sig.cod.size, sig.dom.size)
+
+    def action(x):
+        return star_action(*data, k.astype(x, dtype=promote_dtypes(dtype, canonical_dtype(x))))
+
+    return _Map(sig, entries[0], action, spokes=data)
+
+
+def _spider_squared(data):
+    rows, cols, weights, rank, shape = data
+    factors = (rows or ()) + (cols or ())
+    factors = tuple(_inexact(f) for f in factors)
+    if weights is not None:
+        weights = _inexact(weights)
+    if not rank or 0 in shape:
+        return k.real(k.zeros((), dtype=canonical_dtype(factors[0]), like=factors[0])), 0
+    if rows is None or cols is None:
+        norms = reduce(mul, (k.sum(k.real(f.conj() * f), axis=0) for f in factors))
+        if weights is not None:
+            norms = norms * k.real(weights.conj() * weights)
+        return k.sum(norms), 0
+    if len(factors) == 1:
+        columns = factors[0] if weights is None else factors[0] * weights
+        entries = k.sum(columns, axis=1)
+        squared = k.sum(k.real(entries.conj() * entries))
+        scale = k.max(k.sum(k.abs(columns), axis=1))
+        return squared, _status(
+            (scale == 0) | (k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * scale)
+        )
+    core = gram(factors)
+    if weights is not None:
+        core = weights.conj()[:, None] * core * weights
+    squared = k.real(k.sum(core))
+    magnitude = k.sum(k.abs(core))
+    terms = rank**2 + sum(f.shape[0] for f in factors)
+    return squared, _status(
+        ((magnitude == 0) | (squared > checks.tolerance(terms, core.dtype) * magnitude))
+        & k.isfinite(magnitude)
+    )
+
+
+def _spider_variance(parts, identity_weight):
+    rows, cols, weights, rank, shape = parts[0].spokes
+    d = parts[1].diagonal
+    if rows is None:
+        factors = cols
+        if parts[2:]:
+            factors = tuple(
+                q.apply_h(f.conj()).conj() for q, f in zip(parts[2:], factors, strict=True)
+            )
+        if weights is not None:
+            d = d * k.real(weights.conj() * weights)
+        squares = tuple(k.real(f.conj() * f) for f in factors)
+        return star_action(squares, None, None, rank, (prod(f.shape[0] for f in factors), rank), d)
+    squares = tuple(k.real(f.conj() * f) for f in rows)
+    if identity_weight:
+        values = reduce(mul, (k.sum(s, axis=0) for s in squares))
+    else:
+        values = star_action(None, squares, None, rank, (rank, shape[0]), d)
+    return values if weights is None else values * k.real(weights.conj() * weights)
 
 
 def _atom(node, bindings, like):
@@ -705,6 +811,22 @@ def _factored(node, parts, strategy, like):
     if form == "kron_parts" and not parts:
         return _diag(sig, k.ones((1,), like=like, dtype=canonical_dtype(like)))
     a = parts[0]
+    if form == "spider_normal":
+        return _Map(sig, a.like, normal_action(*a.spokes))
+    if form in ("spider_norm", "spider_trace"):
+        squared, status = _spider_squared(a.spokes)
+        value = (
+            k.sqrt(k.maximum(squared, 0))
+            if form == "spider_norm"
+            else k.astype(squared, dtype=canonical_dtype(a.like))
+        )
+        result = _dense(sig, value)
+        result.status = status
+        return result
+    if form == "spider_variance":
+        values = _spider_variance(parts, strategy == "spider row norms")
+        dtype = promote_dtypes(*(canonical_dtype(p.like) for p in parts))
+        return _dense(sig, k.astype(values, dtype=dtype))
     if form == "checked_identity":
         return _diag(sig, k.ones((sig.cod.size,), like=like, dtype=canonical_dtype(like)))
     if form == "sample_update":
@@ -810,11 +932,27 @@ def _factored(node, parts, strategy, like):
             v.forward = lambda x: permute(op.forward, x)
         return v
     if form == "solve_columns":
+        if strategy == "solve after action":
+            rhs = parts[1]
+            return _Map(sig, a.like, lambda x: a.solve(rhs.action(x)), rhs=rhs)
         v = _dense(sig, a.solve(parts[1].matrix))
         v.rhs = parts[1]
         return v
     if form == "capacitance":
-        v = a.action(parts[1].matrix)
+        if strategy == "stream capacitance columns":
+            n = sig.dom.size
+            grid = k.arange(like, n=n)
+            cols = [
+                a.action(parts[1].action(k.astype(grid == j, dtype=canonical_dtype(like))[:, None]))
+                for j in range(n)
+            ]
+            v = (
+                k.concatenate(tuple(cols), axis=1)
+                if n
+                else k.zeros((0, 0), like=like, dtype=canonical_dtype(like))
+            )
+        else:
+            v = a.action(parts[1].matrix)
         return _dense(
             sig,
             v
@@ -1021,7 +1159,12 @@ def execute(
             case AtomNode():
                 v = _atom(node, bindings, like)
             case HypergraphNode():
-                v = _network(node, plan.contraction_trees[i], args, bindings, like)
+                if strategy == "boundary permutation":
+                    v = _permutation(node, like)
+                elif strategy == "spider action":
+                    v = _spider_map(node, args, bindings, like)
+                else:
+                    v = _network(node, plan.contraction_trees[i], args, bindings, like)
             case InverseNode():
                 v = _inverse(args[0], strategy)
             case FunctionNode():

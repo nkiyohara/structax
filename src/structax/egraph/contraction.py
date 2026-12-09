@@ -63,6 +63,8 @@ class _Value:
     determinant: _Cost | None = None
     dense: bool = False
     diagonal: bool = False
+    spokes: bool = False
+    formation: _Cost | None = None
 
 
 def _dense(m, n):
@@ -112,6 +114,8 @@ def _atom_value(node):
 def _materialize(value, s, limits):
     if value.dense:
         return _Cost()
+    if value.formation is not None:
+        return value.formation
     n, m = s.dom.size, s.cod.size
     if limits.column_loops is not None and n > limits.column_loops:
         return None

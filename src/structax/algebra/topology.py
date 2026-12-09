@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from math import prod
 
 from .space import Space
 
@@ -86,4 +87,36 @@ def connectivity(graph):
             # Use the first endpoint's declared port order for the product space.
             order = tuple(dict.fromkeys(w for w in factors[a].ports if w in bundle))
             bonds.append(Bond(order, Space(tuple(wires[w].axis for w in order)), (left, right)))
+    # A Khatri–Rao update has multiple cut wires with different endpoints:
+    # each mode joins its own pair of generators across the same matrix cut.
+    if len(groups) == 1 and graph.cod_ports and graph.dom_ports:
+        left = set().union(*(owners[w] for w in graph.cod_ports))
+        right = set().union(*(owners[w] for w in graph.dom_ports))
+        if left.isdisjoint(right) and len(left | right) == len(factors):
+            cut = tuple(w for w in owners if owners[w] & left and owners[w] & right)
+            if cut and not any(set(b.wires) == set(cut) for b in bonds):
+                sides = tuple(sorted(left)), tuple(sorted(right))
+                bonds.append(Bond(cut, Space(tuple(wires[w].axis for w in cut)), sides))
     return Connectivity(groups, tuple(bonds))
+
+
+def boundary_order(cod, dom):
+    """Output-axis positions of a bijective wiring, or None for a copy or reduction."""
+    if len(set(dom)) == len(dom) == len(cod) and set(cod) == set(dom):
+        return tuple(dom.index(w) for w in cod)
+    return None
+
+
+def permutation_sign(dims, axes):
+    size = prod(dims)
+    if not size:
+        return 1
+    parity = sum(
+        (dims[i] * (dims[i] - 1) // 2)
+        * (dims[j] * (dims[j] - 1) // 2)
+        * (size // (dims[i] * dims[j]))
+        for k, i in enumerate(axes)
+        for j in axes[k + 1 :]
+        if i > j
+    )
+    return (-1) ** (parity % 2)

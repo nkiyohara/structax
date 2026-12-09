@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
+from ..algebra import Axis, Factor, Signature, Space, Spider
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
 from ..fields import Structured
@@ -31,7 +32,18 @@ def _record_types():
     """Discover stored operator records after the public package loads its families."""
     import_module("structax")
     records = {
-        kind.__name__: kind for kind in (Property, MatrixFunction, SparseAnalysis, SparseQRAnalysis)
+        kind.__name__: kind
+        for kind in (
+            Property,
+            MatrixFunction,
+            SparseAnalysis,
+            SparseQRAnalysis,
+            Axis,
+            Factor,
+            Signature,
+            Space,
+            Spider,
+        )
     }
     for kind in Structured.__subclasses__():
         if kind.__module__ == "structax.structures.hierarchical.operators" and kind.__name__ in {
@@ -48,10 +60,7 @@ def _record_types():
             continue
         seen.add(kind)
         pending.extend(kind.__subclasses__())
-        if kind.__module__ == "structax.structures.tensor_ops" and kind.__name__ in {
-            "_CPUnfold",
-            "_TuckerCore",
-        }:
+        if kind.__module__ == "structax.structures.tensor_ops" and kind.__name__ == "_TuckerCore":
             records[kind.__name__.lstrip("_")] = kind
             continue
         if (

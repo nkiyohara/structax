@@ -46,7 +46,6 @@ Building an expression never touches array values, apart from arithmetic on scal
 
 from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
 from .builders import (
-    axis_permutation,
     banded,
     block,
     block_diag,
@@ -112,7 +111,6 @@ from .expressions import (
 )
 from .helpers import Array, DType
 from .leaves import (
-    AxisPermutation,
     Banded,
     BandedLU,
     Circulant,
@@ -151,13 +149,11 @@ __all__ = [
     "Leaf",
     "Entrywise",
     "Dense",
-    "RowwiseKron",
     "Diagonal",
     "Identity",
     "Triangular",
     "Orthonormal",
     "Permutation",
-    "AxisPermutation",
     "Selection",
     "Sparse",
     "Linear",
@@ -236,15 +232,12 @@ __all__ = [
 
 
 def __getattr__(name: str):
-    # Load the independent leaf after the expression package has initialized.
-    if name in {"RowwiseKron", "rowwise_kron"}:
+    if name in {"axis_permutation", "rowwise_kron"}:
         from importlib import import_module
 
-        module = import_module(".rowwise_kron", __name__)
-        globals().update(RowwiseKron=module.RowwiseKron, rowwise_kron=module.rowwise_kron)
-        return globals()[name]
+        return getattr(import_module("..algebra.builders", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | {"RowwiseKron", "rowwise_kron"})
+    return sorted(set(globals()) | set(__all__))

@@ -214,8 +214,9 @@ def test_factored_spectrum_norm_and_normal_equations(backend):
         t.conj().T @ (t @ x),
     )
     plan = stx.plan(queries, rules=TENSOR_RULES, limits=MATRIX_FREE)
-    used = {rule.name for rule in plan.rules_used}
-    assert {"tucker_singular_values", "apply_tucker_normal", "trace_cp_normal"} <= used
+    explanation = plan.explain()
+    for step in ("tucker_singular_values", "apply_tucker_normal", "spider_trace"):
+        assert step in explanation
     for result, reference in zip(plan(queries), expected, strict=True):
         close(result.unwrap(), reference)
     close(action(cp.H @ cp, native_x, rules=TENSOR_RULES), c.conj().T @ (c @ x))
@@ -259,7 +260,7 @@ def derivatives(backend, function, points, deltas, seed):
     points = tuple(x.requires_grad_() for x in points)
     primal = function(*points)
     bars = torch.autograd.grad(primal, points, grad_outputs=seed)
-    return primal, tangent, bars
+    return primal, tangent, tuple(g.resolve_conj() for g in bars)
 
 
 def check_derivatives(backend, function, reference, points, rng, *, output_complex=True, rtol=2e-8):
@@ -495,3 +496,28 @@ def test_unfolding_checkpoints(backend, tmp_path):
         restored = stx.load_operator(path, backend=backend.name)
         x = backend.array(random(rng, (op.shape[0],)))
         close(action(restored, x), host(action(op.H, x)))
+
+
+def test_cp_gram_both_cuts_stay_in_rank_coordinates():
+    rng = np.random.default_rng(122)
+    factors = tuple(random(rng, (n, 3)) for n in (5, 7, 11, 13))
+    weights = random(rng, 3)
+    with stx.use_backend("numpy"):
+        op = stx.cp_unfold(factors, weights, mode=1)
+        assert isinstance(op, stx.OpenHypergraph)
+        assert len(set.intersection(*(set(f.ports) for f in op.factors))) == 1
+        assert stx.cp_unfold(factors).shape == (5, 7 * 11 * 13)
+        matrix = cp_reference(factors, weights, (1,))
+        for a, m in ((op, matrix), (op.H, matrix.conj().T)):
+            rhs = random(rng, (m.shape[1],))
+            query = (a.H @ a) @ rhs
+            plan = stx.plan(query, limits=MATRIX_FREE)
+            assert plan.program.peak_formation == 0
+            close(plan(query).unwrap(), m.conj().T @ (m @ rhs))
+
+
+def test_integer_cp_norm_uses_working_precision():
+    with stx.use_backend("numpy"):
+        f = np.full((2, 2), 120, dtype=np.int8)
+        result = stx.compute(stx.norm(stx.cp_unfold((f, f))), limits=MATRIX_FREE)
+        assert result.unwrap() == 57_600

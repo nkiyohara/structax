@@ -13,12 +13,10 @@ from ..operators import (
     Diagonal,
     Identity,
     Inverse,
-    Kronecker,
     Operator,
     Orthonormal,
     PositiveScalar,
     Product,
-    RowwiseKron,
     Sum,
     block,
     block_diag,
@@ -579,73 +577,11 @@ def sample_shifted_thin(a: Sum, key: Any, count: int | None):
     return _spectral_action(basis, k.sqrt(sigma), k.sqrt(shifted) - k.sqrt(sigma), vector)
 
 
-def _rowwise_gram_parts(a):
-    parts = shapes.congruent_product(a)
-    if parts is None:
-        return None
-    basis, middle = parts
-    if not isinstance(middle, (Diagonal, Identity)):
-        return None
-    transform = None
-    if isinstance(basis, Product) and len(basis.factors) == 2:
-        transform, basis = basis.factors
-        if not isinstance(transform, Kronecker) or len(transform.factors) != 2:
-            return None
-    if not isinstance(basis, RowwiseKron):
-        return None
-    if transform is not None and basis.orientation not in ("transpose", "adjoint"):
-        return None
-    return basis, middle, transform
-
-
-@reduction(
-    Diag,
-    where=lambda q: not q.offset and _rowwise_gram_parts(q.operator) is not None,
-    proof="Structax.PushThrough.khatri_rao_diagonal",
-)
-def diagonal_rowwise_kron_gram(query: Diag):
-    """Row norms or weighted feature variances, including a Kronecker basis change."""
-    basis, middle, transform = _rowwise_gram_parts(query.operator)
-    dtype = query.result(frozenset())[1]
-    left, right = basis.left, basis.right
-    if basis.orientation in ("adjoint", "transpose"):
-        if basis.orientation == "transpose":
-            left, right = k.conj(left), k.conj(right)
-        if transform is not None:
-            q1, q2 = transform.H.factors
-            left = k.transpose(ask(apply(q1.T, k.transpose(left))))
-            right = k.transpose(ask(apply(q2.T, k.transpose(right))))
-        weights = ask(diagonal(middle))
-        values = k.matmul(
-            k.transpose(k.real(k.conj(left) * left)),
-            weights[:, None] * k.real(k.conj(right) * right),
-        )
-        return as_original(
-            k.reshape(values, shape=(basis.shape[0] if transform is None else transform.shape[0],)),
-            dtype,
-        )
-    if isinstance(middle, Identity):
-        return as_original(
-            k.sum(k.real(k.conj(left) * left), axis=1)
-            * k.sum(k.real(k.conj(right) * right), axis=1),
-            dtype,
-        )
-    # A diagonal on the feature coordinates need not separate into two axes.
-    weights = k.reshape(ask(diagonal(middle)), shape=(left.shape[1], right.shape[1]))
-    return as_original(
-        k.sum(
-            k.matmul(k.real(k.conj(left) * left), weights) * k.real(k.conj(right) * right), axis=1
-        ),
-        dtype,
-    )
-
-
 rules = (
     solve_shifted_thin,
     logdet_shifted_thin,
     diagonal_shifted_thin_inverse,
     sample_shifted_thin,
-    diagonal_rowwise_kron_gram,
     thin_lowrank_svd,
     concat_lowrank,
     contract_psd_diagonal,

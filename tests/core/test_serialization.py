@@ -445,6 +445,8 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
             stx.factor(a, stx.lstsq, limits=strict),
             stx.factor(h, stx.solve, limits=strict),
             stx.factor(stx.assume(h, stx.positive_definite), limits=strict),
+            stx.axis_permutation((2, 3), (1, 0)),
+            stx.rowwise_kron(np.arange(6.0).reshape(3, 2), np.eye(3)),
             stx.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), row_modes=(0,)),
             stx.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), row_modes=(0,)),
         )

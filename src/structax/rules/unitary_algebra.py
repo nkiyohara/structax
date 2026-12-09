@@ -5,9 +5,9 @@ from math import pi
 from operator import matmul
 
 from .. import kernels
+from ..algebra import OpenHypergraph
 from ..ir import ask, guard
 from ..operators import (
-    AxisPermutation,
     Circulant,
     Cosine,
     Factored,
@@ -29,7 +29,7 @@ from ..operators import (
     sine,
 )
 from ..properties import Property, unitary
-from ..queries import Apply, Diag, SLogDet, apply, slogdet
+from ..queries import Apply, Diag, apply
 from . import shapes
 from .core import (
     fact,
@@ -47,20 +47,10 @@ _unitary_pair = Property("product of a unitary and its adjoint")
 _unitary_basis = Property("diagonal in a unitary basis")
 
 
-@fact(unitary, proof="Structax.AxisPerm.orthogonal")
-def axis_permutation_unitary(a: AxisPermutation):
-    """Reindexing tensor coordinates is an orthogonal bijection."""
+@fact(unitary, where=lambda a: a.permutation_axes is not None, proof="Structax.AxisPerm.orthogonal")
+def boundary_permutation_unitary(a: OpenHypergraph):
+    """A bijection of the boundary axes preserves the inner product."""
     return ()
-
-
-@reduction(SLogDet, proof="Structax.AxisPerm.determinant")
-def axis_permutation_slogdet(a: AxisPermutation):
-    """The determinant is the exact permutation sign, with zero log magnitude."""
-    phase, magnitude = slogdet(a).result(frozenset())
-    return (
-        kernels.constant(value=a.determinant_sign(), dtype=phase[1]),
-        kernels.constant(value=0, dtype=magnitude[1]),
-    )
 
 
 def _adjoints(left, right):
@@ -303,8 +293,7 @@ def factor_transform_algebra(a: Sum | Product | Kronecker):
 
 
 rules = (
-    axis_permutation_unitary,
-    axis_permutation_slogdet,
+    boundary_permutation_unitary,
     unitary_adjoint_pair,
     apply_unitary_cancellation,
     cancel_unitary,

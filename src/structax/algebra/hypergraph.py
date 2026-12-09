@@ -10,17 +10,19 @@ from typing import ClassVar
 
 import numpy as np
 
-from ..backends import backend_of, canonical_dtype
+from .. import kernels
+from ..backends import backend_of, canonical_dtype, working_dtype
 from ..fields import array_leaves, static
-from ..operators import Component, Operator
+from ..operators import Component, Operator, same
 from ..operators.base import tensor_view
 from ..operators.helpers import promote_dtypes, weight_dtype
 from .canonical import canonicalize
-from .evaluate import evaluate_dense
+from .evaluate import evaluate_dense, permute_action
 from .generators import Factor, Spider, operator_entries
 from .norms import norm_bound
 from .space import Axis, Signature, Space, reshape_axes
-from .topology import connectivity
+from .spokes import Spokes, normal_action, star_action, star_bound
+from .topology import boundary_order, connectivity
 
 
 def axis_positions(axes, rank):
@@ -145,7 +147,106 @@ class OpenHypergraph(Operator):
             return self.tensor(OpenHypergraph.atom(scalar))
         return super().__mul__(scalar)
 
+    @property
+    def permutation_axes(self):
+        if not self.factors and self.scalar == 1 and all(w.weight is None for w in self.wires):
+            return boundary_order(self.cod_ports, self.dom_ports)
+        return None
+
+    def explicit_inverse(self):
+        return self.H if self.permutation_axes is not None else None
+
+    @property
+    def spokes(self):
+        if self.scalar != 1 or any(isinstance(f.value, Operator) for f in self.factors):
+            return None
+        layout = Spokes.match(tuple(f.ports for f in self.factors), self.cod_ports, self.dom_ports)
+        if layout and all(i == layout.center or w.weight is None for i, w in enumerate(self.wires)):
+            return layout
+        return None
+
+    def gram_operand(self):
+        """Recover a single-spider A when the network is AᴴA, up to summed-wire order."""
+        if (
+            self.scalar != 1
+            or not self.factors
+            or len(self.factors) % 2
+            or self.dom != self.cod
+            or any(len(f.ports) != 2 for f in self.factors)
+        ):
+            return None
+        for conjugated in (False, True):
+            right = tuple(f for f in self.factors if f.conjugated == conjugated)
+            left = tuple(f for f in self.factors if f.conjugated != conjugated)
+            if len(right) != len(left):
+                return None
+            labels = tuple(dict.fromkeys(w for f in right for w in f.ports))
+            other = {w for f in left for w in f.ports}
+            if not set(self.dom_ports) <= set(labels) or set(self.cod_ports).intersection(labels):
+                continue
+            shared = tuple(w for w in labels if w in other)
+            if any(self.wires[w].weight is not None for w in shared):
+                continue
+            remap = {w: i for i, w in enumerate(labels)}
+            a = OpenHypergraph(
+                tuple(f.rewire(remap) for f in right),
+                tuple(self.wires[w] for w in labels),
+                tuple(remap[w] for w in shared),
+                tuple(remap[w] for w in self.dom_ports),
+            )
+            if not a.spokes:
+                continue
+            # Match mirrored wires by their boundary positions. Summed mode wires
+            # match themselves, and at most one private center remains on each side.
+            mirror = dict(zip(self.dom_ports, self.cod_ports, strict=True))
+            mirror.update((w, w) for w in shared)
+            inner = set(labels) - mirror.keys()
+            dual = other - set(mirror.values())
+            if len(inner) != len(dual) or len(inner) > 1:
+                continue
+            mirror.update(zip(inner, dual, strict=True))
+            if any(not same(self.wires[w].conj(), self.wires[v]) for w, v in mirror.items()):
+                continue
+            mates = {f.ports: f for f in left}
+            if all(
+                (mate := mates.get(tuple(mirror[w] for w in f.ports))) is not None
+                and f.signature == mate.signature
+                and same(f.value, mate.value)
+                for f in right
+            ):
+                return a
+        return None
+
+    def spoke_entries(self, layout, dtype):
+        entries = [kernels.astype(f.value, dtype=dtype) for f in self.factors]
+        rows, cols = layout.matrices(
+            [
+                kernels.conj(v) if f.conjugated else v
+                for f, v in zip(self.factors, entries, strict=True)
+            ]
+        )
+        wire = self.wires[layout.center]
+        weight = wire.weight
+        if weight is not None:
+            weight = kernels.astype(weight, dtype=dtype)
+            if wire.conjugated:
+                weight = kernels.conj(weight)
+        return rows, cols, weight, wire.axis.size
+
     def matvec(self, x):
+        if self.permutation_axes is not None:
+            return permute_action(x, self.dom.shape, self.permutation_axes)
+        if layout := self.spokes:
+            dtype = promote_dtypes(self.dtype, canonical_dtype(x))
+            return star_action(
+                *self.spoke_entries(layout, dtype), self.shape, kernels.astype(x, dtype=dtype)
+            )
+
+        if (a := self.gram_operand()) is not None:
+            dtype = promote_dtypes(a.dtype, canonical_dtype(x))
+            return normal_action(*a.spoke_entries(a.spokes, dtype), a.shape)(
+                kernels.astype(x, dtype=dtype)
+            )
         columns = Space(tuple(Axis(n) for n in x.shape[1:]))
         rhs = OpenHypergraph.atom(
             x.reshape((*self.dom.shape, *columns.shape)), Signature(columns, self.dom)
@@ -341,6 +442,8 @@ class OpenHypergraph(Operator):
         return connectivity(self)
 
     def norm_bound(self):
+        if layout := self.spokes:
+            return star_bound(*self.spoke_entries(layout, working_dtype(self.dtype)))
         return norm_bound(self)
 
 

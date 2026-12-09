@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.operators import AxisPermutation, Factored, Identity, same
+from structax.algebra.topology import permutation_sign
+from structax.operators import Factored, same
 from structax.rules.core import infer
 
 jax.config.update("jax_enable_x64", True)
@@ -69,18 +70,17 @@ def test_axis_permutation_actions_and_determinants(backend, shape, axes):
     op = stx.axis_permutation(shape, axes)
     n = prod(shape)
     expected = permutation_matrix(shape, axes)
-    assert isinstance(op, AxisPermutation)
+    assert isinstance(op, stx.OpenHypergraph) and not op.factors
     assert {stx.unitary, stx.invertible} <= infer(op, stx.rules.default_rules)
     inverse_axes = tuple(axes.index(i) for i in range(len(axes)))
     assert same(op.H, stx.axis_permutation(tuple(shape[i] for i in axes), inverse_axes))
     assert same(op.H.H, op) and same(stx.inv(op), op.H)
-    assert isinstance(op.H @ op, Identity)
+    assert (op.H @ op).cod_ports == (op.H @ op).dom_ports
+    assert op.norm_bound() == 1
     for oriented, matrix in ((op, expected), (op.H, expected.T), (op.T, expected.T)):
         for rhs in (np.arange(n, dtype=float) + 0.5j, np.arange(n * 2.0).reshape(n, 2)):
             plan = checked(oriented @ xp(rhs), matrix @ rhs)
-            assert not {"gather", "arange", "one_hot", "eye", "permutation_sign"} & {
-                ins.op for ins in plan.program.body
-            }
+            assert plan.program.peak_formation == 0
             checked(stx.solve(oriented, xp(rhs)), matrix.T @ rhs)
         signed = stx.compute(stx.slogdet(oriented), limits=LIMITS)
         assert signed.ok
@@ -98,7 +98,8 @@ def test_axis_sign_all_small_axis_orders():
                     picks[:, None] > picks[None, :],
                     where=np.triu(np.ones((len(picks), len(picks)), dtype=bool), 1),
                 )
-                assert stx.axis_permutation(shape, axes).determinant_sign() == (-1) ** int(
+                op = stx.axis_permutation(shape, axes)
+                assert permutation_sign(op.dom.shape, op.permutation_axes) == (-1) ** int(
                     inversions
                 )
 
@@ -317,3 +318,16 @@ def test_complex_factored_spectral_sandwich(backend):
     x = np.kron(a, b)
     expected = np.diag(x @ np.linalg.solve(matrix, x.conj().T))
     checked(stx.diagonal(cross @ stx.inv(f) @ cross.H), expected)
+
+
+def test_axis_wiring_composes_with_structured_maps(backend):
+    _, convert = backend
+    p = stx.axis_permutation((2, 3), (1, 0))
+    perm = permutation_matrix((2, 3), (1, 0))
+    f = stx.fourier(3)
+    fft = np.fft.fft(np.eye(3), axis=0, norm="ortho")
+    d = np.diag([1.0, 3.0])
+    k = stx.kron(stx.dense(convert(d)), f)
+    rhs = np.arange(6.0) + 1j
+    for op, ref in ((p @ k, perm @ np.kron(d, fft)), (k @ p, np.kron(d, fft) @ perm)):
+        checked(op @ convert(rhs), ref @ rhs)

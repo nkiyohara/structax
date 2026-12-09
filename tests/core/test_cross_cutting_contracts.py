@@ -383,7 +383,6 @@ def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
     from structax.functions.compatible import _KernelShift
-    from structax.operators.rowwise_kron import RowwiseKron
     from structax.structures import hierarchical as hier
     from structax.structures import semiseparable as semi
     from structax.structures import sparse_direct as sparse
@@ -421,7 +420,7 @@ def _bound_cases(large, small):
         (
             op.Identity(1),
             op.Orthonormal(one),
-            op.AxisPermutation((1,), (0,)),
+            op.axis_permutation((1,), (0,)),
             op.Permutation(i),
             _SparsePermutation(i, (0,)),
             select,
@@ -488,8 +487,8 @@ def _bound_cases(large, small):
         (
             op.Hadamard(d, e),
             op.Sum((y[0],), (d,)),
-            RowwiseKron(m, n),
-            tensor_ops.CPUnfold((m,), (n,), None, 1),
+            op.rowwise_kron(m, n),
+            tensor_ops.cp_unfold((m, n)),
             cauchy,
             GKOFactor(cauchy, i, x, x, x),
             lti_ssm(op.Identity(1), x, y, length=1),

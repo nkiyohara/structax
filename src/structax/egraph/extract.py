@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from math import ceil, log2, prod
 
+from ..algebra.spokes import sequential_normal
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..kernels.cost import Work
 from ..limits import Limits
@@ -109,6 +110,36 @@ class _Search:
             case AtomNode():
                 yield choose(node.kind, _atom_value(node))
             case HypergraphNode():
+                if node.permutation_axes is not None:
+                    step = _step(0, m, m)
+                    yield choose("boundary permutation", _Value(step, step, _Cost()))
+                if node.spokes and all(v.dense for v in args):
+                    rank = node.wire_axes[node.spokes.center].size
+                    exposed = node.spokes.rows is None or node.spokes.cols is None
+                    work = m * n if exposed else rank * (m + n)
+                    step = _step(2 * work, m + n + rank, work + m + n)
+                    row_entries = (
+                        rank * m
+                        if node.spokes.rows is not None
+                        and (len(node.spokes.rows) != 1 or node.wire_weights[node.spokes.center])
+                        else 0
+                    )
+                    col_entries = (
+                        rank * n
+                        if node.spokes.cols is not None and len(node.spokes.cols) != 1
+                        else 0
+                    )
+                    side_entries = 0 if exposed else row_entries + col_entries
+                    entries = m * n + side_entries
+                    formation = _step(
+                        m * n if exposed else rank * m * n + side_entries,
+                        entries,
+                        entries,
+                        form=max(m * n, row_entries, col_entries) if not exposed else m * n,
+                    )
+                    yield choose("spider action", _Value(step, spokes=True, formation=formation))
+                    if len(node.ports) > 2 or (exposed and len(node.ports) > 1):
+                        return
                 operands = tuple(zip(sigs, args, strict=True))
                 for action in (False, True):
                     key = node, action, args
@@ -171,6 +202,42 @@ class _Search:
 
     def factored(self, node, f, args, s, sigs, choose):
         m, n = s.cod.size, s.dom.size
+        if f in ("spider_normal", "spider_norm", "spider_trace", "spider_variance"):
+            if not args[0].spokes:
+                return
+            layout = next(
+                h
+                for h in self.graph[node.parts[0]].nodes
+                if isinstance(h, HypergraphNode) and h.spokes
+            )
+            rank = layout.wire_axes[layout.spokes.center].size
+            mode_sum = sum(
+                a.size for j, a in enumerate(layout.wire_axes) if j != layout.spokes.center
+            )
+            if f == "spider_variance":
+                if not args[1].diagonal:
+                    return
+                work = sum((v.apply.repeat(rank) for v in args[2:]), _Cost())
+                work += _step(rank * (m + mode_sum), rank * mode_sum + m, rank * mode_sum)
+                if self.graph[node.parts[1]].facts.identity and layout.spokes.cols is None:
+                    yield choose(
+                        "spider row norms", _dense(m, n), _step(rank * mode_sum, m, rank * mode_sum)
+                    )
+                else:
+                    yield choose(f, _dense(m, n), work)
+            else:
+                work = _step(rank**2 * mode_sum, rank**2, rank * mode_sum)
+                if f == "spider_normal":
+                    if layout.spokes.rows is None or (
+                        layout.spokes.cols is None
+                        and sequential_normal(rank, layout.signature.cod.shape)
+                    ):
+                        yield choose(f, _Value(args[0].apply.repeat(2)))
+                    else:
+                        yield choose(f, _Value(args[0].apply), work)
+                else:
+                    yield choose(f, _dense(m, n), work)
+            return
         if f == "checked_identity":
             yield choose(f, _diagonal(n), _step(2 * n, n, 2 * n))
         elif f == "sample_update":
@@ -257,6 +324,9 @@ class _Search:
         elif f == "solve_columns":
             solver, rhs = args
             if solver.solve is not None:
+                if rhs.spokes:
+                    yield choose("solve after action", _Value(rhs.apply + solver.solve))
+                    return
                 prep = _materialize(rhs, s, self.limits)
                 if prep is not None:
                     cost = solver.solve.repeat(n)
@@ -278,6 +348,9 @@ class _Search:
             if x.dense:
                 cost = v.apply.repeat(n) + _step(n, n * n, n * n, form=n * n)
                 yield choose("I + V X", _dense(n, n), cost)
+            else:
+                cost = (x.apply + v.apply).repeat(n) + _step(n, n * n, n * n, form=n * n)
+                yield choose("stream capacitance columns", _dense(n, n), cost)
         elif f == "woodbury":
             base, x, c, v = args
             if base.solve is not None and c.solve is not None:
@@ -341,8 +414,6 @@ class _Search:
                 cost = op.apply if k == "apply" else op.solve
                 if cost is not None:
                     setup = rhs + cost.repeat(columns)
-                    if s.dom.axes:
-                        setup += _Cost(form=s.cod.size * columns)
                     yield choose(k if method is None else k + " (" + method + ")", result, setup)
             if k == "solve" and method != "factored":
                 pd = self.graph[node.operands[0]].facts.positive_definite

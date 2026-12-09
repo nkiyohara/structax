@@ -57,7 +57,6 @@ from .helpers import (
     static_size,
 )
 from .leaves import (
-    AxisPermutation,
     Banded,
     Circulant,
     Cosine,
@@ -170,35 +169,6 @@ def permutation(indices: Array) -> Operator:
     """
     indices = _index_array(indices, "permutation indices")
     return Permutation(indices)
-
-
-def axis_permutation(shape: Sequence[int], axes: Sequence[int]) -> Operator:
-    """Permute tensor axes after reshaping a vector to ``shape`` in row-major order.
-
-    The result is a square orthogonal operator of order ``prod(shape)``. Applying
-    it uses only reshape and transpose, including for multiple right-hand sides.
-    For example, ``axis_permutation((4, 4), (1, 0))`` is the commutation matrix.
-
-    Args:
-        shape: The static tensor shape of the input vector.
-        axes: Every axis of `shape` exactly once, in the output order, as for
-            ``transpose``. Negative axes count from the end.
-
-    Returns:
-        The operator taking ``x`` to ``x.reshape(shape).transpose(axes).ravel()``.
-
-    Raises:
-        ValueError: If `axes` is not a permutation of the tensor axes.
-    """
-    shape = tuple(static_size(d, "tensor dimension") for d in shape)
-    axes = tuple(index(axis) for axis in axes)
-    rank = len(shape)
-    if len(axes) != rank or any(axis < -rank or axis >= rank for axis in axes):
-        raise ValueError("axes must be a permutation of the tensor axes")
-    axes = tuple(axis % rank for axis in axes)
-    if len(set(axes)) != rank:
-        raise ValueError("axes must be a permutation of the tensor axes")
-    return AxisPermutation(shape, axes)
 
 
 def permutation_from_bijection(indices: Array) -> Permutation:
@@ -358,10 +328,7 @@ def product(*factors: Operator) -> Operator:
     factors = tuple(part for factor in factors for part in _factors(factor))
     if len(factors) == 1:
         return factors[0]
-    if not any(
-        isinstance(part, (Identity, Orthonormal, Fourier, Sine, AxisPermutation))
-        for part in factors
-    ):
+    if not any(isinstance(part, (Identity, Orthonormal, Fourier, Sine)) for part in factors):
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
@@ -372,13 +339,13 @@ def product(*factors: Operator) -> Operator:
     for part in factors:
         rest_dtype = suffix.pop()
         # An index map stores its unit coefficients' dtype as metadata.
-        if isinstance(part, (Selection, Permutation, AxisPermutation)) and remaining:
+        if isinstance(part, (Selection, Permutation)) and remaining:
             previous = remaining[-1]
             if isinstance(previous, Identity) and not previous.properties:
                 remaining.pop()
                 part = replace(part, scalar_type=promote_dtypes(previous.dtype, part.dtype))
         if isinstance(part, Identity) and not part.properties:
-            if remaining and isinstance(remaining[-1], (Selection, Permutation, AxisPermutation)):
+            if remaining and isinstance(remaining[-1], (Selection, Permutation)):
                 previous = remaining[-1]
                 remaining[-1] = replace(
                     previous, scalar_type=promote_dtypes(previous.dtype, part.dtype)
@@ -388,7 +355,7 @@ def product(*factors: Operator) -> Operator:
             if _same_dtype(promote_dtypes(retained_dtype, rest_dtype), dtype):
                 continue
         retained_dtype = promote_dtypes(retained_dtype, part.dtype)
-        if remaining and isinstance(part, (Orthonormal, Fourier, Sine, AxisPermutation)):
+        if remaining and isinstance(part, (Orthonormal, Fourier, Sine)):
             preceding = remaining[-1]
             if same(preceding, part.H) and (
                 _square(part) or part.orientation in ("plain", "conjugate")
@@ -748,9 +715,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.properties or isinstance(
-        a, (AxisPermutation, Permutation, Orthonormal, Fourier, Sine)
-    ):
+    elif unitary in a.properties or isinstance(a, (Permutation, Orthonormal, Fourier, Sine)):
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -884,16 +849,16 @@ def coefficient(a):
     return inv(a) if isinstance(a, Inverse) else inverse_operand(a)
 
 
-def low_rank(u: Array, v: Array | None = None) -> Operator:
-    """`U Vᴴ`, or `U Uᴴ` without `v`: `dense(u) @ dense(v).H`.
+def low_rank(u: Array | Operator, v: Array | Operator | None = None) -> Operator:
+    """Form the product U Vᴴ, using U for both factors when V is omitted.
 
     Args:
-        u: An m × k array.
-        v: An n × k array. Defaults to `u`, which gives a Hermitian positive
+        u: An m × k array or operator.
+        v: An n × k array or operator. Defaults to `u`, which gives a Hermitian positive
             semidefinite term.
     """
-    left = dense(u)
-    right = left if v is None else dense(v)
+    left = u if isinstance(u, Operator) else dense(u)
+    right = left if v is None else (v if isinstance(v, Operator) else dense(v))
     return left @ right.H
 
 

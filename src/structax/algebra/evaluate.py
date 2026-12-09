@@ -49,3 +49,10 @@ def evaluate_dense(graph):
     equation = ",".join(map(labels, operands)) + "->" + labels(output)
     result = xp.einsum(equation, *arrays)
     return result if graph.scalar == 1 else result * graph.scalar
+
+
+def permute_action(x, dims, axes):
+    grid = kernels.reshape(x, shape=(*dims, *x.shape[1:]))
+    return kernels.reshape(
+        kernels.moveaxis(grid, source=axes, destination=tuple(range(len(axes)))), shape=x.shape
+    )
