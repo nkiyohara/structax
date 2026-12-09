@@ -238,9 +238,9 @@ def adaptive_nystrom_preconditioner(
         )
     builder = _builder()
     if builder is None:
-        from .rules import default_rules
+        from .rule_library import library_rules
 
-        properties = infer(a, default_rules)
+        properties = infer(a, library_rules(rules))
     else:
         properties = builder.properties(a)
     if positive_semidefinite not in properties:

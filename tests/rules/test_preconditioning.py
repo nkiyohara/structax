@@ -473,3 +473,13 @@ def test_adi_solves_weighted_poisson_on_both_backends_smoke(
 )
 def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end_smoke(precond):
     test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond)
+
+
+def test_eager_nystrom_infers_gram_positivity():
+    with stx.use_backend("numpy"):
+        u = stx.dense(np.array([[1.0, 2.0, 0.0], [0.0, 1.0, 3.0]]))
+        gram = u.H @ u
+        pre = pc.adaptive_nystrom_preconditioner(gram, max_rank=1, key=np.asarray(3))
+        result = stx.results(pre @ np.ones(3))
+        assert result.ok
+        assert np.isfinite(result.value).all()

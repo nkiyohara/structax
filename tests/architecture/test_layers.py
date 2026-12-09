@@ -34,6 +34,7 @@ LAYERS = (
             "structures",
             "functions",
             "preconditioning",
+            "rule_library",
         ),
         ("ir", "checks", "egraph.graph"),
     ),

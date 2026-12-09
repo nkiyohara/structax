@@ -75,6 +75,11 @@ class _Factory(Structured):
         return bound(*args, **kwargs)
 
 
+def bind_factory(function, bindings):
+    """Bind explicit inputs to the captured variables of a Python query factory."""
+    return _Factory(function, tuple(bindings))
+
+
 def _capture_factory(node):
     if not isinstance(node, Method):
         return node
@@ -101,7 +106,7 @@ def _capture_factory(node):
             capture("global", name, fn.__globals__[name])
     capture("defaults", None, fn.__defaults__)
     capture("keywords", None, fn.__kwdefaults__)
-    return replace(node, preconditioner=_Factory(fn, tuple(bindings))) if bindings else node
+    return replace(node, preconditioner=bind_factory(fn, bindings)) if bindings else node
 
 
 def _capture_methods(tree):

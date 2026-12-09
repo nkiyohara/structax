@@ -1,5 +1,6 @@
 """Build, plan and execute query trees."""
 
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -100,11 +101,20 @@ class ComputeFunction(Generic[_P]):
         )
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        compiler = sys.modules.get("torch.compiler")
+        if compiler is not None and compiler.is_compiling():
+            from ._torch import compiled_compute, prepare_compute
+
+            if prepare_compute(self):
+                return compiled_compute(self, args, kwargs)
         return values(self.results(*args, **kwargs), errors=self.errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
+        return self._query_results(self.build_queries(*args, **kwargs))
+
+    def _query_results(self, query):
         return results(
-            self.build_queries(*args, **kwargs),
+            query,
             verify_residuals=self.verify_residuals,
             rules=self.rules,
             limits=self.limits,

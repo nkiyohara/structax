@@ -5,7 +5,7 @@ from copy import copy
 from dataclasses import dataclass, field, fields
 from functools import cache, cached_property
 from struct import pack
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
@@ -100,11 +100,19 @@ class PyTreeLayout:
     sharing: Any = None
 
 
-@dataclass(frozen=True, slots=True)
-class RetainedLayout:
+class RetainedLayout(NamedTuple):
     """Carry another backend's layout without changing this backend's tree identity."""
 
-    layout: PyTreeLayout | None = field(compare=False, repr=False)
+    layout: PyTreeLayout | None
+
+    def __eq__(self, other):
+        return isinstance(other, RetainedLayout)
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __hash__(self):
+        return hash(RetainedLayout)
 
 
 def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayout | None:

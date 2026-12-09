@@ -942,7 +942,7 @@ class Torch(Backend):
                 if worst:
                     fail(worst)
                 return
-        super().check_traced_status(status, fail)
+        torch._assert_async((status == 0).all(), "Structax result failed")
 
     def register(self, kind, data, static):
         from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of

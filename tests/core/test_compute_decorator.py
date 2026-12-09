@@ -159,7 +159,7 @@ def test_filter_jit_on_module():
 def test_torch_compile():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(backend="eager")
+    @torch.compile(backend="eager", fullgraph=True)
     @stx.compute
     def apply(K, x):
         return K @ x
@@ -169,6 +169,20 @@ def test_torch_compile():
     result = apply(stx.diag(d), x)
     torch.testing.assert_close(result, d * x)
     torch.testing.assert_close(torch.autograd.grad(result.sum(), d)[0], x)
+
+
+def test_fullgraph_raise_checks_each_invocation():
+    torch = pytest.importorskip("torch")
+
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute(errors="raise")
+    def solve(d, y):
+        return stx.inv(stx.diag(d)) @ y
+
+    rhs = torch.tensor([2.0, 6.0])
+    torch.testing.assert_close(solve(torch.tensor([1.0, 3.0]), rhs), torch.tensor([2.0, 2.0]))
+    with pytest.raises(RuntimeError, match="Structax result failed"):
+        solve(torch.tensor([0.0, 3.0]), rhs)
 
 
 def test_values_preserves_nested_containers_and_static_fields():

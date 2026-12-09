@@ -8,8 +8,6 @@ import pytest
 
 import structax as stx
 
-pytestmark = pytest.mark.slow
-
 
 @pytest.fixture
 def benchmarks(monkeypatch):
@@ -25,12 +23,13 @@ def test_unchecked_benchmark_keeps_the_factor_status(benchmarks):
     with jax.enable_x64():
         built = cases.circulant_solve(3, np.random.default_rng(1))
         rhs = jnp.ones(3)
-        solve = jax.jit(built.structured, static_argnames=("check",))
+        solve = jax.jit(built.structured, static_argnames=("verify_residuals",))
         for check in (True, False):
             (value,) = solve(jnp.zeros(3), rhs, verify_residuals=check)
             assert np.isnan(value).all()
 
 
+@pytest.mark.slow
 def test_circulant_banded_benchmark_solves_and_takes_the_logdet_on_shared_inputs(benchmarks):
     cases, _ = benchmarks
     case = next(case for case in cases.CASES if case.name == "circulant_banded")
@@ -55,6 +54,7 @@ def test_circulant_banded_benchmark_solves_and_takes_the_logdet_on_shared_inputs
             np.testing.assert_allclose(actual, reference, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.slow
 def test_sparse_laplacian_benchmark_solves_the_shifted_dirichlet_stencil(benchmarks):
     cases, timing = benchmarks
     case = next(case for case in cases.CASES if case.name == "sparse_laplacian")
@@ -83,6 +83,7 @@ def test_sparse_laplacian_benchmark_solves_the_shifted_dirichlet_stencil(benchma
         assert row.difference < 3e-8
 
 
+@pytest.mark.slow
 def test_selection_gram_benchmark_matches_an_explicit_selection_matrix(benchmarks):
     cases, _ = benchmarks
     case = next(case for case in cases.CASES if case.name == "selection_gram")
@@ -111,9 +112,9 @@ def test_check_share_times_both_public_compute_calls(benchmarks, monkeypatch):
     times = iter((50, 60, 12, 10, 10, 8, 9, 8))
     compute = stx.compute
 
-    def record(queries, *, check, limits):
-        checks.append(check)
-        return compute(queries, verify_residuals=check, limits=limits)
+    def record(queries, *, verify_residuals, limits):
+        checks.append(verify_residuals)
+        return compute(queries, verify_residuals=verify_residuals, limits=limits)
 
     def sample(function, args):
         calls.append(function)
@@ -133,6 +134,7 @@ def test_check_share_times_both_public_compute_calls(benchmarks, monkeypatch):
     assert run._check_share(row) == (None, "unresolved (±33.3 pp)")
 
 
+@pytest.mark.slow
 def test_diagonal_low_rank_sample_benchmark_draws_from_both_roots(benchmarks):
     cases, timing = benchmarks
     case = next(case for case in cases.CASES if case.name == "diagonal_low_rank_sample")
@@ -162,6 +164,7 @@ def test_diagonal_low_rank_sample_benchmark_draws_from_both_roots(benchmarks):
         assert row.difference_unit == "different_roots"
 
 
+@pytest.mark.slow
 def test_gauss_newton_benchmark_solves_the_damped_step_and_reports_iterations(benchmarks):
     cases, timing = benchmarks
     case = next(case for case in cases.CASES if case.name == "gauss_newton")
@@ -183,6 +186,7 @@ def test_gauss_newton_benchmark_solves_the_damped_step_and_reports_iterations(be
         assert row.difference < 1e-11
 
 
+@pytest.mark.slow
 def test_gauss_newton_cli_skips_oversize_design_before_building_it(benchmarks, monkeypatch, capsys):
     from benchmarks import run
 
@@ -195,6 +199,7 @@ def test_gauss_newton_cli_skips_oversize_design_before_building_it(benchmarks, m
 
 
 @pytest.mark.parametrize("name,n,cap", [("kronecker_sum", 4, 0), ("gauss_newton", 100, 1)])
+@pytest.mark.slow
 def test_dense_memory_cap_elides_the_reference_before_tracing(benchmarks, name, n, cap):
     cases, timing = benchmarks
     case = next(case for case in cases.CASES if case.name == name)
@@ -210,6 +215,7 @@ def test_dense_memory_cap_elides_the_reference_before_tracing(benchmarks, name, 
     assert row.predicted_flops > 0
 
 
+@pytest.mark.slow
 def test_estimate_difference_uses_each_reported_standard_error(benchmarks):
     _, timing = benchmarks
     assert timing._difference((101.0, 1008.0), (100.0, 1000.0), errors=(2.0, 4.0)) == 2.0
