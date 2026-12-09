@@ -132,7 +132,7 @@ def _roundtrip(flatten, node):
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_registered_lifecycle(backend):
-    from structax import backends, implicit, riccati, scaling, state_space  # noqa: F401
+    from structax import algebra, backends, implicit, riccati, scaling, state_space  # noqa: F401
 
     if backend == "torch":
         torch = pytest.importorskip("torch")

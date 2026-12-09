@@ -1,0 +1,53 @@
+"""A contraction bound from generator Frobenius norms and wire degrees."""
+
+from collections import Counter
+from math import sqrt
+
+from array_api_compat import array_namespace
+
+from .. import kernels
+from ..operators import Operator
+from ..operators.expressions import column_norm_product
+
+
+def norm_bound(graph):
+    """Bound the spectral norm with one final binary rescaling.
+
+    Apply Cauchy–Schwarz on each summed index. An index present in just one
+    tensor needs an additional all-ones vector. Repeated ports on one tensor
+    select a diagonal whose Frobenius norm is bounded by that tensor's norm.
+    A free wire without a generator contributes the norm of its copy map.
+    """
+    columns = []
+    dimension = graph.scalar**2
+    incidence = Counter()
+    for f in graph.factors:
+        incidence.update(set(f.ports))
+        if isinstance(f.value, Operator):
+            bound = f.value.norm_bound()
+            if bound is None:
+                return None
+            if not hasattr(bound, "shape"):
+                bound = kernels.constant(value=bound, dtype="real")
+            columns.append(bound.reshape(-1))
+            dimension *= min(f.signature.cod.size, f.signature.dom.size)
+        else:
+            columns.append(f.value.reshape(-1))
+    for i, w in enumerate(graph.wires):
+        if w.weight is not None:
+            columns.append(w.weight)
+            incidence[i] += 1
+        row, col = i in graph.cod_ports, i in graph.dom_ports
+        if (not row and not col and incidence[i] == 1) or (not incidence[i] and row != col):
+            dimension *= w.axis.size
+    # Keep dimension products exact, even when they exceed the working dtype.
+    exponent = max(0, (dimension.bit_length() - 1) // 2)
+    mantissa = sqrt(dimension / (1 << (2 * exponent)))
+    if not columns:
+        return kernels.ldexp(kernels.constant(value=mantissa, dtype="real"), exponent)
+    if mantissa != 1:
+        like = columns[0]
+        xp = array_namespace(like)
+        dtype = xp.result_type(like.dtype, xp.float32)
+        columns.append(xp.asarray([mantissa], dtype=dtype, device=getattr(like, "device", None)))
+    return column_norm_product(columns, exponent=exponent)

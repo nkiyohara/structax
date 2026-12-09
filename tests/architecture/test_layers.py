@@ -15,7 +15,7 @@ LAYERS = (
     (("backends",), ("fields", "errors", "limits")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("operators", "properties", "queries", "methods", "answers"), ("kernels",)),
+    (("algebra", "operators", "properties", "queries", "methods", "answers"), ("kernels",)),
     (("ir",), ("operators",)),
     (
         (
