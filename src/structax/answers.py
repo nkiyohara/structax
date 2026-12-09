@@ -357,27 +357,44 @@ def values(tree):
 
 
 def _map_results(tree, extract):
-    if isinstance(tree, Result):
-        return _map_results(extract(tree), extract)
-    if isinstance(tree, Structured):
-        result = copy_structure(tree)
-        for field in fields(tree):
-            if not field.metadata.get("static"):
-                object.__setattr__(
-                    result, field.name, _map_results(getattr(tree, field.name), extract)
-                )
-        return result
-    if isinstance(tree, (tuple, list, Mapping)):
-        return map_container(tree, lambda _, child: _map_results(child, extract))
-    if not is_structure(tree) and not hasattr(tree, "shape"):
-        try:
-            from jax.tree_util import tree_flatten, tree_unflatten
-        except ModuleNotFoundError as error:
-            if error.name not in {"jax", "jaxlib"}:
-                raise
-            return tree
+    memo = {}
 
-        leaves, structure = tree_flatten(tree, is_leaf=lambda value: isinstance(value, Result))
-        if any(leaf is not tree for leaf in leaves):
-            return tree_unflatten(structure, [_map_results(leaf, extract) for leaf in leaves])
-    return tree
+    def visit(node):
+        key = id(node)
+        if key not in memo:
+            memo[key] = transform(node)
+        return memo[key]
+
+    def transform(node):
+        if isinstance(node, Result):
+            return visit(extract(node))
+        if isinstance(node, Structured):
+            result = node
+            for field in fields(node):
+                if field.metadata.get("static"):
+                    continue
+                old = getattr(node, field.name)
+                new = visit(old)
+                if new is not old:
+                    if result is node:
+                        result = copy_structure(node)
+                    object.__setattr__(result, field.name, new)
+            return result
+        if isinstance(node, (tuple, list, Mapping)):
+            children = node.values() if isinstance(node, Mapping) else node
+            if all(visit(child) is child for child in children):
+                return node
+            return map_container(node, lambda _, child: visit(child))
+        if not is_structure(node) and not hasattr(node, "shape"):
+            try:
+                from jax.tree_util import tree_flatten, tree_unflatten
+            except ModuleNotFoundError as error:
+                if error.name not in {"jax", "jaxlib"}:
+                    raise
+                return node
+            leaves, definition = tree_flatten(node, is_leaf=lambda value: isinstance(value, Result))
+            if any(leaf is not node and visit(leaf) is not leaf for leaf in leaves):
+                return tree_unflatten(definition, [visit(leaf) for leaf in leaves])
+        return node
+
+    return visit(tree)

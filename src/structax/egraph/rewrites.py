@@ -161,9 +161,17 @@ def kronecker(g, i, node):
     ):
         return
     (op,) = node.operands
+    if isinstance(node, QueryNode) and node.kind == "logdet" and not g[op].facts.positive_definite:
+        return
     for form in _forms(g, op, "permuted_kron"):
         g.union(i, g.add(QueryNode(node.kind, (form.parts[0],))))
     for form in _forms(g, op, "kron_parts"):
+        if (
+            node.kind == "eigvals"
+            and g[op].facts.hermitian
+            and not all(g[j].facts.hermitian for j in form.parts)
+        ):
+            continue
         dims = [g[j].signature.cod.size for j in form.parts]
         powers = tuple(prod(dims[:k] + dims[k + 1 :]) for k in range(len(dims)))
         kind = node.kind
@@ -202,6 +210,8 @@ def woodbury(g, i, node):
     ):
         return
     op = node.operand if inverse else node.operands[0]
+    if isinstance(node, QueryNode) and node.kind == "logdet" and not g[op].facts.positive_definite:
+        return
     s = g[op].signature
     for expr in tuple(g[op].nodes):
         if not isinstance(expr, SumNode) or len(expr.terms) != 2:
@@ -305,6 +315,8 @@ def queries(g, i, node):
     if not isinstance(node, QueryNode) or node.method:
         return
     op = node.operands[0]
+    if node.kind == "logdet" and not g[op].facts.positive_definite:
+        return
     if node.kind == "diagonal":
         for inv in tuple(g[op].nodes):
             if isinstance(inv, InverseNode):

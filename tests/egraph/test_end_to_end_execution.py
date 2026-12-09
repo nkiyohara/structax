@@ -1,5 +1,6 @@
 """Numerical witnesses for selected DAGs, contraction paths and checked answers."""
 
+from dataclasses import replace
 from importlib import import_module
 
 import jax
@@ -61,12 +62,13 @@ def compound():
     low_rank = add_hypergraph(g, h)
     diagonal = g.add(AtomNode(h.signature, "diagonal", "d", {"positive_definite": True}))
     a = g.add(SumNode(h.signature, ((1, diagonal), (1, low_rank))))
-    p = plan(g, goals(g, a, "solve", "logdet", rhs=rhs_slot(g, h.signature)), n * 4)
-    assert {"woodbury", "logdet_lemma"} <= set(p.strategies.values())
+    p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, h.signature)), n * 4)
+    assert {"woodbury", "slogdet_lemma"} <= set(p.strategies.values())
     assert [i for i in p.shared_eclasses if p.strategies[i] == "lu"]
 
     def run(u1, v1, d1, y1):
-        return execute(p, {id(u): u1, id(v): v1, "d": d1, "y": y1})
+        x, sd = execute(p, {id(u): u1, id(v): v1, "d": d1, "y": y1})
+        return x, replace(sd, value=sd.value[1])
 
     return run, (u, v, d, y)
 
@@ -222,8 +224,9 @@ def test_absorbed_tucker_modes():
     g = EGraph()
     op = add_hypergraph(g, diag(ds[0]).tensor(diag(ds[1])))
     b = add_hypergraph(g, einsum("ab,ia,jb->ij|", core, u, v))
-    p = plan(g, goals(g, op, "solve", rhs=b), n * r)
-    assert p.strategies[p.roots[0]] == "tucker"
+    roots = goals(g, op, "solve", rhs=b)
+    p = plan(g, roots, n * r)
+    assert extract(g, roots, Limits(form=n * r), check=False).strategies[p.roots[0]] == "tucker"
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage)
     check_value(x, (u @ core @ v.T) / (ds[0][:, None] * ds[1]))
@@ -236,18 +239,15 @@ def test_disconnected_kronecker():
     h = einsum("ia,jb->ij|ab", a, b)
     g = EGraph()
     op = add_hypergraph(g, h)
-    roots = goals(g, op, "solve", "logdet", "slogdet", "eigvals", rhs=rhs_slot(g, h.signature))
+    roots = goals(g, op, "solve", "slogdet", "eigvals", rhs=rhs_slot(g, h.signature))
     p = plan(g, roots, 9)
-    assert {"kron_parts", "kron_logdet", "kron_slogdet", "eigenvalue_products"} <= set(
-        p.strategies.values()
-    )
+    assert {"kron_parts", "kron_slogdet", "eigenvalue_products"} <= set(p.strategies.values())
     y = np.arange(6.0).reshape(2, 3)
     with stx.use_backend("numpy"):
-        x, ld, sd, ev = execute(p, g.storage | {"y": y})
+        x, sd, ev = execute(p, g.storage | {"y": y})
     k = np.kron(a, b)
     check_value(x, np.linalg.solve(k, y.ravel()).reshape(y.shape))
     sign, log = np.linalg.slogdet(k)
-    check_value(ld, log)
     check_value(sd, (sign, log))
     assert ev.ok
     np.testing.assert_allclose(
@@ -266,7 +266,7 @@ def test_shared_fourier_basis():
     ]
     sig = g[nodes[0]].signature
     a = g.add(SumNode(sig, tuple((1, j) for j in nodes)))
-    p = plan(g, goals(g, a, "solve", "logdet", rhs=rhs_slot(g, sig)), 0)
+    p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, sig)), 0)
     assert "basis" in p.strategies.values() and "diagonal sum" in p.strategies.values()
     y = rng.normal(size=9)
     with stx.use_backend("numpy"):
@@ -274,7 +274,7 @@ def test_shared_fourier_basis():
     col = sum(columns)
     matrix = np.stack([np.roll(col, j) for j in range(9)], axis=1)
     check_value(x, np.linalg.solve(matrix, y))
-    check_value(ld, np.linalg.slogdet(matrix)[1])
+    check_value(ld, np.linalg.slogdet(matrix))
 
 
 @pytest.mark.parametrize("method", ["cg", "gmres"])
@@ -505,3 +505,17 @@ def test_permuted_kronecker_components():
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage | {"y": y})
     check_value(x, np.linalg.solve(mat, y.ravel()).reshape(y.shape))
+
+
+@pytest.mark.parametrize("check", (False, True))
+def test_direct_egraph_cancellation_preserves_factor_status(check):
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([2.0, 3.0]))
+        op = OpenHypergraph.atom(stx.Factored(d, d, np.int32(stx.Status.VIOLATED)))
+        graph = EGraph()
+        source = add_hypergraph(graph, op)
+        zero = graph.add(SumNode(op.signature, ((1, source), (-1, source))))
+        root = graph.add(QueryNode("contract", (zero,)))
+        (result,) = compile_plan(graph, root, check=check)()
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(result.value).all()

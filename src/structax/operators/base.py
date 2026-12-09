@@ -72,6 +72,10 @@ class Operator(Structured):
 
     directly_solvable: ClassVar[bool] = False
 
+    @property
+    def _stored_statuses(self):
+        return ()
+
     def explicit_inverse(self):
         """An exact inverse already available in this representation, if any."""
         return None
@@ -399,6 +403,10 @@ def bounded(a: Operator) -> bool:
             if names is None:
                 names = (item.name for item in fields(part) if not item.metadata.get("static"))
             return part.bounded and all(visit(getattr(part, name)) for name in names)
+        if isinstance(part, Structured):
+            return all(
+                visit(getattr(part, f.name)) for f in fields(part) if not f.metadata.get("static")
+            )
         if isinstance(part, (tuple, list)):
             return all(map(visit, part))
         return True
@@ -433,10 +441,12 @@ def same(a: Operator, b: Operator) -> bool:
 
 def canonical_sum(weights, terms, *, shape, dtype):
     """Construct a sum in first-seen order without reading array values."""
-    from .expressions import Sum
+    from .expressions import Sum, operators_in
     from .leaves import Zero
 
-    weights, terms = coalesce_terms(weights, terms, same)
+    weights, terms = coalesce_terms(
+        weights, terms, same, lambda term: any(op._stored_statuses for op in operators_in(term))
+    )
     if not terms:
         return Zero(shape, dtype)
     result = Sum(weights, terms)

@@ -6,6 +6,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...answers import Diagnostics, Result, Status
+from ...backends import canonical_dtype
 from ...errors import Unsupported
 from ...ir import ask
 from ...operators import (
@@ -190,7 +191,13 @@ def _double_covariance(pair):
     """Compose two steps using `Structax.ControlGramians.covariance_doubling`."""
     a, q = pair
     q = a @ q @ k.conj(k.transpose(a)) + q
-    return a @ a, (q + k.conj(k.transpose(q))) / 2
+    # Split large pairs before adding them. Small pairs can be added first,
+    # which also preserves subnormal diagonal and off-diagonal entries.
+    large = k.component_abs(q) > np.finfo(canonical_dtype(q)).max / 2
+    large = large | k.transpose(large)
+    small = k.where(large, 0, q)
+    half = 0.5 * k.where(large, q, 0)
+    return a @ a, 0.5 * (small + k.conj(k.transpose(small))) + (half + k.conj(k.transpose(half)))
 
 
 def _compose_doublings(pair, steps, backend):

@@ -111,28 +111,34 @@ def _solve(
 
     def feedback(x, a, b, r):
         if discrete:
-            return _checked_solve(r + _adjoint(b) @ x @ b, _adjoint(b) @ x @ a, limits, rules).value
-        return _checked_solve(r, _adjoint(b) @ x, limits, rules).value
+            return _checked_solve(r + _adjoint(b) @ x @ b, _adjoint(b) @ x @ a, limits, rules)
+        return _checked_solve(r, _adjoint(b) @ x, limits, rules)
 
     def residual(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
-        gain = feedback(x, a, b, r)
+        solved = feedback(x, a, b, r)
+        gain = solved.value
         if discrete:
             f = x - _adjoint(a) @ x @ a + _adjoint(a) @ x @ b @ gain - q
         else:
             f = _adjoint(a) @ x + x @ a - x @ b @ gain + q
-        return f.reshape(-1) / scale
+        return replace(solved, value=f.reshape(-1) / scale, status=xp.max(solved.status))
 
     def jacobian(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
-        return _equation_operator(a - b @ feedback(x, a, b, r), discrete)
+        return _equation_operator(a - b @ feedback(x, a, b, r).value, discrete)
 
     a0, b0, q0, r0, initial_x = (_stop(p) for p in (a, b, q, r, x0))
     initial_status = xp.maximum(pd_status(q0, positive=False), pd_status(r0, positive=True))
     initial_status = xp.maximum(initial_status, pd_status(initial_x, positive=False))
-    initial_closed = a0 - b0 @ feedback(initial_x, a0, b0, r0)
+    first_gain = feedback(initial_x, a0, b0, r0)
+    initial_closed = a0 - b0 @ first_gain.value
     initial_stability, _ = _stability_status(initial_closed, discrete, stability_margin)
-    initial_status = xp.maximum(initial_status, initial_stability)
+    initial_status = xp.where(
+        initial_status == 0,
+        xp.where(first_gain.ok, initial_stability, xp.max(first_gain.status)),
+        initial_status,
+    )
     initial = xp.where(initial_status == 0, x0, _scalar(xp, float("nan"), x0))
     answer = find_root(
         residual,
@@ -155,15 +161,17 @@ def _solve(
     # Validation is metadata, outside the mathematical derivative.
     held = tuple(_stop(p) for p in (x, a, b, q, r))
     xh, ah, bh, qh, rh = held
-    closed = ah - bh @ feedback(xh, ah, bh, rh)
+    final_gain = feedback(xh, ah, bh, rh)
+    closed = ah - bh @ final_gain.value
     stability, gap = _stability_status(closed, discrete, stability_margin)
-    norm = _norm(residual((xh / scale).reshape(-1), ah, bh, qh, rh, scale))
+    norm = _norm(residual((xh / scale).reshape(-1), ah, bh, qh, rh, scale).value)
     checked_status = xp.maximum(stability, pd_status(xh, positive=False))
     checked_status = xp.maximum(
         checked_status, xp.where(norm * scale <= rtol * qnorm + atol, 0, int(Status.NOT_CONVERGED))
     )
+    checked_status = xp.where(final_gain.ok, checked_status, xp.max(final_gain.status))
     status = xp.where(answer.ok, checked_status, answer.status)
-    status = xp.maximum(status, _stop(initial_status))
+    status = xp.where(initial_status != 0, _stop(initial_status), status)
     value = x * xp.where(status == 0, _scalar(xp, 1.0, x), _scalar(xp, float("nan"), x))
     diagnostics = replace(
         answer.diagnostics,

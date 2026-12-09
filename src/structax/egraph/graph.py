@@ -13,6 +13,7 @@ from ..algebra import Axis, Factor, OpenHypergraph, Signature, Space, Spider
 from ..algebra.spokes import Spokes
 from ..algebra.topology import boundary_order, connectivity
 from ..fields import array_leaves
+from ..operators import operators_in
 from .properties import (
     ClassFacts,
     atom_facts,
@@ -210,6 +211,8 @@ def _check_factorization(node, sigs):
     """Check matrix cuts for forms whose parts are themselves linear maps."""
     s = node.signature
     match node.form:
+        case "with_status":
+            valid = len(sigs) >= 2 and s == sigs[0] and all(sig == Signature() for sig in sigs[1:])
         case "reshape":
             valid = len(sigs) == 1 and (sigs[0].cod.size, sigs[0].dom.size) == (
                 s.cod.size,
@@ -344,8 +347,9 @@ class EGraph:
         self._layouts[node] = self._layouts[result] = result
         return result
 
-    def _canonical(self, node):
-        ids = tuple(map(self.find, children(node)))
+    def _canonical(self, node, ids=None):
+        if ids is None:
+            ids = tuple(map(self.find, children(node)))
         match node:
             case SumNode():
                 terms = defaultdict(int)
@@ -479,6 +483,34 @@ class EGraph:
 
     def add(self, node: ENode):
         signature = self._signature(node)
+        # Hoist mandatory evidence before value canonicalization can remove a child.
+        # This applies equally to directly constructed e-graph expressions and rewrites.
+        inputs = []
+        statuses = set()
+        for i in children(node):
+            wrapped = next(
+                (
+                    n
+                    for n in self[i].nodes
+                    if isinstance(n, FactoredNode) and n.form == "with_status"
+                ),
+                None,
+            )
+            inputs.append(i if wrapped is None else wrapped.parts[0])
+            if wrapped is not None:
+                statuses.update(wrapped.parts[1:])
+        if isinstance(node, FactoredNode) and node.form == "with_status":
+            root, *codes = inputs
+            statuses.update(codes)
+        elif statuses:
+            root = self._add(self._canonical(node, tuple(inputs)), signature)
+        else:
+            return self._add(node, signature)
+        return self._add(
+            FactoredNode(signature, "with_status", (root, *sorted(statuses))), signature
+        )
+
+    def _add(self, node, signature):
         if isinstance(node, SumNode):
             node = self._flatten(node, self._linear_forms())
         node = self._canonical(node)
@@ -573,6 +605,18 @@ class EGraph:
                     diagonal.update(offset + a for a in f.diagonal_axes)
                     offset += len(self[i].signature.cod)
                 return replace(block_facts(fs, tensor=True), diagonal_axes=frozenset(diagonal))
+            case FactoredNode(form="reshape"):
+                # Flattened matrix properties survive a row-major change of coordinates.
+                diagonal = fs[0].bandwidth == (0, 0) and node.signature.cod == node.signature.dom
+                return replace(
+                    fs[0],
+                    diagonal_axes=frozenset(range(len(node.signature.cod)))
+                    if diagonal
+                    else frozenset(),
+                    triangular_axis=None,
+                )
+            case FactoredNode(form="with_status"):
+                return fs[0]
             case FactoredNode(form="checked_identity"):
                 return ClassFacts(identity=True)
             case FactoredNode(form="product"):
@@ -687,7 +731,11 @@ def add_leaf(graph, f):
 def _network_node(h, ids, weight_key):
     return HypergraphNode(
         h.signature,
-        (h.scalar, tuple(f.ports for f in h.factors), tuple(f.conjugated for f in h.factors)),
+        (
+            1 if h.scalar == 0 and h._coefficients else h.scalar,
+            tuple(f.ports for f in h._generators),
+            tuple(f.conjugated for f in h._generators),
+        ),
         ids,
         tuple(w.axis for w in h.wires),
         tuple(None if w.weight is None else (weight_key(w.weight), w.conjugated) for w in h.wires),
@@ -696,11 +744,22 @@ def _network_node(h, ids, weight_key):
     )
 
 
+def _with_status(graph, root, expression):
+    codes = dict.fromkeys(
+        graph.bind(code) for op in operators_in(expression) for code in op._stored_statuses
+    )
+    if not codes:
+        return root
+    dependencies = tuple(graph.add(AtomNode(Signature(), "status", key)) for key in codes)
+    return graph.add(FactoredNode(graph[root].signature, "with_status", (root, *dependencies)))
+
+
 def add_hypergraph(graph: EGraph, h: OpenHypergraph, *, lift=add_leaf):
     """Bind storage by identity. Equal shapes or colors never equate unrelated arrays."""
-    return add_network(
-        graph, _network_node(h, tuple(lift(graph, f) for f in h.factors), graph.bind)
+    root = add_network(
+        graph, _network_node(h, tuple(lift(graph, f) for f in h._generators), graph.bind)
     )
+    return _with_status(graph, root, h)
 
 
 def add_network(graph, node):

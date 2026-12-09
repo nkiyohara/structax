@@ -236,3 +236,20 @@ def test_domain_modules_import_without_jax():
         ],
         check=True,
     )
+
+
+@pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
+def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
+    import structax.riccati as riccati
+
+    def failed(a, b, limits, rules):
+        return stx.Result(
+            jnp.full_like(b, jnp.nan),
+            jnp.full(b.shape[1:], int(code), jnp.int32),
+            stx.Diagnostics(),
+        )
+
+    monkeypatch.setattr(riccati, "_checked_solve", failed)
+    result = care(*map(jnp.asarray, problem()), return_result=True)
+    assert result.status == code
+    assert np.isnan(result.value).all()

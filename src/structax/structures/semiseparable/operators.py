@@ -209,13 +209,13 @@ class SemiseparableTriangular(Leaf):
 
 
 @cumsum.register(Integral)
-def _prefix_sum(n, *, axis=-1, dtype=None):
+def _prefix_sum(n, *, axis=-1, dtype=None, like=None):
     """Unit lower triangle, parameterized by its bidiagonal inverse."""
     axis_positions(axis, 1)
     n = static_size(n, "prefix sum length")
     if n < 2:
         return identity(n, dtype=dtype)
-    main = k.ones((n,), dtype=dtype if dtype is not None else "real")
+    main = k.ones((n,), dtype=dtype if dtype is not None else "real", like=like)
     difference = banded((main, -main[1:]), (0, -1), invertible)
     return SemiseparableTriangular(
         None, None, None, inverse_bands=difference, properties=frozenset((invertible,))

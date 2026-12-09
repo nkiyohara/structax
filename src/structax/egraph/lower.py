@@ -8,6 +8,7 @@ from ..operators import (
     BlockDiagonal,
     Component,
     Diagonal,
+    Factored,
     Identity,
     Inverse,
     Kronecker,
@@ -39,6 +40,7 @@ from .graph import (
     InverseNode,
     QueryNode,
     SumNode,
+    _with_status,
     add_hypergraph,
     add_leaf,
 )
@@ -66,7 +68,17 @@ def reshape(graph, node, signature):
 def _factor(graph, factor):
     if isinstance(
         factor.value,
-        (OpenHypergraph, Sum, Product, Inverse, Applied, Kronecker, Component, BlockDiagonal),
+        (
+            OpenHypergraph,
+            Factored,
+            Sum,
+            Product,
+            Inverse,
+            Applied,
+            Kronecker,
+            Component,
+            BlockDiagonal,
+        ),
     ) or (isinstance(factor.value, Operator) and factor.value.explicit_inverse() is not None):
         return reshape(graph, operator_node(graph, factor.value), factor.signature)
     return add_leaf(graph, factor)
@@ -75,7 +87,9 @@ def _factor(graph, factor):
 def operator_node(graph, op):
     """Keep visible contractions, sums, inverses and products available for rewriting."""
     sig = matrix_signature(op)
-    if isinstance(op, OpenHypergraph):
+    if isinstance(op, Factored):
+        node = _with_status(graph, operator_node(graph, op.original), op)
+    elif isinstance(op, OpenHypergraph):
         node = add_hypergraph(graph, op, lift=_factor)
         if (basis := op.gram_operand()) is not None:
             normal = graph.add(
@@ -88,12 +102,19 @@ def operator_node(graph, op):
         graph.union(node, add_leaf(graph, Factor(op, sig, (0, 1))))
     elif isinstance(op, Inverse):
         child = operator_node(graph, op.operand)
-        node = graph.add(InverseNode(graph[child].signature, child))
+        before = graph[child].signature
+        if before.dom != before.cod:
+            child = reshape(graph, child, sig)
+        node = reshape(graph, graph.add(InverseNode(graph[child].signature, child)), before.T)
     elif isinstance(op, Applied):
         child = operator_node(graph, op.operand)
+        before = graph[child].signature
+        if before.dom != before.cod:
+            child = reshape(graph, child, sig)
         node = graph.add(
             FunctionNode(graph[child].signature, op.function.name, child, (op.function.exponent,))
         )
+        node = reshape(graph, node, before)
     elif isinstance(op, Sum):
         parts = [operator_node(graph, term) for term in op.terms]
         sig = tensor_signature(op)
@@ -138,6 +159,10 @@ def operator_node(graph, op):
 
 
 def query_node(graph, query):
+    return _with_status(graph, _query_node(graph, query), query)
+
+
+def _query_node(graph, query):
     if isinstance(query, Operator):
         return graph.add(QueryNode("contract", (operator_node(graph, query),)))
     op = query.operator
@@ -202,7 +227,7 @@ def query_node(graph, query):
             )
     a = operator_node(graph, op)
     if (
-        isinstance(query, (SLogDet, LogAbsDet, LogDet))
+        isinstance(query, (SLogDet, LogAbsDet, LogDet, Trace, Diag, Eigvals, Sample))
         and graph[a].signature.cod != graph[a].signature.dom
     ):
         a = reshape(graph, a, matrix_signature(op))

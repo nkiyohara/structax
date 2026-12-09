@@ -846,3 +846,19 @@ def test_sparse_root_uses_named_iteration_under_form_limit_smoke(method):
 @pytest.mark.parametrize(*representative_cases(("n", [0, 1, 2, 3, 8, 16])))
 def test_default_vector_minimize_jax_smoke(n):
     test_default_vector_minimize_jax(n)
+
+
+@pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
+def test_constrained_minimum_inherits_action_failure(code):
+    d = stx.dense(jnp.array([[1.0, 1.0]]))
+    constraint = stx.Factored(d, d, jnp.int32(code))
+    result = minimize(
+        lambda x: jnp.vdot(x, x).real,
+        jnp.ones(2),
+        hessian=lambda x: stx.identity(2) * 2,
+        constraints=(constraint, jnp.ones(1)),
+        limits=stx.Limits(form=9),
+        return_result=True,
+    )
+    assert result.status == code
+    assert all(np.isnan(v).all() for v in result.value)

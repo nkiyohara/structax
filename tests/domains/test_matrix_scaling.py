@@ -397,3 +397,16 @@ def test_float32_default_and_direct_marginal_sensitivities():
 def test_scaling_uses_caller_planning_options(options):
     with arrays("numpy"), pytest.raises(stx.PlanningError):
         matrix_scaling(R, C, kernel=stx.dense(P), **options)
+
+
+@pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
+def test_scaling_preserves_failed_kernel_status(code):
+    with stx.use_backend("numpy"):
+        k = stx.dense(np.ones((2, 2)))
+        result = matrix_scaling(
+            kernel=stx.Factored(k, k, np.int32(code)),
+            row_sums=np.ones(2),
+            col_sums=np.ones(2),
+            return_result=True,
+        )
+        assert result.status == code

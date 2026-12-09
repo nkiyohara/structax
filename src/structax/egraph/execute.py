@@ -20,7 +20,9 @@ from ..algebra.spokes import gram, normal_action, star_action, star_matrix
 from ..algebra.topology import permutation_sign
 from ..answers import Diagnostics, Result, Status
 from ..backends import backend_of, canonical_dtype, working_dtype
-from ..fields import array_leaves
+from ..errors import PlanningError
+from ..fields import array_leaves, map_leaves
+from ..kernels.declare import resolve_dtype
 from ..kernels.kron_multi import kron_axis_exponential, kron_multi_triangular
 from ..limits import Limits
 from ..operators import (
@@ -35,6 +37,7 @@ from ..operators import (
     Triangular,
 )
 from ..operators.helpers import promote_dtypes
+from ..queries import promoted_working_dtype
 from .extract import ExtractedPlan, extract
 from .graph import (
     AtomNode,
@@ -106,6 +109,7 @@ class _Map:
     error: object = None
     iterations: object = None
     per_column: bool = False
+    permutation: tuple | None = None
 
     @cached_property
     def matrix(self):
@@ -153,6 +157,10 @@ class _Map:
         return self.matrix.reshape(self.sig.cod.shape + self.sig.dom.shape)
 
 
+def _matrix_bound(a):
+    return checks.column_norm(_inexact(a).reshape((-1,)))
+
+
 def _dense(sig, a):
     m = a.reshape((sig.cod.size, sig.dom.size))
     return _Map(
@@ -160,7 +168,7 @@ def _dense(sig, a):
         a,
         lambda x: k.matmul(m, x),
         stored=m,
-        norm_bound=lambda: checks.column_norm(_inexact(m).reshape((-1,))),
+        norm_bound=lambda: _matrix_bound(m),
     )
 
 
@@ -214,6 +222,14 @@ def _wire(binding, weights, xp):
 
 def _network(node, tree, parts, bindings, like):
     """Reconstruct the planner's leaf order and surviving wires at every binary step."""
+    sources = [p.like for p in parts] + [bindings[w[0]] for w in node.wire_weights if w is not None]
+    if sources:
+        dtype = promote_dtypes(*(canonical_dtype(s) for s in sources))
+        like = (
+            sources[0]
+            if canonical_dtype(sources[0]) == dtype
+            else k.ones((), like=sources[0], dtype=dtype)
+        )
     xp = array_namespace(like)
     ports = list(node.ports)
     used = set(sum(node.ports, ()))
@@ -295,6 +311,8 @@ def _network(node, tree, parts, bindings, like):
                 mask = (grid[:, None] == grid).reshape(tuple(shape))
                 value = xp.expand_dims(value, axis=pos) * mask
                 current.insert(pos, w)
+        if node.scalar == 0:
+            return xp.zeros_like(value)
         return value if node.scalar == 1 else value * node.scalar
 
     if not tree.action:
@@ -325,7 +343,7 @@ def _permutation(node, like):
             k.constant(value=0, dtype="real"),
         )
 
-    return _Map(sig, like, action, adjoint, determinant, adjoint)
+    return _Map(sig, like, action, adjoint, determinant, adjoint, permutation=(sig.dom.shape, axes))
 
 
 def _spider_map(node, parts, bindings, like):
@@ -410,6 +428,10 @@ def _atom(node, bindings, like):
     sig, kind, key = node.signature, node.kind, node.key
     n = sig.dom.size
     xp = array_namespace(like)
+    if kind == "status":
+        code = xp.asarray(bindings[key], dtype=xp.int32, device=getattr(like, "device", None))
+        worst = xp.max(code) if prod(code.shape) else k.zeros((), like=like, dtype=np.int32)
+        return _dense(sig, worst)
     if kind == "key":
         return bindings[key]
     if kind == "axis_order":
@@ -811,6 +833,11 @@ def _factored(node, parts, strategy, like):
     if form == "kron_parts" and not parts:
         return _diag(sig, k.ones((1,), like=like, dtype=canonical_dtype(like)))
     a = parts[0]
+    if form == "with_status":
+        status = a.status
+        for part in parts[1:]:
+            status = k.maximum(status, part.tensor)
+        return replace(a, status=status)
     if form == "spider_normal":
         return _Map(sig, a.like, normal_action(*a.spokes))
     if form in ("spider_norm", "spider_trace"):
@@ -871,7 +898,7 @@ def _factored(node, parts, strategy, like):
         return v
     if form in ("lu", "qr", "cholesky", "schur", "eigh"):
         v = _factor(form, a)
-        v.norm_bound = a.norm_bound
+        v.norm_bound = a.norm_bound or (lambda matrix=v.like: _matrix_bound(matrix))
         return v
     if form == "fourier_spectrum":
         v = _diag(sig, k.fft(a.tensor) * sig.dom.size**0.5)
@@ -1005,8 +1032,8 @@ def _factored(node, parts, strategy, like):
         if modes and all(part.equation for part in modes):
             original, rhs = zip(*(part.equation for part in modes), strict=True)
 
-            def verify():
-                _verify(v, _modes(original, v.matrix), _modes(rhs, a.matrix))
+            def verify(result):
+                _verify(result, _modes(original, result.matrix), _modes(rhs, a.matrix))
 
             v.verify_root = verify
         return v
@@ -1019,6 +1046,36 @@ def _verify(v, image, rhs, norm=None):
         v.status, _status(v.error <= checks.tolerance(v.sig.cod.size, v.matrix.dtype))
     )
     v.per_column = True
+
+
+def _permutation_query(op, kind, offset):
+    dims, axes = op.permutation
+    n = prod(dims)
+    if kind == "eigvals":
+        # A permutation cycle of length m contributes all m-th roots of unity.
+        indices = np.arange(n).reshape(dims).transpose(axes).ravel()
+        visited = np.zeros(n, dtype=bool)
+        roots = []
+        for i in range(n):
+            if visited[i]:
+                continue
+            length = 0
+            while not visited[i]:
+                visited[i] = True
+                i = indices[i]
+                length += 1
+            roots.extend(np.exp((2j * np.pi / length) * np.arange(length)))
+        xp = array_namespace(op.like)
+        dtype = getattr(xp, np.promote_types(canonical_dtype(op.like), np.complex64).name)
+        value = xp.asarray(roots, dtype=dtype, device=getattr(op.like, "device", None))
+        return _dense(Signature(cod=op.sig.cod), value)
+    offset = offset or 0
+    rows = k.arange(op.like, n=max(n - abs(offset), 0)) + max(-offset, 0)
+    columns = op.action(k.arange(op.like, n=n)[:, None])[:, 0]
+    d = k.astype(k.gather(columns, rows) == rows + offset, dtype=canonical_dtype(op.like))
+    if kind == "trace":
+        return _dense(Signature(), k.sum(d))
+    return _dense(Signature(cod=Space((Axis(d.shape[0]),))), d)
 
 
 def _query(node, parts, strategy, check):
@@ -1055,6 +1112,8 @@ def _query(node, parts, strategy, check):
             _verify(v, forward(x), b, bound)
             v.equation = (op if kind == "solve" else _Map(op.sig, op.like, forward), rhs)
         return v
+    if strategy.startswith("permutation "):
+        return _permutation_query(op, kind, node.parameter)
     if kind == "offset_diagonal":
         d = array_namespace(op.like).diagonal(op.matrix, offset=node.parameter)
         return _dense(Signature(cod=Space((Axis(d.shape[0]),))), d)
@@ -1064,6 +1123,11 @@ def _query(node, parts, strategy, check):
         d = op.diagonal
         if d is None:
             if kind == "eigvals":
+                if strategy == "Hermitian eigvals":
+                    a = _inexact(op.matrix)
+                    v = _dense(Signature(cod=sig.cod), array_namespace(a).linalg.eigvalsh(a))
+                    v.status = _hermitian_status(a)
+                    return v
                 t, _, status = k.schur(_complex(op.matrix))
                 v = _dense(Signature(cod=sig.cod), k.diagonal(t))
                 v.status = status
@@ -1073,7 +1137,16 @@ def _query(node, parts, strategy, check):
             return _dense(Signature(), k.sum(d))
         return _dense(Signature(cod=sig.cod), d)
     if kind in ("logdet", "slogdet"):
-        factor = op if op.determinant else _factor("lu", op)
+        if strategy == "positive diagonal logdet":
+            d = op.diagonal
+            valid = k.all((k.real(d) > 0) & (k.imag(d) == 0))
+            result = _dense(Signature(), k.sum(k.log(k.real(_inexact(d)))))
+            result.status = _status(valid | ~k.all(k.isfinite(d)), Status.VIOLATED)
+            return result
+        if strategy == "Cholesky logdet" or op.determinant is None:
+            factor = _factor("cholesky" if kind == "logdet" else "lu", op)
+        else:
+            factor = op
         phase, log = factor.determinant()
         signed = kind == "slogdet"
         out = Signature(cod=Space((Axis(2),))) if signed else Signature()
@@ -1101,14 +1174,21 @@ def _query(node, parts, strategy, check):
     raise ValueError(f"Unknown query {kind!r}")
 
 
-def _result(v):
+def _result(v, dtype=None):
     if v.verify_root is not None:
-        v.verify_root()
+        v.verify_root(v)
     a = v.matrix
     finite = k.all(k.isfinite(a), axis=0 if v.per_column else None)
+    if dtype is not None and dtype != canonical_dtype(a):
+        a = k.astype(k.real(a) if dtype.kind != "c" else a, dtype=dtype)
+        finite = finite & k.all(k.isfinite(a), axis=0 if v.per_column else None)
     status = k.maximum(v.status, _status(finite))
     missing = k.zeros((), dtype="real", like=a) + float("nan")
-    invalid = 0 if canonical_dtype(a).kind in "biu" else float("nan")
+    invalid = (
+        k.zeros((), dtype=canonical_dtype(a), like=a)
+        if canonical_dtype(a).kind in "biu"
+        else float("nan")
+    )
     value = k.where(status == 0, a, invalid).reshape(v.sig.cod.shape + v.sig.dom.shape)
     shape = v.sig.dom.shape if v.per_column else ()
     status = status.reshape(shape)
@@ -1124,8 +1204,59 @@ def _result(v):
     return Result(value, status, diagnostics)
 
 
+def _storage_dtype(node, inputs, bindings, default, strategy):
+    """Scalar field of an unpromoted, directly constructed relational expression."""
+    if isinstance(node, AtomNode):
+        key = node.key
+        if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
+            key = key[2][0]
+        if node.kind in ("key", "status", "axis_order"):
+            return None
+        if node.kind == "scalar":
+            return "complex" if isinstance(key, complex) else None
+        value = bindings.get(key)
+        return (
+            value.dtype
+            if isinstance(value, Operator)
+            else canonical_dtype(value)
+            if value is not None
+            else None
+        )
+    if isinstance(node, HypergraphNode):
+        inputs = [
+            *inputs,
+            *(canonical_dtype(bindings[w[0]]) for w in node.wire_weights if w is not None),
+        ]
+        if isinstance(node.scalar, complex):
+            inputs.append("complex")
+    elif isinstance(node, SumNode) and any(isinstance(w, complex) for w, _ in node.terms):
+        inputs = [*inputs, "complex"]
+    dtype = promote_dtypes(*inputs)
+    if (
+        isinstance(node, (InverseNode, FunctionNode))
+        or isinstance(node, QueryNode)
+        and node.kind in ("solve", "eigvals", "logdet", "slogdet", "sample")
+    ):
+        dtype = working_dtype(dtype)
+    dtype = resolve_dtype(dtype, (), default)
+    if isinstance(node, QueryNode):
+        if node.kind == "eigvals" and strategy != "Hermitian eigvals":
+            return np.promote_types(dtype, np.complex64)
+        if node.kind == "logdet" or strategy == "Hermitian eigvals":
+            return np.empty((), dtype=dtype).real.dtype
+    if isinstance(node, FactoredNode) and node.form in (
+        "real",
+        "imag",
+        "spider_norm",
+        "kron_logdet",
+        "logdet_lemma",
+    ):
+        return np.empty((), dtype=dtype).real.dtype
+    return dtype
+
+
 def execute(
-    plan: ExtractedPlan, bindings: Mapping | None = None, *, check: bool = True
+    plan: ExtractedPlan, bindings: Mapping | None = None, *, check: bool | None = None
 ) -> tuple[Result, ...]:
     """Run a topologically ordered plan once, returning answers in requested root order.
 
@@ -1137,7 +1268,7 @@ def execute(
     finiteness checks. Explicit results materialize their requested output.
     """
     bindings = {} if bindings is None else bindings
-    keys = []
+    keys, metadata_keys = [], []
     for node in plan.chosen.values():
         if isinstance(node, HypergraphNode):
             keys.extend(w[0] for w in node.wire_weights if w is not None)
@@ -1146,15 +1277,55 @@ def execute(
             if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
                 key = key[2][0]
             if key in bindings:
-                keys.append(key)
+                (metadata_keys if node.kind in ("key", "status") else keys).append(key)
     arrays = array_leaves(tuple(bindings[key] for key in dict.fromkeys(keys)))
-    backend_of(*arrays)
+    metadata = array_leaves(tuple(bindings[key] for key in dict.fromkeys(metadata_keys)))
+    backend = backend_of(*arrays, *metadata)
+    if check is None:
+        check = plan._check
+    original = bindings
+    dtypes = {}
+    if plan._working_dtype is not None:
+        memo = {}
+
+        def promote(_, x):
+            dtype = canonical_dtype(x)
+            if getattr(dtype, "kind", None) not in ("f", "c"):
+                return x
+            if id(x) not in memo:
+                wider = promoted_working_dtype(dtype, plan._working_dtype)
+                memo[id(x)] = k.astype(x, dtype=wider) if wider != dtype else x
+            return memo[id(x)]
+
+        if backend.name == "jax":
+            import jax
+
+            if not jax.config.x64_enabled and np.dtype(plan._working_dtype).name in (
+                "float64",
+                "complex128",
+            ):
+                raise PlanningError(
+                    "execute",
+                    "working_dtype",
+                    ("requested working precision requires jax_enable_x64",),
+                    ("enable jax_enable_x64 before planning",),
+                )
+        bindings = map_leaves(bindings, promote)
     source = next((a for a in arrays if hasattr(a, "dtype") and canonical_dtype(a) != "key"), None)
-    like = k.ones((), dtype=canonical_dtype(source) if source is not None else "real", like=source)
+    dtype = canonical_dtype(source) if source is not None else backend.default_dtype
+    if plan._working_dtype is not None:
+        dtype = promoted_working_dtype(dtype, plan._working_dtype)
+    like = k.ones(
+        (), dtype=dtype, like=source if source is not None else next(iter(metadata), None)
+    )
     values = {}
     for i, node in plan.chosen.items():
         args = [values[j] for j in children(node)]
         strategy = plan.strategies[i]
+        if plan._working_dtype is not None and not plan._output_dtypes:
+            dtypes[i] = _storage_dtype(
+                node, [dtypes[j] for j in children(node)], original, backend.default_dtype, strategy
+            )
         match node:
             case AtomNode():
                 v = _atom(node, bindings, like)
@@ -1181,11 +1352,21 @@ def execute(
             for j, p in enumerate(args):
                 if isinstance(p, _Map) and not isinstance(p.status, int):
                     inherited = p.status
-                    if getattr(inherited, "ndim", 0) and not (v.per_column and j == 1):
+                    if getattr(inherited, "ndim", 0) and not (
+                        v.per_column
+                        and (
+                            j == 1
+                            or isinstance(node, FactoredNode)
+                            and node.form == "with_status"
+                            and j == 0
+                        )
+                    ):
                         inherited = k.max(inherited) if prod(inherited.shape) else 0
                     v.status = k.maximum(v.status, inherited)
         values[i] = v
-    results = {i: _result(values[i]) for i in dict.fromkeys(plan.roots)}
+    # Public plans carry the declared query dtype. Lower-level plans resolve it from bindings.
+    boundary = plan._output_dtypes or dtypes
+    results = {i: _result(values[i], boundary.get(i)) for i in dict.fromkeys(plan.roots)}
     return tuple(results[i] for i in plan.roots)
 
 
@@ -1196,7 +1377,7 @@ def compile_plan(graph, roots, limits=Limits(), *, check=True):
     or batch an input, pass its replacement array in the callable's mapping.
     """
     saturate(graph)
-    plan = extract(graph, roots, limits)
+    plan = extract(graph, roots, limits, check=check)
     storage = dict(graph.storage)
 
     def run(bindings=None):

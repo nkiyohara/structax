@@ -245,3 +245,31 @@ def test_torch_autograd():
             (_sum(hw[i]), hess[1]),
         ]:
             torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("seed", (np.ones(2), 1j * np.ones(2)))
+def test_complex_coefficient_projects_the_whole_real_storage_pullback(seed):
+    x = np.array([2.0, 3.0])
+    direction = np.array([-2.0, 4.0])
+    graph = 1j * OpenHypergraph.atom(x)
+    gradient = evaluate_dense(punch_hole(graph, 0, seed))
+    np.testing.assert_array_equal(gradient, (-1j * seed).real)
+    assert not np.iscomplexobj(gradient)
+    tangent = evaluate_dense(jvp_hypergraph(graph, {0: direction})[0])
+    assert np.vdot(seed, tangent).real == np.vdot(gradient, direction).real
+
+
+def test_complex_coefficient_on_tied_conjugated_wire_and_factor():
+    x = np.array([2 + 1j, -1 + 3j])
+    direction = np.array([1 - 2j, 3j])
+    seed = np.array([1 + 4j, -3j])
+    coefficient = 2 - 1j
+    g = coefficient * (diag(x).H @ OpenHypergraph.atom(x))
+    _check(g, lambda v: coefficient * v.conj() * v, [x], [direction], seed)
+
+
+def test_primal_property_is_absent_from_factor_and_wire_tangents():
+    x = np.ones(2)
+    graph = stx.assume(diag(x).hadamard(einsum("ij->ij", np.eye(2))), stx.positive_definite)
+    terms = jvp_hypergraph(graph, {0: -np.eye(2)}, {graph.cod_ports[0]: -x})
+    assert len(terms) == 2 and all(not term.properties for term in terms)

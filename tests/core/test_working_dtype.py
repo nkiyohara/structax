@@ -286,3 +286,56 @@ def test_resource_caps_keep_public_bindings_and_derivative_limits():
         assert bool(planned(query, return_result=True).ok)
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=stx.Limits(working_dtype="float64", flops=1))
+
+
+@pytest.mark.parametrize("complex", (False, True))
+def test_elevated_contraction_solve_and_residual(backend, complex):
+    _, array = backend
+    a, b, reference = problem(complex)
+    op = stx.einsum("ij->ij", array(a))
+    result = stx.compute(stx.solve(op, array(b)), limits=WIDE, return_result=True)
+    assert bool(result.ok) and host(result.value).dtype == a.dtype
+    assert host(result.diagnostics.backward_error).dtype == np.float64
+    np.testing.assert_allclose(host(result.value), reference, rtol=8e-8, atol=0.02)
+    assert float(result.diagnostics.backward_error) < 1e-14
+
+
+def test_contraction_budget_includes_optional_residual():
+    with stx.use_backend("numpy"):
+        q = stx.solve(stx.einsum("ij->ij", np.eye(2)), np.ones(2))
+        cheap, checked = (stx.cost(q, check=c) for c in (False, True))
+        assert checked.checks.flops > cheap.checks.flops
+        budget = int(
+            cheap.factor.flops + sum(w.flops for w in cheap.queries.values()) + cheap.checks.flops
+        )
+        np.testing.assert_array_equal(
+            stx.compute(q, check=False, limits=stx.Limits(flops=budget)), 1
+        )
+        with pytest.raises(stx.PlanningError):
+            stx.plan(q, check=True, limits=stx.Limits(flops=budget))
+
+
+def test_direct_relational_executable_respects_working_precision():
+    from structax.egraph import EGraph, compile_plan
+    from structax.egraph.lower import query_node
+
+    with stx.use_backend("numpy"):
+        a, b, reference = problem()
+        graph = EGraph()
+        root = query_node(graph, stx.solve(stx.einsum("ij->ij", a), b))
+        (result,) = compile_plan(graph, root, WIDE)()
+        np.testing.assert_allclose(result.unwrap(), reference, rtol=8e-8, atol=0.02)
+        assert result.value.dtype == np.float32
+        assert result.diagnostics.backward_error.dtype == np.float64
+
+
+def test_relational_precision_boundary_checks_cast_overflow_and_jax_configuration():
+    with stx.use_backend("numpy"), np.errstate(over="ignore"):
+        a = stx.einsum("ij->ij", np.array([[1e-20]], dtype="f"))
+        q = stx.solve(a, np.array([1e20], dtype="f"))
+        result = stx.compute(q, limits=WIDE, check=False, return_result=True)
+        assert result.status == stx.Status.UNRESOLVED and np.isnan(result.value).all()
+    with jax.enable_x64(False):
+        q = stx.einsum("i->i", jnp.ones(2, dtype="f"))
+        with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
+            stx.plan(q, limits=WIDE)

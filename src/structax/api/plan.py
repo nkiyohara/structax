@@ -11,12 +11,12 @@ from types import MappingProxyType
 from typing import Any, Literal, overload
 
 from ..algebra import OpenHypergraph
-from ..answers import Diagnostics, Result, values
-from ..backends import by_name
+from ..answers import Diagnostics, Result
+from ..backends import by_name, canonical_dtype
 from ..backends.base import Backend
 from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
-from ..fields import map_container
+from ..fields import array_leaves, map_container
 from ..ir import Program, Region, Value, run
 from ..ir.run import run_batch
 from ..kernels.cost import Cost
@@ -78,6 +78,17 @@ def _diagnose_limits(graph):
         if error.work is not None:
             raise planning_error(graph, work=error.work) from None
         raise
+
+
+def _raw_value(result):
+    # Exact arrays have no NaN sentinel. Verify their status before dropping it.
+    if any(
+        getattr(canonical_dtype(a), "kind", None) in ("b", "i", "u")
+        for a in array_leaves(result.value)
+        if hasattr(a, "dtype")
+    ):
+        return result.unwrap()
+    return result.value
 
 
 def _pack(template, leaves):
@@ -363,8 +374,7 @@ class RulePlan(Plan):
                 )
             )
         template = self.structure.tree if isinstance(queries, Batch) else queries
-        results = _pack(template, iter(answers))
-        return results if return_result else values(results)
+        return _pack(template, iter(answers) if return_result else map(_raw_value, answers))
 
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None

@@ -74,6 +74,15 @@ class ComputedFunction(Generic[_P]):
         self._options: dict[str, Any] = dict(rules=rules, limits=limits, check=check)
         self._return_result = return_result
 
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        return type(self)(
+            self.queries.__get__(instance, owner),
+            return_result=self._return_result,
+            **self._options,
+        )
+
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         queries = self.queries(*args, **kwargs)
         return _execute(queries, return_result=self._return_result, **self._options)
@@ -220,7 +229,9 @@ def compute(
     """Execute a query tree or decorate a function that builds one.
 
     Return backend-native values by default. Inexact failed answers contain NaN
-    in eager and compiled execution. Pass `return_result=True` to keep each
+    in eager and compiled execution. Failed exact integer and Boolean values
+    raise NumericalError in eager mode and use the backend status assertion
+    under transformations. Pass `return_result=True` to keep each
     answer's status and diagnostics, or call a decorated function's `.result()`.
 
         @stx.compute

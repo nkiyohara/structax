@@ -40,6 +40,7 @@ def _record_types():
             SparseQRAnalysis,
             Axis,
             Factor,
+            *(kind for kind in Factor.__subclasses__() if kind.__module__ == Factor.__module__),
             Signature,
             Space,
             Spider,
@@ -194,6 +195,9 @@ def _decode(value, array, *, records=None):
         kind = records.get(name)
         if kind is None:
             raise ValueError(f"Unknown checkpoint record {name!r}")
+        if name == "OpenHypergraph" and isinstance(parts, dict):
+            # Version-one checkpoints predating typed cancellation have no scalar storage.
+            parts = {"_coefficients": {"tuple": []}, **parts}
         if not isinstance(parts, dict) or parts.keys() != {field.name for field in fields(kind)}:
             raise ValueError(f"Invalid fields for checkpoint record {name!r}")
         return kind(**{key: child(part) for key, part in parts.items()})

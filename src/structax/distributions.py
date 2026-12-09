@@ -22,6 +22,7 @@ from operator import matmul
 from typing import Any, Literal
 
 import numpy as np
+from array_api_compat import array_namespace
 
 from . import kernels
 from .answers import Diagnostics, Result, Status
@@ -182,8 +183,10 @@ def _array(value):
 
 def _vector(value, size):
     if isinstance(value, Result):
-        _vector(value.value, size)
-        return value
+        data = _vector(value.value, size)
+        xp = array_namespace(data)
+        code = xp.asarray(value.status, dtype=xp.int32, device=getattr(data, "device", None))
+        return replace(value, value=data, status=code)
     shape = getattr(value, "shape", ())
     if len(shape) not in (1, 2) or shape[0] != size:
         raise ValueError(f"expected a vector of shape ({size},) or ({size}, D), got {shape}")

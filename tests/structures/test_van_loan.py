@@ -192,3 +192,12 @@ def test_negative_python_interval_before_float32_rounding():
     with stx.use_backend("numpy"):
         q = np.eye(1, dtype=np.float32)
         assert stx.van_loan_step(-q, q, -1e-100, return_result=True).status_name == "VIOLATED"
+
+
+def test_large_representable_covariance_survives_doubling():
+    with stx.use_backend("numpy"), np.errstate(over="raise"):
+        f, q = stx.van_loan_step(
+            np.array([[355.0]]), np.array([[300.0]]), 1.0, return_result=True
+        ).unwrap()
+    np.testing.assert_allclose(f, np.exp(355.0), rtol=1e-11)
+    np.testing.assert_allclose(q, (300.0 / 710.0 * np.exp(355.0)) * np.exp(355.0), rtol=1e-11)

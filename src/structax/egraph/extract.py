@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil, log2, prod
 
 from ..algebra.spokes import sequential_normal
@@ -43,6 +43,7 @@ class _Choice:
     value: _Value
     setup: _Cost = _Cost()
     tree: ContractionTree | None = None
+    checks: _Cost = _Cost()
 
 
 @dataclass
@@ -56,6 +57,11 @@ class ExtractedPlan:
     local_work: dict[int, Work]
     peak_formation: int
     estimated_cost: object
+    _numerical_work: dict[int, Work] = field(default_factory=dict, repr=False)
+    _check_work: Work = field(default_factory=Work, repr=False)
+    _check: bool = True
+    _working_dtype: str | None = None
+    _output_dtypes: dict = field(default_factory=dict)
 
     def explain(self):
         lines = ["Roots " + ", ".join(f"%{i}" for i in self.roots)]
@@ -78,6 +84,7 @@ class _Search:
     limits: Limits
     target: object
     form: int
+    check: bool
     paths: dict = field(default_factory=dict)
 
     def feasible(self, c):
@@ -103,8 +110,8 @@ class _Search:
         m, n = s.cod.size, s.dom.size
         sigs = tuple(g[j].signature for j in children(node))
 
-        def choose(label, value, setup=_Cost(), tree=None):
-            return _Choice(node, label, value, setup, tree)
+        def choose(label, value, setup=_Cost(), tree=None, checks=_Cost()):
+            return _Choice(node, label, value, setup, tree, checks)
 
         match node:
             case AtomNode():
@@ -112,7 +119,9 @@ class _Search:
             case HypergraphNode():
                 if node.permutation_axes is not None:
                     step = _step(0, m, m)
-                    yield choose("boundary permutation", _Value(step, step, _Cost()))
+                    yield choose(
+                        "boundary permutation", _Value(step, step, _Cost(), permutation=True)
+                    )
                 if node.spokes and all(v.dense for v in args):
                     rank = node.wire_axes[node.spokes.center].size
                     exposed = node.spokes.rows is None or node.spokes.cols is None
@@ -176,14 +185,16 @@ class _Search:
             case InverseNode():
                 (a,) = args
                 if a.diagonal:
-                    yield choose("diagonal inverse", _diagonal(n), _step(n, n, n))
+                    yield choose(
+                        "diagonal inverse", replace(_diagonal(n), forward=a.apply), _step(n, n, n)
+                    )
                 if a.solve is not None:
-                    yield choose("inverse action", _Value(a.solve, a.apply))
+                    yield choose("inverse action", _Value(a.solve, a.apply, forward=a.apply))
                 prep = _materialize(a, s, self.limits)
                 if prep is not None:
                     yield choose(
                         "dense inverse",
-                        _dense(n, n),
+                        replace(_dense(n, n), forward=a.apply),
                         prep + _step(2 * n**3, n * n, n * n, form=n * n),
                     )
             case FunctionNode():
@@ -262,7 +273,7 @@ class _Search:
             )
         elif f == "scale":
             yield choose(f, _Value(args[1].apply + _step(m, m, m)))
-        elif f == "reshape":
+        elif f in ("reshape", "with_status"):
             yield choose(f, args[0])
         elif f in ("real", "imag"):
             prep = _materialize(args[0], sigs[0], self.limits)
@@ -281,7 +292,13 @@ class _Search:
                 yield choose(f, _Value(_step(m * n, m, m * n + n)), prep + setup)
                 return
             step = _step(n * n, n, n * n + n)
-            yield choose(f, _Value(step, step, _step(n, 2, n)), prep + setup)
+            yield choose(
+                f,
+                _Value(
+                    args[0].apply, step, _step(n, 2, n), bound=args[0].bound or _dense(m, n).bound
+                ),
+                prep + setup,
+            )
         elif f == "fourier_spectrum":
             yield choose(f, _diagonal(n), _step(n * max(1, ceil(log2(max(n, 1)))), n, n))
         elif f in ("basis", "fft_diag"):
@@ -296,6 +313,7 @@ class _Search:
                     adjoint + a.apply + q.apply,
                     adjoint + a.solve + q.apply if square and a.solve is not None else None,
                     a.determinant if square else None,
+                    forward=adjoint + a.forward + q.apply if a.forward is not None else None,
                 ),
             )
         elif f == "product":
@@ -318,7 +336,9 @@ class _Search:
                     width = columns * sig.cod.size
                 return total
 
-            yield choose(f, _Value(axis_work("apply"), axis_work("solve")))
+            yield choose(
+                f, _Value(axis_work("apply"), axis_work("solve"), forward=axis_work("forward"))
+            )
         elif f == "permuted_kron":
             yield choose(f, args[0])
         elif f == "solve_columns":
@@ -355,7 +375,9 @@ class _Search:
             base, x, c, v = args
             if base.solve is not None and c.solve is not None:
                 act = base.solve + v.apply + c.solve + x.apply + _step(n, n, 2 * n)
-                yield choose(f, _Value(act))
+                yield choose(
+                    f, _Value(act, forward=base.apply + v.apply + x.apply + _step(n, n, 2 * n))
+                )
         elif f in ("sylvester_schur", "shifted_kron_schur"):
             offset = 1 if f == "sylvester_schur" else 2
             # Apply axis Schur vectors and perform multi-index triangular substitution.
@@ -394,7 +416,11 @@ class _Search:
                 width //= max(1, sig.dom.size)
                 apply += value.apply.repeat(width)
                 width *= sig.cod.size
-            yield choose(f, _Value(apply))
+            verification = _Cost()
+            if self.check and all(v.equation for v in args[1:]):
+                # Reconstruct the two mode products and compare their coordinates.
+                verification = apply.repeat(2) + _step(12 * m * n, 3 * m * n, 4 * m * n)
+            yield choose(f, _Value(apply), checks=verification)
 
     def query(self, node, args, s, sigs, choose):
         op = args[0]
@@ -410,11 +436,24 @@ class _Search:
             if rhs is None:
                 return
             columns = sigs[1].dom.size
+            forward = op.apply if k == "solve" else op.forward
+            verification = _Cost()
+            if self.check and forward is not None:
+                # Forward evaluation and scaled norms of image, solution, RHS and residual.
+                verification = (forward + _step(16 * n, 4 * n, 6 * n)).repeat(columns)
+                if k == "solve" and op.bound is not None:
+                    verification += op.bound
+                result = replace(result, equation=True)
             if method in (None, "factored"):
                 cost = op.apply if k == "apply" else op.solve
                 if cost is not None:
                     setup = rhs + cost.repeat(columns)
-                    yield choose(k if method is None else k + " (" + method + ")", result, setup)
+                    yield choose(
+                        k if method is None else k + " (" + method + ")",
+                        result,
+                        setup,
+                        checks=verification,
+                    )
             if k == "solve" and method != "factored":
                 pd = self.graph[node.operands[0]].facts.positive_definite
                 for alg in ("cg", "gmres") if pd else ("gmres",):
@@ -424,19 +463,38 @@ class _Search:
                     extra = (
                         _step(8 * n, 4 * n, 10 * n).repeat(n)
                         if alg == "cg"
-                        else _step(2 * n**3, n * (n + 1), 2 * n**3)
+                        else _step(5 * n**3 + 8 * n**2, n * (n + 1), 5 * n**3)
                     )
-                    setup = rhs + (op.apply.repeat(n) + extra).repeat(columns)
+                    # The Krylov solver also applies A once to certify its final iterate.
+                    setup = rhs + (op.apply.repeat(n + 1) + extra + _step(4 * n, n, n)).repeat(
+                        columns
+                    )
                     yield choose(
-                        alg, result, setup + _Cost(form=s.cod.size * columns if s.dom.axes else 0)
+                        alg,
+                        result,
+                        setup + _Cost(form=s.cod.size * columns if s.dom.axes else 0),
+                        checks=verification,
                     )
             return
         if method in ("cg", "gmres"):
+            return
+        if k == "logdet" and not self.graph[node.operands[0]].facts.positive_definite:
+            if op.diagonal:
+                yield choose("positive diagonal logdet", result, _step(3 * n, n, n))
+            else:
+                prep = _materialize(op, sig, self.limits)
+                if prep is not None:
+                    yield choose(
+                        "Cholesky logdet", result, prep + _step(n**3, n * n, n * n, form=n * n)
+                    )
             return
         if k in ("logdet", "slogdet") and op.determinant is not None:
             yield choose(k, result, op.determinant)
             return
         if method == "factored":
+            return
+        if op.permutation and k in ("diagonal", "offset_diagonal", "trace", "eigvals"):
+            yield choose("permutation " + k, result, _step(n, n, n))
             return
         if k in ("diagonal", "trace", "eigvals") and op.diagonal:
             yield choose(k, result, _step(n, s.cod.size, n))
@@ -449,10 +507,15 @@ class _Search:
         elif k in ("trace", "diagonal", "offset_diagonal"):
             yield choose(k, result, prep + _step(n, s.cod.size, n))
         elif k in ("logdet", "slogdet", "eigvals", "sample"):
-            yield choose(k, result, prep + _step(n**3, n * n, n * n, form=n * n))
+            label = (
+                "Hermitian eigvals"
+                if k == "eigvals" and self.graph[node.operands[0]].facts.hermitian
+                else k
+            )
+            yield choose(label, result, prep + _step(n**3, n * n, n * n, form=n * n))
 
 
-def extract(egraph, roots, limits=Limits(), target=None):
+def extract(egraph, roots, limits=Limits(), target=None, *, check=True):
     """Enumerate acyclic assignments with a single representation per reachable class.
 
     The numeric search includes contraction frontiers. A bounded search that
@@ -486,8 +549,19 @@ def extract(egraph, roots, limits=Limits(), target=None):
                     for a, w in zip(node.wire_axes, node.wire_weights, strict=True)
                     if w is not None
                 )
-    operators = set(roots)
-    for i in roots:
+    requested_roots = set(roots)
+    pending = list(roots)
+    while pending:
+        for node in egraph[pending.pop()].nodes:
+            if (
+                isinstance(node, FactoredNode)
+                and node.form == "with_status"
+                and node.parts[0] not in requested_roots
+            ):
+                requested_roots.add(node.parts[0])
+                pending.append(node.parts[0])
+    operators = set(requested_roots)
+    for i in requested_roots:
         operators.update(n.operands[0] for n in egraph[i].nodes if isinstance(n, QueryNode))
     dimension = max(
         (max(egraph[i].signature.cod.size, egraph[i].signature.dom.size) for i in operators),
@@ -497,11 +571,11 @@ def extract(egraph, roots, limits=Limits(), target=None):
     # formation allowance includes this output; an explicit limit still wins.
     requested = [
         egraph[i].signature.cod.size * egraph[i].signature.dom.size
-        for i in roots
+        for i in requested_roots
         if any(isinstance(n, QueryNode) and n.kind == "contract" for n in egraph[i].nodes)
     ]
     form = limits.form if limits.form is not None else max([dimension, *stored, *requested])
-    search = _Search(egraph, limits, target, form)
+    search = _Search(egraph, limits, target, form, check)
     best = None
     visited = 0
     # The agenda holds (pending postorder visits, immutable assignment, setup cost).
@@ -536,7 +610,10 @@ def extract(egraph, roots, limits=Limits(), target=None):
                     ("search budget exhausted",),
                     ("Raise Limits.budget.",),
                 )
-            total = cost + choice.setup
+            if i in roots:
+                count = egraph[i].signature.cod.size * egraph[i].signature.dom.size
+                choice = replace(choice, checks=choice.checks + _step(2 * count, count, count))
+            total = cost + choice.setup + choice.checks
             if search.feasible(total):
                 agenda.append((rest, chosen | {i: choice}, total))
 
@@ -558,7 +635,11 @@ def extract(egraph, roots, limits=Limits(), target=None):
         {i: c.tree for i, c in choices.items() if c.tree},
         total.work,
         frozenset(i for i, n in uses.items() if n > 1),
-        {i: c.setup.work for i, c in choices.items()},
+        {i: (c.setup + c.checks).work for i, c in choices.items()},
         total.form,
         score,
+        {i: c.setup.work for i, c in choices.items()},
+        sum((c.checks.work for c in choices.values()), Work()),
+        check,
+        limits.working_dtype,
     )

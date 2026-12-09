@@ -1356,3 +1356,16 @@ def test_dense_root_psd_tolerance_tracks_spectral_scale(backend):
             assert answer.status == expected
             if expected == stx.Status.OK:
                 equal(answer.value, [0, np.sqrt(values[1])], rtol=2e-6)
+
+
+@pytest.mark.parametrize("code", (0, stx.Status.VIOLATED))
+def test_gaussian_normalizes_integer_result_mean(code):
+    with stx.use_backend("numpy"):
+        mean = stx.Result(np.array([1, 2]), code, stx.Diagnostics(origin="input mean"))
+        result = Gaussian.from_covariance(stx.identity(2), mean).mean(return_result=True)
+        assert result.value.dtype.kind == "f" and result.status == code
+        assert "input mean" in result.diagnostics.origin
+        if code:
+            assert np.isnan(result.value).all()
+        else:
+            np.testing.assert_array_equal(result.value, mean.value)

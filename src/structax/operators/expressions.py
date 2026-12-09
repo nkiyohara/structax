@@ -775,6 +775,10 @@ class Factored(Operator):
     _preserve_sharing: ClassVar[bool] = True
 
     @property
+    def _stored_statuses(self):
+        return (self.status,)
+
+    @property
     def ok(self) -> Array:
         """Whether the factorization succeeded."""
         return kernels.all(kernels.eq(self.status, 0))
@@ -862,6 +866,7 @@ def operators_in(value):
         if isinstance(value, Factored):
             yield from operators_in(value.original)
             return
+    if isinstance(value, Structured):
         for f in fields(value):
             if not f.metadata.get("static"):
                 yield from operators_in(getattr(value, f.name))

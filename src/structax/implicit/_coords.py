@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 from array_api_compat import is_torch_array
 
+from ..answers import Result
 from ..backends import canonical_dtype
 
 
@@ -138,8 +139,9 @@ def coordinate_solve(
     def flat_function(vector, *params):
         value = function(space.unpack(vector), *params)
         if residual:
-            packed = space.pack(value)
-            return vector - packed if fixed else packed
+            packed = space.pack(value.value if isinstance(value, Result) else value)
+            packed = vector - packed if fixed else packed
+            return replace(value, value=packed) if isinstance(value, Result) else packed
         return value
 
     flat_coefficient = None

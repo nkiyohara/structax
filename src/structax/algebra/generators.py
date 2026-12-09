@@ -130,3 +130,10 @@ class Factor(Structured):
         if isinstance(x, Operator):
             x = operator_entries(x).reshape(self.signature.cod.shape + self.signature.dom.shape)
         return x.conj() if self.conjugated else x
+
+
+@dataclass(frozen=True, eq=False)
+class _Coefficient(Factor):
+    """A scalar unit or zero retaining the field and device of an erased generator."""
+
+    _statuses: tuple = ()

@@ -75,8 +75,10 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     """The NumPy dtype of an array or dtype of any backend, read from its type alone.
     A random key has the dtype "key": a typed JAX key always, and any other array
     when it stands in a key's place."""
+    if isinstance(dtype, np.dtype) and not key:
+        return dtype
     value = dtype
-    if not isinstance(dtype, type):
+    if not isinstance(dtype, (type, np.dtype)):
         dtype = getattr(dtype, "dtype", dtype)
     if isinstance(dtype, str) and dtype == "key":
         return "key"

@@ -483,3 +483,27 @@ def test_builtin_function_identity_roundtrip(tmp_path, fn):
             np.testing.assert_allclose(stx.to_dense(restored), stx.to_dense(op))
         with pytest.raises(stx.Unsupported, match="Cannot checkpoint"):
             save_operator(stx.scalar_function(fn.name, lambda x: x)(a), path)
+
+
+def test_checkpoint_preserves_failed_typed_zero_and_loads_older_graph(tmp_path):
+    from structax.algebra import OpenHypergraph
+
+    path = tmp_path / "tensor.npz"
+    with use_backend("numpy"):
+        d = stx.diag(np.ones(2, dtype=np.complex64))
+        zero = 0 * OpenHypergraph.atom(stx.Factored(d, d, np.int32(stx.Status.NOT_CONVERGED)))
+        save_operator(zero, path)
+        result = stx.compute(load_operator(path, backend="numpy"), return_result=True)
+        assert result.status == stx.Status.NOT_CONVERGED
+        assert result.value.dtype == np.complex64 and np.isnan(result.value).all()
+
+        original = stx.einsum("i->i", np.ones(2, dtype=np.float32))
+        save_operator(original, path)
+        with np.load(path) as archive:
+            entries = dict(archive)
+        manifest = json.loads(entries["manifest"].tobytes())
+        del manifest["operator"]["record"][1]["_coefficients"]
+        entries["manifest"] = np.frombuffer(json.dumps(manifest).encode(), dtype=np.uint8)
+        np.savez(path, **entries)
+        restored = load_operator(path, backend="numpy")
+        np.testing.assert_array_equal(stx.compute(restored), stx.compute(original), strict=True)

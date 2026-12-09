@@ -12,6 +12,7 @@ from dataclasses import replace
 from operator import index
 from typing import Any
 
+import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
@@ -73,11 +74,11 @@ def jvp_hypergraph(
         if kind == "factor":
             factors = list(graph.factors)
             factors[i] = replace(slot, value=tangent, properties=frozenset())
-            terms.append(replace(graph, factors=tuple(factors)))
+            terms.append(replace(graph, factors=tuple(factors), properties=frozenset()))
         else:
             wires = list(graph.wires)
             wires[i] = replace(slot, weight=tangent)
-            terms.append(replace(graph, wires=tuple(wires)))
+            terms.append(replace(graph, wires=tuple(wires), properties=frozenset()))
     return tuple(terms)
 
 
@@ -109,7 +110,14 @@ def _open_hole(graph, key, slot):
         factors = factors[:i] + factors[i + 1 :]
     else:
         wires = wires[:i] + (Spider(slot.axis),) + wires[i + 1 :]
-    return OpenHypergraph(factors, wires, f.ports, graph.cod_ports + graph.dom_ports, graph.scalar)
+    return OpenHypergraph(
+        factors,
+        wires,
+        f.ports,
+        graph.cod_ports + graph.dom_ports,
+        graph.scalar,
+        _coefficients=graph._coefficients,
+    )
 
 
 def _attach(hole, seed, f):
@@ -150,6 +158,13 @@ def _project(graph, target):
         if w.weight is not None and _complex(w.weight):
             factors.append(_as_factor(w, i))
             wires[i] = Spider(w.axis)
+    scalar = graph.scalar
+    if isinstance(scalar, (complex, np.complexfloating)):
+        like = next(iter(array_leaves(target)), target)
+        xp = array_namespace(like)
+        coefficient = xp.asarray(scalar, device=getattr(like, "device", None))
+        factors.append(_tensor(coefficient, (), wires))
+        scalar = 1
     positions = [i for i, f in enumerate(factors) if _complex(f.value)]
     if not positions:
         return graph
@@ -169,7 +184,7 @@ def _project(graph, target):
             column = xp.stack((column, xp.stack((-s, r)) if following else -s))
         factors[i] = _tensor(column, previous + following + f.ports, wires)
         previous = following
-    return replace(graph, factors=tuple(factors), wires=tuple(wires))
+    return replace(graph, factors=tuple(factors), wires=tuple(wires), scalar=scalar)
 
 
 def _single(graph, seed, key, slot):
@@ -242,8 +257,18 @@ def _shared(graph, seed, keys, slots):
             result.append(conditional(_as_factor(w, i), branch, orientation))
             wires[i] = Spider(w.axis)
     cut = len(target.signature.cod)
+    coefficient = graph.scalar.conjugate() * seed.scalar
+    scalars = tuple(coefficient if flip else coefficient.conjugate() for flip in flips)
+    if all(s == scalars[0] for s in scalars):
+        coefficient = scalars[0]
+    else:
+        like = next(iter(array_leaves(target.value)), target.value)
+        xp = array_namespace(like)
+        weights = xp.asarray(scalars, device=getattr(like, "device", None))
+        result.append(_tensor(weights, (selector,), wires))
+        coefficient = 1
     total = OpenHypergraph(
-        tuple(result), tuple(wires), outputs[:cut], outputs[cut:], graph.scalar * seed.scalar, joins
+        tuple(result), tuple(wires), outputs[:cut], outputs[cut:], coefficient, joins
     )
     return _project(total, target.value)
 
@@ -313,7 +338,12 @@ def _alias_boundary(graph, f):
             factors.append(_tensor(identity, (w, ports[i]), wires))
     cut = len(f.signature.cod)
     return OpenHypergraph(
-        tuple(factors), tuple(wires), tuple(ports[:cut]), tuple(ports[cut:]), graph.scalar
+        tuple(factors),
+        tuple(wires),
+        tuple(ports[:cut]),
+        tuple(ports[cut:]),
+        graph.scalar,
+        _coefficients=graph._coefficients,
     )
 
 

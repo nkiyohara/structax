@@ -3,8 +3,12 @@
 from collections import Counter, defaultdict
 from itertools import chain
 
-from ..operators import same
-from .generators import Factor, Spider
+from .. import kernels
+from ..backends import canonical_dtype
+from ..fields import array_leaves
+from ..operators import Operator, operators_in, same
+from ..operators.helpers import promote_dtypes
+from .generators import Factor, Spider, _Coefficient
 from .space import Signature, Space
 from .topology import Partition, components
 
@@ -133,6 +137,29 @@ def _label_component(fs, ws, factors, wires, cod, dom):
     return search(f0, w0)
 
 
+def _coefficient(factors, weights=(), retained=(), *, zero=False):
+    values = [v for v in (*(f.value for f in factors), *weights) if hasattr(v, "dtype")]
+    dtype = promote_dtypes(
+        *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in values)
+    )
+    statuses = {id(code): code for op in operators_in(values) for code in op._stored_statuses}
+    for f in factors:
+        if isinstance(f, _Coefficient):
+            statuses.update((id(code), code) for code in f._statuses)
+    if dtype is None and not statuses:
+        return ()
+    if retained and not statuses:
+        remaining = [f.value for f in retained]
+        existing = promote_dtypes(
+            *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in remaining)
+        )
+        if existing is not None and promote_dtypes(dtype, existing) == existing:
+            return ()
+    like = next(iter(array_leaves(values)), None)
+    unit = (kernels.zeros if zero else kernels.ones)((), dtype=dtype or "real", like=like)
+    return (_Coefficient(unit, Signature(), (), _statuses=tuple(statuses.values())),)
+
+
 def canonicalize(factors, wires, cod, dom, joins, scalar):
     """Validate the incidence table, simplify it, and return canonical field values."""
     for w in chain(cod, dom, *(f.ports for f in factors), *joins):
@@ -146,15 +173,19 @@ def canonicalize(factors, wires, cod, dom, joins, scalar):
             raise ValueError("cannot fuse different typed axes")
     if scalar == 0 or any("zero" in f.properties for f in factors):
         boundary = tuple(Spider(wires[w].axis) for w in cod + dom)
-        return (), boundary, tuple(range(len(cod))), tuple(range(len(cod), len(boundary))), 0
+        units = _coefficient(factors, [w.weight for w in wires if w.weight is not None], zero=True)
+        return units, boundary, tuple(range(len(cod))), tuple(range(len(cod), len(boundary))), 0
 
     identities = [f for f in factors if "identity" in f.properties]
     joins = tuple(chain(joins, *(zip(f.cod_ports, f.dom_ports, strict=True) for f in identities)))
     factors = tuple(f for f in factors if "identity" not in f.properties)
+    factors += _coefficient(identities, retained=factors) if identities else ()
     factors, wires, cod, dom = _fuse(factors, wires, cod, dom, joins)
     while match := _cancellation(factors, wires, cod + dom):
         removed, consumed, joins = match
+        cancelled = tuple(factors[i] for i in removed)
         factors = tuple(f for i, f in enumerate(factors) if i not in removed)
+        factors += _coefficient(cancelled, retained=factors)
         # Each consumed index has already been summed by the isometry law.
         keep = [w for w in range(len(wires)) if w not in consumed]
         labels = {w: i for i, w in enumerate(keep)}
@@ -184,7 +215,7 @@ def canonicalize(factors, wires, cod, dom, joins, scalar):
                 wires = (*wires[:i], Spider(wire.axis), *wires[i + 1 :])
                 used.add(i)
     if scalar == 0:
-        return canonicalize((), wires, cod, dom, (), scalar)
+        return canonicalize(factors, wires, cod, dom, (), scalar)
     parts = [
         _label_component(c.factors, c.wires, factors, wires, cod, dom)
         for c in components(factors, len(wires), cod, dom)

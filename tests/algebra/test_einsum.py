@@ -127,9 +127,11 @@ def test_batch_sum_has_the_same_compound_bond():
     U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).batch_diagonal() for g in (U, V))
     batched = U @ V.T
     assert batched.cod_ports[0] == batched.dom_ports[0]
-    for axes in (0, 2, (0, 2)):
-        summed = tensor_sum(batched, axes)
-        assert direct.structural_key == summed.structural_key
+    for axis in (0, 2):
+        np.testing.assert_allclose(
+            evaluate_dense(tensor_sum(batched, axis)), evaluate_dense(batched).sum(axis)
+        )
+    assert direct.structural_key == tensor_sum(batched, (0, 2)).structural_key
     (bond,) = direct.connected_components().bonds
     assert bond.space == Space((b, r)) and len(bond.wires) == 2
     np.testing.assert_allclose(evaluate_dense(direct), np.einsum("bir,bjr->ij", u, v))

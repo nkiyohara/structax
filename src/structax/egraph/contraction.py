@@ -65,15 +65,19 @@ class _Value:
     diagonal: bool = False
     spokes: bool = False
     formation: _Cost | None = None
+    bound: _Cost | None = None
+    forward: _Cost | None = None
+    equation: bool = False
+    permutation: bool = False
 
 
 def _dense(m, n):
-    return _Value(_step(m * n, m, m * n + n), dense=True)
+    return _Value(_step(m * n, m, m * n + n), dense=True, bound=_step(4 * m * n, m * n, m * n))
 
 
 def _diagonal(n):
     step = _step(n, n, 2 * n)
-    return _Value(step, step, _step(n, 2, n), diagonal=True)
+    return _Value(step, step, _step(n, 2, n), diagonal=True, bound=_step(2 * n, n, n))
 
 
 def _atom_value(node):
@@ -186,7 +190,7 @@ def contraction_paths(
     """
     if isinstance(network, OpenHypergraph):
         g = EGraph()
-        atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network.factors]
+        atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network._generators]
         operands = tuple((a.signature, _atom_value(a)) for a in atoms)
         if form_limit is None and limits.form is None:
             form_limit = max(
@@ -197,7 +201,7 @@ def contraction_paths(
                     *(w.axis.size for w in network.wires if w.weight is not None),
                 ]
             )
-        network = _network_node(network, tuple(range(len(network.factors))), id)
+        network = _network_node(network, tuple(range(len(network._generators))), id)
     h = network
     axes = h.wire_axes
 

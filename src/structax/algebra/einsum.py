@@ -9,7 +9,6 @@ from ..operators import (
     Applied,
     Component,
     Diagonal,
-    Identity,
     Inverse,
     Kronecker,
     Operator,
@@ -18,7 +17,7 @@ from ..operators import (
     Sum,
 )
 from ..operators.base import tensor_view
-from .hypergraph import OpenHypergraph, axis_positions, diag, spider
+from .hypergraph import OpenHypergraph, axis_positions, diag
 from .space import Axis, Signature, Space
 from .topology import Partition
 
@@ -43,8 +42,6 @@ def tensor_signature(op):
 def _graph(x):
     if isinstance(x, OpenHypergraph):
         return x
-    if isinstance(x, Identity):
-        return spider(Axis(x.n))
     if isinstance(x, Diagonal):
         if x.properties:
             return OpenHypergraph.atom(x)
@@ -68,7 +65,7 @@ def as_operator(x, *, out_axes, in_axes) -> OpenHypergraph:
 
 
 def sum(operand, axis=None) -> OpenHypergraph:
-    """Sum free axes at codomain-first positions, closing shared batch wires."""
+    """Sum the specified boundary positions in codomain-first order."""
     return _graph(operand).sum(axis)
 
 
@@ -209,7 +206,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph
                 raise ValueError(f"repeated index {label!r} has different axis sizes in {term!r}")
             occurrences[label].append(offset + w)
         wires.extend(g.wires)
-        factors.extend(f.rewire(range(offset, len(wires))) for f in g.factors)
+        factors.extend(f.rewire(range(offset, len(wires))) for f in g._generators)
         scalar *= g.scalar
 
     rows, cols = _output(rhs if arrow else None, occurrences, out_axes, in_axes)

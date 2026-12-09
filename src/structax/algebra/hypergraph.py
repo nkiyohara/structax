@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import InitVar, dataclass, replace
+from dataclasses import InitVar, dataclass, field, replace
 from math import prod
 from numbers import Number
 from operator import index
@@ -18,7 +18,7 @@ from ..operators.base import tensor_view
 from ..operators.helpers import promote_dtypes, weight_dtype
 from .canonical import canonicalize
 from .evaluate import evaluate_dense, permute_action
-from .generators import Factor, Spider, operator_entries
+from .generators import Factor, Spider, _Coefficient, operator_entries
 from .norms import norm_bound
 from .space import Axis, Signature, Space, reshape_axes
 from .spokes import Spokes, normal_action, star_action, star_bound
@@ -51,11 +51,21 @@ class OpenHypergraph(Operator):
     scalar: Number = static(default=1)
     joins: InitVar[tuple[tuple[int, int], ...]] = ()
 
+    _coefficients: tuple[_Coefficient, ...] = field(default=(), kw_only=True, repr=False)
+
+    @property
+    def _stored_statuses(self):
+        return tuple(code for f in self._coefficients for code in f._statuses)
+
+    @property
+    def _generators(self):
+        return tuple(self.factors) + tuple(self._coefficients)
+
     def __post_init__(self, joins):
         if not isinstance(self.scalar, Number):
             raise TypeError("a static graph coefficient must be a number")
         blocks = canonicalize(
-            tuple(self.factors),
+            tuple(self._generators),
             tuple(self.wires),
             tuple(self.cod_ports),
             tuple(self.dom_ports),
@@ -65,6 +75,11 @@ class OpenHypergraph(Operator):
         for name, value in zip(
             ("factors", "wires", "cod_ports", "dom_ports", "scalar"), blocks, strict=True
         ):
+            if name == "factors":
+                object.__setattr__(
+                    self, "_coefficients", tuple(f for f in value if isinstance(f, _Coefficient))
+                )
+                value = tuple(f for f in value if not isinstance(f, _Coefficient))
             object.__setattr__(self, name, value)
 
     @classmethod
@@ -128,7 +143,7 @@ class OpenHypergraph(Operator):
         return promote_dtypes(
             *(
                 f.value.dtype if isinstance(f.value, Operator) else canonical_dtype(f.value)
-                for f in self.factors
+                for f in self._generators
             ),
             *(canonical_dtype(w.weight) for w in self.wires if w.weight is not None),
             weight_dtype(self.scalar),
@@ -235,7 +250,10 @@ class OpenHypergraph(Operator):
 
     def matvec(self, x):
         if self.permutation_axes is not None:
-            return permute_action(x, self.dom.shape, self.permutation_axes)
+            dtype = promote_dtypes(self.dtype, canonical_dtype(x))
+            return permute_action(
+                kernels.astype(x, dtype=dtype), self.dom.shape, self.permutation_axes
+            )
         if layout := self.spokes:
             dtype = promote_dtypes(self.dtype, canonical_dtype(x))
             return star_action(
@@ -257,7 +275,10 @@ class OpenHypergraph(Operator):
         offset = len(self.wires)
         labels = range(offset, offset + len(other.wires))
         return (
-            self.factors + tuple(f.rewire(labels) for f in other.factors),
+            self.factors
+            + tuple(f.rewire(labels) for f in other.factors)
+            + self._coefficients
+            + other._coefficients,
             self.wires + other.wires,
             tuple(labels[w] for w in other.cod_ports),
             tuple(labels[w] for w in other.dom_ports),
@@ -319,7 +340,7 @@ class OpenHypergraph(Operator):
 
     def adjoint(self):
         return OpenHypergraph(
-            tuple(replace(f, conjugated=not f.conjugated) for f in self.factors),
+            tuple(replace(f, conjugated=not f.conjugated) for f in self._generators),
             tuple(w.conj() for w in self.wires),
             self.dom_ports,
             self.cod_ports,
@@ -334,10 +355,8 @@ class OpenHypergraph(Operator):
         positions = axis_positions(axis, len(ports))
         if len(set(positions)) != len(positions):
             raise ValueError("reduction requires distinct axis positions")
-        selected = {ports[i] for i in positions}
-        shared = selected.intersection(self.cod_ports, self.dom_ports) if len(ports) > 2 else set()
         rows, cols = (
-            tuple(w for i, w in enumerate(side, start) if i not in positions and w not in shared)
+            tuple(w for i, w in enumerate(side, start) if i not in positions)
             for side, start in ((self.cod_ports, 0), (self.dom_ports, len(self.cod_ports)))
         )
         if not self.dom_ports and len(rows) == 2 and positions:
@@ -405,7 +424,22 @@ class OpenHypergraph(Operator):
 
     def trace(self):
         if self.cod != self.dom:
-            raise ValueError("trace requires an endomorphism")
+            if self.cod.size != self.dom.size:
+                raise ValueError("trace requires a square matrix")
+            if self.permutation_axes is not None:
+                n = self.dom.size
+                indices = (
+                    np.arange(n).reshape(self.dom.shape).transpose(self.permutation_axes).ravel()
+                )
+                return OpenHypergraph(
+                    (),
+                    (),
+                    (),
+                    (),
+                    int(np.count_nonzero(indices == np.arange(n))),
+                    _coefficients=self._coefficients,
+                )
+            return self.reshape(self.shape).trace()
         return self.partial_trace(range(len(self.cod)))
 
     def hadamard(self, other):

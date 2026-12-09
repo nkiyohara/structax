@@ -22,7 +22,7 @@ def fixture():
 
 def queries(u, v, d, y):
     covariance = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
-    return stx.solve(covariance, y), stx.logdet(covariance)
+    return stx.solve(covariance, y), stx.logabsdet(covariance)
 
 
 def reference(u, v, d, y, xp=np):
@@ -133,7 +133,7 @@ def test_tucker_inverse_and_kron_solve():
     u, v = rng.normal(size=(2, 2)), rng.normal(size=(3, 2))
     core = rng.normal(size=(2, 2, 2))
     with stx.use_backend("numpy"):
-        k1, k2 = stx.dense(a), stx.dense(b)
+        k1, k2 = stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
         t = stx.einsum("abc,ia,jb->ijc", core, u, v)
         inverse = stx.inv(stx.kron(k1, k2))
         z = stx.einsum("ijab,abc->ijc", inverse, t)
@@ -204,3 +204,124 @@ def test_gaussian():
         draw = prior.sample(73, count=3, return_result=True)
         assert draw.value.shape == (len(y), 3)
         checked(draw, prior.sample(73, count=3))
+
+
+@pytest.mark.parametrize("check", [True, False])
+@pytest.mark.parametrize("code", list(stx.Status))
+def test_stored_factor_status_survives_extraction_and_cancellation(check, code):
+    from structax.algebra import OpenHypergraph
+
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([2.0, 3.0]))
+        factor = stx.Factored(d, d, np.int32(code))
+        g = OpenHypergraph.atom(factor)
+        iso = OpenHypergraph.atom(
+            stx.Factored(stx.identity(2), stx.identity(2), np.int32(code)), properties=("isometry",)
+        )
+        rhs = np.ones(2)
+        for query, expected in (
+            (g @ rhs, [2, 3]),
+            (stx.matrix((g + g) - (g + g)), np.zeros((2, 2))),
+            (0 * g, np.zeros((2, 2))),
+            (iso.H @ iso, np.eye(2)),
+            (stx.solve(g, rhs), [0.5, 1 / 3]),
+        ):
+            result = stx.compute(query, check=check, return_result=True)
+            assert result.status == code
+            if code == stx.Status.OK:
+                np.testing.assert_allclose(result.value, expected)
+            else:
+                assert np.isnan(result.value).all()
+        columns, sibling = stx.compute(
+            (g @ np.ones((2, 3)), stx.trace(d)), check=check, return_result=True
+        )
+        np.testing.assert_array_equal(columns.status, np.full(3, code))
+        if code:
+            assert np.isnan(columns.value).all()
+        assert sibling.ok and sibling.value == 5
+
+
+@pytest.mark.parametrize(
+    "a", [np.diag([-1.0, -2.0]), np.diag([-1.0, -2.0, 3.0]), np.array([[1.0, 2.0], [0.0, 1.0]])]
+)
+def test_logdet_requires_positive_definiteness_even_if_determinant_is_positive(a):
+    with stx.use_backend("numpy"):
+        g = stx.einsum("ij->ij", a)
+        for check in (False, True):
+            result = stx.compute(stx.logdet(g), check=check, return_result=True)
+            assert result.status == stx.Status.VIOLATED and np.isnan(result.value)
+        np.testing.assert_allclose(stx.compute(stx.slogdet(g)), np.linalg.slogdet(a))
+
+
+def test_logdet_pd_kronecker_product_of_negative_factors():
+    with stx.use_backend("numpy"):
+        a, b = -np.diag([2.0, 3.0]), -np.diag([4.0, 1.0])
+        g = stx.einsum("ia,jb->ij|ab", a, b)
+        for op in (g, stx.assume(g, stx.positive_definite)):
+            checked(
+                stx.compute(stx.logdet(op), limits=stx.Limits(form=16), return_result=True),
+                np.linalg.slogdet(np.kron(a, b))[1],
+            )
+
+
+def test_logdet_of_pd_low_rank_update():
+    u, _, d, _ = fixture()
+    with stx.use_backend("numpy"):
+        cov = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, u)
+        op = stx.assume(cov, stx.positive_definite)
+        checked(
+            stx.compute(stx.logdet(op), limits=stx.Limits(form=16), return_result=True),
+            np.linalg.slogdet(np.diag(d) + np.einsum("bir,bjr->ij", u, u))[1],
+        )
+
+
+def test_shared_spider_reduces_only_requested_boundary_positions():
+    from itertools import combinations
+
+    from structax.algebra import Axis, spider
+
+    with stx.use_backend("numpy"):
+        g = spider(Axis(2), outputs=2, inputs=1, weight=np.array([2.0, 3.0]))
+        entries = stx.compute(g)
+        for size in range(4):
+            for positions in combinations(range(3), size):
+                np.testing.assert_array_equal(stx.compute(g.sum(positions)), entries.sum(positions))
+                np.testing.assert_allclose(stx.compute(g.mean(positions)), entries.mean(positions))
+
+
+@pytest.mark.parametrize("permutation", (False, True))
+def test_square_queries_on_differently_factored_boundaries(permutation):
+    from scipy.linalg import expm
+
+    with stx.use_backend("numpy"):
+        if permutation:
+            op = stx.axis_permutation((2, 3), (1, 0))
+            matrix = np.eye(6).reshape(2, 3, 6).transpose(1, 0, 2).reshape(6, 6)
+        else:
+            matrix = np.diag(np.arange(1.0, 7.0)) + np.diag(np.arange(1.0, 6.0), 1)
+            op = stx.as_operator(matrix.reshape(2, 3, 6), out_axes=(0, 1), in_axes=(2,))
+        np.testing.assert_allclose(stx.compute(stx.trace(op)), matrix.trace())
+        for offset in (-1, 0, 1):
+            np.testing.assert_allclose(
+                stx.compute(stx.diagonal(op, offset)), matrix.diagonal(offset)
+            )
+        ev = stx.compute(stx.eigvals(op))
+        np.testing.assert_allclose(
+            np.sort_complex(ev.round(8)),
+            np.sort_complex(np.linalg.eigvals(matrix).round(8)),
+            atol=1e-8,
+        )
+        rhs = np.arange(6.0)
+        np.testing.assert_allclose(stx.compute(stx.solve(op, rhs)), np.linalg.solve(matrix, rhs))
+        np.testing.assert_allclose(
+            stx.compute(stx.inv(op)).reshape(6, 6), np.linalg.inv(matrix), atol=1e-12
+        )
+        np.testing.assert_allclose(stx.compute(stx.exp(op)).reshape(6, 6), expm(matrix), atol=1e-10)
+
+
+def test_hermitian_graph_spectrum_gradient_is_trace_gradient():
+    def trace(a):
+        op = stx.assume(stx.einsum("ij->ij", a), stx.hermitian)
+        return jnp.real(stx.compute(stx.eigvals(op))).sum()
+
+    np.testing.assert_allclose(jax.jit(jax.grad(trace))(jnp.diag(jnp.array([2.0, 3.0]))), np.eye(2))

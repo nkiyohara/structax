@@ -181,3 +181,66 @@ def test_values_preserves_nested_containers_and_static_fields():
     assert isinstance(record, Record) and record.label == "model"
     assert isinstance(record.entries, pair)
     assert np.isnan(record.entries.first[0]) and np.isnan(record.entries.second["x"])
+
+
+def test_bound_computed_method_and_inspection():
+    eqx = pytest.importorskip("equinox")
+
+    class Model(eqx.Module):
+        diagonal: jax.Array
+
+        @stx.compute
+        def f(self, x):
+            return stx.diag(self.diagonal) @ x
+
+    model, x = Model(jnp.array([2.0, 4.0])), jnp.ones(2)
+    np.testing.assert_allclose(model.f(x), [2, 4])
+    np.testing.assert_allclose(model.f.result(x).unwrap(), [2, 4])
+    plan = model.f.plan(x)
+    assert model.f.explain(x) == plan.explain() and model.f.cost(x) == plan.cost()
+
+
+def test_values_preserves_aliases_and_result_free_subtrees():
+    untouched = {"arrays": [np.arange(2)]}
+    result = stx.Result(untouched, 0, stx.Diagnostics())
+    nested = [result]
+    a, b, c, d = values((result, result, nested, nested))
+    assert a is b is untouched and c is d and c[0] is a
+    assert values(untouched) is untouched
+    operator = stx.diag(np.arange(2.0))
+    r = stx.Result(operator, 0, stx.Diagnostics())
+    a, b = values((r, r))
+    assert a is b is operator
+
+
+def test_torch_compile_contraction_and_fixed_plan():
+    torch = pytest.importorskip("torch")
+
+    @stx.compute
+    def multiply(x, y):
+        return stx.einsum("ij,j->i", x, y)
+
+    x = torch.arange(6.0, requires_grad=True).reshape(2, 3)
+    y = torch.tensor([1.0, 2.0, 3.0])
+    expected = x @ y
+    for actual in (
+        torch.compile(multiply, backend="eager")(x, y),
+        multiply.plan(x, y).compile(backend="eager")(multiply.queries(x, y)),
+    ):
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), x)[0], y.expand_as(x))
+
+
+def test_raw_exact_failure_reports_numerical_error():
+    @stx.compute
+    def counts(a):
+        return stx.inertia(stx.dense(a, stx.hermitian))
+
+    with stx.use_backend("numpy"):
+        a = np.diag([np.nan, 1.0])
+        assert counts.result(a).status == stx.Status.UNRESOLVED
+        with pytest.raises(stx.NumericalError) as err:
+            counts(a)
+        assert err.value.status == stx.Status.UNRESOLVED
+        x = np.array([2**62 + 3, 0], dtype=np.int64)
+        np.testing.assert_array_equal(stx.compute(stx.einsum("i->i", x)), x, strict=True)

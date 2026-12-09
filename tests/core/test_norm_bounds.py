@@ -183,3 +183,12 @@ def test_long_half_precision_columns(backend):
     bound = np.asarray(cp_unfold((column, factor), row_modes=0).norm_bound())
     assert bound.dtype == np.float16
     assert bound == 512
+
+
+def test_static_bound_recurses_through_hypergraph_generators():
+    from structax.algebra import OpenHypergraph
+    from structax.operators.base import bounded
+
+    with stx.use_backend("numpy"):
+        op = OpenHypergraph.atom(stx.inv(stx.dense(np.eye(2))))
+        assert not bounded(op) and op.norm_bound() is None

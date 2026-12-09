@@ -10,20 +10,31 @@ import numpy as np
 
 from .. import kernels
 from ..algebra import OpenHypergraph
-from ..answers import values
 from ..backends import by_name
 from ..egraph import EGraph, ExtractedPlan, execute, extract, saturate
 from ..egraph.lower import query_node
-from ..errors import Unsupported
+from ..errors import PlanningError, Unsupported
 from ..fields import Structured, dataclass_fields, map_container, map_leaves, map_nodes
 from ..kernels.cost import Cost, Work
+from ..kernels.declare import resolve_dtype
 from ..limits import Limits
 from ..operators import Dense, Factored, Operator
 from ..planner.structure import Slot, Structure, join, slots, split
 from ..properties import hermitian, implied
-from ..queries import Apply, Diag, Eigvals, LogAbsDet, Matrix, Query, Sample, SLogDet, entry_dtype
+from ..queries import (
+    Apply,
+    Diag,
+    Eigvals,
+    LogAbsDet,
+    Matrix,
+    Query,
+    Sample,
+    SLogDet,
+    entry_dtype,
+    promoted_working_dtype,
+)
 from ..rules.schur_values import magnitude_order
-from .plan import Plan, _compile
+from .plan import Plan, _compile, _raw_value
 from .registry import default_rules
 
 
@@ -130,10 +141,10 @@ class RelationalPlan(Plan):
 
         def answer(q):
             native, i = next(routes)
-            return _answer(q, results[i]) if native else legacy[i]
+            result = _answer(q, results[i]) if native else legacy[i]
+            return result if return_result else _raw_value(result)
 
-        tree = _map_roots(queries, answer)
-        return tree if return_result else values(tree)
+        return _map_roots(queries, answer)
 
     def explain(self, *, brief=False, derivative=None):
         if derivative is not None:
@@ -150,13 +161,18 @@ class RelationalPlan(Plan):
             raise Unsupported("Derivative costs are unavailable for relational plans")
         roots = set(self._program.roots)
         setup = sum(
-            (work for i, work in self._program.local_work.items() if i not in roots), Work()
+            (work for i, work in self._program._numerical_work.items() if i not in roots), Work()
         )
-        queries = {f"%{i}": self._program.local_work[i] for i in self._program.roots}
+        queries = {f"%{i}": self._program._numerical_work[i] for i in self._program.roots}
         if self.query_stage:
             stage = self.query_stage.plan.cost(paths=paths)
-            return Cost(setup + stage.factor, queries | stage.queries, stage.checks, stage.sizes)
-        return Cost(setup, queries, Work(), {})
+            return Cost(
+                setup + stage.factor,
+                queries | stage.queries,
+                stage.checks + self._program._check_work,
+                stage.sizes,
+            )
+        return Cost(setup, queries, self._program._check_work, {})
 
 
 def named_sizes(queries, names):
@@ -198,9 +214,35 @@ def relational_plan(structure, rules, limits, check, default_dtype):
     graph = EGraph(storage_key=storage_key)
     roots, routes, legacy = [], [], []
     bound = slots(structure)
+    if limits.working_dtype is not None and structure.backend == "jax":
+        import jax
+
+        if not jax.config.x64_enabled and any(
+            promoted_working_dtype(dtype, limits.working_dtype).name in ("float64", "complex128")
+            for dtype in (
+                default_dtype,
+                *(s.dtype for s in bound if getattr(s.dtype, "kind", None) in ("f", "c")),
+            )
+        ):
+            raise PlanningError(
+                "plan",
+                "working_dtype",
+                ("requested working precision requires jax_enable_x64",),
+                ("enable jax_enable_x64 before planning",),
+            )
     contractions = {}
 
-    def append(root):
+    output_dtypes = {}
+
+    def append(root, query):
+        if isinstance(query, Operator):
+            dtype = entry_dtype(query)
+        elif isinstance(query, (LogAbsDet, SLogDet)):
+            # Both roots use the signed determinant's packed (phase, magnitude) tensor.
+            dtype = SLogDet(operator=query.operator).result(frozenset())[0][1]
+        else:
+            dtype = query.result(implied(query.operator.properties))[1]
+        output_dtypes[len(roots)] = resolve_dtype(dtype, (), default_dtype)
         index = len(roots)
         roots.append(root)
         return index
@@ -210,7 +252,7 @@ def relational_plan(structure, rules, limits, check, default_dtype):
             return op
         root = query_node(graph, op)
         if root not in contractions:
-            contractions[root] = append(root), op.shape
+            contractions[root] = append(root, op), op.shape
         # Factored propagates the contraction's status through existing query kernels.
         index = len(bound) + 2 * list(contractions).index(root)
         value = Dense(Slot(index, op.shape, entry_dtype(op)), properties=op.properties)
@@ -221,7 +263,7 @@ def relational_plan(structure, rules, limits, check, default_dtype):
     def lower(q):
         if isinstance(q, Operator) or (contains_contraction(q) and rules == default_rules):
             try:
-                routes.append((True, append(query_node(graph, q))))
+                routes.append((True, append(query_node(graph, q), q)))
                 return
             except Unsupported:
                 if isinstance(q, Operator):
@@ -244,7 +286,8 @@ def relational_plan(structure, rules, limits, check, default_dtype):
         extraction_limits = replace(limits, form=allowance)
     else:
         extraction_limits = limits
-    program = extract(graph, roots, extraction_limits, target=limits.target)
+    program = extract(graph, roots, extraction_limits, target=limits.target, check=check)
+    program._output_dtypes.update((program.roots[i], dtype) for i, dtype in output_dtypes.items())
     stage = None
     if legacy:
         inputs = {}

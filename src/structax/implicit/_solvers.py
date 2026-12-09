@@ -172,9 +172,10 @@ class _Point(NamedTuple):
     x: jax.Array
     residual: jax.Array
     norm: jax.Array
+    status: jax.Array
 
     def finite(self):
-        return jnp.all(jnp.isfinite(self.x)) & jnp.isfinite(self.norm)
+        return (self.status == 0) & jnp.all(jnp.isfinite(self.x)) & jnp.isfinite(self.norm)
 
 
 def _backtrack(evaluate, point, direction, atol):
@@ -210,6 +211,7 @@ def _newton(evaluate, step, x0, atol, max_iterations):
                 evaluate, point, direction.value.astype(x0.dtype), atol
             )
             status = jnp.where(accepted, Status.OK, Status.NOT_CONVERGED).astype(jnp.int32)
+            status = jnp.where(candidate.status != 0, candidate.status, status)
             next_point = jax.tree.map(
                 lambda new, old: jnp.where(accepted, new, old), candidate, point
             )
@@ -220,6 +222,7 @@ def _newton(evaluate, step, x0, atol, max_iterations):
 
     point = evaluate(x0)
     status = jnp.where(point.finite(), jnp.int32(Status.OK), jnp.int32(Status.UNRESOLVED))
+    status = jnp.where(point.status != 0, point.status, status)
     state = point, jnp.int32(0), status
     point, iterations, status = (
         jax.lax.while_loop(more, advance, state) if max_iterations else state
@@ -249,8 +252,11 @@ def _torch_newton(evaluate, step, x, atol, max_iterations):
     if not x.isfinite().all():
         return x, Status.UNRESOLVED, 0, x.real.new_full((), float("nan"))
 
-    residual = evaluate(x)
+    result = evaluate(x)
+    residual = result.value if isinstance(result, Result) else result
     norm = _norm(residual)
+    if isinstance(result, Result) and not result.ok:
+        return x, int(result.status), 0, norm
     if not norm.isfinite():
         return x, Status.UNRESOLVED, 0, norm
 
@@ -266,14 +272,18 @@ def _torch_newton(evaluate, step, x, atol, max_iterations):
         for _ in range(20):
             candidate = x + scale * delta
             if candidate.isfinite().all():
-                trial = evaluate(candidate)
+                result = evaluate(candidate)
+                trial = result.value if isinstance(result, Result) else result
                 trial_norm = _norm(trial)
                 target = (1 - 1e-4 * scale) * norm
-                if trial_norm.isfinite() and (trial_norm <= atol or trial_norm < target):
+                ok = not isinstance(result, Result) or result.ok
+                if ok and trial_norm.isfinite() and (trial_norm <= atol or trial_norm < target):
                     x, residual, norm = candidate, trial, trial_norm
                     break
             scale /= 2
         else:
+            if isinstance(result, Result) and not result.ok:
+                return x, int(result.status), iterations, norm
             break
 
     status = Status.OK if norm <= atol else Status.NOT_CONVERGED
@@ -308,8 +318,9 @@ def _torch_root(
     backend = by_name("torch")
     restore, arrays = split_args(args)
 
-    def evaluate(x, params):
-        f = residual(x, *restore(params))
+    def evaluate(x, params, *, checked=False):
+        result = residual(x, *restore(params))
+        f = result.value if isinstance(result, Result) else result
         if (
             not is_torch_array(f)
             or f.shape != x.shape
@@ -320,17 +331,14 @@ def _torch_root(
             raise TypeError(
                 "residual must return an inexact tensor with the shape, field and device of x0"
             )
-        return f
+        return result if checked else f
 
     if coefficient is None:
-        if all(is_torch_array(p) for p in args):
-            operator_at = partial(_root_jacobian, residual)
-        else:
 
-            def flat_function(x, *params):
-                return residual(x, *restore(params))
+        def flat_function(x, *params):
+            return evaluate(x, params)
 
-            operator_at = partial(_root_jacobian, flat_function)
+        operator_at = partial(_root_jacobian, flat_function)
     else:
 
         def operator_at(x, *params):
@@ -348,7 +356,7 @@ def _torch_root(
         with torch.no_grad():
             if primal_solver is None:
                 x, status, iterations, norm = (iteration or _torch_newton)(
-                    lambda x: evaluate(x, params),
+                    lambda x: evaluate(x, params, checked=iteration is None),
                     lambda x, rhs: solve(operator_at(x, *params), rhs),
                     initial,
                     atol,
@@ -488,7 +496,11 @@ def _vector_root(
     if x0.ndim != 1 or not jnp.issubdtype(x0.dtype, jnp.inexact):
         raise TypeError("x0 must be a one-dimensional inexact array")
 
-    spec = jax.eval_shape(residual, x0, *args)
+    def residual_value(x, *params):
+        result = residual(x, *params)
+        return result.value if isinstance(result, Result) else result
+
+    spec = jax.eval_shape(residual_value, x0, *args)
     if (
         not isinstance(spec, jax.ShapeDtypeStruct)
         or spec.shape != x0.shape
@@ -499,7 +511,7 @@ def _vector_root(
 
     backend = by_name("jax")
     if jacobian is None:
-        jacobian = _operator_at(_root_jacobian, residual, args)
+        jacobian = _operator_at(_root_jacobian, residual_value, args)
 
     def solve(operator, rhs, selected=method):
         return compute(
@@ -511,8 +523,10 @@ def _vector_root(
 
     def primal(initial, params):
         def evaluate(x):
-            f = residual(x, *params)
-            return _Point(x, f, _norm(f))
+            result = residual(x, *params)
+            f = result.value if isinstance(result, Result) else result
+            code = jnp.int32(result.status if isinstance(result, Result) else 0)
+            return _Point(x, f, _norm(f), code)
 
         if primal_solver is None:
             x, status, iterations, norm = (iteration or _newton)(
@@ -535,7 +549,7 @@ def _vector_root(
         x, status, _, _, saved = result
 
         def differentiate():
-            _, df = jax.jvp(lambda p: residual(x, *p), (params,), (dparams,))
+            _, df = jax.jvp(lambda p: residual_value(x, *p), (params,), (dparams,))
             return solve(saved.operator, -df, derivative_method).value.astype(x.dtype)
 
         dx = jax.lax.cond(status == Status.OK, differentiate, lambda: jnp.full_like(x, jnp.nan))
@@ -554,7 +568,7 @@ def _vector_root(
             return jax.lax.cond(
                 dual.ok,
                 lambda: backend.vjp(
-                    lambda p: residual(x, *p), params, -dual.value.astype(spec.dtype)
+                    lambda p: residual_value(x, *p), params, -dual.value.astype(spec.dtype)
                 ),
                 failed,
             )
@@ -832,14 +846,14 @@ def _vector_minimize(
 
     def residual(z, params, operator, target):
         x, multiplier = z[:n], z[n:]
-        primal_action = compute(apply(operator, x), limits=limits, rules=rules)
-        dual_action = compute(apply(operator.H, multiplier), limits=limits, rules=rules)
-        return xp.concat(
-            (
-                gradient(x, *params) + dual_action,
-                primal_action - target,
-            )
+        primal, dual = compute(
+            (apply(operator, x), apply(operator.H, multiplier)),
+            limits=limits,
+            rules=rules,
+            return_result=True,
         )
+        value = xp.concat((gradient(x, *params) + dual.value, primal.value - target))
+        return Result(value, xp.maximum(primal.status, dual.status), Diagnostics())
 
     def kkt(z, params, operator, target):
         return assume(

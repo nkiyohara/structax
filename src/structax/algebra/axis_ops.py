@@ -10,7 +10,7 @@ import numpy as np
 from .. import kernels
 from ..backends import backend_of, canonical_dtype, use_backend
 from ..fields import array_leaves
-from ..operators import banded, block_diag, identity, select
+from ..operators import Selection, banded, block_diag, identity
 from ..operators.builders import permutation_from_bijection
 from ..properties import assume, hermitian, isometry, symmetric, unitary
 from .hypergraph import OpenHypergraph, axis_positions, spider
@@ -21,8 +21,9 @@ from .space import Axis, Signature, Space
 def _apply_axis(g, axis, make, *args):
     # Expose the selected index as the domain of the small map. The other
     # indices travel as RHS columns, with their original order restored below.
-    with use_backend(backend_of(*array_leaves(g)).name):
-        op = make(g.signature.axes[axis].size, *args)
+    arrays = array_leaves(g)
+    with use_backend(backend_of(*arrays).name):
+        op = make(g.signature.axes[axis].size, *args, like=next(iter(arrays), None))
     if op.dtype is None and isinstance(g.dtype, np.dtype):
         op = op.astype(g.dtype)
     axes = g.signature.axes
@@ -47,9 +48,13 @@ def _vector_map(a, axis, make, dtype=None):
     return _apply_axis(g, i, make, g.dtype)
 
 
-def _flip(n):
+def _indices(n, like):
+    return kernels.arange(n=n) if like is None else kernels.arange(like, n=n)
+
+
+def _flip(n, *, like=None):
     return assume(
-        permutation_from_bijection(kernels.flip(kernels.arange(n=n))), hermitian, symmetric, unitary
+        permutation_from_bijection(kernels.flip(_indices(n, like))), hermitian, symmetric, unitary
     )
 
 
@@ -64,8 +69,8 @@ def flip(n_or_a, axis=None):
     return g
 
 
-def _roll(n, shift):
-    indices = kernels.arange(n=n)
+def _roll(n, shift, *, like=None):
+    indices = _indices(n, like)
     if n:
         indices = (indices - shift % n) % n
     return assume(permutation_from_bijection(indices), unitary)
@@ -93,11 +98,16 @@ def roll(n_or_a, shift, axis=None):
     return g
 
 
-def _pad(n, width):
+def _interval(start, stop, n, like):
+    indices = _indices(stop - start, like) + start
+    return Selection(indices, n, distinct=True, interval=(start, stop))
+
+
+def _pad(n, width, *, like=None):
     left, right = map(index, width)
     if min(left, right) < 0:
         raise ValueError("pad widths must be nonnegative")
-    return assume(select(range(left, left + n), left + n + right).H, isometry)
+    return assume(_interval(left, left + n, left + n + right, like).H, isometry)
 
 
 def pad(n_or_a, pad_width, axis=None):
@@ -151,13 +161,15 @@ def stack(operators, axis=0):
     return concatenate((expand_dims(a, axis) for a in operators), axis)
 
 
-def _difference(n, dtype, order):
+def _difference(n, dtype, order, *, like=None):
     if dtype is not None and dtype not in ("real", "complex"):
         dtype = canonical_dtype(dtype)
     if order == 0:
         return identity(n, dtype=dtype)
+    if dtype == np.dtype(bool):
+        raise TypeError("Boolean diff requires XOR, which is not a linear difference stencil")
     if order >= n:
-        empty = select(range(0), n)
+        empty = _interval(0, 0, n, like)
         return empty.astype(dtype) if isinstance(dtype, np.dtype) else empty
     dtype = dtype if dtype is not None else "real"
     bands = []
@@ -168,12 +180,12 @@ def _difference(n, dtype, order):
         if isinstance(dtype, np.dtype) and dtype.kind in "iu":
             bounds = np.iinfo(dtype)
             coefficient = (coefficient - int(bounds.min)) % (1 << bounds.bits) + int(bounds.min)
-        bands.append(kernels.ones((n - i,), dtype=dtype) * coefficient)
-    return select(range(n - order), n) @ banded(bands, range(order + 1))
+        bands.append(kernels.ones((n - i,), dtype=dtype, like=like) * coefficient)
+    return _interval(0, n - order, n, like) @ banded(bands, range(order + 1))
 
 
 def diff(n_or_a, order=1, *, axis=-1, dtype=None):
-    """Forward differences with a binomial stencil, cropped to the valid rows."""
+    """Forward linear differences on numeric arrays. Boolean XOR differences are unsupported."""
     order = index(order)
     if order < 0:
         raise ValueError("difference order must be nonnegative")
@@ -188,4 +200,6 @@ def cumsum(n_or_a, *, axis=-1, dtype=None):
         g, axis = g.reshape((-1,)), 0
     if dtype is None:
         dtype = g.accumulation_dtype()
-    return _vector_map(g, axis, lambda n, dt: cumsum(n, dtype=dt), dtype)
+    return _vector_map(
+        g, axis, lambda n, dt, like: cumsum.dispatch(Integral)(n, dtype=dt, like=like), dtype
+    )

@@ -9,8 +9,8 @@ from .. import kernels
 
 def evaluate_dense(graph):
     """Return the tensor in codomain-then-domain order, including repeated free legs."""
-    arrays = [factor.entries() for factor in graph.factors]
-    operands = [factor.ports for factor in graph.factors]
+    arrays = [factor.entries() for factor in graph._generators]
+    operands = [factor.ports for factor in graph._generators]
     for w, wire in enumerate(graph.wires):
         if wire.weight is not None:
             arrays.append(wire.entries())

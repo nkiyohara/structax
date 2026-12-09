@@ -9,7 +9,7 @@ from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, check, guard
 from ..ir.program import column_loops
 from ..ir.trace import current
-from ..operators import Factored, Stack, coefficient, operators_in
+from ..operators import Stack, coefficient, operators_in
 from ..queries import Apply, Joint, LeastSquares, Norm, promoted_working_dtype
 from ..rules import infer, shapes
 from ..rules.core import Rule
@@ -318,7 +318,7 @@ class Fragments:
             query = make_query(goal, actuals)
             statuses = tuple(
                 dict.fromkeys(
-                    op.status for op in operators_in(query.operator) if isinstance(op, Factored)
+                    code for op in operators_in(query.operator) for code in op._stored_statuses
                 )
             )
             if statuses:

@@ -332,7 +332,7 @@ def checked_psd_diagonal(values, properties):
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
 
 
-def coalesce_terms(weights, terms, equal):
+def coalesce_terms(weights, terms, equal, keep_zero=None):
     """Combine structurally equal terms, dropping only literal scalar zeros."""
     combined, unique = [], []
     for weight, term in zip(weights, terms, strict=True):
@@ -347,5 +347,6 @@ def coalesce_terms(weights, terms, equal):
         (weight, term)
         for weight, term in zip(combined, unique, strict=True)
         if not (type(weight) in (int, float, complex) and weight == 0)
+        or (keep_zero is not None and keep_zero(term))
     ]
     return tuple(zip(*retained, strict=True)) if retained else ((), ())

@@ -168,3 +168,72 @@ def test_builder_gradient():
 
     x = jnp.arange(4.0, dtype=jnp.float32)
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(x), [8, 6, 4, 2])
+
+
+@pytest.mark.parametrize("backend", ("numpy", "torch"))
+def test_boolean_identity_constants_and_difference(backend):
+    xp = np if backend == "numpy" else pytest.importorskip("torch")
+    with stx.use_backend(backend):
+        x = xp.asarray([True, True, False, True])
+        for query, expected in (
+            (stx.einsum("i->i", x), x),
+            (stx.zeros_like(x), xp.zeros_like(x)),
+            (stx.ones_like(x), xp.ones_like(x)),
+            (0 * stx.einsum("i->i", x), xp.zeros_like(x)),
+        ):
+            value = stx.compute(query)
+            assert value.dtype == x.dtype
+            np.testing.assert_array_equal(value, expected)
+        with pytest.raises(TypeError, match="Boolean"):
+            stx.diff(x)
+
+
+def test_typed_identity_zero_and_isometry_cancellation():
+    from structax.algebra import Axis, OpenHypergraph, Signature, Space
+
+    with stx.use_backend("numpy"):
+        for dtype in (np.complex64, np.float32, np.int32):
+            eye = stx.einsum("ij->ij", stx.identity(2, dtype=dtype))
+            np.testing.assert_array_equal(stx.compute(eye), np.eye(2, dtype=dtype), strict=True)
+        dtype = np.complex64
+        signature = Signature(Space((Axis(2),)), Space((Axis(3),)))
+        q = OpenHypergraph.atom(np.eye(3, 2, dtype=dtype), signature, properties=("isometry",))
+        cancelled = q.H @ q
+        zero = 0 * stx.einsum("i->i", np.empty(0, dtype=np.float32))
+        for graphs in ((cancelled, zero), (zero, cancelled)):
+            results = stx.compute(graphs)
+            assert [v.dtype for v in results] == [g.dtype for g in graphs]
+        np.testing.assert_array_equal(stx.compute(cancelled), np.eye(2, dtype=dtype), strict=True)
+        np.testing.assert_array_equal(stx.compute(zero), np.empty(0, np.float32), strict=True)
+
+
+def test_axis_buffers_on_second_jax_cpu_device():
+    import os
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    script = dedent("""
+        import jax
+        import numpy as np
+        import structax as stx
+        from structax.fields import array_leaves
+
+        device = jax.devices("cpu")[1]
+        x = jax.device_put(np.array([1., 3., 7.], np.float32), device)
+        matrix = jax.device_put(np.eye(2, dtype=np.complex64), device)
+        q = stx.einsum("ij->ij", stx.orthonormal(matrix))
+        for graph, expected in (
+            (q.H @ q, np.eye(2)), (stx.flip(x), [7, 3, 1]), (stx.roll(x, 1), [7, 1, 3]),
+            (stx.diff(x), [2, 4]), (stx.pad(x, (1, 1)), [0, 1, 3, 7, 0]),
+            (stx.cumsum(x), [1, 4, 11]), (0 * stx.einsum("i->i", x), [0, 0, 0]),
+        ):
+            assert all(a.device == device for a in array_leaves(graph))
+            result = stx.compute(graph, return_result=True)
+            assert result.ok and result.value.device == device
+            np.testing.assert_allclose(result.value, expected)
+    """)
+    env = dict(
+        os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=2"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True, env=env)
