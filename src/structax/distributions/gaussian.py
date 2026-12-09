@@ -31,6 +31,7 @@ from ..operators import (
     Product,
     dense,
     diag,
+    guard_operator,
     identity,
     inv,
     operators_in,
@@ -301,7 +302,7 @@ class Gaussian(Structured):
         cov = self._covariance
         if self._support is None:
             return cov
-        return Factored(cov, cov, _worst(self.status), properties=cov.properties)
+        return guard_operator(cov, _worst(self.status), origin="Gaussian affine support")
 
     def _validate_support(self, basis, rank, like):
         inverse = pinv(basis, rank=rank)
@@ -407,8 +408,8 @@ class Gaussian(Structured):
             return _result(answer.value, answer, parameter)
         status = parameter.status
         for operator in operators_in(self.operator):
-            if isinstance(operator, Factored):
-                status = kernels.maximum(status, operator.status)
+            for code in operator._stored_statuses:
+                status = kernels.maximum(status, _worst(code))
         return _result(parameter.value, parameter, status=status)
 
     @domain_function

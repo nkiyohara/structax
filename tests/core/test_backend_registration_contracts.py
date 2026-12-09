@@ -472,6 +472,7 @@ def _bound_cases(large, small):
             op.ImagPart(d),
             op.MappedDirectSum(op.Diagonal(m), 1),
             op.Factored(d, d, i[0]),
+            op.guard_operator(d, i[0]),
             BoundaryConvolution(x, (1,), "reflect"),
             toeplitz.BCCB(x),
             toeplitz.BlockCirculant(bank),

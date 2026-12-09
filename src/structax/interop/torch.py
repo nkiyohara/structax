@@ -13,6 +13,7 @@ import torch
 from torch import Tensor, nn
 from torch.utils._pytree import TreeSpec, tree_flatten
 
+from ..backends.torch import split_args as split_args
 from ..fields import literal_key
 from ..operators import Operator, hessian, jacobian, sparse
 from ..operators import linear as _linear
@@ -45,30 +46,6 @@ class _Coordinates:
             (part if dtype.is_complex else part.real).reshape(shape).to(dtype)
             for part, shape, dtype in zip(parts, self.shapes, self.dtypes, strict=True)
         )
-
-
-@dataclass(frozen=True)
-class _Inputs:
-    tree: TreeSpec
-    static: tuple[tuple[int, Any], ...]
-
-    def __call__(self, arrays):
-        leaves = list(arrays)
-        for index, leaf in self.static:
-            leaves.insert(index, leaf)
-        return self.tree.unflatten(leaves)
-
-
-def split_args(tree):
-    """Separate tensor leaves from static arguments and return a restorer and tensors."""
-    leaves, definition = tree_flatten(tree)
-    arrays, static = [], []
-    for index, leaf in enumerate(leaves):
-        if isinstance(leaf, Tensor):
-            arrays.append(leaf)
-        else:
-            static.append((index, leaf))
-    return _Inputs(definition, tuple(static)), tuple(arrays)
 
 
 def _state(module):

@@ -27,8 +27,15 @@ from ..rules.closure import as_original
 from ..rules.polar_wy import linearize_nested_singular_maps
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
-from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
-from .goals import make_query, operand
+from .differential import (
+    Held,
+    differentiable,
+    finish_derivatives,
+    plan_asked,
+    primal_query,
+    varied_query,
+)
+from .goals import operand
 
 
 def _fresh(value):
@@ -140,7 +147,7 @@ class Forward:
                     zeros = tuple(kernels.zeros(v.shape, dtype=v.dtype) for v in parts)
                     roots.append(zeros if multiple else zeros[0])
                     continue
-                query = make_query(goal, actuals)
+                query = primal_query(goal, actuals)
                 rule = self.saved.differential("tangent", query, index)
                 fixed = (
                     self.saved.query(query, held) if rule.holds_forms and not rule.via else query

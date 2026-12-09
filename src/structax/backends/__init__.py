@@ -179,6 +179,19 @@ def _default_backend():
     return "jax" if "jax" in _backends else "numpy"
 
 
+def native_backend_of(x) -> type[Backend]:
+    """Array hooks for materialized values, independent of the planning context."""
+    if is_torch_array(x):
+        from .torch import Torch
+
+        return Torch
+    if is_jax_array(x):
+        return JAX
+    from .numpy import NumPy
+
+    return NumPy
+
+
 def storage_backend(array):
     """Preserve the native backend when reading stored entries, unless one was selected."""
     if _selected.get() is None and isinstance(array, np.ndarray):

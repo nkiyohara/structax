@@ -19,6 +19,7 @@ from typing import get_args, get_origin, get_type_hints
 from .. import kernels, operators
 from ..backends import by_name
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
+from ..fields import map_nodes
 from ..ir import Builder, Output, Region, Value, guard
 from ..ir.program import deepest_repeats
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
@@ -30,7 +31,7 @@ from ..methods import (
     Nystrom,
     PivotedCholesky,
 )
-from ..operators import Dense, Factored, Inverse, Operator, inv
+from ..operators import Dense, Factored, Guarded, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
@@ -70,6 +71,24 @@ from .preconditioners import (
 )
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
 from .trials import automatic_preconditioner
+
+
+def split_guards(query):
+    """Keep status checks at the answer boundary so primal and AD share operand identities."""
+    statuses = tuple(
+        dict.fromkeys(
+            op.status for op in operators.operators_in(query.operator) if isinstance(op, Guarded)
+        )
+    )
+    if not statuses:
+        return query, ()
+
+    def unwrap(node):
+        while isinstance(node, Guarded):
+            node = node.operator
+        return node
+
+    return replace(query, operator=map_nodes(query.operator, unwrap)), statuses
 
 
 def search(
@@ -652,6 +671,10 @@ class _Search:
         return bind_inputs(structure, tuple(guard(v, status) for v in values))
 
     def _saved_form(self, operator, *, original=False):
+        if isinstance(operator, Guarded):
+            self.saved_inputs.add(operator.status)
+            inner = self._saved_form(operator.operator, original=original)
+            return self._guarded_form(inner, operator.status)
         if isinstance(operator, Factored):
             # Primary forms need their guard bindings even without extra saved forms.
             self.saved_inputs.add(operator.status)
@@ -994,6 +1017,7 @@ class _Search:
             yield from answers(replace(query, method=method))
 
     def _answer_with_method(self, goal, params, query, *, original=False):
+        query, statuses = split_guards(query)
         settings = (
             operand(query.method, self.backend)
             if query.method is not None and uses_auto_method(goal)
@@ -1018,7 +1042,7 @@ class _Search:
             if rule.choices is None:
                 if self._promises(goal, rule, current.operator):
                     yield from self._trials(
-                        *args, settings=settings, from_saved_form=from_saved_form
+                        *args, settings=settings, from_saved_form=from_saved_form, statuses=statuses
                     )
                 return
             refusals = self.refusals[goal]
@@ -1032,6 +1056,7 @@ class _Search:
                         choice=value,
                         settings=settings,
                         from_saved_form=from_saved_form,
+                        statuses=statuses,
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
 
@@ -1237,6 +1262,7 @@ class _Search:
         choice=None,
         settings=None,
         from_saved_form=False,
+        statuses=(),
     ):
         operator = query.operator if query is not None else subject
         source = None
@@ -1299,6 +1325,9 @@ class _Search:
                         actual = tuple((v.shape, v.dtype) for v in parts)
                         if actual != expected:
                             raise ValueError(f"{rule.name} returned {actual}; expected {expected}")
+                        if statuses:
+                            parts = tuple(guard(v, *statuses) for v in parts)
+                            result = parts if isinstance(result, tuple) else parts[0]
                         result = builder.result(result, tuple(builder.diagnostics.items()))
             except Unsupported as exc:
                 reason = str(exc)

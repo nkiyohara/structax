@@ -830,7 +830,7 @@ def test_default_vector_minimize_jax_smoke(n):
 @pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
 def test_constrained_minimum_inherits_action_failure(code):
     d = stx.dense(jnp.array([[1.0, 1.0]]))
-    constraint = stx.operators.Factored(d, d, jnp.int32(code))
+    constraint = stx.operators.guard_operator(d, jnp.int32(code))
     result = minimize.results(
         lambda x: jnp.vdot(x, x).real,
         jnp.ones(2),

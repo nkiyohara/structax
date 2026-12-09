@@ -1533,7 +1533,14 @@ def test_unattainable_exact_observations_still_violate(backend, check):
     )
     h = stx.dense(array(np.array([[1, 0], [1, 0]], dtype=np.float32)))
     y = array(np.array([1, 2], dtype=np.float32))
-    assert prior.condition(h, y, rank=1).status == stx.Status.VIOLATED
+    posterior = prior.condition(h, y, rank=1)
+    assert posterior.status == stx.Status.VIOLATED
+    assert isinstance(posterior.covariance, stx.operators.Guarded)
+    variance = stx.results(
+        stx.diagonal(posterior.covariance), limits=stx.Limits(max_dense_entries=4)
+    )
+    assert np.all(to_host_array(variance.status) == stx.Status.VIOLATED)
+    assert np.isnan(to_host_array(variance.value)).all()
     assert prior.condition(h, y * 0, rank=0).status == stx.Status.VIOLATED
 
 

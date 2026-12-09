@@ -7,6 +7,7 @@ from ..operators import (
     Applied,
     BlockDiagonal,
     Factored,
+    Guarded,
     ImagPart,
     Inverse,
     Kronecker,
@@ -73,6 +74,7 @@ def _factor(graph, factor):
         (
             TensorNetwork,
             Factored,
+            Guarded,
             Sum,
             Product,
             Inverse,
@@ -97,7 +99,7 @@ def _factor(graph, factor):
 def lower_operator(graph, op):
     """Keep visible contractions, sums, inverses and products available for rewriting."""
     sig = matrix_signature(op)
-    if isinstance(op, Factored):
+    if isinstance(op, (Factored, Guarded)):
         node = _with_status(graph, lower_operator(graph, op.operator), op)
     elif isinstance(op, TensorNetwork):
         node = add_network(graph, op, lift=_factor)

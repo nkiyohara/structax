@@ -34,7 +34,7 @@ from ..rules import shapes
 from .assemble import Fragments, components
 from .extract import select
 from .goals import make_query, operand
-from .search import search
+from .search import search, split_guards
 from .structure import bind_inputs, separate_inputs
 
 
@@ -298,13 +298,18 @@ class Held:
         return answer.value, outputs
 
 
+def primal_query(goal, args):
+    """The differentiable map. Its enclosing primal result supplies the status mask."""
+    return split_guards(make_query(goal, args))[0]
+
+
 def varied_query(goal, args):
     """The query of `goal` on `args` as a derivative rule differentiates it: its
     operator with every promise cleared, so that no operation inside `d`, an adjoint
     included, applies a promise; and a distributed inverse made one inverse again.
     Simplifications the promises made before planning stay, as part of the expression
     the plan was given."""
-    query = make_query(goal, args)
+    query = primal_query(goal, args)
     a = query.operator
     coefficient = inverse_operand(a)
     if coefficient is not None:

@@ -8,6 +8,7 @@ from operator import index
 from typing import Any, Literal
 
 import numpy as np
+from array_api_compat import array_namespace
 
 from .. import kernels
 from .._domain import domain_function, validate_errors
@@ -34,23 +35,6 @@ from ._common import (
     _vector,
 )
 from .gaussian import Gaussian
-
-
-def _special(name, value):
-    """Distribution-only scalar functions in the observation's native backend."""
-    backend = backend_of(value).name
-    if backend == "torch":
-        import torch
-
-        return (torch.special.gammaln if name == "gammaln" else torch.log1p)(value)
-    if backend == "numpy":
-        from scipy.special import gammaln
-
-        return (gammaln if name == "gammaln" else np.log1p)(value)
-    import jax.numpy as jnp
-    from jax.scipy.special import gammaln
-
-    return (gammaln if name == "gammaln" else jnp.log1p)(value)
 
 
 @dataclass(frozen=True, eq=False)
@@ -235,9 +219,10 @@ class StudentT(Structured):
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         n = self.operator.shape[0]
-        normalizer = _special("gammaln", (df + n) / 2) - _special("gammaln", df / 2)
+        backend = backend_of(df)
+        normalizer = backend.gammaln((df + n) / 2) - backend.gammaln(df / 2)
         value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
-        value = value - ((df + n) / 2) * _special("log1p", quadratic / df)
+        value = value - ((df + n) / 2) * array_namespace(df).log1p(quadratic / df)
         return _density_result(value, parts, batch, 0.5, status=status)
 
     @domain_function
@@ -263,21 +248,8 @@ class StudentT(Structured):
         df, status = self._degrees()
         df = kernels.astype(df, dtype=canonical_dtype(draw.value))
         shape = draw.value.shape[1:]
-        backend = backend_of(draw.value).name
-        if backend == "numpy":
-            chi_square = np.asarray(
-                2 * np.random.default_rng(int(mixing)).gamma(df / 2, size=shape),
-                dtype=draw.value.dtype,
-            )
-        elif backend == "torch":
-            import torch
-
-            generator = torch.Generator(device=draw.value.device).manual_seed(int(mixing))
-            chi_square = 2 * torch._standard_gamma((df / 2).expand(shape), generator=generator)
-        else:
-            from jax import random
-
-            chi_square = 2 * random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
+        backend = backend_of(draw.value)
+        chi_square = 2 * backend.random_gamma(mixing, df / 2, shape, df.dtype)
         scaled = _result(draw.value / kernels.sqrt(chi_square / df), draw, status=status)
         return gaussian._sample_result(loc, scaled, parts, num_samples, status)
 

@@ -5,7 +5,7 @@ from operator import index as integer_index
 
 import numpy as np
 from array_api_compat import numpy as xp
-from scipy import fft, linalg
+from scipy import fft, linalg, special
 
 from ..errors import Unsupported
 from . import numpy_banded
@@ -403,6 +403,21 @@ class NumPy(Backend):
 
     name = "numpy"
     default_dtype = _REAL
+    gammaln = staticmethod(special.gammaln)
+    while_loop = staticmethod(_while_loop)
+
+    @staticmethod
+    def asarray(x, *, like=None, dtype=None):
+        return np.asarray(x, dtype=dtype)
+
+    def sample_key(self, key, *, like):
+        if isinstance(key, np.random.Generator):
+            key = key.integers(0, 2**63 - 1)
+        return self.asarray(key, like=like)
+
+    @staticmethod
+    def random_gamma(key, concentration, shape, dtype):
+        return np.asarray(np.random.default_rng(_seed(key)).gamma(concentration, size=shape), dtype)
 
     def batch_kernel(self, name, arrays, shapes, options, count):
         return batch_kernel(self.kernels, name, arrays, shapes, options, count)
@@ -537,13 +552,16 @@ class NumPy(Backend):
     vjp = staticmethod(_no_ad)
     grad = staticmethod(_no_ad)
 
-    def output_spec(self, function, *arrays):
+    def output_spec(self, function, *arrays, abstract_only=False):
+        if abstract_only:
+            return None
         result = function(*arrays)
         if not isinstance(result, (np.ndarray, np.generic)):
             raise TypeError("Expected the function to return one NumPy array")
         return result.shape, result.dtype
 
-    def is_concrete(self, value):
+    @staticmethod
+    def is_concrete(value):
         return isinstance(value, (np.ndarray, np.generic, int, float, complex))
 
     def register(self, kind, data, static):

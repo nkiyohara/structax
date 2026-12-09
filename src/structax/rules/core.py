@@ -34,7 +34,7 @@ from typing import Any, Literal, get_origin, get_type_hints
 from ..errors import Unsupported
 from ..ir.trace import current
 from ..methods import Auto, Method
-from ..operators import Operator
+from ..operators import Guarded, Operator
 from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
 from ..queries import Query
@@ -82,6 +82,14 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
             return saved[operator]
         active.add(operator)
         result = implied(operator.properties)
+        if isinstance(operator, Guarded):
+            known[operator] = result
+            inherited = visit(operator.operator)
+            if provenance is not None:
+                for p in inherited - result:
+                    if proof := provenance.get((operator.operator, p)):
+                        provenance[operator, p] = proof
+            result |= inherited
         facts = rules.facts_for(type(operator))
         while True:
             known[operator] = result

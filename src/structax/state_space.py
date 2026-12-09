@@ -17,8 +17,7 @@ from math import log, pi
 from operator import index
 from typing import Any, Literal, Self
 
-import numpy as np
-from array_api_compat import array_namespace, is_torch_array
+from array_api_compat import array_namespace
 
 from . import kernels as k
 from ._domain import adjoint as _adjoint
@@ -34,7 +33,7 @@ from ._domain import stop_gradient as _stop
 from .api import batch
 from .api import results as execute_results
 from .api.registry import default_rules
-from .backends import backend_of, canonical_dtype, register_kinds
+from .backends import backend_of, canonical_dtype, native_backend_of, register_kinds
 from .fields import Structured, array_leaves, map_leaves, static
 from .limits import Limits
 from .operators import Operator, block_diag, dense, inv
@@ -137,19 +136,12 @@ def _mv(a, b):
     return (a @ b[..., None])[..., 0]
 
 
-def _asarray(xp, a, like, dtype=None):
-    # JAX places traced inputs itself; attaching a concrete device to a batched
-    # tracer conflicts with its sharding. Torch needs the reference device.
-    options = {"device": like.device} if is_torch_array(like) else {}
-    return xp.asarray(a, dtype=dtype, **options)
-
-
 def _eye(a):
     return eye_like(a.shape[-1], a)
 
 
 def _field_array(xp, value, like):
-    value = _asarray(xp, value, like)
+    value = native_backend_of(like).asarray(value, like=like)
     if canonical_dtype(value).kind == "c" and canonical_dtype(like).kind != "c":
         raise TypeError("complex data requires a complex model")
     return xp.astype(value, like.dtype)
@@ -158,22 +150,7 @@ def _field_array(xp, value, like):
 def _sample_key(key, like):
     if key is None:
         raise ValueError("sample requires an explicit random key")
-    backend = backend_of(like).name
-    if backend == "numpy" and isinstance(key, np.random.Generator):
-        key = key.integers(0, 2**63 - 1)
-    if backend == "jax":
-        import jax.random as random
-
-        key = random.key(key) if isinstance(key, (int, np.integer)) else key
-        canonical_dtype(key, key=True)
-        return key
-    if backend == "torch":
-        import torch
-
-        if isinstance(key, torch.Generator):
-            key = torch.randint(2**63 - 1, (), generator=key, device=key.device)
-    xp = array_namespace(like)
-    key = _asarray(xp, key, like)
+    key = backend_of(like).sample_key(key, like=like)
     canonical_dtype(key, key=True)
     return key
 
@@ -181,12 +158,13 @@ def _sample_key(key, like):
 def _discretize(drift, diffusion, intervals):
     step = van_loan_step.results(drift, diffusion, intervals)
     xp = array_namespace(drift)
+    backend = native_backend_of(drift)
     if isinstance(step, Result):
-        codes = _asarray(xp, step.status, drift, xp.int32)
+        codes = backend.asarray(step.status, like=drift, dtype=xp.int32)
         if 0 not in codes.shape:
             return step.value, xp.max(codes)
         step = step.value
-    return step, _asarray(xp, int(Status.OK), drift, xp.int32)
+    return step, backend.asarray(int(Status.OK), like=drift, dtype=xp.int32)
 
 
 def _result(value, status, *, diagnostics=None):
@@ -350,29 +328,6 @@ def _posterior(diagonal, lower, linear, limits, rules, verify_residuals):
     return backend.implicit(value, jvp=jvp, vjp=vjp)(diagonal, lower, linear)
 
 
-def _associative_scan(combine, elements):
-    """Work-efficient balanced prefix scan on all three array backends."""
-    if backend_of(elements).name == "jax":
-        from jax import lax
-
-        return lax.associative_scan(combine, elements)
-    xp = array_namespace(elements[0])
-    n = elements[0].shape[0]
-    if n < 2:
-        return elements
-    pairs = combine(tuple(a[: n - 1 : 2] for a in elements), tuple(a[1::2] for a in elements))
-    odd = _associative_scan(combine, pairs)
-    even_tail = combine(tuple(a[: (n - 1) // 2] for a in odd), tuple(a[2::2] for a in elements))
-    out = []
-    for original, odd_part, even_part in zip(elements, odd, even_tail, strict=True):
-        even = xp.concat((original[:1], even_part), axis=0)
-        interleaved = xp.stack((even[: n // 2], odd_part), axis=1).reshape(
-            (-1, *original.shape[1:])
-        )
-        out.append(xp.concat((interleaved, even[-1:]), axis=0) if n % 2 else interleaved)
-    return tuple(out)
-
-
 def _combine(left, right):
     """Särkkä–García-Fernández's five-element Gaussian filtering operator.
 
@@ -481,10 +436,7 @@ class LinearGaussianStateSpace(Structured):
                 raise ValueError("the only named initial covariance is 'stationary'")
             initial_covariance = None
         backend = backend_of(*values, initial_mean, initial_covariance)
-        if backend.name == "jax":
-            import jax.numpy as jnp
-
-            values = list(map(jnp.asarray, values))
+        values = list(map(backend.asarray, values))
         xp = array_namespace(*values)
         if any(a.ndim not in (2, 3) or canonical_dtype(a).kind not in "fc" for a in values):
             raise TypeError(
@@ -510,9 +462,9 @@ class LinearGaussianStateSpace(Structured):
                 "observation_noise (m,m)"
             )
         mean = (
-            xp.zeros((d,), dtype=f.dtype, device=getattr(f, "device", None))
+            xp.zeros((d,), dtype=f.dtype, device=backend.device_of(f))
             if initial_mean is None
-            else _asarray(xp, initial_mean, f, dtype)
+            else backend.asarray(initial_mean, like=f, dtype=dtype)
         )
         if stationary:
             cov, code = _stationary_covariance(
@@ -523,7 +475,7 @@ class LinearGaussianStateSpace(Structured):
             cov = (
                 _eye(f)
                 if initial_covariance is None
-                else _asarray(xp, initial_covariance, f, dtype)
+                else backend.asarray(initial_covariance, like=f, dtype=dtype)
             )
         if mean.shape != (d,) or cov.shape != (d, d):
             raise ValueError("initial_mean and initial_covariance must have shapes (d,) and (d,d)")
@@ -551,8 +503,8 @@ class LinearGaussianStateSpace(Structured):
             "errors": errors,
             "verify_residuals": verify_residuals,
             "_length": length,
-            "_time_status": _asarray(
-                xp, xp.max(xp.stack(statuses)) if statuses else 0, f, xp.int32
+            "_time_status": backend.asarray(
+                xp.max(xp.stack(statuses)) if statuses else 0, like=f, dtype=xp.int32
             ),
         }.items():
             object.__setattr__(self, name, value)
@@ -601,14 +553,12 @@ class LinearGaussianStateSpace(Structured):
             A `LinearGaussianStateSpace` on the T observation times.
         """
         validate_errors(errors)
-        if backend_of(drift, diffusion, times).name == "jax":
-            import jax.numpy as jnp
-
-            drift, diffusion, times = map(jnp.asarray, (drift, diffusion, times))
+        backend = backend_of(drift, diffusion, times)
+        times = backend.asarray(times)
         if times.ndim != 1 or not times.shape[0] or canonical_dtype(times).kind not in "iuf":
             raise ValueError("times must be a nonempty one-dimensional real array")
         xp = array_namespace(times)
-        drift, diffusion = (_asarray(xp, v, times) for v in (drift, diffusion))
+        drift, diffusion = (backend.asarray(v, like=times) for v in (drift, diffusion))
         ordered = xp.all(times[1:] > times[:-1])
         grid = xp.astype(times, xp.result_type(xp.real(drift).dtype, times.dtype, xp.float32))
         intervals = grid[1:] - grid[:-1]
@@ -696,7 +646,7 @@ class LinearGaussianStateSpace(Structured):
         if not has_mask:
             mask = xp.ones_like(y, dtype=xp.bool)
         else:
-            mask = _asarray(xp, mask, y)
+            mask = native_backend_of(y).asarray(mask, like=y)
             if mask.dtype != xp.bool or mask.shape not in ((length,), y.shape):
                 raise ValueError("mask must be boolean with shape (T,) or (T,m)")
             if mask.ndim == 1:
@@ -893,7 +843,9 @@ class LinearGaussianStateSpace(Structured):
             information = _adjoint(hf) @ solved[..., :-1]
             gain_hf = priors @ _adjoint(h) @ solved[..., :-1]
             elements = (transitions - gain_hf, mu, cov, eta, information)
-            _, filtered, covariances, _, _ = _associative_scan(_combine, elements)
+            _, filtered, covariances, _, _ = native_backend_of(y).associative_scan(
+                _combine, elements
+            )
             status = xp.maximum(status, code)
             predicted_mean = xp.concat((mean[None], _mv(f, filtered[:-1])), axis=0)
             predicted_cov = xp.concat((p[None], f @ covariances[:-1] @ _adjoint(f) + q), axis=0)
@@ -1080,7 +1032,7 @@ class LinearGaussianStateSpace(Structured):
         y = xp.zeros(
             (length, self.observation_matrices.shape[-2]),
             dtype=self.transitions.dtype,
-            device=getattr(self.transitions, "device", None),
+            device=native_backend_of(self.transitions).device_of(self.transitions),
         )
         f, q, h, r, mean, p, _, _, status = self._prepare(y, None)
         keys = k.split_key(_sample_key(key, f), count=2)

@@ -14,6 +14,7 @@ from operator import index as integer_index
 import jax
 import jax.numpy as jnp
 import jax.scipy.linalg as la
+import jax.scipy.special as special
 import numpy as np
 from jax.core import ShapedArray
 from jax.custom_batching import custom_vmap
@@ -378,6 +379,40 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    stop_gradient = staticmethod(jax.lax.stop_gradient)
+    gammaln = staticmethod(special.gammaln)
+    associative_scan = staticmethod(jax.lax.associative_scan)
+    while_loop = staticmethod(jax.lax.while_loop)
+    cond = staticmethod(jax.lax.cond)
+    grad = staticmethod(jax.grad)
+
+    @staticmethod
+    def asarray(x, *, like=None, dtype=None):
+        # A concrete device on a transformed input can conflict with batch sharding.
+        device = None if isinstance(x, jax.core.Tracer) else JAX.device_of(like)
+        return jnp.asarray(x, dtype=dtype, device=device)
+
+    @staticmethod
+    def sample_key(key, *, like):
+        return jax.random.key(key) if isinstance(key, (int, np.integer)) else key
+
+    @staticmethod
+    def random_gamma(key, concentration, shape, dtype):
+        return jax.random.gamma(key, concentration, shape=shape, dtype=dtype)
+
+    @staticmethod
+    def split_args(tree):
+        leaves, structure = jax.tree.flatten(tree)
+        return structure.unflatten, tuple(leaves)
+
+    @staticmethod
+    def cotangent_fill(tree, fill):
+        def leaf(value):
+            if jnp.issubdtype(jnp.result_type(value), jnp.inexact):
+                return jnp.full_like(value, fill)
+            return jnp.zeros(jnp.shape(value), dtype=jax.dtypes.float0)
+
+        return jax.tree.map(leaf, tree)
 
     @property
     def default_dtype(self):
@@ -560,21 +595,27 @@ class JAX(Backend):
     def vjp(self, function, x, cotangent, *, has_aux=False):
         return _hilbert_vjp(function, x, cotangent, has_aux=has_aux)
 
-    def jvp(self, function, x, tangent):
+    def jvp(self, function, x, tangent, *, like=None):
+        if like is not None and not any(
+            jnp.issubdtype(jnp.result_type(value), jnp.inexact) for value in jax.tree.leaves(x)
+        ):
+            return self.cotangent_fill(like, 0)
         return jax.jvp(function, (x,), (tangent,))[1]
 
-    def output_spec(self, function, *arrays):
+    def output_spec(self, function, *arrays, abstract_only=False):
         result = jax.eval_shape(function, *arrays)
         if not isinstance(result, jax.ShapeDtypeStruct):
             raise TypeError("Expected the function to return one array")
         return result.shape, result.dtype
 
-    def is_concrete(self, value):
+    @staticmethod
+    def is_concrete(value):
         return not isinstance(value, jax.core.Tracer) and isinstance(
             value, (jax.Array, np.ndarray, np.generic, int, float, complex)
         )
 
-    def check_traced_status(self, status, fail):
+    @staticmethod
+    def check_traced_status(status, fail):
         @custom_vmap
         def check(codes):
             worst = jnp.max(codes, initial=0)
@@ -587,6 +628,14 @@ class JAX(Backend):
             return check(codes), ()
 
         check(status)
+
+    @staticmethod
+    def assert_status(status, message, fail):
+        def verify(codes):
+            if np.size(codes) and np.max(codes):
+                fail(np.max(codes))
+
+        jax.debug.callback(verify, status)
 
     def register(self, kind, data, static):
         from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of

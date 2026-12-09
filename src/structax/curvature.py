@@ -18,10 +18,10 @@ from .api.registry import default_rules
 from .backends import arithmetic_dtype, backend_of
 from .operators import (
     Dense,
-    Factored,
     Operator,
     dense,
     diag,
+    guard_operator,
     identity_like,
     kron,
     low_rank,
@@ -128,14 +128,14 @@ def _positive_literal(value):
     return type(value) in (int, float) and value > 0
 
 
-def _guard_nonnegative(operator, value):
+def _guard_nonnegative(operator, value, *, origin):
     if type(value) in (int, float):
         return operator
     valid = kernels.isfinite(value) & (value >= 0)
     status = kernels.astype(
         kernels.where(valid, int(Status.OK), int(Status.VIOLATED)), dtype=np.int32
     )
-    return Factored(operator, operator, status, properties=operator.properties)
+    return guard_operator(operator, status, origin=origin)
 
 
 def _shift(a, damping, name="damping"):
@@ -145,7 +145,7 @@ def _shift(a, damping, name="damping"):
     shifted = a + identity_like(a) * damping
     if _positive_literal(damping) and positive_semidefinite in infer(a, default_rules):
         return assume(shifted, positive_definite)
-    return _guard_nonnegative(shifted, damping)
+    return _guard_nonnegative(shifted, damping, origin=name)
 
 
 def _square_factor(factor, name, from_array):
@@ -214,7 +214,9 @@ def ekfac(qa: Any, qg: Any, scale: Any, *, damping: Any = 0.0) -> Operator:
     definiteness = positive_definite if _positive_literal(damping) else positive_semidefinite
     basis = kron(qa, qg)
     return _guard_nonnegative(
-        basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H, damping
+        basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H,
+        damping,
+        origin="damping",
     )
 
 
@@ -287,7 +289,7 @@ def _normalization_jacobian(x, eps, weight, *, center):
             raise ValueError("weight must have the same shape as x")
     diagonal = diag(weight / scale)
     return _guard_nonnegative(
-        diagonal @ (identity_like(diagonal) - low_rank(basis) / x.shape[0]), eps
+        diagonal @ (identity_like(diagonal) - low_rank(basis) / x.shape[0]), eps, origin="eps"
     )
 
 

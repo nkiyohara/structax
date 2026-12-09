@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from functools import singledispatch
+from functools import partial, singledispatch
 from typing import TYPE_CHECKING, Any
 
 from ..errors import Unsupported
 
 if TYPE_CHECKING:
     from .base import Operator
+    from .guarded import Guarded
 
 
 @singledispatch
@@ -54,6 +55,29 @@ def stored_frobenius_parts(a: Operator) -> tuple[Any, ...]:
     raise Unsupported(f"{type(a).__name__} does not expose stored Frobenius parts")
 
 
+@singledispatch
 def supports(a: Operator, capability: Callable[..., Any]) -> bool:
     """Whether the class of `a` registers its own implementation of `capability`."""
     return capability.dispatch(type(a)) is not capability.dispatch(object)
+
+
+def register_guarded_capabilities(kind: type[Guarded]) -> None:
+    """Delegate queries about structure and keep the guard on returned operators."""
+
+    def forward(capability, wrapper, *args, **kwargs):
+        return capability(wrapper.operator, *args, **kwargs)
+
+    for capability in (
+        is_directly_solvable,
+        is_structured_block_bidiagonal,
+        has_specialized_apply,
+        is_scalar_triangular,
+        inverse_diagonal_guards,
+        stored_frobenius_parts,
+        supports,
+    ):
+        capability.register(kind, partial(forward, capability))
+
+    @principal_slice.register(kind)
+    def guarded_slice(wrapper, start, stop, valid):
+        return wrapper._with_operator(principal_slice(wrapper.operator, start, stop, valid))

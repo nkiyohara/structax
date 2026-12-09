@@ -30,8 +30,10 @@ from dataclasses import dataclass, fields
 from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
+from array_api_compat import array_namespace, is_jax_array, is_torch_array
+from array_api_compat import numpy as np_api
 
-from .backends import backend_of, canonical_dtype
+from .backends import canonical_dtype, native_backend_of
 from .errors import NumericalError
 from .fields import Structured, copy_structure, is_structure, map_container, static
 
@@ -106,14 +108,7 @@ def _summary(value):
 def _is_concrete(value):
     if isinstance(value, (int, float, complex, np.generic)):
         return True
-    from array_api_compat import is_torch_array
-
-    if is_torch_array(value):
-        import torch
-
-        if torch.compiler.is_compiling():
-            return False
-    return backend_of(value).is_concrete(value)
+    return native_backend_of(value).is_concrete(value)
 
 
 def _concrete_reduction(value, reduce):
@@ -255,26 +250,13 @@ class Result(Structured, Generic[T]):
             checkify.check(jnp.all(jnp.asarray(self.status) == int(Status.OK)), message)
             return self.value
         if mode == "assert":
-            from array_api_compat import is_jax_array, is_torch_array
-
-            if is_torch_array(self.status):
-                import torch
-
-                torch._assert_async((self.status == 0).all(), message)
-            elif is_jax_array(self.status):
-                import jax
-
-                def verify(code):
-                    if np.size(code) and np.max(code):
-                        _failed_status(np.max(code), self.diagnostics)
-
-                jax.debug.callback(verify, self.status)
-            else:
-                assert self.ok, message
+            native_backend_of(self.status).assert_status(
+                self.status, message, lambda code: _failed_status(code, self.diagnostics)
+            )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
-                backend_of(self.status).check_traced_status(
+                native_backend_of(self.status).check_traced_status(
                     self.status, lambda code, d=self.diagnostics: _failed_status(code, d)
                 )
                 return self.value
@@ -297,8 +279,6 @@ def worst_status(tree, /):
     Result values may themselves contain results. Structured static fields and
     ordinary array leaves are ignored. Reductions stay on the array's backend.
     """
-    from array_api_compat import is_jax_array, is_torch_array
-
     codes = []
 
     def visit(node):
@@ -326,15 +306,13 @@ def worst_status(tree, /):
                     visit(child)
 
     visit(tree)
-    tensor = next((c for c in codes if is_torch_array(c)), None)
-    if tensor is not None:
-        import torch
-
-        return torch.stack([torch.as_tensor(c, device=tensor.device) for c in codes]).amax()
-    if any(is_jax_array(c) for c in codes):
-        import jax.numpy as jnp
-
-        return jnp.max(jnp.stack([jnp.asarray(c) for c in codes]))
+    like = next((c for c in codes if is_torch_array(c)), None)
+    if like is None:
+        like = next((c for c in codes if is_jax_array(c)), None)
+    if like is not None:
+        xp = array_namespace(like)
+        backend = native_backend_of(like)
+        return xp.max(xp.stack([backend.asarray(c, like=like) for c in codes]))
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
 
@@ -346,30 +324,21 @@ def values(results, /, *, errors: Literal["nan", "raise"] = "nan"):
 
 
 def _nan_leaf(value, result):
-    from array_api_compat import array_namespace, is_torch_array
-
     status = result.status
-    if not hasattr(value, "dtype") and not isinstance(value, (float, int, complex)):
+    is_array = hasattr(value, "dtype")
+    if not is_array and not isinstance(value, (float, int, complex)):
         return value
-    kind = (
-        ("f" if value.dtype.is_floating_point or value.dtype.is_complex else "i")
-        if is_torch_array(value)
-        else _dtype(value).kind
-    )
-    if kind in "biu":
-        if is_torch_array(status):
-            import torch
-
-            if torch.compiler.is_compiling():
-                result.unwrap(mode="assert")
-                return value
-        result.unwrap()
+    xp = array_namespace(value) if is_array else np_api
+    dtype = value.dtype if is_array else _dtype(value)
+    if xp.isdtype(dtype, ("bool", "integral")):
+        result.unwrap(mode="assert" if native_backend_of(status).is_compiling() else "auto")
         return value
-    if result._masked or kind not in "fc":
+    if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
     arrays = [v for v in (value, status) if hasattr(v, "shape")]
     xp = array_namespace(*arrays) if arrays else np
-    ok = xp.asarray(status == 0, device=getattr(value, "device", None))
+    like = arrays[0] if arrays else None
+    ok = native_backend_of(like).asarray(status == 0, like=like)
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)

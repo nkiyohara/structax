@@ -10,8 +10,10 @@ Import this module only when torch is installed; `backends.backend_of` does so w
 meets a tensor.
 """
 
+from dataclasses import dataclass
 from functools import partial, wraps
 from operator import index as integer_index
+from typing import Any
 from warnings import warn
 
 import array_api_compat.torch as xp
@@ -19,7 +21,13 @@ import numpy as np
 import torch
 from torch.autograd import forward_ad
 from torch.utils._device import DeviceContext
-from torch.utils._pytree import register_pytree_node, tree_flatten, tree_map, tree_unflatten
+from torch.utils._pytree import (
+    TreeSpec,
+    register_pytree_node,
+    tree_flatten,
+    tree_map,
+    tree_unflatten,
+)
 
 from ..errors import Unsupported
 from ..fields import is_structure, shared_leaves
@@ -578,21 +586,55 @@ def _differentiable(x):
     return x.is_floating_point() or x.is_complex()
 
 
+@dataclass(frozen=True)
+class _Inputs:
+    tree: TreeSpec
+    static: tuple[tuple[int, Any], ...]
+
+    def __call__(self, arrays):
+        leaves = list(arrays)
+        for index, leaf in self.static:
+            leaves.insert(index, leaf)
+        return self.tree.unflatten(leaves)
+
+
+def split_args(tree):
+    """Separate tensor leaves from static arguments and return a restorer and tensors."""
+    leaves, structure = tree_flatten(tree)
+    arrays, static = [], []
+    for i, leaf in enumerate(leaves):
+        if isinstance(leaf, torch.Tensor):
+            arrays.append(leaf)
+        else:
+            static.append((i, leaf))
+
+    return _Inputs(structure, tuple(static)), tuple(arrays)
+
+
+def _dual_jvp(function, points, directions, *, has_aux=False, like=None):
+    # A custom Function's JVP may run with forward AD disabled and a dual level open.
+    # Reuse that level because PyTorch does not support opening a nested one.
+    def tangent(value, template=None):
+        primal, direction = forward_ad.unpack_dual(value)
+        if direction is not None:
+            return direction
+        return torch.zeros_like(primal if template is None else template)
+
+    with forward_ad._set_fwd_grad_enabled(True):
+        output = function(*map(forward_ad.make_dual, points, directions))
+        if has_aux:
+            values, aux = output
+            return tree_map(tangent, values), aux
+        return tree_map(tangent, output) if like is None else tree_map(tangent, output, like)
+
+
 def _directional(function, *arrays):
     count = len(arrays) // 2
     points, directions = arrays[:count], arrays[count:]
     if forward_ad._current_level < 0:
         _, tangents, status = torch.func.jvp(function, points, directions, has_aux=True)
     else:
-        # A custom Function's jvp runs with forward AD disabled and the dual
-        # level still open. Reuse that level for the planner's directional region.
-        def tangent(value):
-            primal, direction = forward_ad.unpack_dual(value)
-            return torch.zeros_like(primal) if direction is None else direction
-
-        with forward_ad._set_fwd_grad_enabled(True):
-            values, status = function(*map(forward_ad.make_dual, points, directions))
-            tangents = tree_map(tangent, values)
+        tangents, status = _dual_jvp(function, points, directions, has_aux=True)
     return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
 
 
@@ -732,6 +774,44 @@ class Torch(Backend):
         )
 
     name = "torch"
+    stop_gradient = staticmethod(torch.Tensor.detach)
+    is_compiling = staticmethod(torch.compiler.is_compiling)
+    gammaln = staticmethod(torch.special.gammaln)
+    while_loop = staticmethod(while_loop)
+    cond = staticmethod(conditional)
+    grad = staticmethod(torch.func.grad)
+    split_args = staticmethod(split_args)
+
+    @staticmethod
+    def asarray(x, *, like=None, dtype=None):
+        return torch.as_tensor(
+            x, dtype=None if dtype is None else _dtype(dtype), device=Torch.device_of(like)
+        )
+
+    def sample_key(self, key, *, like):
+        if isinstance(key, torch.Generator):
+            key = torch.randint(2**63 - 1, (), generator=key, device=key.device)
+        return self.asarray(key, like=like)
+
+    @staticmethod
+    def random_gamma(key, concentration, shape, dtype):
+        if not isinstance(concentration, torch.Tensor):
+            concentration = Torch.asarray(concentration, like=key, dtype=dtype)
+        else:
+            concentration = Torch.asarray(concentration, dtype=dtype)
+        generator = _generator(Torch.asarray(key, like=concentration))
+        return torch._standard_gamma(concentration.expand(shape), generator=generator)
+
+    @staticmethod
+    def cotangent_fill(tree, fill):
+        return tree_map(
+            lambda x: (
+                torch.full_like(x, fill)
+                if isinstance(x, torch.Tensor) and _differentiable(x)
+                else None
+            ),
+            tree,
+        )
 
     @property
     def default_dtype(self):
@@ -906,22 +986,40 @@ class Torch(Backend):
         bars = tree_unflatten(gradients, structure)
         return (bars, aux[0]) if has_aux else bars
 
-    def jvp(self, function, x, tangent):
-        return torch.func.jvp(function, (x,), (tangent,))[1]
+    def jvp(self, function, x, tangent, *, like=None):
+        leaves, structure = tree_flatten(x)
+        directions = structure.flatten_up_to(tangent)
+        active = tuple(
+            (i, point, direction)
+            for i, (point, direction) in enumerate(zip(leaves, directions, strict=True))
+            if isinstance(point, torch.Tensor) and _differentiable(point) and direction is not None
+        )
+        if not active:
+            return self.cotangent_fill(function(x) if like is None else like, 0)
+        positions, points, directions = zip(*active, strict=True)
 
-    def output_spec(self, function, *arrays):
+        def evaluate(*values):
+            merged = list(leaves)
+            for i, value in zip(positions, values, strict=True):
+                merged[i] = value
+            return function(tree_unflatten(merged, structure))
+
+        if forward_ad._current_level < 0:
+            return torch.func.jvp(evaluate, points, directions)[1]
+        return _dual_jvp(evaluate, points, directions, like=like)
+
+    def output_spec(self, function, *arrays, abstract_only=False):
+        if abstract_only:
+            return None
         with torch.no_grad():
             result = function(*arrays)
         if not isinstance(result, torch.Tensor):
             raise TypeError("Expected the function to return one array")
         return tuple(result.shape), numpy_dtype(result.dtype)
 
-    def is_concrete(self, value):
-        if (
-            not isinstance(value, torch.Tensor)
-            or torch.compiler.is_compiling()
-            or torch.jit.is_tracing()
-        ):
+    @staticmethod
+    def is_concrete(value):
+        if not isinstance(value, torch.Tensor) or Torch.is_compiling() or torch.jit.is_tracing():
             return False
         try:
             return value.untyped_storage().device.type != "meta"
@@ -929,10 +1027,11 @@ class Torch(Backend):
             # Batched and gradient-tracking tensors have no accessible storage.
             return False
 
-    def check_traced_status(self, status, fail):
+    @staticmethod
+    def check_traced_status(status, fail):
         # Eager grad and jvp wrap tensors without storage but preserve scalar reads.
-        if torch._C._are_functorch_transforms_active() and not (
-            torch.compiler.is_compiling() or torch.jit.is_tracing()
+        if not (Torch.is_compiling() or torch.jit.is_tracing()) and (
+            torch._C._are_functorch_transforms_active()
         ):
             try:
                 worst = int(status.max()) if status.numel() else 0
@@ -943,6 +1042,10 @@ class Torch(Backend):
                     fail(worst)
                 return
         torch._assert_async((status == 0).all(), "Structax result failed")
+
+    @staticmethod
+    def assert_status(status, message, fail):
+        torch._assert_async((status == 0).all(), message)
 
     def register(self, kind, data, static):
         from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of

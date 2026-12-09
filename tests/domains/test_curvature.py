@@ -301,6 +301,18 @@ def test_ekfac_damping_can_be_differentiated(factors):
     np.testing.assert_allclose(jax.grad(logdet)(0.4), jnp.sum(1 / (scale + 0.4)), atol=1e-12)
 
 
+def test_dynamic_damping_failure_reaches_curvature_queries():
+    @jax.jit
+    def apply(damping):
+        operator = cx.gauss_newton(stx.diag(jnp.ones(2)), damping=damping)
+        return stx.results(stx.apply(operator, jnp.ones(2)))
+
+    assert_ok_value(apply(0.25), [1.25, 1.25], rtol=0, atol=0)
+    failed = apply(-0.25)
+    assert failed.status == stx.Status.VIOLATED
+    assert np.isnan(failed.value).all()
+
+
 def test_dirichlet_fisher_numpy():
     alpha = np.array([0.7, 1.3, 2.0])
     rhs = np.array([0.1, 0.2, -0.4])

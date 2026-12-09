@@ -54,10 +54,11 @@ from ..operators import (
     Sum,
     Zero,
     diag,
+    guard_operator,
     inv,
     operators_in,
 )
-from ..properties import hermitian, invertible, unitary
+from ..properties import assume, hermitian, invertible, unitary
 from ..queries import (
     Apply,
     DenseEntries,
@@ -495,7 +496,7 @@ def fixed_solve_operator(a):
         return a
     values = ask(DiagonalEntries(operator=first))
     valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
-    pivot = Factored(first, first, valid, properties=frozenset({invertible}))
+    pivot = guard_operator(assume(first, invertible), valid)
     return replace(a, rows=((pivot, upper), (lower, last)))
 
 

@@ -27,7 +27,14 @@ from ..rules import infer
 from ..rules.polar_wy import linearize_nested_singular_maps
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
-from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
+from .differential import (
+    Held,
+    differentiable,
+    finish_derivatives,
+    plan_asked,
+    primal_query,
+    varied_query,
+)
 from .goals import make_query
 
 
@@ -109,7 +116,7 @@ class Reverse:
                     scalars.append(kernels.constant(value=0, dtype="real"))
                     permissions.append((None, ()))
                     continue
-                query = make_query(goal, actuals)
+                query = primal_query(goal, actuals)
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving[v] for v in actuals))
                 variable = linearize_nested_singular_maps(variable, primal_slots)

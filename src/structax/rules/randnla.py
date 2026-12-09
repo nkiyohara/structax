@@ -18,11 +18,11 @@ from ..methods import SLQ, Hutchinson, XDiag, XTrace
 from ..operators import (
     Applied,
     Array,
-    Factored,
     Operator,
     Selection,
     dense,
     diag,
+    guard_operator,
     operators_in,
     orthonormal,
 )
@@ -73,15 +73,13 @@ def _checked_approximation(a, approximation):
     with Builder(tuple(symbols.values())) as builder:
         vector = k.zeros((a.shape[1],), dtype=working_precision(a))
         value = verify_promises(symbolic, symbolic.matvec(vector))
-        statuses = tuple(
-            part.status for part in operators_in(symbolic) if isinstance(part, Factored)
-        )
+        statuses = tuple(code for part in operators_in(symbolic) for code in part._stored_statuses)
         status = builder.result(guard(value, *statuses)).status
         program = builder.finish(status)
-    if all(instruction.op == "constant" for instruction in program.body):
+    if not statuses and all(instruction.op == "constant" for instruction in program.body):
         return approximation
     code = run(program, arrays, backend_of(*arrays))[0].value
-    return Factored(approximation, approximation, code, properties=approximation.properties)
+    return guard_operator(approximation, code)
 
 
 def _settings(a, rank, key, oversampling, power_iterations=0):

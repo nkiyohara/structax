@@ -44,6 +44,9 @@ Kronecker products together, are not part of the normal form. They are rules.
 Building an expression never touches array values, apart from arithmetic on scalar weights.
 """
 
+from importlib import import_module as _import_module
+from typing import TYPE_CHECKING
+
 from .base import Entrywise, Leaf, Orientation, bounded, same
 from .base import Operator as Operator
 from .builders import banded as banded
@@ -135,6 +138,10 @@ from .leaves import (
 from .positive_scalars import PositiveScalar
 from .positive_scalars import positive_scalar as positive_scalar
 
+if TYPE_CHECKING:
+    from .guarded import Guarded as Guarded
+    from .guarded import guard_operator as guard_operator
+
 __all__ = [
     "SymplecticForm",
     "SingularValueMap",
@@ -181,6 +188,8 @@ __all__ = [
     "Pseudoinverse",
     "NullSpace",
     "Factored",
+    "Guarded",
+    "guard_operator",
     "FixedExpression",
     "FunctionVariation",
     "operators_in",
@@ -189,3 +198,12 @@ __all__ = [
     "bounded",
     "same",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("Guarded", "guard_operator"):
+        # Load after package initialization so Guarded can extend the common base.
+        module = _import_module(".guarded", __name__)
+        globals().update(Guarded=module.Guarded, guard_operator=module.guard_operator)
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
