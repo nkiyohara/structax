@@ -20,17 +20,6 @@ def _reference(a, fn):
     return (u * fn(s)) @ vh
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-        convert = torch.as_tensor
-    else:
-        convert = np.asarray if request.param == "numpy" else jnp.asarray
-    with stx.use_backend(request.param), jax.enable_x64():
-        yield convert
-
-
 @pytest.mark.parametrize("shape", [(5, 3), (3, 5), (3, 3)])
 def test_polar_and_procrustes(backend, shape):
     a = _complex(81, shape)
@@ -39,7 +28,7 @@ def test_polar_and_procrustes(backend, shape):
         if shape[0] == shape[1]
         else (stx.full_column_rank if shape[0] > shape[1] else stx.full_row_rank)
     )
-    op = stx.polar(stx.dense(backend(a), rank))
+    op = stx.polar(stx.dense(backend.array(a), rank))
     p = np.asarray(stx.compute(stx.matrix(op), return_result=True).unwrap())
     prop = stx.rules.infer(op, stx.default_rules)
     assert (stx.unitary in prop) == (shape[0] == shape[1])
@@ -134,8 +123,13 @@ def test_scalar_maps_and_readouts(backend, fn, scalar, shape):
     a = _complex(7, shape)
     b = _complex(8, shape[1])
     expected = _reference(a, scalar)
-    op = stx.singular_value_function(stx.dense(backend(a)), fn)
-    queries = [op @ backend(b), stx.norm(op), stx.norm(op, 2), stx.entries(op, (2, 0), (1, 2))]
+    op = stx.singular_value_function(stx.dense(backend.array(a)), fn)
+    queries = [
+        op @ backend.array(b),
+        stx.norm(op),
+        stx.norm(op, 2),
+        stx.entries(op, (2, 0), (1, 2)),
+    ]
     wanted = [
         expected @ b,
         np.linalg.norm(expected),
@@ -143,7 +137,7 @@ def test_scalar_maps_and_readouts(backend, fn, scalar, shape):
         expected[[2, 0], [1, 2]],
     ]
     if shape[0] == shape[1]:
-        queries.extend((stx.trace(op), stx.quad(op, backend(b))))
+        queries.extend((stx.trace(op), stx.quad(op, backend.array(b))))
         wanted.extend((np.trace(expected), np.vdot(b, expected @ b)))
     for result, reference in zip(
         stx.compute(tuple(queries), return_result=True), wanted, strict=True
@@ -288,9 +282,11 @@ def test_metric_equations(backend, side):
     a = _complex(31, (3, 5))
     c, d = _complex(32, (3, 3)), _complex(33, (5, 5))
     m, n = c.conj().T @ c + np.eye(3), d.conj().T @ d + np.eye(5)
-    left = stx.dense(backend(m), stx.positive_definite) if side != "right" else None
-    right = stx.dense(backend(n), stx.positive_definite) if side != "left" else None
-    q = stx.singular_triplets(stx.dense(backend(a)), k=2, left_metric=left, right_metric=right)
+    left = stx.dense(backend.array(m), stx.positive_definite) if side != "right" else None
+    right = stx.dense(backend.array(n), stx.positive_definite) if side != "left" else None
+    q = stx.singular_triplets(
+        stx.dense(backend.array(a)), k=2, left_metric=left, right_metric=right
+    )
     u, s, v = map(np.asarray, stx.compute(q, return_result=True).unwrap())
     if left is None:
         m = np.eye(3)
@@ -425,7 +421,7 @@ def test_torch_real_pairing(kind):
     "column", [[2.0, 0.2, 0.04, 0.2], [2.0, 0.2, 0.0, 0.1], [0.0, 1.0, 2.0, 2.0, 1.0]]
 )
 def test_real_circulant_singular_vectors(backend, column):
-    c = stx.circulant(backend(np.array(column)))
+    c = stx.circulant(backend.array(np.array(column)))
     u, s, v = map(np.asarray, stx.compute(stx.singular_triplets(c), return_result=True).unwrap())
     matrix = np.asarray(stx.to_dense(c))
     np.testing.assert_allclose(s, np.linalg.svd(matrix, compute_uv=False), atol=1e-13)
@@ -437,8 +433,8 @@ def test_real_circulant_singular_vectors(backend, column):
 @pytest.mark.parametrize("solver", [None, stx.GMRES(), stx.BiCGSTAB(), stx.LSMR()])
 def test_checked_singular_map_solves(backend, solver):
     a = np.array([[1.0, 0.2], [0.1, 2.0]])
-    b = backend(np.array([1.0, 2.0]))
-    op = stx.dense(backend(a), stx.invertible)
+    b = backend.array(np.array([1.0, 2.0]))
+    op = stx.dense(backend.array(a), stx.invertible)
     for mapped, values in (
         (stx.polar(op), np.ones_like),
         (stx.singular_value_function(op, stx.sin), np.sin),
@@ -453,8 +449,8 @@ def test_checked_singular_map_solves(backend, solver):
 
 
 def test_diagonal_singular_operations_without_formation(backend):
-    a = stx.diag(backend(np.array([-2.0, 0.1, 3.0])))
-    b = backend(np.ones(3))
+    a = stx.diag(backend.array(np.array([-2.0, 0.1, 3.0])))
+    b = backend.array(np.ones(3))
     strict = stx.Limits(form=0, column_loops=0)
     for op, expected in (
         (stx.polar(a), [-1, 1, 1]),
@@ -464,7 +460,7 @@ def test_diagonal_singular_operations_without_formation(backend):
         np.testing.assert_allclose(
             stx.compute(op @ b, limits=strict, return_result=True).unwrap(), expected
         )
-    metric = stx.diag(backend(np.array([4.0, 2.0, 1.0])), stx.positive_definite)
+    metric = stx.diag(backend.array(np.array([4.0, 2.0, 1.0])), stx.positive_definite)
     u, s, v = stx.compute(
         stx.singular_triplets(a, left_metric=metric), limits=strict, return_result=True
     ).unwrap()
@@ -477,7 +473,7 @@ def test_diagonal_singular_operations_without_formation(backend):
 @pytest.mark.parametrize("width", [1, 3])
 def test_rank_deficient_stored_gram_root(backend, width):
     u = np.array([[1.0], [2.0]]) * np.ones((1, width))
-    gram = stx.assume(stx.low_rank(backend(u)), stx.positive_semidefinite)
+    gram = stx.assume(stx.low_rank(backend.array(u)), stx.positive_semidefinite)
     root = np.asarray(
         stx.compute(stx.root(gram), limits=stx.Limits(form=4), return_result=True).unwrap()
     )

@@ -1,10 +1,9 @@
-import jax
+"""Spectra and log determinants of structured operator compositions."""
+
 import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.mark.parametrize("adjoint_first", [False, True], ids=["XXh", "XhX"])

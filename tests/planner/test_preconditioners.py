@@ -1,4 +1,3 @@
-import jax
 import numpy as np
 import pytest
 from scipy.linalg import circulant, toeplitz
@@ -10,8 +9,6 @@ from structax.ir import Builder, Value, run
 from structax.operators import Circulant, Diagonal, Sum
 from structax.planner.preconditioners import chan, choose, jacobi, leading_terms, strang
 from structax.rules import default_rules
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.mark.slow

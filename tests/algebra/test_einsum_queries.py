@@ -4,40 +4,37 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_ok_value
 
 import structax as stx
 
 
-def checked(result, reference, tol=2e-5):
-    assert isinstance(result, stx.Result)
-    np.testing.assert_array_equal(result.status, np.zeros_like(result.status))
-    np.testing.assert_allclose(result.value, reference, atol=tol, rtol=tol)
-
-
-def fixture():
+def compound_update_inputs():
     rng = np.random.default_rng(51)
     u, v = (rng.normal(size=(2, 8, 1)).astype("f") * 0.1 for _ in range(2))
     return u, v, np.linspace(1, 2, 8, dtype="f"), rng.normal(size=8).astype("f")
 
 
-def queries(u, v, d, y):
+def compound_update_queries(u, v, d, y):
     covariance = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
     return stx.solve(covariance, y), stx.logabsdet(covariance)
 
 
-def reference(u, v, d, y, xp=np):
+def dense_compound_update_answers(u, v, d, y, xp=np):
     a = xp.diag(d) + xp.einsum("bir,bjr->ij", u, v)
     return xp.linalg.solve(a, y), xp.linalg.slogdet(a)[1]
 
 
-def run(u, v, d, y):
-    return stx.compute(queries(u, v, d, y), limits=stx.Limits(form=16), return_result=True)
+def evaluate_compound_update(u, v, d, y):
+    return stx.compute(
+        compound_update_queries(u, v, d, y), limits=stx.Limits(form=16), return_result=True
+    )
 
 
-def test_shared_plan_and_rebinding():
-    args = fixture()
+def test_compound_update_reuses_the_plan_when_values_change():
+    args = compound_update_inputs()
     with stx.use_backend("numpy"):
-        q = queries(*args)
+        q = compound_update_queries(*args)
         plan = stx.plan(q, limits=stx.Limits(form=16))
         assert isinstance(plan, stx.Plan)
         assert "woodbury_inverse" in plan.explain() and "lu" in plan._extracted.strategies.values()
@@ -46,29 +43,31 @@ def test_shared_plan_and_rebinding():
         for c in (1, 2):
             data = (args[0] * c, *args[1:])
             for r, expected in zip(
-                plan(queries(*data), return_result=True), reference(*data), strict=True
+                plan(compound_update_queries(*data), return_result=True),
+                dense_compound_update_answers(*data),
+                strict=True,
             ):
-                checked(r, expected)
+                assert_ok_value(r, expected, rtol=2e-05, atol=2e-05)
         checked_result = plan(q, return_result=True)[0]
         assert checked_result.diagnostics.backward_error < 1e-5
         unchecked = stx.compute(q, check=False, limits=stx.Limits(form=16), return_result=True)
         assert np.isnan(unchecked[0].diagnostics.backward_error)
         iterative = stx.compute(q[0], limits=stx.Limits(form=0), return_result=True)
-        checked(iterative, reference(*args)[0])
+        assert_ok_value(iterative, dense_compound_update_answers(*args)[0], rtol=2e-05, atol=2e-05)
         assert iterative.diagnostics.iterations > 0
 
 
-def test_jax_jit_vmap_grad():
-    u, v, d, y = map(jnp.asarray, fixture())
+def test_jax_differentiates_batched_compound_updates_under_jit():
+    u, v, d, y = map(jnp.asarray, compound_update_inputs())
 
     def loss(t):
-        answers = run(t, v, d, y)
+        answers = evaluate_compound_update(t, v, d, y)
         return answers[1].value, answers
 
     evaluate = jax.jit(jax.vmap(jax.value_and_grad(loss, has_aux=True)))
     (_, (x, ld)), grad = evaluate(jnp.stack((u, 2 * u)))
     for i, t in enumerate((np.asarray(u), 2 * np.asarray(u))):
-        solution, log = reference(t, v, d, y)
+        solution, log = dense_compound_update_answers(t, v, d, y)
         np.testing.assert_allclose(x.value[i], solution, rtol=2e-5)
         np.testing.assert_allclose(ld.value[i], log, rtol=2e-5)
         a = np.diag(d) + np.einsum("bir,bjr->ij", t, v)
@@ -77,15 +76,17 @@ def test_jax_jit_vmap_grad():
     assert np.all(x.status == 0) and np.all(ld.status == 0)
 
 
-def test_torch_vmap():
+def test_torch_batches_compound_updates():
     torch = pytest.importorskip("torch")
-    args = fixture()
+    args = compound_update_inputs()
     with stx.use_backend("torch"):
         u, v, d, y = map(torch.from_numpy, args)
-        x, ld = torch.vmap(run, in_dims=(0, None, None, None))(torch.stack((u, 2 * u)), v, d, y)
-        refs = [reference(t * args[0], *args[1:]) for t in (1, 2)]
-        checked(x, np.stack([r[0] for r in refs]))
-        checked(ld, np.stack([r[1] for r in refs]))
+        x, ld = torch.vmap(evaluate_compound_update, in_dims=(0, None, None, None))(
+            torch.stack((u, 2 * u)), v, d, y
+        )
+        refs = [dense_compound_update_answers(t * args[0], *args[1:]) for t in (1, 2)]
+        assert_ok_value(x, np.stack([r[0] for r in refs]), rtol=2e-05, atol=2e-05)
+        assert_ok_value(ld, np.stack([r[1] for r in refs]), rtol=2e-05, atol=2e-05)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -99,30 +100,54 @@ def test_reductions_and_views(dtype):
                     first, second = stx.compute(
                         (fn(a, axis=axis), method(axis=axis)), return_result=True
                     )
-                    checked(first, ref(axis=axis))
-                    checked(second, ref(axis=axis))
+                    assert_ok_value(first, ref(axis=axis), rtol=2e-05, atol=2e-05)
+                    assert_ok_value(second, ref(axis=axis), rtol=2e-05, atol=2e-05)
                     assert first.value.dtype == second.value.dtype == dtype
             axes = tuple(reversed(range(rank)))
-            checked(stx.compute(t.transpose(axes), return_result=True), a.transpose(axes))
+            assert_ok_value(
+                stx.compute(t.transpose(axes), return_result=True),
+                a.transpose(axes),
+                rtol=2e-05,
+                atol=2e-05,
+            )
         integers = np.array([100, 100, 100], dtype=np.int8)
-        checked(stx.compute(stx.sum(integers), return_result=True), np.sum(integers))
-        checked(stx.compute(stx.mean(integers), return_result=True), np.mean(integers))
+        assert_ok_value(
+            stx.compute(stx.sum(integers), return_result=True),
+            np.sum(integers),
+            rtol=2e-05,
+            atol=2e-05,
+        )
+        assert_ok_value(
+            stx.compute(stx.mean(integers), return_result=True),
+            np.mean(integers),
+            rtol=2e-05,
+            atol=2e-05,
+        )
         a = np.stack((2 * np.eye(3), 3 * np.eye(3))).astype(dtype)
         op = stx.as_operator(stx.mean(a, axis=0), out_axes=(0,), in_axes=(-1,))
         k = op + stx.diag(np.ones(3, dtype=dtype))
         x, ld = stx.compute(
             (stx.solve(k, np.ones(3, dtype=dtype)), stx.logdet(k)), return_result=True
         )
-        checked(x, np.ones(3) / 3.5)
-        checked(ld, 3 * np.log(3.5))
+        assert_ok_value(x, np.ones(3) / 3.5, rtol=2e-05, atol=2e-05)
+        assert_ok_value(ld, 3 * np.log(3.5), rtol=2e-05, atol=2e-05)
         dense = stx.dense(a[0])
-        checked(stx.compute(dense.mean(axis=1), return_result=True), a[0].mean(axis=1))
-        checked(stx.compute(dense.sum(), return_result=True), a[0].sum())
-        checked(stx.compute(dense.transpose((1, 0)), return_result=True), a[0].T)
+        assert_ok_value(
+            stx.compute(dense.mean(axis=1), return_result=True),
+            a[0].mean(axis=1),
+            rtol=2e-05,
+            atol=2e-05,
+        )
+        assert_ok_value(
+            stx.compute(dense.sum(), return_result=True), a[0].sum(), rtol=2e-05, atol=2e-05
+        )
+        assert_ok_value(
+            stx.compute(dense.transpose((1, 0)), return_result=True), a[0].T, rtol=2e-05, atol=2e-05
+        )
     with jax.enable_x64():
         z = jnp.arange(9, dtype=dtype).reshape((3, 3))
         result = jax.jit(lambda a: stx.compute(stx.mean(a, axis=-1), return_result=True))(z)
-        checked(result, jnp.mean(z, axis=-1))
+        assert_ok_value(result, jnp.mean(z, axis=-1), rtol=2e-05, atol=2e-05)
         assert result.value.dtype == dtype
 
 
@@ -139,15 +164,19 @@ def test_tucker_inverse_and_kron_solve():
         z = stx.einsum("ijab,abc->ijc", inverse, t)
         tensor = np.einsum("abc,ia,jb->ijc", core, u, v)
         k = np.kron(a, b)
-        checked(
+        assert_ok_value(
             stx.compute(z, return_result=True),
             np.linalg.solve(k, tensor.reshape(6, 2)).reshape(2, 3, 2),
+            rtol=2e-05,
+            atol=2e-05,
         )
         op = stx.einsum("ia,jb->ij|ab", k1, k2)
         for y in (tensor.ravel()[:6], tensor[:, :, 0]):
             x, ld = stx.compute((stx.solve(op, y), stx.logdet(op)), return_result=True)
-            checked(x, np.linalg.solve(k, y.ravel()).reshape(y.shape))
-            checked(ld, np.linalg.slogdet(k)[1])
+            assert_ok_value(
+                x, np.linalg.solve(k, y.ravel()).reshape(y.shape), rtol=2e-05, atol=2e-05
+            )
+            assert_ok_value(ld, np.linalg.slogdet(k)[1], rtol=2e-05, atol=2e-05)
 
 
 def test_trace_diagonal_and_operator_arithmetic():
@@ -181,29 +210,34 @@ def test_trace_diagonal_and_operator_arithmetic():
             ),
             strict=True,
         ):
-            checked(r, ref)
+            assert_ok_value(r, ref, rtol=2e-05, atol=2e-05)
 
 
-def test_gaussian():
-    u, _, d, y = fixture()
+def test_contraction_covariance_supports_gaussian_density_conditioning_and_sampling():
+    u, _, d, y = compound_update_inputs()
     with stx.use_backend("numpy"):
         cov = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, u)
         prior = stx.Gaussian.from_covariance(cov)
         a = np.diag(d) + np.einsum("bir,bjr->ij", u, u)
-        checked(prior.mean(return_result=True), np.zeros_like(y))
+        assert_ok_value(prior.mean(return_result=True), np.zeros_like(y), rtol=2e-05, atol=2e-05)
         quad = y @ np.linalg.solve(a, y)
-        checked(
+        assert_ok_value(
             prior.log_prob(y, return_result=True),
             -(quad + np.linalg.slogdet(a)[1] + len(y) * np.log(2 * np.pi)) / 2,
+            rtol=2e-05,
+            atol=2e-05,
         )
         h = np.eye(len(y), dtype="f")[:2]
         post = prior.condition(stx.dense(h), y[:2], noise=stx.identity(2))
-        checked(
-            post.mean(return_result=True), a @ h.T @ np.linalg.solve(h @ a @ h.T + np.eye(2), y[:2])
+        assert_ok_value(
+            post.mean(return_result=True),
+            a @ h.T @ np.linalg.solve(h @ a @ h.T + np.eye(2), y[:2]),
+            rtol=2e-05,
+            atol=2e-05,
         )
         draw = prior.sample(73, count=3, return_result=True)
         assert draw.value.shape == (len(y), 3)
-        checked(draw, prior.sample(73, count=3))
+        assert_ok_value(draw, prior.sample(73, count=3), rtol=2e-05, atol=2e-05)
 
 
 @pytest.mark.parametrize("check", [True, False])
@@ -259,20 +293,24 @@ def test_logdet_pd_kronecker_product_of_negative_factors():
         a, b = -np.diag([2.0, 3.0]), -np.diag([4.0, 1.0])
         g = stx.einsum("ia,jb->ij|ab", a, b)
         for op in (g, stx.assume(g, stx.positive_definite)):
-            checked(
+            assert_ok_value(
                 stx.compute(stx.logdet(op), limits=stx.Limits(form=16), return_result=True),
                 np.linalg.slogdet(np.kron(a, b))[1],
+                rtol=2e-05,
+                atol=2e-05,
             )
 
 
 def test_logdet_of_pd_low_rank_update():
-    u, _, d, _ = fixture()
+    u, _, d, _ = compound_update_inputs()
     with stx.use_backend("numpy"):
         cov = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, u)
         op = stx.assume(cov, stx.positive_definite)
-        checked(
+        assert_ok_value(
             stx.compute(stx.logdet(op), limits=stx.Limits(form=16), return_result=True),
             np.linalg.slogdet(np.diag(d) + np.einsum("bir,bjr->ij", u, u))[1],
+            rtol=2e-05,
+            atol=2e-05,
         )
 
 

@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
@@ -24,41 +25,25 @@ PARALLEL = stx.TargetProfile(
 )
 
 
+@pytest.fixture
+def registered_backend(backend):
+    if backend.name == "torch":
+        from structax.backends.torch import numpy_dtype
+
+        register_banded_spectral(by_name("torch"), numpy_dtype)
+    return backend
+
+
 @pytest.fixture(autouse=True)
 def registration():
     for name in ("numpy", "jax"):
         register_banded_spectral(by_name(name), np.dtype)
-    with jax.enable_x64():
-        yield
-
-
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-        from structax.backends.torch import numpy_dtype
-
-        register_banded_spectral(by_name(name), numpy_dtype)
-        convert = torch.as_tensor
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with use_backend(name):
-        yield name, convert
-
-
-def host(value):
-    return (
-        value.detach().cpu().resolve_conj().numpy()
-        if hasattr(value, "detach")
-        else np.asarray(value)
-    )
 
 
 def result(query, *, target=None, form=0):
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=form, target=target))
     answer = plan(query, return_result=True)
-    assert np.all(host(answer.ok)), answer
+    assert np.all(to_host_array(answer.ok)), answer
     return answer.value, plan
 
 
@@ -90,46 +75,48 @@ def triangle(n, b, complex=True, positive=True):
 @pytest.mark.slow
 @pytest.mark.parametrize("n", [1, 2, 5, 8])
 @pytest.mark.parametrize("positive", [False, True])
-def test_cyclic_kernels(backend, n, positive):
-    _, convert = backend
+def test_cyclic_kernels(registered_backend, n, positive):
+    convert = registered_backend.array
     b = 2
     bands = triangle(n, b, positive=positive)
     a = dense_blocks(bands, (-1, 0, 1), (n, n))
     lower, d, upper = map(convert, bands)
     rhs = np.arange(n * b * 3).reshape(n, b, 3) + 0.2j
     x, valid = block_cyclic_solve(lower, d, upper, convert(rhs), positive=positive)
-    assert host(valid)
+    assert to_host_array(valid)
     np.testing.assert_allclose(
-        host(x).reshape(n * b, 3), np.linalg.solve(a, rhs.reshape(n * b, 3)), atol=2e-13
+        to_host_array(x).reshape(n * b, 3), np.linalg.solve(a, rhs.reshape(n * b, 3)), atol=2e-13
     )
     phase, log, valid = block_cyclic_slogdet(lower, d, upper, positive=positive)
-    assert host(valid)
+    assert to_host_array(valid)
     expected = np.linalg.slogdet(a)
-    np.testing.assert_allclose(host(phase), expected[0], atol=1e-13)
-    np.testing.assert_allclose(host(log), expected[1], atol=1e-13)
+    np.testing.assert_allclose(to_host_array(phase), expected[0], atol=1e-13)
+    np.testing.assert_allclose(to_host_array(log), expected[1], atol=1e-13)
     dd, ll, uu, valid = block_cyclic_selected(lower, d, upper, positive=positive)
-    assert host(valid)
+    assert to_host_array(valid)
     inverse = np.linalg.inv(a)
     for offset, actual in zip((0, -1, 1), (dd, ll, uu), strict=True):
         for t in range(n - abs(offset)):
             i, j = t + max(-offset, 0), t + max(offset, 0)
             np.testing.assert_allclose(
-                host(actual)[t], inverse[i * b : (i + 1) * b, j * b : (j + 1) * b], atol=2e-13
+                to_host_array(actual)[t],
+                inverse[i * b : (i + 1) * b, j * b : (j + 1) * b],
+                atol=2e-13,
             )
 
 
-def test_cyclic_rejects_bad_pivots_and_false_pd(backend):
-    _, convert = backend
+def test_cyclic_rejects_bad_pivots_and_false_pd(registered_backend):
+    convert = registered_backend.array
     empty = convert(np.zeros((0, 2, 2)))
     for matrix in [np.diag([1.0, 0.0]), np.diag([1.0, -1.0]), np.array([[2.0, 1.0], [0.0, 2.0]])]:
         _, _, valid = block_cyclic_slogdet(empty, convert(matrix[None]), empty, positive=True)
-        assert not host(valid)
+        assert not to_host_array(valid)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("width", [1, 2, 3])
-def test_scalar_reblocking_and_spectrum(backend, width):
-    _, convert = backend
+def test_scalar_reblocking_and_spectrum(registered_backend, width):
+    convert = registered_backend.array
     n = 11
     bands = [np.arange(n, dtype=float) * 0.2 + 4]
     offsets = [0]
@@ -143,13 +130,13 @@ def test_scalar_reblocking_and_spectrum(backend, width):
     op = stx.banded(tuple(map(convert, bands)), offsets, stx.positive_definite)
     rhs = convert(np.arange(n, dtype=float))
     x, plan = result(stx.solve(op, rhs), target=PARALLEL)
-    np.testing.assert_allclose(host(x), np.linalg.solve(a, host(rhs)), atol=2e-12)
+    np.testing.assert_allclose(to_host_array(x), np.linalg.solve(a, to_host_array(rhs)), atol=2e-12)
     ld, _ = result(stx.logdet(op), target=PARALLEL)
-    np.testing.assert_allclose(host(ld), np.linalg.slogdet(a)[1], atol=2e-12)
+    np.testing.assert_allclose(to_host_array(ld), np.linalg.slogdet(a)[1], atol=2e-12)
     values, _ = result(stx.eigvals(op))
-    np.testing.assert_allclose(host(values), np.linalg.eigvalsh(a), atol=2e-12)
+    np.testing.assert_allclose(to_host_array(values), np.linalg.eigvalsh(a), atol=2e-12)
     (values, basis), _ = result(stx.eigenpairs(op), form=n * n)
-    values, basis = host(values), host(basis)
+    values, basis = to_host_array(values), to_host_array(basis)
     np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=2e-12)
     np.testing.assert_allclose(a @ basis, basis * values, atol=2e-12)
 
@@ -172,8 +159,8 @@ def test_parallel_depth_and_planner_choice():
 
 
 @pytest.mark.parametrize("offset", [-2, -1, 0, 1, 2])
-def test_selected_inverse_envelope(backend, offset):
-    _, convert = backend
+def test_selected_inverse_envelope(registered_backend, offset):
+    convert = registered_backend.array
     n, b = 5, 2
     bands = list(triangle(n, b))
     far = np.full((n - 2, b, b), 0.03 + 0.02j)
@@ -186,15 +173,15 @@ def test_selected_inverse_envelope(backend, offset):
     for t in range(n - abs(offset)):
         i, j = t + max(-offset, 0), t + max(offset, 0)
         np.testing.assert_allclose(
-            host(blocks)[t], inverse[i * b : (i + 1) * b, j * b : (j + 1) * b], atol=3e-13
+            to_host_array(blocks)[t], inverse[i * b : (i + 1) * b, j * b : (j + 1) * b], atol=3e-13
         )
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("rho", [-2.0, 0.0, 1.0])
 @pytest.mark.parametrize("rank", [1, 2])
-def test_deflated_secular(backend, rho, rank):
-    _, convert = backend
+def test_deflated_secular(registered_backend, rho, rank):
+    convert = registered_backend.array
     n = 7
     rng = np.random.default_rng(75)
     d = np.arange(n, dtype=float)
@@ -206,15 +193,15 @@ def test_deflated_secular(backend, rho, rank):
     for weight in (rho, convert(np.array(rho))) if rho == 0.0 else (rho,):
         op = stx.assume(stx.diag(convert(d)) + weight * (update @ update.H), stx.hermitian)
         values, _ = result(stx.eigvals(op))
-        np.testing.assert_allclose(host(values), np.linalg.eigvalsh(dense), atol=3e-12)
+        np.testing.assert_allclose(to_host_array(values), np.linalg.eigvalsh(dense), atol=3e-12)
         (values, basis), _ = result(stx.eigenpairs(op), form=n * n)
-        values, basis = host(values), host(basis)
+        values, basis = to_host_array(values), to_host_array(basis)
         np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=3e-12)
         np.testing.assert_allclose(dense @ basis, basis * values, atol=3e-12)
 
 
-def test_rectangular_qr_and_rank_failure(backend):
-    _, convert = backend
+def test_rectangular_qr_and_rank_failure(registered_backend):
+    convert = registered_backend.array
     rng = np.random.default_rng(39)
     m, n, b = 6, 4, 2
     offsets = (-2, -1, 0, 1)
@@ -224,11 +211,13 @@ def test_rectangular_qr_and_rank_failure(backend):
     op = block_banded(tuple(map(convert, bands)), offsets, block_shape=(m, n))
     value, plan = result(stx.lstsq(op, convert(rhs)))
     assert "least_squares_banded" in {r.name for r in plan.rules_used}
-    np.testing.assert_allclose(host(value), np.linalg.lstsq(dense, rhs, rcond=None)[0], atol=2e-12)
+    np.testing.assert_allclose(
+        to_host_array(value), np.linalg.lstsq(dense, rhs, rcond=None)[0], atol=2e-12
+    )
     zero = block_banded((convert(np.zeros((n, b, b))),), (0,), block_shape=(m, n))
     query = stx.lstsq(zero, convert(rhs))
     answer = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))(query, return_result=True)
-    assert not np.all(host(answer.ok))
+    assert not np.all(to_host_array(answer.ok))
 
 
 def test_spectral_equation_derivatives_jax():
@@ -277,7 +266,9 @@ def test_selected_entries_and_inverse_block_derivatives():
         dense = dense_blocks(tuple(map(np.asarray, bands)), (-1, 0, 1), (3, 3))
         op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
         entries, _ = result(stx.matrix(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4)
-        np.testing.assert_allclose(host(entries), np.linalg.inv(dense)[:2, 2:4], atol=1e-13)
+        np.testing.assert_allclose(
+            to_host_array(entries), np.linalg.inv(dense)[:2, 2:4], atol=1e-13
+        )
 
         def objective(t):
             a = block_tridiagonal(
@@ -315,15 +306,15 @@ def test_secular_and_band_spectral_gradients_torch():
         values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0))
         objective = (values**2).sum()
         objective.backward()
-        uu = host(u) @ host(u).conj().T
-        expected = 2 * np.trace((np.diag(host(d)) + 0.4 * uu) @ uu).real
-        np.testing.assert_allclose(host(point.grad), expected, atol=1e-10)
+        uu = to_host_array(u) @ to_host_array(u).conj().T
+        expected = 2 * np.trace((np.diag(to_host_array(d)) + 0.4 * uu) @ uu).real
+        np.testing.assert_allclose(to_host_array(point.grad), expected, atol=1e-10)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
-def test_spectral_precision(backend, dtype):
-    _, convert = backend
+def test_spectral_precision(registered_backend, dtype):
+    convert = registered_backend.array
     d = np.arange(5, dtype=np.float64) + 2
     edge = np.full(4, 0.1, dtype=dtype)
     if np.issubdtype(dtype, np.complexfloating):
@@ -334,17 +325,19 @@ def test_spectral_precision(backend, dtype):
     ]:
         a = stx.banded(tuple(map(convert, bands)), offsets, stx.hermitian)
         (values, basis), _ = result(stx.eigenpairs(a), form=25)
-        assert host(basis).dtype == dtype
-        assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
-        np.testing.assert_allclose(host(basis).conj().T @ host(basis), np.eye(5), atol=2e-5)
+        assert to_host_array(basis).dtype == dtype
+        assert to_host_array(values).dtype == np.empty((), dtype=dtype).real.dtype
+        np.testing.assert_allclose(
+            to_host_array(basis).conj().T @ to_host_array(basis), np.eye(5), atol=2e-5
+        )
 
     update = stx.dense(convert(np.ones((5, 1), dtype=dtype) * 0.2))
     a = stx.assume(stx.diag(convert(d.astype(dtype))) + update @ update.H, stx.hermitian)
     values, _ = result(stx.eigvals(a))
     (paired_values, basis), _ = result(stx.eigenpairs(a), form=25)
-    assert host(values).dtype == np.empty((), dtype=dtype).real.dtype
-    assert host(basis).dtype == dtype
-    np.testing.assert_allclose(host(values), host(paired_values), atol=2e-5)
+    assert to_host_array(values).dtype == np.empty((), dtype=dtype).real.dtype
+    assert to_host_array(basis).dtype == dtype
+    np.testing.assert_allclose(to_host_array(values), to_host_array(paired_values), atol=2e-5)
 
 
 def test_values_only_limits_and_complex_gradient():
@@ -379,22 +372,22 @@ def test_secular_tiny_pole_distances():
 
 
 @pytest.mark.parametrize(*representative_cases(("positive", [False, True]), ("n", [1, 2, 5, 8])))
-def test_cyclic_kernels_smoke(backend, n, positive):
-    test_cyclic_kernels(backend, n, positive)
+def test_cyclic_kernels_smoke(registered_backend, n, positive):
+    test_cyclic_kernels(registered_backend, n, positive)
 
 
 @pytest.mark.parametrize(*representative_cases(("rank", [1, 2]), ("rho", [-2.0, 0.0, 1.0])))
-def test_deflated_secular_smoke(backend, rho, rank):
-    test_deflated_secular(backend, rho, rank)
+def test_deflated_secular_smoke(registered_backend, rho, rank):
+    test_deflated_secular(registered_backend, rho, rank)
 
 
 @pytest.mark.parametrize(*representative_cases(("width", [1, 2, 3])))
-def test_scalar_reblocking_and_spectrum_smoke(backend, width):
-    test_scalar_reblocking_and_spectrum(backend, width)
+def test_scalar_reblocking_and_spectrum_smoke(registered_backend, width):
+    test_scalar_reblocking_and_spectrum(registered_backend, width)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("dtype", [np.float32, np.float64, np.complex64, np.complex128]))
 )
-def test_spectral_precision_smoke(backend, dtype):
-    test_spectral_precision(backend, dtype)
+def test_spectral_precision_smoke(registered_backend, dtype):
+    test_spectral_precision(registered_backend, dtype)

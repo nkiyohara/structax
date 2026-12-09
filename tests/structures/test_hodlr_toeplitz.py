@@ -5,7 +5,7 @@ from itertools import product
 import jax
 import numpy as np
 import pytest
-from support.arrays import host, native
+from support.arrays import assert_ok_value, to_host_array
 from support.cases import representative_cases
 from support.hierarchical import make_hodlr
 from support.toeplitz import dense_grid, dense_toeplitz
@@ -23,31 +23,12 @@ LIMITS = stx.Limits(form=0)
 ORIENTATIONS = ("plain", "transpose", "adjoint", "conjugate")
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        pytest.importorskip("torch")
-    with jax.enable_x64(), stx.use_backend(name):
-        yield name
-
-
 def orient(a, orientation, *, dense=False):
     if orientation == "transpose":
         return a.T
     if orientation == "adjoint":
         return a.conj().T if dense else a.H
     return a.conj() if orientation == "conjugate" else a
-
-
-def close(result, expected):
-    assert np.all(host(result.ok)), result
-    value = (
-        tuple(host(x) for x in result.value)
-        if isinstance(result.value, tuple)
-        else host(result.value)
-    )
-    np.testing.assert_allclose(value, expected, atol=2e-10, rtol=2e-10)
 
 
 def queries(a, rhs):
@@ -77,31 +58,31 @@ def test_hodlr_positive_weighted_sum(backend, shift, orientation):
     args, matrix = make_hodlr(2, np.complex128, nonuniform=True)
     args_b, matrix_b = make_hodlr(2, np.complex128, nonuniform=True)
     args_c, matrix_c = make_hodlr(2, np.complex128, nonuniform=True)
-    a = hodlr(*native(args, backend))
-    b = orient(hodlr(*native(args_b, backend)), orientation)
-    c = hodlr(*native(args_c, backend))
-    weight = stx.positive(native(np.array(0.7), backend))
+    a = hodlr(*backend.array(args))
+    b = orient(hodlr(*backend.array(args_b)), orientation)
+    c = hodlr(*backend.array(args_c))
+    weight = stx.positive(backend.array(np.array(0.7)))
     op = weight * a + 1.3 * b + 0.4 * c
     matrix = 0.7 * matrix + 1.3 * orient(matrix_b, orientation, dense=True) + 0.4 * matrix_c
     if shift:
         diagonal = np.linspace(0.1, 0.4, len(matrix))
-        op += stx.diag(native(diagonal, backend), stx.positive_definite)
+        op += stx.diag(backend.array(diagonal), stx.positive_definite)
         matrix += np.diag(diagonal)
     assert stx.positive_definite in infer(op, stx.rules.default_rules)
     rhs = np.ones((len(matrix), 2), dtype=complex)
-    q = queries(op, native(rhs, backend))
+    q = queries(op, backend.array(rhs))
     plan = stx.plan(q, limits=LIMITS)
     assert "sum_hodlr" in plan.explain()
     assert "column_loop" not in plan.explain()
     for result, expected in zip(plan(q, return_result=True), references(matrix, rhs), strict=True):
-        close(result, expected)
-    key = jax.random.key(4) if backend == "jax" else native(np.array(4), backend)
+        assert_ok_value(result, expected, rtol=2e-10, atol=2e-10)
+    key = jax.random.key(4) if backend.name == "jax" else backend.array(np.array(4))
     for result in stx.compute(
         (stx.sample(op, key, count=3), stx.sample(stx.inv(op), key, count=3)),
         limits=LIMITS,
         return_result=True,
     ):
-        assert np.all(host(result.ok))
+        assert np.all(to_host_array(result.ok))
 
 
 @pytest.mark.slow
@@ -110,12 +91,12 @@ def test_hodlr_positive_weighted_sum(backend, shift, orientation):
 @pytest.mark.parametrize("weights", [(0.4, -1.3), (0.4 + 0.7j, -1.3j)])
 def test_hodlr_factor_concatenation(backend, orientation, general, weights):
     args, matrix = make_hodlr(2, np.complex128, general=general, nonuniform=True)
-    left = hodlr(*native(args, backend))
-    right = orient(hodlr(*native(args, backend)), orientation)
+    left = hodlr(*backend.array(args))
+    right = orient(hodlr(*backend.array(args)), orientation)
     merged = add_hodlr((left, right), weights, np.dtype(complex))
     expected = weights[0] * matrix + weights[1] * orient(matrix, orientation, dense=True)
     np.testing.assert_allclose(
-        host(merged.matvec(native(np.eye(len(matrix), dtype=complex), backend))),
+        to_host_array(merged.matvec(backend.array(np.eye(len(matrix), dtype=complex)))),
         expected,
         atol=2e-12,
     )
@@ -125,11 +106,13 @@ def test_hodlr_factor_concatenation(backend, orientation, general, weights):
             if not general and not any(isinstance(w, complex) for w in weights):
                 assert lower is None
     op = weights[0] * left + weights[1] * right
-    close(
+    assert_ok_value(
         stx.compute(
-            stx.apply(op, native(np.ones(len(matrix)), backend)), limits=LIMITS, return_result=True
+            stx.apply(op, backend.array(np.ones(len(matrix)))), limits=LIMITS, return_result=True
         ),
         expected @ np.ones(len(matrix)),
+        rtol=2e-10,
+        atol=2e-10,
     )
 
 
@@ -159,7 +142,12 @@ def test_hodlr_odd_and_single_leaf(count):
         a, b = (hodlr(blocks, tuple(levels), stx.positive_definite) for _ in range(2))
         diagonal = np.concatenate([np.diag(d) for d in blocks])
         q = stx.solve(a + b, np.ones(len(diagonal)))
-        close(stx.compute(q, limits=LIMITS, return_result=True), 0.5 / diagonal)
+        assert_ok_value(
+            stx.compute(q, limits=LIMITS, return_result=True),
+            0.5 / diagonal,
+            rtol=2e-10,
+            atol=2e-10,
+        )
 
 
 @pytest.mark.slow
@@ -180,8 +168,8 @@ def test_toeplitz_hadamard_orientations(backend, orientations, implicit):
     r = None if implicit else np.array([99j, -0.7j, 0.2])
     d = np.array([2 - 0.1j, -0.2 + 0.4j, 0.1 + 0.3j, 0.05])
     e = None if implicit else np.array([-98j, 0.3, -0.1j, -0.2j])
-    a = stx.toeplitz(native(c, backend), row=native(r, backend), n=5)
-    b = stx.toeplitz(native(d, backend), row=native(e, backend), n=5)
+    a = stx.toeplitz(backend.array(c), row=backend.array(r), n=5)
+    b = stx.toeplitz(backend.array(d), row=backend.array(e), n=5)
 
     def padded(x):
         return None if x is None else np.pad(x, (0, 5 - len(x)))
@@ -190,8 +178,10 @@ def test_toeplitz_hadamard_orientations(backend, orientations, implicit):
         dense_toeplitz(padded(d), padded(e)), orientations[1], dense=True
     )
     op = stx.hadamard(orient(a, orientations[0]), orient(b, orientations[1]))
-    q = stx.apply(op, native(np.eye(5, dtype=complex), backend))
-    close(stx.compute(q, limits=LIMITS, return_result=True), expected)
+    q = stx.apply(op, backend.array(np.eye(5, dtype=complex)))
+    assert_ok_value(
+        stx.compute(q, limits=LIMITS, return_result=True), expected, rtol=2e-10, atol=2e-10
+    )
 
 
 @pytest.mark.slow
@@ -199,32 +189,34 @@ def test_toeplitz_hadamard_orientations(backend, orientations, implicit):
 def test_toeplitz_schur_positive_queries(backend, orientation):
     c = np.array([3, 0.4 + 0.2j, 0.1 - 0.1j, 0.05j])
     d = np.array([2, 0.2 - 0.3j, 0.1 + 0.05j, -0.1j])
-    a = stx.toeplitz(native(c, backend), stx.positive_definite)
-    b = stx.toeplitz(native(d, backend), stx.positive_definite)
+    a = stx.toeplitz(backend.array(c), stx.positive_definite)
+    b = stx.toeplitz(backend.array(d), stx.positive_definite)
     op = stx.hadamard(a, orient(b, orientation))
     props = infer(op, stx.rules.default_rules)
     assert {stx.hermitian, stx.positive_definite, stx.positive_semidefinite} <= props
     matrix = dense_toeplitz(c) * orient(dense_toeplitz(d), orientation, dense=True)
     rhs = np.ones(4, dtype=complex)
-    result = stx.compute(queries(op, native(rhs, backend)), limits=LIMITS, return_result=True)
+    result = stx.compute(queries(op, backend.array(rhs)), limits=LIMITS, return_result=True)
     for actual, expected in zip(result, references(matrix, rhs), strict=True):
-        close(actual, expected)
-    key = jax.random.key(7) if backend == "jax" else native(np.array(7), backend)
+        assert_ok_value(actual, expected, rtol=2e-10, atol=2e-10)
+    key = jax.random.key(7) if backend.name == "jax" else backend.array(np.array(7))
     for sample in stx.compute(
         (stx.sample(op, key, count=4), stx.sample(stx.inv(op), key, count=4)),
         limits=LIMITS,
         return_result=True,
     ):
-        assert np.all(host(sample.ok))
+        assert np.all(to_host_array(sample.ok))
 
 
 def test_toeplitz_hadamard_checked_solve():
     with stx.use_backend("numpy"):
         a = stx.toeplitz(np.array([2.0, 0.2, 0.1]), stx.positive_definite)
         op = stx.hadamard(a, a)
-        close(
+        assert_ok_value(
             stx.compute(stx.solve(op, np.ones(3)), limits=LIMITS, return_result=True),
             np.linalg.solve(dense_toeplitz(a.column) ** 2, np.ones(3)),
+            rtol=2e-10,
+            atol=2e-10,
         )
 
 
@@ -262,21 +254,21 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
     grid = (2, 3)
     if kind == "bccb":
         h, g = entries(grid), entries(grid)
-        a, b = bccb(native(h, backend)), bccb(native(g, backend))
+        a, b = bccb(backend.array(h)), bccb(backend.array(g))
         matrices = tuple(dense_grid(x[..., None, None], grid, True) for x in (h, g))
     elif kind == "bttb":
         h, g = entries((3, 5)), entries((3, 5))
-        a, b = bttb(native(h, backend), shape=grid), bttb(native(g, backend), shape=grid)
+        a, b = bttb(backend.array(h), shape=grid), bttb(backend.array(g), shape=grid)
         matrices = tuple(dense_grid(x[..., None, None], grid, False) for x in (h, g))
     elif kind == "block_circulant":
         h, g = entries((*grid, 2, 2)), entries((*grid, 2, 2))
-        a, b = block_circulant(native(h, backend)), block_circulant(native(g, backend))
+        a, b = block_circulant(backend.array(h)), block_circulant(backend.array(g))
         matrices = tuple(dense_grid(x, grid, True) for x in (h, g))
     else:
         c, r, d, e = (entries((3, 2, 2)) for _ in range(4))
         a, b = (
-            block_toeplitz(native(c, backend), row=native(r, backend)),
-            block_toeplitz(native(d, backend), row=native(e, backend)),
+            block_toeplitz(backend.array(c), row=backend.array(r)),
+            block_toeplitz(backend.array(d), row=backend.array(e)),
         )
         matrices = tuple(
             dense_grid(np.concatenate((row[:0:-1], col)), (3,), False)
@@ -286,13 +278,15 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
         matrices[1], orientations[1], dense=True
     )
     op = stx.hadamard(orient(a, orientations[0]), orient(b, orientations[1]))
-    close(
+    assert_ok_value(
         stx.compute(
-            stx.apply(op, native(np.eye(len(expected), dtype=complex), backend)),
+            stx.apply(op, backend.array(np.eye(len(expected), dtype=complex))),
             limits=LIMITS,
             return_result=True,
         ),
         expected,
+        rtol=2e-10,
+        atol=2e-10,
     )
 
 
@@ -378,22 +372,22 @@ def test_block_toeplitz_implicit_and_rectangular(backend, orientation):
             if implicit
             else rng.normal(size=shape) + 1j * rng.normal(size=shape)
         )
-        left = block_toeplitz(
-            native(column, backend), row=None if implicit else native(row, backend)
-        )
+        left = block_toeplitz(backend.array(column), row=None if implicit else backend.array(row))
         right = block_toeplitz(
-            native(column.copy(), backend), row=None if implicit else native(row.copy(), backend)
+            backend.array(column.copy()), row=None if implicit else backend.array(row.copy())
         )
         matrix = dense_grid(np.concatenate((row[:0:-1], column)), (3,), False)
         op = stx.hadamard(orient(left, orientation), orient(right, orientation))
         matrix = orient(matrix, orientation, dense=True) ** 2
-        close(
+        assert_ok_value(
             stx.compute(
-                stx.apply(op, native(np.eye(matrix.shape[1], dtype=complex), backend)),
+                stx.apply(op, backend.array(np.eye(matrix.shape[1], dtype=complex))),
                 limits=LIMITS,
                 return_result=True,
             ),
             matrix,
+            rtol=2e-10,
+            atol=2e-10,
         )
 
 
@@ -402,21 +396,21 @@ def test_block_toeplitz_implicit_and_rectangular(backend, orientation):
 def test_periodic_schur_positive_queries(backend, kind):
     if kind == "bccb":
         kernel = np.array([[3.0, 0.2, 0.2], [0.1, 0.05, 0.05]])
-        a, b = (bccb(native(kernel.copy(), backend), stx.positive_definite) for _ in range(2))
+        a, b = (bccb(backend.array(kernel.copy()), stx.positive_definite) for _ in range(2))
         matrix = dense_grid(kernel[..., None, None], (2, 3), True) ** 2
     else:
         kernel = np.array([[[3.0, 0.2], [0.2, 2.0]], [[0.1, 0.02], [0.02, 0.1]]])
         a, b = (
-            block_circulant(native(kernel.copy(), backend), stx.positive_definite) for _ in range(2)
+            block_circulant(backend.array(kernel.copy()), stx.positive_definite) for _ in range(2)
         )
         matrix = dense_grid(kernel, (2,), True) ** 2
     op = stx.hadamard(a, b)
     rhs = np.ones(len(matrix))
     result = stx.compute(
-        queries(op, native(rhs, backend)), limits=LIMITS, check=False, return_result=True
+        queries(op, backend.array(rhs)), limits=LIMITS, check=False, return_result=True
     )
     for actual, expected in zip(result, references(matrix, rhs), strict=True):
-        close(actual, expected)
+        assert_ok_value(actual, expected, rtol=2e-10, atol=2e-10)
 
 
 @pytest.mark.parametrize(

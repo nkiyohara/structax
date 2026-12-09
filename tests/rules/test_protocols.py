@@ -24,8 +24,6 @@ from structax.operators.capabilities import (
 from structax.queries import Apply
 from structax.rules import default_rules, protocols, reduction, shapes
 
-jax.config.update("jax_enable_x64", True)
-
 RULES = stx.rules.default_rules
 
 

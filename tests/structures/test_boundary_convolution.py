@@ -4,32 +4,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.boundary import convolution_matrix
 
 import structax as stx
 from structax.backends import use_backend
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-        cast = torch.as_tensor
-    else:
-        cast = np.asarray if request.param == "numpy" else jnp.asarray
-    with jax.enable_x64(), use_backend(request.param):
-        yield request.param, cast
-
-
-def array(x):
-    return x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
-
-
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 @pytest.mark.parametrize("shape", [(1,), (6,), (3, 4), (2, 3, 2)])
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_exact_queries(backend, boundary, shape, complex_values):
-    _, cast = backend
+    cast = backend.array
     kernel = np.ones((3,) * len(shape)) * 0.01
     kernel[(1,) * len(shape)] = 3.0
     if complex_values:
@@ -50,7 +36,7 @@ def test_exact_queries(backend, boundary, shape, complex_values):
     expected = (dense @ rhs, dense.conj().T @ rhs, inverse @ rhs, np.diag(inverse))
     for result, wanted in zip(answers, expected, strict=True):
         assert result.ok, result
-        np.testing.assert_allclose(array(result.value), wanted, rtol=3e-12, atol=3e-12)
+        np.testing.assert_allclose(to_host_array(result.value), wanted, rtol=3e-12, atol=3e-12)
     text = stx.plan(queries[-1], limits=stx.Limits(form=0)).explain()
     assert "diagonal_boundary_sandwich" in text
     assert "diagonal_by_columns" not in text
@@ -58,32 +44,34 @@ def test_exact_queries(backend, boundary, shape, complex_values):
         a = stx.assume(a, stx.positive_definite)
         result = stx.compute(stx.logdet(a), limits=stx.Limits(form=0), return_result=True)
         assert result.ok
-        np.testing.assert_allclose(array(result.value), np.linalg.slogdet(dense)[1], atol=3e-12)
+        np.testing.assert_allclose(
+            to_host_array(result.value), np.linalg.slogdet(dense)[1], atol=3e-12
+        )
 
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 def test_wide_kernel_aliases(backend, boundary):
-    _, cast = backend
+    cast = backend.array
     taps = np.array([0.1, 0.2, 0.3, 0.4, 4, 0.4, 0.3, 0.2, 0.1])
     shape = (2,)
     a = stx.convolve(cast(taps), shape, boundary=boundary)
     result = stx.compute(stx.apply(a, cast(np.eye(2))), return_result=True)
     assert result.ok
     np.testing.assert_allclose(
-        array(result.value), convolution_matrix(taps, shape, boundary), atol=2e-12
+        to_host_array(result.value), convolution_matrix(taps, shape, boundary), atol=2e-12
     )
 
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 def test_runtime_symmetry_validation(backend, boundary):
-    _, cast = backend
+    cast = backend.array
     valid = stx.convolve(cast(np.array([1.0, 4.0, 1.0])), (5,), boundary=boundary)
     query = stx.solve(valid, cast(np.ones(5)))
     plan = stx.plan(query)
     invalid = stx.convolve(cast(np.array([1.0, 4.0, 2.0])), (5,), boundary=boundary)
     answer = plan(stx.solve(invalid, cast(np.ones(5))), return_result=True)
     assert answer.status == stx.Status.VIOLATED
-    assert np.isnan(array(answer.value)).all()
+    assert np.isnan(to_host_array(answer.value)).all()
     # Central symmetry alone is insufficient in several dimensions.
     taps = np.array([[1.0, 0.0, 2.0], [0.0, 5.0, 0.0], [2.0, 0.0, 1.0]])
     answer = stx.compute(
@@ -96,7 +84,7 @@ def test_runtime_symmetry_validation(backend, boundary):
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 @pytest.mark.parametrize("complex_dtype", [False, True])
 def test_sample_covariance(backend, boundary, complex_dtype):
-    name, cast = backend
+    name, cast = backend.name, backend.array
     taps = np.array([0.2, 2.0, 0.2], dtype=complex if complex_dtype else float)
     a = stx.convolve(cast(taps), (4,), stx.positive_definite, boundary=boundary)
     key = jax.random.key(31) if name == "jax" else cast(np.array(31, dtype=np.int64))
@@ -104,7 +92,7 @@ def test_sample_covariance(backend, boundary, complex_dtype):
         stx.sample(a, key=key, count=12000), limits=stx.Limits(form=0), return_result=True
     )
     assert samples.ok
-    x = array(samples.value)
+    x = to_host_array(samples.value)
     np.testing.assert_allclose(
         x @ x.conj().T / x.shape[1], convolution_matrix(taps, (4,), boundary), atol=0.08
     )
@@ -197,12 +185,12 @@ def test_complex_jax_derivative(boundary):
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 def test_singularity_and_nonfinite_taps(backend, boundary):
-    _, cast = backend
+    cast = backend.array
     for taps in (np.zeros(3), np.array([0.2, np.nan, 0.2])):
         a = stx.convolve(cast(taps), (4,), boundary=boundary)
         answer = stx.compute(stx.solve(a, cast(np.ones(4))), check=False, return_result=True)
         assert answer.status == stx.Status.UNRESOLVED
-        assert np.isnan(array(answer.value)).all()
+        assert np.isnan(to_host_array(answer.value)).all()
 
 
 def test_complex_torch_derivative():
@@ -216,14 +204,14 @@ def test_complex_torch_derivative():
         (gradient,) = torch.autograd.grad(result.real.sum(), (z,))
         matrix = convolution_matrix(np.array([0.2 + 0.1j, 3.0, 0.2 + 0.1j]), (4,), "dirichlet")
         variation = convolution_matrix(np.array([1.0, 0.0, 1.0]), (4,), "dirichlet")
-        derivative = -np.linalg.solve(matrix, variation @ array(result)).sum()
-        np.testing.assert_allclose(array(gradient), np.conj(derivative), atol=2e-12)
+        derivative = -np.linalg.solve(matrix, variation @ to_host_array(result)).sum()
+        np.testing.assert_allclose(to_host_array(gradient), np.conj(derivative), atol=2e-12)
 
 
 @pytest.mark.parametrize("boundary", ["reflect", "dirichlet"])
 @pytest.mark.parametrize("dtype", [np.float32, np.complex64])
 def test_single_precision_boundary(backend, dtype, boundary):
-    _, cast = backend
+    cast = backend.array
     taps = np.array([0.2, 2.0, 0.2], dtype=dtype)
     if dtype == np.complex64:
         taps *= 1 + 0.2j
@@ -232,6 +220,6 @@ def test_single_precision_boundary(backend, dtype, boundary):
         stx.diagonal(stx.inv(a)), limits=stx.Limits(form=0, column_loops=0), return_result=True
     )
     assert result.ok, result
-    assert array(result.value).dtype == np.dtype(dtype)
+    assert to_host_array(result.value).dtype == np.dtype(dtype)
     expected = np.diag(np.linalg.inv(convolution_matrix(taps, (8,), boundary)))
-    np.testing.assert_allclose(array(result.value), expected, rtol=2e-5, atol=1e-6)
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=2e-5, atol=1e-6)

@@ -6,48 +6,22 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        previous_dtype = torch.get_default_dtype()
-        torch.set_default_dtype(torch.float64)
-
-        def convert(x):
-            return torch.as_tensor(np.array(x, copy=True))
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with stx.use_backend(name):
-        yield name, convert
-    if name == "torch":
-        torch.set_default_dtype(previous_dtype)
-
-
-def arr(x):
-    if hasattr(x, "detach"):
-        return x.detach().cpu().numpy()
-    return np.asarray(x)
 
 
 def answer(query, expected, *, form=0, rtol=2e-11, atol=2e-11):
     plan = stx.plan(query, limits=stx.Limits(form=form))
     result = plan(query, return_result=True)
     assert result.ok, (result, plan.explain())
-    np.testing.assert_allclose(arr(result.value), expected, rtol=rtol, atol=atol)
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=rtol, atol=atol)
     return plan
 
 
-def test_distinct_promise_is_runtime_checked(backend):
-    _, xp = backend
+def test_distinct_promise_is_runtime_checked(float64_backend):
+    xp = float64_backend.array
     r = stx.select(xp([4, 1, 3]), 6, distinct=True)
     d = np.arange(1.0, 7.0)
     query = stx.diagonal(r @ stx.diag(xp(d)) @ r.H)
@@ -56,7 +30,7 @@ def test_distinct_promise_is_runtime_checked(backend):
     bad = stx.select(xp([4, 1, 4]), 6, distinct=True)
     result = plan(stx.diagonal(bad @ stx.diag(xp(d)) @ bad.H), return_result=True)
     assert result.status == stx.Status.VIOLATED
-    assert np.isnan(arr(result.value)).all()
+    assert np.isnan(to_host_array(result.value)).all()
     repeated = stx.select(xp([4, 1, 4]), 6)
     reference = np.eye(6)[[4, 1, 4]] @ np.diag(d) @ np.eye(6)[[4, 1, 4]].T
     answer(stx.matrix(repeated @ stx.diag(xp(d)) @ repeated.H), reference, form=9)
@@ -64,8 +38,8 @@ def test_distinct_promise_is_runtime_checked(backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", ["banded", "toeplitz", "block_banded", "semiseparable"])
-def test_contiguous_structured_closures(backend, kind):
-    _, xp = backend
+def test_contiguous_structured_closures(float64_backend, kind):
+    xp = float64_backend.array
     n = 8
     d = np.arange(1.0, n + 1)
     off = np.arange(1.0, n)
@@ -106,8 +80,8 @@ def test_contiguous_structured_closures(backend, kind):
     )
 
 
-def test_selection_distribution_and_lowrank(backend):
-    _, xp = backend
+def test_selection_distribution_and_lowrank(float64_backend):
+    xp = float64_backend.array
     rng = np.random.default_rng(31)
     u, v = rng.normal(size=(12, 2)), rng.normal(size=(10, 2))
     c = np.array([[2.0, 0.3], [-0.4, 1.0]])
@@ -126,8 +100,8 @@ def test_selection_distribution_and_lowrank(backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_values", [False, True])
-def test_thin_lowrank_spectral_queries(backend, complex_values):
-    _, xp = backend
+def test_thin_lowrank_spectral_queries(float64_backend, complex_values):
+    xp = float64_backend.array
     rng = np.random.default_rng(64)
     u, v = rng.normal(size=(13, 3)), rng.normal(size=(11, 3))
     c = rng.normal(size=(3, 3))
@@ -155,8 +129,8 @@ def test_thin_lowrank_spectral_queries(backend, complex_values):
         )
 
 
-def test_lowrank_concatenation(backend):
-    _, xp = backend
+def test_lowrank_concatenation(float64_backend):
+    xp = float64_backend.array
     rng = np.random.default_rng(65)
     u, v = rng.normal(size=(14, 3)), rng.normal(size=(12, 3))
     a = stx.low_rank(xp(u[:, :1]), xp(v[:, :1])) - 0.7 * stx.low_rank(xp(u[:, 1:]), xp(v[:, 1:]))
@@ -166,8 +140,8 @@ def test_lowrank_concatenation(backend):
 
 
 @pytest.mark.parametrize("scaled", [False, True])
-def test_ridge_and_right_diagonal_lstsq(backend, scaled):
-    _, xp = backend
+def test_ridge_and_right_diagonal_lstsq(float64_backend, scaled):
+    xp = float64_backend.array
     rng = np.random.default_rng(70)
     a = rng.normal(size=(9, 4))
     d = np.arange(1.0, 5.0)
@@ -187,8 +161,8 @@ def test_ridge_and_right_diagonal_lstsq(backend, scaled):
 
 
 @pytest.mark.parametrize("complex_values", [False, True])
-def test_qr_root(backend, complex_values):
-    _, xp = backend
+def test_qr_root(float64_backend, complex_values):
+    xp = float64_backend.array
     rng = np.random.default_rng(72)
     u = rng.normal(size=(8, 2))
     if complex_values:
@@ -200,15 +174,15 @@ def test_qr_root(backend, complex_values):
     result = plan(query, return_result=True)
     assert result.ok and "qr_lowrank_root" in plan.explain()
     assert plan.exact and plan.methods == (stx.QRCholesky,)
-    root = arr(result.value)
+    root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.conj().T, np.diag(d) + u @ u.conj().T, atol=2e-14)
     assert not any(ins.op == "cholesky" for ins in plan._program.body)
     with pytest.raises(stx.PlanningError):
         stx.plan(query, limits=stx.Limits(form=63))
 
 
-def test_qr_root_ill_conditioned(backend):
-    _, xp = backend
+def test_qr_root_ill_conditioned(float64_backend):
+    xp = float64_backend.array
     # Singular values of the stacked root are 1 and 1e-6. Forming its Gram
     # first loses relative information in the small eigenvalue.
     u = np.array([[1.0], [1.0]]) / np.sqrt(2)
@@ -218,7 +192,7 @@ def test_qr_root_ill_conditioned(backend):
         stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=4), return_result=True
     )
     assert result.ok
-    root = arr(result.value)
+    root = to_host_array(result.value)
     cholesky = np.linalg.cholesky(u @ u.T + np.diag(d))
     expected = np.sqrt(1e-12)
     qr_error = abs(np.linalg.svd(root, compute_uv=False)[-1] / expected - 1)
@@ -245,8 +219,8 @@ def test_qr_root_ill_conditioned(backend):
         "scaled",
     ],
 )
-def test_structural_frobenius_norm(backend, kind):
-    _, xp = backend
+def test_structural_frobenius_norm(float64_backend, kind):
+    xp = float64_backend.array
     a = np.array([[1.0 + 2j, 3.0], [-2j, 4.0]])
     if kind == "dense":
         operator, reference = stx.dense(xp(a)), a
@@ -287,19 +261,19 @@ def test_structural_frobenius_norm(backend, kind):
     answer(stx.norm(operator.H), np.linalg.norm(reference))
 
 
-def test_norm_large_and_tiny_entries(backend):
-    _, xp = backend
+def test_norm_large_and_tiny_entries(float64_backend):
+    xp = float64_backend.array
     for scale in (1e200, 1e-200):
         a = np.array([[3.0, 0.0], [0.0, 4.0]]) * scale
         result = stx.compute(stx.norm(stx.dense(xp(a))), return_result=True)
         assert result.ok
-        np.testing.assert_allclose(arr(result.value) / scale, 5.0, atol=1e-14)
+        np.testing.assert_allclose(to_host_array(result.value) / scale, 5.0, atol=1e-14)
     with pytest.raises(ValueError, match="supports only"):
         stx.norm(stx.identity(2), ord=1)
 
 
-def test_norm_limits_and_empty(backend):
-    _, xp = backend
+def test_norm_limits_and_empty(float64_backend):
+    xp = float64_backend.array
     a = stx.dense(xp(np.ones((4, 4)))) + stx.diag(xp(np.ones(4)))
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.norm(a), limits=stx.Limits(form=0))
@@ -308,8 +282,8 @@ def test_norm_limits_and_empty(backend):
     answer(stx.norm(stx.select(xp(np.array([], dtype=int)), 0, distinct=True)), 0.0)
 
 
-def test_psd_zero_mask_values_and_checks(backend):
-    _, xp = backend
+def test_psd_zero_mask_values_and_checks(float64_backend):
+    xp = float64_backend.array
     a = np.arange(1.0, 13.0).reshape(4, 3) / 12
     w = np.array([0.0, 2.0, 0.0, 3.0])
     A = stx.dense(xp(a))
@@ -388,8 +362,8 @@ def test_psd_sampling_zero_masks_have_finite_derivatives():
     assert np.isfinite(jax.jvp(f, (w,), (jnp.ones_like(w),))[1])
 
 
-def test_qr_root_general_core(backend):
-    _, xp = backend
+def test_qr_root_general_core(float64_backend):
+    xp = float64_backend.array
     u = np.arange(1.0, 17.0).reshape(8, 2) / 16
     c = np.array([[2.0, 0.2], [0.2, 1.0]])
     U = stx.dense(xp(u))
@@ -397,7 +371,7 @@ def test_qr_root_general_core(backend):
     query = stx.root(operator, method=stx.QRCholesky())
     result = stx.compute(query, limits=stx.Limits(form=64), return_result=True)
     assert result.ok
-    r = arr(result.value)
+    r = to_host_array(result.value)
     np.testing.assert_allclose(r @ r.T, 0.3 * np.eye(8) + u @ c @ u.T, atol=2e-14)
 
 
@@ -416,8 +390,8 @@ def test_spectral_norm_analytic_derivatives():
     )
 
 
-def test_thin_core_respects_formation_limit(backend):
-    _, xp = backend
+def test_thin_core_respects_formation_limit(float64_backend):
+    xp = float64_backend.array
     u = np.arange(1.0, 17.0).reshape(8, 2)
     a = stx.low_rank(xp(u))
     with pytest.raises(stx.PlanningError):
@@ -425,18 +399,18 @@ def test_thin_core_respects_formation_limit(backend):
     answer(stx.svdvals(a), np.linalg.svd(u @ u.T, compute_uv=False), form=4)
 
 
-def test_kronecker_norm_rescales_intermediate_products(backend):
-    _, xp = backend
+def test_kronecker_norm_rescales_intermediate_products(float64_backend):
+    xp = float64_backend.array
     factors = [stx.diag(xp([scale])) for scale in (1e200, 1e200, 1e-200)]
     result = stx.compute(
         stx.norm(stx.kron(*factors)), limits=stx.Limits(form=0), return_result=True
     )
     assert result.ok
-    np.testing.assert_allclose(arr(result.value) / 1e200, 1.0, atol=2e-14)
+    np.testing.assert_allclose(to_host_array(result.value) / 1e200, 1.0, atol=2e-14)
 
 
-def test_retained_qr_factor_serves_solves(backend):
-    _, xp = backend
+def test_retained_qr_factor_serves_solves(float64_backend):
+    xp = float64_backend.array
     u = np.arange(1.0, 13.0).reshape(6, 2) / 12
     a = stx.diag(xp(np.ones(6)), stx.positive_definite) + stx.low_rank(xp(u))
     retained = stx.factor(
@@ -447,8 +421,8 @@ def test_retained_qr_factor_serves_solves(backend):
     answer(query, np.linalg.solve(np.eye(6) + u @ u.T, np.ones(6)))
 
 
-def test_scalar_ridge(backend):
-    _, xp = backend
+def test_scalar_ridge(float64_backend):
+    xp = float64_backend.array
     a = np.arange(1.0, 13.0).reshape(6, 2) / 12
     design = stx.block([[stx.dense(xp(a))], [0.5 * stx.identity(2)]])
     y = np.arange(1.0, 9.0) / 8
@@ -459,8 +433,8 @@ def test_scalar_ridge(backend):
     )
 
 
-def test_norm_validates_index_promises(backend):
-    _, xp = backend
+def test_norm_validates_index_promises(float64_backend):
+    xp = float64_backend.array
     for operator in (
         stx.select(xp([1, 1]), 3, distinct=True),
         stx.select(xp([0, 3]), 3),
@@ -482,8 +456,8 @@ def test_lane_rules_have_declared_proofs():
 
 @pytest.mark.parametrize("identity_base", [False, True])
 @pytest.mark.parametrize("dynamic", [False, True])
-def test_qr_root_positive_term_weights(backend, identity_base, dynamic):
-    _, xp = backend
+def test_qr_root_positive_term_weights(float64_backend, identity_base, dynamic):
+    xp = float64_backend.array
     u = np.arange(1.0, 17.0).reshape(8, 2) / 16
     d = np.linspace(0.4, 0.8, 8)
     base = stx.identity(8) if identity_base else stx.diag(xp(d), stx.positive_definite)
@@ -493,7 +467,7 @@ def test_qr_root_positive_term_weights(backend, identity_base, dynamic):
     plan = stx.plan(query, limits=stx.Limits(form=64))
     result = plan(query, return_result=True)
     assert result.ok
-    r = arr(result.value)
+    r = to_host_array(result.value)
     expected = 0.7 * u @ u.T + 1.3 * (np.eye(8) if identity_base else np.diag(d))
     np.testing.assert_allclose(r @ r.T, expected, atol=3e-14)
     assert "qr_lowrank_root" in plan.explain()
@@ -526,8 +500,8 @@ def test_dense_norm_large_entry_derivatives():
     np.testing.assert_allclose(jax.grad(f)(a), np.array([[0.6, 0.0], [0.0, 0.8]]), atol=1e-14)
 
 
-def test_selection_contractions_do_not_drop_mismatched_promises(backend):
-    _, xp = backend
+def test_selection_contractions_do_not_drop_mismatched_promises(float64_backend):
+    xp = float64_backend.array
     indices = xp([1, 1, 2])
     promised = stx.select(indices, 4, distinct=True)
     plain = stx.select(indices, 4)
@@ -577,8 +551,8 @@ def test_qr_root_zero_mask_analytic_torch_derivatives():
     )
 
 
-def test_qr_root_allows_semidefinite_diagonal_base(backend):
-    _, xp = backend
+def test_qr_root_allows_semidefinite_diagonal_base(float64_backend):
+    xp = float64_backend.array
     u = np.array([[1.0], [0.2], [-0.3]])
     d = np.array([0.0, 1.0, 2.0])
     a = stx.diag(xp(d), stx.positive_semidefinite) + stx.low_rank(xp(u))
@@ -586,17 +560,17 @@ def test_qr_root_allows_semidefinite_diagonal_base(backend):
         stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=9), return_result=True
     )
     assert result.ok
-    root = arr(result.value)
+    root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.T, np.diag(d) + u @ u.T, atol=2e-14)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("kind", ["banded", "toeplitz", "block_banded", "semiseparable"]))
 )
-def test_contiguous_structured_closures_smoke(backend, kind):
-    test_contiguous_structured_closures(backend, kind)
+def test_contiguous_structured_closures_smoke(float64_backend, kind):
+    test_contiguous_structured_closures(float64_backend, kind)
 
 
 @pytest.mark.parametrize(*representative_cases(("complex_values", [False, True])))
-def test_thin_lowrank_spectral_queries_smoke(backend, complex_values):
-    test_thin_lowrank_spectral_queries(backend, complex_values)
+def test_thin_lowrank_spectral_queries_smoke(float64_backend, complex_values):
+    test_thin_lowrank_spectral_queries(float64_backend, complex_values)

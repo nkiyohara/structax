@@ -3,37 +3,14 @@
 from math import factorial
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close, to_host_array
 
 import structax as stx
-from structax.backends import use_backend
 from structax.fields import array_leaves
 
 LIMITS = stx.Limits(form=0, column_loops=0)
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def array(x):
-            return torch.as_tensor(np.array(x))
-    else:
-        array = np.asarray if name == "numpy" else jnp.asarray
-    with jax.enable_x64(), use_backend(name):
-        yield name, array
-
-
-def host(value):
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
-
-
-def close(value, expected, tol=2e-11):
-    np.testing.assert_allclose(host(value), host(expected), rtol=tol, atol=tol)
 
 
 def flops(cost):
@@ -81,7 +58,7 @@ def band_matrix(diagonal, lower):
 
 
 def test_implicit_upper_mapped_constructors(backend):
-    _, array = backend
+    array = backend.array
     d, lower = band_data(complex_=True)
     ds, ls = np.stack((d, 2 * d)), np.stack((lower, 2 * lower))
     rhs = np.arange(16.0).reshape(2, 8) + 1
@@ -90,18 +67,20 @@ def test_implicit_upper_mapped_constructors(backend):
         lambda d, lower, b: stx.solve(stx.block_tridiagonal(d, lower, stx.positive_definite), b),
         *map(array, (ds, ls, rhs)),
     )
-    close(value(query), expected)
+    assert_close(value(query), expected, rtol=2e-11, atol=2e-11)
     op = stx.direct_sum(
         lambda d, lower: stx.block_tridiagonal(d, lower, stx.positive_definite),
         array(ds),
         array(ls),
     )
-    close(value(stx.solve(op, array(rhs.reshape(-1)))), expected.reshape(-1))
+    assert_close(
+        value(stx.solve(op, array(rhs.reshape(-1)))), expected.reshape(-1), rtol=2e-11, atol=2e-11
+    )
 
 
 @pytest.mark.parametrize("complex_", [False, True])
 def test_joint_selected_inverse_derivatives(backend, complex_):
-    name, array = backend
+    name, array = backend.name, backend.array
     d, lower = band_data(3, complex_)
     rhs = array(np.arange(6.0) + 1)
     direction = array(np.broadcast_to(np.eye(2), d.shape).astype(d.dtype))
@@ -118,35 +97,36 @@ def test_joint_selected_inverse_derivatives(backend, complex_):
     point = array(d)
     for mode in ["forward", "reverse"]:
         stx.cost(query(point), derivative=mode, limits=LIMITS)
-    matrix = band_matrix(d, host(lower))
+    matrix = band_matrix(d, to_host_array(lower))
     inverse = np.linalg.inv(matrix)
     expected = (
-        np.linalg.solve(matrix, host(rhs)).real.sum()
+        np.linalg.solve(matrix, to_host_array(rhs)).real.sum()
         + sum(inverse[2 * i : 2 * i + 2, 2 * i : 2 * i + 2].real.sum() for i in range(3))
         + sum(inverse[2 * i : 2 * i + 2, 2 * i + 2 : 2 * i + 4].real.sum() for i in range(2))
         + np.linalg.slogdet(matrix)[1]
     )
-    close(objective(point), expected)
+    assert_close(objective(point), expected, rtol=2e-11, atol=2e-11)
     if name == "numpy":
         return
     (primal, tangent), grad = derivatives(name, objective, point, direction)
     h = 1e-5
     expected_tangent = (
-        host(objective(point + h * direction)) - host(objective(point - h * direction))
+        to_host_array(objective(point + h * direction))
+        - to_host_array(objective(point - h * direction))
     ) / (2 * h)
-    close(primal, expected)
-    close(tangent, expected_tangent, 2e-9)
+    assert_close(primal, expected, rtol=2e-11, atol=2e-11)
+    assert_close(tangent, expected_tangent, rtol=2e-9, atol=2e-9)
     pairing = (
-        np.sum(host(grad) * host(direction))
+        np.sum(to_host_array(grad) * to_host_array(direction))
         if name == "jax"
-        else np.sum(host(grad).conj() * host(direction))
+        else np.sum(to_host_array(grad).conj() * to_host_array(direction))
     )
-    close(pairing.real, tangent)
+    assert_close(pairing.real, tangent, rtol=2e-11, atol=2e-11)
 
 
 @pytest.mark.parametrize("query_name", ["logdet", "logabsdet", "slogdet"])
 def test_banded_determinant_linear_cost(backend, query_name):
-    _, array = backend
+    array = backend.array
     for mode in ["forward", "reverse"]:
         costs, entries = [], []
         for n in [8, 16, 32]:
@@ -162,7 +142,7 @@ def test_banded_determinant_linear_cost(backend, query_name):
 
 @pytest.mark.parametrize("complex_", [False, True])
 def test_triangular_mapped_ad_and_determinants(backend, complex_):
-    name, array = backend
+    name, array = backend.name, backend.array
     rng = np.random.default_rng(22)
     d = np.arange(10.0).reshape(2, 5) / 10 + 2
     if complex_:
@@ -178,8 +158,13 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
     point = array(d)
     if name != "numpy":
         (_, tangent), grad = derivatives(name, action, point, direction)
-        close(tangent, np.sum(host(direction).reshape(-1).real * host(rhs)))
-        close(grad, host(rhs).reshape(d.shape))
+        assert_close(
+            tangent,
+            np.sum(to_host_array(direction).reshape(-1).real * to_host_array(rhs)),
+            rtol=2e-11,
+            atol=2e-11,
+        )
+        assert_close(grad, to_host_array(rhs).reshape(d.shape), rtol=2e-11, atol=2e-11)
     for query_name in ["logabsdet", "slogdet"]:
         query_fn = getattr(stx, query_name)
 
@@ -190,13 +175,13 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
 
         if name != "numpy":
             (_, tangent), grad = derivatives(name, objective, point[0], direction[0])
-            ratio = np.sum(host(direction[0]) / d[0])
+            ratio = np.sum(to_host_array(direction[0]) / d[0])
             phase = np.prod(d[0] / np.abs(d[0]))
             expected = ratio.real + (
                 0.7 * (1j * phase * ratio.imag).real if query_name == "slogdet" else 0
             )
-            close(tangent, expected)
-            assert np.all(np.isfinite(host(grad)))
+            assert_close(tangent, expected, rtol=2e-11, atol=2e-11)
+            assert np.all(np.isfinite(to_host_array(grad)))
         for mode in ["forward", "reverse"]:
             costs = []
             for n in [16, 32, 64]:
@@ -209,7 +194,7 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
 
 @pytest.mark.parametrize("complex_", [False, True])
 def test_zoh_small_argument_value_and_first_derivative(backend, complex_):
-    name, array = backend
+    name, array = backend.name, backend.array
     z = np.array([0.0, 1e-20, 1e-12, 1e-6, 1.0])
     if complex_:
         z = z * (1 + 0.2j)
@@ -221,16 +206,16 @@ def test_zoh_small_argument_value_and_first_derivative(backend, complex_):
         return stx.zoh_step(stx.diag(z), b, 1.0)[1]
 
     point, direction = array(z), array(np.ones_like(z))
-    close(output(point), expected, 4e-16)
+    assert_close(output(point), expected, rtol=4e-16, atol=4e-16)
     if name == "numpy":
         return
     (_, tangent), grad = derivatives(name, lambda z: output(z).real.sum(), point, direction)
-    close(tangent, derivative.real.sum(), 5e-16)
-    close(grad, derivative if name == "jax" else derivative.conj(), 5e-16)
+    assert_close(tangent, derivative.real.sum(), rtol=5e-16, atol=5e-16)
+    assert_close(grad, derivative if name == "jax" else derivative.conj(), rtol=5e-16, atol=5e-16)
 
 
 def test_diagonal_block_state_storage_action_and_scaling(backend):
-    _, array = backend
+    array = backend.array
     costs = []
     for r in [16, 32]:
         n, p, q = 7, 2, 3
@@ -249,9 +234,11 @@ def test_diagonal_block_state_storage_action_and_scaling(backend):
             state[:, t * p : (t + 1) * p] += b[t]
             matrix[t * q : (t + 1) * q] = c[t] @ state
             matrix[t * q : (t + 1) * q, t * p : (t + 1) * p] += d
-        close(value(stx.apply(op, array(x))), matrix @ x)
+        assert_close(value(stx.apply(op, array(x))), matrix @ x, rtol=2e-11, atol=2e-11)
         y = array(rng.normal(size=(n * q, 2)))
-        close(value(stx.apply(op.H, y)), matrix.conj().T @ host(y))
+        assert_close(
+            value(stx.apply(op.H, y)), matrix.conj().T @ to_host_array(y), rtol=2e-11, atol=2e-11
+        )
         costs.append(flops(stx.cost(stx.apply(op, array(x)), limits=LIMITS)))
         lti = stx.lti_ssm(stx.diag(array(a[0])), array(b[0]), array(c[0]), length=n, d=array(d))
         assert isinstance(lti.transitions, stx.operators.Diagonal)
@@ -263,13 +250,18 @@ def test_diagonal_block_state_storage_action_and_scaling(backend):
             array(np.broadcast_to(c[0], c.shape)),
             array(d),
         )
-        close(value(stx.apply(lti, array(x))), value(stx.apply(constant, array(x))))
+        assert_close(
+            value(stx.apply(lti, array(x))),
+            value(stx.apply(constant, array(x))),
+            rtol=2e-11,
+            atol=2e-11,
+        )
     assert 1.8 < costs[1] / costs[0] < 2.1, costs
 
 
 @pytest.mark.parametrize("n", [1, 2, 4])
 def test_periodic_mapped_construction(backend, n):
-    _, array = backend
+    array = backend.array
     diagonal, lower = band_data(n)
     upper = np.swapaxes(lower, -1, -2)
     corner_lower = np.array([[0.1, 0.2], [0.3, 0.4]])
@@ -282,13 +274,15 @@ def test_periodic_mapped_construction(backend, n):
     )
     op = stx.direct_sum(stx.periodic_block_tridiagonal, *inputs)
     rhs = array(np.arange(4 * n, dtype=float))
-    expected = np.concatenate((matrix @ host(rhs)[: 2 * n], matrix @ host(rhs)[2 * n :]))
-    close(value(stx.apply(op, rhs)), expected)
+    expected = np.concatenate(
+        (matrix @ to_host_array(rhs)[: 2 * n], matrix @ to_host_array(rhs)[2 * n :])
+    )
+    assert_close(value(stx.apply(op, rhs)), expected, rtol=2e-11, atol=2e-11)
 
 
 @pytest.mark.parametrize("query_name", ["logabsdet", "slogdet"])
 def test_wide_complex_band_determinant_variation(backend, query_name):
-    name, array = backend
+    name, array = backend.name, backend.array
     rng = np.random.default_rng(58)
     n, width = 4, 2
     offsets = (-2, -1, 0, 1, 2)
@@ -322,9 +316,11 @@ def test_wide_complex_band_determinant_variation(backend, query_name):
         )
 
     sign, log = np.linalg.slogdet(matrix.conj().T)
-    close(
+    assert_close(
         objective(array(1.0)),
         log + (0.4 * sign.real + 0.6 * sign.imag if query_name == "slogdet" else 0),
+        rtol=2e-11,
+        atol=2e-11,
     )
     if name != "numpy":
         (_, tangent), grad = derivatives(name, objective, array(1.0), array(1.0))
@@ -333,12 +329,12 @@ def test_wide_complex_band_determinant_variation(backend, query_name):
         expected = trace.real + (
             0.4 * turn.real + 0.6 * turn.imag if query_name == "slogdet" else 0
         )
-        close(tangent, expected)
-        close(grad, expected)
+        assert_close(tangent, expected, rtol=2e-11, atol=2e-11)
+        assert_close(grad, expected, rtol=2e-11, atol=2e-11)
 
 
 def test_two_leading_axes_symmetric_band_derivatives(backend):
-    name, array = backend
+    name, array = backend.name, backend.array
     diagonal, lower = band_data(3)
     diagonal = array(np.broadcast_to(diagonal, (2, 2, *diagonal.shape)))
     lower = array(np.broadcast_to(lower, (2, 2, *lower.shape)))
@@ -366,16 +362,17 @@ def test_two_leading_axes_symmetric_band_derivatives(backend):
         direction = array(np.broadcast_to(np.eye(2), diagonal.shape).copy())
         (_, tangent), grad = derivatives(name, objective, diagonal, direction)
         h = 1e-5
-        close(
+        assert_close(
             tangent,
             (objective(diagonal + h * direction) - objective(diagonal - h * direction)) / (2 * h),
-            1e-9,
+            rtol=1e-9,
+            atol=1e-9,
         )
-        close((grad * direction).sum(), tangent)
+        assert_close((grad * direction).sum(), tangent, rtol=2e-11, atol=2e-11)
 
 
 def test_diagonal_state_transition_derivatives(backend):
-    name, array = backend
+    name, array = backend.name, backend.array
     rng = np.random.default_rng(63)
     n, r = 5, 3
     point = array(rng.uniform(0.2, 0.7, (n, r)) + 0.05j)
@@ -392,17 +389,18 @@ def test_diagonal_state_transition_derivatives(backend):
     if name != "numpy":
         (_, tangent), grad = derivatives(name, objective, point, direction)
         h = 1e-5
-        close(
+        assert_close(
             tangent,
             (objective(point + h * direction) - objective(point - h * direction)) / (2 * h),
-            1e-9,
+            rtol=1e-9,
+            atol=1e-9,
         )
-        pair = host(grad) if name == "jax" else host(grad).conj()
-        close(np.sum(pair * host(direction)).real, tangent)
+        pair = to_host_array(grad) if name == "jax" else to_host_array(grad).conj()
+        assert_close(np.sum(pair * to_host_array(direction)).real, tangent, rtol=2e-11, atol=2e-11)
 
 
 def test_long_diagonal_affine_prefix(backend, monkeypatch):
-    name, array = backend
+    name, array = backend.name, backend.array
     if name == "jax":
         # Exercise the parallel tree on CPU as well as its native JVP/VJP.
         monkeypatch.setattr("structax.backends.scans.use_parallel_scan", lambda n, a: True)
@@ -426,22 +424,22 @@ def test_long_diagonal_affine_prefix(backend, monkeypatch):
         state = transition * state + entry
         expected += state.sum()
         expected_tangent += tangent_state.sum()
-    close(objective(array(1.0)), expected)
+    assert_close(objective(array(1.0)), expected, rtol=2e-11, atol=2e-11)
     if name != "numpy":
         (_, tangent), grad = derivatives(name, objective, array(1.0), array(1.0))
-        close(tangent, expected_tangent)
-        close(grad, expected_tangent)
+        assert_close(tangent, expected_tangent, rtol=2e-11, atol=2e-11)
+        assert_close(grad, expected_tangent, rtol=2e-11, atol=2e-11)
 
 
 def test_empty_band_determinant_derivatives(backend):
-    name, array = backend
+    name, array = backend.name, backend.array
     point = array(np.empty((0, 2, 2)))
 
     def objective(diagonal):
         return value(stx.logdet(stx.block_tridiagonal(diagonal, point, stx.positive_definite)))
 
-    close(objective(point), 0.0)
+    assert_close(objective(point), 0.0, rtol=2e-11, atol=2e-11)
     if name != "numpy":
         (_, tangent), grad = derivatives(name, objective, point, point)
-        close(tangent, 0.0)
+        assert_close(tangent, 0.0, rtol=2e-11, atol=2e-11)
         assert tuple(grad.shape) == tuple(point.shape)

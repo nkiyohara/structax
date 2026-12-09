@@ -8,8 +8,6 @@ from support.cases import representative_cases
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _data(complex_input, deficient):
     rng = np.random.default_rng(29)

@@ -9,16 +9,6 @@ import structax as stx
 from structax import kernels
 
 
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    array = {"numpy": np.asarray, "jax": jnp.asarray}.get(name)
-    if array is None:
-        array = pytest.importorskip("torch").as_tensor
-    with jax.enable_x64(), stx.use_backend(name):
-        yield name, array
-
-
 def _small(size, complex_values=False):
     if size == 2:
         r = np.sqrt(3) / 6
@@ -108,7 +98,7 @@ def _assert_only_small_formed(plan, size, n):
 def test_structured_solve_and_determinant(
     backend, structure, kind, reverse, size, complex_values, columns
 ):
-    name, array = backend
+    name, array = backend.name, backend.array
     a = _small(size, complex_values)
     j, jdense = _large(structure, array, complex_values)
     coefficient = _coefficient(stx.dense(array(a)), j, kind, reverse)
@@ -149,7 +139,7 @@ def test_structured_solve_and_determinant(
 @pytest.mark.parametrize("size,complex_values,columns", ((3, False, True), (2, True, False)))
 @pytest.mark.parametrize("kind", ("shift", "sum"))
 def test_other_small_spectra(backend, size, complex_values, columns, kind):
-    _, array = backend
+    array = backend.array
     a = _small(size, complex_values)
     j, jdense = _large("banded", array, complex_values)
     rhs = np.ones((size * 64, 2) if columns else (size * 64,), dtype=a.dtype)
@@ -238,7 +228,7 @@ def test_torch_implicit_autograd(kind, reverse, complex_values):
 
 @pytest.mark.parametrize("kind", ("shift", "sum"))
 def test_status_original_residual_and_adjoint(backend, kind):
-    _, array = backend
+    array = backend.array
     a = _small(3, True)
     j, jdense = _large("banded", array, True, n=8)
     coefficient = _coefficient(stx.dense(array(a)).H, j.H, kind, True)
@@ -254,7 +244,7 @@ def test_status_original_residual_and_adjoint(backend, kind):
 
 
 def test_nonfinite_schur_and_singular_inner_solve(backend):
-    _, array = backend
+    array = backend.array
     j = stx.banded((array(np.ones(8)), array(np.full(7, 0.1))), (0, 1))
     for a in (np.full((2, 2), np.nan), np.array([[1.0, 0.7], [0.0, 0.2]])):
         coefficient = stx.identity(16) - stx.kron(stx.dense(array(a)), j)
@@ -288,7 +278,7 @@ def test_small_formation_limit_and_dense_preference():
 
 
 def test_positive_definite_logdet(backend):
-    _, array = backend
+    array = backend.array
     a = np.array([[2.0, 0.2], [0.2, 3.0]])
     j = np.diag(np.linspace(2, 3, 8)) + np.diag(np.full(7, 0.1), 1) + np.diag(np.full(7, 0.1), -1)
     op = stx.banded(tuple(array(np.diag(j, k).copy()) for k in (-1, 0, 1)), (-1, 0, 1))
@@ -304,7 +294,7 @@ def test_positive_definite_logdet(backend):
 
 @pytest.mark.parametrize("kind", ("shift", "sum"))
 def test_matrix_free_inner_gmres(backend, kind):
-    _, array = backend
+    array = backend.array
     diagonal = np.linspace(2, 3, 8)
 
     def action(x, d):
@@ -330,7 +320,7 @@ def test_matrix_free_inner_gmres(backend, kind):
 @pytest.mark.parametrize("reverse", (False, True))
 @pytest.mark.parametrize("structure", ("kronecker", "boundary"))
 def test_composite_and_boundary_axes(backend, kind, reverse, structure):
-    _, array = backend
+    array = backend.array
     if structure == "kronecker":
         part, reference = _large("banded", array, n=8)
         values = np.linspace(0.5, 1, 8)
@@ -364,7 +354,7 @@ def test_composite_and_boundary_axes(backend, kind, reverse, structure):
 
 @pytest.mark.parametrize("kind", ("shift", "sum"))
 def test_lower_triangular_axis_and_negative_phase(backend, kind):
-    _, array = backend
+    array = backend.array
     a = np.array([[5.0 if kind == "shift" else -20.0, 0.0], [0.7, 0.3]])
     j, jdense = _large("banded", array, n=7)
     small = stx.triangular(array(a), lower=True)
@@ -383,7 +373,7 @@ def test_lower_triangular_axis_and_negative_phase(backend, kind):
 
 
 def test_mixed_precision_correction(backend):
-    _, array = backend
+    array = backend.array
     a = _small(3).astype(np.float32)
     j, jdense = _large("banded", array, n=8)
     coefficient = _coefficient(stx.dense(array(a)), j, "shift", False)
@@ -437,7 +427,7 @@ def test_jax_determinant_derivatives(kind):
 
 @pytest.mark.parametrize("reverse", [True, False])
 def test_larger_triangular_axis_under_zero_formation(backend, reverse):
-    _, array = backend
+    array = backend.array
     matrix = np.triu(np.arange(16.0).reshape(4, 4) / 20) + np.eye(4)
     a = stx.triangular(array(matrix), lower=False)
     b, dense = _large("banded", array, n=3)

@@ -10,8 +10,6 @@ from structax.ir import Region, run
 from structax.ir.trace import variation
 from structax.queries import logabsdet
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _complex(rng, shape):
     return jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))

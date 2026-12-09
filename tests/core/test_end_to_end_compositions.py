@@ -1,35 +1,30 @@
-"""Phase 0: one thin slice of Structax, end to end, on JAX in float64.
-
-Every test is a composition that no single rule covers, checked against a dense
-reference on small synthetic matrices. All of them pass before anything is built on top
-of the slice.
-"""
+"""End-to-end compositions on float64 JAX arrays match dense references."""
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 from support.slicing import CASES, operators
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(0)
 
 m, n = 6, 5
 
 
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
-
-
 def general(rows, cols=None):
     return rng.standard_normal((rows, cols or rows))
 
 
-a, b, c, d, e = spd(m), spd(n), spd(m), spd(n), general(m)
+a, b, c, d, e = (
+    random_spd(m, seed=rng),
+    random_spd(n, seed=rng),
+    random_spd(m, seed=rng),
+    random_spd(n, seed=rng),
+    general(m),
+)
 
 u = general(m * n, 2)
 

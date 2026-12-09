@@ -13,22 +13,8 @@ from structax.distributions import Gaussian, StudentT
 from structax.queries import Apply
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def array(x):
-            return torch.as_tensor(np.asarray(x), dtype=torch.float64)
-    else:
-        array = np.asarray if name == "numpy" else jnp.asarray
-    with stx.use_backend(name):
-        yield name, array
-
-
 def test_solver_families_and_shifted_chebyshev(backend):
-    _, array = backend
+    array = backend.array
     assert not isinstance(stx.Chebyshev(), stx.CG)
     assert not isinstance(stx.FlexibleCG(), stx.CG)
     assert not isinstance(stx.BlockCG(), stx.CG)
@@ -51,7 +37,7 @@ def test_solver_families_and_shifted_chebyshev(backend):
 
 @pytest.mark.parametrize("method", [stx.CG, stx.MINRES, stx.GMRES, stx.BiCGSTAB])
 def test_distribution_solver_is_not_silently_discarded(backend, method):
-    _, array = backend
+    array = backend.array
     operator = stx.dense(array([[2.0, 0.1], [0.1, 3.0]]), stx.positive_definite)
     model = Gaussian.from_precision(
         operator, linear=array([1.0, 1.0]), method=method(max_iterations=0, preconditioner=None)
@@ -70,7 +56,7 @@ def test_distribution_rejects_unsupported_policies(method):
 
 
 def test_distribution_keys_and_density_uncertainty(backend):
-    _, array = backend
+    array = backend.array
     operator = stx.dense(array([[2.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
     model = Gaussian.from_covariance(operator, method=stx.SLQ(10, steps=2))
     x = array([0.0, 0.0])
@@ -96,7 +82,7 @@ def test_distribution_keys_and_density_uncertainty(backend):
 
 
 def test_distribution_rules_provenance_and_private_signature(backend):
-    _, array = backend
+    array = backend.array
     custom = stx.rules.default_rules.without("solve_cg")
     loc = stx.Result(array([0.0, 0.0]), np.int32(0), stx.Diagnostics(origin="given mean"))
     model = Gaussian.from_covariance(stx.diag(array([1.0, 2.0])), mean=loc, rules=custom)
@@ -110,7 +96,7 @@ def test_distribution_rules_provenance_and_private_signature(backend):
 
 
 def test_condition_estimates_are_named_and_exact_spectral_default(backend):
-    _, array = backend
+    array = backend.array
     matrix = np.random.default_rng(42).normal(size=(4, 4))
     operator = stx.dense(array(matrix))
     query = stx.cond(operator, method=stx.HagerHigham())
@@ -139,7 +125,7 @@ def test_fixed_point_direct_derivative_budget(setting):
 
 @pytest.mark.parametrize("bad", [-1.0, np.inf, np.nan])
 def test_dynamic_scalar_guards(backend, bad):
-    _, array = backend
+    array = backend.array
     operator = curvature.gauss_newton(stx.dense(array(np.eye(2))), damping=array(bad))
     answer = stx.compute(stx.matrix(operator), return_result=True)
     assert answer.status == stx.Status.VIOLATED

@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.linalg import expm, toeplitz
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
@@ -27,20 +28,10 @@ ORIENTATIONS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def apply(query, rules=RULES):
     result = stx.compute(query, rules=rules, limits=LIMITS, return_result=True)
     assert np.all(np.asarray(result.status) == stx.Status.OK)
     return result.value
-
-
-def close(actual, expected):
-    np.testing.assert_allclose(np.asarray(actual), np.asarray(expected), rtol=5e-13, atol=5e-13)
 
 
 def data(dtype, rank=0):
@@ -115,15 +106,17 @@ def test_diagonal_scan_fft_and_causal_ssm(dtype, orientation):
         jnp.arange(2 * length, dtype=dtype).reshape(-1, 2),
     ):
         expected = dense @ rhs
-        close(t.matvec(rhs), expected)
-        close(truncated.matvec(rhs), expected)
-        close(causal.matvec(rhs), expected)
-        close(apply(t @ rhs, RULES.without("query_lti_toeplitz")), expected)
-        close(apply(t @ rhs, FFT_RULES), expected)
-        close(apply(truncated @ rhs), expected)
-    close(apply(stx.diagonal(t)), np.diag(dense))
-    close(apply(stx.diagonal(t, 2)), np.diag(dense, 2))
-    close(apply(stx.trace(truncated)), np.trace(dense))
+        assert_close(t.matvec(rhs), expected, rtol=5e-13, atol=5e-13)
+        assert_close(truncated.matvec(rhs), expected, rtol=5e-13, atol=5e-13)
+        assert_close(causal.matvec(rhs), expected, rtol=5e-13, atol=5e-13)
+        assert_close(
+            apply(t @ rhs, RULES.without("query_lti_toeplitz")), expected, rtol=5e-13, atol=5e-13
+        )
+        assert_close(apply(t @ rhs, FFT_RULES), expected, rtol=5e-13, atol=5e-13)
+        assert_close(apply(truncated @ rhs), expected, rtol=5e-13, atol=5e-13)
+    assert_close(apply(stx.diagonal(t)), np.diag(dense), rtol=5e-13, atol=5e-13)
+    assert_close(apply(stx.diagonal(t, 2)), np.diag(dense, 2), rtol=5e-13, atol=5e-13)
+    assert_close(apply(stx.trace(truncated)), np.trace(dense), rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.slow
@@ -152,8 +145,8 @@ def test_dplr_both_modes(dtype, rank):
         assert "form_matrix" not in names
         forward, reverse = plan(query, return_result=True)
         assert np.all(np.asarray(forward.status) == stx.Status.OK)
-        close(forward.value, matrix @ rhs)
-        close(reverse.value, matrix.conj().T @ rhs)
+        assert_close(forward.value, matrix @ rhs, rtol=5e-13, atol=5e-13)
+        assert_close(reverse.value, matrix.conj().T @ rhs, rtol=5e-13, atol=5e-13)
 
 
 def test_weighted_dplr_centers_and_multiple_updates():
@@ -167,7 +160,12 @@ def test_weighted_dplr_centers_and_multiple_updates():
     length = 9
     t = lti_ssm(a, b, c, length=length)
     rhs = jnp.arange(length, dtype=jnp.float64)
-    close(apply(t @ rhs, FFT_RULES), standard_matrix(full, b, c, 0, length) @ rhs)
+    assert_close(
+        apply(t @ rhs, FFT_RULES),
+        standard_matrix(full, b, c, 0, length) @ rhs,
+        rtol=5e-13,
+        atol=5e-13,
+    )
 
 
 @pytest.mark.parametrize("kind", ["dense", "banded", "kron", "block", "inverse"])
@@ -193,10 +191,10 @@ def test_general_transition_scan(kind):
     matrix = standard_matrix(dense, b, c, d, length)
     rhs = jnp.arange(length * 2, dtype=jnp.float64).reshape(length, 2)
     scan = RULES.without("query_lti_toeplitz")
-    close(apply(t @ rhs, scan), matrix @ rhs)
-    close(apply(t.T @ rhs, scan), matrix.T @ rhs)
+    assert_close(apply(t @ rhs, scan), matrix @ rhs, rtol=5e-13, atol=5e-13)
+    assert_close(apply(t.T @ rhs, scan), matrix.T @ rhs, rtol=5e-13, atol=5e-13)
     if kind != "inverse":
-        close(t.matvec(rhs), matrix @ rhs)
+        assert_close(t.matvec(rhs), matrix @ rhs, rtol=5e-13, atol=5e-13)
     if kind == "dense":
         causal = causal_ssm(
             np.broadcast_to(dense, (length - 1, n, n)),
@@ -204,7 +202,7 @@ def test_general_transition_scan(kind):
             np.broadcast_to(c, (length, n)),
             d,
         )
-        close(t.matvec(rhs), causal.matvec(rhs))
+        assert_close(t.matvec(rhs), causal.matvec(rhs), rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.slow
@@ -217,17 +215,20 @@ def test_discretization(rank):
     actual, actual_b = bilinear_step(transition, b, dt)
     assert isinstance(actual, Sum if rank else Diagonal)
     unit = np.eye(len(b))
-    close(
-        actual.matvec(jnp.eye(len(b))), np.linalg.solve(unit - dt / 2 * full, unit + dt / 2 * full)
+    assert_close(
+        actual.matvec(jnp.eye(len(b))),
+        np.linalg.solve(unit - dt / 2 * full, unit + dt / 2 * full),
+        rtol=5e-13,
+        atol=5e-13,
     )
-    close(actual_b, dt * np.linalg.solve(unit - dt / 2 * full, b))
+    assert_close(actual_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
     if rank:
         actual, actual_b = zoh_step(transition, b, dt)
         augmented = np.zeros((len(b) + 1, len(b) + 1), dtype=full.dtype)
         augmented[:-1, :-1], augmented[:-1, -1] = full, b
         expected = expm(dt * augmented)
-        close(actual.matvec(jnp.eye(len(b))), expected[:-1, :-1])
-        close(actual_b, expected[:-1, -1])
+        assert_close(actual.matvec(jnp.eye(len(b))), expected[:-1, :-1], rtol=5e-13, atol=5e-13)
+        assert_close(actual_b, expected[:-1, -1], rtol=5e-13, atol=5e-13)
         return
     lam[:2] = [0, 1e-20]
     actual, actual_b = zoh_step(stx.diag(lam), b, dt)
@@ -235,8 +236,8 @@ def test_discretization(rank):
     augmented = np.zeros((len(b) + 1, len(b) + 1), dtype=lam.dtype)
     augmented[:-1, :-1], augmented[:-1, -1] = np.diag(lam), b
     expected = expm(dt * augmented)
-    close(actual.values, np.diag(expected)[:-1])
-    close(actual_b, expected[:-1, -1])
+    assert_close(actual.values, np.diag(expected)[:-1], rtol=5e-13, atol=5e-13)
+    assert_close(actual_b, expected[:-1, -1], rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.parametrize("size", [0, 5])
@@ -252,11 +253,13 @@ def test_dense_bilinear_step(size):
     assert dense_actual.shape == (size, size)
     assert dense_b.shape == (size,)
     assert result.ok
-    close(
+    assert_close(
         result.value,
         np.linalg.solve(unit - dt / 2 * full, (unit + dt / 2 * full) @ rhs),
+        rtol=5e-13,
+        atol=5e-13,
     )
-    close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b))
+    assert_close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.parametrize("rank", [1, 2])
@@ -268,13 +271,13 @@ def test_dplr_removable_base_poles(rank):
         b = np.ones(rank + 1)
         x = np.array([1.0, 2.0, 3.0])
         discrete, discrete_b = bilinear_step(a, b, 2.0)
-        close(discrete.matvec(b), b)
-        close(discrete_b, 2 * b)
+        assert_close(discrete.matvec(b), b, rtol=5e-13, atol=5e-13)
+        assert_close(discrete_b, 2 * b, rtol=5e-13, atol=5e-13)
         query = lti_ssm(a, b, c_tilde=b, length=3) @ x
         plan = stx.plan(query, limits=LIMITS)
         result = plan(query, return_result=True)
         assert result.ok
-        close(result.value, b.size * x)
+        assert_close(result.value, b.size * x, rtol=5e-13, atol=5e-13)
 
         lam[-1] = 1
         singular = stx.diag(lam) - stx.low_rank(u)
@@ -296,7 +299,7 @@ def test_bordered_discretization_composes_with_truncated_lti():
         result = stx.compute(system @ x, limits=LIMITS, return_result=True)
         expected = spectrum_matrix(np.diag([1 / 3, 3 / 5]), [4 / 3, 8 / 5], b, 0, 3)
         assert result.ok
-        close(result.value, expected @ x)
+        assert_close(result.value, expected @ x, rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.slow
@@ -319,7 +322,12 @@ def test_poles_are_guarded_only_in_the_resolvent_problem(kind):
     assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(np.asarray(result.value)).all()
     exact = lti_ssm(a, b, c, length=length)
-    close(apply(exact @ x, FFT_RULES), standard_matrix(full, b, c, 0, length) @ x)
+    assert_close(
+        apply(exact @ x, FFT_RULES),
+        standard_matrix(full, b, c, 0, length) @ x,
+        rtol=5e-13,
+        atol=5e-13,
+    )
 
 
 @pytest.mark.slow
@@ -356,21 +364,31 @@ def _check_solves_and_shared_spectral_kernel(length, rank):
         plan(rhs, return_result=True), (dense @ y, 2 * dense @ y, dense.T @ y), strict=True
     ):
         assert value.status == stx.Status.OK
-        close(value.value, expected)
-    close(apply(stx.solve(t, y)), np.linalg.solve(dense, y))
+        assert_close(value.value, expected, rtol=5e-13, atol=5e-13)
+    assert_close(apply(stx.solve(t, y)), np.linalg.solve(dense, y), rtol=5e-13, atol=5e-13)
     standard = lti_ssm(a, b, c, length=length, d=d)
-    close(apply(stx.solve(standard.H, y)), np.linalg.solve(dense.T, y))
+    assert_close(
+        apply(stx.solve(standard.H, y)), np.linalg.solve(dense.T, y), rtol=5e-13, atol=5e-13
+    )
     for operator in (standard, t):
         phase, logabs = apply(stx.slogdet(operator))
         expected_phase, expected_logabs = np.linalg.slogdet(dense)
-        close(phase, expected_phase)
-        close(logabs, expected_logabs)
-    close(apply(stx.lstsq(t, y, method=stx.LSMR(rtol=1e-13))), np.linalg.solve(dense, y))
+        assert_close(phase, expected_phase, rtol=5e-13, atol=5e-13)
+        assert_close(logabs, expected_logabs, rtol=5e-13, atol=5e-13)
+    assert_close(
+        apply(stx.lstsq(t, y, method=stx.LSMR(rtol=1e-13))),
+        np.linalg.solve(dense, y),
+        rtol=5e-13,
+        atol=5e-13,
+    )
     regularization = 0.1
     system = t.H @ t + regularization * stx.identity(length)
     recovered = apply(stx.solve(system, apply(t.H @ y), method=stx.CG(rtol=1e-13)))
-    close(
-        recovered, np.linalg.solve(dense.T @ dense + regularization * np.eye(length), dense.T @ y)
+    assert_close(
+        recovered,
+        np.linalg.solve(dense.T @ dense + regularization * np.eye(length), dense.T @ y),
+        rtol=5e-13,
+        atol=5e-13,
     )
 
 
@@ -414,23 +432,32 @@ def test_jax_transformations(rank, truncated):
 
     points = (lam, b, c, u, v, x)
     directions = tuple(value * (0.23 + 0.1j) for value in points)
-    close(jax.jit(actual)(*points), expected(*points))
-    close(jax.jvp(actual, points, directions)[1], jax.jvp(expected, points, directions)[1])
+    assert_close(jax.jit(actual)(*points), expected(*points), rtol=5e-13, atol=5e-13)
+    assert_close(
+        jax.jvp(actual, points, directions)[1],
+        jax.jvp(expected, points, directions)[1],
+        rtol=5e-13,
+        atol=5e-13,
+    )
     actual_grad = jax.grad(lambda *args: jnp.sum(jnp.abs(actual(*args)) ** 2), argnums=(0, 1, 2, 3))
     expected_grad = jax.grad(
         lambda *args: jnp.sum(jnp.abs(expected(*args)) ** 2),
         argnums=(0, 1, 2, 3),
     )
     for actual_bar, expected_bar in zip(actual_grad(*points), expected_grad(*points), strict=True):
-        close(actual_bar, expected_bar)
-    close(
+        assert_close(actual_bar, expected_bar, rtol=5e-13, atol=5e-13)
+    assert_close(
         jax.vmap(lambda z: actual(*points[:-1], z))(jnp.stack((x, x * 2))),
         jnp.stack((expected(*points), 2 * expected(*points))),
+        rtol=5e-13,
+        atol=5e-13,
     )
     nodes = jnp.stack((lam, 1.1 * lam))
-    close(
+    assert_close(
         jax.vmap(lambda z: actual(z, *points[1:]))(nodes),
         jax.vmap(lambda z: expected(z, *points[1:]))(nodes),
+        rtol=5e-13,
+        atol=5e-13,
     )
 
 
@@ -457,8 +484,8 @@ def test_rank_three_truncated_dplr_differentials(base_pole):
         column = jnp.fft.ifft(frequency).real
         return jnp.sum(jnp.where(offsets >= 0, column[offsets], 0))
 
-    close(jax.jvp(loss, (u,), (u,)), jax.jvp(expected, (u,), (u,)))
-    close(jax.grad(loss)(u), jax.grad(expected)(u))
+    assert_close(jax.jvp(loss, (u,), (u,)), jax.jvp(expected, (u,), (u,)), rtol=5e-13, atol=5e-13)
+    assert_close(jax.grad(loss)(u), jax.grad(expected)(u), rtol=5e-13, atol=5e-13)
 
 
 def test_lti_norm_bound_availability():
@@ -467,7 +494,7 @@ def test_lti_norm_bound_availability():
         linear = stx.linear(lambda x: x, (2, 2), b.dtype)
         one_step = lti_ssm(linear, b, b, length=1)
         assert bounded(one_step)
-        close(one_step.norm_bound(), 2)
+        assert_close(one_step.norm_bound(), 2, rtol=5e-13, atol=5e-13)
 
         dense = stx.dense(0.1 * np.eye(2))
         unavailable = (
@@ -497,9 +524,9 @@ def test_boundary_and_validation():
         lti_ssm(a, b, b, length=2, d=b)
     t = lti_ssm(a, b, c_tilde=b, length=0)
     assert isinstance(t, LTIStateSpace)
-    close(apply(t @ jnp.empty((0, 2))), np.empty((0, 2)))
+    assert_close(apply(t @ jnp.empty((0, 2))), np.empty((0, 2)), rtol=5e-13, atol=5e-13)
     t = lti_ssm(stx.diag(np.empty(0)), np.empty(0), np.empty(0), length=3, d=2)
-    close(apply(t @ b[:1].repeat(3)), np.full(3, 2.0))
+    assert_close(apply(t @ b[:1].repeat(3)), np.full(3, 2.0), rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
@@ -524,13 +551,18 @@ def test_cpu_backends(backend):
             length=length,
             d=d,
         )
-        close(t.H.matvec(array(rhs)), dense.conj().T @ rhs)
-        close(apply(t.H @ array(rhs), RULES.without("query_lti_toeplitz")), dense.conj().T @ rhs)
-        close(apply(truncated.H @ array(rhs)), dense.conj().T @ rhs)
-        close(truncated.H.matvec(array(rhs)), dense.conj().T @ rhs)
+        assert_close(t.H.matvec(array(rhs)), dense.conj().T @ rhs, rtol=5e-13, atol=5e-13)
+        assert_close(
+            apply(t.H @ array(rhs), RULES.without("query_lti_toeplitz")),
+            dense.conj().T @ rhs,
+            rtol=5e-13,
+            atol=5e-13,
+        )
+        assert_close(apply(truncated.H @ array(rhs)), dense.conj().T @ rhs, rtol=5e-13, atol=5e-13)
+        assert_close(truncated.H.matvec(array(rhs)), dense.conj().T @ rhs, rtol=5e-13, atol=5e-13)
         discrete, actual_b = zoh_step(stx.diag(array(lam)), array(b), 0.1)
-        close(discrete.values, np.exp(0.1 * lam))
-        close(actual_b, b * np.expm1(0.1 * lam) / lam)
+        assert_close(discrete.values, np.exp(0.1 * lam), rtol=5e-13, atol=5e-13)
+        assert_close(actual_b, b * np.expm1(0.1 * lam) / lam, rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.slow
@@ -572,14 +604,14 @@ def test_parallel_scan_matches_sequential_and_dense(kind, monkeypatch):
         a @ x for a in (matrix, matrix.T, matrix.conj().T, matrix.conj()) for x in (rhs[:, 0], rhs)
     )
     for result, serial, dense in zip(parallel, sequential, expected, strict=True):
-        close(result, serial)
-        close(result, dense)
+        assert_close(result, serial, rtol=5e-13, atol=5e-13)
+        assert_close(result, dense, rtol=5e-13, atol=5e-13)
     assert set(lengths) == {length}
     result = stx.compute(
         operator @ rhs, rules=RULES.without("query_lti_toeplitz"), limits=LIMITS, return_result=True
     )
     assert result.ok
-    close(result.value, matrix @ rhs)
+    assert_close(result.value, matrix @ rhs, rtol=5e-13, atol=5e-13)
 
 
 @pytest.mark.slow
@@ -602,15 +634,17 @@ def test_parallel_scan_transformations(dense, monkeypatch):
     tangent = jax.jvp(actual, points, directions)[1]
     grad = jax.grad(lambda *xs: jnp.sum(actual(*xs) ** 2), argnums=(0, 1))(*points)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
-    close(jax.jit(lambda *xs: actual(*xs))(*points), sequential)
-    close(jax.jvp(actual, points, directions)[1], tangent)
+    assert_close(jax.jit(lambda *xs: actual(*xs))(*points), sequential, rtol=5e-13, atol=5e-13)
+    assert_close(jax.jvp(actual, points, directions)[1], tangent, rtol=5e-13, atol=5e-13)
     for result, expected in zip(
         jax.grad(lambda *xs: jnp.sum(actual(*xs) ** 2), argnums=(0, 1))(*points), grad, strict=True
     ):
-        close(result, expected)
-    close(
+        assert_close(result, expected, rtol=5e-13, atol=5e-13)
+    assert_close(
         jax.vmap(lambda x: actual(transition, x))(jnp.stack((rhs, 2 * rhs))),
         jnp.stack((sequential, 2 * sequential)),
+        rtol=5e-13,
+        atol=5e-13,
     )
 
 
@@ -631,7 +665,9 @@ def test_affine_scan_backend_parity(backend, dense):
             return_result=True,
         )
         assert result.ok
-        close(result.value, standard_matrix(matrix, b, c, 0.3, 11) @ rhs)
+        assert_close(
+            result.value, standard_matrix(matrix, b, c, 0.3, 11) @ rhs, rtol=5e-13, atol=5e-13
+        )
 
 
 @pytest.mark.parametrize(

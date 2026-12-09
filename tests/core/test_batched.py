@@ -4,20 +4,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 
 import structax as stx
 
 LIMITS = stx.Limits(form=0)
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-def close(actual, expected):
-    np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-11)
 
 
 def blocks():
@@ -38,11 +29,18 @@ def test_batched_queries_and_block_verification():
     plan = stx.plan(queries(matrices), limits=LIMITS)
     results = jax.jit(lambda m: plan(queries(m), return_result=True))(matrices)
     assert all(result.ok for result in results)
-    close(results[0].value, jnp.linalg.solve(matrices, rhs.reshape(3, 2, 1)).ravel())
-    close(results[1].value, jnp.linalg.slogdet(matrices)[1].sum())
-    close(results[2].value, jnp.diagonal(matrices, axis1=1, axis2=2).ravel())
+    assert_close(
+        results[0].value,
+        jnp.linalg.solve(matrices, rhs.reshape(3, 2, 1)).ravel(),
+        rtol=1e-11,
+        atol=1e-11,
+    )
+    assert_close(results[1].value, jnp.linalg.slogdet(matrices)[1].sum(), rtol=1e-11, atol=1e-11)
+    assert_close(
+        results[2].value, jnp.diagonal(matrices, axis1=1, axis2=2).ravel(), rtol=1e-11, atol=1e-11
+    )
     assert results[3].value.shape == (6, 2)
-    close(results[3].value, plan(queries(matrices))[3])
+    assert_close(results[3].value, plan(queries(matrices))[3], rtol=1e-11, atol=1e-11)
     assert stx.positive_definite in a.bind_block().properties
     assert any(prop == stx.positive_definite for _, prop in plan.verified)
     for block in range(3):
@@ -67,10 +65,14 @@ def test_batched_differentials():
         x = jnp.linalg.solve(matrices, rhs.reshape(3, 2, 1))
         return jnp.sum(x**2) + jnp.linalg.slogdet(matrices)[1].sum()
 
-    close(jax.jit(jax.grad(actual))(matrices), jax.grad(expected)(matrices))
-    close(
+    assert_close(
+        jax.jit(jax.grad(actual))(matrices), jax.grad(expected)(matrices), rtol=1e-11, atol=1e-11
+    )
+    assert_close(
         jax.jvp(actual, (matrices,), (direction,))[1],
         jax.jvp(expected, (matrices,), (direction,))[1],
+        rtol=1e-11,
+        atol=1e-11,
     )
 
     def sample(matrices):
@@ -100,8 +102,18 @@ def test_rectangular_and_indefinite_blocks():
     rhs = jnp.arange(6.0)
     answer = stx.compute(a @ rhs, limits=LIMITS, return_result=True)
     assert answer.ok
-    close(answer.value, jnp.einsum("bij,bj->bi", matrices, rhs.reshape(2, 3)).ravel())
-    close(stx.compute(stx.diagonal(a), limits=LIMITS), jnp.diag(a.matvec(jnp.eye(6))))
+    assert_close(
+        answer.value,
+        jnp.einsum("bij,bj->bi", matrices, rhs.reshape(2, 3)).ravel(),
+        rtol=1e-11,
+        atol=1e-11,
+    )
+    assert_close(
+        stx.compute(stx.diagonal(a), limits=LIMITS),
+        jnp.diag(a.matvec(jnp.eye(6))),
+        rtol=1e-11,
+        atol=1e-11,
+    )
     with pytest.raises(ValueError, match="square"):
         stx.solve(a, jnp.ones(4))
     indefinite = jnp.array([[[1.0, 2.0], [2.0, 1.0]], [[2.0, 3.0], [1.0, -1.0]]])
@@ -110,9 +122,14 @@ def test_rectangular_and_indefinite_blocks():
         (stx.solve(a, jnp.ones(4)), stx.slogdet(a)), limits=LIMITS, return_result=True
     )
     assert all(result.ok for result in results)
-    close(results[0].value, jnp.linalg.solve(indefinite, jnp.ones((2, 2, 1))).ravel())
+    assert_close(
+        results[0].value,
+        jnp.linalg.solve(indefinite, jnp.ones((2, 2, 1))).ravel(),
+        rtol=1e-11,
+        atol=1e-11,
+    )
     signs, logs = jnp.linalg.slogdet(indefinite)
-    close(results[1].value, (signs.prod(), logs.sum()))
+    assert_close(results[1].value, (signs.prod(), logs.sum()), rtol=1e-11, atol=1e-11)
 
 
 def test_batched_validation():
@@ -136,4 +153,4 @@ def test_batched_torch_grad():
         )
     assert answer.ok
     answer.value.backward()
-    close(matrices.grad, torch.linalg.inv(matrices.detach()).mT)
+    assert_close(matrices.grad, torch.linalg.inv(matrices.detach()).mT, rtol=1e-11, atol=1e-11)

@@ -137,12 +137,12 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
         np.testing.assert_allclose(operator.matvec(answer.value), rhs)
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_jax_x64_is_required_to_load_wide_arrays(tmp_path):
     path = tmp_path / "operator.npz"
     save_operator(stx.dense(np.eye(2, dtype=np.float64)), path)
-    with jax.enable_x64(False):
-        with pytest.raises(stx.Unsupported, match="enable JAX x64"):
-            load_operator(path)
+    with pytest.raises(stx.Unsupported, match="enable JAX x64"):
+        load_operator(path)
 
 
 @pytest.mark.parametrize("kind", ["Linear", "TiledKernel"])

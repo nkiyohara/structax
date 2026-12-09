@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.distributions import Gaussian, StudentT
@@ -17,29 +18,11 @@ from structax.operators.helpers import weight_dtype
 from structax.operators.positive_scalars import checked_positive
 
 
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def array(value):
-            return torch.as_tensor(np.asarray(value).copy())
-    else:
-        array = np.asarray if name == "numpy" else jnp.asarray
-    with jax.enable_x64(), stx.use_backend(name):
-        yield name, array
-
-
-def host(value):
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
-
-
 def assert_answer(answer, expected=None, dtype="float32", atol=2e-5):
-    assert np.all(host(answer.ok)), host(answer.status)
-    assert host(answer.value).dtype == np.dtype(dtype)
+    assert np.all(to_host_array(answer.ok)), to_host_array(answer.status)
+    assert to_host_array(answer.value).dtype == np.dtype(dtype)
     if expected is not None:
-        np.testing.assert_allclose(host(answer.value), expected, rtol=atol, atol=atol)
+        np.testing.assert_allclose(to_host_array(answer.value), expected, rtol=atol, atol=atol)
 
 
 FAMILIES = (
@@ -134,7 +117,7 @@ def covariance(family, array, dtype="float32"):
 @pytest.mark.parametrize("wide", (False, True))
 @pytest.mark.slow
 def test_factored_operator_families(backend, family, wide):
-    _, array = backend
+    array = backend.array
     op, matrix = covariance(family, array)
     limits = stx.Limits(working_dtype="float64" if wide else None)
     factored = stx.factor(op, limits=limits)
@@ -142,8 +125,8 @@ def test_factored_operator_families(backend, family, wide):
     b = array(np.arange(4, dtype=np.float32) / 4)
     for check in (False, True):
         for query, reference in (
-            (stx.apply(factored, b), matrix @ host(b)),
-            (stx.solve(factored, b), np.linalg.solve(matrix, host(b))),
+            (stx.apply(factored, b), matrix @ to_host_array(b)),
+            (stx.solve(factored, b), np.linalg.solve(matrix, to_host_array(b))),
             (stx.diagonal(stx.inv(factored)), np.diag(np.linalg.inv(matrix))),
             (stx.logdet(factored), np.linalg.slogdet(matrix)[1]),
         ):
@@ -154,15 +137,15 @@ def test_factored_operator_families(backend, family, wide):
         failed = replace(factored, status=array(np.int32(status)))
         for query in (stx.apply(failed, b), stx.solve(failed, b)):
             answer = stx.compute(query, limits=limits, check=False, return_result=True)
-            assert np.all(host(answer.status) == int(status))
-            assert np.all(np.isnan(host(answer.value)))
+            assert np.all(to_host_array(answer.status) == int(status))
+            assert np.all(np.isnan(to_host_array(answer.value)))
 
 
 @pytest.mark.parametrize("wide", (False, True))
 @pytest.mark.parametrize("status", (stx.Status.OK, stx.Status.VIOLATED, stx.Status.UNRESOLVED))
 @pytest.mark.slow
 def test_factored_embedded_status(backend, wide, status):
-    _, array = backend
+    array = backend.array
     op, matrix = covariance("dense", array)
     limits = stx.Limits(working_dtype="float64" if wide else None)
     factored = replace(
@@ -179,8 +162,8 @@ def test_factored_embedded_status(backend, wide, status):
             stx.block(((factored, unit), (unit, factored))),
             np.block([[matrix, np.eye(4)], [np.eye(4), matrix]]),
         ),
-        (factored @ root, matrix @ host(root.matrix)),
-        (stx.inv(factored) @ root, np.linalg.solve(matrix, host(root.matrix))),
+        (factored @ root, matrix @ to_host_array(root.matrix)),
+        (stx.inv(factored) @ root, np.linalg.solve(matrix, to_host_array(root.matrix))),
     )
     for expression, reference in cases:
         for check in (False, True):
@@ -190,10 +173,10 @@ def test_factored_embedded_status(backend, wide, status):
             )
             if status == stx.Status.OK:
                 expected_dtype = expression.dtype
-                assert_answer(answer, reference @ host(b), dtype=expected_dtype)
+                assert_answer(answer, reference @ to_host_array(b), dtype=expected_dtype)
             else:
-                assert np.all(host(answer.status) == int(status))
-                assert np.all(np.isnan(host(answer.value)))
+                assert np.all(to_host_array(answer.status) == int(status))
+                assert np.all(np.isnan(to_host_array(answer.value)))
 
 
 @pytest.mark.parametrize("family", ("dense", "lowrank", "qr", "banded", "toeplitz"))
@@ -201,7 +184,7 @@ def test_factored_embedded_status(backend, wide, status):
 @pytest.mark.parametrize("wide", (False, True))
 @pytest.mark.slow
 def test_condition_retained_root(backend, family, rows, wide):
-    _, array = backend
+    array = backend.array
     op, matrix = covariance("lowrank" if family == "qr" else family, array)
     limits = stx.Limits(form=64, working_dtype="float64" if wide else None)
     rng = np.random.default_rng(12)
@@ -249,7 +232,7 @@ def test_condition_retained_root(backend, family, rows, wide):
 )
 @pytest.mark.slow
 def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
-    name, array = backend
+    name, array = backend.name, backend.array
     if name == "jax" and not x64 and weight_kind == "wide":
         pytest.skip("explicit float64 requires JAX x64")
     with jax.enable_x64(x64):
@@ -279,8 +262,8 @@ def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
         ) @ u.conj().T + (1 if weight_kind in ("integer", "array_integer") else 0.2) * np.eye(4)
         b = array(np.ones(4, dtype=dtype))
         for query, reference, result_dtype in (
-            (stx.apply(op, b), matrix @ host(b), expected_dtype),
-            (stx.solve(op, b), np.linalg.solve(matrix, host(b)), expected_dtype),
+            (stx.apply(op, b), matrix @ to_host_array(b), expected_dtype),
+            (stx.solve(op, b), np.linalg.solve(matrix, to_host_array(b)), expected_dtype),
             (stx.diagonal(stx.inv(op)), np.diag(np.linalg.inv(matrix)), expected_dtype),
             (
                 stx.logdet(op),
@@ -295,22 +278,22 @@ def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
 
 @pytest.mark.slow
 def test_positive_literal_arithmetic(backend):
-    _, array = backend
+    array = backend.array
     p = stx.positive(0.2)
     assert weight_dtype(p) == "real"
     for value in (p * p, p / p, 2 / p, p**0.5, p + p):
         assert weight_dtype(value) == "real"
     for value in (p * array(np.float32(2)), array(np.float32(2)) / p, p / array(np.float32(2))):
-        assert host(checked_positive(value)).dtype == np.dtype("float32")
+        assert to_host_array(checked_positive(value)).dtype == np.dtype("float32")
     for integer in (0, -1):
         invalid = stx.positive(array(np.int32(integer)))
-        assert np.isnan(host(checked_positive(invalid**0)))
+        assert np.isnan(to_host_array(checked_positive(invalid**0)))
         op = invalid * stx.identity(4)
         result = stx.compute(
             stx.apply(op, array(np.ones(4, dtype=np.float32))), check=False, return_result=True
         )
-        assert np.all(host(result.status) == int(stx.Status.VIOLATED))
-        assert np.all(np.isnan(host(result.value)))
+        assert np.all(to_host_array(result.status) == int(stx.Status.VIOLATED))
+        assert np.all(np.isnan(to_host_array(result.value)))
     op = p * stx.identity(4)
     assert_answer(
         stx.compute(stx.apply(op, array(np.ones(4, dtype=np.float32))), return_result=True),
@@ -321,7 +304,7 @@ def test_positive_literal_arithmetic(backend):
 @pytest.mark.parametrize("family", ("dense", "lowrank", "banded", "toeplitz"))
 @pytest.mark.slow
 def test_distribution_boundaries(backend, family):
-    _, array = backend
+    array = backend.array
     op, matrix = covariance(family, array)
     limits = stx.Limits(form=64, working_dtype="float64")
     x = array(np.arange(4, dtype=np.float32) / 5)
@@ -334,7 +317,7 @@ def test_distribution_boundaries(backend, family):
         assert_answer(model.log_prob(x, return_result=True))
         assert_answer(model.kl_divergence(raw, return_result=True), 0)
         assert_answer(model.whiten(x, return_result=True))
-        assert_answer(model.unwhiten(model.whiten(x), return_result=True), host(x))
+        assert_answer(model.unwhiten(model.whiten(x), return_result=True), to_host_array(x))
         for transformed in (
             model.marginal([2, 0]),
             model.pushforward(stx.dense(array(np.eye(4, dtype=np.float32)[:2]))),
@@ -355,7 +338,7 @@ def test_distribution_boundaries(backend, family):
 @pytest.mark.parametrize("status", (stx.Status.VIOLATED, stx.Status.UNRESOLVED))
 @pytest.mark.slow
 def test_failed_prior_distribution_status(backend, status):
-    _, array = backend
+    array = backend.array
     op, _ = covariance("dense", array)
     limits = stx.Limits(working_dtype="float64", form=64)
     raw = Gaussian.from_covariance(op, limits=limits, check=False).factor()
@@ -370,8 +353,8 @@ def test_failed_prior_distribution_status(backend, status):
             model.variance(return_result=True),
             model.sample(0, return_result=True),
         ):
-            assert np.all(host(answer.status) == int(status))
-            assert np.all(np.isnan(host(answer.value)))
+            assert np.all(to_host_array(answer.status) == int(status))
+            assert np.all(np.isnan(to_host_array(answer.value)))
 
 
 @pytest.mark.parametrize("family", ("dense", "lowrank"))
@@ -412,7 +395,7 @@ def test_condition_jit_grad(family, wide, rows):
 
 @pytest.mark.slow
 def test_saved_root_retains_conditioning_accuracy(backend):
-    _, array = backend
+    array = backend.array
     rng = np.random.default_rng(9)
     q, _ = np.linalg.qr(rng.normal(size=(5, 5)))
     matrix = ((q * np.geomspace(1, 1e-5, 5)) @ q.T).astype(np.float32)
@@ -421,7 +404,7 @@ def test_saved_root_retains_conditioning_accuracy(backend):
     prior = Gaussian.from_covariance(
         stx.dense(array(matrix), stx.positive_definite), limits=limits
     ).factor()
-    root = host(prior.operator.factorization.factors[0].matrix)
+    root = to_host_array(prior.operator.factorization.factors[0].matrix)
     assert root.dtype == np.float64
     np.testing.assert_allclose(root @ root.T, matrix.astype(np.float64), rtol=1e-14, atol=1e-14)
     post = prior.condition(stx.identity(5), array(y), noise=0.01)
@@ -435,7 +418,7 @@ def test_saved_root_retains_conditioning_accuracy(backend):
 def test_curvature_with_retained_factors(backend):
     from structax.curvature import gauss_newton, kfac
 
-    _, array = backend
+    array = backend.array
     small = np.array([[2, 0.2], [0.2, 1]], dtype=np.float32)
     limits = stx.Limits(form=64, working_dtype="float64")
     part = stx.factor(stx.dense(array(small), stx.positive_definite), limits=limits)
@@ -446,7 +429,7 @@ def test_curvature_with_retained_factors(backend):
         b = array(np.ones(op.shape[0], dtype=np.float32))
         assert_answer(
             stx.compute(stx.solve(op, b), limits=limits, return_result=True),
-            np.linalg.solve(matrix, host(b)),
+            np.linalg.solve(matrix, to_host_array(b)),
         )
 
 
@@ -456,7 +439,7 @@ def test_curvature_with_retained_factors(backend):
 @pytest.mark.parametrize("dtype", ("float32", "complex64"))
 @pytest.mark.slow
 def test_weak_weight_compositions(backend, kind, dtype):
-    _, array = backend
+    array = backend.array
     diagonal = np.array([2, 3], dtype=dtype)
     base = stx.diag(array(diagonal), stx.positive_definite)
     scaled = stx.positive(0.2) * base
@@ -485,10 +468,10 @@ def test_weak_weight_compositions(backend, kind, dtype):
     expected_dtype = "complex64" if dtype == "complex64" or kind == "fourier" else "float32"
     b = array(np.ones(op.shape[0], dtype=dtype))
     for query, expected in (
-        (stx.apply(op, b), matrix @ host(b)),
+        (stx.apply(op, b), matrix @ to_host_array(b)),
         (stx.diagonal(op), np.diag(matrix)),
         (stx.diagonal(stx.inv(op)), np.diag(np.linalg.inv(matrix))),
-        (stx.solve(op, b), np.linalg.solve(matrix, host(b))),
+        (stx.solve(op, b), np.linalg.solve(matrix, to_host_array(b))),
     ):
         assert_answer(
             stx.compute(query, limits=stx.Limits(form=64), return_result=True),
@@ -500,17 +483,17 @@ def test_weak_weight_compositions(backend, kind, dtype):
 @pytest.mark.parametrize("complex_weight", (False, True))
 @pytest.mark.slow
 def test_literal_scaled_determinant_and_norm(backend, complex_weight):
-    _, array = backend
+    array = backend.array
     diagonal = np.array([2, 3], dtype=np.complex64 if complex_weight else np.float32)
     weight = 0.2 + 0.1j if complex_weight else stx.positive(0.2)
     op = weight * stx.diag(array(diagonal), stx.positive_definite)
     w = 0.2 + 0.1j if complex_weight else 0.2
     sign, magnitude = stx.compute(stx.slogdet(op))
     expected_sign, expected_magnitude = np.linalg.slogdet(w * np.diag(diagonal))
-    assert host(sign).dtype == diagonal.dtype
-    assert host(magnitude).dtype == np.dtype("float32")
-    np.testing.assert_allclose(host(sign), expected_sign, atol=1e-6)
-    np.testing.assert_allclose(host(magnitude), expected_magnitude, atol=1e-6)
+    assert to_host_array(sign).dtype == diagonal.dtype
+    assert to_host_array(magnitude).dtype == np.dtype("float32")
+    np.testing.assert_allclose(to_host_array(sign), expected_sign, atol=1e-6)
+    np.testing.assert_allclose(to_host_array(magnitude), expected_magnitude, atol=1e-6)
     assert_answer(
         stx.compute(stx.norm(op), return_result=True), np.linalg.norm(w * diagonal), atol=1e-6
     )
@@ -537,10 +520,14 @@ def test_implicit_root_with_retained_jacobian():
             )
 
         actual = jax.jit(solve)(rhs)
-        np.testing.assert_allclose(actual, np.linalg.solve(host(matrix), host(rhs)), atol=1e-6)
+        np.testing.assert_allclose(
+            actual, np.linalg.solve(to_host_array(matrix), to_host_array(rhs)), atol=1e-6
+        )
         assert actual.dtype == jnp.float32
         gradient = jax.grad(lambda b: jnp.sum(solve(b)))(rhs)
-        np.testing.assert_allclose(gradient, np.linalg.solve(host(matrix).T, np.ones(2)), atol=1e-6)
+        np.testing.assert_allclose(
+            gradient, np.linalg.solve(to_host_array(matrix).T, np.ones(2)), atol=1e-6
+        )
 
 
 @pytest.mark.parametrize("family", ("dense", "lowrank_diagonal"))

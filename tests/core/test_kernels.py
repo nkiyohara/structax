@@ -18,13 +18,6 @@ from structax.ir.trace import variation
 from structax.kernels.declare import _declarations
 
 
-@pytest.fixture(autouse=False)
-def working_precision():
-    with jax.enable_x64(True):
-        yield
-
-
-@pytest.mark.usefixtures("working_precision")
 def test_canonical_polynomial_and_work():
     m, n = k.Poly.symbol("m", 3), k.Poly.symbol("n", 5)
     expr = (5 * m**3 + 10 * n**3) + 5 * m * m * m + n * m
@@ -45,7 +38,6 @@ def test_canonical_polynomial_and_work():
     assert "solve | m^2 | m" in str(report) and "m = 3" in str(report)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_constant_polynomial_arithmetic_preserves_measured_sizes():
     n = k.Poly.symbol("n", 2)
     zero = k.Poly.symbol("m", 5) - k.Poly.symbol("m", 2)
@@ -61,7 +53,6 @@ def test_constant_polynomial_arithmetic_preserves_measured_sizes():
     assert str(scaled) == "1/3 n^2 + 1/6 n" and scaled.value == pytest.approx(20 / 3)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_unnamed_cost_rounds_only_constant_totals_without_losing_exact_work():
     work = k.Work(k.Poly.constant(32) / 3, k.Poly.constant(13) / 3)
     iteration = k.Work(k.Poly.symbol("k", 5) / 3, 0)
@@ -73,7 +64,6 @@ def test_unnamed_cost_rounds_only_constant_totals_without_losing_exact_work():
     assert str(cost.factor.flops) == "32/3"
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_logarithmic_work_renames_sizes_inside_the_atom():
     m, n = k.Poly.symbol("$0", 5), k.Poly.symbol("$1", 5)
     work = m * k.Poly.log2(m) + n * k.Poly.log2(n)
@@ -92,7 +82,6 @@ def test_logarithmic_work_renames_sizes_inside_the_atom():
     )
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("axis", [0, 1])
 @pytest.mark.parametrize("complex_input", [False, True])
@@ -124,7 +113,6 @@ def _array_on(backend, value):
     return pytest.importorskip("torch").as_tensor(value)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize(
     "dtype,shape", [(np.int16, (5,)), (np.float32, (5, 2)), (np.complex128, (5, 3))]
@@ -149,7 +137,6 @@ def test_scatter_add_accumulates_repeated_rows(backend, dtype, shape):
     assert work.flops == data.size and work.memory == expected.size
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_scatter_add_rejects_malformed_rows_and_indices(backend):
     x = _array_on(backend, np.array([2.0]))
@@ -167,7 +154,6 @@ def test_scatter_add_rejects_malformed_rows_and_indices(backend):
         k.scatter_add(x[0], i, n=2)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("name", ["ones", "zeros"])
 def test_filled_arrays_follow_the_source_device_and_requested_dtype(name):
     torch = pytest.importorskip("torch")
@@ -183,7 +169,6 @@ def test_filled_arrays_follow_the_source_device_and_requested_dtype(name):
     assert work.flops == 0 and work.memory == 6
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("source", [np.int16, np.int64, np.bool_])
 def test_integral_factorizations_and_transforms_match_their_schemas(backend, source):
@@ -232,7 +217,6 @@ def test_integral_factorizations_and_transforms_match_their_schemas(backend, sou
     assert float(backward_error(vector, vector, vector, None)) == 0
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.complex64])
 def test_integral_arrays_do_not_widen_floating_arithmetic(backend, dtype):
@@ -248,7 +232,6 @@ def test_integral_arrays_do_not_widen_floating_arithmetic(backend, dtype):
         np.testing.assert_allclose(_reference_array(value), target)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("exponent", [-1, 0.5, 0, 2.0])
 def test_integral_power_uses_working_precision_before_exponentiation(backend, exponent):
@@ -264,7 +247,6 @@ def _reference_array(value):
     return value.detach().resolve_conj().cpu().numpy() if hasattr(value, "detach") else value
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("n", [1, 7])
 def test_levinson_inverse_column_and_innovation_variances(backend, n):
@@ -282,7 +264,6 @@ def test_levinson_inverse_column_and_innovation_variances(backend, n):
     assert _reference_array(variances)[1] < 0
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("complex_input", [False, True])
 def test_dense_hermitian_kernels_read_lower_triangle(complex_input):
     rng = np.random.default_rng(351)
@@ -299,7 +280,6 @@ def test_dense_hermitian_kernels_read_lower_triangle(complex_input):
     assert np.isnan(k.cholesky(np.diag([1.0, -1.0]))).any()
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("lower", [False, True])
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
 def test_triangular_orientations(lower, orientation):
@@ -320,7 +300,6 @@ def test_triangular_orientations(lower, orientation):
             np.testing.assert_allclose(out, np.linalg.solve(expected, rhs), atol=1e-12)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_lu_stepwise_pivots_and_cycle_sign():
     a = np.array([[0.1, 1.0, 3.0], [4.0, 6.0, 1.0], [0.0, 1.0, 3.0]])
     packed, steps = k.lu(a)
@@ -335,7 +314,6 @@ def test_lu_stepwise_pivots_and_cycle_sign():
         assert k.permutation_sign(p) == round(np.linalg.det(np.eye(3)[p]))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_builder_shares_factor_and_runs_on_actual_arrays():
     n = k.Poly.symbol("n", 3)
     a = ir.Value((n, n), np.dtype("float64"))
@@ -358,7 +336,6 @@ def test_builder_shares_factor_and_runs_on_actual_arrays():
     np.testing.assert_allclose(logdet.value, np.linalg.slogdet(h)[1])
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_zero_input_constants_and_static_operations():
     n = k.Poly.symbol("n", 4)
     a = ir.Value((n, n), np.dtype("float64"))
@@ -378,7 +355,6 @@ def test_zero_input_constants_and_static_operations():
         k.abs(a)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_schema_preserves_dimensions_and_promotes_types():
     m, n = k.Poly.symbol("m", 6), k.Poly.symbol("n", 4)
     a = ir.Value((m, n), np.dtype("complex128"))
@@ -403,7 +379,6 @@ def test_schema_preserves_dimensions_and_promotes_types():
         k.describe("unknown", a)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_kernel_kinds_identify_factorizations_and_iterations():
     # Include lazily registered kernels independently of test execution order.
     from structax.kernels.semisep_mimo import semisep_banded_qr
@@ -463,7 +438,6 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         k.kernel_kind("undeclared")
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("dtype", [np.int32, np.complex64])
 def test_broadcast_to_preserves_entries_and_dtype_and_costs_the_output(backend, dtype):
@@ -486,7 +460,6 @@ def test_broadcast_to_preserves_entries_and_dtype_and_costs_the_output(backend, 
     assert k.broadcast_to(value, shape=(0, 4, 1)).shape == (0, 4, 1)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_broadcast_to_rejects_incompatible_shapes_at_declaration_and_execution(backend):
     value = _array_on(backend, np.ones((2, 1)))
@@ -497,17 +470,15 @@ def test_broadcast_to_rejects_incompatible_shapes_at_declaration_and_execution(b
             k.broadcast_to(value, shape=shape)
 
 
-@pytest.mark.usefixtures("working_precision")
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_broadcast_to_uses_the_physical_dtype_of_numpy_operands_on_jax():
-    with jax.enable_x64(False):
-        for value in (np.int64(7), 7):
-            types, _ = k.describe("broadcast_to", value, shape=3)
-            result = k.broadcast_to(value, shape=3)
-            assert types == (((3,), result.dtype),) and result.dtype == np.int32
-            np.testing.assert_array_equal(result, [7, 7, 7])
+    for value in (np.int64(7), 7):
+        types, _ = k.describe("broadcast_to", value, shape=3)
+        result = k.broadcast_to(value, shape=3)
+        assert types == (((3,), result.dtype),) and result.dtype == np.int32
+        np.testing.assert_array_equal(result, [7, 7, 7])
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("x64", [False, True])
 def test_real_and_complex_precision_tokens_and_explicit_casts(x64):
     with jax.enable_x64(x64):
@@ -533,7 +504,6 @@ def test_real_and_complex_precision_tokens_and_explicit_casts(x64):
         np.testing.assert_array_equal(result.value, data)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_backward_error_and_resolution_are_scale_invariant_and_trace():
     ax = np.array([[1.0, 0.0, 1.0], [2.0, 0.0, 3.0]])
     b = ax.copy()
@@ -557,7 +527,6 @@ def test_backward_error_and_resolution_are_scale_invariant_and_trace():
     np.testing.assert_allclose(actual.value, want, atol=1e-15)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_stored_ill_conditioned_solve_passes_the_normwise_backward_error():
     q = np.array([[0.6, -0.8], [0.8, 0.6]])
     matrix = jnp.asarray((q * [1.0, 1e-8]) @ q.T)
@@ -573,7 +542,6 @@ def test_stored_ill_conditioned_solve_passes_the_normwise_backward_error():
     np.testing.assert_allclose(answer.diagnostics.backward_error, eta, atol=2 * np.finfo(float).eps)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_original_residual_checks_relative_and_absolute_tolerances_per_column():
     b = np.array([[4.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 2.0]])
     ax = np.array([[3.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 2.5]])
@@ -593,7 +561,6 @@ def test_original_residual_checks_relative_and_absolute_tolerances_per_column():
     np.testing.assert_array_equal(checked.value, [True, True, False, True])
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_residual_keeps_a_one_ulp_difference_and_handles_opposite_extremes():
     value, large = 0.9347604153666426, np.finfo(float).max
     b = np.array([[3, 1, large], [np.nextafter(value, np.inf), 0, large]])
@@ -609,7 +576,6 @@ def test_residual_keeps_a_one_ulp_difference_and_handles_opposite_extremes():
     np.testing.assert_allclose(eta, expected, rtol=1e-15, atol=0)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     x = ir.Value((2, 3), np.dtype("float64"))
@@ -630,7 +596,6 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     np.testing.assert_array_equal(_reference_array(result), np.ldexp(data, columns))
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):
@@ -657,7 +622,6 @@ def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):
     np.testing.assert_array_equal(accepted, [False, False, False])
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_complex_rectangular_kronecker_actions_keep_named_axes():
     m, n, kdim = k.Poly.symbol("m", 3), k.Poly.symbol("n", 4), k.Poly.symbol("p", 2)
     a = ir.Value((m, kdim), np.dtype("complex128"))
@@ -678,7 +642,6 @@ def test_complex_rectangular_kronecker_actions_keep_named_axes():
     assert str(out.shape[0]) == "m p"
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_block_slices_and_dynamic_column_indices():
     x = ir.Value((6, 2), np.dtype("complex128"))
     index = ir.Value((), np.dtype("int32"))
@@ -697,7 +660,6 @@ def test_block_slices_and_dynamic_column_indices():
     np.testing.assert_array_equal(flat.value, np.kron(a[2], np.eye(6)[3]))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_opaque_complex_action_and_both_adjoints():
     a = np.array([[1 + 2j, -1j, 2.0], [2j, 1 + 1j, -0.5]])
     x = np.array([1j, 1 + 2j, 3.0])
@@ -730,7 +692,6 @@ def test_opaque_complex_action_and_both_adjoints():
         k.call(action, x, a, shape=(4,), dtype=y.dtype)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_conditional_callback_jit_jvp_and_vjp_use_only_the_selected_branch():
     values = (np.bool_(False), np.float64(-4), np.float64(3))
     predicate, point, scale = (ir.Value(v.shape, v.dtype) for v in values)
@@ -761,7 +722,6 @@ def test_conditional_callback_jit_jvp_and_vjp_use_only_the_selected_branch():
         k.call_if(jnp.array(1), jnp.sqrt, 4.0, shape=(), dtype=np.float64)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
 def test_inactive_callback_is_never_invoked_in_eager_execution(backend):
     if backend == "torch":
@@ -782,7 +742,6 @@ def test_inactive_callback_is_never_invoked_in_eager_execution(backend):
     np.testing.assert_array_equal(value, [0.0, 0.0])
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("literal_first", [False, True])
 def test_inactive_torch_callback_accepts_a_literal_beside_its_differentiable_input(literal_first):
     torch = pytest.importorskip("torch")
@@ -793,7 +752,6 @@ def test_inactive_torch_callback_accepts_a_literal_beside_its_differentiable_inp
     assert zero.device == point.device and zero.item() == gradient.item() == 0
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("complex_input", [False, True])
 def test_cg_matches_dense_per_column_with_preconditioning(complex_input):
     rng = np.random.default_rng(54)
@@ -834,7 +792,6 @@ def test_cg_matches_dense_per_column_with_preconditioning(complex_input):
     assert limited.iterations.tolist() == [0, 0, 0]
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_guarded_cg_keeps_intermediate_status():
     backend = backend_of()
 
@@ -851,7 +808,6 @@ def test_guarded_cg_keeps_intermediate_status():
     np.testing.assert_allclose(x[:, 1], y[:, 1] / 3)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_cg_recomputes_the_residual_after_recurrence_drift_in_float32():
     a = jnp.array([[3, 0.7, 0.1], [0.7, 1.6, -0.3], [0.1, -0.3, 2.7]], dtype=jnp.float32)
     b = jnp.array([0.8, -1.5, 2.1], dtype=jnp.float32)
@@ -863,7 +819,6 @@ def test_cg_recomputes_the_residual_after_recurrence_drift_in_float32():
     assert not result.converged
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_cg_checks_preconditioning_only_for_directions_it_uses():
     cg = backend_of().kernels["conjugate_gradient"]
     a = jnp.diag(jnp.array([1.0, 4.0]))
@@ -893,7 +848,6 @@ def test_cg_checks_preconditioning_only_for_directions_it_uses():
     np.testing.assert_array_equal(status, [0, 0])
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_eager_optional_region_can_be_omitted_or_none():
     routine = k.declaration("conjugate_gradient")
     b = jnp.array([1.0, 2.0])
@@ -910,7 +864,6 @@ def test_eager_optional_region_can_be_omitted_or_none():
         k.transpose(None)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_jax_map_over_multiple_inputs_and_outputs():
     a = jnp.arange(12.0).reshape(4, 3)
     b = jnp.array([2.0, 0.0, -1.0, 3.0])
@@ -930,7 +883,6 @@ def test_jax_map_over_multiple_inputs_and_outputs():
     np.testing.assert_array_equal(statuses, [0, 0, 1, 0])
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_declared_region_works_under_an_independent_kernel_name(monkeypatch):
     @k.kernel(
         result=lambda x, action: ((x.shape, None), (x.shape[:1], "index")),
@@ -955,7 +907,6 @@ def test_declared_region_works_under_an_independent_kernel_name(monkeypatch):
     assert actual.status == Status.UNRESOLVED
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize(
     "callback",
     (lambda varied, fixed: fixed, lambda varied, fixed: (2 * varied, fixed)),
@@ -974,7 +925,6 @@ def test_region_variation_conservatively_reaches_an_independent_factor(callback)
     assert factor in moving and forbidden == {"cholesky"}
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_compiled_regions_preserve_mapped_and_per_rhs_statuses():
     a = ir.Value((2, 2), np.dtype("float64"))
     b = ir.Value((2, 2), a.dtype)
@@ -1005,7 +955,6 @@ def test_compiled_regions_preserve_mapped_and_per_rhs_statuses():
     np.testing.assert_allclose(solution[0][:, 1], np.linalg.solve(matrix, rhs[:, 1]))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_region_costs_use_named_iteration_limit_and_shared_workspace():
     n = k.Poly.symbol("n", 7)
     count = k.Poly.symbol("m", 3)
@@ -1047,7 +996,6 @@ def test_region_costs_use_named_iteration_limit_and_shared_workspace():
     assert str(mapped.memory) == "m n + m + n"
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("width", [0, 2])
 def test_banded_cholesky_substitution_and_selected_diagonal(backend, width):
@@ -1086,7 +1034,6 @@ def test_banded_cholesky_substitution_and_selected_diagonal(backend, width):
     np.testing.assert_array_equal(np.isnan(_reference_array(broken)), [[False, True, True]])
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("lower,upper", [(0, 2), (2, 1)])
 def test_pivoted_band_lu_matches_lapack_in_all_orientations(backend, lower, upper):
@@ -1136,7 +1083,6 @@ def test_pivoted_band_lu_matches_lapack_in_all_orientations(backend, lower, uppe
     assert types[0][1] == np.dtype("complex64")
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.complex64])
 def test_band_lu_indices_do_not_promote_the_solution(backend, dtype):
@@ -1150,7 +1096,6 @@ def test_band_lu_indices_do_not_promote_the_solution(backend, dtype):
     assert types[0][1] == dtype
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("shape", [(9, 4), (3, 7)])
 def test_thin_qr_and_svd_match_dense(backend, shape):
@@ -1170,7 +1115,6 @@ def test_thin_qr_and_svd_match_dense(backend, shape):
         assert specs == tuple((x.shape, x.dtype) for x in arrays)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_least_squares_error_scales_before_products(backend):
     from structax.checks import least_squares_error
@@ -1190,7 +1134,6 @@ def test_least_squares_error_scales_before_products(backend):
     )
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_gmres_restarts_complex_system_and_checks_each_original_rhs(backend):
     rng = np.random.default_rng(16)
@@ -1221,7 +1164,6 @@ def test_gmres_restarts_complex_system_and_checks_each_original_rhs(backend):
     np.testing.assert_array_equal(_reference_array(stopped.converged), [False, True])
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_projected_error_at_extreme_scales(backend):
     from structax.checks import projected_error
@@ -1238,7 +1180,6 @@ def test_projected_error_at_extreme_scales(backend):
     np.testing.assert_allclose(_reference_array(result), 1e-100, rtol=2e-13, atol=0)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("shape", [(10, 6), (5, 8)])
 def test_lsmr_minimum_norm_true_errors_and_iteration_limit(backend, shape):
@@ -1280,7 +1221,6 @@ def test_lsmr_minimum_norm_true_errors_and_iteration_limit(backend, shape):
     )
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("method", ["lanczos", "lobpcg"])
 @pytest.mark.parametrize("largest", [False, True])
@@ -1316,7 +1256,6 @@ def test_extreme_complex_ritz_pairs_report_true_action_residuals(backend, method
         assert not np.any(_reference_array(short.converged)) and int(short.iterations) == 1
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_spectral_subspace_breakdown_preserves_multiplicities(backend):
     diag = _array_on(backend, np.array([-2.0, -2.0, 3.0, 3.0]))
@@ -1329,7 +1268,6 @@ def test_spectral_subspace_breakdown_preserves_multiplicities(backend):
     assert not np.any(_reference_array(result.converged))
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("family", ["jax", "torch"])
 def test_iteration_routines_keep_region_failures_through_final_residual(family):
     x = _array_on(family, np.array([1.0, 2.0, 3.0]))
@@ -1353,7 +1291,6 @@ def test_iteration_routines_keep_region_failures_through_final_residual(family):
         assert not np.any(_reference_array(info[-2]))
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("family", ["jax", "torch"])
 def test_empty_rhs_batches_and_unusable_singular_values(family):
     rhs = _array_on(family, np.empty((2, 0)))
@@ -1369,7 +1306,6 @@ def test_empty_rhs_batches_and_unusable_singular_values(family):
     assert np.all(np.isnan(_reference_array(singular)))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_krylov_schemas_charge_true_residual_actions_and_block_widths():
     rhs = ir.Value((7, 3), np.dtype("complex128"))
     vector = ir.Value((7,), rhs.dtype)
@@ -1407,7 +1343,6 @@ def test_krylov_schemas_charge_true_residual_actions_and_block_widths():
     assert not budgets
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("steps", [1, 5])
 def test_gauss_quadrature_matches_independent_tridiagonal_eigensolves(backend, steps):
@@ -1421,7 +1356,6 @@ def test_gauss_quadrature_matches_independent_tridiagonal_eigensolves(backend, s
         np.testing.assert_allclose(_reference_array(weights)[:, col], vectors[0] ** 2, atol=1e-13)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_lanczos_quadrature_preserves_the_mass_of_each_start_at_breakdown(backend):
     rng = np.random.default_rng(82)
@@ -1453,7 +1387,6 @@ def test_lanczos_quadrature_preserves_the_mass_of_each_start_at_breakdown(backen
     np.testing.assert_allclose(computed, expected, rtol=1e-13, atol=1e-13)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_partial_lanczos_quadrature_matches_moments_at_extreme_start_scales(backend):
     spectrum = np.linspace(-1, 1, 7)
@@ -1467,7 +1400,6 @@ def test_partial_lanczos_quadrature_matches_moments_at_extreme_start_scales(back
         np.testing.assert_allclose(computed, (spectrum**degree).mean(), atol=2e-14)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_lanczos_keeps_invalid_columns_local_and_only_carries_action_status(backend):
     starts = _array_on(backend, np.array([[0.0, np.nan, 1.0], [0.0, 1.0, 0.0]]))
@@ -1495,7 +1427,6 @@ def test_lanczos_keeps_invalid_columns_local_and_only_carries_action_status(back
         assert len(seen) == 1
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_log_quadrature_factors_on_exhausted_and_empty_probes(backend):
     d = np.array([2.0, 2.0, 3.0, 4.0, 5.0])
@@ -1524,7 +1455,6 @@ def test_log_quadrature_factors_on_exhausted_and_empty_probes(backend):
     assert all(x.shape == (5, 0) for x in empty)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_log_quadrature_factors_propagate_projection_and_action_failures(backend):
     diagonal = _array_on(backend, np.arange(2.0, 10.0))
@@ -1544,7 +1474,6 @@ def test_log_quadrature_factors_propagate_projection_and_action_failures(backend
     assert int(status) == Status.VIOLATED
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_torch_compiles_the_log_quadrature_correction_as_one_graph():
     torch = pytest.importorskip("torch")
     diagonal = torch.arange(1, 7, dtype=torch.float64)
@@ -1560,7 +1489,6 @@ def test_torch_compiles_the_log_quadrature_correction_as_one_graph():
     torch.testing.assert_close(actual, expected)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_log_quadrature_factors_preserve_orthogonality_in_long_recurrences():
     rng = np.random.default_rng(5)
     n, steps = 110, 60
@@ -1582,7 +1510,6 @@ def test_log_quadrature_factors_preserve_orthogonality_in_long_recurrences():
     np.testing.assert_allclose(np.vdot(left, variation[:, None] * right), difference, atol=3e-6)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_lanczos_quadrature_declaration_checks_steps_and_costs_each_column():
     n, count, steps = 7, 3, 4
     matrix = ir.Value((n, n), np.dtype("complex128"))
@@ -1618,7 +1545,6 @@ def test_lanczos_quadrature_declaration_checks_steps_and_costs_each_column():
     assert gauss.memory - single.memory == 2 * steps * (count - 1)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_linear_primitive_instantiates_zero_directions_and_preserves_unused_cotangents():
     from jax.core import ShapedArray
     from jax.interpreters import ad
@@ -1657,7 +1583,6 @@ def test_linear_primitive_instantiates_zero_directions_and_preserves_unused_cota
     np.testing.assert_array_equal(bars[1], jnp.zeros_like(x))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_directional_traces_numeric_tangents_and_preserves_the_primal_status():
     vector = ir.Value((2,), np.dtype("float64"))
     direction = ir.Value((2,), vector.dtype)
@@ -1685,7 +1610,6 @@ def test_directional_traces_numeric_tangents_and_preserves_the_primal_status():
     np.testing.assert_allclose(eager, v**2 + dv**2)
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_directional_guards_each_column_from_its_own_primal_region():
     matrix = ir.Value((2, 3), np.dtype("float64"))
     direction = ir.Value(matrix.shape, matrix.dtype)
@@ -1705,7 +1629,6 @@ def test_directional_guards_each_column_from_its_own_primal_region():
     np.testing.assert_allclose(record.value, 2 * x * dx)
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("symbolic", [True, False])
 def test_directional_names_discrete_and_mismatched_operands_and_results(symbolic):
     if symbolic:
@@ -1730,7 +1653,6 @@ def test_directional_names_discrete_and_mismatched_operands_and_results(symbolic
             k.directional(lambda a: (a * a, a > 0), (x,), (x,))
 
 
-@pytest.mark.usefixtures("working_precision")
 def test_arange_uses_source_device_and_records_the_same_integer_range():
     torch = pytest.importorskip("torch")
     for device in ("cpu", "meta"):
@@ -1757,7 +1679,6 @@ def test_arange_uses_source_device_and_records_the_same_integer_range():
     assert builder.body[0].work == builder.body[1].work
 
 
-@pytest.mark.usefixtures("working_precision")
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
 @pytest.mark.parametrize("in_dims", [(None, 0), (0, None), (0, 0)])
 @pytest.mark.filterwarnings("error:An output with one or more elements was resized:UserWarning")
@@ -1791,16 +1712,15 @@ def test_torch_binary_scaling_batches_values_and_exponents_without_warnings(dtyp
         torch.testing.assert_close(gradient, torch.tensor(expected_gradient).to(x.dtype))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_jax_composite_routines_use_physical_precision():
-    import jax
 
     from structax.backends.jax import JAX
 
     rng = np.random.default_rng(20)
     core = rng.normal(size=(4, 4)) + 3 * np.eye(4)
     rhs = rng.normal(size=4)
-    with jax.enable_x64(False):
-        value, valid = JAX().kernels["_core_solve"](core, rhs)
-        assert value.dtype == np.dtype("float32")
-        assert valid
-        np.testing.assert_allclose(value, np.linalg.solve(core, rhs), rtol=2e-6, atol=2e-6)
+    value, valid = JAX().kernels["_core_solve"](core, rhs)
+    assert value.dtype == np.dtype("float32")
+    assert valid
+    np.testing.assert_allclose(value, np.linalg.solve(core, rhs), rtol=2e-6, atol=2e-6)

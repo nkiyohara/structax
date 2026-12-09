@@ -8,8 +8,6 @@ import structax as stx
 from structax.operators import exp, log, sqrt
 from structax.queries import lstsq, svdvals
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _difference(f, step=1e-5):
     return (f(step) - f(-step)) / (2 * step)

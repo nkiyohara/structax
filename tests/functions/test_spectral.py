@@ -1,4 +1,4 @@
-"""Phase 1, second slice: least squares, singular values and matrix functions, on JAX
+"""Least squares, singular values and matrix functions, on JAX
 in float64, against dense references on small synthetic matrices."""
 
 import jax
@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as sla
+from support.matrices import random_spd
 
 import structax as stx
 from structax.backends import use_backend
@@ -13,14 +14,7 @@ from structax.functions.spectral import eigenpairs, singular_triplets
 from structax.operators import exp, log, power, sqrt
 from structax.queries import SVDvals, lstsq
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(3)
-
-
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
 
 
 tall = rng.standard_normal((9, 4))
@@ -29,7 +23,7 @@ wide = rng.standard_normal((3, 7))
 
 deficient = rng.standard_normal((8, 2)) @ rng.standard_normal((2, 5))
 
-p, q = spd(4), spd(3)
+p, q = random_spd(4, seed=rng), random_spd(3, seed=rng)
 
 
 def test_least_squares_of_a_tall_matrix():

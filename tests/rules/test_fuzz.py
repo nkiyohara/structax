@@ -35,8 +35,6 @@ from structax.planner.search import search
 from structax.planner.structure import bind_inputs, separate_inputs
 from structax.rules.shapes import congruent_product, positive_literal_weights
 
-jax.config.update("jax_enable_x64", True)
-
 SEEDS = range(int(os.environ.get("STRUCTAX_FUZZ", 40)))
 
 REFUSALS = (stx.PlanningError, stx.Unsupported, stx.SearchBudgetExceeded)

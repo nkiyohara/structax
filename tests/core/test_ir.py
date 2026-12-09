@@ -8,8 +8,6 @@ from structax.ir import Builder, Output, Value, guard, require, run
 from structax.ir.program import Region
 from structax.ir.trace import variation
 
-jax.config.update("jax_enable_x64", True)
-
 
 def test_equal_instructions_are_shared_and_dead_instructions_are_pruned():
     x = Value((kernels.Poly.constant(3),), np.dtype("float64"))

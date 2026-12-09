@@ -1,4 +1,4 @@
-"""Slice 3b: Jacobians and Hessians as operators known by their action.
+"""Jacobians and Hessians as operators known by their action.
 
 Every reference is computed densely with jax.jacfwd or jax.hessian; Structax must
 agree without forming J or H.
@@ -10,8 +10,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(9)
 

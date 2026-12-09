@@ -4,7 +4,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.batches import FAMILIES, close, problem
+from support.arrays import assert_close
+from support.batches import FAMILIES, batch_problem
 
 import structax as stx
 
@@ -16,7 +17,7 @@ def test_joint_derivatives(backend, family):
         torch = pytest.importorskip("torch")
         torch.set_num_threads(1)
     with jax.enable_x64(), stx.use_backend(backend):
-        inputs, _, queries, _ = problem(family, shape=(2,))
+        inputs, _, queries, _ = batch_problem(family, shape=(2,))
         if backend == "jax":
             arrays = tuple(map(jnp.asarray, inputs))
         else:
@@ -54,14 +55,14 @@ def test_joint_derivatives(backend, family):
                 tangent = torch.autograd.forward_ad.unpack_dual(actual(*duals)).tangent
             reference_tangent = sum((g * d).sum() for g, d in zip(expected_grad, directions))
         for actual_value, expected in zip(actual_grad, expected_grad, strict=True):
-            close(actual_value, expected)
-        close(tangent, reference_tangent)
+            assert_close(actual_value, expected, rtol=2e-10, atol=2e-11)
+        assert_close(tangent, reference_tangent, rtol=2e-10, atol=2e-11)
         epsilon = 1e-5
         finite = (
             actual(*(a + epsilon * d for a, d in zip(arrays, directions)))
             - actual(*(a - epsilon * d for a, d in zip(arrays, directions)))
         ) / (2 * epsilon)
-        close(tangent, finite, rtol=2e-7, atol=1e-8)
+        assert_close(tangent, finite, rtol=2e-7, atol=1e-8)
 
 
 @pytest.mark.parametrize("backend", ("jax", "torch"))
@@ -82,7 +83,7 @@ def test_shared_parameter_gradient(backend):
         gradient = (
             jax.grad(objective)(d) if backend == "jax" else torch.autograd.grad(objective(d), d)[0]
         )
-        close(gradient, -(b / d**2).sum(axis=(0, 1)))
+        assert_close(gradient, -(b / d**2).sum(axis=(0, 1)), rtol=2e-10, atol=2e-11)
 
 
 @pytest.mark.parametrize("backend", ("jax", "torch"))
@@ -105,8 +106,8 @@ def test_empty_derivatives(backend):
             d, b = torch.tensor(d, requires_grad=True), torch.tensor(b)
             gradient = torch.autograd.grad(objective(d, b), d)[0]
             _, tangent = torch.func.jvp(lambda d: objective(d, b), (d,), (d,))
-        close(gradient, np.zeros(4))
-        close(tangent, 0.0)
+        assert_close(gradient, np.zeros(4), rtol=2e-10, atol=2e-11)
+        assert_close(tangent, 0.0, rtol=2e-10, atol=2e-11)
 
 
 def test_torch_functional_forward():
@@ -119,7 +120,7 @@ def test_torch_functional_forward():
 
         with pytest.warns(RuntimeWarning, match="leading-batch forward mode"):
             _, tangent = torch.func.jvp(objective, (d,), (torch.ones_like(d),))
-        close(tangent, (1 / d).sum())
+        assert_close(tangent, (1 / d).sum(), rtol=2e-10, atol=2e-11)
 
 
 @pytest.mark.parametrize("backend", ("jax", "torch"))
@@ -139,4 +140,4 @@ def test_failed_neighbor_gradient(backend):
         gradient = (
             jax.grad(objective)(d) if backend == "jax" else torch.autograd.grad(objective(d), d)[0]
         )
-        close(gradient, [[0.5, 1 / 3], [0, 0], [0, 0]])
+        assert_close(gradient, [[0.5, 1 / 3], [0, 0], [0, 0]], rtol=2e-10, atol=2e-11)

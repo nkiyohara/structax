@@ -1,4 +1,4 @@
-"""Slice 3s-2: Rᴴ diag(d) R is the diagonal of d added back by a scatter-add."""
+"""Rᴴ diag(d) R is the diagonal of d added back by a scatter-add."""
 
 import jax
 import jax.numpy as jnp
@@ -10,8 +10,6 @@ from structax.planner import report
 from structax.planner.assemble import assemble
 from structax.planner.extract import extract
 from structax.planner.search import search
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(13)
 

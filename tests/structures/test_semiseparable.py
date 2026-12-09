@@ -34,12 +34,6 @@ ORIENTATIONS = (
 )
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 @pytest.fixture
 def root_shapes(monkeypatch):
     # Exercise the same whitelist entry that joins this lane at the Wave Gate.
@@ -102,7 +96,6 @@ def compute(q):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "full"])
 def test_actions_and_bounds(dtype, transition):
@@ -160,7 +153,6 @@ def test_actions_and_bounds(dtype, transition):
             )
 
 
-@pytest.mark.usefixtures("precision")
 def test_causal_ssm_with_full_transitions_and_direct_term():
     d, c, b, a = entries(np.complex128, transition="full")
     direct = d + 0.5j
@@ -177,7 +169,6 @@ def test_causal_ssm_with_full_transitions_and_direct_term():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_triangular_solve_and_determinants(dtype):
     d, u, v, a = entries(dtype, transition="full")
@@ -202,7 +193,6 @@ def test_triangular_solve_and_determinants(dtype):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("case", ["plain", "diagonal", "tridiagonal", "full_banded", "conjugate"])
 def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     d, u, v, a = entries(np.complex128, transition="full" if case == "full_banded" else "diagonal")
@@ -257,7 +247,6 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     close(diagonal.value, np.diag(reference))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("pivot", [0.0, np.inf, np.nan])
 def test_invalid_pivots_are_unresolved(pivot):
     d, u, v, a = entries()
@@ -269,7 +258,6 @@ def test_invalid_pivots_are_unresolved(pivot):
         assert np.isnan(result.value).all()
 
 
-@pytest.mark.usefixtures("precision")
 def test_indefinite_promise_is_violated(root_shapes):
     d, u, v, a = entries()
     d[2] = -1
@@ -280,7 +268,6 @@ def test_indefinite_promise_is_violated(root_shapes):
         assert np.isnan(answer.value).all()
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(("n", "rank"), [(0, 2), (1, 2), (4, 0)])
 def test_empty_singleton_and_rank_zero(n, rank, root_shapes):
     d, u, v, _ = entries(n=n, rank=rank, transition="identity")
@@ -296,7 +283,6 @@ def test_empty_singleton_and_rank_zero(n, rank, root_shapes):
     close(selected.value, 1 / d)
 
 
-@pytest.mark.usefixtures("precision")
 def test_logdet_of_hermitian_triangle():
     d = np.array([2.0, 3.0, 4.0])
     generators = np.zeros((3, 0))
@@ -306,13 +292,11 @@ def test_logdet_of_hermitian_triangle():
     close(answer.value, np.log(d).sum())
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.slow
 def test_jax_equation_derivatives(root_shapes):
     _check_equation_derivatives(4, 2)
 
 
-@pytest.mark.usefixtures("precision")
 def test_jax_equation_derivatives_smoke(root_shapes):
     _check_equation_derivatives(3, 1, compiled=True)
 
@@ -386,7 +370,6 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
     )
 
 
-@pytest.mark.usefixtures("precision")
 def test_torch_cpu(root_shapes):
     torch = pytest.importorskip("torch")
     d, u, v, a = entries(np.complex128)
@@ -416,13 +399,6 @@ def test_torch_cpu(root_shapes):
 PACKAGE = "structax.structures.semiseparable"
 
 
-@pytest.fixture(autouse=False)
-def _d1_semiseparable_precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("_d1_semiseparable_precision")
 def test_public_exports_and_scan_aliases():
     package = importlib.import_module(PACKAGE)
     for name in package.__all__:
@@ -440,7 +416,6 @@ def test_public_exports_and_scan_aliases():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("_d1_semiseparable_precision")
 @pytest.mark.parametrize("chunk_size", [None, 3])
 @pytest.mark.parametrize("shift", [0.0, 0.25])
 def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
@@ -474,7 +449,6 @@ def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
         np.testing.assert_allclose(result.value, expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     *representative_cases(("transition", ["identity", "diagonal", "full"]), ("dtype", DTYPES))
 )
@@ -482,19 +456,16 @@ def test_actions_and_bounds_smoke(dtype, transition):
     test_actions_and_bounds(dtype, transition)
 
 
-@pytest.mark.usefixtures("_d1_semiseparable_precision")
 @pytest.mark.parametrize(*representative_cases(("shift", [0.0, 0.25]), ("chunk_size", [None, 3])))
 def test_solve_logdet_and_diagonal_without_dense_formation_smoke(chunk_size, shift):
     test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(*representative_cases(("dtype", DTYPES)))
 def test_triangular_solve_and_determinants_smoke(dtype):
     test_triangular_solve_and_determinants(dtype)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("case", ["plain", "diagonal", "tridiagonal", "full_banded", "conjugate"])

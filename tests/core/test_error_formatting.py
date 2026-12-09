@@ -1,5 +1,4 @@
-"""Readability: how a first-time user writes queries, inspects objects, and reads
-errors and explanations."""
+"""Public queries, object representations, error messages, and plan explanations."""
 
 from functools import partial
 
@@ -7,17 +6,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(10)
-
-
-def spd(k):
-    x = rng.standard_normal((k, k))
-    return jnp.asarray(x @ x.T + k * np.eye(k))
 
 
 def psd(k):
@@ -25,7 +18,12 @@ def psd(k):
     return jnp.asarray(x @ x.T)
 
 
-a, b, c, d = spd(30), spd(20), psd(30), psd(20)
+a, b, c, d = (
+    jnp.asarray(random_spd(30, seed=rng)),
+    jnp.asarray(random_spd(20, seed=rng)),
+    psd(30),
+    psd(20),
+)
 
 A, B = stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
 
@@ -344,18 +342,18 @@ def test_to_dense_checks_the_status_in_torch_func_grad_and_jvp():
         torch.func.jvp(form, (torch.zeros_like(d),), (torch.ones_like(d),))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_to_dense_preserves_numpy_storage_precision_and_obeys_explicit_backend():
-    with jax.enable_x64(False):
-        for value in (2**32 + 1, 1.0 + 2.0**-35):
-            raw = np.array([[value, 0]])
-            source = stx.dense(raw).T
-            actual = stx.to_dense(source, limits=stx.Limits(form=0))
-            assert isinstance(actual, np.ndarray)
-            assert actual.dtype == raw.dtype
-            np.testing.assert_array_equal(actual, raw.T)
-            with stx.use_backend("jax"):
-                selected = stx.to_dense(source, limits=stx.Limits(form=0))
-                assert selected.dtype == jnp.asarray(raw).dtype
+    for value in (2**32 + 1, 1.0 + 2.0**-35):
+        raw = np.array([[value, 0]])
+        source = stx.dense(raw).T
+        actual = stx.to_dense(source, limits=stx.Limits(form=0))
+        assert isinstance(actual, np.ndarray)
+        assert actual.dtype == raw.dtype
+        np.testing.assert_array_equal(actual, raw.T)
+        with stx.use_backend("jax"):
+            selected = stx.to_dense(source, limits=stx.Limits(form=0))
+            assert selected.dtype == jnp.asarray(raw).dtype
 
 
 def test_to_dense_checks_the_budget_and_uses_the_shorter_side(monkeypatch):

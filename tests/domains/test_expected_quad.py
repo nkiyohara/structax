@@ -8,8 +8,6 @@ import pytest
 import structax as stx
 from structax.distributions import Gaussian
 
-jax.config.update("jax_enable_x64", True)
-
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("form", ["covariance", "precision", "canonical"])

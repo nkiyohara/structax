@@ -32,12 +32,6 @@ RULES = default_rules.extend(
 SCHUR_RULES = RULES.without("levinson", "diagonalize_tridiagonal_toeplitz")
 
 
-@pytest.fixture(autouse=False)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def _compute(queries, *, rules=RULES):
     return stx.compute(queries, limits=LIMITS, rules=rules, return_result=True)
 
@@ -66,7 +60,6 @@ def _assert_solve(answer, matrix, rhs):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("n", [1, 6, 17, 42])
 @pytest.mark.parametrize("complex_entries", [False, True])
 def test_generalized_schur_solve_and_logdet(n, complex_entries):
@@ -90,7 +83,6 @@ def test_generalized_schur_solve_and_logdet(n, complex_entries):
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix)[1], rtol=2e-13)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("column", [[1.0, 2, 0, 0], [1.0, 0, 0, 2], [1.0, 1], [-1.0]])
 def test_generalized_schur_refutes_positive_definiteness(column):
     a = stx.toeplitz(np.array(column), stx.positive_definite)
@@ -100,7 +92,6 @@ def test_generalized_schur_refutes_positive_definiteness(column):
         assert np.all(np.isnan(result.value))
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_generalized_schur_checks_an_explicit_row_without_reading_its_first_entry():
     column = np.array([3, 0.5 + 0.2j, 0.1])
     row = np.array([0, 0.5 - 0.2j, 0.1])
@@ -113,14 +104,12 @@ def test_generalized_schur_checks_an_explicit_row_without_reading_its_first_entr
     assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_generalized_schur_reports_nonfinite_arithmetic_as_unresolved():
     a = stx.toeplitz(np.array([3, np.inf, 0.0]), stx.positive_definite)
     answer = _compute(stx.logdet(a), rules=SCHUR_RULES)
     assert answer.status == stx.Status.UNRESOLVED and np.isnan(answer.value)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(("n", "chosen"), [(17, "levinson"), (513, "superfast_toeplitz")])
 def test_costed_schur_rule_crosses_over_from_levinson(n, chosen):
     column = np.zeros(n)
@@ -139,7 +128,6 @@ def test_costed_schur_rule_crosses_over_from_levinson(n, chosen):
     assert (schur_kernel.work.flops < levinson_kernel.work.flops) == (chosen != "levinson")
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_cauchy_like_actions_and_bounds():
     rng = np.random.default_rng(20)
     omega = rng.normal(size=73) + 1j * rng.normal(size=73)
@@ -177,7 +165,6 @@ def test_cauchy_like_actions_and_bounds():
     np.testing.assert_allclose(result.value, np.trace(matrix[:, :73]).conj(), atol=2e-13)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_cauchy_empty_rank_and_coincident_nodes():
     a = cauchy_like(np.array([2.0, 3]), np.array([0.0]), np.empty((2, 0)), np.empty((1, 0)))
     assert a.norm_bound() == 0
@@ -191,7 +178,6 @@ def test_cauchy_empty_rank_and_coincident_nodes():
     assert result.status == stx.Status.UNRESOLVED and np.all(np.isnan(result.value))
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_cauchy_queries_guard_coincident_nodes_on_the_same_plan():
     u = np.ones((2, 1))
     omega = np.array([0.0, 1.0])
@@ -219,7 +205,6 @@ def test_cauchy_queries_guard_coincident_nodes_on_the_same_plan():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("n", [1, 7])
 @pytest.mark.parametrize("complex_entries", [False, True])
 def test_heinig_transform_is_exact(n, complex_entries):
@@ -246,7 +231,6 @@ def test_heinig_transform_is_exact(n, complex_entries):
         np.testing.assert_allclose(result.value, target, rtol=3e-14, atol=3e-14)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 5])
 def test_fourier_determinant_phase(n):
     transform = stx.fourier(n)
@@ -270,7 +254,6 @@ def _pivot_example():
     return np.array([[0.0, 0.5, 2.0], [3.0, 2.0, -0.2], [0.8, 0.4, 3.0]])
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_gko_partial_pivoting_and_saved_factor_orientations():
     matrix = _pivot_example() + 0.25j * np.diag([0.0, 1.0, 2.0])
     # Repeated nodes on either side are permitted if the two sides are disjoint.
@@ -293,7 +276,6 @@ def test_gko_partial_pivoting_and_saved_factor_orientations():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("complex_entries", [False, True])
 def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries):
     column = np.array([0.0, 2, 1, -0.1, 0.4])
@@ -314,7 +296,6 @@ def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries):
     np.testing.assert_allclose(magnitude.value, np.linalg.slogdet(matrix)[1], atol=2e-13)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("matrix", [np.ones((3, 3)), np.diag([4.0, 3.0, 1e-20])])
 def test_gko_rejects_singular_and_tiny_pivots(matrix):
     a = cauchy_like(*_matrix_generators(matrix))
@@ -323,7 +304,6 @@ def test_gko_rejects_singular_and_tiny_pivots(matrix):
     assert np.all(np.isnan(solved.value)) and np.all(np.isnan(determinant.value))
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_gko_rejects_generator_overflow_with_a_finite_first_pivot():
     omega, lam = np.array([4.0, 5.0]), np.array([0.0, 1.0])
     u, v = np.array([[1.2e308, 1e100], [-1.2e308, 1e100]]), np.array([[0, 1e-100], [1e-306, 0]])
@@ -334,7 +314,6 @@ def test_gko_rejects_generator_overflow_with_a_finite_first_pivot():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["schur", "gko"])
 def test_jax_solve_and_determinant_differentials(kind):
     rhs = jnp.array([1.0, -0.5, 2.0])
@@ -390,7 +369,6 @@ def test_jax_solve_and_determinant_differentials(kind):
     )
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_torch_cpu_schur_and_gko():
     torch = pytest.importorskip("torch")
     column = torch.tensor([3.0, 0.2, -0.3, 0.1, 0.05], dtype=torch.float64)
@@ -493,7 +471,6 @@ def test_direct_builders_solve_and_logdet_against_numpy(kind, orientation):
         np.testing.assert_allclose(magnitude.value, np.linalg.slogdet(matrix)[1], atol=2e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(("complex_entries", [False, True]), ("n", [1, 6, 17, 42]))
 )
@@ -501,19 +478,16 @@ def test_generalized_schur_solve_and_logdet_smoke(n, complex_entries):
     test_generalized_schur_solve_and_logdet(n, complex_entries)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True]), ("n", [1, 7])))
 def test_heinig_transform_is_exact_smoke(n, complex_entries):
     test_heinig_transform_is_exact(n, complex_entries)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))
 def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko_smoke(complex_entries):
     test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("kind", ["schur", "gko"])))
 def test_jax_solve_and_determinant_differentials_smoke(kind):
     test_jax_solve_and_determinant_differentials(kind)

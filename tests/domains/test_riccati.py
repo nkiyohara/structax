@@ -10,12 +10,6 @@ import structax as stx
 from structax.riccati import care, dare
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def problem(discrete=False, complex=False):
     rng = np.random.default_rng(73)
     a = rng.normal(size=(3, 3)) * 0.1 + np.eye(3) * (0.4 if discrete else -1.3)

@@ -14,8 +14,6 @@ from structax.queries import Apply, Trace
 from structax.rules import Rules, closure, factorizations, reduction, shapes
 from structax.structures.sparse_direct import selected_inverse_entries, static_sparse
 
-jax.config.update("jax_enable_x64", True)
-
 
 def test_brief_explain_labels_shared_krylov_and_right_hand_sides():
     a = stx.dense(np.diag([2.0, 3.0, 5.0]), stx.positive_definite)

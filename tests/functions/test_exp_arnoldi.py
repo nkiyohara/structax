@@ -7,11 +7,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as la
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.rules import default_rules, infer
 
-jax.config.update("jax_enable_x64", True)
 LIMITS = stx.Limits(form=0, column_loops=0)
 
 
@@ -24,10 +24,6 @@ def _backend(name):
         convert = np.asarray if name == "numpy" else jnp.asarray
     with stx.use_backend(name):
         yield convert
-
-
-def _host(value):
-    return value.detach().numpy() if hasattr(value, "detach") else np.asarray(value)
 
 
 def _compute(query):
@@ -53,8 +49,8 @@ def test_nilpotent_low_rank(backend):
         plan = stx.plan(q, limits=LIMITS)
         assert "exponential_low_rank" in {r.name for r in plan.rules_used}
         result = plan(q, return_result=True)
-        assert np.all(_host(result.status) == stx.Status.OK)
-        np.testing.assert_allclose(_host(result.value), expected, atol=9e-16, rtol=0)
+        assert np.all(to_host_array(result.status) == stx.Status.OK)
+        np.testing.assert_allclose(to_host_array(result.value), expected, atol=9e-16, rtol=0)
         assert all(out.shape != (7, 7) for ins in plan._program.body for out in ins.outputs)
 
 
@@ -207,10 +203,10 @@ def test_arnoldi_jordan_and_breakdown(backend):
             )
 
         result = action(3)
-        np.testing.assert_allclose(_host(result.value), la.expm(a) @ b, atol=2e-13)
-        assert np.all(_host(result.status) == stx.Status.OK)
+        np.testing.assert_allclose(to_host_array(result.value), la.expm(a) @ b, atol=2e-13)
+        assert np.all(to_host_array(result.status) == stx.Status.OK)
         stopped = action(1)
-        assert np.any(_host(stopped.status) == stx.Status.NOT_CONVERGED)
+        assert np.any(to_host_array(stopped.status) == stx.Status.NOT_CONVERGED)
 
 
 def test_arnoldi_full_derivatives():
@@ -271,12 +267,14 @@ def test_torch_frechet(method):
                 for x, d in zip(inputs, tangents, strict=True)
             )
             dy = torch.autograd.forward_ad.unpack_dual(run(*duals)).tangent
-            np.testing.assert_allclose(_host(dy), expected, atol=8e-10)
+            np.testing.assert_allclose(to_host_array(dy), expected, atol=8e-10)
         bar = torch.tensor(np.full(b.shape, 0.1 + 0.7j))
         loss = (bar.conj() * run(*inputs)).real.sum()
         grads = torch.autograd.grad(loss, inputs)
         pair = sum((g.conj() * d).real.sum() for g, d in zip(grads, tangents, strict=True))
-        np.testing.assert_allclose(_host(pair), np.vdot(_host(bar), expected).real, atol=8e-10)
+        np.testing.assert_allclose(
+            to_host_array(pair), np.vdot(to_host_array(bar), expected).real, atol=8e-10
+        )
 
 
 def test_arnoldi_padding_respects_scalar_domain():

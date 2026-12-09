@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 
@@ -22,7 +23,7 @@ def backend(request):
 @pytest.fixture
 def jax_cpu():
     device = jax.devices("cpu")[0]
-    with jax.enable_x64(), jax.default_device(device):
+    with jax.default_device(device):
         yield SimpleNamespace(
             name="jax",
             device=device,
@@ -49,7 +50,7 @@ def torch_cpu():
         name="torch",
         device=device,
         array=array,
-        host=lambda x: x.detach().numpy(),
+        host=to_host_array,
         key=lambda seed: array(seed, "int64"),
         normal=normal,
         torch=torch,

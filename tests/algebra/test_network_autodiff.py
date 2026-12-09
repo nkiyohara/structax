@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 
 import structax as stx
 from structax.algebra import (
@@ -40,10 +41,6 @@ def _sum(terms):
     return sum(map(evaluate_dense, terms))
 
 
-def _close(actual, expected):
-    np.testing.assert_allclose(actual, expected, atol=2e-5, rtol=2e-5)
-
-
 def _check(graph, fn, values, directions, seed):
     x, dx = tuple(map(jnp.asarray, values)), tuple(map(jnp.asarray, directions))
     fs, ws = network_vjp(graph, seed)
@@ -68,15 +65,15 @@ def _check(graph, fn, values, directions, seed):
         return primal, tangent, vjp, g, hv
 
     primal, tangent, vjp, g, hv = oracle(x, dx, jnp.asarray(seed))
-    _close(evaluate_dense(graph), primal)
-    _close(_sum(network_jvp(graph, df, dw)), tangent)
+    assert_close(evaluate_dense(graph), primal, rtol=2e-05, atol=2e-05)
+    assert_close(_sum(network_jvp(graph, df, dw)), tangent, rtol=2e-05, atol=2e-05)
     hf, hw = network_hvp(graph, seed, df, dw)
     for i, value, grads in occurrences:
         k = positions[id(value)]
         actual = evaluate_dense(grads[i])
-        _close(actual, vjp[k].conj())
-        _close(actual, g[k].conj())
-        _close(_sum((hf if grads is fs else hw)[i]), hv[k].conj())
+        assert_close(actual, vjp[k].conj(), rtol=2e-05, atol=2e-05)
+        assert_close(actual, g[k].conj(), rtol=2e-05, atol=2e-05)
+        assert_close(_sum((hf if grads is fs else hw)[i]), hv[k].conj(), rtol=2e-05, atol=2e-05)
         assert np.iscomplexobj(actual) == np.iscomplexobj(value)
 
 
@@ -111,7 +108,12 @@ def test_weighted_hadamard_and_real_parameter_projection():
     directions = [_data(x.shape, rng, np.iscomplexobj(x)) for x in (w, a, b)]
     _check(g, lambda w, a, b: jnp.diag(w) * a * b.conj(), [w, a, b], directions, seed)
     i = next(i for i, wire in enumerate(g.wires) if wire.weight is w)
-    _close(evaluate_dense(wire_cotangent(g, i, seed)), np.diag(seed * a.conj() * b).real)
+    assert_close(
+        evaluate_dense(wire_cotangent(g, i, seed)),
+        np.diag(seed * a.conj() * b).real,
+        rtol=2e-05,
+        atol=2e-05,
+    )
 
 
 @pytest.mark.parametrize("conjugated", [False, True])
@@ -130,10 +132,10 @@ def test_shared_storage(conjugated):
     fs, ws = network_vjp(g, seed)
     assert fs[0] is fs[1] and not ws
     individual = [node_cotangent(g, i, seed) for i in range(2)]
-    _close(evaluate_dense(fs[1]), _sum(individual))
+    assert_close(evaluate_dense(fs[1]), _sum(individual), rtol=2e-05, atol=2e-05)
     only, _ = network_vjp(g, seed, nodes=[1])
     assert only.keys() == {1}
-    _close(evaluate_dense(only[1]), evaluate_dense(fs[1]))
+    assert_close(evaluate_dense(only[1]), evaluate_dense(fs[1]), rtol=2e-05, atol=2e-05)
 
 
 def test_weight_shared_between_factor_and_wire():
@@ -156,14 +158,14 @@ def test_aliases_with_different_axis_names_and_cuts():
     for i, factor in enumerate(g.nodes):
         assert fs[i].signature == factor.signature
         assert all(term.signature == factor.signature for term in hf[i])
-        _close(evaluate_dense(fs[i]), (seed + seed.T) @ x)
-        _close(_sum(hf[i]), (seed + seed.T) @ dx)
+        assert_close(evaluate_dense(fs[i]), (seed + seed.T) @ x, rtol=2e-05, atol=2e-05)
+        assert_close(_sum(hf[i]), (seed + seed.T) @ dx, rtol=2e-05, atol=2e-05)
 
 
 def test_repeated_ports_scalar_and_empty_directions():
     x = np.arange(9, dtype=np.float32).reshape(3, 3)
     g = replace(einsum("ii->", x), coefficient=3)
-    _close(evaluate_dense(node_cotangent(g, 0, 2.0)), 6 * np.eye(3))
+    assert_close(evaluate_dense(node_cotangent(g, 0, 2.0)), 6 * np.eye(3), rtol=2e-05, atol=2e-05)
     assert network_jvp(g, {}) == ()
     assert network_hvp(g, 2.0, {0: x}) == ({0: ()}, {})
     assert network_vjp(g, 2.0, nodes=[]) == ({}, {})
@@ -184,11 +186,11 @@ def test_structured_seed_cancellation_and_fixed_seed_hvp():
     iq = 1 - ix
     hole = node_cotangent(g, ix, seed)
     assert len(hole.nodes) == 1 and hole.nodes[0].value is x
-    _close(evaluate_dense(hole), x)
+    assert_close(evaluate_dense(hole), x, rtol=2e-05, atol=2e-05)
     dq = np.ones_like(q) * (1 + 2j)
     h, _ = network_hvp(g, seed, {iq: dq, ix: x})
-    _close(_sum(h[ix]), dq.conj().T @ (q @ x))
-    _close(_sum(h[iq]), np.outer(q @ x, x.conj()))
+    assert_close(_sum(h[ix]), dq.conj().T @ (q @ x), rtol=2e-05, atol=2e-05)
+    assert_close(_sum(h[iq]), np.outer(q @ x, x.conj()), rtol=2e-05, atol=2e-05)
 
 
 def test_seed_weight_fusion_preserves_hvp():
@@ -197,7 +199,7 @@ def test_seed_weight_fusion_preserves_hvp():
     seed = TensorNetwork.from_diagonal(w) @ TensorNetwork.from_array(x)
     i = next(i for i, wire in enumerate(g.wires) if wire.weight is w)
     hf, _ = network_hvp(g, seed, {}, {i: x})
-    _close(_sum(hf[0]), x * (w * x))
+    assert_close(_sum(hf[0]), x * (w * x), rtol=2e-05, atol=2e-05)
 
 
 def test_eclass_sharing_of_primal_subcontraction():
@@ -211,7 +213,7 @@ def test_eclass_sharing_of_primal_subcontraction():
     swap = eye.tensor_product(eye)._recut((0, 1), (3, 2))
     idx = next(i for i, f in enumerate(g.nodes) if f.value is k.nodes[0].value)
     fs, _ = network_vjp(g, swap, nodes=[idx])
-    _close(evaluate_dense(fs[idx]), evaluate_dense(a @ b))
+    assert_close(evaluate_dense(fs[idx]), evaluate_dense(a @ b), rtol=2e-05, atol=2e-05)
     e = EGraph()
     primal, reverse = (add_network(e, h) for h in (g, fs[idx]))
 

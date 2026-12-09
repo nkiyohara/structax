@@ -19,8 +19,6 @@ from structax.structures.displacement import GKOFactor
 from structax.structures.hierarchical import HSSULV, HODLRFactor
 from structax.structures.sparse_direct import SparseTriangular
 
-jax.config.update("jax_enable_x64", True)
-
 
 def test_product_normalizes_factors_and_checks_dimensions_before_cancellation():
     a = stx.dense(np.ones((2, 3)))

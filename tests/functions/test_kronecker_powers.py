@@ -7,8 +7,6 @@ import pytest
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _power(a, function):
     return stx.power(a, -0.25) if function == "power" else getattr(stx, function)(a)

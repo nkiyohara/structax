@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as sla
+from support.arrays import assert_ok_value
 from support.cases import representative_cases
 
 import structax as stx
@@ -33,19 +34,8 @@ CUBIC = mf.scalar_function(
 )
 
 
-@pytest.fixture(autouse=False)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def compute(query, **kwargs):
     return stx.compute(query, rules=RULES, **kwargs, return_result=True)
-
-
-def check_answer(answer, expected, *, atol=2e-10, rtol=2e-10):
-    assert answer.ok, answer
-    np.testing.assert_allclose(answer.value, expected, atol=atol, rtol=rtol)
 
 
 REFERENCES = (
@@ -68,7 +58,6 @@ def triangular(roots):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("function,reference", REFERENCES)
 @pytest.mark.parametrize("spectrum", [(0.6, 1.4, 2.7), (1.0, 1.00000001, 1.0), (1.0, 3.0, 1.0)])
 def test_schur_parlett(spectrum, function, reference):
@@ -92,10 +81,9 @@ def test_schur_parlett(spectrum, function, reference):
         ),
         strict=True,
     ):
-        check_answer(answer, value)
+        assert_ok_value(answer, value, rtol=2e-10, atol=2e-10)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_complex_pair_and_custom_function_against_funm():
     a = np.array(((1.0, -0.8, 0.4), (0.9, 1.0, -0.1), (0.0, 0.0, 2.0)))
     f = mf.scalar_function("shifted_cosine", lambda x: kernels.cos(x + 0.4))
@@ -106,19 +94,21 @@ def test_complex_pair_and_custom_function_against_funm():
     ):
         query = stx.apply(function(stx.dense(a)), b)
         plan = stx.plan(query, rules=RULES)
-        check_answer(jax.jit(lambda: plan(query, return_result=True))(), expected @ b)
+        assert_ok_value(
+            jax.jit(lambda: plan(query, return_result=True))(), expected @ b, rtol=2e-10, atol=2e-10
+        )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("value", [1e-20j, 2e-20 - 1e-20j])
 def test_sine_preserves_small_complex_coefficients(value):
     with use_backend("numpy"):
         a = stx.diag(np.array([value], dtype=np.complex128))
         x = np.array([1e20])
-        check_answer(stx.compute(stx.sin(a) @ x, return_result=True), np.sin(value) * x, atol=0)
+        assert_ok_value(
+            stx.compute(stx.sin(a) @ x, return_result=True), np.sin(value) * x, rtol=2e-10, atol=0
+        )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("function,reference", REFERENCES)
 def test_hermitian_queries(function, reference):
     a = np.array(((1.2, 0.3, -0.1), (0.3, 1.5, 0.2), (-0.1, 0.2, 1.3)))
@@ -131,10 +121,9 @@ def test_hermitian_queries(function, reference):
         (expected @ b, np.trace(expected), np.diag(expected), b @ expected @ b),
         strict=True,
     ):
-        check_answer(result, wanted)
+        assert_ok_value(result, wanted, rtol=2e-10, atol=2e-10)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_nonhermitian_normal_operator():
     a = np.array(((0.0, -1.0), (1.0, 0.0)))
     b = np.array([1.0, 2.0])
@@ -142,7 +131,7 @@ def test_nonhermitian_normal_operator():
     rules = RULES.without("matrix_function_schur")
     plan = stx.plan(query, rules=rules)
     assert "normal_schur_eigen" in plan.explain()
-    check_answer(plan(query, return_result=True), sla.sinm(a) @ b)
+    assert_ok_value(plan(query, return_result=True), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
     bad = stx.apply(mf.sin(stx.dense(a + np.diag([0.0, 1.0]), stx.normal)), b)
     answer = plan(bad, return_result=True)
     assert np.all(answer.status == stx.Status.VIOLATED)
@@ -150,7 +139,6 @@ def test_nonhermitian_normal_operator():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("function", [log, sqrt, mf.inv_sqrt])
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 def test_invalid_domain(function, properties):
@@ -162,7 +150,6 @@ def test_invalid_domain(function, properties):
         assert np.isnan(answer.value).all()
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_nonanalytic_zero_and_custom_domain():
     a = stx.triangular(np.array(((0.0, 1.0), (0.0, 0.0))), lower=False)
     bad_root = compute(stx.apply(sqrt(a), np.ones(2)))
@@ -175,7 +162,6 @@ def test_nonanalytic_zero_and_custom_domain():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 @pytest.mark.parametrize(
     "function,reference", [(exp, sla.expm), (mf.cos, sla.cosm), (log, sla.logm)]
@@ -194,7 +180,12 @@ def test_frechet_action(properties, function, reference):
 
     a, e, b, db = map(jnp.asarray, (a, e, b, db))
     primal, direction = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
-    check_answer(compute(stx.apply(function(stx.dense(a, *properties)), b)), reference(a) @ b)
+    assert_ok_value(
+        compute(stx.apply(function(stx.dense(a, *properties)), b)),
+        reference(a) @ b,
+        rtol=2e-10,
+        atol=2e-10,
+    )
     np.testing.assert_allclose(primal, reference(a) @ b, atol=2e-10)
     h = 1e-5
     difference = reference(a + h * e) @ (b + h * db) - reference(a - h * e) @ (b - h * db)
@@ -206,7 +197,6 @@ def test_frechet_action(properties, function, reference):
     np.testing.assert_allclose(np.sum(ga * outside) + gb @ db, cotangent @ direction, atol=2e-9)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("node,gap", [(1e12, 100.0), (1e8, 2.0), (1e12, np.spacing(1e12))])
 def test_sine_frechet_for_large_nodes(node, gap):
     a = jnp.diag(jnp.array([node, node + gap]))
@@ -227,7 +217,6 @@ def test_sine_frechet_for_large_nodes(node, gap):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     "function,reference",
     [
@@ -265,7 +254,6 @@ POSITIVE_LOG = mf.scalar_function(
 )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("false_promise", [False, True])
 def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
@@ -278,7 +266,6 @@ def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["banded", "sparse", "kron"])
 def test_lanczos_action_and_nonconvergence(kind):
     n = 90
@@ -303,7 +290,7 @@ def test_lanczos_action_and_nonconvergence(kind):
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
     assert query.method.describe() in plan.explain()
     answer = jax.jit(lambda: plan(query, return_result=True))()
-    check_answer(answer, sla.expm(matrix) @ b, atol=1e-8)
+    assert_ok_value(answer, sla.expm(matrix) @ b, rtol=2e-10, atol=1e-8)
     assert 0 < answer.diagnostics.iterations <= 12
     assert "form_matrix" not in plan.explain()
     short = compute(stx.apply(f, b, method=mf.LanczosFunction(steps=1)), limits=stx.Limits(form=0))
@@ -311,7 +298,6 @@ def test_lanczos_action_and_nonconvergence(kind):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 def test_frechet_trace_diagonal_and_quad(properties):
     a = np.diag([1.0, 1.0, 2.0])
@@ -340,7 +326,6 @@ def test_frechet_trace_diagonal_and_quad(properties):
     np.testing.assert_allclose(np.sum(ga * e) + gb @ db, cotangent @ direction, atol=2e-9)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("false_promise", [False, True])
 def test_lanczos_column_statuses_and_zero_start(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
@@ -364,7 +349,6 @@ def test_lanczos_column_statuses_and_zero_start(false_promise):
     np.testing.assert_allclose(result.value[:, 1], np.array([0.0, np.log(2.0)]))
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     a = triangular((1.0, 1.0, 2.0))
@@ -372,7 +356,7 @@ def test_torch_cpu():
     arrays = tuple(torch.from_numpy(x).requires_grad_() for x in (a, b))
     matrix, rhs = arrays
     value = compute(stx.apply(mf.sin(stx.dense(matrix)), rhs))
-    check_answer(replace_for_numpy(value), sla.sinm(a) @ b)
+    assert_ok_value(replace_for_numpy(value), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
     ga, gb = torch.autograd.grad(value.value.sum(), arrays)
     np.testing.assert_allclose(gb, sla.sinm(a).T @ np.ones(3), atol=1e-10)
     assert bool(torch.isfinite(ga).all())
@@ -382,10 +366,10 @@ def test_torch_cpu():
         stx.apply(f, rhs.detach(), method=mf.LanczosFunction(steps=3)),
         limits=stx.Limits(form=0),
     )
-    check_answer(answer, np.cos(np.diag(symmetric.numpy())) * b)
+    assert_ok_value(answer, np.cos(np.diag(symmetric.numpy())) * b, rtol=2e-10, atol=2e-10)
     query = stx.trace(f, method=stx.SLQ(4, steps=3), key=torch.tensor(7, dtype=torch.int64))
     answer = compute(query, limits=stx.Limits(form=0))
-    check_answer(answer, np.sum(np.cos(np.diag(symmetric.numpy()))))
+    assert_ok_value(answer, np.sum(np.cos(np.diag(symmetric.numpy()))), rtol=2e-10, atol=2e-10)
 
 
 def replace_for_numpy(answer):
@@ -394,7 +378,6 @@ def replace_for_numpy(answer):
     return replace(answer, value=answer.value.detach().numpy())
 
 
-@pytest.mark.usefixtures("double_precision")
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
 def test_cross_lane_composition_and_diagnostics():
@@ -664,7 +647,6 @@ def test_function_chain_returns_base_and_inner_to_outer_functions():
     assert function_chain(base) == (base, ())
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("spectrum", [(0.6, 1.4, 2.7), (1.0, 1.00000001, 1.0), (1.0, 3.0, 1.0)]),
@@ -675,7 +657,6 @@ def test_schur_parlett_smoke(spectrum, function, reference):
     test_schur_parlett(spectrum, function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("function,reference", [(exp, sla.expm), (mf.cos, sla.cosm), (log, sla.logm)]),
@@ -686,7 +667,6 @@ def test_frechet_action_smoke(properties, function, reference):
     test_frechet_action(properties, function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("properties", [(), (stx.hermitian,)]), ("function", [log, sqrt, mf.inv_sqrt])
@@ -696,7 +676,6 @@ def test_invalid_domain_smoke(function, properties):
     test_invalid_domain(function, properties)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -716,13 +695,11 @@ def test_slq_traces_smoke(function, reference):
     test_slq_traces(function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("kind", ["banded", "sparse", "kron"])))
 def test_lanczos_action_and_nonconvergence_smoke(kind):
     test_lanczos_action_and_nonconvergence(kind)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("properties", [(), (stx.hermitian,)])))
 def test_frechet_trace_diagonal_and_quad_smoke(properties):
     test_frechet_trace_diagonal_and_quad(properties)

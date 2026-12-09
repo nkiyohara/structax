@@ -9,8 +9,6 @@ import structax as stx
 from structax.curvature import bfgs, bfgs_inverse
 from structax.implicit import BFGS, LBFGS, minimize
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _reference(s, y, scale, inverse):
     matrix = scale * np.eye(s.shape[0])

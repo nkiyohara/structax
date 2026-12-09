@@ -1,8 +1,9 @@
+"""Pullback programs preserve cotangent status and reuse factorizations."""
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.cases import representative_cases
 from support.slicing import CASES, operators
 
 import structax as stx
@@ -14,8 +15,6 @@ from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Apply, Trace, logabsdet
 from structax.rules import Rules, derivatives, guard, reduction, require
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.mark.parametrize("failure", ("forward", "adjoint"))
@@ -156,17 +155,16 @@ def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
     assert "cholesky" not in [i.op for i in precondition.body]
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize(
     "name",
     [
-        *CASES,
-        "structured quadratic",
-        "weighted quadratic",
-        "CG",
-        "low-rank logdet",
-        "complex Hermitian",
-        "inverse diagonal and trace",
+        *(pytest.param(name, marks=() if name == "dense" else pytest.mark.slow) for name in CASES),
+        pytest.param("structured quadratic", marks=pytest.mark.slow),
+        pytest.param("weighted quadratic", marks=pytest.mark.slow),
+        pytest.param("CG", marks=pytest.mark.slow),
+        pytest.param("low-rank logdet", marks=pytest.mark.slow),
+        pytest.param("complex Hermitian", marks=pytest.mark.slow),
+        pytest.param("inverse diagonal and trace", marks=pytest.mark.slow),
     ],
 )
 def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_inputs(name):
@@ -376,25 +374,3 @@ def test_logabsdet_pullback_matches_the_magnitude_of_a_complex_determinant(inver
 
     expected = jax.grad(lambda x: jnp.linalg.slogdet(jnp.linalg.inv(x) if inverse else x)[1])
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(matrix), expected(matrix), rtol=1e-12)
-
-
-@pytest.mark.parametrize(
-    *representative_cases(
-        (
-            "name",
-            [
-                *CASES,
-                "structured quadratic",
-                "weighted quadratic",
-                "CG",
-                "low-rank logdet",
-                "complex Hermitian",
-                "inverse diagonal and trace",
-            ],
-        )
-    )
-)
-def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_inputs_smoke(
-    name,
-):
-    test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_inputs(name)

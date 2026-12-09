@@ -8,8 +8,6 @@ from support.cases import representative_cases
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_selected_rectangular_kronecker_and_its_adjoint(backend):

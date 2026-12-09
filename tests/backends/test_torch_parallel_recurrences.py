@@ -30,8 +30,7 @@ from structax.backends.torch_loops import (  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def reset_compiler():
-    with jax.enable_x64():
-        yield
+    yield
     torch._dynamo.reset()
 
 

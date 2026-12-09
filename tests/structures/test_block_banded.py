@@ -37,12 +37,6 @@ RULES = stx.rules.default_rules.extend(
 NO_FORM = stx.Limits(form=0)
 
 
-@pytest.fixture(autouse=False)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def dense_bands(bands, offsets, block_shape):
     p, q = bands[0].shape[1:]
     rows, columns = block_shape
@@ -85,7 +79,6 @@ def names(planned):
     return {rule.name for rule in planned.rules_used}
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("matrix_rhs", [False, True])
 def test_rectangular_complex_bands_and_orientations(matrix_rhs):
     rng = np.random.default_rng(8)
@@ -115,7 +108,6 @@ def test_rectangular_complex_bands_and_orientations(matrix_rhs):
         block_banded(bands, offsets, block_shape=(4, 4))
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("lower", [True, False])
 def test_block_bidiagonal_uses_only_the_named_triangle(lower):
     bands = tridiagonal_bands(4, 2)
@@ -141,7 +133,6 @@ def test_block_bidiagonal_uses_only_the_named_triangle(lower):
         assert operator.norm_bound() >= np.linalg.norm(matrix, ord=2)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_cholesky_queries_on_a_state_space_precision():
     """A linear Gaussian chain as in Särkkä and García-Fernández (2021)."""
     n, b = 5, 2
@@ -223,7 +214,6 @@ def long_workload(n, symmetric):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("symmetric", [True, False], ids=["cholesky", "lu"])
 @pytest.mark.parametrize(
     "n", [16, pytest.param(250, marks=pytest.mark.slow), pytest.param(500, marks=pytest.mark.slow)]
@@ -277,7 +267,6 @@ def test_long_tridiagonal_plans_have_constant_size(n, symmetric):
         np.testing.assert_allclose(ok(alone), reference, rtol=2e-13, atol=2e-14)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_plan_resolves_a_deep_instruction_chain():
     depth = 1700
 
@@ -294,7 +283,6 @@ def test_plan_resolves_a_deep_instruction_chain():
     assert ok(planned(query, return_result=True)) == 5 + 2 * depth
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_local_lu_pivots_and_selected_inverse_with_complex_data():
     lower, diagonal, upper = tridiagonal_bands(4, 2)
     diagonal = diagonal[:, ::-1].copy() * (1 + 0.4j)
@@ -319,7 +307,6 @@ def test_local_lu_pivots_and_selected_inverse_with_complex_data():
         )
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_cholesky_promise_and_unresolved_block_pivot():
     lower = np.ones((1, 1, 1))
     d = np.array([[[1.0]], [[0.5]]])
@@ -345,7 +332,6 @@ def test_cholesky_promise_and_unresolved_block_pivot():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     ("n", "b"),
     [
@@ -377,7 +363,6 @@ def test_cyclic_reduction_against_sequential_and_dense(n, b):
     np.testing.assert_allclose(value, np.linalg.solve(matrix, rhs), rtol=2e-13, atol=2e-14)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_scalar_banded_qr_square_solve():
     bands = tuple(
         np.asarray(x) for x in ([0.5, 0.7, 0.6], [2.0, -4.0, 3.0, -3.0, 5.0], [1.0, 2.0, -1.0, 0.3])
@@ -397,7 +382,6 @@ def test_scalar_banded_qr_square_solve():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("wide", [True, False])
 def test_complex_rectangular_least_squares(wide):
     rng = np.random.default_rng(91)
@@ -416,7 +400,6 @@ def test_complex_rectangular_least_squares(wide):
     )
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_periodic_corners_use_woodbury():
     n, b = 4, 2
     bands = tridiagonal_bands(n, b)
@@ -434,7 +417,6 @@ def test_periodic_corners_use_woodbury():
     np.testing.assert_allclose(ok(determinant), np.linalg.slogdet(matrix), atol=2e-14)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_border_uses_block_elimination():
     n, b = 4, 2
     bands = tridiagonal_bands(n, b)
@@ -454,7 +436,6 @@ def test_border_uses_block_elimination():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("method", [None, CyclicReduction()])
 def test_jax_jit_grad_and_jvp_match_dense(method):
     lower, diagonal, upper = (jnp.asarray(x) for x in tridiagonal_bands(3, 2, symmetric=True))
@@ -481,7 +462,6 @@ def test_jax_jit_grad_and_jvp_match_dense(method):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("symmetric", [True, False], ids=["cholesky", "lu"])
 def test_jax_direct_query_derivatives_match_dense(symmetric):
     bands = tridiagonal_bands(3, 2, symmetric=symmetric)
@@ -516,7 +496,6 @@ def test_jax_direct_query_derivatives_match_dense(symmetric):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("inverse", [False, True])
 def test_sample_jax_differentiates_the_root_with_the_same_key(inverse):
     bands = tridiagonal_bands(3, 2, symmetric=True)
@@ -547,7 +526,6 @@ def test_sample_jax_differentiates_the_root_with_the_same_key(inverse):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("backend", ["jax", "torch", "numpy"])
 @pytest.mark.parametrize(
     ("n", "dtype"),
@@ -599,7 +577,6 @@ def test_block_scans_across_backends(backend, n, dtype):
                 np.testing.assert_allclose(ok(result), reference, rtol=rtol, atol=rtol)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_pytorch_cpu_block_routes():
     torch = pytest.importorskip("torch")
     n, b = 5, 2
@@ -783,7 +760,6 @@ def test_bordered_block_banded_solve_and_determinant(backend):
         np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-13)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -801,7 +777,6 @@ def test_long_tridiagonal_plans_have_constant_size_smoke(n, symmetric):
     test_long_tridiagonal_plans_have_constant_size(n, symmetric)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -821,7 +796,6 @@ def test_block_scans_across_backends_smoke(backend, n, dtype):
     test_block_scans_across_backends(backend, n, dtype)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -841,25 +815,21 @@ def test_cyclic_reduction_against_sequential_and_dense_smoke(n, b):
     test_cyclic_reduction_against_sequential_and_dense(n, b)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("wide", [True, False])))
 def test_complex_rectangular_least_squares_smoke(wide):
     test_complex_rectangular_least_squares(wide)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("method", [None, CyclicReduction()])))
 def test_jax_jit_grad_and_jvp_match_dense_smoke(method):
     test_jax_jit_grad_and_jvp_match_dense(method)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("symmetric", [True, False])))
 def test_jax_direct_query_derivatives_match_dense_smoke(symmetric):
     test_jax_direct_query_derivatives_match_dense(symmetric)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("inverse", [False, True])))
 def test_sample_jax_differentiates_the_root_with_the_same_key_smoke(inverse):
     test_sample_jax_differentiates_the_root_with_the_same_key(inverse)

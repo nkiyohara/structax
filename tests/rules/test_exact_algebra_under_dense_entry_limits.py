@@ -23,13 +23,6 @@ from structax.rules import (
 rules = stx.rules.default_rules
 
 
-@pytest.fixture(autouse=False)
-def x64():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("x64")
 def test_promised_unitary_cancellation():
     rng = np.random.default_rng(1)
     q, _ = np.linalg.qr(rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8)))
@@ -53,7 +46,6 @@ def test_promised_unitary_cancellation():
     np.testing.assert_array_equal(plan(query), outer.matvec(outer.matvec(rhs)))
 
 
-@pytest.mark.usefixtures("x64")
 def test_shift_and_product_share_a_promised_unitary_basis():
     rng = np.random.default_rng(13)
     q, _ = np.linalg.qr(rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8)))
@@ -72,7 +64,6 @@ def test_shift_and_product_share_a_promised_unitary_basis():
     np.testing.assert_allclose(answer.value, expected, atol=3e-14)
 
 
-@pytest.mark.usefixtures("x64")
 def test_unitary_shift_of_periodic_normal_equations():
     n = 32
     h = stx.convolve(np.array([[0.1, 0.5, -0.2], [0.3, 1.0, 0.4]]), (n, n))
@@ -94,7 +85,6 @@ def _kron_sum(a, b, w1=1, w2=1):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("adjoint", (False, True))
 def test_kronecker_exponential_under_axis_formation_limit(adjoint):
     a = np.array([[0.1, -0.3, 0.5], [0.7, 0.2, 0.1], [0.0, 0.0, -0.2]])
@@ -120,7 +110,6 @@ def test_kronecker_exponential_under_axis_formation_limit(adjoint):
         assert after.flops.value < before.flops.value
 
 
-@pytest.mark.usefixtures("x64")
 def test_kronecker_exponential_jvp_and_pullback():
     rng = np.random.default_rng(41)
     shapes = ((3, 3), (2, 2), (), (6,))
@@ -147,7 +136,6 @@ def test_kronecker_exponential_jvp_and_pullback():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("axis_producer", [True, False])
 def test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_producer):
     rng = np.random.default_rng(42)
@@ -178,7 +166,6 @@ def test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_p
     )
 
 
-@pytest.mark.usefixtures("x64")
 def test_coupled_exponential_has_no_independent_axes():
     a, b = np.arange(9.0).reshape(3, 3), np.arange(4.0).reshape(2, 2)
     coupled = _kron_sum(a, b) + stx.kron(stx.dense(a), stx.dense(b))
@@ -187,7 +174,6 @@ def test_coupled_exponential_has_no_independent_axes():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("phase", (0, 2))
 def test_periodic_circulant_blocks(phase):
     n, stride = 24, 3
@@ -221,7 +207,6 @@ def test_periodic_circulant_blocks(phase):
     np.testing.assert_allclose(signed.value, np.linalg.slogdet(dense), atol=8e-14)
 
 
-@pytest.mark.usefixtures("x64")
 def test_arbitrary_restriction_does_not_get_periodic_blocks():
     c = stx.circulant(np.arange(24.0))
     r = stx.select(np.array([0, 3, 5, 9, 12, 15, 18, 21]), 24)
@@ -230,7 +215,6 @@ def test_arbitrary_restriction_does_not_get_periodic_blocks():
         stx.plan(stx.solve(coefficient, np.ones(24)), rules=rules, limits=stx.Limits(form=9))
 
 
-@pytest.mark.usefixtures("x64")
 def test_periodic_phase_and_weights_are_dynamic():
     n, stride = 24, 3
     column = jnp.asarray(np.exp(-np.arange(n)))
@@ -262,7 +246,6 @@ def _complement(v):
     )
 
 
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("scale", (0.0, 1e-9, 1.0))
 def test_lowrank_inverse_complement_resolves_small_entries(scale):
     rng = np.random.default_rng(3)
@@ -280,7 +263,6 @@ def test_lowrank_inverse_complement_resolves_small_entries(scale):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("diagonal", (False, True))
 def test_lowrank_inverse_complement_tangent_and_pullback(diagonal):
     rng = np.random.default_rng(91)
@@ -309,7 +291,6 @@ def test_lowrank_inverse_complement_tangent_and_pullback(diagonal):
     np.testing.assert_allclose(loss(action), loss(reference), atol=0, rtol=2e-13)
 
 
-@pytest.mark.usefixtures("precision")
 def test_exact_core_registry_and_proofs_preserved():
     names = tuple(rule.name for rule in core_rules)
     assert len(names) == len(set(names))
@@ -331,13 +312,6 @@ def test_exact_core_registry_and_proofs_preserved():
             assert sum(candidate is rule for candidate in default_rules) == 1
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_cosine_reflective_solve_and_determinant_polynomial():
     n = 5
     modes = np.arange(n)[:, None]
@@ -366,7 +340,6 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
         )
 
 
-@pytest.mark.usefixtures("precision")
 def test_unitary_cancellation_and_lowrank_complement():
     basis, _ = np.linalg.qr(np.random.default_rng(3).normal(size=(6, 6)))
     unitary = stx.dense(basis, stx.unitary)
@@ -386,7 +359,6 @@ def test_unitary_cancellation_and_lowrank_complement():
     np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 def test_kronecker_exponential_matches_dense_eigendecomposition():
     left, right = np.array([[0.2, 0.1], [0.1, -0.3]]), np.array([[0.4, 0.2], [0.2, 0.1]])
     operator = stx.kron(stx.dense(left), stx.identity(2)) + stx.kron(
@@ -402,7 +374,6 @@ def test_kronecker_exponential_matches_dense_eigendecomposition():
     np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 def test_periodic_restriction_preserves_circulant_action():
     column = np.exp(-np.arange(12.0))
     restriction = stx.kron(stx.identity(4), stx.select(np.array([1]), 3))
@@ -416,13 +387,11 @@ def test_periodic_restriction_preserves_circulant_action():
     )
 
 
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize(*representative_cases(("adjoint", (False, True))))
 def test_kronecker_exponential_under_axis_formation_limit_smoke(adjoint):
     test_kronecker_exponential_under_axis_formation_limit(adjoint)
 
 
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize(*representative_cases(("axis_producer", [True, False])))
 def test_kronecker_exponential_matrix_uses_its_selected_action_derivative_smoke(
     axis_producer,
@@ -430,13 +399,11 @@ def test_kronecker_exponential_matrix_uses_its_selected_action_derivative_smoke(
     test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_producer)
 
 
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize(*representative_cases(("phase", (0, 2))))
 def test_periodic_circulant_blocks_smoke(phase):
     test_periodic_circulant_blocks(phase)
 
 
-@pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize(*representative_cases(("diagonal", (False, True))))
 def test_lowrank_inverse_complement_tangent_and_pullback_smoke(diagonal):
     test_lowrank_inverse_complement_tangent_and_pullback(diagonal)

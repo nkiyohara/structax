@@ -2,7 +2,6 @@
 
 import math
 
-import jax
 import numpy as np
 import pytest
 
@@ -52,10 +51,11 @@ def test_calibration_rejects_invalid_settings(kwargs, match):
         stx.calibrate_target(**kwargs)
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_calibration_rejects_integer_dtype_and_implicit_jax_narrowing():
     with pytest.raises(TypeError, match="floating or complex"):
         stx.calibrate_target(backend="numpy", dtype=np.int32, size=8)
-    with jax.enable_x64(False), pytest.raises(ValueError, match="Enable JAX x64"):
+    with pytest.raises(ValueError, match="Enable JAX x64"):
         stx.calibrate_target(backend="jax", dtype=np.float64, size=8)
 
 

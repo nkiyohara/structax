@@ -10,6 +10,8 @@ import pytest
 
 from structax.api import clear_plan_caches
 
+pytest_plugins = ("support.backends",)
+
 # Linux CI workers share a small memory budget. Returning unused allocator pages
 # makes resident memory reflect live executable caches, rather than past peaks.
 _trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
@@ -47,6 +49,7 @@ def pytest_configure(config):
     """Share CPU compilation artifacts between workers, starting cold each run."""
     import tempfile
 
+    jax.config.update("jax_enable_x64", True)
     if hasattr(config, "workerinput"):
         directory = config.workerinput["compilation_cache"]
     else:

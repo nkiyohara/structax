@@ -36,12 +36,6 @@ N = 6
 LIMITS = stx.Limits(form=9)
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def operator(kind, t):
     """Small, well-conditioned synthetic operators and independent dense definitions."""
     d = jnp.arange(3.0, 9.0) + t

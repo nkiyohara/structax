@@ -1,4 +1,4 @@
-"""Slice 3s-1: the selection leaf, x ↦ x[indices], and its scatter-add adjoint."""
+"""The selection leaf, x ↦ x[indices], and its scatter-add adjoint."""
 
 import jax
 import jax.numpy as jnp
@@ -6,8 +6,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(12)
 
@@ -54,6 +52,7 @@ def test_multiplicities_can_exceed_the_index_dtype(backend):
     np.testing.assert_allclose(repeated.H.norm_bound(), np.sqrt(300), rtol=1e-6)
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_small_diagonals_check_indices_against_large_logical_dimensions(backend):
     array = jnp.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
@@ -65,41 +64,40 @@ def test_small_diagonals_check_indices_against_large_logical_dimensions(backend)
 
     if backend == "jax":
         diagonal = jax.jit(diagonal, static_argnums=1)
-    with jax.enable_x64(False):
-        result = diagonal(array(np.array([0, 1, 1], dtype=np.int16)), 2**33 + 2)
-        assert result.ok
-        np.testing.assert_array_equal(result.value, [1, 1, 0])
+    result = diagonal(array(np.array([0, 1, 1], dtype=np.int16)), 2**33 + 2)
+    assert result.ok
+    np.testing.assert_array_equal(result.value, [1, 1, 0])
 
-        n = 2**31 + 4
-        raw = np.array([0, n - 1, 2], dtype=np.uint32)
-        positions = array(raw)
-        np.testing.assert_array_equal(stx.select(positions, n).checked_indices(), raw)
-        good = diagonal(positions, n)
-        assert good.ok
-        np.testing.assert_array_equal(good.value, [1, 0, 1])
-        raw[1] = n
-        bad = diagonal(array(raw), n)
-        assert bad.status == stx.Status.VIOLATED and np.isnan(np.asarray(bad.value)).all()
+    n = 2**31 + 4
+    raw = np.array([0, n - 1, 2], dtype=np.uint32)
+    positions = array(raw)
+    np.testing.assert_array_equal(stx.select(positions, n).checked_indices(), raw)
+    good = diagonal(positions, n)
+    assert good.ok
+    np.testing.assert_array_equal(good.value, [1, 0, 1])
+    raw[1] = n
+    bad = diagonal(array(raw), n)
+    assert bad.status == stx.Status.VIOLATED and np.isnan(np.asarray(bad.value)).all()
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 @pytest.mark.parametrize("dtype", [np.int64, np.uint64])
 def test_wide_numpy_indices_cannot_alias_a_valid_jax_index(dtype):
-    with jax.enable_x64(False):
-        vector = jnp.array([11.0, 22.0])
-        positions = np.array([2**32 + 1], dtype=dtype)
-        bad = stx.select(positions, 2)
-        good = stx.select(np.array([1], dtype=dtype), 2)
-        plan = stx.plan(good @ vector)
-        assert plan(good @ vector)[0] == 22
-        np.testing.assert_array_equal(bad.checked_indices(), [0])
-        for result in (
-            plan(bad @ vector, return_result=True),
-            jax.jit(lambda x: plan(bad @ x, return_result=True))(vector),
-        ):
-            assert result.status == stx.Status.VIOLATED
-            assert np.isnan(result.value).all()
-        with pytest.raises(ValueError, match="jax_enable_x64"):
-            stx.compute(stx.diagonal(stx.select(positions, 2**33)))
+    vector = jnp.array([11.0, 22.0])
+    positions = np.array([2**32 + 1], dtype=dtype)
+    bad = stx.select(positions, 2)
+    good = stx.select(np.array([1], dtype=dtype), 2)
+    plan = stx.plan(good @ vector)
+    assert plan(good @ vector)[0] == 22
+    np.testing.assert_array_equal(bad.checked_indices(), [0])
+    for result in (
+        plan(bad @ vector, return_result=True),
+        jax.jit(lambda x: plan(bad @ x, return_result=True))(vector),
+    ):
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(result.value).all()
+    with pytest.raises(ValueError, match="jax_enable_x64"):
+        stx.compute(stx.diagonal(stx.select(positions, 2**33)))
 
 
 @pytest.mark.parametrize("picks,width", [([0, 4, 2], 5), ([0, 2, 2, 1, 0], 3)])
@@ -324,17 +322,17 @@ def test_torch_selection_and_its_gradient():
     np.testing.assert_allclose(x.grad.numpy(), np.asarray(dense.sum(axis=0)))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_numpy_index_sharing_is_independent_of_values_when_jax_narrows_indices():
-    with jax.enable_x64(False):
 
-        def query(i):
-            gram = stx.select(i, 2).H @ stx.select(i, 2)
-            return stx.solve(gram + stx.identity(2), jnp.ones(2))
+    def query(i):
+        gram = stx.select(i, 2).H @ stx.select(i, 2)
+        return stx.solve(gram + stx.identity(2), jnp.ones(2))
 
-        good = query(np.array([1, 1, 0], dtype=np.int64))
-        bad = query(np.array([1, 2**32 + 1, 0], dtype=np.int64))
-        limits = stx.Limits(form=0)
-        plan = stx.plan(good, limits=limits)
-        assert stx.plan(bad, limits=limits) is plan
-        np.testing.assert_allclose(plan(good), [1 / 2, 1 / 3])
-        assert plan(bad, return_result=True).status == stx.Status.VIOLATED
+    good = query(np.array([1, 1, 0], dtype=np.int64))
+    bad = query(np.array([1, 2**32 + 1, 0], dtype=np.int64))
+    limits = stx.Limits(form=0)
+    plan = stx.plan(good, limits=limits)
+    assert stx.plan(bad, limits=limits) is plan
+    np.testing.assert_allclose(plan(good), [1 / 2, 1 / 3])
+    assert plan(bad, return_result=True).status == stx.Status.VIOLATED

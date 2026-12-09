@@ -23,12 +23,6 @@ ORIENTATIONS = (
 )
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def random_array(rng, shape, dtype):
     entries = rng.normal(size=shape)
     if np.issubdtype(dtype, np.complexfloating):
@@ -54,7 +48,6 @@ def assert_close(actual, expected):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize(
     "shapes",
@@ -90,7 +83,6 @@ def test_apply_in_every_orientation(shapes, dtype):
         assert np.linalg.norm(matrix, 2) <= bound * (1 + 5e-7)
 
 
-@pytest.mark.usefixtures("precision")
 def test_apply_chooses_the_cheaper_sweep():
     cores = (np.ones((1, 2, 6, 2)), np.ones((2, 7, 2, 1)))
     operator = tensor_train(cores)
@@ -101,7 +93,6 @@ def test_apply_chooses_the_cheaper_sweep():
         assert work.flops == 2 * 2 * 6 * 2 + 2 * 2 * 7 * 2
 
 
-@pytest.mark.usefixtures("precision")
 def test_rank_one_matches_kronecker_product():
     rng = np.random.default_rng(39)
     matrices = [rng.normal(size=shape) for shape in ((2, 3), (4, 2), (2, 3), (2, 2))]
@@ -119,7 +110,6 @@ def test_rank_one_matches_kronecker_product():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_trace_and_diagonal_in_every_orientation(dtype):
     rng = np.random.default_rng(17)
@@ -142,7 +132,6 @@ def test_trace_and_diagonal_in_every_orientation(dtype):
             assert_close(answer.value, expected)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("modes", [(2, 2), (2, 3)])
 @pytest.mark.parametrize("offset", [-1, 0, 2, 9])
 def test_diagonal_fallback(modes, offset):
@@ -159,7 +148,6 @@ def test_diagonal_fallback(modes, offset):
     assert ("diagonal_tensor_train" in chosen) == (m == n and offset == 0)
 
 
-@pytest.mark.usefixtures("precision")
 def test_empty_physical_modes_and_rhs():
     a = tensor_train([np.empty((1, 0, 2, 1))])
     b = tensor_train([np.empty((1, 0, 0, 1))])
@@ -180,7 +168,6 @@ def test_empty_physical_modes_and_rhs():
     assert a.norm_bound() == 0
 
 
-@pytest.mark.usefixtures("precision")
 def test_large_train_stays_matrix_free():
     matrix = np.array([[2, 1, 0, 0], [1, 2, 0, 0], [0, 0, 2, 1], [0, 0, 1, 2]], np.float64)
     identity = np.eye(4)[None, :, :, None]
@@ -224,7 +211,6 @@ def test_large_train_stays_matrix_free():
         assert_close(answer.value, value)
 
 
-@pytest.mark.usefixtures("precision")
 def test_direct_solve_checks_the_original_train():
     matrix = np.array([[3.0, 0.25], [0.25, 4.0]])
     a = tensor_train((np.eye(2)[None, :, :, None], matrix[None, :, :, None]))
@@ -237,7 +223,6 @@ def test_direct_solve_checks_the_original_train():
     assert_close(answer.value, np.linalg.solve(np.kron(np.eye(2), matrix), rhs))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("d", [1, 2, 4])
 def test_exact_sum_and_product_and_rank_growth(d):
     rng = np.random.default_rng(81)
@@ -265,7 +250,6 @@ def test_exact_sum_and_product_and_rank_growth(d):
         assert_close(answer.value, dense @ rhs)
 
 
-@pytest.mark.usefixtures("precision")
 def test_sum_and_product_are_recordable_as_building_blocks():
     a = Value((1, 2, 3, 1), np.dtype(np.float64))
     b = Value((1, 3, 2, 1), np.dtype(np.float64))
@@ -278,7 +262,6 @@ def test_sum_and_product_are_recordable_as_building_blocks():
     assert sum(instruction.work.flops for instruction in program.body) == 6 + 2 * 3 * 2
 
 
-@pytest.mark.usefixtures("precision")
 def test_integral_and_mixed_core_dtypes():
     integer = np.array([[1, -3], [0, 2]], dtype=np.int16)
     real = np.array([[1.5, 0], [0.5, 2.5]], dtype=np.float32)
@@ -297,7 +280,6 @@ def test_integral_and_mixed_core_dtypes():
             assert_close(answer.value, value)
 
 
-@pytest.mark.usefixtures("precision")
 def test_jax_grad_jvp_and_transpose_consistency():
     rng = np.random.default_rng(567)
     dtype = np.complex128
@@ -348,7 +330,6 @@ def test_jax_grad_jvp_and_transpose_consistency():
     assert_close(adjoint, forward)
 
 
-@pytest.mark.usefixtures("precision")
 def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
     rng = np.random.default_rng(12)
     cores = tuple(jnp.asarray(rng.normal(size=shape)) for shape in ((1, 2, 3, 2), (2, 4, 2, 1)))
@@ -362,7 +343,6 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
     assert_close(action(a, rhs), rhs @ dense_reference(cores).T)
 
 
-@pytest.mark.usefixtures("precision")
 def test_torch_execution_and_autograd():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(63)
@@ -390,7 +370,6 @@ def test_torch_execution_and_autograd():
         torch.testing.assert_close(grad, expected_grad)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     ("shapes", "message"),
     [
@@ -407,14 +386,12 @@ def test_core_shape_validation(shapes, message):
         tensor_train([np.zeros(shape) for shape in shapes])
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("dtype", [bool, object, str])
 def test_requires_arithmetic_dtype(dtype):
     with pytest.raises(TypeError, match="arithmetic"):
         tensor_train((np.zeros((1, 2, 2, 1), dtype=dtype),))
 
 
-@pytest.mark.usefixtures("precision")
 def test_sum_and_product_require_aligned_modes():
     a = tensor_train((np.zeros((1, 2, 3, 1)), np.zeros((1, 3, 2, 1))))
     b = tensor_train((np.zeros((1, 3, 2, 1)), np.zeros((1, 2, 3, 1))))
@@ -424,14 +401,12 @@ def test_sum_and_product_require_aligned_modes():
         tensor_train_matmul(a, a)
 
 
-@pytest.mark.usefixtures("precision")
 def test_norm_bound_keeps_finite_core_scales():
     core = np.array([1e200, 2e200, -3e200, 0]).reshape(1, 2, 2, 1)
     a = tensor_train((core, core * 0 + 1e-200))
     assert_close(a.norm_bound(), np.float64(2 * np.sqrt(14)))
 
 
-@pytest.mark.usefixtures("precision")
 def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
     rng = np.random.default_rng(77)
     cores = (
@@ -495,7 +470,6 @@ def test_tensor_train_apply_and_trace():
     np.testing.assert_allclose(answers[1].value, np.trace(matrix))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -514,7 +488,18 @@ def test_apply_in_every_orientation_smoke(shapes, dtype):
     test_apply_in_every_orientation(shapes, dtype)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(*representative_cases(("dtype", DTYPES)))
 def test_trace_and_diagonal_in_every_orientation_smoke(dtype):
     test_trace_and_diagonal_in_every_orientation(dtype)
+
+
+def test_tensor_train_vector_uses_the_existing_tensor_train_operator():
+    first = jnp.arange(6.0).reshape(1, 3, 2)
+    last = jnp.arange(4.0).reshape(2, 2, 1)
+    column = stx.tensor_train_vector((first, last))
+    assert isinstance(column, TensorTrain)
+    assert column.shape == (6, 1)
+    np.testing.assert_allclose(
+        stx.compute(column @ jnp.ones(1), return_result=True).unwrap(),
+        (first[0] @ last[..., 0]).reshape(-1),
+    )

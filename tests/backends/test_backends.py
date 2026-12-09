@@ -941,6 +941,7 @@ ENV = {
     "MKL_NUM_THREADS": "1",
     "CUDA_VISIBLE_DEVICES": "",
     "JAX_PLATFORMS": "cpu",
+    "JAX_ENABLE_X64": "1",
 }
 
 INITIALIZE = """
@@ -948,13 +949,11 @@ import importlib
 import json
 import sys
 
-import jax
 import numpy as np
 import torch
 import structax as stx
 from structax.backends import by_name, use_backend
 
-jax.config.update("jax_enable_x64", True)
 classes = {"numpy": "NumPy", "jax": "JAX", "torch": "Torch"}
 tables = {}
 for name in sys.argv[1:]:

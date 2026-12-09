@@ -24,7 +24,7 @@ def backend(request):
     if request.param == "torch-eager-cpu":
         yield pytest.importorskip("torch").from_numpy, lambda f: f
     else:
-        with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
+        with jax.default_device(jax.devices("cpu")[0]):
             yield jnp.asarray, jax.jit
 
 

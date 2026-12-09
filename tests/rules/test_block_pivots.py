@@ -1,14 +1,11 @@
 """Elimination never chooses structural zero pivots in an invertible block system."""
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import structax as stx
 from structax.rules.identities import eliminate_block
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.mark.parametrize("zero_first", [False, True])

@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from support.cases import representative_cases
-from support.lowrank import operator, problem
+from support.lowrank import low_rank_problem, operator
 
 import structax as stx
 from structax.ir import Builder, Value
@@ -15,12 +15,6 @@ from structax.rules import default_rules
 from structax.rules.closure import logdet_lowrank_update
 from structax.rules.identities import woodbury
 from structax.rules.shapes import lowrank_choices, weighted_lowrank_parts
-
-
-@pytest.fixture(autouse=True)
-def enable_x64():
-    with jax.enable_x64():
-        yield
 
 
 def factorizations(plan):
@@ -66,7 +60,7 @@ def expansions(monkeypatch):
     ],
 )
 def test_grouped_solve_and_logdet(n, k, expansions):
-    diagonal, factors, rhs = problem(n, k)
+    diagonal, factors, rhs = low_rank_problem(n, k)
     matrix = operator(diagonal, factors)
     queries = (stx.solve(matrix, rhs), stx.logdet(matrix))
     reference = np.diag(diagonal) + factors @ factors.T
@@ -93,7 +87,7 @@ def test_grouped_solve_and_logdet(n, k, expansions):
 @pytest.mark.slow
 @pytest.mark.parametrize("n,k,form", [(30, 6, 4), pytest.param(30, 30, 1, marks=pytest.mark.slow)])
 def test_canonical_peeling_when_the_group_does_not_fit(n, k, form, expansions):
-    diagonal, factors, rhs = problem(n, k)
+    diagonal, factors, rhs = low_rank_problem(n, k)
     matrix = operator(diagonal, factors)
     queries = (stx.solve(matrix, rhs), stx.logdet(matrix))
     plan = stx.plan(queries, limits=stx.Limits(form=form))
@@ -141,7 +135,7 @@ def test_canonical_choices_keep_kronecker_and_selection_updates():
 
 
 def test_grouped_rectangular_kronecker_update():
-    diagonal, factors, rhs = problem(12, 5)
+    diagonal, factors, rhs = low_rank_problem(12, 5)
     first, second = factors[:2, :4], factors[:6, :3]
     grid = stx.kron(stx.dense(first), stx.dense(second))
     vector = factors[:, 4:]
@@ -154,7 +148,7 @@ def test_grouped_rectangular_kronecker_update():
 
 
 def test_grouped_selection_and_dense_update():
-    diagonal, factors, rhs = problem(12, 1)
+    diagonal, factors, rhs = low_rank_problem(12, 1)
     indices = np.array([2, 9])
     entries = np.array([0.4, 0.7])
     picks = stx.select(indices, diagonal.size)
@@ -182,7 +176,7 @@ def test_grouped_selection_and_dense_update():
 
 
 def test_grouped_rectangular_middle_and_complex_weight():
-    diagonal, factors, rhs = problem(12, 7)
+    diagonal, factors, rhs = low_rank_problem(12, 7)
     u, v, x, y = factors[:, :2], factors[:, 2:4], factors[:, 4:5], factors[:, 5:]
     c = np.array([[0.3, -0.4]])
     w = 0.6 + 0.2j
@@ -196,7 +190,7 @@ def test_grouped_rectangular_middle_and_complex_weight():
 
 
 def test_grouping_keeps_dynamic_weights_symbolic():
-    diagonal, factors, _ = problem(12, 3)
+    diagonal, factors, _ = low_rank_problem(12, 3)
     inner = Value((), np.dtype("float64"))
     outer = Value((), np.dtype("float64"))
     middle = stx.identity(2) + stx.diag(np.array([0.3, 0.4])) * inner
@@ -241,7 +235,7 @@ def test_grouped_jit_grad_and_jvp_smoke():
 
 
 def _check_grouped_jit_grad_and_jvp(n, rank):
-    diagonal, factors, rhs = map(jnp.asarray, problem(n, rank))
+    diagonal, factors, rhs = map(jnp.asarray, low_rank_problem(n, rank))
     limits = stx.Limits(form=rank**2)
 
     def structured(u):
@@ -265,7 +259,7 @@ def _check_grouped_jit_grad_and_jvp(n, rank):
 
 def test_grouped_torch_cpu():
     torch = pytest.importorskip("torch")
-    diagonal, factors, rhs = problem(12, 4)
+    diagonal, factors, rhs = low_rank_problem(12, 4)
     matrix = operator(torch.from_numpy(diagonal), torch.from_numpy(factors))
     queries = stx.solve(matrix, torch.from_numpy(rhs)), stx.logdet(matrix)
     plan = stx.plan(queries, limits=stx.Limits(form=16))

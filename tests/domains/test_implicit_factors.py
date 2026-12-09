@@ -9,8 +9,6 @@ import structax as stx
 from structax.backends import by_name
 from structax.implicit import _solvers, find_root
 
-jax.config.update("jax_enable_x64", True)
-
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("at_root", [False, True])

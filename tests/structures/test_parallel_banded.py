@@ -25,10 +25,8 @@ DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 
 
 @pytest.fixture(autouse=True)
-def enable_x64(monkeypatch):
+def force_parallel_scan(monkeypatch):
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: False)
-    with jax.enable_x64():
-        yield
 
 
 def _pack(diagonal, off):

@@ -6,35 +6,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
 from structax.ir.program import column_loops
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def convert(x):
-            return torch.as_tensor(np.asarray(x).copy())
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with use_backend(name):
-        yield name, convert
-
-
-def host(x):
-    return x.detach().resolve_conj().numpy() if hasattr(x, "detach") else np.asarray(x)
 
 
 def bands(n, width, complex_data):
@@ -67,7 +44,7 @@ def orient(a, orientation):
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("orientation", ("plain", "transpose", "adjoint"))
 def test_banded_logdet_derivatives(backend, width, complex_data, orientation):
-    name, convert = backend
+    name, convert = backend.name, backend.array
     raw, offsets = bands(7, width, complex_data)
     inputs = tuple(map(convert, raw))
     limits = stx.Limits(form=0, column_loops=0)
@@ -85,7 +62,7 @@ def test_banded_logdet_derivatives(backend, width, complex_data, orientation):
             a = a.conj().T
         return xp.linalg.slogdet(a)[1]
 
-    np.testing.assert_allclose(host(action(*inputs)), reference(*raw), atol=1e-12, rtol=0)
+    np.testing.assert_allclose(to_host_array(action(*inputs)), reference(*raw), atol=1e-12, rtol=0)
     if name == "jax":
         actual = jax.grad(action, tuple(range(len(inputs))))(*inputs)
         expected = jax.grad(reference, tuple(range(len(inputs))))(*inputs)
@@ -107,7 +84,7 @@ def test_banded_logdet_derivatives(backend, width, complex_data, orientation):
         matrix = sum(torch.diag(v, k) for v, k in zip(inputs, offsets, strict=True))
         expected = torch.autograd.grad(torch.linalg.slogdet(matrix)[1], inputs)
         for x, y in zip(actual, expected, strict=True):
-            np.testing.assert_allclose(host(x), host(y), atol=1e-12, rtol=0)
+            np.testing.assert_allclose(to_host_array(x), to_host_array(y), atol=1e-12, rtol=0)
 
 
 def flops(cost):
@@ -166,7 +143,7 @@ def dense_sum(arrays):
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("axis", (0, pytest.param(1, marks=pytest.mark.slow)))
 def test_kron_inverse_contractions(backend, structure, complex_data, axis):
-    _, convert = backend
+    convert = backend.array
     small, a = small_axis(convert, complex_data)
     large, b = large_axis(convert, 7, structure, complex_data)
     operators, arrays = ((small, large), (a, b)) if axis == 0 else ((large, small), (b, a))
@@ -179,9 +156,9 @@ def test_kron_inverse_contractions(backend, structure, complex_data, axis):
     ):
         plan = stx.plan(query, limits=limits)
         result = plan(query, return_result=True)
-        assert np.all(host(result.ok))
+        assert np.all(to_host_array(result.ok))
         assert column_loops(plan._program) == 0
-        np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
+        np.testing.assert_allclose(to_host_array(result.value), expected, atol=1e-12, rtol=0)
 
 
 @pytest.mark.slow
@@ -191,15 +168,15 @@ def test_three_axes(backend, complex_data):
 
 
 def _check_three_axes(backend, complex_data, n):
-    _, convert = backend
+    convert = backend.array
     a, ma = small_axis(convert, complex_data)
     b, mb = large_axis(convert, n, "banded", complex_data)
     op = stx.kron_sum(a, b, a) + 0.2 * stx.identity(4 * n)
     query = stx.diagonal(stx.inv(op))
     result = stx.compute(query, limits=stx.Limits(form=4, column_loops=0), return_result=True)
-    assert np.all(host(result.ok))
+    assert np.all(to_host_array(result.ok))
     expected = np.diag(np.linalg.inv(dense_sum((ma, mb, ma)) + 0.2 * np.eye(4 * n)))
-    np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(to_host_array(result.value), expected, atol=1e-12, rtol=0)
 
 
 def test_kron_diagonal_cost_is_linear():
@@ -216,7 +193,7 @@ def test_kron_diagonal_cost_is_linear():
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_data", (False, True))
 def test_kron_diagonal_ad(backend, complex_data):
-    name, convert = backend
+    name, convert = backend.name, backend.array
     if name == "numpy":
         return
     _, raw = small_axis(np.asarray, complex_data)
@@ -268,11 +245,13 @@ def test_kron_diagonal_ad(backend, complex_data):
         expected = torch.autograd.grad(
             torch.real(weights.to(x.dtype) @ torch.diagonal(torch.linalg.inv(matrix))), x
         )[0]
-        np.testing.assert_allclose(host(actual), host(expected), atol=1e-12, rtol=0)
+        np.testing.assert_allclose(
+            to_host_array(actual), to_host_array(expected), atol=1e-12, rtol=0
+        )
 
 
 def test_weighted_axes_and_shift(backend):
-    _, convert = backend
+    convert = backend.array
     a, ma = small_axis(convert, True)
     b, mb = large_axis(convert, 7, "banded", True)
     wa, wb, shift = map(convert, (0.6, 1.3, 0.2))
@@ -290,8 +269,8 @@ def test_weighted_axes_and_shift(backend):
             0.6 * np.kron(ma, np.eye(7)) + 1.3 * np.kron(np.eye(2), mb) + 0.2 * np.eye(14)
         )
     )
-    assert np.all(host(result.ok))
-    np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
+    assert np.all(to_host_array(result.ok))
+    np.testing.assert_allclose(to_host_array(result.value), expected, atol=1e-12, rtol=0)
 
 
 def test_banded_logdet_compiled_gradient():

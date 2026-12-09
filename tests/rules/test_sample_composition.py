@@ -1,4 +1,4 @@
-"""Slice 3s-3: samples of direct sums, congruences and positively weighted sums.
+"""Samples of direct sums, congruences and positively weighted sums.
 
 A sample is checked by what holds for any correct draw: its covariance within sampling
 error, the subspace it lies in, the same draws from the same key, and a derivative that
@@ -9,11 +9,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 from structax.ir.trace import project
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(31)
 
@@ -24,11 +23,6 @@ draws = 40000
 d = jnp.asarray(rng.uniform(1, 2, n))
 
 u = jnp.asarray(rng.standard_normal((n, r)))
-
-
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
 
 
 def covariance_close(z, expected):
@@ -43,7 +37,7 @@ def compute(query, form=0):
 
 
 def test_a_block_diagonal_samples_block_by_block():
-    a = spd(3)
+    a = random_spd(3, seed=rng)
     K = stx.block_diag(stx.dense(a, stx.positive_definite), stx.diag(d[:2], stx.positive_definite))
     query = stx.sample(K, jax.random.key(1), count=draws)
     assert "root_block_diagonal" in stx.explain(query, limits=stx.Limits(form=9))
@@ -171,7 +165,7 @@ def test_weights_scale_each_term_by_its_square_root():
 
 
 def test_a_damped_kronecker_product_samples_without_forming_it():
-    a, b = spd(3), spd(2)
+    a, b = random_spd(3, seed=rng), random_spd(2, seed=rng)
     K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
     K = K + 0.5 * stx.identity(6)
     z = compute(stx.sample(K, jax.random.key(6), count=draws), form=9)

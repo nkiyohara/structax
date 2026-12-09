@@ -8,8 +8,6 @@ from support.cases import representative_cases
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 no_form = stx.Limits(form=0)
 
 a = np.array([[2.0, 0.3], [0.3, 4.0]])

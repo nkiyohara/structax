@@ -77,27 +77,27 @@ def test_empty_coordinates(shape):
     np.testing.assert_array_equal(answer.value, np.zeros(shape[0]))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_explicit_converter_selects_torch_and_preserves_precision():
     torch = pytest.importorskip("torch")
     matrix = sp.csc_matrix([[1 + 2j, 0], [0, 3 - 1j]])
-    with jax.enable_x64(False):
-        operator = from_scipy(matrix, asarray=torch.as_tensor)
-        answer = stx.compute(operator @ torch.ones(2, dtype=torch.complex128), return_result=True)
+    operator = from_scipy(matrix, asarray=torch.as_tensor)
+    answer = stx.compute(operator @ torch.ones(2, dtype=torch.complex128), return_result=True)
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([1 + 2j, 3 - 1j], dtype=torch.complex128))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_invalid_input_and_jax_narrowing():
     with pytest.raises(TypeError, match="SciPy sparse matrix or array"):
         from_scipy(np.eye(2))
     with pytest.raises(ValueError, match="two-dimensional"):
         from_scipy(sp.coo_array(np.zeros(3)))
-    with jax.enable_x64(False):
-        with pytest.raises(ValueError, match="Enable JAX x64"):
-            from_scipy(sp.eye(2, dtype=np.complex128))
-        wide = sp.coo_array((np.ones(1, np.float32), ([0], [2**31])), shape=(1, 2**31 + 1))
-        with pytest.raises(ValueError, match="Enable JAX x64"):
-            from_scipy(wide)
+    with pytest.raises(ValueError, match="Enable JAX x64"):
+        from_scipy(sp.eye(2, dtype=np.complex128))
+    wide = sp.coo_array((np.ones(1, np.float32), ([0], [2**31])), shape=(1, 2**31 + 1))
+    with pytest.raises(ValueError, match="Enable JAX x64"):
+        from_scipy(wide)
 
 
 @pytest.mark.parametrize("static_pattern", [False, True])

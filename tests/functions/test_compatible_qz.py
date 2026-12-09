@@ -1,7 +1,5 @@
 """Known-kernel constraints, moving gauges and homogeneous pencil residuals."""
 
-from contextlib import nullcontext
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -9,18 +7,6 @@ import pytest
 from scipy import linalg
 
 import structax as stx
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-        array = torch.as_tensor
-    else:
-        array = jnp.asarray if name == "jax" else np.asarray
-    with stx.use_backend(name), jax.enable_x64() if name == "jax" else nullcontext():
-        yield name, array
 
 
 def _laplacian():
@@ -34,7 +20,7 @@ def _laplacian():
 
 @pytest.mark.parametrize("solver", [stx.CG, stx.MINRES, stx.GMRES])
 def test_sparse_components(backend, solver):
-    _, arr = backend
+    arr = backend.array
     a, n = _laplacian()
     rows, cols = np.nonzero(a)
     op = stx.sparse(arr(a[rows, cols]), arr(rows), arr(cols), a.shape, stx.positive_semidefinite)
@@ -53,7 +39,7 @@ def test_sparse_components(backend, solver):
 
 
 def test_matrix_free_iteration_budget(backend):
-    _, arr = backend
+    arr = backend.array
     a, n = _laplacian()
     op = stx.linear(lambda x, mat: mat @ x, a.shape, np.float64, stx.hermitian, inputs=(arr(a),))
     q = stx.compatible_solve(
@@ -69,7 +55,7 @@ def test_matrix_free_iteration_budget(backend):
 
 
 def test_direct_status_and_scaling(backend):
-    _, arr = backend
+    arr = backend.array
     n = np.eye(4)[:, :2]
     b = np.array([0.0, 0.0, 1.0, 3.0])
     for scale in (1e-70, 1.0, 1e70):
@@ -156,7 +142,7 @@ def test_moving_kernel_derivatives(library, complex_data, method):
 
 @pytest.mark.parametrize("structure", ["diagonal", "banded", "sparse"])
 def test_nonhermitian_metric(backend, structure):
-    _, arr = backend
+    arr = backend.array
     n = 6
     d = np.arange(2.0, n + 2)
     side = np.full(n - 1, 0.3)
@@ -187,7 +173,7 @@ def test_nonhermitian_metric(backend, structure):
 
 
 def test_homogeneous_pencil(backend):
-    name, arr = backend
+    name, arr = backend.name, backend.array
     a = np.array([[1, 2j, 3], [0, 2, -1], [0, 1j, -2]], dtype=complex)
     b = np.diag([0.0, 1.0, 3.0])
 
@@ -218,7 +204,7 @@ def test_homogeneous_pencil(backend):
 
 
 def test_indeterminate_pencil(backend):
-    _, arr = backend
+    arr = backend.array
     op = stx.dense(arr(np.diag([1.0, 0.0])))
     assert (
         int(stx.compute(stx.pencil_eigenpairs(op, op), return_result=True).status)
@@ -227,7 +213,7 @@ def test_indeterminate_pencil(backend):
 
 
 def test_pencil_separate_scales(backend):
-    _, arr = backend
+    arr = backend.array
     # The first two affine eigenvalues overflow double precision or are infinite.
     a = np.diag([1e240, 2e240, 0.0])
     b = np.diag([1e-240, 0.0, 3e-240])
@@ -247,7 +233,7 @@ def test_pencil_separate_scales(backend):
 
 
 def test_unresolved_common_null_direction(backend):
-    _, arr = backend
+    arr = backend.array
     x = np.arange(1.0, 4.0)
     a = stx.dense(arr(np.outer(x, x)))
     assert (
@@ -262,7 +248,7 @@ def test_unresolved_common_null_direction(backend):
 
 
 def test_empty_pencils(backend):
-    _, arr = backend
+    arr = backend.array
     a = stx.dense(arr(np.empty((0, 0))))
     b = stx.assume(a, stx.positive_definite)
     for query, shapes in (
@@ -276,7 +262,7 @@ def test_empty_pencils(backend):
 
 
 def test_metric_hermitian_promise(backend):
-    _, arr = backend
+    arr = backend.array
     # The false entry is outside the selected invariant subspace.
     metric = stx.dense(arr(np.array([[1.0, 2.0], [0.0, 1.0]])), stx.positive_definite)
     a = stx.dense(arr(np.array([[3.0, 1.0], [0.0, 1.0]])))
@@ -287,7 +273,7 @@ def test_metric_hermitian_promise(backend):
 
 
 def test_diagonal_schur_and_compatible_solve_without_formation(backend):
-    _, array = backend
+    array = backend.array
     strict = stx.Limits(form=0, column_loops=0)
     a = stx.diag(array(np.array([0.0, 2.0, -3.0])), stx.hermitian)
     b = stx.diag(array(np.array([1.0, 0.0, 3.0])))
@@ -309,7 +295,7 @@ def test_diagonal_schur_and_compatible_solve_without_formation(backend):
 def test_direct_optional_residual_preserves_rhs_compatibility(backend, monkeypatch):
     from structax import checks
 
-    _, arr = backend
+    arr = backend.array
     a = stx.diag(arr(np.array([0, 2, 3], np.float32)), stx.hermitian)
     n = stx.dense(arr(np.array([[1], [0], [0]], np.float32)))
     b = arr(np.array([[0, 1], [4, 4], [6, 6]], np.float32))

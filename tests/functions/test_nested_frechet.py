@@ -10,8 +10,6 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 
-jax.config.update("jax_enable_x64", True)
-
 _CUBIC = stx.scalar_function(
     "cubic_polynomial",
     lambda x: x * x * x + x,

@@ -12,12 +12,6 @@ from structax import kernels
 from structax.ir import Region
 
 
-@pytest.fixture(autouse=True)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def _instructions(body):
     for instruction in body:
         yield instruction.op

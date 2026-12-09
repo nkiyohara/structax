@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.algebra import evaluate_dense
@@ -16,59 +17,54 @@ from structax.operators import Banded
 from structax.structures.semiseparable import SemiseparableTriangular
 
 
-def examples(api, x):
-    return (
-        api.tensordot(x, x, axes=([0], [0])),
-        api.inner(x, x),
-        api.outer(x, x[0]),
-        api.zeros((2, 3), dtype=np.int32),
-        api.zeros_like(x),
-        api.ones((3,), dtype=np.float32),
-        api.ones_like(x),
-        api.broadcast_to(x[:1], (2, 2, 3)),
-        api.repeat(x, 2, axis=-1),
-        api.repeat(x, 2),
-        api.tile(x, (2, 1)),
-        api.moveaxis(x, (0, 1), (1, 0)),
-        api.swapaxes(x, -1, 0),
-        api.squeeze(x[:, None, :], axis=1),
-        api.expand_dims(x, (1, -1)),
-        api.reshape(x, (6,)),
-        api.flip(x, (0, 1)),
-        api.roll(x, 2),
-        api.roll(x, (1, -1), (0, 1)),
-        api.pad(x, ((1, 0), (0, 2))),
-        api.concatenate((x, x + 1), axis=1),
-        api.stack((x, x + 1), axis=-1),
-        api.diff(x, 2, axis=1),
-        api.cumsum(x, axis=0),
-    )
+def numpy_builder_cases():
+    return [
+        pytest.param(lambda api, x: api.tensordot(x, x, axes=([0], [0])), id="tensordot"),
+        pytest.param(lambda api, x: api.inner(x, x), id="inner"),
+        pytest.param(lambda api, x: api.outer(x, x[0]), id="outer"),
+        pytest.param(lambda api, x: api.zeros((2, 3), dtype=np.int32), id="zeros"),
+        pytest.param(lambda api, x: api.zeros_like(x), id="zeros_like"),
+        pytest.param(lambda api, x: api.ones((3,), dtype=np.float32), id="ones"),
+        pytest.param(lambda api, x: api.ones_like(x), id="ones_like"),
+        pytest.param(lambda api, x: api.broadcast_to(x[:1], (2, 2, 3)), id="broadcast_to"),
+        pytest.param(lambda api, x: api.repeat(x, 2, axis=-1), id="repeat"),
+        pytest.param(lambda api, x: api.repeat(x, 2), id="repeat-flattened"),
+        pytest.param(lambda api, x: api.tile(x, (2, 1)), id="tile"),
+        pytest.param(lambda api, x: api.moveaxis(x, (0, 1), (1, 0)), id="moveaxis"),
+        pytest.param(lambda api, x: api.swapaxes(x, -1, 0), id="swapaxes"),
+        pytest.param(lambda api, x: api.squeeze(x[:, None, :], axis=1), id="squeeze"),
+        pytest.param(lambda api, x: api.expand_dims(x, (1, -1)), id="expand_dims"),
+        pytest.param(lambda api, x: api.reshape(x, (6,)), id="reshape"),
+        pytest.param(lambda api, x: api.flip(x, (0, 1)), id="flip"),
+        pytest.param(lambda api, x: api.roll(x, 2), id="roll"),
+        pytest.param(lambda api, x: api.roll(x, (1, -1), (0, 1)), id="roll-axes"),
+        pytest.param(lambda api, x: api.pad(x, ((1, 0), (0, 2))), id="pad"),
+        pytest.param(lambda api, x: api.concatenate((x, x + 1), axis=1), id="concatenate"),
+        pytest.param(lambda api, x: api.stack((x, x + 1), axis=-1), id="stack"),
+        pytest.param(lambda api, x: api.diff(x, 2, axis=1), id="diff"),
+        pytest.param(lambda api, x: api.cumsum(x, axis=0), id="cumsum"),
+    ]
 
 
-@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
-def test_numpy_builders(backend):
-    if backend == "torch":
-        torch = pytest.importorskip("torch")
+@pytest.mark.parametrize("build", numpy_builder_cases())
+def test_builder_matches_numpy_coordinates_and_dtype(backend, build):
     x = np.arange(6, dtype=np.float32).reshape(2, 3)
-    expected = examples(np, x)
-    with stx.use_backend(backend):
-        if backend == "jax":
+    if backend.name == "jax":
 
-            def run(a):
-                return tuple(map(evaluate_dense, examples(stx, a)))
+        def run(a):
+            return evaluate_dense(build(stx, a))
 
-            actual = jax.jit(jax.vmap(run))(jnp.stack([x, x + 1]))
-            for output, first, second in zip(actual, expected, examples(np, x + 1), strict=True):
-                np.testing.assert_allclose(output, np.stack((first, second)), atol=1e-5)
-                assert output.dtype == first.dtype
-        else:
-            native = torch.from_numpy(x) if backend == "torch" else x
-            graphs = examples(stx, native)
-            for g, reference in zip(graphs, expected, strict=True):
-                assert isinstance(g, stx.TensorNetwork)
-                actual = np.asarray(stx.compute(g) if backend == "numpy" else evaluate_dense(g))
-                np.testing.assert_allclose(actual, reference, atol=1e-5)
-                assert actual.dtype == reference.dtype
+        actual = jax.jit(jax.vmap(run))(jnp.stack([x, x + 1]))
+        expected = np.stack((build(np, x), build(np, x + 1)))
+    else:
+        graph = build(stx, backend.array(x))
+        assert isinstance(graph, stx.TensorNetwork)
+        actual = to_host_array(
+            stx.compute(graph) if backend.name == "numpy" else evaluate_dense(graph)
+        )
+        expected = build(np, x)
+    np.testing.assert_allclose(actual, expected, atol=1e-5)
+    assert actual.dtype == expected.dtype
 
 
 def test_boundaries_and_uniform_counts():

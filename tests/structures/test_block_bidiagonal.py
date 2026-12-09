@@ -14,12 +14,6 @@ from structax.structures.block_bands import BlockBidiagonal
 NO_FORM = stx.Limits(form=0)
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def compute(query):
     result = stx.compute(query, limits=NO_FORM, return_result=True)
     assert np.all(result.ok), result

@@ -6,8 +6,6 @@ import numpy as np
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(11)
 
 n = 6

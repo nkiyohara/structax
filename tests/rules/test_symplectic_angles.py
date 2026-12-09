@@ -9,20 +9,7 @@ from scipy.linalg import expm
 import structax as stx
 from structax.operators import same
 
-jax.config.update("jax_enable_x64", True)
 LIMITS = stx.Limits(form=0, column_loops=0)
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-        array = torch.as_tensor
-    else:
-        array = np.asarray if name == "numpy" else jnp.asarray
-    with stx.use_backend(name):
-        yield name, array
 
 
 def _form(m):
@@ -43,7 +30,7 @@ def _infer(a):
 
 @pytest.mark.parametrize("m", [0, 3])
 def test_symplectic_form(backend, m):
-    _, array = backend
+    array = backend.array
     j = stx.symplectic_form(m, dtype="float64")
     assert {stx.skew_hermitian, stx.symplectic, stx.unitary, stx.invertible} <= _infer(j)
     assert same(j.H, j.T) and same(stx.inv(j), j.T)
@@ -64,7 +51,7 @@ def test_symplectic_form(backend, m):
 
 
 def test_symplectic_closures_and_checked_reductions(backend):
-    _, array = backend
+    array = backend.array
     entries = _symplectic_matrix()
     a = stx.dense(array(entries), stx.symplectic)
     assert stx.invertible in _infer(a)
@@ -92,7 +79,7 @@ def test_symplectic_closures_and_checked_reductions(backend):
 
 
 def test_symplectic_dense_violation(backend):
-    _, array = backend
+    array = backend.array
     # Orthogonal with determinant one, but it reverses J on two coordinate pairs.
     entries = np.diag([-1.0, -1.0, 1.0, 1.0])
     op = stx.dense(array(entries), stx.symplectic)
@@ -110,7 +97,7 @@ def test_symplectic_rejects_odd_rectangular_and_complex_promises():
 
 
 def test_hamiltonian_exponential(backend):
-    _, array = backend
+    array = backend.array
     h = np.array([[0.4, 0.8], [0.8, -0.2]])
     a = stx.exp(stx.symplectic_form(1) @ stx.dense(array(h), stx.hermitian))
     for op in (a, a.T, a.H, stx.inv(a)):
@@ -132,7 +119,7 @@ def test_hamiltonian_exponential(backend):
 
 @pytest.mark.parametrize("complex_frames", [False, True])
 def test_principal_angles_tiny_and_unequal_frames(backend, complex_frames):
-    _, array = backend
+    array = backend.array
     angles = np.array([1e-8, 0.31, 0.98, 1.47])
     # The additional column lies in the larger frame and contributes no angle.
     u = np.eye(9)[:, :5]
@@ -149,7 +136,7 @@ def test_principal_angles_tiny_and_unequal_frames(backend, complex_frames):
 
 
 def test_principal_angles_endpoints_and_invalid_frames(backend):
-    _, array = backend
+    array = backend.array
     u = np.eye(4)[:, :2]
     v = np.eye(4)[:, [0, 2]]
     result = stx.compute(stx.principal_angles(array(u), array(v)), return_result=True)
@@ -202,7 +189,7 @@ def _derivatives(name, array, f, inputs, direction, cotangent):
 
 
 def test_symplectic_solve_derivatives(backend):
-    name, array = backend
+    name, array = backend.name, backend.array
     entries = _symplectic_matrix()
     direction = _form(2) @ entries
     rhs, drhs = np.arange(4, dtype=float), np.arange(4, dtype=float)[::-1].copy()
@@ -226,7 +213,7 @@ def test_symplectic_solve_derivatives(backend):
 
 @pytest.mark.parametrize("complex_frames", [False, True])
 def test_principal_angles_derivatives(backend, complex_frames):
-    name, array = backend
+    name, array = backend.name, backend.array
     first, second = np.eye(6)[:, :3], np.eye(6)[:, 3:]
     if complex_frames:
         first = first * np.exp(1j * np.arange(6))[:, None]
@@ -250,7 +237,7 @@ def test_principal_angles_derivatives(backend, complex_frames):
 
 
 def test_full_space_angles_and_nonfinite_frames(backend):
-    _, array = backend
+    array = backend.array
     wavelet = stx.wavelet(8)
     answer = stx.compute(
         stx.principal_angles(u=wavelet, v=stx.identity(8)), limits=LIMITS, return_result=True

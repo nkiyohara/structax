@@ -11,8 +11,6 @@ import structax as stx
 from structax.implicit import find_root, minimize
 from structax.implicit._solvers import _norm
 
-jax.config.update("jax_enable_x64", True)
-
 
 def test_scalar_root_and_implicit_derivatives():
     def residual(x, theta):

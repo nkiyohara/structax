@@ -1,4 +1,4 @@
-"""Wave 1 scalar closures: values, planner complexity, guards and differentiation."""
+"""Scalar closures cover values, planner complexity, guards and differentiation."""
 
 from collections import Counter
 
@@ -14,26 +14,6 @@ from structax.rules.core import infer
 from structax.structures.sparse_direct.analysis import SparseTriangular
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def convert(x):
-            return torch.from_numpy(np.asarray(x))
-    else:
-        convert = jnp.asarray if name == "jax" else np.asarray
-    with stx.use_backend(name):
-        yield convert
-
-
 def value(query, expected, *, limits=0):
     p = stx.plan(query, limits=stx.Limits(form=limits))
     result = p(query, return_result=True)
@@ -47,12 +27,11 @@ def no_columns(p):
     assert all(i.op != "map" for i in p._program.body)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
 @pytest.mark.parametrize("n", [0, 1, 5])
 def test_diagonal_inverse(backend, orientation, n):
     d = np.arange(1.0, n + 1) + 0.3j
-    a = stx.diag(backend(d))
+    a = stx.diag(backend.array(d))
     a = {"plain": a, "transpose": a.T, "adjoint": a.H, "conjugate": a.H.T}[orientation]
     expected = np.conj(d) if orientation in ("adjoint", "conjugate") else d
     no_columns(value(stx.diagonal(stx.inv(a)), 1 / expected))
@@ -61,7 +40,6 @@ def test_diagonal_inverse(backend, orientation, n):
     no_columns(value(stx.diagonal(stx.inv(stx.kron(a, a))), np.kron(1 / expected, 1 / expected)))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     "entries,properties,status",
     [
@@ -72,37 +50,38 @@ def test_diagonal_inverse(backend, orientation, n):
     ],
 )
 def test_inverse_guards(backend, entries, properties, status):
-    a = stx.diag(backend(entries), *properties)
+    a = stx.diag(backend.array(entries), *properties)
     for offset in (0, 1):
         result = stx.compute(stx.diagonal(stx.inv(a), offset), return_result=True)
         assert result.status == status
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("family", ["dense", "unit", "banded", "semiseparable", "sparse", "lti"])
 @pytest.mark.parametrize("adjoint", [False, True])
 def test_triangle_inverse(backend, family, adjoint):
     d = np.arange(2.0, 6.0) + 0.2j
     n = len(d)
     if family in ("dense", "unit"):
-        a = stx.triangular(backend(np.diag(d) + np.diag(np.ones(3), -1)), unit=family == "unit")
+        a = stx.triangular(
+            backend.array(np.diag(d) + np.diag(np.ones(3), -1)), unit=family == "unit"
+        )
         if family == "unit":
             d = np.ones(n)
     elif family == "banded":
-        a = stx.banded((backend(d), backend(np.ones(3))), (0, -1))
+        a = stx.banded((backend.array(d), backend.array(np.ones(3))), (0, -1))
     elif family == "semiseparable":
         a = stx.semiseparable_triangular(
-            backend(d), backend(np.ones((n, 1))), backend(np.ones((n, 1)))
+            backend.array(d), backend.array(np.ones((n, 1))), backend.array(np.ones((n, 1)))
         )
     elif family == "sparse":
-        a = SparseTriangular(backend(d), tuple(range(n)), tuple(range(n)), (n, n))
+        a = SparseTriangular(backend.array(d), tuple(range(n)), tuple(range(n)), (n, n))
     else:
         a = stx.lti_ssm(
-            stx.diag(backend(np.array([0.3]))),
-            backend(np.array([1.0])),
-            backend(np.array([2.0])),
+            stx.diag(backend.array(np.array([0.3]))),
+            backend.array(np.array([1.0])),
+            backend.array(np.array([2.0])),
             length=n,
-            d=backend(np.array(0.5)),
+            d=backend.array(np.array(0.5)),
         )
         d = np.full(n, 2.5)
     if adjoint:
@@ -110,37 +89,35 @@ def test_triangle_inverse(backend, family, adjoint):
     no_columns(value(stx.diagonal(stx.inv(a)), 1 / d))
 
 
-@pytest.mark.usefixtures("precision")
 def test_thin_and_outer_products(backend):
     rng = np.random.default_rng(2)
     u = rng.normal(size=(9, 2)) + 1j * rng.normal(size=(9, 2))
     v = rng.normal(size=(2, 9)) + 1j * rng.normal(size=(2, 9))
     d = np.arange(1.0, 10.0)
-    a = stx.dense(backend(u)) @ stx.dense(backend(v))
+    a = stx.dense(backend.array(u)) @ stx.dense(backend.array(v))
     no_columns(value(stx.diagonal(a), np.diag(u @ v)))
-    D = stx.diag(backend(d))
+    D = stx.diag(backend.array(d))
     no_columns(value(stx.diagonal(stx.inv(D) @ a @ D), np.diag(u @ v)))
     m = np.array([[2.0, 0.1], [0.1, 3.0]])
     a = (
         stx.inv(D)
-        @ stx.dense(backend(u))
-        @ stx.inv(stx.dense(backend(m), stx.positive_definite))
-        @ stx.dense(backend(u)).H
+        @ stx.dense(backend.array(u))
+        @ stx.inv(stx.dense(backend.array(m), stx.positive_definite))
+        @ stx.dense(backend.array(u)).H
         @ stx.inv(D)
     )
     no_columns(value(stx.diagonal(a), np.diag(u @ np.linalg.solve(m, u.conj().T)) / d**2))
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("family", ["circulant", "toeplitz", "kron_sum"])
 def test_spectral_closures(backend, family):
     if family == "circulant":
-        a = stx.circulant(backend(np.array([4.0, 0.2, 0.1, 0.2])))
+        a = stx.circulant(backend.array(np.array([4.0, 0.2, 0.1, 0.2])))
     elif family == "toeplitz":
-        a = stx.tridiagonal_toeplitz(5, backend(np.array(3.0)), backend(np.array(-0.2)))
+        a = stx.tridiagonal_toeplitz(5, backend.array(np.array(3.0)), backend.array(np.array(-0.2)))
     else:
-        x = stx.tridiagonal_toeplitz(3, backend(np.array(3.0)), backend(np.array(-0.2)))
+        x = stx.tridiagonal_toeplitz(3, backend.array(np.array(3.0)), backend.array(np.array(-0.2)))
         a = stx.kron_sum(x, x)
     matrix = np.asarray(stx.to_dense(a))
     no_columns(value(stx.trace(stx.inv(a)), np.trace(np.linalg.inv(matrix))))
@@ -149,24 +126,22 @@ def test_spectral_closures(backend, family):
         no_columns(value(stx.diagonal(stx.inv(a)), np.diag(np.linalg.inv(matrix))))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("adjoint", [False, True])
 def test_permutation(backend, adjoint):
-    p = stx.permutation(backend(np.array([2, 0, 1])))
+    p = stx.permutation(backend.array(np.array([2, 0, 1])))
     if adjoint:
         p = p.H
-    a = stx.diag(backend(np.array([2.0, 3.0, 4.0])))
+    a = stx.diag(backend.array(np.array([2.0, 3.0, 4.0])))
     q = stx.diagonal(p @ stx.inv(a) @ p.H)
-    no_columns(value(q, np.asarray(p.matvec(backend(np.array([0.5, 1 / 3, 0.25]))))))
+    no_columns(value(q, np.asarray(p.matvec(backend.array(np.array([0.5, 1 / 3, 0.25]))))))
 
 
-@pytest.mark.usefixtures("precision")
 def test_congruence_and_banded_gram(backend):
-    b = stx.banded((backend(np.full(5, 2.0)), backend(np.full(4, 0.2))), (0, -1))
-    d = stx.diag(backend(np.arange(1.0, 6.0)), stx.positive_definite)
+    b = stx.banded((backend.array(np.full(5, 2.0)), backend.array(np.full(4, 0.2))), (0, -1))
+    d = stx.diag(backend.array(np.arange(1.0, 6.0)), stx.positive_definite)
     B = np.diag(np.full(5, 2.0)) + np.diag(np.full(4, 0.2), -1)
     value(stx.logdet(b.H @ d @ b), np.linalg.slogdet(B.T @ np.diag(np.arange(1.0, 6.0)) @ B)[1])
-    rhs = backend(np.ones(5))
+    rhs = backend.array(np.ones(5))
     value(
         stx.solve(b.H @ b + d, rhs),
         np.linalg.solve(B.T @ B + np.diag(np.arange(1.0, 6.0)), np.ones(5)),
@@ -177,53 +152,58 @@ def test_congruence_and_banded_gram(backend):
     value(stx.logdet(a), np.linalg.slogdet(target)[1])
 
 
-@pytest.mark.usefixtures("precision")
 def test_recursive_block(backend):
     blocks = np.array([[4.0, 0.2, 0.3], [0.2, 3.0, 0.1], [0.3, 0.1, 2.0]])
-    a = stx.block([[stx.diag(backend(np.full(2, x))) for x in row] for row in blocks])
+    a = stx.block([[stx.diag(backend.array(np.full(2, x))) for x in row] for row in blocks])
     value(
-        stx.solve(a, backend(np.ones(6))), np.linalg.solve(np.kron(blocks, np.eye(2)), np.ones(6))
+        stx.solve(a, backend.array(np.ones(6))),
+        np.linalg.solve(np.kron(blocks, np.eye(2)), np.ones(6)),
     )
 
 
-@pytest.mark.usefixtures("precision")
 def test_hadamard(backend):
     rng = np.random.default_rng(3)
     u, v, p, q = [rng.normal(size=(7, 2)) + 1j * rng.normal(size=(7, 2)) for _ in range(4)]
-    left, right = stx.low_rank(backend(u), backend(v)), stx.low_rank(backend(p), backend(q))
+    left, right = (
+        stx.low_rank(backend.array(u), backend.array(v)),
+        stx.low_rank(backend.array(p), backend.array(q)),
+    )
     expected = (u @ v.conj().T) * (p @ q.conj().T)
     no_columns(
-        value(stx.apply(stx.hadamard(left, right), backend(np.ones(7))), expected @ np.ones(7))
+        value(
+            stx.apply(stx.hadamard(left, right), backend.array(np.ones(7))), expected @ np.ones(7)
+        )
     )
-    a = stx.banded((backend(np.ones(7) * 2), backend(np.ones(6))), (0, 1))
+    a = stx.banded((backend.array(np.ones(7) * 2), backend.array(np.ones(6))), (0, 1))
     A = np.diag(np.ones(7) * 2) + np.diag(np.ones(6), 1)
     no_columns(
         value(
-            stx.apply(stx.hadamard(a, left), backend(np.ones(7))),
+            stx.apply(stx.hadamard(a, left), backend.array(np.ones(7))),
             (A * (u @ v.conj().T)) @ np.ones(7),
         )
     )
 
 
-@pytest.mark.usefixtures("precision")
 def test_gems_and_builders(backend):
     d = np.array([1.0, 2.0, 3.0])
-    a = stx.diag(backend(d), stx.positive_definite)
+    a = stx.diag(backend.array(d), stx.positive_definite)
     value(stx.logdet(2 * a), np.log(2 * d).sum())
     value(stx.logdet(stx.exp(a)), d.sum())
     value(stx.logdet(stx.power(a, 0.3)), 0.3 * np.log(d).sum())
     for f in (stx.exp, stx.cosh, stx.sqrt, stx.inv_sqrt, lambda a: stx.power(a, -0.5)):
         assert stx.positive_definite in infer(f(a), stx.rules.default_rules)
-    column, row = backend(np.array([1.0, 2.0, 3.0])), backend(np.array([3.0, 4.0, 5.0]))
-    value(stx.apply(stx.hankel(column, row=row), backend(np.ones(3))), np.array([6.0, 9.0, 12.0]))
-    mu, lam, w, v = map(backend, ([1.0, 2.0, 3.0], [4.0, 5.0], [2.0, 4.0, 8.0], [3.0, 7.0]))
+    column, row = backend.array(np.array([1.0, 2.0, 3.0])), backend.array(np.array([3.0, 4.0, 5.0]))
+    value(
+        stx.apply(stx.hankel(column, row=row), backend.array(np.ones(3))),
+        np.array([6.0, 9.0, 12.0]),
+    )
+    mu, lam, w, v = map(backend.array, ([1.0, 2.0, 3.0], [4.0, 5.0], [2.0, 4.0, 8.0], [3.0, 7.0]))
     expected = (np.asarray(w)[:, None] - np.asarray(v)) / (
         np.asarray(mu)[:, None] - np.asarray(lam)
     )
-    value(stx.apply(stx.loewner(mu, lam, w, v), backend(np.ones(2))), expected @ np.ones(2))
+    value(stx.apply(stx.loewner(mu, lam, w, v), backend.array(np.ones(2))), expected @ np.ones(2))
 
 
-@pytest.mark.usefixtures("precision")
 def test_gp_nll_has_no_column_maps_and_exact_ad():
     d = jnp.arange(1.0, 17.0)
     u = jnp.sin(jnp.arange(32.0).reshape(16, 2))
@@ -257,7 +237,6 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
     )
 
 
-@pytest.mark.usefixtures("precision")
 def test_torch_gp_nll_forward_and_reverse():
     torch = pytest.importorskip("torch")
     d = torch.arange(1.0, 9.0, dtype=torch.float64, requires_grad=True)
@@ -284,11 +263,10 @@ def test_torch_gp_nll_forward_and_reverse():
     )
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("exponent", [-3, 0, 2, 3])
 def test_integer_power_determinant(backend, exponent):
     d = np.array([2.0 + 0.3j, -3.0 + 0.2j])
-    query = stx.slogdet(stx.power(stx.diag(backend(d)), exponent))
+    query = stx.slogdet(stx.power(stx.diag(backend.array(d)), exponent))
     result = stx.compute(query, return_result=True)
     assert result.ok
     expected = np.linalg.slogdet(np.diag(d**exponent))
@@ -296,24 +274,24 @@ def test_integer_power_determinant(backend, exponent):
         np.testing.assert_allclose(a, b, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
 def test_banded_products_boundaries(backend, orientation):
     n = 6
-    a = stx.banded((backend(np.arange(1.0, n + 1) + 0.2j), backend(np.ones(n - 2))), (0, 2))
+    a = stx.banded(
+        (backend.array(np.arange(1.0, n + 1) + 0.2j), backend.array(np.ones(n - 2))), (0, 2)
+    )
     a = {"plain": a, "transpose": a.T, "adjoint": a.H, "conjugate": a.H.T}[orientation]
-    b = stx.banded((backend(np.full(n, 3.0)), backend(np.full(n - 1, 0.3j))), (0, -1))
+    b = stx.banded((backend.array(np.full(n, 3.0)), backend.array(np.full(n - 1, 0.3j))), (0, -1))
     A, B = np.asarray(stx.to_dense(a)), np.asarray(stx.to_dense(b))
     target = A @ B + np.eye(n)
-    query = stx.solve(a @ b + stx.identity(n), backend(np.ones(n)))
+    query = stx.solve(a @ b + stx.identity(n), backend.array(np.ones(n)))
     value(query, np.linalg.solve(target, np.ones(n)))
 
 
-@pytest.mark.usefixtures("precision")
 def test_hadamard_promises_remain_on_outer_expression(backend):
     from structax.operators import BlockDiagonal, Kronecker
 
-    d = stx.diag(backend(np.array([1.0, 2.0])))
+    d = stx.diag(backend.array(np.array([1.0, 2.0])))
     for combine, kind in ((stx.kron, Kronecker), (stx.block_diag, BlockDiagonal)):
         left = stx.assume(combine(d, d), stx.positive_definite)
         right = stx.assume(combine(d, d), stx.positive_definite)
@@ -323,34 +301,33 @@ def test_hadamard_promises_remain_on_outer_expression(backend):
         parts = result.factors if isinstance(result, Kronecker) else result.blocks
         assert all(not part.properties for part in parts)
         expected = np.asarray(stx.to_dense(left)) * np.asarray(stx.to_dense(right))
-        value(stx.apply(result, backend(np.ones(4))), expected @ np.ones(4))
+        value(stx.apply(result, backend.array(np.ones(4))), expected @ np.ones(4))
 
 
-@pytest.mark.usefixtures("precision")
 def test_scaled_solve_shares_factorization_and_dynamic_weight_guards(backend):
-    a = stx.dense(backend(np.array([[2.0, 0.2], [0.2, 3.0]])), stx.positive_definite)
-    rhs = backend(np.ones(2))
+    a = stx.dense(backend.array(np.array([[2.0, 0.2], [0.2, 3.0]])), stx.positive_definite)
+    rhs = backend.array(np.ones(2))
     queries = stx.solve(a, rhs), stx.solve(2 * a, rhs)
     p = stx.plan(queries)
     assert sum(i.op == "cholesky" for i in p._program.body) == 1
     first, second = p(queries)
     np.testing.assert_allclose(first, 2 * np.asarray(second))
     for weight in (0.0, np.inf, np.nan):
-        query = stx.solve(backend(np.array(weight)) * a, rhs)
+        query = stx.solve(backend.array(np.array(weight)) * a, rhs)
         assert stx.compute(query, return_result=True).status != stx.Status.OK
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("bad", [1e-30, 0.0, np.inf])
 def test_triangular_pivot_checks(backend, bad):
-    a = stx.triangular(backend(np.array([[2.0, 0.0], [1.0, bad]])))
-    sparse = SparseTriangular(backend(np.array([2.0, 1.0, bad])), (0, 1, 1), (0, 0, 1), (2, 2))
+    a = stx.triangular(backend.array(np.array([[2.0, 0.0], [1.0, bad]])))
+    sparse = SparseTriangular(
+        backend.array(np.array([2.0, 1.0, bad])), (0, 1, 1), (0, 0, 1), (2, 2)
+    )
     for operator in (a, sparse):
         result = stx.compute(stx.diagonal(stx.inv(operator)), return_result=True)
         assert result.status != stx.Status.OK
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("shape", [(2, 4), (4, 2), (3, 3)])
 def test_rectangular_hankel_and_complex_loewner(backend, shape):
     m, n = shape
@@ -358,35 +335,34 @@ def test_rectangular_hankel_and_complex_loewner(backend, shape):
     r = 1 + np.arange(n) + 0.5j
     entries = np.concatenate((c, r[1:]))
     expected = entries[np.arange(m)[:, None] + np.arange(n)]
-    h = stx.hankel(backend(c), row=backend(r))
-    value(stx.apply(h, backend(np.ones(n))), expected @ np.ones(n))
+    h = stx.hankel(backend.array(c), row=backend.array(r))
+    value(stx.apply(h, backend.array(np.ones(n))), expected @ np.ones(n))
     mu = np.arange(m) + 1j
     lam = np.arange(n) + 2j
     w = np.arange(m) * 0.2j
     v = np.arange(n) - 0.5j
     expected = (w[:, None] - v) / (mu[:, None] - lam)
-    a = stx.loewner(*map(backend, (mu, lam, w, v)))
-    value(stx.apply(a, backend(np.ones(n))), expected @ np.ones(n))
+    a = stx.loewner(*map(backend.array, (mu, lam, w, v)))
+    value(stx.apply(a, backend.array(np.ones(n))), expected @ np.ones(n))
 
 
-@pytest.mark.usefixtures("precision")
 def test_recursive_block_with_structural_zeros(backend):
-    d = stx.diag(backend(np.array([2.0, 3.0])))
+    d = stx.diag(backend.array(np.array([2.0, 3.0])))
     a = stx.block([[d, None, None], [None, d, None], [None, None, d]])
-    value(stx.solve(a, backend(np.ones(6))), np.tile([0.5, 1 / 3], 3))
+    value(stx.solve(a, backend.array(np.ones(6))), np.tile([0.5, 1 / 3], 3))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("shape", [(3, 5), (5, 3)])
 def test_rectangular_outer_diagonals(backend, shape):
     m, n = shape
     a = np.arange(m * n).reshape(m, n) + 0.2j
     left, right = np.arange(1.0, m + 1), np.arange(1.0, n + 1)
-    operator = stx.diag(backend(left)) @ stx.dense(backend(a)) @ stx.diag(backend(right))
+    operator = (
+        stx.diag(backend.array(left)) @ stx.dense(backend.array(a)) @ stx.diag(backend.array(right))
+    )
     no_columns(value(stx.diagonal(operator), np.diag(left[:, None] * a * right)))
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("name", ["jax", "torch"])
 def test_unitary_eigen_singular_values_retain_derivative_bases(name):
     entries = np.array([4.0 + 0.1j, 0.2 + 0.3j, 0.1 - 0.1j])
@@ -428,26 +404,6 @@ def test_unitary_eigen_singular_values_retain_derivative_bases(name):
             torch.autograd.grad(actual(c), c, seed)[0],
             torch.autograd.grad(expected(c), c, seed)[0],
         )
-
-
-@pytest.fixture(autouse=False)
-def _prune_closure_precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def _prune_closure_backend(request):
-    name = request.param
-    array = (
-        pytest.importorskip("torch").as_tensor
-        if name == "torch"
-        else jnp.asarray
-        if name == "jax"
-        else np.asarray
-    )
-    with stx.use_backend(name):
-        yield name, array
 
 
 def _names(plan):
@@ -499,13 +455,12 @@ def _leaf(values, kind):
     return stx.diag(values) if kind == "diagonal" else stx.triangular(values, unit=kind == "unit")
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("kind", ["diagonal", "triangular", "unit"])
 @pytest.mark.parametrize("complex_", [False, True])
 @pytest.mark.parametrize("edge", [2.0, 0.0, np.inf, np.nan])
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
-def test_leaf_magnitude_projection(_prune_closure_backend, kind, complex_, edge, orientation):
-    _, array = _prune_closure_backend
+def test_leaf_magnitude_projection(backend, kind, complex_, edge, orientation):
+    array = backend.array
     entries = np.array([edge, -3.0], dtype=np.complex128 if complex_ else np.float64)
     if complex_:
         entries[1] += 0.5j
@@ -535,10 +490,9 @@ def test_leaf_magnitude_projection(_prune_closure_backend, kind, complex_, edge,
     np.testing.assert_array_equal(answer.status, signed.status)
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("indices", [[1, 0], [0, 0], [0, 2], [-1, 0], []])
-def test_permutation_phase_is_dead_but_bijection_checks_survive(_prune_closure_backend, indices):
-    _, array = _prune_closure_backend
+def test_permutation_phase_is_dead_but_bijection_checks_survive(backend, indices):
+    array = backend.array
     a = stx.permutation(array(np.array(indices, dtype=np.int32)))
     query = stx.logabsdet(a)
     plan, answer = _audit_leaf_projection(query)
@@ -549,9 +503,8 @@ def test_permutation_phase_is_dead_but_bijection_checks_survive(_prune_closure_b
         assert answer.status == stx.Status.VIOLATED and np.isnan(np.asarray(answer.value))
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("n", [0, 3])
-def test_identity_generic_projection_has_no_phase_or_diagonal_work(_prune_closure_backend, n):
+def test_identity_generic_projection_has_no_phase_or_diagonal_work(backend, n):
     query = stx.logabsdet(stx.identity(n))
     plan, answer = _audit_leaf_projection(query)
     assert not {"prod", "div", "diagonal", "ones"} & {i.op for i in plan._program.body}
@@ -559,11 +512,10 @@ def test_identity_generic_projection_has_no_phase_or_diagonal_work(_prune_closur
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("kind", ["diagonal", "triangular", "unit"])
 @pytest.mark.parametrize("complex_", [False, True])
-def test_leaf_derivatives_after_projection(_prune_closure_backend, kind, complex_):
-    name, array = _prune_closure_backend
+def test_leaf_derivatives_after_projection(backend, kind, complex_):
+    name, array = backend.name, backend.array
     entries = np.array([2.0, -3.0])
     direction = np.array([0.2, 0.4])
     if complex_:
@@ -610,10 +562,9 @@ def test_leaf_derivatives_after_projection(_prune_closure_backend, kind, complex
     np.testing.assert_allclose(actual, expected, atol=1e-9)
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("kind", ["product", "kron", "blocks"])
-def test_magnitude_composition_preserves_unitary_shortcuts(_prune_closure_backend, kind):
-    _, array = _prune_closure_backend
+def test_magnitude_composition_preserves_unitary_shortcuts(backend, kind):
+    array = backend.array
     q = stx.dense(array(np.array([[0.0, -1.0], [1.0, 0.0]])), stx.unitary)
     d = stx.diag(array(np.array([2.0, 3.0])))
     a = {
@@ -631,9 +582,8 @@ def test_magnitude_composition_preserves_unitary_shortcuts(_prune_closure_backen
         stx.plan(query, rules=stx.rules.default_rules.without(rule), limits=stx.Limits(form=0))
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
-def test_inverse_magnitude_avoids_live_phase_checks(_prune_closure_backend):
-    _, array = _prune_closure_backend
+def test_inverse_magnitude_avoids_live_phase_checks(backend):
+    array = backend.array
     query = stx.logabsdet(stx.inv(stx.diag(array(np.array([2.0, -3.0])))))
     direct = stx.plan(query, limits=stx.Limits(form=0))
     generic = stx.plan(
@@ -646,10 +596,9 @@ def test_inverse_magnitude_avoids_live_phase_checks(_prune_closure_backend):
     np.testing.assert_allclose(direct(query), generic(query))
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("orthonormal", [False, True])
-def test_unitary_magnitude_stays_constant(_prune_closure_backend, orthonormal):
-    _, array = _prune_closure_backend
+def test_unitary_magnitude_stays_constant(backend, orthonormal):
+    array = backend.array
     data = array(np.array([[0.0, -1.0], [1.0, 0.0]]))
     a = stx.orthonormal(data) if orthonormal else stx.dense(data, stx.unitary)
     query = stx.logabsdet(a)
@@ -659,9 +608,8 @@ def test_unitary_magnitude_stays_constant(_prune_closure_backend, orthonormal):
     assert plan(query, return_result=True).ok and plan(query) == 0
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
-def test_congruence_and_positive_logdet_keep_specialized_paths(_prune_closure_backend):
-    _, array = _prune_closure_backend
+def test_congruence_and_positive_logdet_keep_specialized_paths(backend):
+    array = backend.array
     x = stx.triangular(array(np.array([[1.0, 0.0], [0.2, 2.0]])))
     d = stx.diag(array(np.array([2.0, 3.0])))
     query = stx.logabsdet(x @ d @ x.H)
@@ -679,11 +627,10 @@ def test_congruence_and_positive_logdet_keep_specialized_paths(_prune_closure_ba
             np.testing.assert_allclose(answer.value, np.linalg.slogdet(matrix)[1], atol=1e-12)
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize("kind", ["sum", "kron", "product"])
 @pytest.mark.parametrize("complex_", [False, True])
-def test_cheaper_trace_contractions_remain(_prune_closure_backend, kind, complex_):
-    _, array = _prune_closure_backend
+def test_cheaper_trace_contractions_remain(backend, kind, complex_):
+    array = backend.array
     left = np.array([[3.0, 1.0], [0.5, 4.0]])
     right = np.array([[2.0, 0.3], [1.0, 2.0]])
     if complex_:
@@ -704,7 +651,6 @@ def test_cheaper_trace_contractions_remain(_prune_closure_backend, kind, complex
     np.testing.assert_allclose(plan(query), np.trace(matrix), atol=1e-12)
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 def test_leaf_rule_preserves_shared_goal_selection_budget():
     rng = np.random.default_rng(892)
     n, rank = 30, 6
@@ -726,15 +672,13 @@ def test_leaf_rule_preserves_shared_goal_selection_budget():
     np.testing.assert_allclose(magnitude.value, np.linalg.slogdet(matrix)[1], atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(*representative_cases(("family", ["circulant", "toeplitz", "kron_sum"])))
 def test_spectral_closures_smoke(backend, family):
     test_spectral_closures(backend, family)
 
 
-@pytest.mark.usefixtures("_prune_closure_precision")
 @pytest.mark.parametrize(
     *representative_cases(("complex_", [False, True]), ("kind", ["diagonal", "triangular", "unit"]))
 )
-def test_leaf_derivatives_after_projection_smoke(_prune_closure_backend, kind, complex_):
-    test_leaf_derivatives_after_projection(_prune_closure_backend, kind, complex_)
+def test_leaf_derivatives_after_projection_smoke(backend, kind, complex_):
+    test_leaf_derivatives_after_projection(backend, kind, complex_)

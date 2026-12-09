@@ -31,8 +31,8 @@ NO_FORM = stx.Limits(form=0)
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
-    with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
+def jax_cpu_device():
+    with jax.default_device(jax.devices("cpu")[0]):
         yield
 
 

@@ -8,8 +8,6 @@ from structax.backends import backend_of, canonical_dtype
 from structax.fields import array_leaves
 from structax.operators import Product, Selection, Zero, identity_like, operators_in, same
 
-jax.config.update("jax_enable_x64", True)
-
 
 @pytest.fixture(params=["jax", "torch"])
 def family(request):

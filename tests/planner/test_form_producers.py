@@ -1,4 +1,4 @@
-"""Slice 3s-5: interchangeable producers of a diagonal form.
+"""Interchangeable producers of a diagonal form.
 
 A diagonal form is defined by its entries, so any producer of it serves every consumer.
 The planner then considers every square split of a product without pinning one
@@ -6,14 +6,11 @@ bracketing, and products of selection Grams plan in time close to linear in thei
 length.
 """
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 n = 3
 

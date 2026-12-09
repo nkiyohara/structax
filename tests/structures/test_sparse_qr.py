@@ -9,8 +9,6 @@ from support.cases import representative_cases
 import structax as stx
 from structax.structures.sparse_direct import SparseQR, analyze_sparse_qr, static_sparse
 
-jax.config.update("jax_enable_x64", True)
-
 LIMITS = stx.Limits(form=0)
 
 

@@ -1,4 +1,4 @@
-"""Phase 1, slice 2c: forward mode on JAX, composed with reverse mode, jit and vmap.
+"""Forward mode on JAX, composed with reverse mode, jit and vmap.
 
 Each tangent is compared with `jax.jvp` of the same quantity computed densely with
 `jnp.linalg`, which differentiates through the factorization; Structax must agree
@@ -14,6 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 from structax import kernels
@@ -32,23 +33,21 @@ from structax.rules.closure_det import slogdet_leaf
 from structax.rules.closure_parts import weighted_dense_parts
 from structax.rules.forwarding import forward_query
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(6)
 
 m, n = 4, 3
-
-
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return jnp.asarray(x @ x.T + size * np.eye(size))
 
 
 def direction(x):
     return jnp.asarray(rng.standard_normal(np.shape(x)))
 
 
-a, b, c, d = spd(m), spd(n), spd(m), spd(n)
+a, b, c, d = (
+    jnp.asarray(random_spd(m, seed=rng)),
+    jnp.asarray(random_spd(n, seed=rng)),
+    jnp.asarray(random_spd(m, seed=rng)),
+    jnp.asarray(random_spd(n, seed=rng)),
+)
 
 y = jnp.asarray(rng.standard_normal(m * n))
 
@@ -76,7 +75,7 @@ def test_tangent_of_a_dense_solve():
     def solve(k, v):
         return stx.compute(stx.solve(stx.dense(k, stx.positive_definite), v))
 
-    k, v = spd(5), direction(jnp.zeros(5))
+    k, v = jnp.asarray(random_spd(5, seed=rng)), direction(jnp.zeros(5))
     tangent, tangents = jvp(solve, k, v)
     assert np.allclose(tangent, dense_jvp(jnp.linalg.solve, (k, v), tangents))
 
@@ -111,7 +110,7 @@ def test_tangent_of_conjugate_gradients_reruns_the_iteration():
         A = stx.linear(lambda x, m: m @ x, k.shape, k.dtype, stx.positive_definite, inputs=(k,))
         return stx.compute(stx.solve(A, y[:5], method=stx.CG(rtol=1e-12)))
 
-    k = spd(5)
+    k = jnp.asarray(random_spd(5, seed=rng))
     tangent, tangents = jvp(solve, k)
     expected = dense_jvp(lambda k: jnp.linalg.solve(k, y[:5]), (k,), tangents)
     assert np.allclose(tangent, expected, atol=1e-8)
@@ -148,7 +147,7 @@ def test_reverse_mode_is_unchanged_under_vmap():
 
 
 def test_tangents_of_spectra_least_squares_and_functions():
-    k, tall = spd(5), direction(jnp.zeros((7, 5)))
+    k, tall = jnp.asarray(random_spd(5, seed=rng)), direction(jnp.zeros((7, 5)))
     v = direction(jnp.zeros(7))
 
     def eigenvalues(k):
@@ -199,7 +198,7 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
     def estimate(k):
         return stx.compute(stx.trace(stx.dense(k), method=stx.Hutchinson(20), key=key))
 
-    k = spd(6)
+    k = jnp.asarray(random_spd(6, seed=rng))
     tangent, (dk,) = jvp(estimate, k)
     assert np.isclose(tangent, estimate(dk))
 
@@ -210,7 +209,7 @@ def test_a_query_without_a_tangent_rule_still_has_a_gradient():
     def logdet(k):
         return stx.compute(stx.logdet(stx.dense(k, stx.positive_definite)), rules=rules)
 
-    k = spd(4)
+    k = jnp.asarray(random_spd(4, seed=rng))
     assert np.allclose(jax.grad(logdet)(k), jnp.linalg.inv(k))
     with pytest.raises(stx.Unsupported, match="tangent"):
         jax.jvp(logdet, (k,), (direction(k),))
@@ -226,7 +225,7 @@ def test_forward_mode_refuses_a_factorization_of_a_varied_input():
         query = stx.trace(stx.dense(k), method=stx.HutchPP(9), key=key)
         return stx.compute(query, rules=rules)
 
-    k = spd(6)
+    k = jnp.asarray(random_spd(6, seed=rng))
     with pytest.raises(stx.Unsupported, match="qr"):
         jax.jvp(estimate, (k,), (direction(k),))
 
@@ -279,13 +278,6 @@ FORWARD_RULES = Rules(
 )
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("query_kind", [stx.apply, stx.quad])
 @pytest.mark.parametrize("columns", [None, 0, 1, 3])
@@ -314,7 +306,6 @@ def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, q
     np.testing.assert_array_equal(answer.status, expected_status)
 
 
-@pytest.mark.usefixtures("precision")
 def test_forwarding_restores_tuple_schema():
     query = stx.slogdet(stx.diag(np.array([2, -3], dtype=np.float32)))
     with stx.use_backend("numpy"):
@@ -324,7 +315,6 @@ def test_forwarding_restores_tuple_schema():
     np.testing.assert_allclose(answer.value, np.linalg.slogdet(np.diag([2, -3])), rtol=1e-6)
 
 
-@pytest.mark.usefixtures("precision")
 def test_forwarding_is_differentiable_in_both_modes():
     rhs = jnp.array([[1, 2], [3, 4]], dtype=jnp.float32)
 
@@ -349,7 +339,6 @@ def column_only_rules():
     return default_rules.without(apply_product.name).extend(ordinary)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("columns,selected", [(1, apply_product), (4, apply_product_column)])
 def test_product_candidates_compete_by_cost(columns, selected):
     coefficient = stx.diag(np.arange(2.0, 10.0)) + stx.dense(np.eye(8) * 0.1)
@@ -378,7 +367,6 @@ def test_product_candidates_compete_by_cost(columns, selected):
     assert reversed_plan._choice[reversed_root].rule is selected
 
 
-@pytest.mark.usefixtures("precision")
 def test_column_candidate_handles_surrounding_factors_weights_and_complex_orientation():
     diagonal = np.arange(2.0, 6.0)
     coefficient = stx.diag(diagonal) + stx.dense(np.eye(4) * 0.25)
@@ -401,7 +389,6 @@ def test_column_candidate_handles_surrounding_factors_weights_and_complex_orient
     assert result.ok
 
 
-@pytest.mark.usefixtures("precision")
 def test_weighted_dense_reader_is_shared_and_structural():
     original = stx.dense(np.arange(6.0).reshape(2, 3)).H
     stored, weight = weighted_dense_parts(2 * original)
@@ -413,7 +400,6 @@ def test_weighted_dense_reader_is_shared_and_structural():
     assert weighted_dense_parts(original + other) is None
 
 
-@pytest.mark.usefixtures("precision")
 def test_compatibility_exports_and_registration():
     from structax.rules import closure, lowrank, norms, selection
     from structax.rules.closure_parts import determinant_of_part
@@ -428,7 +414,6 @@ def test_compatibility_exports_and_registration():
     assert names.count(apply_product_column.name) == 1
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     "first",
     ["structax.structures.hierarchical", "structax.rules.closure", "structax.rules.norms"],

@@ -6,29 +6,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.queries import promoted_working_dtype
 
 WIDE = stx.Limits(working_dtype="float64")
-
-
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-    with jax.enable_x64(), stx.use_backend(name):
-        if name == "torch":
-            yield name, torch.tensor
-        else:
-            yield name, np.asarray if name == "numpy" else jnp.asarray
-
-
-def host(value):
-    if hasattr(value, "detach"):
-        return value.detach().numpy()
-    return np.asarray(value)
 
 
 def problem(complex=False):
@@ -48,7 +31,7 @@ def problem(complex=False):
 
 @pytest.mark.parametrize("complex", (False, True))
 def test_elevated_solve_and_checks(backend, complex):
-    _, array = backend
+    array = backend.array
     a, b, reference = problem(complex)
     assert 5e5 < np.linalg.cond(a) < 2e6
     query = stx.solve(stx.dense(array(a)), array(b))
@@ -56,11 +39,11 @@ def test_elevated_solve_and_checks(backend, complex):
     planned = stx.plan(query, limits=WIDE)
     result = planned(query, return_result=True)
     assert bool(result.ok)
-    assert host(result.value).dtype == a.dtype
-    np.testing.assert_allclose(host(result.value), reference, rtol=8e-8, atol=0.02)
+    assert to_host_array(result.value).dtype == a.dtype
+    np.testing.assert_allclose(to_host_array(result.value), reference, rtol=8e-8, atol=0.02)
     if bool(ordinary.ok):
-        assert np.linalg.norm(host(ordinary.value) - reference) > 30 * np.linalg.norm(
-            host(result.value) - reference
+        assert np.linalg.norm(to_host_array(ordinary.value) - reference) > 30 * np.linalg.norm(
+            to_host_array(result.value) - reference
         )
     assert float(result.diagnostics.backward_error) < 1e-14
     working = planned._assembled.working
@@ -73,7 +56,7 @@ def test_elevated_solve_and_checks(backend, complex):
 
 @pytest.mark.parametrize("target", ("float32", "complex128"))
 def test_wider_inputs_and_explicit_complex_precision(backend, target):
-    _, array = backend
+    array = backend.array
     dtype = "float64" if target == "float32" else "float32"
     a = array(np.array([[3, 1], [1, 2]], dtype=dtype))
     b = array(np.array([1, 2], dtype=dtype))
@@ -81,8 +64,8 @@ def test_wider_inputs_and_explicit_complex_precision(backend, target):
     planned = stx.plan(query, limits=stx.Limits(working_dtype=target))
     result = planned(query, return_result=True)
     assert bool(result.ok)
-    assert host(result.value).dtype == np.dtype(dtype)
-    np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-14)
+    assert to_host_array(result.value).dtype == np.dtype(dtype)
+    np.testing.assert_allclose(to_host_array(result.value), [0, 1], atol=1e-14)
     working = planned._assembled.working.program
     assert working.inputs[0].dtype == np.dtype("float64" if target == "float32" else target)
 
@@ -129,22 +112,24 @@ def test_both_ad_directions_retain_unrounded_answers(name, complex):
                 torch.tensor(seed.astype(wide)), torch.linalg.solve(*reference_inputs)
             ).real
             references = torch.autograd.grad(reference_loss, reference_inputs)
-        assert host(value).dtype == host(tangent).dtype == a.dtype
-        np.testing.assert_allclose(host(tangent), tangent_ref, rtol=2e-7, atol=0.1)
+        assert to_host_array(value).dtype == to_host_array(tangent).dtype == a.dtype
+        np.testing.assert_allclose(to_host_array(tangent), tangent_ref, rtol=2e-7, atol=0.1)
         for gradient, reference, original in zip(gradients, references, (a, b), strict=True):
-            assert host(gradient).dtype == original.dtype
-            np.testing.assert_allclose(host(gradient), host(reference), rtol=2e-7, atol=0.1)
+            assert to_host_array(gradient).dtype == original.dtype
+            np.testing.assert_allclose(
+                to_host_array(gradient), to_host_array(reference), rtol=2e-7, atol=0.1
+            )
 
 
 def test_selection_coordinates_and_random_keys_stay_discrete(backend):
-    name, array = backend
+    name, array = backend.name, backend.array
     indices = array(np.array([2, 0], dtype="int32"))
     values = array(np.array([1, 2, 3], dtype="float32"))
     query = stx.select(indices, 3) @ values
     planned = stx.plan(query, limits=WIDE)
     result = planned(query, return_result=True)
     assert bool(result.ok)
-    np.testing.assert_array_equal(host(result.value), [3, 1])
+    np.testing.assert_array_equal(to_host_array(result.value), [3, 1])
     discrete = [v for v in planned._program.inputs if v.dtype.kind in "iu"]
     assert discrete
     assert not any(
@@ -159,11 +144,11 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
     assert not any(ins.op == "astype" and ins.inputs[0] in keys for ins in planned._program.body)
     result = planned(query, return_result=True)
     assert bool(result.ok)
-    assert host(result.value).dtype == np.float32
+    assert to_host_array(result.value).dtype == np.float32
 
 
 def test_cast_back_overflow_is_checked_even_without_residual_checks(backend):
-    _, array = backend
+    array = backend.array
     query = stx.solve(
         stx.diag(array(np.array([1e-20], dtype="float32"))),
         array(np.array([1e20], dtype="float32")),
@@ -171,12 +156,13 @@ def test_cast_back_overflow_is_checked_even_without_residual_checks(backend):
     with np.errstate(over="ignore"):
         result = stx.compute(query, limits=WIDE, check=False, return_result=True)
     assert not bool(result.ok)
-    assert np.isnan(host(result.value)).all()
+    assert np.isnan(to_host_array(result.value)).all()
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 @pytest.mark.parametrize("target", ("float64", "complex128"))
 def test_jax_requires_x64_at_plan_time(target):
-    with jax.enable_x64(False), stx.use_backend("jax"):
+    with stx.use_backend("jax"):
         query = stx.solve(stx.diag(jnp.ones(3, dtype=jnp.float32)), jnp.ones(3, dtype=jnp.float32))
         with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
             stx.plan(query, limits=stx.Limits(working_dtype=target))
@@ -224,7 +210,7 @@ def test_working_dtype_separates_plan_cache_keys():
 
 
 def test_joint_queries_factors_and_sparse_coordinates(backend):
-    _, array = backend
+    array = backend.array
     a = array(np.array([[3, 1], [1, 2]], dtype="float32"))
     b = array(np.array([1, 2], dtype="float32"))
     operator = stx.dense(a, stx.positive_definite)
@@ -233,13 +219,13 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
     solve, logdet, slogdet = planned(queries, return_result=True)
     assert all(bool(result.ok) for result in (solve, logdet, slogdet))
     for value in (solve.value, logdet.value, *slogdet.value):
-        assert host(value).dtype == np.float32
-    np.testing.assert_allclose(host(logdet.value), np.log(5), rtol=1e-7)
-    np.testing.assert_allclose(host(slogdet.value[1]), np.log(5), rtol=1e-7)
+        assert to_host_array(value).dtype == np.float32
+    np.testing.assert_allclose(to_host_array(logdet.value), np.log(5), rtol=1e-7)
+    np.testing.assert_allclose(to_host_array(slogdet.value[1]), np.log(5), rtol=1e-7)
     factored = stx.factor(operator, limits=WIDE)
     result = stx.compute(stx.solve(factored, b), limits=WIDE, return_result=True)
     assert bool(result.ok)
-    np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-7)
+    np.testing.assert_allclose(to_host_array(result.value), [0, 1], atol=1e-7)
 
     values = array(np.array([2, 3, 4], dtype="float32"))
     rows = array(np.array([0, 1, 2], dtype="int32"))
@@ -248,7 +234,7 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
     planned = stx.plan(query, limits=WIDE)
     result = planned(query, return_result=True)
     assert bool(result.ok)
-    np.testing.assert_array_equal(host(result.value), [8, 6, 12])
+    np.testing.assert_array_equal(to_host_array(result.value), [8, 6, 12])
     assert all(v.dtype.kind in "iu" for v in planned._assembled.working.program.inputs[1:3])
 
 
@@ -271,9 +257,14 @@ def test_real_derivatives_with_explicit_complex_working_dtype(name):
             value, tangent = torch.func.jvp(loss, (d,), (torch.ones_like(d),))
             loss(d).backward()
             gradient = d.grad
-        assert host(value).dtype == host(tangent).dtype == host(gradient).dtype == np.float32
-        np.testing.assert_allclose(host(gradient), [1 / 2, 1 / 3], rtol=1e-7)
-        np.testing.assert_allclose(host(tangent), 5 / 6, rtol=1e-7)
+        assert (
+            to_host_array(value).dtype
+            == to_host_array(tangent).dtype
+            == to_host_array(gradient).dtype
+            == np.float32
+        )
+        np.testing.assert_allclose(to_host_array(gradient), [1 / 2, 1 / 3], rtol=1e-7)
+        np.testing.assert_allclose(to_host_array(tangent), 5 / 6, rtol=1e-7)
 
 
 def test_resource_caps_keep_public_bindings_and_derivative_limits():
@@ -290,13 +281,13 @@ def test_resource_caps_keep_public_bindings_and_derivative_limits():
 
 @pytest.mark.parametrize("complex", (False, True))
 def test_elevated_contraction_solve_and_residual(backend, complex):
-    _, array = backend
+    array = backend.array
     a, b, reference = problem(complex)
     op = stx.einsum("ij->ij", array(a))
     result = stx.compute(stx.solve(op, array(b)), limits=WIDE, return_result=True)
-    assert bool(result.ok) and host(result.value).dtype == a.dtype
-    assert host(result.diagnostics.backward_error).dtype == np.float64
-    np.testing.assert_allclose(host(result.value), reference, rtol=8e-8, atol=0.02)
+    assert bool(result.ok) and to_host_array(result.value).dtype == a.dtype
+    assert to_host_array(result.diagnostics.backward_error).dtype == np.float64
+    np.testing.assert_allclose(to_host_array(result.value), reference, rtol=8e-8, atol=0.02)
     assert float(result.diagnostics.backward_error) < 1e-14
 
 
@@ -330,13 +321,13 @@ def test_direct_relational_executable_respects_working_precision():
         assert result.diagnostics.backward_error.dtype == np.float64
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_relational_precision_boundary_checks_cast_overflow_and_jax_configuration():
     with stx.use_backend("numpy"), np.errstate(over="ignore"):
         a = stx.einsum("ij->ij", np.array([[1e-20]], dtype="f"))
         q = stx.solve(a, np.array([1e20], dtype="f"))
         result = stx.compute(q, limits=WIDE, check=False, return_result=True)
         assert result.status == stx.Status.UNRESOLVED and np.isnan(result.value).all()
-    with jax.enable_x64(False):
-        q = stx.einsum("i->i", jnp.ones(2, dtype="f"))
-        with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
-            stx.plan(q, limits=WIDE)
+    q = stx.einsum("i->i", jnp.ones(2, dtype="f"))
+    with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
+        stx.plan(q, limits=WIDE)

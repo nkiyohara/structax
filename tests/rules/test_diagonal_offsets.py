@@ -157,23 +157,23 @@ def test_offset_fallback_streams_columns():
     np.testing.assert_array_equal(result.value, np.diagonal(a, 2))
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_offset_sparse_and_selection_wide_unsigned_indices():
     # The coordinate exceeds a signed index word even though the answer has three entries.
     offset = 2**31 + 10
     rows = np.array([0, 1, 1, 2, 3], dtype=np.int32)
     cols = np.array([offset, offset + 1, offset + 1, 0, offset + 2], dtype=np.uint32)
-    with jax.enable_x64(False):
-        a = stx.sparse(np.arange(1, 6, dtype=np.float32), rows, cols, (4, offset + 3))
-        s = stx.select(cols, offset + 3)
-        for operator, expected in ((a, [1, 5, 0]), (s, [1, 1, 0])):
-            values = stx.compute(
-                (stx.diagonal(operator, offset), stx.diagonal(operator.H, -offset)),
-                limits=NO_FORM,
-                return_result=True,
-            )
-            for answer in values:
-                assert answer.ok
-                np.testing.assert_array_equal(answer.value, expected)
+    a = stx.sparse(np.arange(1, 6, dtype=np.float32), rows, cols, (4, offset + 3))
+    s = stx.select(cols, offset + 3)
+    for operator, expected in ((a, [1, 5, 0]), (s, [1, 1, 0])):
+        values = stx.compute(
+            (stx.diagonal(operator, offset), stx.diagonal(operator.H, -offset)),
+            limits=NO_FORM,
+            return_result=True,
+        )
+        for answer in values:
+            assert answer.ok
+            np.testing.assert_array_equal(answer.value, expected)
 
 
 def test_offset_kronecker_on_a_large_grid():

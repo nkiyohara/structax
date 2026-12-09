@@ -1,4 +1,4 @@
-"""Phase 1, slice 2b: samples and estimators, with randomness only from keys.
+"""Samples and estimators, with randomness only from keys.
 
 An estimate is checked against the exact value within a few of its own standard errors,
 so these tests hold for any correct estimator, not for one sequence of draws.
@@ -10,8 +10,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(5)
 
@@ -182,13 +180,6 @@ def test_torch_sample_and_estimate_from_an_integer_key():
     assert within(t, float(torch.trace(a)))
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_graph_probing_uses_public_operator_product():
     matrix = np.array([[4.0, -1.0, 0.0], [-1.0, 3.0, -1.0], [0.0, -1.0, 2.0]])
     rows, columns = np.nonzero(matrix)

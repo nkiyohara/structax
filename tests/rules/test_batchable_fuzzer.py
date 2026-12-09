@@ -9,7 +9,6 @@ from dataclasses import fields
 from functools import reduce
 from operator import matmul
 
-import jax
 import numpy as np
 import pytest
 
@@ -75,7 +74,7 @@ def backend(request):
         def convert(x):
             return np.asarray(x, dtype=np.float64)
 
-    with jax.enable_x64(), use_backend(name):
+    with use_backend(name):
         yield convert
 
 

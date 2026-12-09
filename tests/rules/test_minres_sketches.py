@@ -13,8 +13,6 @@ from structax import kernels
 from structax.ir.trace import variation
 from structax.planner.structure import separate_inputs
 
-jax.config.update("jax_enable_x64", True)
-
 
 def matrix(n=8, complex=False):
     rng = np.random.default_rng(81)

@@ -10,12 +10,6 @@ from scipy.linalg import expm, solve_continuous_lyapunov
 import structax as stx
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def test_ou_zero_tiny_and_irregular_intervals():
     dt = np.array([0.0, 1e-20, 1e-10, 0.13, 0.7, 2.0])
     with stx.use_backend("numpy"):
@@ -165,7 +159,7 @@ def test_high_precision_covariance_integral():
 def test_checked_inputs_before_exponential(backend, scaling):
     if backend == "torch":
         pytest.importorskip("torch")
-    from support.arrays import host, native
+    from support.arrays import to_backend_array, to_host_array
 
     def run(a, q, t):
         return stx.van_loan_step(a, q, t, scaling=scaling, return_result=True)
@@ -173,19 +167,25 @@ def test_checked_inputs_before_exponential(backend, scaling):
     if backend == "jax":
         run = jax.jit(run)
     with stx.use_backend(backend):
-        a, intervals = native((-100 * np.eye(2), np.array([0.0, 0.2, -0.5, np.inf])), backend)
+        a, intervals = to_backend_array(
+            (-100 * np.eye(2), np.array([0.0, 0.2, -0.5, np.inf])), backend
+        )
         for q, expected in (
             (np.eye(2), [0, 0, stx.Status.VIOLATED, stx.Status.UNRESOLVED]),
             (np.array([[1.0, 0.9], [-0.9, 1.0]]), [3, 3, 3, 2]),
             (np.array([[1.0, 2.0], [2.0, 1.0]]), [3, 3, 3, 2]),
             (np.diag([1.0, np.nan]), [2, 2, 2, 2]),
         ):
-            result = run(a, native(q, backend), intervals)
-            np.testing.assert_array_equal(host(result.status), expected)
+            result = run(a, to_backend_array(q, backend), intervals)
+            np.testing.assert_array_equal(to_host_array(result.status), expected)
             for values in result.value:
-                assert np.isnan(host(values)[np.asarray(expected) != 0]).all()
-        bad = run(native(np.diag([np.inf, -1.0]), backend), native(np.eye(2), backend), intervals)
-        np.testing.assert_array_equal(host(bad.status), np.full(4, stx.Status.UNRESOLVED))
+                assert np.isnan(to_host_array(values)[np.asarray(expected) != 0]).all()
+        bad = run(
+            to_backend_array(np.diag([np.inf, -1.0]), backend),
+            to_backend_array(np.eye(2), backend),
+            intervals,
+        )
+        np.testing.assert_array_equal(to_host_array(bad.status), np.full(4, stx.Status.UNRESOLVED))
 
 
 def test_negative_python_interval_before_float32_rounding():

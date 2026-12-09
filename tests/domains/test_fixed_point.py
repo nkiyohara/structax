@@ -4,11 +4,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.implicit import fixed_point
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.fixture(params=["jax", "torch"])
@@ -19,10 +18,6 @@ def arrays(request):
             yield torch, lambda x: torch.tensor(x, dtype=torch.float64)
     else:
         yield jnp, lambda x: jnp.asarray(x, dtype=jnp.float64)
-
-
-def _numpy(x):
-    return x.detach().numpy() if hasattr(x, "detach") else np.asarray(x)
 
 
 @pytest.mark.parametrize("complex_state", [False, True])
@@ -54,7 +49,7 @@ def test_anderson_accelerates_contraction(arrays, complex_state):
         answer = jax.jit(solve)(target)
         value, tangent = jax.jit(lambda p: jax.jvp(lambda p: solve(p).value, (p,), (seed,)))(target)
         gradient = jax.jit(lambda p: jax.vjp(lambda p: solve(p).value, p)[1](cotangent)[0])(target)
-        adjoint = (np.eye(2) - _numpy(matrix)).T
+        adjoint = (np.eye(2) - to_host_array(matrix)).T
         mapped = jax.jit(jax.vmap(solve))(jnp.stack((target, 2 * target)))
         assert mapped.ok
     else:
@@ -62,18 +57,20 @@ def test_anderson_accelerates_contraction(arrays, complex_state):
         answer = solve(target)
         value, tangent = xp.func.jvp(lambda p: solve(p).value, (target,), (seed,))
         gradient = xp.autograd.grad(answer.value, target, cotangent)[0]
-        adjoint = (np.eye(2) - _numpy(matrix)).conj().T
+        adjoint = (np.eye(2) - to_host_array(matrix)).conj().T
     plain = solve(target, history_size=0)
     assert answer.ok and not plain.ok
     assert answer.diagnostics.origin == "fixed_point"
     assert answer.diagnostics.iterations < plain.diagnostics.iterations
-    expected = np.linalg.solve(np.eye(2) - _numpy(matrix), _numpy(target))
-    np.testing.assert_allclose(_numpy(value), expected, atol=2e-9)
+    expected = np.linalg.solve(np.eye(2) - to_host_array(matrix), to_host_array(target))
+    np.testing.assert_allclose(to_host_array(value), expected, atol=2e-9)
     np.testing.assert_allclose(
-        _numpy(tangent), np.linalg.solve(np.eye(2) - _numpy(matrix), _numpy(seed)), atol=1e-11
+        to_host_array(tangent),
+        np.linalg.solve(np.eye(2) - to_host_array(matrix), to_host_array(seed)),
+        atol=1e-11,
     )
     np.testing.assert_allclose(
-        _numpy(gradient), np.linalg.solve(adjoint, _numpy(cotangent)), atol=1e-11
+        to_host_array(gradient), np.linalg.solve(adjoint, to_host_array(cotangent)), atol=1e-11
     )
 
 
@@ -101,10 +98,10 @@ def test_tree_nonlinear_fixed_point(arrays):
     assert answer.ok
     derivative = 1 / (1 - 0.7 / np.cosh(0.4) ** 2)
     for value in jax.tree.leaves(answer.value):
-        np.testing.assert_allclose(_numpy(value), 0.4, atol=1e-11)
+        np.testing.assert_allclose(to_host_array(value), 0.4, atol=1e-11)
     for value in jax.tree.leaves(tangent):
-        np.testing.assert_allclose(_numpy(value), derivative, atol=1e-11)
-    np.testing.assert_allclose(_numpy(gradient), 4 * derivative, atol=1e-11)
+        np.testing.assert_allclose(to_host_array(value), derivative, atol=1e-11)
+    np.testing.assert_allclose(to_host_array(gradient), 4 * derivative, atol=1e-11)
 
 
 def test_nonholomorphic_fixed_point(arrays):
@@ -121,8 +118,8 @@ def test_nonholomorphic_fixed_point(arrays):
         value, tangent = jax.jit(lambda p: jax.jvp(solve, (p,), (seed,)))(target)
     else:
         value, tangent = xp.func.jvp(solve, (target,), (seed,))
-    np.testing.assert_allclose(_numpy(value), 1 / 0.8 + 2j / 1.2, atol=1e-11)
-    np.testing.assert_allclose(_numpy(tangent), 0.3 / 0.8 - 0.4j / 1.2, atol=1e-11)
+    np.testing.assert_allclose(to_host_array(value), 1 / 0.8 + 2j / 1.2, atol=1e-11)
+    np.testing.assert_allclose(to_host_array(tangent), 0.3 / 0.8 - 0.4j / 1.2, atol=1e-11)
 
 
 @pytest.mark.parametrize("nonfinite", [False, True])
@@ -152,7 +149,7 @@ def test_fixed_point_failure_derivatives(arrays, nonfinite):
         assert not answer.diagnostics.residual_norm.requires_grad
     assert answer.status == (stx.Status.UNRESOLVED if nonfinite else stx.Status.NOT_CONVERGED)
     for value in (answer.value, tangent, gradient):
-        assert np.isnan(_numpy(value)).all()
+        assert np.isnan(to_host_array(value)).all()
 
 
 def test_fixed_point_batch(arrays):
@@ -169,7 +166,7 @@ def test_fixed_point_batch(arrays):
         return_result=True,
     )
     assert result.ok and result.status.shape == (3,)
-    np.testing.assert_allclose(_numpy(result.value), 5 * _numpy(p), atol=1e-10)
+    np.testing.assert_allclose(to_host_array(result.value), 5 * to_host_array(p), atol=1e-10)
 
 
 def test_fixed_point_matrix_free_derivatives(arrays):
@@ -190,8 +187,8 @@ def test_fixed_point_matrix_free_derivatives(arrays):
         value, tangent = jax.jit(lambda p: jax.jvp(solve, (p,), (jnp.ones_like(p),)))(p)
     else:
         value, tangent = xp.func.jvp(solve, (p,), (xp.ones_like(p),))
-    np.testing.assert_allclose(_numpy(value), _numpy(p) / 0.6)
-    np.testing.assert_allclose(_numpy(tangent), 1 / 0.6)
+    np.testing.assert_allclose(to_host_array(value), to_host_array(p) / 0.6)
+    np.testing.assert_allclose(to_host_array(tangent), 1 / 0.6)
 
 
 @pytest.mark.parametrize(
@@ -228,7 +225,7 @@ def test_anderson_single_precision_collinear_history(backend, complex_state):
         return_result=True,
     )
     assert result.ok
-    np.testing.assert_allclose(_numpy(result.value), 10.0, atol=1e-4)
+    np.testing.assert_allclose(to_host_array(result.value), 10.0, atol=1e-4)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -247,7 +244,7 @@ def test_anderson_scaled_histories(backend, scale):
         return_result=True,
     )
     assert result.ok
-    np.testing.assert_allclose(_numpy(result.value) / scale, 10.0, atol=1e-9)
+    np.testing.assert_allclose(to_host_array(result.value) / scale, 10.0, atol=1e-9)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -269,8 +266,8 @@ def test_fixed_point_preserves_state_precision(backend):
 
     value, tangent = jvp(solve, (parameter,), (ones(parameter),))
     assert value.dtype == initial.dtype and tangent.dtype == initial.dtype
-    np.testing.assert_allclose(_numpy(value), 2.0, atol=2e-6)
-    np.testing.assert_allclose(_numpy(tangent), 2.0, atol=2e-6)
+    np.testing.assert_allclose(to_host_array(value), 2.0, atol=2e-6)
+    np.testing.assert_allclose(to_host_array(tangent), 2.0, atol=2e-6)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])

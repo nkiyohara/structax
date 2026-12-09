@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.arrays import host, native
+from support.arrays import assert_close, to_backend_array, to_host_array
 from support.cases import representative_cases
 from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_array
 
@@ -26,12 +26,6 @@ ORIENTATIONS = (
     (lambda a: a.H, lambda a: a.conj().T),
     (lambda a: a.conj(), lambda a: a.conj()),
 )
-
-
-@pytest.fixture
-def double_precision():
-    with jax.enable_x64():
-        yield
 
 
 @pytest.fixture(autouse=False)
@@ -57,12 +51,7 @@ def plan(q):
     return stx.plan(q, limits=LIMITS, rules=RULES)
 
 
-def close(got, want):
-    np.testing.assert_allclose(got, want, rtol=2e-11, atol=2e-11)
-
-
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)])
 @pytest.mark.parametrize(
@@ -83,25 +72,23 @@ def test_actions(constructor, data, levels, dtype, nonuniform, general):
         op, dense = orient(a), ref_orient(matrix)
         answers = compute((stx.apply(op, rhs), stx.diagonal(op), stx.trace(op)))
         assert all(ans.ok for ans in answers)
-        close(answers[0].value, dense @ rhs)
-        close(op.matvec(rhs[:, 0]), dense @ rhs[:, 0])
-        close(answers[1].value, np.diag(dense))
-        close(answers[2].value, np.trace(dense))
+        assert_close(answers[0].value, dense @ rhs, rtol=2e-11, atol=2e-11)
+        assert_close(op.matvec(rhs[:, 0]), dense @ rhs[:, 0], rtol=2e-11, atol=2e-11)
+        assert_close(answers[1].value, np.diag(dense), rtol=2e-11, atol=2e-11)
+        assert_close(answers[2].value, np.trace(dense), rtol=2e-11, atol=2e-11)
         assert op.norm_bound() >= np.linalg.norm(dense, ord=2) * (1 - 1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)])
 def test_operators_are_pytrees(constructor, data):
     args, matrix = data(1, np.float64)
     a = constructor(*args)
     rhs = jnp.arange(len(matrix), dtype=matrix.dtype)
-    close(jax.jit(lambda op, x: op.matvec(x))(a, rhs), matrix @ rhs)
+    assert_close(jax.jit(lambda op, x: op.matvec(x))(a, rhs), matrix @ rhs, rtol=2e-11, atol=2e-11)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("nonuniform", [False, True])
 def test_cholesky_solve_det_and_samples(nonuniform):
@@ -121,26 +108,27 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     assert {stx.hermitian, stx.positive_definite} <= {prop for _, prop in planned.verified}
     solve, logdet, slogdet, sample, inverse_sample = planned(q, return_result=True)
     assert all(np.all(x.ok) for x in (solve, logdet, slogdet, sample, inverse_sample))
-    close(solve.value, np.linalg.solve(matrix, rhs))
+    assert_close(solve.value, np.linalg.solve(matrix, rhs), rtol=2e-11, atol=2e-11)
     assert np.all(solve.diagnostics.backward_error < 1e-13)
-    close(logdet.value, np.linalg.slogdet(matrix)[1])
-    close(slogdet.value, np.linalg.slogdet(matrix))
+    assert_close(logdet.value, np.linalg.slogdet(matrix)[1], rtol=2e-11, atol=2e-11)
+    assert_close(slogdet.value, np.linalg.slogdet(matrix), rtol=2e-11, atol=2e-11)
 
     factored = stx.factor(a, serve=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES)
     (root,) = stx.rules.shapes.root.parts(factored.factorization)
     assert isinstance(root, HODLRFactor)
     root_matrix = root.matvec(np.eye(len(matrix), dtype=matrix.dtype))
-    close(root_matrix @ root_matrix.conj().T, matrix)
+    assert_close(root_matrix @ root_matrix.conj().T, matrix, rtol=2e-11, atol=2e-11)
     normal = kernels.normal(key, shape=(len(matrix), 3), dtype=matrix.dtype)
-    close(sample.value, root_matrix @ normal)
-    close(inverse_sample.value, np.linalg.solve(root_matrix.conj().T, normal))
+    assert_close(sample.value, root_matrix @ normal, rtol=2e-11, atol=2e-11)
+    assert_close(
+        inverse_sample.value, np.linalg.solve(root_matrix.conj().T, normal), rtol=2e-11, atol=2e-11
+    )
     transposed = compute(stx.solve(a.T, rhs))
     assert transposed.ok
-    close(transposed.value, np.linalg.solve(matrix.T, rhs))
+    assert_close(transposed.value, np.linalg.solve(matrix.T, rhs), rtol=2e-11, atol=2e-11)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("general", [False, True])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
@@ -153,10 +141,10 @@ def test_ulv_solve_and_det(general, dtype):
     assert "hss_ulv" in planned.explain()
     solve, slogdet, logabsdet = planned(q, return_result=True)
     assert all(np.all(result.ok) for result in (solve, slogdet, logabsdet))
-    close(solve.value, np.linalg.solve(matrix, rhs))
+    assert_close(solve.value, np.linalg.solve(matrix, rhs), rtol=2e-11, atol=2e-11)
     assert np.all(solve.diagnostics.backward_error < 1e-13)
-    close(slogdet.value, np.linalg.slogdet(matrix))
-    close(logabsdet.value, np.linalg.slogdet(matrix)[1])
+    assert_close(slogdet.value, np.linalg.slogdet(matrix), rtol=2e-11, atol=2e-11)
+    assert_close(logabsdet.value, np.linalg.slogdet(matrix)[1], rtol=2e-11, atol=2e-11)
 
     factored = stx.factor(a, serve=(stx.solve, stx.slogdet), limits=LIMITS, rules=RULES)
     assert isinstance(factored.factorization, HSSULV)
@@ -164,11 +152,10 @@ def test_ulv_solve_and_det(general, dtype):
         op, dense = orient(factored.factorization), ref_orient(matrix)
         solve, determinant = compute((stx.solve(op, rhs), stx.slogdet(op)))
         assert np.all(solve.ok) and determinant.ok
-        close(solve.value, np.linalg.solve(dense, rhs))
-        close(determinant.value, np.linalg.slogdet(dense))
+        assert_close(solve.value, np.linalg.solve(dense, rhs), rtol=2e-11, atol=2e-11)
+        assert_close(determinant.value, np.linalg.slogdet(dense), rtol=2e-11, atol=2e-11)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 def test_failed_factors():
     block = np.eye(2)
@@ -196,7 +183,6 @@ def test_failed_factors():
     assert logdet.status == stx.Status.VIOLATED and np.isnan(logdet.value)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
     block = np.array([[0, 1j], [1, 0]])
@@ -213,11 +199,10 @@ def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
     b = np.arange(4.0) + 1j
     solve, determinant = compute((stx.solve(a, b), stx.slogdet(a)))
     assert solve.ok and determinant.ok
-    close(solve.value, np.linalg.solve(ref, b))
-    close(determinant.value, np.linalg.slogdet(ref))
+    assert_close(solve.value, np.linalg.solve(ref, b), rtol=2e-11, atol=2e-11)
+    assert_close(determinant.value, np.linalg.slogdet(ref), rtol=2e-11, atol=2e-11)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 def test_uncompressed_ulv_root_respects_form_limit():
     block = np.array([[2.0]])
@@ -228,11 +213,10 @@ def test_uncompressed_ulv_root_respects_form_limit():
         plan(q)
     result = stx.compute(q, rules=RULES, limits=stx.Limits(form=4), return_result=True)
     assert result.ok
-    close(result.value, np.full(2, 1 / 3))
+    assert_close(result.value, np.full(2, 1 / 3), rtol=2e-11, atol=2e-11)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 def test_jax_derivatives(kind):
@@ -274,14 +258,18 @@ def test_jax_derivatives(kind):
     expected, expected_tangent = jax.jvp(reference, (u,), (direction,))
     for row in (value, jax.jit(structured)(u)):
         for actual, wanted in zip(row, expected, strict=True):
-            close(actual, wanted)
+            assert_close(actual, wanted, rtol=2e-11, atol=2e-11)
     for actual, wanted in zip(tangent, expected_tangent, strict=True):
-        close(actual, wanted)
-    close(jax.grad(lambda x: scalar(structured, x))(u), jax.grad(lambda x: scalar(reference, x))(u))
+        assert_close(actual, wanted, rtol=2e-11, atol=2e-11)
+    assert_close(
+        jax.grad(lambda x: scalar(structured, x))(u),
+        jax.grad(lambda x: scalar(reference, x))(u),
+        rtol=2e-11,
+        atol=2e-11,
+    )
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)])
 def test_structured_cost(constructor, data):
@@ -297,7 +285,6 @@ def test_structured_cost(constructor, data):
     assert all(max(prod(x.shape) for x in ins.outputs) < n**2 for ins in kernels_in_plan)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 def test_uniform_hodlr_action_batches_each_level():
     levels = 4
@@ -308,7 +295,6 @@ def test_uniform_hodlr_action_batches_each_level():
     assert any(len(ins.outputs[0].shape) == 3 for ins in products)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
@@ -325,9 +311,13 @@ def test_torch_cpu():
         q = (stx.apply(a, rhs), stx.solve(a, rhs), stx.slogdet(a))
         apply, solve, det = compute(q)
         assert bool(torch.all(apply.ok)) and bool(torch.all(solve.ok)) and bool(det.ok)
-        close(apply.value.numpy(), matrix @ rhs.numpy())
-        close(solve.value.numpy(), np.linalg.solve(matrix, rhs.numpy()))
-        close(tuple(x.numpy() for x in det.value), np.linalg.slogdet(matrix))
+        assert_close(apply.value.numpy(), matrix @ rhs.numpy(), rtol=2e-11, atol=2e-11)
+        assert_close(
+            solve.value.numpy(), np.linalg.solve(matrix, rhs.numpy()), rtol=2e-11, atol=2e-11
+        )
+        assert_close(
+            tuple(x.numpy() for x in det.value), np.linalg.slogdet(matrix), rtol=2e-11, atol=2e-11
+        )
 
 
 @pytest.fixture(autouse=False)
@@ -338,8 +328,6 @@ def hierarchical_backends():
         except (ImportError, stx.Unsupported):
             continue
         register_hierarchical(backend, canonical_dtype)
-    with jax.enable_x64():
-        yield
 
 
 def _hierarchical_compute(query):
@@ -400,16 +388,16 @@ def test_general_hss_selected(general, backend):
     args, dense = make_hss(3, np.complex128, general=general, nonuniform=general)
     if backend == "torch":
         pytest.importorskip("torch")
-    op = hss(*native(args, backend))
+    op = hss(*to_backend_array(args, backend))
     q = (
-        stx.solve(op, native(np.ones(len(dense), dtype=complex), backend)),
+        stx.solve(op, to_backend_array(np.ones(len(dense), dtype=complex), backend)),
         stx.slogdet(op),
         stx.diagonal(stx.inv(op)),
         stx.trace(stx.inv(op)),
     )
     with stx.use_backend(backend):
         results = _hierarchical_compute(q)
-    assert all(np.all(host(x.ok)) for x in results)
+    assert all(np.all(to_host_array(x.ok)) for x in results)
     inverse = np.linalg.inv(dense)
     for result, expected in zip(
         results,
@@ -422,9 +410,9 @@ def test_general_hss_selected(general, backend):
         strict=True,
     ):
         value = (
-            tuple(host(x) for x in result.value)
+            tuple(to_host_array(x) for x in result.value)
             if isinstance(result.value, tuple)
-            else host(result.value)
+            else to_host_array(result.value)
         )
         np.testing.assert_allclose(value, expected, atol=1e-10)
 
@@ -497,10 +485,10 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
         pytest.importorskip("torch")
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
     args, dense = data(1, dtype)
-    key = jax.random.key(42) if backend == "jax" else native(np.array(42), backend)
+    key = jax.random.key(42) if backend == "jax" else to_backend_array(np.array(42), backend)
     with stx.use_backend(backend):
-        op = stx.assume(builder(*native(args, backend)), stx.positive_definite)
-        rhs = native(np.ones(len(dense), dtype=dtype), backend)
+        op = stx.assume(builder(*to_backend_array(args, backend)), stx.positive_definite)
+        rhs = to_backend_array(np.ones(len(dense), dtype=dtype), backend)
         q = (
             stx.solve(op, rhs),
             stx.logdet(op),
@@ -512,11 +500,11 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
         text = planned.explain()
         assert "column_loop" not in text
         results = planned(q, return_result=True)
-        assert all(np.all(host(x.ok)) for x in results)
+        assert all(np.all(to_host_array(x.ok)) for x in results)
         inverse = np.linalg.inv(dense)
-        np.testing.assert_allclose(host(results[2].value), np.diag(inverse), atol=1e-10)
+        np.testing.assert_allclose(to_host_array(results[2].value), np.diag(inverse), atol=1e-10)
         for result, covariance in ((results[3], dense), (results[4], inverse)):
-            samples = host(result.value)
+            samples = to_host_array(result.value)
             np.testing.assert_allclose(
                 samples @ samples.conj().T / samples.shape[1],
                 covariance,
@@ -536,17 +524,17 @@ def test_selected_derivative(kind, backend, complex_values):
     else:
         xp = pytest.importorskip("torch")
     with stx.use_backend(backend):
-        d = native(np.array([[3.0, 0.2], [0.2, 2.0]]), backend)
-        v = native(np.array([[0.1], [0.3]]) + (0.07j if complex_values else 0), backend)
-        u = native(np.array([[0.2], [-0.1]]) + (0.04j if complex_values else 0), backend)
+        d = to_backend_array(np.array([[3.0, 0.2], [0.2, 2.0]]), backend)
+        v = to_backend_array(np.array([[0.1], [0.3]]) + (0.07j if complex_values else 0), backend)
+        u = to_backend_array(np.array([[0.2], [-0.1]]) + (0.04j if complex_values else 0), backend)
         if complex_values:
-            d = native(np.array([[3.0, 0.2], [0.2, 2.0]], dtype=complex), backend)
+            d = to_backend_array(np.array([[3.0, 0.2], [0.2, 2.0]], dtype=complex), backend)
 
         def function(u):
             if kind == "hodlr":
                 op = hodlr((d, d), (((u, v),),), stx.positive_definite)
             else:
-                op = hss((d, d), (u, v), None, ((native(np.ones((1, 1)), backend),),))
+                op = hss((d, d), (u, v), None, ((to_backend_array(np.ones((1, 1)), backend),),))
                 if kind == "hss":
                     op = stx.assume(op, stx.positive_definite)
             return _hierarchical_compute(stx.diagonal(stx.inv(op))).value.real.sum()
@@ -572,7 +560,7 @@ def test_selected_derivative(kind, backend, complex_values):
             u.requires_grad_()
             actual = xp.autograd.grad(function(u), u)[0]
             expected = xp.autograd.grad(reference(u), u)[0]
-            np.testing.assert_allclose(host(actual), host(expected), atol=1e-9)
+            np.testing.assert_allclose(to_host_array(actual), to_host_array(expected), atol=1e-9)
 
 
 @pytest.mark.usefixtures("hierarchical_backends")
@@ -581,16 +569,16 @@ def test_hss_false_pd_promise(backend):
     if backend == "torch":
         pytest.importorskip("torch")
     with stx.use_backend(backend):
-        d = native(-np.eye(3), backend)
-        u = native(np.ones((3, 1)), backend)
-        b = native(np.zeros((1, 1)), backend)
+        d = to_backend_array(-np.eye(3), backend)
+        u = to_backend_array(np.ones((3, 1)), backend)
+        b = to_backend_array(np.zeros((1, 1)), backend)
         op = stx.assume(hss((d, d), (u, u), None, ((b,),)), stx.positive_definite)
-        key = jax.random.key(0) if backend == "jax" else native(np.array(0), backend)
+        key = jax.random.key(0) if backend == "jax" else to_backend_array(np.array(0), backend)
         for result in _hierarchical_compute(
             (stx.logdet(op), stx.diagonal(stx.inv(op)), stx.sample(op, key))
         ):
-            assert int(host(result.status)) in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
-            assert np.isnan(host(result.value)).all()
+            assert int(to_host_array(result.status)) in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(to_host_array(result.value)).all()
 
 
 @pytest.mark.slow
@@ -611,8 +599,8 @@ def test_matrix_free_compression_determinism(kind, backend):
     )
     builder = hodlr_compress if kind == "hodlr" else hss_compress
     with stx.use_backend(backend):
-        matrix = native(dense, backend)
-        key = jax.random.key(9) if backend == "jax" else native(np.array(9), backend)
+        matrix = to_backend_array(dense, backend)
+        key = jax.random.key(9) if backend == "jax" else to_backend_array(np.array(9), backend)
         calls = []
 
         def action(x):
@@ -623,9 +611,11 @@ def test_matrix_free_compression_determinism(kind, backend):
         op = stx.linear(action, (n, n), np.complex128, stx.hermitian, adjoint=action)
         first = builder(op, splits=(6, 6, 6), rank=2, key=key, oversampling=2)
         second = builder(op, splits=(6, 6, 6), rank=2, key=key, oversampling=2)
-        identity = native(np.eye(n, dtype=complex), backend)
-        np.testing.assert_allclose(host(first.matvec(identity)), dense, atol=1e-10)
-        np.testing.assert_array_equal(host(first.matvec(identity)), host(second.matvec(identity)))
+        identity = to_backend_array(np.eye(n, dtype=complex), backend)
+        np.testing.assert_allclose(to_host_array(first.matvec(identity)), dense, atol=1e-10)
+        np.testing.assert_array_equal(
+            to_host_array(first.matvec(identity)), to_host_array(second.matvec(identity))
+        )
         assert calls
 
 
@@ -761,7 +751,6 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
         np.testing.assert_allclose(slogdet.value, (phase, magnitude), rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize(
     *representative_cases(
@@ -780,7 +769,6 @@ def test_actions_smoke(constructor, data, levels, dtype, nonuniform, general):
     test_actions(constructor, data, levels, dtype, nonuniform, general)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize(
     *representative_cases(("dtype", [np.float64, np.complex128]), ("general", [False, True]))
@@ -860,21 +848,18 @@ def test_matrix_free_compression_determinism_smoke(kind, backend):
     test_matrix_free_compression_determinism(kind, backend)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize(*representative_cases(("nonuniform", [False, True])))
 def test_cholesky_solve_det_and_samples_smoke(nonuniform):
     test_cholesky_solve_det_and_samples(nonuniform)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize(*representative_cases(("kind", ["hodlr", "hss"]), count=None))
 def test_jax_derivatives_smoke(kind):
     test_jax_derivatives(kind)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.usefixtures("solvable_shapes")
 @pytest.mark.parametrize(
     *representative_cases(("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)]))

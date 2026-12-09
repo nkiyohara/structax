@@ -26,18 +26,6 @@ from structax.methods import (
 )
 from structax.queries import lstsq
 
-jax.config.update("jax_enable_x64", True)
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    convert = {"numpy": np.asarray, "jax": jnp.asarray}.get(name)
-    if convert is None:
-        convert = pytest.importorskip("torch").as_tensor
-    with stx.use_backend(name):
-        yield name, convert
-
 
 def system(complex_values=False):
     a = np.array(
@@ -68,7 +56,7 @@ def query(a, b, m):
 )
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_warm_start_and_exact_early_exit(backend, kind, complex_values):
-    _, convert = backend
+    convert = backend.array
     a, b = system(complex_values)
     expected = np.linalg.solve(a, b)
     a, b, x = map(convert, (a, b, expected))
@@ -86,7 +74,7 @@ def test_warm_start_and_exact_early_exit(backend, kind, complex_values):
 @pytest.mark.parametrize("kind", [BiCGSTAB, FlexibleGMRES, BlockGMRES])
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_nonsymmetric_and_preconditioned(backend, kind, complex_values):
-    _, convert = backend
+    convert = backend.array
     a, b = system(complex_values)
     a[0, 2] = 2 + (1j if complex_values else 0)
     p = np.diag(np.diag(a))
@@ -100,7 +88,7 @@ def test_nonsymmetric_and_preconditioned(backend, kind, complex_values):
 @pytest.mark.parametrize("kind", [BlockCG, BlockGMRES])
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_block_shared_space_and_dependent_columns(backend, kind, complex_values):
-    _, convert = backend
+    convert = backend.array
     a, b = system(complex_values)
     rhs = np.stack((b, b[::-1], 2 * b, np.zeros(4)), axis=1)
     m = replace(method(kind), max_iterations=2)
@@ -116,7 +104,7 @@ def test_block_shared_space_and_dependent_columns(backend, kind, complex_values)
     "kind", [CG, MINRES, GMRES, BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES]
 )
 def test_per_column_iteration_limit_and_nan(backend, kind):
-    _, convert = backend
+    convert = backend.array
     a, b = system()
     rhs = np.stack((np.zeros(4), b), axis=1)
     m = replace(method(kind), max_iterations=0, x0=convert(np.zeros_like(rhs)))
@@ -128,7 +116,7 @@ def test_per_column_iteration_limit_and_nan(backend, kind):
 
 @pytest.mark.parametrize("bounds", [(0.0, 2.0), (-1.0, 2.0), (3.0, 2.0), (1.0, np.inf)])
 def test_chebyshev_invalid_runtime_bounds(backend, bounds):
-    _, convert = backend
+    convert = backend.array
     a, b = system()
     m = Chebyshev(
         preconditioner=None, bounds=(convert(np.asarray(bounds[0])), convert(np.asarray(bounds[1])))
@@ -139,7 +127,7 @@ def test_chebyshev_invalid_runtime_bounds(backend, bounds):
 
 
 def test_bicgstab_breakdown(backend):
-    _, convert = backend
+    convert = backend.array
     a = convert(np.array([[0.0, -1.0], [1.0, 0.0]]))
     answer = stx.compute(
         stx.solve(
@@ -153,7 +141,7 @@ def test_bicgstab_breakdown(backend):
 
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_right_preconditioned_lsmr(backend, complex_values):
-    _, convert = backend
+    convert = backend.array
     a, b = system(complex_values)
     a = np.concatenate((a, np.ones((2, 4), dtype=a.dtype)), axis=0)
     b = np.r_[b, 0.4, -0.7].astype(a.dtype)
@@ -203,7 +191,7 @@ def test_torch_autograd(kind):
 
 
 def test_shifted_nonsymmetric_shared_basis(backend):
-    name, convert = backend
+    name, convert = backend.name, backend.array
     a, b = system()
     a[0, 2] = 2.0
     # An expensive rectangular factorization makes basis sharing the cheapest plan.
@@ -224,7 +212,7 @@ def test_shifted_nonsymmetric_shared_basis(backend):
 
 @pytest.mark.parametrize("solver", ["flexible_cg", "flexible_gmres"])
 def test_nonlinear_preconditioner_kernel(backend, solver):
-    name, convert = backend
+    name, convert = backend.name, backend.array
     a, b = map(convert, system())
     impl = by_name(name)
     ok = impl.kernels["constant"](value=0, dtype=np.int32)
@@ -267,7 +255,7 @@ def test_new_rules_cite_declared_theorems():
 
 @pytest.mark.parametrize("kind", [CG, MINRES, GMRES, LSMR, BiCGSTAB, Chebyshev])
 def test_nontrivial_close_start_reduces_iterations(backend, kind):
-    _, convert = backend
+    convert = backend.array
     a, b = system()
     expected = np.linalg.solve(a, b)
     _, vectors = np.linalg.eigh(a)
@@ -285,7 +273,7 @@ def test_nontrivial_close_start_reduces_iterations(backend, kind):
 def test_backend_and_kernel_warm_start_entry_points(backend, name):
     from structax import kernels
 
-    backend_name, convert = backend
+    backend_name, convert = backend.name, backend.array
     a, b = map(convert, system())
     initial = convert(np.linalg.solve(*system()))
     options = dict(rtol=1e-10, atol=0.0, max_iterations=20, x0=initial)
@@ -310,7 +298,7 @@ def test_backend_and_kernel_warm_start_entry_points(backend, name):
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", [BlockCG, BlockGMRES])
 def test_block_nonfinite_column_isolation(backend, kind):
-    _, convert = backend
+    convert = backend.array
     a, b = system()
     rhs = np.stack((b, np.full_like(b, np.nan), b[::-1]), axis=1)
     result = stx.compute(query(convert(a), convert(rhs), method(kind)), return_result=True)
@@ -330,7 +318,7 @@ def test_chebyshev_runtime_bounds_reuse_one_jit_plan():
 
 
 def test_block_gmres_handles_zero_first_projection(backend):
-    _, convert = backend
+    convert = backend.array
     a = np.array([[0.0, -1.0], [1.0, 0.0]])
     rhs = np.array([[1.0, 2.0], [0.0, 0.0]])
     answer = stx.compute(
@@ -346,7 +334,7 @@ def test_block_gmres_handles_zero_first_projection(backend):
 
 
 def test_chebyshev_matches_exact_degree_two_polynomial(backend):
-    name, convert = backend
+    name, convert = backend.name, backend.array
     impl = by_name(name)
     a, b = convert(np.diag([1.0, 4.0, 7.0])), convert(np.ones(3))
     ok = impl.kernels["constant"](value=0, dtype=np.int32)

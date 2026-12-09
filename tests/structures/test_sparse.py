@@ -1,4 +1,4 @@
-"""Slice 3s-4: a sparse matrix stored by coordinates.
+"""A sparse matrix stored by coordinates.
 
 References are formed densely here, by adding each value at its coordinates, so that
 duplicates add as they do in the operator.
@@ -10,8 +10,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(41)
 
@@ -121,20 +119,18 @@ def test_rectangular_diagonal_adds_repeats_in_each_orientation(backend, shape):
         np.testing.assert_array_equal(answer.value, target)
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_sparse_diagonal_compares_wide_unsigned_and_signed_coordinates(backend):
     array = jnp.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
-    with jax.enable_x64(False):
-        small = array(np.array([1, 1], dtype=np.int16))
-        large = array(np.array([1, 2**31 + 1], dtype=np.uint32))
-        entries = array(np.array([3, 4], dtype=np.int32))
-        for rows, cols, shape in ((small, large, (2, 2**32)), (large, small, (2**32, 2))):
-            operator = stx.sparse(entries, rows, cols, shape)
-            answer = stx.compute(
-                stx.diagonal(operator), limits=stx.Limits(form=0), return_result=True
-            )
-            assert answer.ok
-            np.testing.assert_array_equal(answer.value, [0, 3])
+    small = array(np.array([1, 1], dtype=np.int16))
+    large = array(np.array([1, 2**31 + 1], dtype=np.uint32))
+    entries = array(np.array([3, 4], dtype=np.int32))
+    for rows, cols, shape in ((small, large, (2, 2**32)), (large, small, (2**32, 2))):
+        operator = stx.sparse(entries, rows, cols, shape)
+        answer = stx.compute(stx.diagonal(operator), limits=stx.Limits(form=0), return_result=True)
+        assert answer.ok
+        np.testing.assert_array_equal(answer.value, [0, 3])
 
 
 @pytest.mark.parametrize("bad", ["row", "col", "negative"])

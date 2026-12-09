@@ -43,10 +43,11 @@ def cpu(request):
     return request.getfixturevalue(request.param + "_cpu")
 
 
+@pytest.mark.usefixtures("jax_x64_disabled")
 def test_numpy_dispatch_is_explicit():
     values = np.array([2, 4], np.float64)
     assert backend_of().name == backend_of(values).name == "jax"
-    with jax.enable_x64(False), use_backend("numpy") as backend:
+    with use_backend("numpy") as backend:
         assert backend is by_name("numpy") is backend_of(values) is backend_of()
         assert backend in providing("matmul")
         operator = stx.diag(values)

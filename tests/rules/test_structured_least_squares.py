@@ -1,75 +1,18 @@
+"""Structured least squares under local formation and rank constraints."""
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.linalg import block_diag
-from support.cases import representative_cases
 
 import structax as stx
 from structax.rules import default_rules
-from structax.structures.tensor_trains import TensorTrain
-
-jax.config.update("jax_enable_x64", True)
 
 RULES = default_rules
 
 
-def test_default_positive_definite_factor_serves_later_queries():
-    matrix = np.array([[4.0, 1.0], [1.0, 2.0]])
-    p = stx.dense(jnp.asarray(matrix), stx.positive_definite)
-    f = stx.factor(p)
-    inverse = stx.inv(f)
-    rhs = jnp.array([1.0, 3.0])
-    key = jax.random.key(0)
-    queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
-    plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
-    assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan._program.body)
-    solved, determinant, diagonal, sampled = (
-        result.unwrap() for result in plan(queries, return_result=True)
-    )
-    np.testing.assert_allclose(solved, np.linalg.solve(matrix, rhs))
-    np.testing.assert_allclose(determinant, np.linalg.slogdet(matrix)[1])
-    np.testing.assert_allclose(diagonal, np.diag(np.linalg.inv(matrix)))
-    np.testing.assert_allclose(
-        sampled,
-        np.linalg.solve(np.linalg.cholesky(matrix).T, jax.random.normal(key, (2,), rhs.dtype)),
-    )
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("method", [None, stx.CG(rtol=1e-12, max_iterations=16)])
-def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
-    d = jnp.arange(2.0, 10.0)
-    u = jnp.linspace(0.0, 1.0, 8)[:, None]
-    p = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-    matrix = np.diag(d) + np.asarray(u @ u.T)
-    key = jax.random.key(5)
-    query = stx.sample(stx.inv(p), key, count=3, method=method)
-    selected = RULES.without("root_inverse", "sample_inverse_whitened_update")
-    plan = stx.plan(query, rules=selected, limits=stx.Limits(form=2))
-    assert "sample_precision" in plan.explain(brief=True)
-    assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan._program.body if ins.outputs)
-    rhs = stx.compute(stx.sample(p, key, count=3), rules=selected, return_result=True).unwrap()
-    answer = plan(query, return_result=True).unwrap()
-    np.testing.assert_allclose(matrix @ answer, rhs, atol=2e-12, rtol=2e-12)
-    np.testing.assert_array_equal(answer, plan(query, return_result=True).unwrap())
-
-
-def test_perturb_and_map_propagates_a_failed_precision_solve():
-    d = jnp.array([1.0, 2.0, 4.0])
-    p = stx.diag(d, stx.positive_definite) + stx.low_rank(jnp.ones((3, 1)))
-    query = stx.sample(
-        stx.inv(p),
-        jax.random.key(1),
-        method=stx.CG(rtol=1e-12, max_iterations=1),
-    )
-    result = stx.compute(query, rules=RULES, limits=stx.Limits(form=0), return_result=True)
-    assert result.status == stx.Status.NOT_CONVERGED
-    assert np.isnan(result.value).all()
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("complex_values", [False, True])
+@pytest.mark.parametrize("complex_values", [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     rng = np.random.default_rng(41)
     blocks = rng.normal(size=(8, 3, 2))
@@ -148,9 +91,8 @@ def _coupled_design(complex_values, stacked, deficient=None):
     )
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("complex_values", [False, True])
-@pytest.mark.parametrize("stacked", [False, True])
+@pytest.mark.parametrize("stacked", [False, pytest.param(True, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("complex_values", [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
     a, matrix, rhs = _coupled_design(complex_values, stacked)
     query = stx.lstsq(a, rhs)
@@ -182,25 +124,6 @@ def test_coupled_qr_refuses_unresolved_rank(deficient):
     assert np.isnan(fit.value).all()
 
 
-def test_tensor_train_vector_uses_the_existing_tensor_train_operator():
-    first = jnp.arange(6.0).reshape(1, 3, 2)
-    last = jnp.arange(4.0).reshape(2, 2, 1)
-    column = stx.tensor_train_vector((first, last))
-    assert isinstance(column, TensorTrain)
-    assert column.shape == (6, 1)
-    np.testing.assert_allclose(
-        stx.compute(column @ jnp.ones(1), return_result=True).unwrap(),
-        (first[0] @ last[..., 0]).reshape(-1),
-    )
-
-
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_block_least_squares_matches_dense_reference():
     blocks = np.array([[[1.0], [2.0]], [[3.0], [-1.0]]])
     matrix = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 3.0], [0.0, -1.0]])
@@ -216,22 +139,3 @@ def test_block_least_squares_matches_dense_reference():
         np.linalg.lstsq(matrix, rhs, rcond=None)[0],
         atol=1e-12,
     )
-
-
-@pytest.mark.parametrize(
-    *representative_cases(("stacked", [False, True]), ("complex_values", [False, True]))
-)
-def test_coupled_qr_eliminates_local_columns_smoke(complex_values, stacked):
-    test_coupled_qr_eliminates_local_columns(complex_values, stacked)
-
-
-@pytest.mark.parametrize(
-    *representative_cases(("method", [None, stx.CG(rtol=1e-12, max_iterations=16)]))
-)
-def test_perturb_and_map_uses_the_same_key_and_original_precision_smoke(method):
-    test_perturb_and_map_uses_the_same_key_and_original_precision(method)
-
-
-@pytest.mark.parametrize(*representative_cases(("complex_values", [False, True])))
-def test_stack_lstsq_matches_dense_with_a_local_formation_limit_smoke(complex_values):
-    test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values)

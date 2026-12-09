@@ -5,10 +5,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.linalg import circulant, toeplitz
+from support.arrays import to_host_array
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
 LIMITS = stx.Limits(form=0, column_loops=0)
 
 
@@ -18,10 +18,6 @@ def _array(backend):
     return jnp.asarray if backend == "jax" else np.asarray
 
 
-def _numpy(value):
-    return value.detach().numpy() if hasattr(value, "detach") else np.asarray(value)
-
-
 def _check(function, reference, backend, point=0.17):
     expected = reference(point)
     step = 1e-5
@@ -29,7 +25,7 @@ def _check(function, reference, backend, point=0.17):
     convert = _array(backend)
     t = convert(np.array(point))
     actual = function(t)
-    np.testing.assert_allclose(_numpy(actual), expected, rtol=2e-9, atol=2e-10)
+    np.testing.assert_allclose(to_host_array(actual), expected, rtol=2e-9, atol=2e-10)
     if backend == "jax":
         np.testing.assert_allclose(jax.grad(function)(t), slope, rtol=2e-7, atol=2e-8)
         tangent = jax.jvp(function, (t,), (jnp.ones_like(t),))[1]
@@ -38,11 +34,11 @@ def _check(function, reference, backend, point=0.17):
         torch = pytest.importorskip("torch")
         t.requires_grad_()
         (gradient,) = torch.autograd.grad(function(t), t)
-        np.testing.assert_allclose(_numpy(gradient), slope, rtol=2e-7, atol=2e-8)
+        np.testing.assert_allclose(to_host_array(gradient), slope, rtol=2e-7, atol=2e-8)
         with torch.autograd.forward_ad.dual_level():
             dual = torch.autograd.forward_ad.make_dual(t, torch.ones_like(t))
             tangent = torch.autograd.forward_ad.unpack_dual(function(dual)).tangent
-        np.testing.assert_allclose(_numpy(tangent), slope, rtol=2e-7, atol=2e-8)
+        np.testing.assert_allclose(to_host_array(tangent), slope, rtol=2e-7, atol=2e-8)
 
 
 def _quantity(a, kind):
@@ -190,7 +186,7 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
         direct = stx.compute(stx.solve(p, rhs), limits=LIMITS, return_result=True)
         assert direct.ok
         np.testing.assert_allclose(
-            _numpy(direct.value), np.linalg.solve(expected, _numpy(rhs)), atol=1e-10
+            to_host_array(direct.value), np.linalg.solve(expected, to_host_array(rhs)), atol=1e-10
         )
         iterative = stx.compute(
             stx.solve(
@@ -202,7 +198,9 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
             return_result=True,
         )
         assert iterative.ok
-        np.testing.assert_allclose(_numpy(iterative.value), _numpy(direct.value), atol=1e-9)
+        np.testing.assert_allclose(
+            to_host_array(iterative.value), to_host_array(direct.value), atol=1e-9
+        )
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -250,7 +248,7 @@ def test_exact_embedding_sample_derivatives(backend):
             ).sum()
 
         # Same key, so finite differences differentiate the identical exact draw.
-        _check(function, lambda t: float(_numpy(function(convert(np.array(t))))), backend)
+        _check(function, lambda t: float(to_host_array(function(convert(np.array(t))))), backend)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])

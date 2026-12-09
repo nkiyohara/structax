@@ -1,4 +1,4 @@
-"""Phase 1, second slice: GMRES, LSMR, Lanczos and LOBPCG, and automatic
+"""GMRES, LSMR, Lanczos and LOBPCG, and automatic
 preconditioners, on JAX in float64."""
 
 import jax
@@ -7,26 +7,20 @@ import numpy as np
 import pytest
 import scipy.linalg as sla
 from support.cases import representative_cases
+from support.matrices import random_spd
 
 import structax as stx
 from structax.operators import toeplitz
 from structax.queries import lstsq, svdvals
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(4)
 
 n = 40
 
 
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
-
-
 general = rng.standard_normal((n, n)) + n * np.eye(n)
 
-symmetric = spd(n)
+symmetric = random_spd(n, seed=rng)
 
 tall = rng.standard_normal((60, n))
 

@@ -24,12 +24,6 @@ RULES = stx.rules.default_rules
 PD = stx.positive_definite
 
 
-@pytest.fixture(autouse=False)
-def enable_x64():
-    with jax.enable_x64():
-        yield
-
-
 def inputs(m, n, *, complex_data=False):
     rng = np.random.default_rng(61)
     d, e = (rng.uniform(2, 4, k) for k in (m, n))
@@ -84,7 +78,6 @@ def factor_sizes(plan, *, nested_only=False):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(
     ("m", "n", "form", "axis", "complex_data"),
     [
@@ -115,7 +108,6 @@ def test_joint_lowrank_plan(m, n, form, axis, complex_data):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize("axis", [0, 1])
 def test_direct_sum_queries(axis):
     rng = np.random.default_rng(2)
@@ -159,7 +151,6 @@ def test_direct_sum_queries(axis):
     np.testing.assert_array_equal(plan(queries)[-1], sample.value)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
     block = jnp.eye(3) + 0.05
     noise = jnp.arange(12) + 1.0
@@ -187,7 +178,6 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(expected), rtol=2e-14)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize("axis", [0, 1])
 def test_indefinite_blocks_violate_positive_definiteness(axis):
     diagonal = stx.diag(jnp.ones(6))
@@ -201,7 +191,6 @@ def test_indefinite_blocks_violate_positive_definiteness(axis):
         assert np.isnan(result.value).all()
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_multiple_weighted_updates_are_products_and_rank_must_decrease():
     rng = np.random.default_rng(17)
 
@@ -226,13 +215,11 @@ def test_multiple_weighted_updates_are_products_and_rank_must_decrease():
         np.testing.assert_allclose(rewritten.matvec(y), k.matvec(y), rtol=2e-14, atol=2e-14)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.slow
 def test_jax_jit_grad_and_jvp():
     _check_jax_jit_grad_and_jvp(6, 5)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_jax_jit_grad_and_jvp_smoke():
     _check_jax_jit_grad_and_jvp(2, 2, distributed=False)
 
@@ -267,7 +254,6 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
     np.testing.assert_allclose(tangent, expected_grad @ direction, rtol=2e-13)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     *parts, y = inputs(6, 5)
@@ -280,7 +266,6 @@ def test_torch_cpu():
     check_solve_and_logdet(results, dense_coefficient(*parts), y)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.slow
 def test_kron_block_composes_with_grouped_lowrank_updates():
     _check_grouped_lowrank_updates(6, 5)
@@ -307,13 +292,6 @@ def _check_grouped_lowrank_updates(m, n):
     check_solve_and_logdet(plan(queries, return_result=True), expected, y)
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_circulant_kronecker_adi_uses_public_helpers():
     column = np.array([4.0, -0.5, -0.5])
     left = column[(np.arange(3)[:, None] - np.arange(3)) % 3]
@@ -332,7 +310,6 @@ def test_circulant_kronecker_adi_uses_public_helpers():
     )
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -351,7 +328,6 @@ def test_joint_lowrank_plan_smoke(m, n, form, axis, complex_data):
     test_joint_lowrank_plan(m, n, form, axis, complex_data)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(*representative_cases(("axis", [0, 1])))
 def test_direct_sum_queries_smoke(axis):
     test_direct_sum_queries(axis)

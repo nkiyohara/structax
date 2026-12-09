@@ -30,8 +30,6 @@ from structax.rules import (
     shapes,
 )
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _numeric_work(plan):
     """Compare algorithm work independently of each answer's output validation."""
@@ -1006,12 +1004,6 @@ def global_preconditioner(_):
     return stx.diag(_captured_diagonal, stx.positive_definite)
 
 
-@pytest.fixture(autouse=False)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def factory_query(entries, rhs, kind):
     coefficient = stx.diag(entries, stx.positive_definite)
     if kind == "operator":
@@ -1039,7 +1031,6 @@ def factory_query(entries, rhs, kind):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["operator", "array", "default", "coefficient"])
 def test_captured_preconditioners_compute_plan_jit_and_grad(kind):
     entries = jnp.linspace(2.0, 3.0, 12)
@@ -1061,7 +1052,6 @@ def test_captured_preconditioners_compute_plan_jit_and_grad(kind):
     np.testing.assert_allclose(gradient, -np.asarray(rhs) / np.asarray(entries) ** 2, rtol=1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_factory_plan_rebinds_changed_capture_without_replanning():
     entries = jnp.linspace(2.0, 3.0, 12)
     captured = stx.diag(entries, stx.positive_definite)
@@ -1074,7 +1064,6 @@ def test_factory_plan_rebinds_changed_capture_without_replanning():
     np.testing.assert_allclose(plan(query), 1 / np.linspace(3.0, 4.0, 12), rtol=1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_factory_globals_are_inputs_and_rebound(monkeypatch):
     entries = jnp.linspace(2.0, 3.0, 12)
     monkeypatch.setitem(globals(), "_captured_diagonal", entries)
@@ -1089,7 +1078,6 @@ def test_factory_globals_are_inputs_and_rebound(monkeypatch):
     np.testing.assert_allclose(plan(query), 1 / np.asarray(entries + 1), rtol=1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_factory_array_namespace_is_static():
     # NumPy and JAX namespaces expose shape and dtype functions, but are not arrays.
     def preconditioner(a):
@@ -1106,7 +1094,6 @@ def test_factory_array_namespace_is_static():
     np.testing.assert_allclose(stx.compute(query), 1 / np.asarray(entries), rtol=1e-12)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["operator", "array", "default", "coefficient"])
 def test_torch_captured_preconditioners(kind):
     torch = pytest.importorskip("torch")
@@ -1137,7 +1124,6 @@ def block_problem():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["diagonal", "update", "scale"])
 def test_block_queries_match_dense_and_bound_search(kind):
     block, dense, update = block_problem()
@@ -1165,7 +1151,6 @@ def test_block_queries_match_dense_and_bound_search(kind):
         assert independent._program.work == plan._program.work
 
 
-@pytest.mark.usefixtures("double_precision")
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
 def test_block_shift_update_logdet_gradient_with_default_budget():
@@ -1200,7 +1185,6 @@ def kron_problem(kind):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["product", "sum", "shifted_sum"])
 @pytest.mark.parametrize("quantity", ["solve", "logdet", "diagonal", "trace", "sample"])
 def test_kronecker_axis_factors_fit_default_limit(kind, quantity):
@@ -1237,7 +1221,6 @@ def test_kronecker_axis_factors_fit_default_limit(kind, quantity):
     )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["product", "sum", "shifted_sum"])
 @pytest.mark.parametrize("limit", [0, 6, 35])
 def test_explicit_kronecker_factor_limits_are_strict(kind, limit):
@@ -1246,7 +1229,6 @@ def test_explicit_kronecker_factor_limits_are_strict(kind, limit):
         stx.plan(stx.logdet(operator), limits=stx.Limits(form=limit))
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("size", [2, 3, 6])
 def test_default_limit_does_not_form_full_toeplitz(size):
     operator = stx.toeplitz(jnp.asarray(0.4 ** np.arange(size)), stx.positive_definite)
@@ -1254,7 +1236,6 @@ def test_default_limit_does_not_form_full_toeplitz(size):
         stx.plan(stx.matrix(operator))
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("quantity", ["solve", "logdet", "diagonal", "trace", "sample"]),
@@ -1272,7 +1253,6 @@ def test_named_solve_uses_the_original_composite_coefficient_smoke(build):
     test_named_solve_uses_the_original_composite_coefficient(build)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(("kind", ["operator", "array", "default", "coefficient"]))
 )
@@ -1280,7 +1260,6 @@ def test_captured_preconditioners_compute_plan_jit_and_grad_smoke(kind):
     test_captured_preconditioners_compute_plan_jit_and_grad(kind)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("kind", ["diagonal", "update", "scale"])))
 def test_block_queries_match_dense_and_bound_search_smoke(kind):
     test_block_queries_match_dense_and_bound_search(kind)

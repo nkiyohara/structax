@@ -1,4 +1,4 @@
-"""Slice 3d: conversion between Structax and Lineax operators."""
+"""Conversion between Structax and Lineax operators."""
 
 import jax
 import jax.numpy as jnp
@@ -11,7 +11,6 @@ from structax.operators import Banded, Diagonal, Linear, Sum
 
 lx = pytest.importorskip("lineax")
 
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(23)
 

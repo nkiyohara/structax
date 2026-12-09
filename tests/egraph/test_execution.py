@@ -7,9 +7,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_ok_value
 
 import structax as stx
-from structax import Limits, Result, Status
+from structax import Limits, Status
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace, einsum
 from structax.egraph import (
     DirectSumNode,
@@ -43,12 +44,6 @@ def rhs_slot(g, sig):
 def plan(g, roots, form):
     saturate(g, stx.default_rules.network_rewrites)
     return extract(g, roots, Limits(form=form))
-
-
-def check_value(result, reference, rtol=2e-5):
-    assert isinstance(result, Result)
-    np.testing.assert_array_equal(result.status, np.zeros_like(result.status))
-    np.testing.assert_allclose(result.value, reference, rtol=rtol, atol=rtol)
 
 
 @pytest.fixture(scope="module")
@@ -98,7 +93,7 @@ def test_compound_shares_factorization_without_ambient_formation(compound, monke
     with stx.use_backend("numpy"):
         answers = run(*args)
         for result, ref in zip(answers, reference(*args), strict=True):
-            check_value(result, ref)
+            assert_ok_value(result, ref, rtol=2e-5, atol=2e-5)
         assert answers[0].diagnostics.backward_error < 1e-6
     assert factored == [(4, 4)]
     assert max(np.prod(s) for s in shapes) <= args[-1].size * 4
@@ -124,7 +119,7 @@ def test_compound_jit_vmap_grad(compound):
     )
     references = [reference(*args), reference(2 * args[0], args[1], args[2], -args[3])]
     for result, refs in zip(batched, zip(*references, strict=True), strict=True):
-        check_value(result, np.stack(refs))
+        assert_ok_value(result, np.stack(refs), rtol=2e-5, atol=2e-5)
 
     def objective(t):
         x, log = run(t, v, d, y)
@@ -149,7 +144,7 @@ def test_compound_torch_vmap(compound):
         )
         refs = [reference(*args), reference(2 * args[0], args[1], args[2], -args[3])]
         for result, expected in zip(results, zip(*refs, strict=True), strict=True):
-            check_value(result, np.stack(expected))
+            assert_ok_value(result, np.stack(expected), rtol=2e-5, atol=2e-5)
 
 
 def test_weighted_wires_reduction_trace_and_order():
@@ -164,10 +159,10 @@ def test_weighted_wires_reduction_trace_and_order():
     with stx.use_backend("numpy"):
         run = make_runner(g, roots, Limits(form=27))
         x, delta = run()
-        check_value(x, np.einsum("iji,j->j", a, w.conj()))
+        assert_ok_value(x, np.einsum("iji,j->j", a, w.conj()), rtol=2e-5, atol=2e-5)
         i, j, k = np.indices((3, 3, 3))
-        check_value(delta, (i == j) & (j == k))
-        check_value(run({id(w): 2 * w})[0], 2 * x.value)
+        assert_ok_value(delta, (i == j) & (j == k), rtol=2e-5, atol=2e-5)
+        assert_ok_value(run({id(w): 2 * w})[0], 2 * x.value, rtol=2e-5, atol=2e-5)
 
 
 def test_inverse_after_upstream_contraction(monkeypatch):
@@ -218,7 +213,7 @@ def test_inverse_after_upstream_contraction(monkeypatch):
     expected = np.linalg.solve(np.kron(np.diag(d), np.diag(e)), (tensor @ z).ravel()).reshape(
         (n, n)
     )
-    check_value(result, expected)
+    assert_ok_value(result, expected, rtol=2e-5, atol=2e-5)
     assert shapes and max(np.prod(s) for s in shapes) <= n * n
 
 
@@ -238,7 +233,7 @@ def test_absorbed_tucker_modes():
     assert extract(g, roots, Limits(form=n * r), check=False).strategies[p.roots[0]] == "tucker"
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage)
-    check_value(x, (u @ core @ v.T) / (ds[0][:, None] * ds[1]))
+    assert_ok_value(x, (u @ core @ v.T) / (ds[0][:, None] * ds[1]), rtol=2e-5, atol=2e-5)
     assert x.diagnostics.backward_error < 1e-12
 
 
@@ -255,9 +250,9 @@ def test_disconnected_kronecker():
     with stx.use_backend("numpy"):
         x, sd, ev = execute(p, g.storage | {"y": y})
     k = np.kron(a, b)
-    check_value(x, np.linalg.solve(k, y.ravel()).reshape(y.shape))
+    assert_ok_value(x, np.linalg.solve(k, y.ravel()).reshape(y.shape), rtol=2e-5, atol=2e-5)
     sign, log = np.linalg.slogdet(k)
-    check_value(sd, (sign, log))
+    assert_ok_value(sd, (sign, log), rtol=2e-5, atol=2e-5)
     assert ev.ok
     np.testing.assert_allclose(
         np.sort_complex(ev.value.ravel()), np.sort_complex(np.linalg.eigvals(k))
@@ -282,8 +277,8 @@ def test_shared_fourier_basis():
         x, ld = execute(p, g.storage | {"y": y})
     col = sum(columns)
     matrix = np.stack([np.roll(col, j) for j in range(9)], axis=1)
-    check_value(x, np.linalg.solve(matrix, y))
-    check_value(ld, np.linalg.slogdet(matrix))
+    assert_ok_value(x, np.linalg.solve(matrix, y), rtol=2e-5, atol=2e-5)
+    assert_ok_value(ld, np.linalg.slogdet(matrix), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("method", ["cg", "gmres"])
@@ -322,7 +317,7 @@ def test_matrix_free_iterative(method):
     y = rng.normal(size=6)
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage | {"y": y})
-    check_value(x, np.linalg.solve(a @ a.T, y))
+    assert_ok_value(x, np.linalg.solve(a @ a.T, y), rtol=2e-5, atol=2e-5)
     assert x.diagnostics.iterations > 0 and x.diagnostics.backward_error < 1e-12
 
 
@@ -339,7 +334,7 @@ def test_checked_status_and_optional_residual(monkeypatch):
 
         y = np.array([1e300, -1e300])
         x, _ = solve(np.eye(2), y)
-        check_value(x, y)
+        assert_ok_value(x, y, rtol=2e-5, atol=2e-5)
         assert x.diagnostics.backward_error == 0
         monkeypatch.setattr(
             runtime.checks, "backward_error", lambda *args: pytest.fail("residual ran")
@@ -369,8 +364,8 @@ def test_explicit_decompositions(form):
     assert form in p.strategies.values()
     with stx.use_backend("numpy"):
         x, ld = execute(p, {"a": a, "y": y})
-    check_value(x, np.linalg.solve(a, y))
-    check_value(ld, np.linalg.slogdet(a)[1])
+    assert_ok_value(x, np.linalg.solve(a, y), rtol=2e-5, atol=2e-5)
+    assert_ok_value(ld, np.linalg.slogdet(a)[1], rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("name,p", [("exp", None), ("sqrt", None), ("log", None), ("power", 1.25)])
@@ -394,7 +389,7 @@ def test_functions_on_defective_blocks(name, p):
     }[name]
     with stx.use_backend("numpy"):
         (x,) = execute(extract(g, roots, Limits(form=16)), {"a": m})
-    check_value(x, linalg.block_diag(m, fn(m)))
+    assert_ok_value(x, linalg.block_diag(m, fn(m)), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("product", [False, True])
@@ -433,7 +428,12 @@ def test_multi_axis_schur(product):
     y = np.arange(8.0).reshape(2, 2, 2)
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage | {"y": y})
-    check_value(x, np.linalg.solve(reference + 2 * np.eye(8), y.ravel()).reshape(y.shape))
+    assert_ok_value(
+        x,
+        np.linalg.solve(reference + 2 * np.eye(8), y.ravel()).reshape(y.shape),
+        rtol=2e-5,
+        atol=2e-5,
+    )
 
 
 def test_selected_pairwise_order(monkeypatch):
@@ -458,7 +458,7 @@ def test_selected_pairwise_order(monkeypatch):
     monkeypatch.setattr(wire_execution, "_einsum", record)
     with stx.use_backend("numpy"):
         (answer,) = execute(p, g.storage)
-    check_value(answer, a @ b @ c)
+    assert_ok_value(answer, a @ b @ c, rtol=2e-5, atol=2e-5)
     assert products == [[2, 3], [3, 12]]
 
 
@@ -491,7 +491,7 @@ def test_power_semisimple_zero_and_function_domain():
     p = extract(g, f, Limits(form=4))
     with stx.use_backend("numpy"):
         (x,) = execute(p, {"a": np.array([[16.0, 2.0], [0.0, 0.0]])})
-        check_value(x, [[2.0, 0.25], [0.0, 0.0]])
+        assert_ok_value(x, [[2.0, 0.25], [0.0, 0.0]], rtol=2e-5, atol=2e-5)
         (x,) = execute(p, {"a": np.diag([-1.0, 1.0])})
         assert x.status == Status.VIOLATED and np.isnan(x.value).all()
 
@@ -508,8 +508,10 @@ def test_inverse_diagonal_and_keyed_sampling():
     m = np.diag([1.0, 2.0, 3.0])
     with stx.use_backend("numpy"):
         invd, draw = execute(p, {"a": m, "seed": np.array(4)})
-    check_value(invd, 1 / m.diagonal())
-    check_value(draw, np.linalg.cholesky(m) @ np.random.default_rng(4).normal(size=3))
+    assert_ok_value(invd, 1 / m.diagonal(), rtol=2e-5, atol=2e-5)
+    assert_ok_value(
+        draw, np.linalg.cholesky(m) @ np.random.default_rng(4).normal(size=3), rtol=2e-5, atol=2e-5
+    )
 
 
 def test_permuted_kronecker_components():
@@ -525,7 +527,7 @@ def test_permuted_kronecker_components():
     mat = np.einsum("ikac,jb->ijkabc", a.reshape(2, 2, 2, 2), b).reshape(12, 12)
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage | {"y": y})
-    check_value(x, np.linalg.solve(mat, y.ravel()).reshape(y.shape))
+    assert_ok_value(x, np.linalg.solve(mat, y.ravel()).reshape(y.shape), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("check", (False, True))

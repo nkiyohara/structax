@@ -1,9 +1,10 @@
-"""The Phase 0 slice on PyTorch tensors: the same plans, on the second backend."""
+"""End-to-end compositions on PyTorch tensors match dense references."""
 
 from unittest.mock import patch
 
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 
@@ -23,12 +24,12 @@ rng = np.random.default_rng(2)
 m, n = 5, 4
 
 
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return torch.tensor(x @ x.T + size * np.eye(size))
-
-
-a, b, c, d = spd(m), spd(n), spd(m), spd(n)
+a, b, c, d = (
+    torch.tensor(random_spd(m, seed=rng)),
+    torch.tensor(random_spd(n, seed=rng)),
+    torch.tensor(random_spd(m, seed=rng)),
+    torch.tensor(random_spd(n, seed=rng)),
+)
 
 e = torch.tensor(rng.standard_normal((m, m)))
 

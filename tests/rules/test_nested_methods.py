@@ -1,4 +1,4 @@
-"""Phase 1, slice 2d: estimators whose products need a solve, by a method you name.
+"""Estimators whose products need a solve, by a method you name.
 
 K is a sum of three Kronecker products, which has no direct solve within the default
 limits, so every inverse here must be applied by the iteration named in `solve`.
@@ -8,10 +8,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(7)
 
@@ -20,17 +19,19 @@ m, n = 5, 4
 size = m * n
 
 
-def spd(k):
-    x = rng.standard_normal((k, k))
-    return jnp.asarray(x @ x.T + k * np.eye(k))
-
-
 def psd(k):
     x = rng.standard_normal((k, k))
     return jnp.asarray(x @ x.T)
 
 
-a, b, c, d, e, f = spd(m), spd(n), psd(m), psd(n), psd(m), psd(n)
+a, b, c, d, e, f = (
+    jnp.asarray(random_spd(m, seed=rng)),
+    jnp.asarray(random_spd(n, seed=rng)),
+    psd(m),
+    psd(n),
+    psd(m),
+    psd(n),
+)
 
 cg = stx.CG(rtol=1e-12)
 
@@ -96,7 +97,7 @@ def test_slq_gradient_is_hutchinson_on_the_same_probes():
     def logdet(a):
         return stx.compute(stx.logdet(structured(a), method=method, key=key))
 
-    v = spd(m) - m * jnp.eye(m)
+    v = jnp.asarray(random_spd(m, seed=rng)) - m * jnp.eye(m)
     z = jax.random.rademacher(key, (size, probes), jnp.float64)
     expected = jnp.mean(jnp.sum(z * jnp.linalg.solve(dense(a), jnp.kron(v, b) @ z), axis=0))
     assert np.isclose(jnp.vdot(jax.grad(logdet)(a), v), expected, rtol=1e-8)

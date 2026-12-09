@@ -4,11 +4,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 
 import structax as stx
 from structax.ir import Region
 
-jax.config.update("jax_enable_x64", True)
 LIMITS = stx.Limits(form=0)
 KINDS = (
     "diagonal",
@@ -106,14 +106,6 @@ def _reference(kind, data):
     return np.concatenate((*rows, h))
 
 
-def _host(x):
-    return x.detach().numpy() if hasattr(x, "detach") else np.asarray(x)
-
-
-def _close(x, y, tol=8e-15):
-    np.testing.assert_allclose(_host(x), _host(y), rtol=tol, atol=tol)
-
-
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("kind", KINDS)
 def test_streaming_primal_and_reference(backend, kind):
@@ -126,11 +118,16 @@ def test_streaming_primal_and_reference(backend, kind):
     with stx.use_backend(backend):
         arrays = tuple(map(convert, data))
         full = _response(kind, arrays)
-        _close(full, _reference(kind, data))
-        _close(_response(kind, arrays, True), full)
+        assert_close(full, _reference(kind, data), rtol=8e-15, atol=8e-15)
+        assert_close(_response(kind, arrays, True), full, rtol=8e-15, atol=8e-15)
         zero = (*arrays[:5], arrays[5] * 0, *arrays[6:])
         y = _response(kind, zero)[: data[4].shape[0]]
-        _close(y, stx.compute(stx.apply(_build(kind, arrays, 0, 5), arrays[4]), limits=LIMITS))
+        assert_close(
+            y,
+            stx.compute(stx.apply(_build(kind, arrays, 0, 5), arrays[4]), limits=LIMITS),
+            rtol=8e-15,
+            atol=8e-15,
+        )
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -147,8 +144,8 @@ def test_streaming_jax_jit_jvp_grad_vmap(kind, complex_):
 
     value, change = jax.jit(lambda x: jax.jvp(full, (x,), (directions,)))(data)
     chunk_value, chunk_change = jax.jit(lambda x: jax.jvp(chunk, (x,), (directions,)))(data)
-    _close(chunk_value, value)
-    _close(chunk_change, change)
+    assert_close(chunk_value, value, rtol=8e-15, atol=8e-15)
+    assert_close(chunk_change, change, rtol=8e-15, atol=8e-15)
 
     def loss(x, split):
         return jnp.sum(jnp.abs(_response(kind, x, split)) ** 2)
@@ -156,13 +153,17 @@ def test_streaming_jax_jit_jvp_grad_vmap(kind, complex_):
     gradients = jax.jit(jax.grad(lambda x: loss(x, False)))(data)
     chunk_gradients = jax.jit(jax.grad(lambda x: loss(x, True)))(data)
     for left, right in zip(gradients, chunk_gradients, strict=True):
-        _close(left, right, 2e-14)
+        assert_close(left, right, rtol=2e-14, atol=2e-14)
     h = 1e-5
     plus = tuple(np.asarray(x + h * dx) for x, dx in zip(data, directions, strict=True))
     minus = tuple(np.asarray(x - h * dx) for x, dx in zip(data, directions, strict=True))
-    _close(change, (_reference(kind, plus) - _reference(kind, minus)) / (2 * h), 2e-10)
+    assert_close(
+        change, (_reference(kind, plus) - _reference(kind, minus)) / (2 * h), rtol=2e-10, atol=2e-10
+    )
     batch = tuple(jnp.stack((x, x * 0.9)) for x in data)
-    _close(jax.jit(jax.vmap(full))(batch), jax.jit(jax.vmap(chunk))(batch), 2e-14)
+    assert_close(
+        jax.jit(jax.vmap(full))(batch), jax.jit(jax.vmap(chunk))(batch), rtol=2e-14, atol=2e-14
+    )
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -180,7 +181,7 @@ def test_streaming_torch_grad_and_jvp(kind, complex_):
             if x is None:
                 assert y is None
             else:
-                _close(x, y, 2e-14)
+                assert_close(x, y, rtol=2e-14, atol=2e-14)
         # Forward AD through the public planned boundary, not finite differences.
         with torch.autograd.forward_ad.dual_level():
             dual = tuple(
@@ -189,7 +190,7 @@ def test_streaming_torch_grad_and_jvp(kind, complex_):
             )
             first = torch.autograd.forward_ad.unpack_dual(_response(kind, dual)).tangent
             second = torch.autograd.forward_ad.unpack_dual(_response(kind, dual, True)).tangent
-            _close(first, second, 2e-14)
+            assert_close(first, second, rtol=2e-14, atol=2e-14)
 
 
 def _instructions(body):
@@ -225,7 +226,7 @@ def test_empty_and_singleton(kind, columns):
         y, terminal = stx.compute(query, limits=LIMITS)
         assert y.shape == u.shape
         if not n:
-            _close(terminal, h)
+            assert_close(terminal, h, rtol=8e-15, atol=8e-15)
         assert stx.plan(query, limits=LIMITS).forward.program
         assert stx.plan(query, limits=LIMITS).reverse.scalar_program
 
@@ -255,12 +256,12 @@ def test_numpy_streaming_differential_reference(kind):
         for k in (-2, -1, 1, 2):
             point = tuple(x + k * h * dx for x, dx in zip(data, directions, strict=True))
             full, chunk = _response(kind, point), _response(kind, point, True)
-            _close(full, chunk)
+            assert_close(full, chunk, rtol=8e-15, atol=8e-15)
             samples.append(full)
     difference = (samples[0] - 8 * samples[1] + 8 * samples[2] - samples[3]) / (12 * h)
     data, directions = tuple(map(jnp.asarray, data)), tuple(map(jnp.asarray, directions))
     derivative = jax.jvp(lambda x: _response(kind, x), (data,), (directions,))[1]
-    _close(difference, derivative, 3e-11)
+    assert_close(difference, derivative, rtol=3e-11, atol=3e-11)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -277,18 +278,30 @@ def test_rectangular_mimo_vector_boundary(backend):
     data = (a, b, c, d, u[:, 0], h[:, 0], left, right)
     with stx.use_backend(backend):
         arrays = tuple(map(convert, data))
-        _close(_response("mimo_dense", arrays), _reference("mimo_dense", oracle)[:, 0])
-        _close(_response("mimo_dense", arrays, True), _response("mimo_dense", arrays))
+        assert_close(
+            _response("mimo_dense", arrays),
+            _reference("mimo_dense", oracle)[:, 0],
+            rtol=8e-15,
+            atol=8e-15,
+        )
+        assert_close(
+            _response("mimo_dense", arrays, True),
+            _response("mimo_dense", arrays),
+            rtol=8e-15,
+            atol=8e-15,
+        )
         if backend == "jax":
             direction = tuple(x / 7 for x in arrays)
             full = jax.jvp(lambda x: _response("mimo_dense", x), (arrays,), (direction,))[1]
             chunk = jax.jvp(lambda x: _response("mimo_dense", x, True), (arrays,), (direction,))[1]
-            _close(full, chunk)
+            assert_close(full, chunk, rtol=8e-15, atol=8e-15)
             for split in (False, True):
                 derivative = jax.grad(lambda x: jnp.sum(_response("mimo_dense", x, split)))(arrays)
-                _close(
+                assert_close(
                     sum(jnp.sum(x * dx) for x, dx in zip(derivative, direction, strict=True)),
                     jnp.sum(full),
+                    rtol=8e-15,
+                    atol=8e-15,
                 )
 
 
@@ -299,16 +312,18 @@ def test_zero_default_boundary_and_block_final_transition():
     op = stx.block_causal_ssm(jnp.full((2, 2), 0.5), b, c)
     with pytest.raises(ValueError, match="all T transitions"):
         stx.state_response(op, jnp.ones(3))
-    _close(
+    assert_close(
         stx.compute(
             stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS, return_result=True
         ).unwrap(),
         [2, 5, 8.5],
+        rtol=8e-15,
+        atol=8e-15,
     )
     scalar = stx.causal_ssm(None, b[:, :, 0], c[:, 0, :])
     y, h = stx.compute(stx.state_response(scalar, jnp.ones(3)), limits=LIMITS)
-    _close(y, [2, 4, 6])
-    _close(h, [3, 3])
+    assert_close(y, [2, 4, 6], rtol=8e-15, atol=8e-15)
+    assert_close(h, [3, 3], rtol=8e-15, atol=8e-15)
 
 
 @pytest.mark.parametrize("stationary", [False, True])
@@ -329,7 +344,7 @@ def test_explicit_channel_preserves_state_timing(stationary):
             ).unwrap()
 
         for x, y in zip(response(scalar), response(block), strict=True):
-            _close(x, y)
+            assert_close(x, y, rtol=8e-15, atol=8e-15)
 
 
 def test_stationary_actions_preserve_implicit_operators():
@@ -360,8 +375,8 @@ def test_stationary_actions_preserve_implicit_operators():
         y, terminal = stx.compute(
             query, limits=stx.Limits(form=0, column_loops=0), return_result=True
         ).unwrap()
-        _close(y, np.concatenate(rows))
-        _close(terminal, h)
+        assert_close(y, np.concatenate(rows), rtol=8e-15, atol=8e-15)
+        assert_close(terminal, h, rtol=8e-15, atol=8e-15)
 
 
 def test_stationary_diagonal_feedthrough_solve():
@@ -379,4 +394,4 @@ def test_stationary_diagonal_feedthrough_solve():
         result = stx.compute(
             stx.solve(a, rhs), limits=stx.Limits(form=0, column_loops=0), return_result=True
         )
-        _close(result.unwrap(), np.linalg.solve(matrix, rhs))
+        assert_close(result.unwrap(), np.linalg.solve(matrix, rhs), rtol=8e-15, atol=8e-15)

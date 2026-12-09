@@ -21,12 +21,6 @@ RULES = stx.rules.default_rules
 NO_FORM = stx.Limits(form=0)
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 @pytest.fixture(params=["jax", "torch"])
 def backend(request):
     if request.param == "torch":
@@ -35,7 +29,6 @@ def backend(request):
     return jnp.asarray, jax.random.key
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("n", [1, 5, 6])
 def test_circulant_factories_preserve_orientation_and_values(n):
     column = np.array([5, 2 + 1j, -0.25j])[:n]
@@ -61,7 +54,6 @@ def test_circulant_factories_preserve_orientation_and_values(n):
             factory(stx.identity(n))
 
 
-@pytest.mark.usefixtures("precision")
 def test_preconditioned_toeplitz_converges_faster(backend):
     array, _ = backend
     n = 24
@@ -88,7 +80,6 @@ def test_preconditioned_toeplitz_converges_faster(backend):
         np.testing.assert_allclose(answer.value, reference, rtol=1e-8, atol=1e-8)
 
 
-@pytest.mark.usefixtures("precision")
 def test_block_schur_solves_saddle_point_system(backend):
     array, _ = backend
     n = 6
@@ -119,7 +110,6 @@ def test_block_schur_solves_saddle_point_system(backend):
         pc.block_schur_preconditioner(a, schur=stx.identity(n + 1))
 
 
-@pytest.mark.usefixtures("precision")
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
 def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
@@ -182,7 +172,6 @@ def _sylvester(a, b, w1, w2):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("storage", ["dense", "banded"])
 @pytest.mark.parametrize("schedule", ["bounds", "explicit"])
 def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule, monkeypatch):
@@ -226,7 +215,6 @@ def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule
     )
 
 
-@pytest.mark.usefixtures("precision")
 def test_adi_reports_a_missed_tolerance_and_validates_schedules():
     a = _banded_matrix(_laplacian(3), jnp.asarray)
     b = _banded_matrix(_laplacian(4), jnp.asarray)
@@ -247,7 +235,6 @@ def test_adi_reports_a_missed_tolerance_and_validates_schedules():
         stx.plan(stx.solve(matrix, rhs, method=pc.ADI()), rules=RULES, limits=NO_FORM)
 
 
-@pytest.mark.usefixtures("precision")
 def test_preconditioning_methods_are_pytrees():
     shifts = jnp.array([1.0, 2.0])
     adi = pc.ADI(shifts=(shifts, -1.0))
@@ -256,7 +243,6 @@ def test_preconditioning_methods_are_pytrees():
     assert jax.tree.leaves(graph) == []
 
 
-@pytest.mark.usefixtures("precision")
 def test_adi_jit_grad_and_jvp_use_the_equation():
     # The complex shifts annihilate the left-axis error in two steps. The adjoint
     # requires their conjugates to do the same for general complex directions.
@@ -294,7 +280,6 @@ def test_adi_jit_grad_and_jvp_use_the_equation():
         np.testing.assert_allclose(actual, reference, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(backend):
     array, _ = backend
     left = array(np.full(2, 2.0))
@@ -315,7 +300,6 @@ def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(back
         )
 
 
-@pytest.mark.usefixtures("precision")
 def test_graph_coloring_respects_both_conflict_definitions():
     rows, cols = (0, 0, 1), (1, 2, 3)
     colors = probing.color_graph(rows, cols, 5)
@@ -329,7 +313,6 @@ def test_graph_coloring_respects_both_conflict_definitions():
         probing.color_graph((), (), 1, distance=3)
 
 
-@pytest.mark.usefixtures("precision")
 def test_graph_probing_exact_and_inverse_estimate(backend):
     array, _ = backend
     n = 11
@@ -364,7 +347,6 @@ def test_graph_probing_exact_and_inverse_estimate(backend):
     np.testing.assert_allclose(answer.value, np.diag(exact_inverse), atol=0.015)
 
 
-@pytest.mark.usefixtures("precision")
 def test_graph_probing_differentiates_the_colored_estimate():
     n = 7
     rows, cols = np.nonzero(_laplacian(n))
@@ -389,7 +371,6 @@ def test_graph_probing_differentiates_the_colored_estimate():
     np.testing.assert_allclose(*gradients, atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 def test_probe_sparse_recovers_hessian_in_three_products(backend):
     array, _ = backend
     n = 32
@@ -421,7 +402,6 @@ def test_probe_sparse_recovers_hessian_in_three_products(backend):
     np.testing.assert_array_equal(answer.value, np.diag(matrix))
 
 
-@pytest.mark.usefixtures("precision")
 def test_adi_shift_scan_has_constant_ir_size():
     a = _banded_matrix(_laplacian(20), jnp.asarray)
     n = a.shape[0]
@@ -455,13 +435,6 @@ def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond):
     np.testing.assert_allclose(res.value, np.linalg.solve(mat, b), rtol=1e-9, atol=1e-9)
 
 
-@pytest.fixture(autouse=False)
-def _d3_rules_precond_precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("_d3_rules_precond_precision")
 def test_block_schur_preconditioner_solves_original_system():
     diagonal, coupling = np.array([2.0, 3.0]), np.array([0.5, 1.0])
     a, b = stx.diag(jnp.asarray(diagonal)), stx.diag(jnp.asarray(coupling))
@@ -479,7 +452,6 @@ def test_block_schur_preconditioner_solves_original_system():
     np.testing.assert_allclose(answer.unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
 
 
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize(
     *representative_cases(("schedule", ["bounds", "explicit"]), ("storage", ["dense", "banded"]))
 )

@@ -8,8 +8,6 @@ import structax as stx
 from structax.errors import Unsupported
 from structax.methods import Nystrom, RandomizedSVD
 
-jax.config.update("jax_enable_x64", True)
-
 no_form = stx.Limits(form=0)
 
 

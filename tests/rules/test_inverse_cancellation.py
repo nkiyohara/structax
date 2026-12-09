@@ -20,12 +20,6 @@ RULES = default_rules
 KINDS = ("inverse_left", "inverse_right", "root_left", "root_right", "gram_left", "gram_right")
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def arrays(complex_values=False):
     rng = np.random.default_rng(92)
     a = np.tril(rng.normal(size=(4, 4))) + 4 * np.eye(4)
@@ -212,7 +206,7 @@ def test_factored_equality_matches_without_array_comparisons():
 @pytest.mark.slow
 @pytest.mark.parametrize("k", [6, pytest.param(10, marks=pytest.mark.slow)])
 def test_lowrank_expansions_do_not_increase(k, monkeypatch):
-    from support.lowrank import operator, problem
+    from support.lowrank import low_rank_problem, operator
 
     from structax.api import clear_plan_caches
 
@@ -224,7 +218,7 @@ def test_lowrank_expansions_do_not_increase(k, monkeypatch):
         return expand(self, goal)
 
     monkeypatch.setattr(_Search, "expand", counted)
-    diagonal, factors, rhs = problem(30, k)
+    diagonal, factors, rhs = low_rank_problem(30, k)
     with stx.use_backend("numpy"):
         a = operator(diagonal, factors)
         queries = stx.solve(a, rhs), stx.logdet(a)

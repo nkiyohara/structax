@@ -11,17 +11,6 @@ from structax.structures.tensor_ops import cp_unfold
 from structax.structures.tensor_trains import TensorTrain
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        array = pytest.importorskip("torch").as_tensor
-    else:
-        array = jnp.asarray if name == "jax" else np.asarray
-    with stx.use_backend(name):
-        yield array
-
-
 def _operators(scale, vector):
     # Each bound (and the positive 1-by-1 matrix it bounds) is linear in scale.
     large, small = vector * 1e20 * scale, vector * 1e-20
@@ -38,7 +27,7 @@ def _operators(scale, vector):
 
 
 def test_finite_factor_bounds_and_checked_solve(backend):
-    one = backend(np.ones(1, np.float32))
+    one = backend.array(np.ones(1, np.float32))
     for operator, magnitude in zip(_operators(1, one), (1, 1, 1e30, 1e30, 1e30, 1e30), strict=True):
         np.testing.assert_allclose(operator.norm_bound(), magnitude, rtol=2e-6)
         query = stx.solve(operator, one * magnitude)
@@ -76,7 +65,7 @@ def test_transformed_factor_bounds(lib):
 
 
 def test_zero_and_nonfinite_factors(backend):
-    one = backend(np.ones(1, np.float32))
+    one = backend.array(np.ones(1, np.float32))
     for scale in (0, float("inf"), float("nan")):
         for operator in _operators(scale, one):
             bound = np.asarray(operator.norm_bound())
@@ -90,8 +79,8 @@ def test_inverse_coefficient_uses_original_frobenius_norm(backend):
     basis, _ = np.linalg.qr(np.random.default_rng(4).normal(size=(3, 3)))
     matrix = ((basis * [1.0, 1e-5, 0.5]) @ basis.T).astype(np.float32)
     eye = np.eye(3, dtype=np.float32)
-    op = stx.inv(stx.dense(backend(2 * eye))) + stx.dense(backend(matrix - 0.5 * eye))
-    rhs = backend(np.array([1.0, -0.75, 0.25], np.float32))
+    op = stx.inv(stx.dense(backend.array(2 * eye))) + stx.dense(backend.array(matrix - 0.5 * eye))
+    rhs = backend.array(np.array([1.0, -0.75, 0.25], np.float32))
     query = stx.solve(op, rhs)
     checked = stx.compute(query, return_result=True)
     value = np.asarray(checked.unwrap())
@@ -137,8 +126,8 @@ def test_zero_row_preserves_other_norm_derivatives(lib):
 
 
 def test_unrepresentable_complex_factor_norms_cancel(backend):
-    large = backend(np.array([[3e38 + 3e38j]], dtype=np.complex64))
-    small = backend(np.array([[1e-30]], dtype=np.complex64))
+    large = backend.array(np.array([[3e38 + 3e38j]], dtype=np.complex64))
+    small = backend.array(np.array([[1e-30]], dtype=np.complex64))
     expected = np.hypot(3e38, 3e38) * 1e-30
     operators = (
         stx.rowwise_kron(large, small),
@@ -178,8 +167,8 @@ def test_compiled_torch_checked_factor_bounds():
 
 
 def test_long_half_precision_columns(backend):
-    column = backend(np.ones((2**18, 1), np.float16))
-    factor = backend(np.ones((1, 1), np.float16))
+    column = backend.array(np.ones((2**18, 1), np.float16))
+    factor = backend.array(np.ones((1, 1), np.float16))
     bound = np.asarray(cp_unfold((column, factor), row_modes=0).norm_bound())
     assert bound.dtype == np.float16
     assert bound == 512

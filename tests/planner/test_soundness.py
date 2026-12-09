@@ -19,8 +19,6 @@ from structax.operators import Zero, same
 from structax.rules import default_rules, infer
 from structax.structures.sparse_direct import static_sparse
 
-jax.config.update("jax_enable_x64", True)
-
 
 @pytest.fixture(params=["numpy", "jax", "torch"])
 def array(request):

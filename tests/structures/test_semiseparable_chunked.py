@@ -20,12 +20,6 @@ scans_backend = importlib.import_module("structax.backends.scans")
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def entries(n=7, rank=2, dtype=np.float64, transition="diagonal"):
     rng = np.random.default_rng(421)
 

@@ -7,15 +7,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.linalg import block_diag, solve_continuous_lyapunov
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.state_space import FilteringState, LinearGaussianSSM, SmoothingState
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
 
 
 def problem(n=5, *, complex=False):
@@ -282,39 +277,26 @@ def test_continuous_irregular_matern_covariance(order):
         )
 
 
-@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_sampling_keys_moments_and_shapes(backend):
-    if backend == "torch":
-        torch = pytest.importorskip("torch")
-
-        def array(a):
-            return torch.tensor(a)
-
-        def host(a):
-            return a.detach().numpy()
-    else:
-        array = jnp.asarray if backend == "jax" else np.asarray
-        host = np.asarray
     args, y = problem(n=3)
     reference = dense_reference(args, y)
-    with stx.use_backend(backend):
-        model = LinearGaussianSSM(*map(array, args))
-        draw = model.sample(14, count=16000)
-        repeated = model.sample(14, count=16000)
-        assert draw.ok, draw
-        for a, b in zip(draw.value, repeated.value, strict=True):
-            np.testing.assert_array_equal(host(a), host(b))
-        states, ys = map(host, draw.value)
-        assert states.shape == ys.shape == (16000, 3, 2)
-        np.testing.assert_allclose(states.mean(0).reshape(-1), reference[-1], atol=0.025)
-        np.testing.assert_allclose(np.cov(states.reshape(16000, -1).T), reference[-2], atol=0.035)
-        residual = ys - np.einsum("tmd,ntd->ntm", args[2], states)
-        np.testing.assert_allclose(
-            np.cov(residual.reshape(16000, -1).T), block_diag(*args[3]), atol=0.02
-        )
-        assert model.sample(15).value[0].shape == (3, 2)
-        with pytest.raises(ValueError, match="key"):
-            model.sample(None)
+    model = LinearGaussianSSM(*map(backend.array, args))
+    draw = model.sample(14, count=16000)
+    repeated = model.sample(14, count=16000)
+    assert draw.ok, draw
+    for a, b in zip(draw.value, repeated.value, strict=True):
+        np.testing.assert_array_equal(to_host_array(a), to_host_array(b))
+    states, ys = map(to_host_array, draw.value)
+    assert states.shape == ys.shape == (16000, 3, 2)
+    np.testing.assert_allclose(states.mean(0).reshape(-1), reference[-1], atol=0.025)
+    np.testing.assert_allclose(np.cov(states.reshape(16000, -1).T), reference[-2], atol=0.035)
+    residual = ys - np.einsum("tmd,ntd->ntm", args[2], states)
+    np.testing.assert_allclose(
+        np.cov(residual.reshape(16000, -1).T), block_diag(*args[3]), atol=0.02
+    )
+    assert model.sample(15).value[0].shape == (3, 2)
+    with pytest.raises(ValueError, match="key"):
+        model.sample(None)
 
 
 @pytest.mark.parametrize("method", ["smooth", "filter", "parallel", "log_likelihood", "sample"])

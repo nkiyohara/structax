@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
@@ -11,16 +12,6 @@ from structax.operators import Operator
 from structax.rules import shapes
 
 LIMITS = stx.Limits(form=0)
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-def close(actual, expected):
-    np.testing.assert_allclose(actual, expected, rtol=3e-11, atol=3e-11)
 
 
 def stencil(kind, n, shift):
@@ -67,12 +58,12 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
         jnp.diag(jnp.linalg.inv(matrix)),
     )
     for result, value in zip(results[:-1], expected, strict=True):
-        close(result.value, value)
-    close(jnp.sort(results[-1].value), jnp.linalg.eigvalsh(matrix))
+        assert_close(result.value, value, rtol=3e-11, atol=3e-11)
+    assert_close(jnp.sort(results[-1].value), jnp.linalg.eigvalsh(matrix), rtol=3e-11, atol=3e-11)
     sample = stx.sample(stx.assume(a, stx.positive_definite), jax.random.key(5), count=3)
     result = stx.compute(sample, limits=LIMITS, return_result=True)
     assert result.ok and result.value.shape == (a.shape[0], 3)
-    close(result.value, stx.compute(sample, limits=LIMITS))
+    assert_close(result.value, stx.compute(sample, limits=LIMITS), rtol=3e-11, atol=3e-11)
 
 
 def test_joint_weighted_identities_and_repeated_pencil():
@@ -103,7 +94,12 @@ def test_joint_weighted_identities_and_repeated_pencil():
         plan = stx.plan(query, rules=rules, limits=LIMITS)
         result = plan(query, return_result=True)
         assert result.ok
-        close(result.value, np.prod([np.trace(p.matvec(jnp.eye(2))) for p in family]))
+        assert_close(
+            result.value,
+            np.prod([np.trace(p.matvec(jnp.eye(2))) for p in family]),
+            rtol=3e-11,
+            atol=3e-11,
+        )
         assert "separate_repeated" in plan.explain() or "separate_with_identity" in plan.explain()
     # A general pencil and an identity need not admit joint diagonalization.
     with pytest.raises(stx.PlanningError):
@@ -128,8 +124,15 @@ def test_separable_differentials(kind):
 
     theta = jnp.array([2.0, 3.0, 4.0, 0.4])
     direction = jnp.array([0.2, -0.1, 0.4, 0.3])
-    close(jax.jit(jax.grad(actual))(theta), jax.grad(expected)(theta))
-    close(jax.jvp(actual, (theta,), (direction,))[1], jax.jvp(expected, (theta,), (direction,))[1])
+    assert_close(
+        jax.jit(jax.grad(actual))(theta), jax.grad(expected)(theta), rtol=3e-11, atol=3e-11
+    )
+    assert_close(
+        jax.jvp(actual, (theta,), (direction,))[1],
+        jax.jvp(expected, (theta,), (direction,))[1],
+        rtol=3e-11,
+        atol=3e-11,
+    )
 
 
 def test_builders_validate_structure():
@@ -148,8 +151,13 @@ def test_builders_validate_structure():
     with pytest.raises(ValueError, match="real coefficients"):
         stx.tridiagonal_toeplitz(3, 2.0, 1j)
     assert isinstance(stx.tridiagonal_toeplitz(1), Operator)
-    close(stx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0])
-    close(stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS), [0.5])
+    assert_close(stx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0], rtol=3e-11, atol=3e-11)
+    assert_close(
+        stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS),
+        [0.5],
+        rtol=3e-11,
+        atol=3e-11,
+    )
 
 
 @pytest.mark.parametrize("backend", ("numpy", "torch"))
@@ -186,8 +194,8 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
             expected_grad = torch.autograd.grad(expected, parameter)[0]
         torch.testing.assert_close(actual_grad, expected_grad, rtol=1e-11, atol=1e-11)
     else:
-        close(solution.value, np.linalg.solve(matrix, rhs))
-        close(result.value, np.linalg.slogdet(matrix)[1])
+        assert_close(solution.value, np.linalg.solve(matrix, rhs), rtol=3e-11, atol=3e-11)
+        assert_close(result.value, np.linalg.slogdet(matrix)[1], rtol=3e-11, atol=3e-11)
 
 
 @pytest.mark.slow
@@ -200,7 +208,12 @@ def test_distinct_stencils_share_one_family(kind):
     plan = stx.plan(query, limits=LIMITS)
     explained = plan.explain()
     assert "separate_axes" in explained or "factor_transform_algebra" in explained
-    close(plan(query), jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)))
+    assert_close(
+        plan(query),
+        jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)),
+        rtol=3e-11,
+        atol=3e-11,
+    )
 
 
 @pytest.mark.slow
@@ -233,7 +246,12 @@ def test_separable_sample_covariance_and_derivative(kind):
         rtol=1e-7,
         atol=1e-8,
     )
-    close(jax.grad(lambda t: sample(t).sum())(theta) * direction, tangent.sum())
+    assert_close(
+        jax.grad(lambda t: sample(t).sum())(theta) * direction,
+        tangent.sum(),
+        rtol=3e-11,
+        atol=3e-11,
+    )
 
 
 def test_two_axis_builder_uses_schur_adi_and_exponential():
@@ -252,7 +270,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
         assert rule in plan.explain()
         answer = plan(query, return_result=True)
         assert answer.ok
-        close(answer.value, expected)
+        assert_close(answer.value, expected, rtol=3e-11, atol=3e-11)
     a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
     operator = stx.kron_sum(a, a)
     rhs = jnp.arange(9.0)
@@ -261,7 +279,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     assert "solve_adi" in plan.explain()
     answer = plan(query, return_result=True)
     assert answer.ok
-    close(operator.matvec(answer.value), rhs)
+    assert_close(operator.matvec(answer.value), rhs, rtol=3e-11, atol=3e-11)
 
 
 @pytest.mark.parametrize(

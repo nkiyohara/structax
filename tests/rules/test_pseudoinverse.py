@@ -16,8 +16,6 @@ from structax.operators import (
     same,
 )
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _complex_samples(rng, shape):
     return rng.normal(size=shape) + 1j * rng.normal(size=shape)

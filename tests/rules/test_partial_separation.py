@@ -13,8 +13,6 @@ import pytest
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(8)
 
 m, n = (

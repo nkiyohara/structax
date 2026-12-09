@@ -24,7 +24,7 @@ def backend(request):
         torch = pytest.importorskip("torch")
         yield torch.as_tensor, lambda seed: torch.tensor(seed, dtype=torch.int64)
     else:
-        with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
+        with jax.default_device(jax.devices("cpu")[0]):
             yield jnp.asarray, jax.random.key
 
 

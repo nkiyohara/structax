@@ -18,8 +18,6 @@ from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction
 from structax.rules.named import conjugate_gradients, logdet_slq, shared_krylov
 
-jax.config.update("jax_enable_x64", True)
-
 NO_FORM = stx.Limits(form=0)
 
 KRYLOV_KERNELS = {
@@ -652,13 +650,6 @@ def test_a_nested_iteration_packs_only_column_independent_actions(coefficient_ch
     assert second.status == (stx.Status.OK if coefficient_check else stx.Status.VIOLATED)
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_shifted_solves_share_the_krylov_space():
     diagonal = jnp.arange(1.0, 5.0)
     operator = stx.linear(

@@ -13,12 +13,6 @@ from structax.riccati import finite_horizon_lqr, lyapunov_factor
 from structax.state_space import LinearGaussianSSM
 
 
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
 def arrays(backend):
     if backend == "torch":
         torch = pytest.importorskip("torch")

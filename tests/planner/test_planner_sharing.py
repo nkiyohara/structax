@@ -6,6 +6,7 @@ from itertools import permutations
 
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
@@ -15,23 +16,6 @@ from structax.planner.diagnose import method_probes
 from structax.planner.preconditioners import choose
 from structax.planner.pullback import Reverse
 from structax.queries import Apply, Diag, Eigvals, LogDet, Trace
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    if request.param == "jax":
-        import jax.numpy as jnp
-
-        return jnp.asarray
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-
-        return torch.as_tensor
-    return np.asarray
-
-
-def host(value):
-    return value.detach().numpy() if hasattr(value, "detach") else np.asarray(value)
 
 
 def instructions(program):
@@ -51,14 +35,14 @@ def lowrank(backend, middle=False):
     d = 2 + rng.random(10)
     u = rng.normal(size=(10, 2)) + 0.1j * rng.normal(size=(10, 2))
     c = np.array([[2, 0.2j], [-0.2j, 1.5]]) if middle else np.eye(2)
-    basis = stx.dense(backend(u))
-    operator = stx.diag(backend(d), stx.positive_definite)
+    basis = stx.dense(backend.array(u))
+    operator = stx.diag(backend.array(d), stx.positive_definite)
     update = (
-        basis @ stx.dense(backend(c), stx.positive_definite) @ basis.H
+        basis @ stx.dense(backend.array(c), stx.positive_definite) @ basis.H
         if middle
         else basis @ basis.H
     )
-    return operator + update, np.diag(d) + u @ c @ u.conj().T, backend(rng.normal(size=10))
+    return operator + update, np.diag(d) + u @ c @ u.conj().T, backend.array(rng.normal(size=10))
 
 
 @pytest.mark.slow
@@ -76,11 +60,11 @@ def test_joint_woodbury_has_one_core_factorization(backend, middle):
     answers = plan(queries, return_result=True)
     expected = (
         np.diag(np.linalg.inv(dense)),
-        np.linalg.solve(dense, host(rhs)),
+        np.linalg.solve(dense, to_host_array(rhs)),
         np.linalg.slogdet(dense)[1],
     )
     for answer, reference in zip(answers, expected, strict=True):
-        np.testing.assert_allclose(host(answer.value), reference, rtol=2e-5, atol=2e-5)
+        np.testing.assert_allclose(to_host_array(answer.value), reference, rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("orientation", ["T", "H"])
@@ -89,19 +73,22 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
     rng = np.random.default_rng(2)
     a = rng.normal(size=(5, 5)) + 1j * rng.normal(size=(5, 5))
     a = a @ a.conj().T + np.eye(5) if positive else a + 5 * np.eye(5)
-    operator = stx.dense(backend(a), *((stx.positive_definite,) if positive else ()))
-    b, c = backend(rng.normal(size=5)), backend(rng.normal(size=5))
+    operator = stx.dense(backend.array(a), *((stx.positive_definite,) if positive else ()))
+    b, c = backend.array(rng.normal(size=5)), backend.array(rng.normal(size=5))
     queries = stx.solve(operator, b), stx.solve(getattr(operator, orientation), c)
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] + counts(plan._program)["lu"] == 1
     assert "[shared]" in plan.explain()
     result = plan(queries, return_result=True)
     np.testing.assert_allclose(
-        host(result[0].value), np.linalg.solve(a, host(b)), rtol=2e-5, atol=2e-5
+        to_host_array(result[0].value), np.linalg.solve(a, to_host_array(b)), rtol=2e-5, atol=2e-5
     )
     oriented = a.T if orientation == "T" else a.conj().T
     np.testing.assert_allclose(
-        host(result[1].value), np.linalg.solve(oriented, host(c)), rtol=2e-5, atol=2e-5
+        to_host_array(result[1].value),
+        np.linalg.solve(oriented, to_host_array(c)),
+        rtol=2e-5,
+        atol=2e-5,
     )
 
 
@@ -146,7 +133,7 @@ def test_column_loop_limit_validation(value):
 
 
 def test_column_loop_limit_and_inspection(backend):
-    scale = backend(np.array(4.0, dtype=np.float32))
+    scale = backend.array(np.array(4.0, dtype=np.float32))
     operator = stx.linear(lambda x, s: s * x, (8, 8), np.dtype("float32"), inputs=(scale,))
     query = stx.diagonal(operator)
     plan = stx.plan(query)
@@ -154,7 +141,7 @@ def test_column_loop_limit_and_inspection(backend):
     assert "O(n^2)" in plan.explain()
     with stx.inspect() as report:
         answer = plan(query)
-    assert np.all(np.isfinite(host(answer)))
+    assert np.all(np.isfinite(to_host_array(answer)))
     assert any("column loop" in message for message in report.warnings)
     assert "O(n^2)" in str(report)
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0"):
@@ -164,22 +151,22 @@ def test_column_loop_limit_and_inspection(backend):
 
 @pytest.mark.parametrize("structure", ["diagonal", "triangular", "banded", "kronecker", "woodbury"])
 def test_structured_query_coverage_has_no_column_loops(backend, structure):
-    d = backend(np.arange(1.0, 7))
+    d = backend.array(np.arange(1.0, 7))
     if structure == "woodbury":
         operator, _, rhs = lowrank(backend)
     else:
         diagonal = stx.diag(d, stx.positive_definite)
         operator = {
             "diagonal": lambda: diagonal,
-            "triangular": lambda: stx.triangular(backend(np.diag(np.arange(1.0, 7)))),
+            "triangular": lambda: stx.triangular(backend.array(np.diag(np.arange(1.0, 7)))),
             "banded": lambda: stx.banded(
-                (backend(-0.1 * np.ones(5)), d, backend(-0.1 * np.ones(5))),
+                (backend.array(-0.1 * np.ones(5)), d, backend.array(-0.1 * np.ones(5))),
                 (-1, 0, 1),
                 stx.positive_definite,
             ),
-            "kronecker": lambda: stx.kron(diagonal, stx.diag(backend(np.array([1.0, 2.0])))),
+            "kronecker": lambda: stx.kron(diagonal, stx.diag(backend.array(np.array([1.0, 2.0])))),
         }[structure]()
-        rhs = backend(np.ones(operator.shape[0]))
+        rhs = backend.array(np.ones(operator.shape[0]))
     queries = stx.solve(operator, rhs), stx.diagonal(operator)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
     assert column_loops(plan._program) == 0
@@ -305,8 +292,8 @@ def test_derivative_column_loops_obey_limits_before_execution(mode):
 
 
 def test_duplicate_factorization_warning_uses_assembled_ir(backend):
-    a = stx.dense(backend(np.diag([1.0, 2.0, 4.0])), stx.positive_definite)
-    queries = stx.solve(a, backend(np.ones(3))), stx.eigvals(a)
+    a = stx.dense(backend.array(np.diag([1.0, 2.0, 4.0])), stx.positive_definite)
+    queries = stx.solve(a, backend.array(np.ones(3))), stx.eigvals(a)
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] == counts(plan._program)["eigh"] == 1
     assert "duplicate factorization of the same core" in plan.explain()
@@ -374,7 +361,7 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
         d = torch.tensor(diagonal, requires_grad=True)
         value = stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
         (actual,) = torch.autograd.grad(value, (d,))
-    np.testing.assert_allclose(host(actual), expected, rtol=2e-6)
+    np.testing.assert_allclose(to_host_array(actual), expected, rtol=2e-6)
 
 
 @pytest.mark.slow
@@ -384,12 +371,12 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
     rng = np.random.default_rng(33)
     u = 0.1 * rng.normal(size=(8, 2))
     c = np.diag(middle_values)
-    basis = stx.dense(backend(u))
-    a = stx.diag(backend(np.ones(8)), stx.positive_definite)
-    a = a + basis @ stx.dense(backend(c), stx.hermitian) @ basis.H
+    basis = stx.dense(backend.array(u))
+    a = stx.diag(backend.array(np.ones(8)), stx.positive_definite)
+    a = a + basis @ stx.dense(backend.array(c), stx.hermitian) @ basis.H
     if promised:
         a = stx.assume(a, stx.positive_definite)
-    rhs = backend(np.ones(8))
+    rhs = backend.array(np.ones(8))
     queries = stx.diagonal(stx.inv(a)), stx.solve(a, rhs), stx.logdet(a)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
     ops = counts(plan._program)
@@ -405,7 +392,7 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
         np.linalg.slogdet(dense)[1],
     )
     for answer, reference in zip(plan(queries, return_result=True), expected, strict=True):
-        np.testing.assert_allclose(host(answer.value), reference, rtol=3e-5, atol=3e-5)
+        np.testing.assert_allclose(to_host_array(answer.value), reference, rtol=3e-5, atol=3e-5)
 
 
 def test_shared_signed_core_keeps_failed_logdet_local_to_its_query():

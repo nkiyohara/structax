@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 
 import structax as stx
 from structax.algebra import (
@@ -31,30 +32,87 @@ def matrix(x, **kwargs):
     return atom(x, Signature(inputs=space(n), outputs=space(m)), **kwargs)
 
 
-def test_types_and_views():
+def test_tensor_space_size_is_the_product_of_axis_sizes():
+    assert TensorSpace().size == 1
+    assert space(2, 3).size == 6
+
+
+def test_tensor_space_indexing_preserves_axis_metadata():
     i, j = Axis(2, "i", (1, 1)), Axis(3, "j")
-    ij = TensorSpace((i, j))
-    assert ij.size == 6 and ij[0] == i and ij[1:] == TensorSpace((j,))
-    assert TensorSpace().size == 1 and TensorSpace((i,)) * TensorSpace((j,)) == ij.dual()
-    assert ij.split((1,), (0,)).T == Signature(inputs=TensorSpace((j,)), outputs=TensorSpace((i,)))
-    assert len({Axis(2), i, Axis(2, "i"), Axis(2, "i", (1, 1))}) == 3
+    assert TensorSpace((i, j))[0] == i
+    assert TensorSpace((i, j))[1:] == TensorSpace((j,))
+
+
+def test_tensor_space_product_preserves_the_order_of_axes():
+    i, j = Axis(2, "i", (1, 1)), Axis(3, "j")
+    assert TensorSpace((i,)) * TensorSpace((j,)) == TensorSpace((i, j)).dual()
+
+
+def test_transposed_split_exchanges_inputs_and_outputs():
+    i, j = Axis(2, "i", (1, 1)), Axis(3, "j")
+    assert TensorSpace((i, j)).split((1,), (0,)).T == Signature(
+        inputs=TensorSpace((j,)), outputs=TensorSpace((i,))
+    )
+
+
+def test_axis_identity_includes_names_and_blocks():
+    assert len({Axis(2), Axis(2, "i"), Axis(2, "i", (1, 1)), Axis(2, "i", (1, 1))}) == 3
+
+
+@pytest.fixture
+def recut_matrix():
     x = np.arange(6).reshape(2, 3)
-    g = atom(x, Signature(outputs=ij))
-    view = g._recut((1,), (0,))
-    assert view.signature == ij.split((1,), (0,))
+    axes = TensorSpace((Axis(2, "i", (1, 1)), Axis(3, "j")))
+    return x, axes, atom(x, Signature(outputs=axes))._recut((1,), (0,))
+
+
+def test_recut_uses_the_requested_boundary_signature(recut_matrix):
+    _, axes, view = recut_matrix
+    assert view.signature == axes.split((1,), (0,))
+
+
+def test_adjoint_shares_the_stored_array(recut_matrix):
+    x, _, view = recut_matrix
     assert view.nodes[0].value is view.H.nodes[0].value is x
+
+
+def test_recut_reorders_dense_coordinates(recut_matrix):
+    x, _, view = recut_matrix
     np.testing.assert_array_equal(evaluate_dense(view), x.T)
+
+
+def test_double_adjoint_preserves_the_transposed_structural_key(recut_matrix):
+    _, _, view = recut_matrix
     assert view.T.structural_key == view.H.H.T.structural_key
+
+
+def test_split_rejects_repeated_positions():
     with pytest.raises(ValueError):
-        ij.split((0,), (0,))
+        space(2, 3).split((0,), (0,))
+
+
+def test_axis_rejects_blocks_with_the_wrong_total_size():
     with pytest.raises(ValueError):
         Axis(3, blocks=(1, 1))
+
+
+def test_composition_requires_matching_boundaries():
+    g = atom(np.arange(6).reshape(2, 3), Signature(outputs=space(2, 3)))
     with pytest.raises(ValueError):
         g @ g
+
+
+def test_composition_rejects_wires_with_different_axis_metadata():
     with pytest.raises(ValueError):
-        TensorNetwork.from_wire(i) @ TensorNetwork.from_wire(Axis(2))
+        TensorNetwork.from_wire(Axis(2, "i", (1, 1))) @ TensorNetwork.from_wire(Axis(2))
+
+
+def test_wire_weights_must_match_the_axis_size():
     with pytest.raises(ValueError):
-        Wire(i, np.ones(3))
+        Wire(Axis(2), np.ones(3))
+
+
+def test_operator_generator_requires_an_operator_signature():
     with pytest.raises(ValueError, match="operator generator"):
         atom(stx.orthonormal(np.eye(2)), Signature(outputs=space(2, 2)))
 
@@ -81,96 +139,116 @@ def _network(tensors, legs, rows, cols):
     return TensorNetwork(factors, wires, ports(rows), ports(cols))
 
 
-def _cases(a, b, c, d):
-    A, B = matrix(a), matrix(b)
-    bank = atom(c)._recut((0, 1), (2,))
-    kron = A.tensor_product(B)
-    return (
-        A @ B,
-        kron,
-        A.multiply(B),
-        A.rowwise_kron(B),
-        A.diagonal(),
-        A.trace(),
-        kron.partial_trace((1,)),
-        bank.sum(0),
-        bank.expose_as_input(),
-        TensorNetwork.from_diagonal(d),
-        A.H,
-        A.T,
-        A @ TensorNetwork.from_diagonal(d),
-        _network((a, b, a, d), ("ir", "jr", "kr", "r"), "ijk", ""),
-        _network((c, a, b, a), ("abc", "ia", "jb", "kc"), "ij", "k"),
-        _network((a, c, b), ("iu", "ujv", "vk"), "ijk", ""),
-    )
+# Independent dense references for each contraction.
+CONTRACTIONS = [
+    pytest.param(
+        lambda a, b, c, d: matrix(a) @ matrix(b), lambda a, b, c, d: a @ b, id="composition"
+    ),
+    pytest.param(
+        lambda a, b, c, d: matrix(a).tensor_product(matrix(b)),
+        lambda a, b, c, d: np.einsum("ij,kl->ikjl", a, b),
+        id="tensor-product",
+    ),
+    pytest.param(
+        lambda a, b, c, d: matrix(a).multiply(matrix(b)),
+        lambda a, b, c, d: a * b,
+        id="elementwise-product",
+    ),
+    pytest.param(
+        lambda a, b, c, d: matrix(a).rowwise_kron(matrix(b)),
+        lambda a, b, c, d: np.einsum("ij,ik->ijk", a, b),
+        id="rowwise-product",
+    ),
+    pytest.param(
+        lambda a, b, c, d: matrix(a).diagonal(), lambda a, b, c, d: a.diagonal(), id="diagonal"
+    ),
+    pytest.param(lambda a, b, c, d: matrix(a).trace(), lambda a, b, c, d: a.trace(), id="trace"),
+    pytest.param(
+        lambda a, b, c, d: matrix(a).tensor_product(matrix(b)).partial_trace((1,)),
+        lambda a, b, c, d: a * b.trace(),
+        id="partial-trace",
+    ),
+    pytest.param(
+        lambda a, b, c, d: atom(c)._recut((0, 1), (2,)).sum(0),
+        lambda a, b, c, d: c.sum(0),
+        id="sum",
+    ),
+    pytest.param(
+        lambda a, b, c, d: atom(c)._recut((0, 1), (2,)).expose_as_input(),
+        lambda a, b, c, d: np.einsum("bij,bt->bitj", c, np.eye(2)),
+        id="exposed-input",
+    ),
+    pytest.param(
+        lambda a, b, c, d: TensorNetwork.from_diagonal(d),
+        lambda a, b, c, d: np.diag(d),
+        id="diagonal-network",
+    ),
+    pytest.param(lambda a, b, c, d: matrix(a).H, lambda a, b, c, d: a.conj().T, id="adjoint"),
+    pytest.param(lambda a, b, c, d: matrix(a).T, lambda a, b, c, d: a.T, id="transpose"),
+    pytest.param(
+        lambda a, b, c, d: matrix(a) @ TensorNetwork.from_diagonal(d),
+        lambda a, b, c, d: a * d,
+        id="column-scaling",
+    ),
+    pytest.param(
+        lambda a, b, c, d: _network((a, b, a, d), ("ir", "jr", "kr", "r"), "ijk", ""),
+        lambda a, b, c, d: np.einsum("ir,jr,kr,r->ijk", a, b, a, d),
+        id="shared-index",
+    ),
+    pytest.param(
+        lambda a, b, c, d: _network((c, a, b, a), ("abc", "ia", "jb", "kc"), "ij", "k"),
+        lambda a, b, c, d: np.einsum("abc,ia,jb,kc->ijk", c, a, b, a),
+        id="tucker",
+    ),
+    pytest.param(
+        lambda a, b, c, d: _network((a, c, b), ("iu", "ujv", "vk"), "ijk", ""),
+        lambda a, b, c, d: np.einsum("iu,ujv,vk->ijk", a, c, b),
+        id="tensor-train",
+    ),
+]
 
 
-def _reference(a, b, c, d):
-    def contract(s, *operands):
-        return np.einsum(s, *operands)
-
-    return (
-        contract("ik,kj->ij", a, b),
-        contract("ij,kl->ikjl", a, b),
-        a * b,
-        contract("ij,ik->ijk", a, b),
-        contract("ii->i", a),
-        contract("ii->", a),
-        contract("ij,kk->ij", a, b),
-        contract("bij->ij", c),
-        contract("bij,bt->bitj", c, np.eye(2)),
-        np.diag(d),
-        a.conj().T,
-        a.T,
-        contract("ij,j->ij", a, d),
-        contract("ir,jr,kr,r->ijk", a, b, a, d),
-        contract("abc,ia,jb,kc->ijk", c, a, b, a),
-        contract("iu,ujv,vk->ijk", a, c, b),
-    )
-
-
-@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
-def test_contractions(backend):
-    if backend == "torch":
-        torch = pytest.importorskip("torch")
+@pytest.fixture
+def contraction_inputs():
     rng = np.random.default_rng(42)
-    inputs = tuple(
+    return tuple(
         (rng.normal(size=shape) + 1j * rng.normal(size=shape)).astype(np.complex64)
         for shape in ((2, 2), (2, 2), (2, 2, 2), (2,))
     )
-    with stx.use_backend(backend):
-        convert = {"numpy": np.asarray, "jax": jnp.asarray}.get(backend)
-        if backend == "torch":
-            convert = torch.as_tensor
-        graphs = _cases(*map(convert, inputs))
 
-        def run(items):
-            return tuple(evaluate_dense(g) for g in items)
 
-        expected = _reference(*inputs)
-        if backend == "numpy":
-            actual = run(graphs)
-        else:
-            # Map graph storage through two distinct batches. Each leaf in each
-            # batch has independently scaled data; the topology stays static.
-            flatten = jax.tree.flatten if backend == "jax" else torch.utils._pytree.tree_flatten
-            leaves, spec = flatten(graphs)
-            scale = np.array([[1, 2], [3, 4]], np.float32)
-            batched = spec.unflatten(
-                [convert(np.asarray(x) * scale.reshape(2, 2, *(1,) * x.ndim)) for x in leaves]
-            )
-            vmap = jax.vmap if backend == "jax" else torch.vmap
-            run = vmap(vmap(run))
-            actual = (jax.jit(run) if backend == "jax" else run)(batched)
-            batches = [_reference(*(x * s for x in inputs)) for s in scale.flat]
-            expected = tuple(
-                np.stack(batch).reshape(2, 2, *batch[0].shape)
-                for batch in zip(*batches, strict=True)
-            )
-        for got, want in zip(actual, expected, strict=True):
-            if backend == "torch":
-                got = got.resolve_conj().numpy()
-            np.testing.assert_allclose(got, want, rtol=2e-5, atol=2e-5)
+@pytest.mark.parametrize("build,reference", CONTRACTIONS)
+def test_contraction_matches_dense_coordinates(backend, contraction_inputs, build, reference):
+    graph = build(*map(backend.array, contraction_inputs))
+    expected = reference(*contraction_inputs)
+    assert_close(evaluate_dense(graph), expected, rtol=2e-5, atol=2e-5)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"], indirect=True)
+@pytest.mark.parametrize("build,reference", CONTRACTIONS)
+def test_nested_vectorization_contracts_each_storage_batch_independently(
+    backend,
+    contraction_inputs,
+    build,
+    reference,
+):
+    graph = build(*map(backend.array, contraction_inputs))
+    if backend.name == "jax":
+        leaves, spec = jax.tree.flatten(graph)
+        run = jax.jit(jax.vmap(jax.vmap(evaluate_dense)))
+    else:
+        import torch
+
+        leaves, spec = torch.utils._pytree.tree_flatten(graph)
+        run = torch.vmap(torch.vmap(evaluate_dense))
+    scales = np.array([[1, 2], [3, 4]], np.float32)
+    batched = spec.unflatten(
+        [leaf * backend.array(scales.reshape(2, 2, *(1,) * leaf.ndim)) for leaf in leaves]
+    )
+    expected = np.stack(
+        [reference(*(x * scale for x in contraction_inputs)) for scale in scales.flat]
+    )
+    assert_close(run(batched), expected.reshape(2, 2, *expected.shape[1:]), rtol=2e-5, atol=2e-5)
 
 
 def test_canonical_composition_and_interchange():

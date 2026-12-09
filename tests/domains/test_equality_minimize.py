@@ -8,8 +8,6 @@ import pytest
 import structax as stx
 from structax.implicit import minimize
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _data():
     return (

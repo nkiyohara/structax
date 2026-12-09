@@ -16,8 +16,6 @@ from structax.queries import Apply
 from structax.rules import Rules, reduction
 from structax.rules.named import logdet_slq
 
-jax.config.update("jax_enable_x64", True)
-
 
 def test_inverse_quadratic_offers_the_solvers_that_work_without_forming():
     matrix = jnp.array([[2.0, 0.1], [0.1, 4.0]])

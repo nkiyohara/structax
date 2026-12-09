@@ -1,4 +1,4 @@
-"""Phase 1, first slice: structured matrices, on JAX in float64.
+"""Structured matrices, on JAX in float64.
 
 Each case is checked against a dense reference on small synthetic matrices.
 """
@@ -12,20 +12,14 @@ import numpy as np
 import pytest
 import scipy.linalg as sla
 from support.cases import representative_cases
+from support.matrices import random_spd
 
 import structax as stx
 from structax.operators import banded, circulant, direct_sum, fourier, sine, toeplitz
 
-jax.config.update("jax_enable_x64", True)
-
 rng = np.random.default_rng(1)
 
 m, n = 5, 8
-
-
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
 
 
 def symmetric_circulant_column(size, shift):
@@ -52,7 +46,7 @@ def test_mapped_banded_solves_keep_the_shared_pivot_check():
     assert np.isnan(unresolved.value).all()
 
 
-a, c = spd(m), spd(m)
+a, c = random_spd(m, seed=rng), random_spd(m, seed=rng)
 
 cp, cq = symmetric_circulant_column(n, 4.0), symmetric_circulant_column(n, 3.0)
 
@@ -64,7 +58,7 @@ tri = [np.full(n, 4.0), np.full(n - 1, -1.0), np.full(n - 1, -1.0)]
 
 general_bands = [rng.standard_normal(n) + 4, rng.standard_normal(n - 1), rng.standard_normal(n - 2)]
 
-blocks = np.stack([spd(3) for _ in range(4)])
+blocks = np.stack([random_spd(3, seed=rng) for _ in range(4)])
 
 
 @cache

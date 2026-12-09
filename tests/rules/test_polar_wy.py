@@ -15,12 +15,6 @@ from structax.rules import polar_wy
 RULES = stx.rules.default_rules
 
 
-@pytest.fixture(autouse=True)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def _polar(a, side, function):
     x = stx.dense(a)
     return x @ function(x.H @ x) if side == "right" else function(x @ x.H) @ x

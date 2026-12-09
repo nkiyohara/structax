@@ -1078,13 +1078,6 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
     assert generated.source.splitlines() == ["import Structax", f"#check @{name}"]
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_all_rule_proofs_resolve_without_new_theorems():
     from structax.interop.lean import theorems
 

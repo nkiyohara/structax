@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from jax.experimental import checkify
 from scipy.linalg import circulant, toeplitz
+from support.arrays import to_host_array
 
 import structax as stx
 from structax import checks
@@ -125,27 +126,7 @@ def test_invalid_inputs_and_tracers_fail_clearly():
             stx.diagnose_structure(np.eye(2), rtol=tolerance)
 
 
-jax.config.update("jax_enable_x64", True)
-
 RULES = stx.rules.default_rules
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def convert(value):
-            return torch.as_tensor(np.array(value, copy=True))
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with use_backend(name):
-        yield name, convert
-
-
-def host(value):
-    return value.detach().numpy() if hasattr(value, "detach") else np.asarray(value)
 
 
 def test_diagnostics_defaults_and_static_origin():
@@ -170,7 +151,7 @@ def test_implicit_uses_unified_diagnostics():
 
 @pytest.mark.parametrize("norm", [None, 4.0])
 def test_residual_metrics_reuse_reductions(backend, monkeypatch, norm):
-    _, array = backend
+    array = backend.array
     calls = []
     original = checks._scaled_residual
 
@@ -184,14 +165,16 @@ def test_residual_metrics_reuse_reductions(backend, monkeypatch, norm):
     x = array(np.array([[1.0, 1.0], [2.0, 3.0]]))
     error, residual, rhs = checks.backward_error_metrics(ax, x, b, norm)
     assert len(calls) == 1
-    expected_residual = np.linalg.norm(host(b) - host(ax), axis=0)
-    expected_rhs = np.linalg.norm(host(b), axis=0)
+    expected_residual = np.linalg.norm(to_host_array(b) - to_host_array(ax), axis=0)
+    expected_rhs = np.linalg.norm(to_host_array(b), axis=0)
     bound = (
-        np.linalg.norm(host(ax), axis=0) if norm is None else norm * np.linalg.norm(host(x), axis=0)
+        np.linalg.norm(to_host_array(ax), axis=0)
+        if norm is None
+        else norm * np.linalg.norm(to_host_array(x), axis=0)
     )
-    np.testing.assert_allclose(host(error), expected_residual / (bound + expected_rhs))
-    np.testing.assert_allclose(host(residual), expected_residual)
-    np.testing.assert_allclose(host(rhs), expected_rhs)
+    np.testing.assert_allclose(to_host_array(error), expected_residual / (bound + expected_rhs))
+    np.testing.assert_allclose(to_host_array(residual), expected_residual)
+    np.testing.assert_allclose(to_host_array(rhs), expected_rhs)
 
 
 @pytest.mark.parametrize("scale", [1e-250, 1e250])
@@ -246,15 +229,17 @@ def operator_case(name, array):
     ],
 )
 def test_condition_queries(backend, kind):
-    _, array = backend
+    array = backend.array
     a, dense = operator_case(kind, array)
     query = (cond(a, method=stx.HagerHigham()), rcond(a, method=stx.HagerHigham()))
     plan = stx.plan(query, rules=RULES)
     result, reciprocal = plan(query, return_result=True)
     assert result.ok and reciprocal.ok
     expected = np.linalg.cond(dense, 1)
-    np.testing.assert_allclose(host(result.value), expected, rtol=0.15)
-    np.testing.assert_allclose(host(reciprocal.value), 1 / host(result.value), rtol=1e-12)
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=0.15)
+    np.testing.assert_allclose(
+        to_host_array(reciprocal.value), 1 / to_host_array(result.value), rtol=1e-12
+    )
     # A solve shares factors for every estimator probe, including adjoint probes.
     factors = [ins.op for ins in plan._program.body if ins.op in ("lu", "cholesky")]
     assert len(factors) <= 1
@@ -263,11 +248,11 @@ def test_condition_queries(backend, kind):
 
 
 def test_unitary_norm_distinction(backend):
-    _, array = backend
+    array = backend.array
     a, _ = operator_case("orthonormal", array)
     one, two = stx.compute((cond(a, method=stx.HagerHigham()), cond(a, ord=2)), rules=RULES)
-    assert host(one) == pytest.approx(2)
-    assert host(two) == pytest.approx(1)
+    assert to_host_array(one) == pytest.approx(2)
+    assert to_host_array(two) == pytest.approx(1)
 
 
 def test_condition_saved_factors_and_jit():
@@ -282,7 +267,7 @@ def test_condition_saved_factors_and_jit():
 
 
 def test_condition_validation_and_singular_reciprocal(backend):
-    _, array = backend
+    array = backend.array
     a = stx.diag(array(np.array([0.0, 2.0])))
     result = stx.compute(rcond(a), rules=RULES, return_result=True)
     assert result.ok and float(result.value) == 0
@@ -293,7 +278,7 @@ def test_condition_validation_and_singular_reciprocal(backend):
 
 
 def test_unwrap_modes_and_provenance(backend):
-    _, array = backend
+    array = backend.array
     value = array(np.array([2.0]))
     good = Result(value, array(np.array(0, dtype=np.int32)), Diagnostics())
     bad = Result(
@@ -357,7 +342,7 @@ register_kinds(Box)
 
 
 def test_status_tree(backend):
-    _, array = backend
+    array = backend.array
     tree = {
         "first": Result(array(1.0), array(0), Diagnostics()),
         "rest": [
@@ -389,7 +374,7 @@ def test_status_jit():
 
 @pytest.mark.parametrize("kind", ["solve", "logdet", "multi"])
 def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
-    _, array = backend
+    array = backend.array
     a = stx.assume(stx.dense(array(np.array([[3.0, 0.2], [0.2, 2.0]]))), stx.positive_definite)
     solve, logdet = stx.solve(a, array(np.ones(2))), stx.logdet(a)
     query = (
@@ -418,8 +403,8 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
     expected_values = jax.tree.leaves(expected, is_leaf=lambda x: isinstance(x, Result))
     actual_values = jax.tree.leaves(got, is_leaf=lambda x: isinstance(x, Result))
     for x, y in zip(expected_values, actual_values, strict=True):
-        np.testing.assert_allclose(host(x.value), host(y.value))
-        np.testing.assert_array_equal(host(x.status), host(y.status))
+        np.testing.assert_allclose(to_host_array(x.value), to_host_array(y.value))
+        np.testing.assert_array_equal(to_host_array(x.status), to_host_array(y.status))
 
 
 def test_plan_rejects_tampering_and_mismatches(tmp_path):
@@ -523,7 +508,7 @@ def test_status_torch_compile():
 
 
 def test_condition_complex_scale_and_determinism(backend):
-    _, array = backend
+    array = backend.array
     matrix = np.array([[4.0, 0.2j], [0.1 + 0.1j, 2.0]])
     results = []
     for scale in (1.0, -2.0, 3j):
@@ -532,7 +517,7 @@ def test_condition_complex_scale_and_determinism(backend):
         plan = stx.plan(query, rules=RULES)
         first, second = plan(query, return_result=True), plan(query, return_result=True)
         assert first.ok
-        np.testing.assert_array_equal(host(first.value), host(second.value))
+        np.testing.assert_array_equal(to_host_array(first.value), to_host_array(second.value))
         results.append(float(first.value))
     np.testing.assert_allclose(results, np.linalg.cond(matrix, 1).real, rtol=0.05)
 
@@ -582,15 +567,15 @@ def test_status_custom_pytree():
 
 @pytest.mark.parametrize("invalid", [float("nan"), float("inf")])
 def test_nonfinite_reciprocal_is_not_success(backend, invalid):
-    _, array = backend
+    array = backend.array
     query = rcond(stx.diag(array(np.array([invalid, 2.0]))))
     result = stx.compute(query, rules=RULES, return_result=True)
     assert not result.ok
-    assert np.isnan(host(result.value))
+    assert np.isnan(to_host_array(result.value))
 
 
 def test_condition_integer_magnitudes(backend):
-    _, array = backend
+    array = backend.array
     operator = stx.diag(array(np.array([-(2**63), 2], dtype=np.int64)))
     result = stx.compute(cond(operator), rules=RULES, return_result=True)
     assert result.ok
