@@ -53,7 +53,7 @@ class _ArrayOperand(Protocol):
 
 
 @singledispatch
-def tensor_view(operand):
+def as_tensor_network(operand):
     """Lift an operator into its registered tensor representation."""
     raise TypeError(f"No tensor representation for {type(operand).__name__}")
 
@@ -76,7 +76,7 @@ class Operator(Structured):
     def _stored_statuses(self):
         return ()
 
-    def explicit_inverse(self):
+    def known_inverse(self):
         """An exact inverse already available in this representation, if any."""
         return None
 
@@ -189,15 +189,15 @@ class Operator(Structured):
 
     def sum(self, axis=None):
         """Sum the selected tensor axes."""
-        return tensor_view(self).sum(axis)
+        return as_tensor_network(self).sum(axis)
 
     def mean(self, axis=None):
         """Average the selected tensor axes."""
-        return tensor_view(self).mean(axis)
+        return as_tensor_network(self).mean(axis)
 
     def transpose(self, axes=None):
         """Transpose the operator or permute its tensor axes."""
-        return self.T if axes is None else tensor_view(self).transpose(axes)
+        return self.T if axes is None else as_tensor_network(self).transpose(axes)
 
     def conj(self) -> "Operator":
         """Entrywise conjugation, distributed through the expression to its leaves."""
@@ -210,16 +210,16 @@ class Operator(Structured):
     @property
     def real(self) -> "Operator":
         """The entrywise real part as a real linear map."""
-        from .expressions import component
+        from .expressions import real_part
 
-        return component(self, False)
+        return real_part(self)
 
     @property
     def imag(self) -> "Operator":
         """The entrywise imaginary part as a real linear map."""
-        from .expressions import component
+        from .expressions import imag_part
 
-        return component(self, True)
+        return imag_part(self)
 
     def __add__(self, other: "Operator") -> "Operator":
         from .expressions import _summands

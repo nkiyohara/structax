@@ -80,10 +80,10 @@ def _reference(a, j, kind, reverse, weight=0.2):
 
 
 def _assert_only_small_formed(plan, size, n):
-    schur = [instruction for instruction in plan.program.body if instruction.op == "schur"]
+    schur = [instruction for instruction in plan._program.body if instruction.op == "schur"]
     assert len(schur) == 1
     assert schur[0].inputs[0].shape == (size, size)
-    for instruction in plan.program.body:
+    for instruction in plan._program.body:
         for value in instruction.outputs:
             assert value.shape not in ((n, n), (size * n, size * n))
 

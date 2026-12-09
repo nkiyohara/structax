@@ -8,12 +8,11 @@ from typing import Literal
 import numpy as np
 
 from . import kernels
-from .answers import Status
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import within_tolerance
 from .errors import Unsupported
 from .fields import array_leaves
-from .ir import ask, check, guard, measure
+from .ir import ask, guard, measure, require
 from .ir.trace import current
 from .methods import ADI, Nystrom, shift_sequence_length, tolerance
 from .operators import (
@@ -46,6 +45,7 @@ from .properties import (
     symmetric,
 )
 from .queries import Apply, apply, solve, working_precision
+from .result import Status
 from .rules.core import Pullback, derivative, infer, reduction
 from .rules.derivatives import apply_pullback
 from .rules.schur import schur_axes
@@ -291,7 +291,7 @@ def adaptive_nystrom(
         correction = kernels.where(valid & finite, correction, float("nan"))
     else:
         consistent = kernels.where(finite_gram, valid, True)
-        correction = guard(correction, check(consistent, Status.VIOLATED), check(finite))
+        correction = guard(correction, require(consistent, Status.VIOLATED), require(finite))
     basis = dense(vectors)
     inverse = identity(n, dtype=canonical_dtype(omega)) + basis @ diag(correction) @ basis.H
     return inv(assume(inverse, positive_definite))
@@ -507,7 +507,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
     ax = ask(apply(a.operand, solution), columns=True)
     converged = within_tolerance(ax, vector, rtol, method.atol)
     measure("iterations", kernels.ones(width, dtype="index", like=rhs) * count)
-    return guard(solution, check(converged, Status.NOT_CONVERGED, per_column=True))
+    return guard(solution, require(converged, Status.NOT_CONVERGED, per_column=True))
 
 
 def is_adi(query):
@@ -691,7 +691,7 @@ def ic0_preconditioner(a: Operator) -> Operator:
     values = (
         kernels.where(valid, values, float("nan"))
         if _builder() is None
-        else guard(values, check(valid, Status.UNRESOLVED))
+        else guard(values, require(valid, Status.UNRESOLVED))
     )
     rows, cols = zip(*pattern, strict=True)
     lower = SparseTriangular(values, tuple(rows), tuple(cols), (n, n))

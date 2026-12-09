@@ -10,20 +10,24 @@ import pytest
 import structax as stx
 from structax.algebra import (
     Axis,
-    OpenHypergraph,
     Signature,
-    Space,
-    diag,
+    TensorNetwork,
+    TensorSpace,
     einsum,
     evaluate_dense,
-    hvp_hypergraph,
-    jvp_hypergraph,
-    punch_hole,
-    spider,
-    vjp_hypergraph,
-    wire_vjp,
+    network_hvp,
+    network_jvp,
+    network_vjp,
+    node_cotangent,
+    wire_cotangent,
 )
-from structax.egraph import EGraph, FactoredNode, HypergraphNode, add_hypergraph, saturate
+from structax.egraph import (
+    EGraph,
+    NetworkNode,
+    OperationNode,
+    add_network,
+    saturate,
+)
 
 
 def _data(shape, rng, complex_):
@@ -32,7 +36,7 @@ def _data(shape, rng, complex_):
 
 
 def _sum(terms):
-    assert all(isinstance(term, OpenHypergraph) for term in terms)
+    assert all(isinstance(term, TensorNetwork) for term in terms)
     return sum(map(evaluate_dense, terms))
 
 
@@ -42,8 +46,8 @@ def _close(actual, expected):
 
 def _check(graph, fn, values, directions, seed):
     x, dx = tuple(map(jnp.asarray, values)), tuple(map(jnp.asarray, directions))
-    fs, ws = vjp_hypergraph(graph, seed)
-    occurrences = [(i, f.value, fs) for i, f in enumerate(graph.factors)]
+    fs, ws = network_vjp(graph, seed)
+    occurrences = [(i, f.value, fs) for i, f in enumerate(graph.nodes)]
     occurrences.extend((i, graph.wires[i].weight, ws) for i in ws)
     # Supply the direction at just one occurrence of each storage object.
     positions = {id(v): k for k, v in enumerate(values)}
@@ -65,8 +69,8 @@ def _check(graph, fn, values, directions, seed):
 
     primal, tangent, vjp, g, hv = oracle(x, dx, jnp.asarray(seed))
     _close(evaluate_dense(graph), primal)
-    _close(_sum(jvp_hypergraph(graph, df, dw)), tangent)
-    hf, hw = hvp_hypergraph(graph, seed, df, dw)
+    _close(_sum(network_jvp(graph, df, dw)), tangent)
+    hf, hw = network_hvp(graph, seed, df, dw)
     for i, value, grads in occurrences:
         k = positions[id(value)]
         actual = evaluate_dense(grads[i])
@@ -98,19 +102,23 @@ def test_einsum_derivatives(equation, complex_):
 def test_weighted_hadamard_and_real_parameter_projection():
     rng = np.random.default_rng(42)
     w, a, b = [_data(s, rng, c) for s, c in [((2,), False), ((2, 2), True), ((2, 2), True)]]
-    g = diag(w).hadamard(einsum("ij->ij", a)).hadamard(einsum("ij->ij", b).H.T)
+    g = (
+        TensorNetwork.from_diagonal(w)
+        .multiply(einsum("ij->ij", a))
+        .multiply(einsum("ij->ij", b).H.T)
+    )
     seed = _data((2, 2), rng, True)
     directions = [_data(x.shape, rng, np.iscomplexobj(x)) for x in (w, a, b)]
     _check(g, lambda w, a, b: jnp.diag(w) * a * b.conj(), [w, a, b], directions, seed)
     i = next(i for i, wire in enumerate(g.wires) if wire.weight is w)
-    _close(evaluate_dense(wire_vjp(g, i, seed)), np.diag(seed * a.conj() * b).real)
+    _close(evaluate_dense(wire_cotangent(g, i, seed)), np.diag(seed * a.conj() * b).real)
 
 
 @pytest.mark.parametrize("conjugated", [False, True])
 def test_shared_storage(conjugated):
     rng = np.random.default_rng(1)
     a, da, seed = (_data((2, 2), rng, True) for _ in range(3))
-    atom = OpenHypergraph.atom(a)
+    atom = TensorNetwork.from_array(a)
     g = einsum("ik,jk->ij", atom, atom.H.T if conjugated else atom)
     _check(
         g,
@@ -119,11 +127,11 @@ def test_shared_storage(conjugated):
         [da],
         seed,
     )
-    fs, ws = vjp_hypergraph(g, seed)
+    fs, ws = network_vjp(g, seed)
     assert fs[0] is fs[1] and not ws
-    individual = [punch_hole(g, i, seed) for i in range(2)]
+    individual = [node_cotangent(g, i, seed) for i in range(2)]
     _close(evaluate_dense(fs[1]), _sum(individual))
-    only, _ = vjp_hypergraph(g, seed, factors=[1])
+    only, _ = network_vjp(g, seed, nodes=[1])
     assert only.keys() == {1}
     _close(evaluate_dense(only[1]), evaluate_dense(fs[1]))
 
@@ -131,19 +139,21 @@ def test_shared_storage(conjugated):
 def test_weight_shared_between_factor_and_wire():
     rng = np.random.default_rng(4)
     w, dw, seed = (_data((2,), rng, True) for _ in range(3))
-    g = diag(w).H @ OpenHypergraph.atom(w)
+    g = TensorNetwork.from_diagonal(w).H @ TensorNetwork.from_array(w)
     _check(g, lambda v: v.conj() * v, [w], [dw], seed)
 
 
 def test_aliases_with_different_axis_names_and_cuts():
     x = np.array([2.0, 3.0])
-    a, b = Space((Axis(2, "a"),)), Space((Axis(2, "b"),))
-    g = OpenHypergraph.atom(x, Signature(cod=a)).tensor(OpenHypergraph.atom(x, Signature(dom=b)))
+    a, b = TensorSpace((Axis(2, "a"),)), TensorSpace((Axis(2, "b"),))
+    g = TensorNetwork.from_array(x, Signature(outputs=a)).tensor_product(
+        TensorNetwork.from_array(x, Signature(inputs=b))
+    )
     seed = np.array([[1.0, 3.0], [4.0, 2.0]])
     dx = np.array([2.0, -1.0])
-    fs, _ = vjp_hypergraph(g, seed)
-    hf, _ = hvp_hypergraph(g, seed, {0: dx})
-    for i, factor in enumerate(g.factors):
+    fs, _ = network_vjp(g, seed)
+    hf, _ = network_hvp(g, seed, {0: dx})
+    for i, factor in enumerate(g.nodes):
         assert fs[i].signature == factor.signature
         assert all(term.signature == factor.signature for term in hf[i])
         _close(evaluate_dense(fs[i]), (seed + seed.T) @ x)
@@ -152,41 +162,41 @@ def test_aliases_with_different_axis_names_and_cuts():
 
 def test_repeated_ports_scalar_and_empty_directions():
     x = np.arange(9, dtype=np.float32).reshape(3, 3)
-    g = replace(einsum("ii->", x), scalar=3)
-    _close(evaluate_dense(punch_hole(g, 0, 2.0)), 6 * np.eye(3))
-    assert jvp_hypergraph(g, {}) == ()
-    assert hvp_hypergraph(g, 2.0, {0: x}) == ({0: ()}, {})
-    assert vjp_hypergraph(g, 2.0, factors=[]) == ({}, {})
+    g = replace(einsum("ii->", x), coefficient=3)
+    _close(evaluate_dense(node_cotangent(g, 0, 2.0)), 6 * np.eye(3))
+    assert network_jvp(g, {}) == ()
+    assert network_hvp(g, 2.0, {0: x}) == ({0: ()}, {})
+    assert network_vjp(g, 2.0, nodes=[]) == ({}, {})
     with pytest.raises(ValueError, match="wire"):
-        wire_vjp(g, 0, 2.0)
+        wire_cotangent(g, 0, 2.0)
     with pytest.raises(ValueError, match="tangent shape"):
-        jvp_hypergraph(g, {0: x[0]})
+        network_jvp(g, {0: x[0]})
 
 
 def test_structured_seed_cancellation_and_fixed_seed_hvp():
     q = np.array([[1, 0], [0, 1j], [0, 0]], np.complex64)
     x = np.array([2j, 3], np.complex64)
-    sig = Signature(Space((Axis(2),)), Space((Axis(3),)))
-    Q = OpenHypergraph.atom(q, sig, properties=("isometry",))
-    X = OpenHypergraph.atom(x)
+    sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
+    Q = TensorNetwork.from_array(q, sig, properties=(stx.isometry,))
+    X = TensorNetwork.from_array(x)
     g, seed = Q @ X, Q @ X
-    ix = next(i for i, f in enumerate(g.factors) if f.value is x)
+    ix = next(i for i, f in enumerate(g.nodes) if f.value is x)
     iq = 1 - ix
-    hole = punch_hole(g, ix, seed)
-    assert len(hole.factors) == 1 and hole.factors[0].value is x
+    hole = node_cotangent(g, ix, seed)
+    assert len(hole.nodes) == 1 and hole.nodes[0].value is x
     _close(evaluate_dense(hole), x)
     dq = np.ones_like(q) * (1 + 2j)
-    h, _ = hvp_hypergraph(g, seed, {iq: dq, ix: x})
+    h, _ = network_hvp(g, seed, {iq: dq, ix: x})
     _close(_sum(h[ix]), dq.conj().T @ (q @ x))
     _close(_sum(h[iq]), np.outer(q @ x, x.conj()))
 
 
 def test_seed_weight_fusion_preserves_hvp():
     x, w = np.array([1.0, 3.0]), np.array([2.0, -3.0])
-    g = diag(w) @ OpenHypergraph.atom(x)
-    seed = diag(w) @ OpenHypergraph.atom(x)
+    g = TensorNetwork.from_diagonal(w) @ TensorNetwork.from_array(x)
+    seed = TensorNetwork.from_diagonal(w) @ TensorNetwork.from_array(x)
     i = next(i for i, wire in enumerate(g.wires) if wire.weight is w)
-    hf, _ = hvp_hypergraph(g, seed, {}, {i: x})
+    hf, _ = network_hvp(g, seed, {}, {i: x})
     _close(_sum(hf[0]), x * (w * x))
 
 
@@ -194,24 +204,24 @@ def test_eclass_sharing_of_primal_subcontraction():
     # For (A B) ⊗ Kᴴ the swap cotangent sends the two legs of A B
     # straight to the hole for K. Kronecker extraction in the primal
     # must therefore find the entire pullback as one of its children.
-    sig = Signature(Space((Axis(2),)), Space((Axis(2),)))
-    a, b, k = [OpenHypergraph.atom(np.arange(4.0).reshape(2, 2) + i, sig) for i in range(3)]
-    g = (a @ b).tensor(k.H)
-    eye = spider(Axis(2))
-    swap = eye.tensor(eye).repartition((0, 1), (3, 2))
-    idx = next(i for i, f in enumerate(g.factors) if f.value is k.factors[0].value)
-    fs, _ = vjp_hypergraph(g, swap, factors=[idx])
+    sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(2),)))
+    a, b, k = [TensorNetwork.from_array(np.arange(4.0).reshape(2, 2) + i, sig) for i in range(3)]
+    g = (a @ b).tensor_product(k.H)
+    eye = TensorNetwork.from_wire(Axis(2))
+    swap = eye.tensor_product(eye)._recut((0, 1), (3, 2))
+    idx = next(i for i, f in enumerate(g.nodes) if f.value is k.nodes[0].value)
+    fs, _ = network_vjp(g, swap, nodes=[idx])
     _close(evaluate_dense(fs[idx]), evaluate_dense(a @ b))
     e = EGraph()
-    primal, reverse = (add_hypergraph(e, h) for h in (g, fs[idx]))
+    primal, reverse = (add_network(e, h) for h in (g, fs[idx]))
 
     def children(i):
-        return next(n.child_eclasses for n in e[i].nodes if isinstance(n, HypergraphNode))
+        return next(n.children for n in e[i].nodes if isinstance(n, NetworkNode))
 
     assert set(children(reverse)) < set(children(primal))
-    saturate(e)
+    saturate(e, stx.default_rules.network_rewrites)
     assert any(
-        isinstance(n, FactoredNode) and n.form == "kron_parts" and e.find(reverse) in n.parts
+        isinstance(n, OperationNode) and n.op == "kronecker" and e.find(reverse) in n.parts
         for n in e[primal].nodes
     )
 
@@ -223,7 +233,9 @@ def test_torch_autograd():
         w = torch.tensor([2 - 1j, 1j], requires_grad=True)
         dw, da = w.detach().conj(), a.detach() * (2 + 1j)
         seed = torch.tensor([[1 + 1j, 2j], [-3j, 2]])
-        g = einsum("ik,kl,jl->ij", a, diag(w).H, OpenHypergraph.atom(a).H.T)
+        g = einsum(
+            "ik,kl,jl->ij", a, TensorNetwork.from_diagonal(w).H, TensorNetwork.from_array(a).H.T
+        )
 
         def fn(a, w):
             return (a * w.conj()) @ a.mH
@@ -235,9 +247,9 @@ def test_torch_autograd():
         )
         _, jvp = torch.autograd.functional.jvp(fn, (a, w), (da, dw))
         i = next(i for i, s in enumerate(g.wires) if s.weight is w)
-        fs, ws = vjp_hypergraph(g, seed)
-        hf, hw = hvp_hypergraph(g, seed, {0: da}, {i: dw})
-        torch.testing.assert_close(_sum(jvp_hypergraph(g, {0: da}, {i: dw})), jvp)
+        fs, ws = network_vjp(g, seed)
+        hf, hw = network_hvp(g, seed, {0: da}, {i: dw})
+        torch.testing.assert_close(_sum(network_jvp(g, {0: da}, {i: dw})), jvp)
         for actual, expected in [
             (evaluate_dense(fs[0]), grad[0]),
             (evaluate_dense(ws[i]), grad[1]),
@@ -251,11 +263,11 @@ def test_torch_autograd():
 def test_complex_coefficient_projects_the_whole_real_storage_pullback(seed):
     x = np.array([2.0, 3.0])
     direction = np.array([-2.0, 4.0])
-    graph = 1j * OpenHypergraph.atom(x)
-    gradient = evaluate_dense(punch_hole(graph, 0, seed))
+    graph = 1j * TensorNetwork.from_array(x)
+    gradient = evaluate_dense(node_cotangent(graph, 0, seed))
     np.testing.assert_array_equal(gradient, (-1j * seed).real)
     assert not np.iscomplexobj(gradient)
-    tangent = evaluate_dense(jvp_hypergraph(graph, {0: direction})[0])
+    tangent = evaluate_dense(network_jvp(graph, {0: direction})[0])
     assert np.vdot(seed, tangent).real == np.vdot(gradient, direction).real
 
 
@@ -264,12 +276,14 @@ def test_complex_coefficient_on_tied_conjugated_wire_and_factor():
     direction = np.array([1 - 2j, 3j])
     seed = np.array([1 + 4j, -3j])
     coefficient = 2 - 1j
-    g = coefficient * (diag(x).H @ OpenHypergraph.atom(x))
+    g = coefficient * (TensorNetwork.from_diagonal(x).H @ TensorNetwork.from_array(x))
     _check(g, lambda v: coefficient * v.conj() * v, [x], [direction], seed)
 
 
 def test_primal_property_is_absent_from_factor_and_wire_tangents():
     x = np.ones(2)
-    graph = stx.assume(diag(x).hadamard(einsum("ij->ij", np.eye(2))), stx.positive_definite)
-    terms = jvp_hypergraph(graph, {0: -np.eye(2)}, {graph.cod_ports[0]: -x})
+    graph = stx.assume(
+        TensorNetwork.from_diagonal(x).multiply(einsum("ij->ij", np.eye(2))), stx.positive_definite
+    )
+    terms = network_jvp(graph, {0: -np.eye(2)}, {graph.output_ports[0]: -x})
     assert len(terms) == 2 and all(not term.properties for term in terms)

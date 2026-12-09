@@ -8,7 +8,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
-from ...ir import check, guard
+from ...ir import guard, require
 from ...ir.trace import Value
 from ...operators import (
     Array,
@@ -121,7 +121,7 @@ def loewner(mu: Array, lam: Array, w: Array, v: Array, *properties: Property) ->
 
 def _guard_separation(values, separated):
     return (
-        guard(values, check(separated))
+        guard(values, require(separated))
         if isinstance(values, Value)
         else k.where(separated, values, float("nan"))
     )

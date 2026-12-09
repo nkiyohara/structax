@@ -5,7 +5,7 @@ from math import pi
 from operator import matmul
 
 from .. import kernels
-from ..algebra import OpenHypergraph
+from ..algebra import TensorNetwork
 from ..ir import ask, guard
 from ..operators import (
     Circulant,
@@ -47,8 +47,12 @@ _unitary_pair = Property("product of a unitary and its adjoint")
 _unitary_basis = Property("diagonal in a unitary basis")
 
 
-@fact(unitary, where=lambda a: a.permutation_axes is not None, proof="Structax.AxisPerm.orthogonal")
-def boundary_permutation_unitary(a: OpenHypergraph):
+@fact(
+    unitary,
+    where=lambda a: a.as_axis_permutation() is not None,
+    proof="Structax.AxisPerm.orthogonal",
+)
+def boundary_permutation_unitary(a: TensorNetwork):
     """A bijection of the boundary axes preserves the inner product."""
     return ()
 
@@ -204,7 +208,7 @@ def transform_basis(a):
     fixed basis in both methods. No array arithmetic runs during recognition.
     """
     if isinstance(a, Factored):
-        return transform_basis(a.original)
+        return transform_basis(a.operator)
     if isinstance(a, Inverse):
         return transform_basis(a.operand)
     if isinstance(a, Identity):
@@ -248,11 +252,11 @@ def transform_basis(a):
 def transform_diagonal(a):
     """The spectral diagonal in ``transform_basis(a)``, without a column sweep."""
     if isinstance(a, Factored):
-        original, held = transform_basis(a.original), transform_basis(a.form)
+        original, held = transform_basis(a.operator), transform_basis(a.factorization)
         source = (
-            a.form
+            a.factorization
             if original is not None and held is not None and same(original, held)
-            else a.original
+            else a.operator
         )
         return guard(transform_diagonal(source), a.status)
     if isinstance(a, Inverse):

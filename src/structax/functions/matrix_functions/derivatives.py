@@ -6,7 +6,7 @@ from typing import Any
 from ... import kernels
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...ir import check, guard
+from ...ir import guard, require
 from ...operators import Applied, Factored, FunctionVariation, Triangular, diag
 from ...properties import unitary
 from ...queries import Apply, Diag, Quad, Trace, diagonal
@@ -82,7 +82,7 @@ def _frechet_data(a, held):
     parts = _function_basis(a)
     if parts is not None:
         return "normal", parts
-    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
+    form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
     eigen = shapes.eigen.parts(form)
     if eigen is not None and unitary in properties_of(eigen[0]):
         basis, values, mapped = _spectral_parts(a, form)
@@ -132,7 +132,7 @@ def _variation(fixed, varied, vector, mode, data):
             + derivatives.operator_variation(fixed.operand, varied.operand, lower)
         )
         lower = _on_basis(fixed.operand, lower) - nodes[k] * lower + coefficients[k] * vector
-    return guard(upper, check(kernels.all(kernels.isfinite(upper))))
+    return guard(upper, require(kernels.all(kernels.isfinite(upper))))
 
 
 @reduction(

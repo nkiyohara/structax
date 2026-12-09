@@ -10,7 +10,7 @@ from ..operators import Operator
 from ..operators.expressions import column_norm_product
 
 
-def norm_bound(graph):
+def network_norm_bound(network):
     """Bound the spectral norm with one final binary rescaling.
 
     Apply Cauchy–Schwarz on each summed index. An index present in just one
@@ -19,13 +19,13 @@ def norm_bound(graph):
     A free wire without a generator contributes the norm of its copy map.
     """
     columns = []
-    if isinstance(graph.scalar, int):
-        dimension, scale, shift = graph.scalar**2, 1, 0
+    if isinstance(network.coefficient, int):
+        dimension, scale, shift = network.coefficient**2, 1, 0
     else:
-        scale, shift = frexp(abs(graph.scalar))
+        scale, shift = frexp(abs(network.coefficient))
         dimension = 1
     incidence = Counter()
-    for f in graph.factors:
+    for f in network.nodes:
         incidence.update(set(f.ports))
         if isinstance(f.value, Operator):
             bound = f.value.norm_bound()
@@ -34,14 +34,14 @@ def norm_bound(graph):
             if not hasattr(bound, "shape"):
                 bound = kernels.constant(value=bound, dtype="real")
             columns.append(bound.reshape(-1))
-            dimension *= min(f.signature.cod.size, f.signature.dom.size)
+            dimension *= min(f.signature.outputs.size, f.signature.inputs.size)
         else:
             columns.append(f.value.reshape(-1))
-    for i, w in enumerate(graph.wires):
+    for i, w in enumerate(network.wires):
         if w.weight is not None:
             columns.append(w.weight)
             incidence[i] += 1
-        row, col = i in graph.cod_ports, i in graph.dom_ports
+        row, col = i in network.output_ports, i in network.input_ports
         if (not row and not col and incidence[i] == 1) or (not incidence[i] and row != col):
             dimension *= w.axis.size
     # Keep dimension products exact, even when they exceed the working dtype.

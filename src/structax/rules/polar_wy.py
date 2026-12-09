@@ -6,12 +6,11 @@ from operator import matmul
 from typing import Any
 
 from .. import checks, kernels
-from ..answers import Status
 from ..fields import array_leaves, map_leaves, map_nodes
 from ..functions.matrix_functions import inv_sqrt
 from ..functions.polar import singular_nodes
 from ..functions.spectral import matrix_array, singular_triplets
-from ..ir import ask, check, guard, hold, verify
+from ..ir import ask, guard, hold, require, verify_promise
 from ..operators import (
     Applied,
     Block,
@@ -28,6 +27,7 @@ from ..operators import (
     operators_in,
     same,
 )
+from ..planner.internal_queries import ResidualAction
 from ..properties import full_column_rank, invertible, isometry, positive_definite, unitary
 from ..queries import (
     Apply,
@@ -37,13 +37,13 @@ from ..queries import (
     Norm,
     Quad,
     Query,
-    ResidualAction,
     Trace,
     apply,
     diagonal,
     svdvals,
     working_precision,
 )
+from ..result import Status
 from . import derivatives, norms, protocols, shapes, spectral, tangents
 from .closure_parts import weighted_dense_parts
 from .core import Pullback, derivative, fact, factorization, reduction, tangent
@@ -151,11 +151,11 @@ def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Arr
         int(sigma.shape[0]) == min(map(int, x.shape))
     )
     domain = (
-        check(positive, Status.VIOLATED)
+        require(positive, Status.VIOLATED)
         if function is None
-        else verify(positive_definite, function.operand, positive)
+        else verify_promise(positive_definite, function.operand, positive)
     )
-    valid = check(
+    valid = require(
         finite
         & kernels.all(kernels.isfinite(u))
         & kernels.all(kernels.isfinite(vh))
@@ -165,7 +165,7 @@ def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Arr
     hold("sigma", guard(sigma, valid, domain))
     hold("vh", vh)
     value = u @ (vh @ vector)
-    resolved = check(kernels.all(kernels.isfinite(value), axis=0), per_column=vector.ndim == 2)
+    resolved = require(kernels.all(kernels.isfinite(value), axis=0), per_column=vector.ndim == 2)
     return as_original(guard(value, valid, domain, resolved), dtype)
 
 
@@ -261,15 +261,15 @@ def _map_weights(a, s, statuses):
             order = kernels.sort(s)
             retained = order[-rank:] if rank else order[:0]
             enough = (rank <= int(s.shape[0])) & kernels.all(retained > 0)
-            statuses.append(check(kernels.where(finite, enough, True), Status.VIOLATED))
+            statuses.append(require(kernels.where(finite, enough, True), Status.VIOLATED))
             threshold = checks.tolerance(max(a.shape), s.dtype) * (
                 order[-1] if int(s.shape[0]) else 0
             )
             tail = order[-rank - 1] if rank < int(s.shape[0]) else 0
             separated = retained[0] - tail > threshold if int(retained.shape[0]) else True
-            statuses.append(check(kernels.where(finite, separated, True)))
+            statuses.append(require(kernels.where(finite, separated, True)))
             statuses.append(
-                check(kernels.where(finite & separated, tail <= threshold, True), Status.VIOLATED)
+                require(kernels.where(finite & separated, tail <= threshold, True), Status.VIOLATED)
             )
             kept = s > threshold
         return kernels.astype(kept, dtype=s.dtype)
@@ -281,12 +281,12 @@ def _map_weights(a, s, statuses):
     square_basis = a.shape[0] == a.shape[1] == s.shape[0]
     statuses.extend(
         (
-            check(
+            require(
                 kernels.all(allowed)
                 & kernels.where(vanishes, True, kernels.all(s > 0) & square_basis),
                 Status.VIOLATED,
             ),
-            check(
+            require(
                 kernels.all(resolved)
                 & kernels.where(
                     vanishes, True, kernels.all(spectral.resolved_singular_values(a, s))
@@ -311,7 +311,7 @@ def diagonal_singular_map(query: Query):
     a = query.operator
     entries = kernels.astype(ask(diagonal(a.operand)), dtype=working_precision(a))
     s = kernels.abs(entries)
-    statuses = [check(kernels.all(kernels.isfinite(s)))]
+    statuses = [require(kernels.all(kernels.isfinite(s)))]
     weights = _map_weights(a, s, statuses)
     phase = kernels.where(s > 0, entries / kernels.where(s > 0, s, 1), 1)
     hold("phase", phase)
@@ -330,7 +330,7 @@ def residual_singular_map(a: SingularValueMap, vector):
 def _map_data(a, forms):
     u, s, vh = _singular_basis(a.operand, forms[0])
     finite = kernels.all(kernels.isfinite(s))
-    statuses = [check(finite)]
+    statuses = [require(finite)]
     weights = _map_weights(a, s, statuses)
     hold("u", u)
     hold("sigma", s)
@@ -561,7 +561,7 @@ def _read_variation(q, a, value, data):
         dw = ds * _scalar_slope(a.function, data["sigma"])
         if q.ord == "fro":
             return guard(
-                kernels.sum(dw * (w / kernels.where(value > 0, value, 1))), check(value > 0)
+                kernels.sum(dw * (w / kernels.where(value > 0, value, 1))), require(value > 0)
             )
         magnitudes = kernels.abs(w)
         top = kernels.max(magnitudes)
@@ -569,7 +569,7 @@ def _read_variation(q, a, value, data):
         unique = kernels.eq(kernels.sum(kernels.astype(leading, dtype="index")), 1)
         return guard(
             kernels.sum(kernels.where(leading, dw * kernels.where(w >= 0, 1, -1), 0)),
-            check(unique & (value > 0)),
+            require(unique & (value > 0)),
         )
     left, right = _variation_factors(a, data, q.operator)
     if isinstance(q, Trace):
@@ -664,7 +664,7 @@ def trace_sqrt_gram(a: Applied) -> Array:
     values = ask(svdvals(shapes.gram_factor(a.operand)))
     result = kernels.sum(values)
     return as_original(
-        guard(result, check(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
+        guard(result, require(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
     )
 
 
@@ -762,7 +762,7 @@ def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
     coordinates = kernels.solve_triangular(cross, v.conj().T @ vector, lower=False, unit=True)
     result = vector - u @ coordinates
     finite = kernels.isfinite(result)
-    status = check(kernels.all(finite, axis=0), per_column=vector.ndim == 2)
+    status = require(kernels.all(finite, axis=0), per_column=vector.ndim == 2)
     return as_original(guard(result, status), apply(a, vector).result(frozenset())[1])
 
 

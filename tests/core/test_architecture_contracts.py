@@ -22,21 +22,21 @@ def test_plan_inspection_snapshots_cannot_change_cached_execution():
         plan = stx.plan(query)
         before = plan(query).copy()
         with pytest.raises(TypeError):
-            plan.forms[object()] = None
+            plan._forms[object()] = None
         with pytest.raises(TypeError):
-            plan.choice[object()] = None
-        graph = plan.graph
+            plan._choice[object()] = None
+        graph = plan._graph
         graph.candidates.clear()
         graph.refusals.clear()
         graph.placeholders.clear()
         graph.residuals.clear()
-        for candidate in plan.choice.values():
+        for candidate in plan._choice.values():
             candidate.held.clear()
         assert stx.plan(query) is plan
-        assert plan.graph.candidates
+        assert plan._graph.candidates
         assert all(
             candidate.rule is None or candidate.rule in plan.rules_used
-            for candidate in plan.choice.values()
+            for candidate in plan._choice.values()
         )
         np.testing.assert_array_equal(plan(query), before)
         assert plan.explain()
@@ -147,3 +147,52 @@ def test_custom_rule_defaults_invalidate_fingerprint():
     assert first != second
     body.__kwdefaults__["scale"] = 2
     assert plans._rules_fingerprint((rule,)) != second
+
+
+@pytest.mark.parametrize("network", [False, True], ids=["rule-plan", "network-plan"])
+def test_plan_contract_and_cache_invalidation(network):
+    from structax.api import clear_plan_caches
+    from structax.api.network_plan import _NetworkPlan
+    from structax.api.plans import _RulePlan
+    from structax.rules.core import network_rewrite
+
+    visited = set()
+
+    @network_rewrite(statement="Observe the typed nodes in this contraction.", proof="rfl")
+    def observe(graph, root, node):
+        visited.add(type(node))
+
+    rules = stx.rules.default_rules.extend(observe)
+    with stx.use_backend("numpy"):
+        matrix = np.diag([1.0, 2.0])
+        op = stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)) if network else stx.dense(matrix)
+        query = stx.trace(op)
+        plan = stx.plan(query, rules=rules)
+        assert isinstance(plan, _NetworkPlan if network else _RulePlan)
+        assert bool(visited) == network
+        assert plan is stx.plan(query, rules=rules)
+        with stx.inspect() as recording:
+            answer = plan.compile()(query, return_result=True)
+        assert answer.ok and answer.value == 3
+        assert recording.plans == (plan,)
+        assert recording.calls[0].relied_on == plan.relied_on
+        assert recording.calls[0].verified == plan.verified
+        assert plan.cost() == recording.calls[0].cost
+        assert plan.explain(brief=True)
+        assert plan._repr_html_()
+        assert all(step.rule in plan.rules_used for step in plan.rewrite_steps)
+        assert plan.exact == all(method.exact for method in plan.methods)
+        assert plan.telemetry
+        clear_plan_caches()
+        assert stx.plan(query, rules=rules) is not plan
+
+
+def test_network_plan_reports_the_promises_its_kernels_check():
+    with stx.use_backend("numpy"):
+        matrix = stx.as_operator(np.eye(2), out_axes=(0,), in_axes=(1,))
+        op = stx.assume(matrix, stx.hermitian)
+        plan = stx.plan(stx.eigvals(op))
+        assert ("K", stx.hermitian) in plan.verified
+        assert ("K", stx.hermitian) not in plan.relied_on
+        unused = stx.plan(stx.trace(op))
+        assert unused.verified == unused.relied_on == ()

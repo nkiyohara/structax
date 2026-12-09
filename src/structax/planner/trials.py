@@ -15,7 +15,7 @@ from ..queries import solve
 from .assemble import Fragments
 from .extract import assemble_feasible, select
 from .preconditioners import PreconditionerChoice, choose, leading_terms
-from .structure import join, split
+from .structure import bind_inputs, separate_inputs
 
 
 def automatic_preconditioner(engine, a, method, builder, *, expand):
@@ -30,7 +30,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
         nonlocal chosen
         rhs = Value((matrix.shape[0],), matrix.dtype or engine.default_dtype)
         needed = tuple(q for q, *_ in factory.holes)
-        structure, leaves = split((*needed, solve(matrix, rhs)), backend=engine.backend)
+        structure, leaves = separate_inputs((*needed, solve(matrix, rhs)), backend=engine.backend)
         rules = restricted if needed else engine.rules
         graph = expand(structure, rules, limits, check=False, default_dtype=engine.default_dtype)
         choice = select(graph)
@@ -76,14 +76,14 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
     graph, choice, leaves = chosen
     fragments = Fragments(builder, graph, choice)
     source = dict(zip(graph.inputs, leaves, strict=True))
-    structure, arrays = split(matrix, backend=engine.backend)
+    structure, arrays = separate_inputs(matrix, backend=engine.backend)
     _, captures = live(factory.body, arrays)
     bound = {v: v for v in captures}
     for (goal, inputs), (_, output, _, _) in zip(graph.roots[:-1], factory.holes, strict=True):
         arguments = tuple(source[v] for v in inputs)
         bound[output] = fragments.instantiate(choice[goal], arguments).value
     resolve = fragments.resolver(factory.body, bound, ())
-    matrix = join(structure, tuple(resolve(v) for v in arrays))
+    matrix = bind_inputs(structure, tuple(resolve(v) for v in arrays))
     return matrix, PreconditionerChoice(fn.__name__, tuple(skipped))
 
 

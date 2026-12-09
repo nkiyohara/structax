@@ -93,7 +93,7 @@ def test_weighted_selection_shares_a_core_with_conditional_samples(complex_value
     )
     sample_rule = "sample_inverse_whitened_update" if inverse else "sample_whitened_update"
     assert sample_rule in plan.explain()
-    factorizations = [ins for ins in plan.program.body if ins.op in ("cholesky", "lu", "eigh")]
+    factorizations = [ins for ins in plan._program.body if ins.op in ("cholesky", "lu", "eigh")]
     assert [(ins.op, ins.outputs[0].shape) for ins in factorizations] == [("cholesky", c.shape)]
 
 
@@ -145,7 +145,7 @@ def test_weighted_noncongruent_update_with_a_singular_rectangular_middle(left_ra
     assert solution.ok and determinant.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(reference, b), atol=1e-13)
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(reference))
-    factorizations = [ins for ins in plan.program.body if ins.op in ("cholesky", "lu", "eigh")]
+    factorizations = [ins for ins in plan._program.body if ins.op in ("cholesky", "lu", "eigh")]
     assert [(ins.op, ins.outputs[0].shape) for ins in factorizations] == [("lu", (2, 2))]
 
 

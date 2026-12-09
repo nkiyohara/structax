@@ -213,7 +213,8 @@ def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule
     if schedule == "bounds":
         assert method.describe() in plan.explain()
     assert all(
-        step.op not in ("schur", "hessenberg", "sylvester_triangular") for step in plan.program.body
+        step.op not in ("schur", "hessenberg", "sylvester_triangular")
+        for step in plan._program.body
     )
     answer = plan(query, return_result=True)
     assert answer.ok
@@ -432,7 +433,7 @@ def test_adi_shift_scan_has_constant_ir_size():
         query = stx.solve(operator, rhs, method=method)
         return stx.plan(query, rules=RULES, limits=NO_FORM)
 
-    short, long = plan(2).program, plan(40).program
+    short, long = plan(2)._program, plan(40)._program
     assert len(short.body) == len(long.body)
     assert sum(ins.op == "_adi_scan" for ins in long.body) == 1
 

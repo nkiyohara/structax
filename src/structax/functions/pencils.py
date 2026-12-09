@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .. import checks, kernels
 from ..backends import register_kinds
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels.declare import kernel
 from ..operators import Dense, Diagonal, Identity, Operator, inv
 from ..properties import Property, hermitian
@@ -57,13 +57,15 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
         & kernels.all(kernels.abs(norms - 1) <= tol)
         & kernels.all(error <= tol)
     )
-    statuses = [check(valid)]
+    statuses = [require(valid)]
     if isinstance(a.b, Dense):
         entries = a.b.matrix
         symmetric = kernels.all(
             kernels.abs(entries - entries.conj().T) <= tol * kernels.max(kernels.abs(entries))
         )
-        statuses.append(verify(hermitian, a.b, kernels.where(_finite(entries), symmetric, True)))
+        statuses.append(
+            verify_promise(hermitian, a.b, kernels.where(_finite(entries), symmetric, True))
+        )
     return guard(values, *statuses), v
 
 
@@ -162,7 +164,7 @@ def diagonal_qz(a: _Pencil):
     magnitude = kernels.abs(beta)
     phase = kernels.where(magnitude > 0, beta / kernels.where(magnitude > 0, magnitude, 1), 1)
     s, t = eye * (phase.conj() * alpha), eye * magnitude
-    return guard(s, check(_finite(s, t))), t, eye * phase, eye
+    return guard(s, require(_finite(s, t))), t, eye * phase, eye
 
 
 @reduction(
@@ -189,7 +191,7 @@ def dense_qz(a: _Pencil, forms):
                 valid & _finite(az, target) & kernels.all(kernels.abs(az - target) <= tol * scale)
             )
             valid = valid & kernels.all(kernels.eq(kernels.tril(core, k=-1), 0))
-    return guard(s, status, check(valid)), t, q, z
+    return guard(s, status, require(valid)), t, q, z
 
 
 @reduction(
@@ -205,7 +207,7 @@ def diagonal_pencil_eigenpairs(a: _Pencil):
     valid = _finite(pairs) & kernels.all(
         kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True)
     )
-    return guard(pairs, check(valid)), kernels.eye(n=a.shape[0], dtype=dtype)
+    return guard(pairs, require(valid)), kernels.eye(n=a.shape[0], dtype=dtype)
 
 
 @reduction(PencilEigenpairs, proof=_PROOF, reference=_QZ)
@@ -252,7 +254,7 @@ def homogeneous_eigenpairs(a: _Pencil):
         )
         valid = valid & kernels.all(checks.column_norm(lhs - rhs) <= tol)
         valid = valid & kernels.all(kernels.abs(checks.column_norm(v) - 1) <= tol)
-    return guard(pairs, status, check(valid)), v
+    return guard(pairs, status, require(valid)), v
 
 
 rules = (

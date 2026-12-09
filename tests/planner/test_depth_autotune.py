@@ -173,7 +173,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         assert {"plan", "factor", "check", "execute"} <= {stage.stage for stage in stages}
         assert any(stage.stage.startswith("solve") for stage in stages)
         assert stages[-1].seconds == best.seconds
-        assert sum((t.work for t in static.telemetry), k.Work()) == static.program.work
+        assert sum((t.work for t in static.telemetry), k.Work()) == static._program.work
         assert "depth" in str(tuned.cost()) and "Depth" in tuned.cost()._repr_html_()
         if backend == "jax":
             function = jax.jit(lambda b: tuned(stx.apply(query.operator, b)))
@@ -196,9 +196,9 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")
 
-    from structax.api.plan import RulePlan
+    from structax.api.plans import _RulePlan
 
-    monkeypatch.setattr(RulePlan, "_primal", forbidden)
+    monkeypatch.setattr(_RulePlan, "_primal", forbidden)
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),
@@ -224,7 +224,7 @@ def test_calibrated_cost_rank_correlation(record_property):
                 q = stx.solve(operator, np.ones(size))
                 p = stx.plan(q, limits=stx.Limits(target=target))
                 cases.append(f"{family}-{size}")
-                predicted.append(float(target_time(target, p.program.body, p.program.work)))
+                predicted.append(float(target_time(target, p._program.body, p._program.work)))
                 observed.append(measure(lambda: p(q), repeats=5))
     record_property("cases", cases)
     correlation = float(spearmanr(predicted, observed).statistic)
@@ -250,9 +250,9 @@ def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
             for name, method in (("sweep", None), ("parallel", CyclicReduction())):
                 query = stx.solve(operator, np.ones(size), method=method)
                 plan = stx.plan(query, limits=stx.Limits(form=0))
-                work = plan.program.work
+                work = plan._program.work
                 depths[name].append(float(work.depth))
-                prices.append(target_time(target, plan.program.body, work))
+                prices.append(target_time(target, plan._program.body, work))
                 assert plan(query, return_result=True).ok
             assert prices[1] < prices[0]
     assert depths["sweep"][1] > 2 * depths["sweep"][0]

@@ -6,7 +6,7 @@ from .. import kernels
 from ..fields import literal_one
 from ..functions.matrix_functions import matrix_function_pullback, matrix_function_tangent
 from ..functions.matrix_functions import rules as matrix_function_rules
-from ..ir import check, guard, hold
+from ..ir import guard, hold, require
 from ..kernels.kron_multi import kron_axis_exponential
 from ..operators import (
     Applied,
@@ -17,7 +17,8 @@ from ..operators import (
     exp,
     kron,
 )
-from ..queries import Apply, Diag, Query, ResidualAction, Trace, apply, working_precision
+from ..planner.internal_queries import ResidualAction
+from ..queries import Apply, Diag, Query, Trace, apply, working_precision
 from . import shapes
 from .core import (
     Pullback,
@@ -73,7 +74,7 @@ def _axis_exp(axis, weight, form, name):
     q = basis.matvec(rotation)
     entries = as_original(q @ matrix @ kernels.conj(q).T, working_precision(f))
     return dense(
-        hold(f"{name}_factor", guard(entries, check(kernels.all(kernels.isfinite(entries)))))
+        hold(f"{name}_factor", guard(entries, require(kernels.all(kernels.isfinite(entries)))))
     )
 
 

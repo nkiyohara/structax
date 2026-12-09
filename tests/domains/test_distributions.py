@@ -24,7 +24,7 @@ def _factorizations(report):
     return [
         ins.op
         for call in report.calls
-        for ins in call.plan.program.body
+        for ins in call.plan._program.body
         if kernel_kind(ins.op) == "factorization"
     ]
 
@@ -999,7 +999,7 @@ def test_precision_sampling_preserves_the_draw_and_solve(check):
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=2), check=check)
     assert "sample_precision" in plan.explain()
     # This exact draw/solve uses binary scaling only for its independent residual check.
-    assert any(ins.op == "frexp" for ins in plan.program.body) == check
+    assert any(ins.op == "frexp" for ins in plan._program.body) == check
     rhs = stx.compute(stx.sample(precision, key, count=2), rules=rules, return_result=True).unwrap()
     matrix = np.diag(diagonal) + np.ones((4, 4))
     np.testing.assert_allclose(matrix @ plan(query, return_result=True).unwrap(), rhs, atol=1e-12)

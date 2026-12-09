@@ -30,7 +30,7 @@ from ..backends import by_name
 from ..kernels import resolve_dtype
 from ..limits import Limits
 from ..operators import Operator, banded, dense, diag, identity, linear
-from ..planner.structure import Structure, join, split, strong_arrays
+from ..planner.structure import InputLayout, bind_inputs, separate_inputs, strong_arrays
 from ..properties import assume, hermitian, positive_semidefinite, symmetric
 from ..queries import matrix, working_precision
 from ..rules import default_rules, infer
@@ -174,18 +174,18 @@ def from_lineax(operator: lx.AbstractLinearOperator) -> Operator:
 
 
 class _Action(eqx.Module):
-    structure: Structure = eqx.field(static=True)
+    structure: InputLayout = eqx.field(static=True)
     arrays: tuple
     limits: Limits = eqx.field(static=True)
 
     def __call__(self, vector):
-        operator = join(self.structure, self.arrays)
+        operator = bind_inputs(self.structure, self.arrays)
         return compute(operator @ vector, limits=self.limits)
 
 
 class _PlannedOperator(lx.FunctionLinearOperator):
     def operator(self):
-        return join(self.fn.structure, self.fn.arrays)
+        return bind_inputs(self.fn.structure, self.fn.arrays)
 
     def out_structure(self):
         return jax.ShapeDtypeStruct((self.operator().shape[0],), self.in_structure().dtype)
@@ -217,12 +217,12 @@ def to_lineax(operator: Operator, *, limits: Limits = Limits()) -> lx.AbstractLi
     it is."""
     if not isinstance(operator, Operator):
         raise TypeError("to_lineax expects a Structax operator")
-    structure, arrays = split(operator)
+    structure, arrays = separate_inputs(operator)
     if structure.backend != "jax":
         raise TypeError("Lineax requires an operator with JAX or NumPy arrays")
     arrays = tuple(jnp.asarray(a) for a in strong_arrays(arrays, by_name("jax"), structure))
     action = _Action(structure, arrays, limits)
-    current = join(structure, arrays)
+    current = bind_inputs(structure, arrays)
     dtype = resolve_dtype(working_precision(current), (), jnp.asarray(0.0).dtype)
     input_structure = jax.ShapeDtypeStruct((current.shape[1],), dtype)
     return _PlannedOperator(action, input_structure, _lineax_tags(current), closure_convert=False)

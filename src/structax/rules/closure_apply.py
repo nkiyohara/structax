@@ -5,16 +5,16 @@ from operator import add, matmul
 from typing import Any
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, hold, verify
+from ..ir import ask, guard, hold, require, verify_promise
 from ..ir.trace import current
 from ..methods import Method
 from ..operators import (
     Block,
     BlockDiagonal,
     Diagonal,
-    Hadamard,
     Inverse,
     Kronecker,
     Leaf,
@@ -26,16 +26,9 @@ from ..operators import (
     selected_kronecker_positions,
 )
 from ..operators.helpers import weight_value
+from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
-from ..queries import (
-    Apply,
-    Quad,
-    ResidualAction,
-    apply,
-    diagonal,
-    solve,
-    working_precision,
-)
+from ..queries import Apply, Quad, apply, diagonal, solve, working_precision
 from . import core, shapes
 from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
@@ -62,12 +55,16 @@ def original_action(a: Operator, vector: Array) -> Array:
             restored = image(inner, value)
             error = backward_error(restored, value, x, inner.norm_bound())
             holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
-            status = check(holds if aligned else kernels.all(holds), per_column=aligned)
+            status = require(holds if aligned else kernels.all(holds), per_column=aligned)
             value = guard(value, status)
         return value
 
     # The complete coefficient must be evaluated independently of its factorization.
-    if isinstance(a, (Inverse, Hadamard)) or type(a).apply_parts is not Operator.apply_parts:
+    if (
+        isinstance(a, Inverse)
+        or (isinstance(a, TensorNetwork) and a.entrywise_operands)
+        or type(a).apply_parts is not Operator.apply_parts
+    ):
         return image(a, vector)
     return a.matvec(vector)
 
@@ -192,11 +189,12 @@ def apply_block_diagonal(a: BlockDiagonal | Block, vector: Array) -> Array:
 
 @reduction(
     Apply,
+    where=lambda a: bool(a.entrywise_operands),
     batchable=True,
     forms=lambda a: (shapes.Request(a, shapes.dense),),
     proof="Structax.Closure.hadamard_mulVec",
 )
-def apply_hadamard(a: Hadamard, forms: Any, vector: Array) -> Array:
+def apply_hadamard(a: TensorNetwork, forms: Any, vector: Array) -> Array:
     """(A ∘ B) x through the stored matrix of the entrywise product, which is formed from
     stored A and B."""
     (matrix,) = shapes.dense.parts(forms[0])
@@ -206,20 +204,26 @@ def apply_hadamard(a: Hadamard, forms: Any, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: shapes.diagonal_expression(a.left) or shapes.diagonal_expression(a.right),
+    where=lambda a: (
+        bool(a.entrywise_operands)
+        and (
+            shapes.diagonal_expression(a.entrywise_operands[0])
+            or shapes.diagonal_expression(a.entrywise_operands[1])
+        )
+    ),
     proof="Structax.Closure.apply_hadamard_diagonal",
 )
-def apply_hadamard_diagonal(a: Hadamard, vector: Array) -> Array:
+def apply_hadamard_diagonal(a: TensorNetwork, vector: Array) -> Array:
     """A diagonal Hadamard operand annihilates all off-diagonal entries."""
-    entries = ask(diagonal(a.left)) * ask(diagonal(a.right))
+    entries = ask(diagonal(a.entrywise_operands[0])) * ask(diagonal(a.entrywise_operands[1]))
     return entries * vector if vector.ndim == 1 else entries[:, None] * vector
 
 
-def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
-    parts = thin_parts(a.right)
-    base = a.left
+def _hadamard_lowrank_parts(a: TensorNetwork) -> tuple[Operator, Operator, Operator]:
+    parts = thin_parts(a.entrywise_operands[1])
+    base = a.entrywise_operands[0]
     if parts is None:
-        parts, base = thin_parts(a.left), a.right
+        parts, base = thin_parts(a.entrywise_operands[0]), a.entrywise_operands[1]
     left, right = parts
     return base, left, right
 
@@ -228,14 +232,20 @@ def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
     Apply,
     # The rank axis is flattened with RHS columns; child statuses are not aligned.
     batchable=False,
-    where=lambda a: thin_parts(a.left) is not None or thin_parts(a.right) is not None,
+    where=lambda a: (
+        bool(a.entrywise_operands)
+        and (
+            thin_parts(a.entrywise_operands[0]) is not None
+            or thin_parts(a.entrywise_operands[1]) is not None
+        )
+    ),
     forms=lambda a: (
         shapes.Request(_hadamard_lowrank_parts(a)[1], shapes.dense),
         shapes.Request(_hadamard_lowrank_parts(a)[2].T, shapes.dense),
     ),
     proof="Structax.Closure.apply_hadamard_lowrank",
 )
-def apply_hadamard_lowrank(a: Hadamard, forms: Any, vector: Array) -> Array:
+def apply_hadamard_lowrank(a: TensorNetwork, forms: Any, vector: Array) -> Array:
     """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
     base, _, _ = _hadamard_lowrank_parts(a)
     left_form, right_form = (shapes.dense.parts(form)[0] for form in forms)
@@ -268,14 +278,14 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     if positive_definite in core.properties_of(d):
         positive = kernels.all(
             kernels.isfinite(values)
             & (kernels.real(values) > 0)
             & kernels.eq(kernels.imag(values), 0)
         )
-        valid = kernels.maximum(valid, verify(positive_definite, d, positive))
+        valid = kernels.maximum(valid, verify_promise(positive_definite, d, positive))
     divisor = values if len(vector.shape) == 1 else values[:, None]
     return guard(vector / divisor, valid)
 
@@ -300,7 +310,7 @@ def solve_triangular(a: Inverse, vector: Array) -> Array:
     stored = kernels.tril(t.matrix) if t.lower else kernels.triu(t.matrix)
     row_axis = 0 if t.orientation in ("adjoint", "transpose") else 1
     scale = kernels.max(kernels.abs(stored), axis=row_axis)
-    return guard(value, check(resolved(diagonal, scale)))
+    return guard(value, require(resolved(diagonal, scale)))
 
 
 @reduction(
@@ -342,7 +352,7 @@ def solve_weighted(a: Inverse, vector: Array) -> Array:
     weight = weight_value(weight, working_precision(a, vector))
     return guard(
         ask(solve(part, vector), columns=True) / weight,
-        check(kernels.isfinite(weight) & kernels.ne(weight, 0)),
+        require(kernels.isfinite(weight) & kernels.ne(weight, 0)),
     )
 
 

@@ -16,8 +16,8 @@ from ...operators import (
     Array,
     BlockDiagonal,
     Leaf,
+    MappedDirectSum,
     Operator,
-    Stack,
     Zero,
     block,
     dense,
@@ -208,8 +208,8 @@ class BlockBidiagonal(Leaf):
 
     serializable: ClassVar[bool] = True
 
-    diagonal: Array | tuple[Operator, ...] | Stack
-    off_diagonal: Array | tuple[Operator, ...] | Stack
+    diagonal: Array | tuple[Operator, ...] | MappedDirectSum
+    off_diagonal: Array | tuple[Operator, ...] | MappedDirectSum
     lower: bool = static(default=True)
 
     directly_solvable: ClassVar[bool] = True
@@ -218,22 +218,22 @@ class BlockBidiagonal(Leaf):
         return self.structured
 
     def __post_init__(self):
-        if isinstance(self.diagonal, (Sequence, Stack, BlockDiagonal)):
+        if isinstance(self.diagonal, (Sequence, MappedDirectSum, BlockDiagonal)):
             for name in ("diagonal", "off_diagonal"):
                 value = getattr(self, name)
                 if isinstance(value, BlockDiagonal):
                     value = value.blocks
                 if isinstance(value, Sequence):
                     value = tuple(value)
-                if not isinstance(value, (tuple, Stack)):
+                if not isinstance(value, (tuple, MappedDirectSum)):
                     raise TypeError("structured bands need operator sequences or stacks")
                 object.__setattr__(self, name, value)
             count, width = self._grid()
             if count < 1 or width < 1:
                 raise ValueError("structured diagonal needs at least one nonempty block")
             for band, length in ((self.diagonal, count), (self.off_diagonal, count - 1)):
-                blocks = (band.block(),) if isinstance(band, Stack) else band
-                size = band.count if isinstance(band, Stack) else len(band)
+                blocks = (band.bind_block(),) if isinstance(band, MappedDirectSum) else band
+                size = band.num_blocks if isinstance(band, MappedDirectSum) else len(band)
                 if size != length or any(
                     not isinstance(part, Operator) or part.shape != (width, width)
                     for part in blocks
@@ -250,11 +250,11 @@ class BlockBidiagonal(Leaf):
 
     @property
     def structured(self):
-        return isinstance(self.diagonal, (tuple, Stack))
+        return isinstance(self.diagonal, (tuple, MappedDirectSum))
 
     def _grid(self):
-        if isinstance(self.diagonal, Stack):
-            return self.diagonal.count, self.diagonal.block().shape[0]
+        if isinstance(self.diagonal, MappedDirectSum):
+            return self.diagonal.num_blocks, self.diagonal.bind_block().shape[0]
         if isinstance(self.diagonal, tuple):
             if not self.diagonal or not isinstance(self.diagonal[0], Operator):
                 raise ValueError("structured diagonal needs operator blocks")
@@ -264,8 +264,11 @@ class BlockBidiagonal(Leaf):
     def _operators(self):
         def parts(band):
             blocks = (
-                tuple(band.block(tuple(x[i] for x in band.arrays())) for i in range(band.count))
-                if isinstance(band, Stack)
+                tuple(
+                    band.bind_block(tuple(x[i] for x in band.arrays()))
+                    for i in range(band.num_blocks)
+                )
+                if isinstance(band, MappedDirectSum)
                 else band
             )
             if self.orientation in ("transpose", "adjoint"):
@@ -290,7 +293,7 @@ class BlockBidiagonal(Leaf):
                 *(
                     p.dtype
                     for band in bands
-                    for p in ((band.block(),) if isinstance(band, Stack) else band)
+                    for p in ((band.bind_block(),) if isinstance(band, MappedDirectSum) else band)
                 )
             )
         return promote_dtypes(canonical_dtype(self.diagonal), canonical_dtype(self.off_diagonal))
@@ -347,7 +350,7 @@ def block_bidiagonal(diagonal, off_diagonal, *properties: Property, lower: bool 
 
     Array diagonal blocks read only the triangle selected by `lower`, as in `triangular`.
     """
-    structured = isinstance(diagonal, (BlockDiagonal, Stack)) or (
+    structured = isinstance(diagonal, (BlockDiagonal, MappedDirectSum)) or (
         isinstance(diagonal, Sequence) and all(isinstance(part, Operator) for part in diagonal)
     )
     if not structured:

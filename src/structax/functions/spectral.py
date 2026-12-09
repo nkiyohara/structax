@@ -7,11 +7,10 @@ from operator import and_
 from typing import ClassVar, Literal
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import register_kinds, working_dtype
 from ..errors import Unsupported
 from ..fields import static
-from ..ir import ask, check, guard, hold, measure, verify
+from ..ir import ask, guard, hold, measure, require, verify_promise
 from ..kernels.declare import RegionArgument, kernel
 from ..methods import LOBPCG, Approx, Arnoldi, Lanczos, Method, RandomizedSVD, tolerance
 from ..operators import (
@@ -41,6 +40,7 @@ from ..queries import (
     vector_shape,
     working_precision,
 )
+from ..result import Status
 from ..rules import shapes
 from ..rules.closure import as_original
 from ..rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
@@ -375,7 +375,7 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
         )
     gram_error = kernels.all(kernels.abs(gram - identity) <= rounding * scale)
     statuses = [
-        check(
+        require(
             _finite(values, vectors, kx, mx) & gram_error & accurate,
             Status.UNRESOLVED if full else Status.NOT_CONVERGED,
         )
@@ -392,9 +392,9 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
         symmetric = kernels.all(kernels.abs(local - _adjoint(local)) <= allowed)
         evidence = kernels.where(_finite(local), symmetric, True)
         statuses.append(
-            verify(hermitian, operand, evidence)
+            verify_promise(hermitian, operand, evidence)
             if full or isinstance(operand, Dense)
-            else check(evidence, Status.VIOLATED)
+            else require(evidence, Status.VIOLATED)
         )
     return statuses
 
@@ -422,7 +422,7 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     statuses = _verify_pencil(
         a, values, vectors, _rounding(a, vectors.dtype), full=True, mx=mx * rescale
     )
-    statuses.append(check(normalizable))
+    statuses.append(require(normalizable))
     order = _algebraic_order(values, k, which)
     return guard(kernels.gather(values, order), *statuses), _columns(vectors, order)
 
@@ -512,8 +512,10 @@ def hermitian_eigenpairs(a: Operator, forms, k: int | None, which: End):
     finite = _finite(values, vectors, images, projected)
     scale = kernels.max(kernels.abs(projected))
     symmetric = kernels.all(kernels.abs(projected - _adjoint(projected)) <= rounding * scale)
-    promise = verify(hermitian, a, kernels.where(valid_basis & finite, symmetric, True))
-    valid = check(finite & valid_basis & _accurate(a, images, vectors, vectors * values, rounding))
+    promise = verify_promise(hermitian, a, kernels.where(valid_basis & finite, symmetric, True))
+    valid = require(
+        finite & valid_basis & _accurate(a, images, vectors, vectors * values, rounding)
+    )
     order = _algebraic_order(values, k, which)
     return guard(kernels.gather(values, order), valid, promise), _columns(vectors, order)
 
@@ -624,7 +626,7 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
     if normal in properties:
         diagonal = kernels.triu(upper, k=1)
         normality = (
-            verify(
+            verify_promise(
                 normal,
                 a,
                 kernels.where(
@@ -640,7 +642,7 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
     vectors = _normalize(vectors @ _columns(coordinates, order))
     vectors = vectors * _phase(vectors)
     valid_basis = _orthonormal(vectors) if normal in properties else _unit_columns(vectors)
-    valid = check(
+    valid = require(
         kernels.all(kernels.gather(resolved, order))
         & _finite(values, vectors)
         & valid_basis
@@ -687,12 +689,12 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
     orthogonal = kernels.all(kernels.abs(_adjoint(left) @ mu - eye) <= tol) & kernels.all(
         kernels.abs(_adjoint(right) @ nv - eye) <= tol
     )
-    valid = check(_finite(left, values, right) & orthogonal)
+    valid = require(_finite(left, values, right) & orthogonal)
     op = a.coefficient
     accurate = _accurate(op, _action(op, right), right, left * values, tol) & _accurate(
         op.H, _action(op.H, mu), mu, nv * values, tol
     )
-    residual = check(accurate, Status.NOT_CONVERGED if approximate else Status.UNRESOLVED)
+    residual = require(accurate, Status.NOT_CONVERGED if approximate else Status.UNRESOLVED)
     if not approximate:
         for name, item in (("left", left), ("values", values), ("right", right), ("mu", mu)):
             hold(name, item)
@@ -702,7 +704,7 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
             stored = metric.oriented(metric.matrix)
             error = kernels.abs(stored - _adjoint(stored))
             symmetry.append(
-                verify(
+                verify_promise(
                     hermitian,
                     metric,
                     kernels.where(
@@ -730,9 +732,9 @@ def diagonal_metric_triplets(a: _MetricMap, k):
     def metric_scale(values, subject):
         finite = _finite(values)
         positive = kernels.all((values.real > 0) & kernels.eq(values.imag, 0))
-        valid = verify(positive_definite, subject, kernels.where(finite, positive, True))
+        valid = verify_promise(positive_definite, subject, kernels.where(finite, positive, True))
         return guard(
-            kernels.sqrt(kernels.where(values.real > 0, values.real, 1)), check(finite), valid
+            kernels.sqrt(kernels.where(values.real > 0, values.real, 1)), require(finite), valid
         )
 
     c, d = metric_scale(left, a.left), metric_scale(right, a.right)
@@ -756,7 +758,7 @@ def diagonal_metric_triplets(a: _MetricMap, k):
         ("mu", _columns(eye * (phase * c), order)),
     ):
         hold(name, item)
-    return u[:, :k], guard(s[:k], check(_finite(u, s, v))), v[:, :k]
+    return u[:, :k], guard(s[:k], require(_finite(u, s, v))), v[:, :k]
 
 
 @reduction(
@@ -838,7 +840,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
     phase = _phase(right)
     left, right = left * phase, right * phase
     rounding = _rounding(a, values.dtype)
-    valid = check(
+    valid = require(
         _finite(left, values, right)
         & _orthonormal(left)
         & _orthonormal(right)
@@ -855,7 +857,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
 def _ritz_pairs(result, count):
     measure("iterations", result.iterations)
     values, vectors = result.values[:count], result.vectors[:, :count]
-    valid = check(
+    valid = require(
         kernels.all(result.converged[:count]) & _orthonormal(vectors), Status.NOT_CONVERGED
     )
     return guard(values, valid), vectors * _phase(vectors)
@@ -935,7 +937,7 @@ def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key
     left, values, right = basis @ coordinates, all_values[:k], right[:, :k]
     # AᴴU = VΣ is exact on the sketched range. The other equation has a
     # projection error controlled by the named sketch and power iterations.
-    valid = check(
+    valid = require(
         _finite(left, all_values, right)
         & _orthonormal(left)
         & _orthonormal(right)
@@ -1067,12 +1069,12 @@ def _project(a, vector, steps, *, lanczos):
             kernels.abs(_adjoint(q) @ tail) <= tolerance * kernels.max(checks.column_norm(images))
         )
     )
-    statuses = (check(valid, Status.NOT_CONVERGED),)
+    statuses = (require(valid, Status.NOT_CONVERGED),)
     if lanczos:
         symmetric = kernels.all(
             kernels.abs(raw - _adjoint(raw)) <= tolerance * kernels.max(kernels.abs(raw))
         )
-        statuses += (check(symmetric, Status.VIOLATED),)
+        statuses += (require(symmetric, Status.VIOLATED),)
     measure("iterations", count)
     return guard(q, *statuses), h, tail, active
 
@@ -1158,7 +1160,7 @@ def _phase_variation(vectors, change):
     phase = 0
     if vectors.dtype.kind == "c":
         phase = -1j * (_at_pivot(change, pivot).imag / _nonzero(at_pivot))
-    return phase, check(fixed & kernels.all(at_pivot > 0))
+    return phase, require(fixed & kernels.all(at_pivot > 0))
 
 
 def _eigenpair_change(projected, values, vectors):
@@ -1171,7 +1173,7 @@ def _eigenpair_change(projected, values, vectors):
     change = vectors @ rotation
     phase, fixed = _phase_variation(vectors, change)
     return kernels.diagonal(projected).real, guard(
-        change + vectors * phase, check(separated), fixed
+        change + vectors * phase, require(separated), fixed
     )
 
 
@@ -1192,7 +1194,7 @@ def _svd_rotations(projected, values, size):
         left_rotation = kernels.where(
             diagonal, 1j * kernels.diagonal(p).imag / sigma, left_rotation
         )
-    valid = check(separated & kernels.all(positive))
+    valid = require(separated & kernels.all(positive))
     return left_rotation, right_rotation, scale, sigma, valid
 
 

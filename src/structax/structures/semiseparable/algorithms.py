@@ -11,7 +11,7 @@ import numpy as np
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import Structured
-from ...ir import check, guard
+from ...ir import guard, require
 from ...kernels.scans import (
     length,
     semiseparable_associative_scan,
@@ -133,7 +133,7 @@ def structured_action(generators, rhs, block=1, pivots=None):
     result, valid = semisep_structured_action(
         d, u, v, w, left, right, rhs, chunk_size=min(int(n), block), inverse=pivots is not None
     )
-    return guard(result, check(valid))
+    return guard(result, require(valid))
 
 
 def _cast(x, dtype):
@@ -463,7 +463,7 @@ def _solve_triangle(triangle, vector):
         result = _substitute(generators, rhs, pivots)
     if len(vector.shape) == 1:
         result = result[:, 0]
-    return guard(k.flip(result) if reverse else result, check(_valid_pivots(pivots)))
+    return guard(k.flip(result) if reverse else result, require(_valid_pivots(pivots)))
 
 
 def _congruence(a, state, *, diagonal):
@@ -537,7 +537,7 @@ def inverse_diagonal(factor, result_dtype):
     else:
         diagonal = k.real(pivots)
     valid = _valid_pivots(pivots) & k.all(k.isfinite(diagonal) & (diagonal >= 0))
-    return guard(_cast(diagonal, result_dtype), check(valid))
+    return guard(_cast(diagonal, result_dtype), require(valid))
 
 
 def _full_steps(transitions, n, rank, like, dtype):
@@ -627,7 +627,7 @@ def general_substitute(factors, vector, *, transposed=False):
     )
     result = semisep_qr_substitute(upper, cosine, sine, extended, transposed=transposed)[::stride]
     result = result[:, 0] if len(vector.shape) == 1 else result
-    return guard(result, check(valid & k.all(k.isfinite(result))))
+    return guard(result, require(valid & k.all(k.isfinite(result))))
 
 
 def _block_transitions(a):
@@ -741,7 +741,7 @@ def block_action(a, vector, *, inverse=False, action=_direct_action, form=None):
         values = k.flip(values)
     shape = (a.shape[0],) if vector_rhs else (a.shape[0], columns)
     values = k.reshape(values, shape=shape)
-    return guard(values, check(valid)) if inverse else values
+    return guard(values, require(valid)) if inverse else values
 
 
 def parallel_triangle(triangle, vector):
@@ -769,7 +769,7 @@ def parallel_triangle(triangle, vector):
     starts = matrix_affine_prefix(transfer, injection)
     values = source - k.sum(response[:, :, None] * starts, axis=1)
     values = k.flip(values) if reverse else values
-    return guard(values[:, 0] if len(vector.shape) == 1 else values, check(valid))
+    return guard(values[:, 0] if len(vector.shape) == 1 else values, require(valid))
 
 
 register_kinds(DiagonalLowRank)

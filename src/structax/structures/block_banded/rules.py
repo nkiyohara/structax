@@ -6,7 +6,7 @@ from typing import Any
 from ... import kernels as k
 from ...errors import Unsupported
 from ...fields import array_leaves
-from ...ir import ask, check, guard
+from ...ir import ask, guard, require
 from ...kernels.scans import semiseparable_scan
 from ...methods import CyclicReduction
 from ...operators import (
@@ -16,10 +16,10 @@ from ...operators import (
     Diagonal,
     Identity,
     Inverse,
+    MappedDirectSum,
     Operator,
     Product,
     Selection,
-    Stack,
     Sum,
     diag,
     identity,
@@ -147,7 +147,7 @@ def _dplr_bidiagonal(a):
     ):
         return False
     diagonal, off = (
-        (band.block(),) if isinstance(band, Stack) else band
+        (band.bind_block(),) if isinstance(band, MappedDirectSum) else band
         for band in (a.operand.diagonal, a.operand.off_diagonal)
     )
     return all(
@@ -571,7 +571,7 @@ def solvable_banded_qr(a: Banded | BlockBanded, forms: Any) -> Operator:
 def slogdet_banded_q(a: BandedQ) -> tuple[Array, Array]:
     """Each plane rotation has determinant one."""
     (_, phase), (_, magnitude) = slogdet(a).result(frozenset())
-    valid = check(k.all(k.isfinite(a.rotations)))
+    valid = require(k.all(k.isfinite(a.rotations)))
     return (
         guard(k.ones((), dtype=phase, like=a.rotations), valid),
         guard(k.zeros((), dtype=magnitude, like=a.rotations), valid),
@@ -641,7 +641,7 @@ def diagonal_inv_block_bidiagonal(a: Inverse, offset: int) -> Array:
         )
     # Array-backed diagonal blocks are themselves triangular, so only their pivots matter.
     pivots = _bidiagonal_pivots(base, working_precision(a))
-    valid = check(k.all(k.isfinite(pivots) & (k.abs(pivots) > 0)))
+    valid = require(k.all(k.isfinite(pivots) & (k.abs(pivots) > 0)))
     return guard(k.reshape(1 / pivots, shape=(base.shape[0],)), valid)
 
 
@@ -666,7 +666,7 @@ def multiply_block_banded(a: Product) -> Operator:
 
 
 _block_combination = shapes.Shape(
-    "block_combination", lambda a: (a,) if isinstance(a, (BlockDiagonal, Stack)) else None
+    "block_combination", lambda a: (a,) if isinstance(a, (BlockDiagonal, MappedDirectSum)) else None
 )
 
 
@@ -682,12 +682,12 @@ def combine_block_diagonal_terms(a: Sum) -> Operator:
 
 @factorization(
     _block_combination,
-    where=lambda a: _aligned_sum(a, Stack),
+    where=lambda a: _aligned_sum(a, MappedDirectSum),
     proof="Structax.BlockBanded.combine_direct_sum",
 )
 def combine_stack_diagonal(a: Sum) -> Operator:
     """A scalar diagonal shift splits over the blocks of a stack."""
-    return _combine_direct_sum(a, Stack)
+    return _combine_direct_sum(a, MappedDirectSum)
 
 
 @factorization(
@@ -710,7 +710,7 @@ def _block_closure_requests(a):
         options.append((shapes.Request(subject, shapes.leaf),))
     if (
         isinstance(subject, Sum)
-        and (_aligned_sum(subject, BlockDiagonal) or _aligned_sum(subject, Stack))
+        and (_aligned_sum(subject, BlockDiagonal) or _aligned_sum(subject, MappedDirectSum))
     ) or (isinstance(subject, Product) and _aligned_product(subject)):
         options.append((shapes.Request(subject, _block_combination),))
     return tuple(options)

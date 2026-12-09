@@ -7,7 +7,7 @@ import pytest
 from support.batches import FAMILIES, close, problem, to_numpy
 
 import structax as stx
-from structax.api.plan import _compile
+from structax.api.plans import _compile_rule_plan
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))
@@ -87,10 +87,10 @@ def test_broadcasting_cache(backend):
     b = convert(np.ones((2, 3, 4)))
     batch = stx.batch(query, d, b, ndims=2)
     plan = stx.plan(batch)
-    cache = _compile.cache_info()
+    cache = _compile_rule_plan.cache_info()
     other = stx.batch(query, d.reshape(4), convert(np.ones((7, 4))), ndims=(0, 1))
     assert stx.plan(other) is plan
-    assert _compile.cache_info().misses == cache.misses
+    assert _compile_rule_plan.cache_info().misses == cache.misses
     close(plan(batch), np.ones((2, 3, 4)) / np.arange(1.0, 5))
     close(plan(other), np.ones((7, 4)) / np.arange(1.0, 5))
     assert not isinstance(batch, stx.Operator)
@@ -201,7 +201,7 @@ def test_structural_planning():
 
     with stx.use_backend("numpy"):
         queries = stx.batch(lambda d: stx.logdet(stx.diag(d)), Unreadable())
-        assert stx.plan(queries).program.inputs[0].shape == (4,)
+        assert stx.plan(queries)._program.inputs[0].shape == (4,)
 
 
 def test_batch_resource_limits(backend):
@@ -209,7 +209,7 @@ def test_batch_resource_limits(backend):
     d = convert(np.arange(2.0, 6))
     scalar = stx.logdet(stx.diag(d))
     plan = stx.plan(scalar)
-    flops = int(plan.program.work.flops)
+    flops = int(plan._program.work.flops)
     queries = stx.batch(lambda d: stx.logdet(stx.diag(d)), convert(np.ones((20, 4))))
     with pytest.raises(stx.PlanningError):
         stx.plan(queries, limits=stx.Limits(flops=flops))
@@ -275,7 +275,7 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(backend):
     d = convert(np.arange(2.0, 6))
     b = convert(np.ones(4))
     plan = stx.plan(stx.solve(stx.diag(d), b))
-    misses = _compile.cache_info().misses
+    misses = _compile_rule_plan.cache_info().misses
     for shape in ((7,), (2, 3), (1, 2, 3), (0,)):
         query = stx.batch(
             lambda d, b: stx.solve(stx.diag(d), b),
@@ -284,7 +284,7 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(backend):
             ndims=(0, len(shape)),
         )
         assert stx.plan(query) is plan
-        assert _compile.cache_info().misses == misses
+        assert _compile_rule_plan.cache_info().misses == misses
         close(plan(query), np.ones((*shape, 4)) / np.arange(2.0, 6))
 
 

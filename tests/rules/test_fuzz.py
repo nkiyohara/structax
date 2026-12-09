@@ -32,7 +32,7 @@ from structax.planner import report
 from structax.planner.assemble import assemble
 from structax.planner.extract import extract
 from structax.planner.search import search
-from structax.planner.structure import join, split
+from structax.planner.structure import bind_inputs, separate_inputs
 from structax.rules.shapes import congruent_product, positive_literal_weights
 
 jax.config.update("jax_enable_x64", True)
@@ -117,7 +117,7 @@ def test_the_same_structure_gives_the_same_plan(seed):
             first = stx.plan(ask(sample.operator))
         except REFUSALS:
             continue
-        structure, _ = split(ask(rebuilt.operator))
+        structure, _ = separate_inputs(ask(rebuilt.operator))
         graph = search(structure, first.rules, first.limits, check=True)
         assert report.explain(assemble(graph, extract(graph))) == first.explain(), name
 
@@ -169,7 +169,7 @@ def test_forward_and_reverse_mode_are_transposes(seed):
             eligible[name] = query
     name = rng.choice(tuple(eligible))
     query = eligible[name]
-    structure, slots = split(query)
+    structure, slots = separate_inputs(query)
     floating = [i for i, slot in enumerate(slots) if slot.dtype.kind in "fc"]
     points = tuple(jnp.asarray(slots[i]) for i in floating)
 
@@ -183,7 +183,7 @@ def test_forward_and_reverse_mode_are_transposes(seed):
         values = list(slots)
         for i, x in zip(floating, inputs, strict=True):
             values[i] = x
-        return stx.compute(join(structure, values))
+        return stx.compute(bind_inputs(structure, values))
 
     directions = tuple(map(draw, points))
     where = f"{name} of {sample.describe()}"
@@ -278,7 +278,9 @@ def _plan_counts(stratum, cases):
                 assert reasons, sample.describe()
                 refusals[reasons[0]] += 1
             else:
-                formed += any(c.rule and c.rule.name == "form_matrix" for c in plan.choice.values())
+                formed += any(
+                    c.rule and c.rule.name == "form_matrix" for c in plan._choice.values()
+                )
     passed = total - sum(refusals.values())
     print(
         f"{stratum}: {passed}/{total} queries planned, {formed} used form_matrix.",
@@ -340,7 +342,7 @@ def test_a_broken_requirement_is_never_ok(seed):
         answer = plan(query, return_result=True)
         value = np.asarray(answer.value)
         assert np.all(np.asarray(answer.status) != stx.Status.OK), where
-        assert value.dtype == plan.program.results[0].value.dtype, where
+        assert value.dtype == plan._program.results[0].value.dtype, where
         if value.dtype.kind in "biu":
             assert np.all(value == 0), where
         else:

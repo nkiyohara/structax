@@ -15,13 +15,13 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..answers import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from ..backends import backend_of, working_dtype
 from ..fields import array_leaves, literal_key
 from ..kernels import declare
 from ..operators import Operator
 from ..properties import Property
 from ..queries import Query
+from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from .program import Instruction, Output, Program, Region, Value, deepest_repeats
 
 _active = ContextVar("structax_builder")
@@ -479,13 +479,13 @@ def ask(query: Query, *, columns: bool = False) -> Value | tuple[Value, ...]:
     return current().hole(query, columns=columns)
 
 
-def check(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=False) -> Value:
+def require(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=False) -> Value:
     """A status value that is `OK` where `holds` is true and `otherwise` elsewhere.
     With `per_column=True`, `holds` has exactly the shape of the query's columns."""
     return current().emit("check", holds, otherwise=int(otherwise), per_column=per_column)[0]
 
 
-def verify(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:
+def verify_promise(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:
     """A status value that is `VIOLATED` where the values refute a promised property of
     `of`. The plan lists the property as verified instead of relied on."""
     builder = current()
@@ -527,10 +527,10 @@ __all__ = [
     "Builder",
     "Instruction",
     "ask",
-    "check",
+    "require",
     "current",
     "guard",
     "hold",
     "measure",
-    "verify",
+    "verify_promise",
 ]

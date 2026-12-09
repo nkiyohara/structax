@@ -9,9 +9,9 @@ from math import prod
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..kernels import Work
-from ..queries import Joint
 from .assemble import LimitExceeded, assemble, exceeds_work_limits
-from .goals import Candidate, Form, Goal, Graph, with_selected_methods
+from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
+from .internal_queries import JointQuery
 
 
 class NoPlan(PlanningError):
@@ -21,7 +21,7 @@ class NoPlan(PlanningError):
         super().__init__("plan", "goals", ("no candidate policy answers every root",), ())
 
 
-def extract(graph: Graph) -> dict[Goal, Candidate]:
+def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
     """The choice of candidates that answers every root with the least total work.
 
     Selection minimizes the declared coefficient-action calls when a shared method
@@ -106,7 +106,7 @@ def feasible_candidates(graph, choice=None):
         raise LimitExceeded(graph, work=first.program.work)
 
 
-def total(graph: Graph, choice: dict[Goal, Candidate]) -> Work:
+def total(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Work:
     """The work of a choice in the graph: the sum over the distinct instructions of the candidates
     reachable from the roots."""
     return assemble(graph, choice).program.work
@@ -184,7 +184,7 @@ class _Selection:
                 goals[goal] = len(self.goals)
                 self.goals.append(goal)
                 self.groups.append(tuple(group))
-                self.shared.append(isinstance(goal, Form) or goal.query is Joint)
+                self.shared.append(isinstance(goal, Form) or goal.query is JointQuery)
             return goals[goal]
 
         self.indices = goals
@@ -408,7 +408,7 @@ def _exhausted(limit, stage):
     )
 
 
-def select(graph: Graph) -> dict[Goal, Candidate] | None:
+def select(graph: GoalGraph) -> dict[Goal, Candidate] | None:
     """Find the additive optimum, returning None when no candidate policy answers all roots."""
     if not graph.complete:
         raise _exhausted(graph.limits.budget, "expanding the goals")

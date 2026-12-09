@@ -42,7 +42,7 @@ def test_circulant_banded_benchmark_solves_and_takes_the_logdet_on_shared_inputs
         plan = stx.plan(built.queries)
         factorizations = [
             int(dict(step.static)["count"])
-            for step in plan.program.body
+            for step in plan._program.body
             if step.op == "map"
             for inner in step.inputs[0].body
             if inner.op == "banded_cholesky"

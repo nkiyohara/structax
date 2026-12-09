@@ -4,9 +4,8 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import register_kinds, working_dtype
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, tolerance
 from ..operators import Array, Dense, Diagonal, Operator
@@ -21,6 +20,7 @@ from ..queries import (
     vector_shape,
     working_precision,
 )
+from ..result import Status
 from ..rules import shapes
 from ..rules.core import Pullback, derivative, fact, reduction, tangent
 from ..rules.derivatives import operator_variation
@@ -161,8 +161,8 @@ def diagonal_kernel_solve(a: _KernelShift, vector):
         vector,
         guard(
             x,
-            check(complete & resolved & finite),
-            check(kernels.where(finite, symmetric, True), Status.VIOLATED),
+            require(complete & resolved & finite),
+            require(kernels.where(finite, symmetric, True), Status.VIOLATED),
         ),
         None,
     )
@@ -182,7 +182,7 @@ def resolved_kernel_solve(a: _KernelShift, forms, vector):
     divisors = kernels.where(kernels.ne(values, 0), values, 1)
     coordinates = _act(basis.H, vector)
     result = _act(basis, coordinates / (divisors if vector.ndim == 1 else divisors[:, None]))
-    return _verify_solution(a, vector, guard(result, check(ok)), None)
+    return _verify_solution(a, vector, guard(result, require(ok)), None)
 
 
 @reduction(
@@ -216,13 +216,13 @@ def _verify_solution(a, vector, x, method):
     kernel_ok = kernels.all(checks.column_norm(an) <= rounding * scale * checks.column_norm(n))
     finite = kernels.all(kernels.isfinite(gram)) & kernels.all(kernels.isfinite(an))
     statuses = [
-        check(finite),
-        check(kernels.where(finite, basis_ok & kernel_ok, True), Status.VIOLATED),
+        require(finite),
+        require(kernels.where(finite, basis_ok & kernel_ok, True), Status.VIOLATED),
     ]
     if isinstance(a.coefficient, Dense):
         entries = a.coefficient.matrix
         statuses.append(
-            check(
+            require(
                 kernels.where(
                     kernels.all(kernels.isfinite(entries)),
                     kernels.all(kernels.abs(entries - entries.conj().T) <= rounding * scale),
@@ -238,21 +238,21 @@ def _verify_solution(a, vector, x, method):
     compatible = checks.column_norm(coordinates) <= rounding * checks.column_norm(vector)
     statuses.extend(
         (
-            check(finite_rhs, per_column=True),
-            check(kernels.where(finite_rhs, compatible, True), Status.VIOLATED, per_column=True),
+            require(finite_rhs, per_column=True),
+            require(kernels.where(finite_rhs, compatible, True), Status.VIOLATED, per_column=True),
         )
     )
     if method is None:
         cutoff, failure = rounding, Status.UNRESOLVED
         if current().check:
             accurate = checks.backward_error(_act(a.coefficient, x), x, vector, bound) <= cutoff
-            statuses.append(check(accurate, failure, per_column=True))
+            statuses.append(require(accurate, failure, per_column=True))
     else:
         cutoff, failure = max(rounding, tolerance(method, x.dtype)), Status.NOT_CONVERGED
         accurate = checks.within_tolerance(_act(a.coefficient, x), vector, cutoff, method.atol)
-        statuses.append(check(accurate, failure, per_column=True))
+        statuses.append(require(accurate, failure, per_column=True))
     gauged = checks.column_norm(_act(basis.H, x)) <= cutoff * checks.column_norm(x)
-    return guard(x, *statuses, check(gauged, failure, per_column=True))
+    return guard(x, *statuses, require(gauged, failure, per_column=True))
 
 
 def _bordered(query, kernel, f):

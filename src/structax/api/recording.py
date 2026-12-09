@@ -16,10 +16,10 @@ from ..kernels.cost import Cost
 from ..planner import report
 from ..properties import Property
 from ..rules.shapes import dense as dense_form
-from ._display import _batch_cost
+from ._batch_cost import _batch_cost
 
 if TYPE_CHECKING:
-    from .plan import Plan
+    from .plans import Plan
 
 _inspection: ContextVar["InspectionReport | None"] = ContextVar("structax_inspection", default=None)
 
@@ -53,7 +53,7 @@ class InspectionCall:
 
     @cached_property
     def _promises(self):
-        return report.promises(self.plan.assembled)
+        return self.plan.verified, self.plan.relied_on
 
     @property
     def verified(self) -> tuple[tuple[str, Property], ...]:
@@ -149,7 +149,12 @@ class InspectionReport:
         """Column loops and duplicate factorizations in observed plans."""
         return tuple(
             dict.fromkeys(
-                [message for plan in self.plans for message in report.warnings(plan.assembled)]
+                [
+                    message
+                    for plan in self.plans
+                    if hasattr(plan, "_assembled")
+                    for message in report.warnings(plan._assembled)
+                ]
                 + [
                     f"Duplicate {item.form} factorization. {item.remedy}"
                     for item in self.duplicate_factorizations
@@ -165,13 +170,15 @@ class InspectionReport:
             plan = call.plan
             # Form operands use the assembled program's SSA values. Input slot
             # numbers may differ between two plans for the same operator.
-            inputs = dict(zip(plan.program.inputs, identities, strict=True))
+            if not hasattr(plan, "_assembled"):
+                continue
+            inputs = dict(zip(plan._program.inputs, identities, strict=True))
             seen = set()
-            for form, (result, positions) in plan.assembled.forms.items():
+            for form, (result, positions) in plan._assembled.forms.items():
                 source = form.operators
                 if form.shape == dense_form or not all(v in inputs for v in source.values):
                     continue
-                if all(plan.program.results[i].value in inputs for i in positions):
+                if all(plan._program.results[i].value in inputs for i in positions):
                     continue
                 operands = tuple(inputs[v] for v in source.values)
                 key = form.shape, source.structure, result, operands
@@ -199,7 +206,10 @@ class InspectionReport:
         lines.extend(
             f"Warning: {message}"
             for message in dict.fromkeys(
-                message for plan in self.plans for message in report.warnings(plan.assembled)
+                message
+                for plan in self.plans
+                if hasattr(plan, "_assembled")
+                for message in report.warnings(plan._assembled)
             )
         )
         return "\n".join(lines)
@@ -221,7 +231,10 @@ class InspectionReport:
         warnings = "".join(
             f"<li>{escape(message)}</li>"
             for message in dict.fromkeys(
-                message for plan in self.plans for message in report.warnings(plan.assembled)
+                message
+                for plan in self.plans
+                if hasattr(plan, "_assembled")
+                for message in report.warnings(plan._assembled)
             )
         )
         warnings = f"<p>Warnings</p><ul>{warnings}</ul>" if warnings else ""

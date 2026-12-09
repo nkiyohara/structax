@@ -204,7 +204,7 @@ def test_randomized_triplets_share_the_keyed_projection(backend, wide):
         stx.svdvals(a, k=3, method=method, key=draw),
     )
     plan = stx.plan(outputs, rules=RULES, limits=MATRIX_FREE)
-    assert sum(op.op == "svd" for op in plan.program.body) == 1
+    assert sum(op.op == "svd" for op in plan._program.body) == 1
     triplets, values = plan(outputs, return_result=True)
     u, s, v = map(np.asarray, triplets.unwrap())
     np.testing.assert_array_equal(s, values.unwrap())
@@ -427,7 +427,7 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         method = Arnoldi(subspace=26, restarts=8, rtol=1e-8)
         query = eigenpairs(a, k=3, method=method, key=jax.random.key(0))
         plan = stx.plan(query, rules=RULES, limits=MATRIX_FREE)
-        assert sum(step.op == "restarted_arnoldi" for step in plan.program.body) == 1
+        assert sum(step.op == "restarted_arnoldi" for step in plan._program.body) == 1
         result = jax.jit(lambda q: plan(q, return_result=True))(query)
         values, vectors = result.unwrap()
         grid = np.arange(1, 4) * np.pi / (n + 1)

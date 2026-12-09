@@ -14,7 +14,7 @@ import pytest
 import structax as stx
 from structax.distributions import Gaussian, StudentT
 from structax.operators.helpers import weight_dtype
-from structax.operators.positive import checked_positive
+from structax.operators.positive_scalar import checked_positive
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))
@@ -166,9 +166,9 @@ def test_factored_embedded_status(backend, wide, status):
     op, matrix = covariance("dense", array)
     limits = stx.Limits(working_dtype="float64" if wide else None)
     factored = replace(
-        stx.factor(op, limits=limits), status=array(np.int32(status)), saved_forms=()
+        stx.factor(op, limits=limits), status=array(np.int32(status)), cached_factorizations=()
     )
-    root = factored.form.factors[0]
+    root = factored.factorization.factors[0]
     unit = stx.identity(4, dtype=np.float32)
     cases = (
         (stx.inv(factored), np.linalg.inv(matrix)),
@@ -217,7 +217,7 @@ def test_condition_retained_root(backend, family, rows, wide):
         prior = raw.factor(serve=serve)
         assert prior.operator.dtype == np.dtype("float32")
         if wide and family != "lowrank":
-            assert prior.operator.form.dtype == np.dtype("float64")
+            assert prior.operator.factorization.dtype == np.dtype("float64")
         assert_answer(prior.mean(return_result=True), np.zeros(4))
         assert_answer(prior.sample(0, return_result=True))
         observation = stx.dense(array(design)) @ stx.inv(prior.operator)
@@ -421,7 +421,7 @@ def test_saved_root_retains_conditioning_accuracy(backend):
     prior = Gaussian.from_covariance(
         stx.dense(array(matrix), stx.positive_definite), limits=limits
     ).factor()
-    root = host(prior.operator.form.factors[0].matrix)
+    root = host(prior.operator.factorization.factors[0].matrix)
     assert root.dtype == np.float64
     np.testing.assert_allclose(root @ root.T, matrix.astype(np.float64), rtol=1e-14, atol=1e-14)
     post = prior.condition(stx.identity(5), array(y), noise=0.01)

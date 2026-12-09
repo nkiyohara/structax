@@ -6,7 +6,7 @@ from ... import kernels
 from ...backends import working_dtype
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...ir import ask, check, guard, hold, verify
+from ...ir import ask, guard, hold, require, verify_promise
 from ...operators import Applied, Dense, Operator, Triangular, diag, orthonormal
 from ...properties import hermitian, normal, unitary
 from ...queries import Apply, Diag, Quad, Query, Trace, diagonal
@@ -42,10 +42,10 @@ def _spectral_parts(a, form):
         scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
         error = kernels.abs(stored - kernels.conj(stored).T)
         matches = error <= roundoff(operand.shape[0], stored.dtype) * scale
-        status = verify(
+        status = verify_promise(
             hermitian, operand, kernels.all(kernels.where(finite & finite.T, matches, True))
         )
-        mapped = guard(mapped, status, check(kernels.all(finite)))
+        mapped = guard(mapped, status, require(kernels.all(finite)))
     return basis, values, mapped
 
 
@@ -132,7 +132,9 @@ def normal_schur_eigen(a: Operator, forms: Any) -> Operator:
         diagonal_core = kernels.all(
             kernels.abs(kernels.triu(core, k=1)) <= roundoff(n, core.dtype) * magnitude
         )
-        values = guard(values, verify(normal, a, kernels.where(finite, diagonal_core, True)))
+        values = guard(
+            values, verify_promise(normal, a, kernels.where(finite, diagonal_core, True))
+        )
     q = orthonormal(basis)
     return q @ diag(values) @ q.H
 
@@ -174,7 +176,7 @@ def matrix_function_schur(query: Query, forms: Any) -> Array:
         values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
         atomic = atomic_blocks(a, core, values, mapped, labels)
         matrix = parlett(core, atomic, labels)
-        matrix = guard(matrix, check(kernels.all(kernels.isfinite(matrix))))
+        matrix = guard(matrix, require(kernels.all(kernels.isfinite(matrix))))
         if reverse:
             rotation = kernels.flip(rotation, axis=0)
         basis = basis @ orthonormal(rotation)

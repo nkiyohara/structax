@@ -20,7 +20,7 @@ import numpy as np
 from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
 from .fields import Structured, array_leaves, key_field, static
 from .methods import CG, Approx, HagerHigham, Method
-from .operators import Component, Inverse, Leaf, Operator, Sum, identity, inv
+from .operators import ImagPart, Inverse, Leaf, Operator, RealPart, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
 from .properties import Property, assume, hermitian, positive_definite
 
@@ -508,10 +508,10 @@ def action_shape(a, b):
         sig = sig.T
     rhs = getattr(b, "signature", None)
     shape = tuple(ax.size for ax in rhs.axes) if rhs is not None else b.shape
-    if sig is not None and len(sig.dom) > 1 and shape[: len(sig.dom)] == sig.dom.shape:
-        columns = shape[len(sig.dom) :]
+    if sig is not None and len(sig.inputs) > 1 and shape[: len(sig.inputs)] == sig.inputs.shape:
+        columns = shape[len(sig.inputs) :]
         if len(columns) <= 1:
-            return sig.cod.shape, columns
+            return sig.outputs.shape, columns
     if len(shape) not in (1, 2) or int(shape[0]) != int(a.shape[1]):
         raise ValueError(f"expected a vector or matrix with {a.shape[1]} rows, got {shape}")
     return (a.shape[0],), shape[1:]
@@ -583,7 +583,7 @@ def working_precision(operator, *arrays):
     # Widthless kinds can retain sized inputs. Component nodes delimit a real
     # computation even when their underlying storage is complex.
     def sources(part):
-        if isinstance(part, Component):
+        if isinstance(part, (RealPart, ImagPart)):
             dtype = working_precision(part.operand)
             yield "real" if isinstance(dtype, str) else np.empty((), dtype=dtype).real.dtype
         elif isinstance(part, Leaf):
@@ -790,21 +790,6 @@ class ShiftedSolve(Query):
         return self.vector.shape, working_precision(self.operator, self.vector)
 
 
-@dataclass(frozen=True, repr=False, kw_only=True)
-class ShiftedBatch(Query):
-    vector: Array
-    shifts: tuple[float, ...] = static()
-    methods: tuple[CG, ...] = static()
-
-    def result(self, properties):
-        n, count = self.operator.shape[0], len(self.shifts)
-        return (
-            ((n, count), working_precision(self.operator, self.vector)),
-            ((count,), "index"),
-            ((count,), bool),
-        )
-
-
 def shifted_operator(a, shift, method):
     coefficient = a + shift * identity(a.shape[0])
     return assume(coefficient, positive_definite) if type(method) is CG else coefficient
@@ -858,11 +843,3 @@ def shifted_solves(
             continue
         result.append(solve(shifted_operator(a, shift, m), b, method=m))
     return tuple(result)
-
-
-class Joint(Query):
-    """Answers computed together by a fusion rule."""
-
-
-class ResidualAction(Apply):
-    """The original coefficient action used to check a solve."""

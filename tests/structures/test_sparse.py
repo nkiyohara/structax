@@ -95,7 +95,7 @@ def test_diagonal_and_trace_in_one_pass_over_the_entries():
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     text = plan.explain()
     assert "trace_from_diagonal" in text and "diagonal_sparse" in text
-    assert sum(step.op == "scatter_add" for step in plan.program.body) == 1
+    assert sum(step.op == "scatter_add" for step in plan._program.body) == 1
     diagonal, trace = plan(queries, return_result=True)
     assert diagonal.ok and trace.ok
     matrix = dense(v, r, c, shape)

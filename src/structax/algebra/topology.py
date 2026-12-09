@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from math import prod
 
-from .space import Space
+from .space import TensorSpace
 
 
 class Partition:
@@ -22,31 +22,31 @@ class Partition:
 
 
 @dataclass(frozen=True)
-class Component:
-    factors: tuple[int, ...]
+class ConnectedComponent:
+    nodes: tuple[int, ...]
     wires: tuple[int, ...]
-    rows: tuple[int, ...]
-    cols: tuple[int, ...]
+    output_ports: tuple[int, ...]
+    input_ports: tuple[int, ...]
 
 
 @dataclass(frozen=True)
 class Bond:
-    """Internal wires whose joint removal separates two sets of factors."""
+    """Internal wires whose joint removal separates two sets of nodes."""
 
     wires: tuple[int, ...]
-    space: Space
+    space: TensorSpace
     sides: tuple[tuple[int, ...], tuple[int, ...]]
 
 
 @dataclass(frozen=True)
 class Connectivity:
-    components: tuple[Component, ...]
+    components: tuple[ConnectedComponent, ...]
     bonds: tuple[Bond, ...]
 
 
-def components(factors, size, cod, dom, omit=()):
-    partition = Partition(size + len(factors))
-    for i, factor in enumerate(factors, size):
+def components(nodes, size, outputs, inputs, omit=()):
+    partition = Partition(size + len(nodes))
+    for i, factor in enumerate(nodes, size):
         for w in factor.ports:
             if w not in omit:
                 partition.join(i, w)
@@ -57,53 +57,55 @@ def components(factors, size, cod, dom, omit=()):
             groups[partition.root(v)].append(i)
         return groups
 
-    fs, ws = group(range(size, size + len(factors))), group(range(size))
-    rows, cols = group(cod), group(dom)
+    fs, ws = group(range(size, size + len(nodes))), group(range(size))
+    rows, cols = group(outputs), group(inputs)
     return tuple(
-        Component(tuple(fs[k]), tuple(ws[k]), tuple(rows[k]), tuple(cols[k]))
+        ConnectedComponent(tuple(fs[k]), tuple(ws[k]), tuple(rows[k]), tuple(cols[k]))
         for k in sorted(fs.keys() | ws.keys())
     )
 
 
 def connectivity(graph):
-    factors, wires = graph.factors, graph.wires
-    args = factors, len(wires), graph.cod_ports, graph.dom_ports
+    nodes, wires = graph.nodes, graph.wires
+    args = nodes, len(wires), graph.output_ports, graph.input_ports
     groups = components(*args)
     owners = defaultdict(set)
-    for i, factor in enumerate(factors):
+    for i, factor in enumerate(nodes):
         for w in factor.ports:
             owners[w].add(i)
     bundles = defaultdict(list)
-    boundary = set(graph.cod_ports + graph.dom_ports)
+    boundary = set(graph.output_ports + graph.input_ports)
     for w in range(len(wires)):
         if w not in boundary and len(owners[w]) == 2:
             bundles[tuple(sorted(owners[w]))].append(w)
     bonds = []
     for (a, b), bundle in bundles.items():
         cut = components(*args, omit=bundle)
-        left = next(c.factors for c in cut if a in c.factors)
+        left = next(c.nodes for c in cut if a in c.nodes)
         if b not in left:
-            right = next(c.factors for c in cut if b in c.factors)
+            right = next(c.nodes for c in cut if b in c.nodes)
             # Use the first endpoint's declared port order for the product space.
-            order = tuple(dict.fromkeys(w for w in factors[a].ports if w in bundle))
-            bonds.append(Bond(order, Space(tuple(wires[w].axis for w in order)), (left, right)))
+            order = tuple(dict.fromkeys(w for w in nodes[a].ports if w in bundle))
+            bonds.append(
+                Bond(order, TensorSpace(tuple(wires[w].axis for w in order)), (left, right))
+            )
     # A Khatri–Rao update has multiple cut wires with different endpoints:
     # each mode joins its own pair of generators across the same matrix cut.
-    if len(groups) == 1 and graph.cod_ports and graph.dom_ports:
-        left = set().union(*(owners[w] for w in graph.cod_ports))
-        right = set().union(*(owners[w] for w in graph.dom_ports))
-        if left.isdisjoint(right) and len(left | right) == len(factors):
+    if len(groups) == 1 and graph.output_ports and graph.input_ports:
+        left = set().union(*(owners[w] for w in graph.output_ports))
+        right = set().union(*(owners[w] for w in graph.input_ports))
+        if left.isdisjoint(right) and len(left | right) == len(nodes):
             cut = tuple(w for w in owners if owners[w] & left and owners[w] & right)
             if cut and not any(set(b.wires) == set(cut) for b in bonds):
                 sides = tuple(sorted(left)), tuple(sorted(right))
-                bonds.append(Bond(cut, Space(tuple(wires[w].axis for w in cut)), sides))
+                bonds.append(Bond(cut, TensorSpace(tuple(wires[w].axis for w in cut)), sides))
     return Connectivity(groups, tuple(bonds))
 
 
-def boundary_order(cod, dom):
+def boundary_order(outputs, inputs):
     """Output-axis positions of a bijective wiring, or None for a copy or reduction."""
-    if len(set(dom)) == len(dom) == len(cod) and set(cod) == set(dom):
-        return tuple(dom.index(w) for w in cod)
+    if len(set(inputs)) == len(inputs) == len(outputs) and set(outputs) == set(inputs):
+        return tuple(inputs.index(w) for w in outputs)
     return None
 
 

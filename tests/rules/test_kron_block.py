@@ -12,12 +12,12 @@ import structax as stx
 from structax import preconditioning as pc
 from structax.ir.program import Region
 from structax.operators import Product
+from structax.rules.identities import factor_out_kronecker
 from structax.rules.kron_block import (
     distribute_kron_lowrank_over_diagonal,
     kron_diagonal_to_stack,
     query_kron_blocks,
 )
-from structax.rules.rewrites import factor_out_kronecker
 
 RULES = stx.rules.default_rules
 
@@ -78,7 +78,7 @@ def instructions(body, *, nested=False):
 def factor_sizes(plan, *, nested_only=False):
     return {
         tuple(map(int, inst.inputs[0].shape))
-        for inst, nested in instructions(plan.program.body)
+        for inst, nested in instructions(plan._program.body)
         if inst.op in ("cholesky", "eigh", "lu", "svd") and (nested or not nested_only)
     }
 

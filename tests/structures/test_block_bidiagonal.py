@@ -158,7 +158,7 @@ def test_parallel_and_fallback(monkeypatch, kind, lower, orientation):
     rhs = jnp.linspace(-0.4, 0.8, 36)
     query = stx.solve(a, rhs)
     plan = stx.plan(query, limits=NO_FORM)
-    assert "_structured_bidiagonal_scan" in {ins.op for ins in plan.program.body}
+    assert "_structured_bidiagonal_scan" in {ins.op for ins in plan._program.body}
     parallel = jax.jit(lambda q: plan(q, return_result=True))(query)
     assert parallel.ok
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)

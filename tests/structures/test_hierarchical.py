@@ -127,7 +127,7 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     close(slogdet.value, np.linalg.slogdet(matrix))
 
     factored = stx.factor(a, serve=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES)
-    (root,) = stx.rules.shapes.root.parts(factored.form)
+    (root,) = stx.rules.shapes.root.parts(factored.factorization)
     assert isinstance(root, HODLRFactor)
     root_matrix = root.matvec(np.eye(len(matrix), dtype=matrix.dtype))
     close(root_matrix @ root_matrix.conj().T, matrix)
@@ -159,9 +159,9 @@ def test_ulv_solve_and_det(general, dtype):
     close(logabsdet.value, np.linalg.slogdet(matrix)[1])
 
     factored = stx.factor(a, serve=(stx.solve, stx.slogdet), limits=LIMITS, rules=RULES)
-    assert isinstance(factored.form, HSSULV)
+    assert isinstance(factored.factorization, HSSULV)
     for orient, ref_orient in ORIENTATIONS:
-        op, dense = orient(factored.form), ref_orient(matrix)
+        op, dense = orient(factored.factorization), ref_orient(matrix)
         solve, determinant = compute((stx.solve(op, rhs), stx.slogdet(op)))
         assert np.all(solve.ok) and determinant.ok
         close(solve.value, np.linalg.solve(dense, rhs))
@@ -293,7 +293,7 @@ def test_structured_cost(constructor, data):
     work = (cost.factor, *cost.queries.values(), cost.checks)
     assert sum(w.flops for w in work) < n**3 / 3
     assert sum(w.memory for w in work) < n**2
-    kernels_in_plan = [ins for ins in planned.program.body if ins.op == "matmul"]
+    kernels_in_plan = [ins for ins in planned._program.body if ins.op == "matmul"]
     assert all(max(prod(x.shape) for x in ins.outputs) < n**2 for ins in kernels_in_plan)
 
 
@@ -303,7 +303,7 @@ def test_uniform_hodlr_action_batches_each_level():
     levels = 4
     args, matrix = make_hodlr(levels, np.float64)
     planned = plan(stx.apply(hodlr(*args), np.ones(len(matrix))))
-    products = [ins for ins in planned.program.body if ins.op == "matmul"]
+    products = [ins for ins in planned._program.body if ins.op == "matmul"]
     assert len(products) <= 4 * levels + 1
     assert any(len(ins.outputs[0].shape) == 3 for ins in products)
 
@@ -379,7 +379,7 @@ def test_hss_root_samples():
     args, dense = make_hss(2, np.complex128)
     op = stx.assume(hss(*args), stx.positive_definite)
     factor = stx.factor(op, serve=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(form=0))
-    (root,) = stx.rules.shapes.root.parts(factor.form)
+    (root,) = stx.rules.shapes.root.parts(factor.factorization)
     matrix = np.asarray(root.matvec(np.eye(len(dense), dtype=dense.dtype)))
     np.testing.assert_allclose(matrix @ matrix.conj().T, dense, atol=1e-11)
     determinant = _hierarchical_compute(stx.slogdet(root))
@@ -649,8 +649,8 @@ def test_shared_factor_and_cost_scaling(kind):
             base_plan = stx.plan(base, limits=stx.Limits(form=0))
             joint_plan = stx.plan(joint, limits=stx.Limits(form=0))
             for primitive in ("cholesky", "qr", "lu"):
-                assert sum(i.op == primitive for i in base_plan.program.body) == sum(
-                    i.op == primitive for i in joint_plan.program.body
+                assert sum(i.op == primitive for i in base_plan._program.body) == sum(
+                    i.op == primitive for i in joint_plan._program.body
                 )
             assert "column_loop" not in stx.explain(joint, limits=stx.Limits(form=0))
             cost = stx.cost(joint, limits=stx.Limits(form=0))

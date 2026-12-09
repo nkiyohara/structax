@@ -1,21 +1,20 @@
 """Subsystem traces and factored unfoldings on row-major tensor grids."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import reduce
 from math import prod
 from operator import add, mul
-from typing import ClassVar
 
 from .. import kernels
-from ..algebra import Axis, Factor, OpenHypergraph, Signature, Space, Spider
+from ..algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
+from ..algebra.builders import axis_permutation
 from ..backends import (
     canonical_dtype,
     register_kinds,
 )
 from ..errors import Unsupported
-from ..fields import static
-from ..ir import ask, check, guard, hold
+from ..ir import ask, guard, hold, require
 from ..operators import (
     Array,
     BlockDiagonal,
@@ -23,12 +22,9 @@ from ..operators import (
     Diagonal,
     Identity,
     Kronecker,
-    Leaf,
     Operator,
-    Product,
     Sum,
     Zero,
-    axis_permutation,
     block_diag,
     dense,
     diag,
@@ -36,7 +32,6 @@ from ..operators import (
     kron,
     orthonormal,
     product,
-    same,
     select,
 )
 from ..operators.helpers import array_input, static_size
@@ -201,58 +196,39 @@ def _trace_by_projections(a, shape, axes, keep):
     return reduce(add, (projection @ a @ projection.H for projection in slices))
 
 
-@dataclass(frozen=True, repr=False, eq=False)
-class PartialTrace(Leaf):
-    """A subsystem contraction over the stored entries or tensor-train cores.
-
-    Built by `partial_trace` for dense, diagonal and tensor-train operands.
-    """
-
-    operand: Operator
-    tensor_shape: tuple[int, ...] = static()
-    axes: tuple[int, ...] = static()
-    serializable: ClassVar[bool] = True
-
-    @property
-    def shape(self):
-        keep = _complement(self.axes, len(self.tensor_shape))
-        return (prod(_at_modes(self.tensor_shape, keep)),) * 2
-
-    @property
-    def dtype(self):
-        return self.operand.dtype
-
-    def contracted(self):
-        a = self.in_orientation(self.operand)
-        if isinstance(a, TensorTrain):
-            return _trace_train(a, self.axes)
-        if isinstance(a, Diagonal):
-            values = a.checked_values()
-            if a.orientation in ("adjoint", "conjugate"):
-                values = kernels.conj(values)
-            grid = kernels.reshape(values, shape=self.tensor_shape)
-            return diag(kernels.reshape(kernels.sum(grid, axis=self.axes), shape=self.shape[:1]))
-        keep = _complement(self.axes, len(self.tensor_shape))
-        matrix = _trace_dense(a.matrix, self.tensor_shape, self.axes, keep)
-        return a.in_orientation(dense(matrix))
-
-    def matvec(self, x):
-        return self.contracted().matvec(x)
-
-    def norm_bound(self):
-        return prod(_at_modes(self.tensor_shape, self.axes)) * self.operand.norm_bound()
+@rewrite(
+    where=lambda a: a.traced_generator is not None, proof="Structax.TensorOps.partialTrace_eq_sum"
+)
+def contract_partial_trace(a: TensorNetwork):
+    """Contract subsystem indices directly in the stored matrix or train cores."""
+    operand, shape, axes = a.traced_generator
+    if isinstance(operand, TensorTrain):
+        result = _trace_train(operand, axes)
+    elif isinstance(operand, Diagonal):
+        values = operand.checked_values()
+        if operand.orientation in ("adjoint", "conjugate"):
+            values = kernels.conj(values)
+        result = diag(
+            kernels.reshape(
+                kernels.sum(kernels.reshape(values, shape=shape), axis=axes), shape=a.shape[:1]
+            )
+        )
+    elif isinstance(operand, Dense):
+        matrix = _trace_dense(operand.matrix, shape, axes, _complement(axes, len(shape)))
+        result = operand.in_orientation(dense(matrix))
+    else:
+        return
+    yield assume(result, *a.properties)
 
 
-@rewrite(proof="Structax.TensorOps.partialTrace_eq_sum")
-def contract_partial_trace(a: PartialTrace):
-    """Expose the contracted dense, diagonal, or tensor-train form to other queries."""
-    yield assume(a.contracted(), *a.properties)
-
-
-@reduction(Trace, proof="Structax.TensorOps.partialTrace_adjoint")
-def trace_partial_trace(a: PartialTrace) -> Array:
-    """Tracing the retained coordinates completes the trace of the original operator."""
-    return ask(trace(a.in_orientation(a.operand)))
+@reduction(
+    Trace,
+    where=lambda a: a.traced_generator is not None,
+    proof="Structax.TensorOps.partialTrace_adjoint",
+)
+def trace_partial_trace(a: TensorNetwork) -> Array:
+    """Tracing the retained coordinates completes the original trace."""
+    return ask(trace(a.traced_generator[0]))
 
 
 def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int, ...]) -> Operator:
@@ -302,12 +278,20 @@ def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int,
         (n, n) for n in shape
     ):
         result = _trace_kron(a, shape, axes, keep)
+    elif isinstance(a, TensorNetwork) and a.inputs.shape == a.outputs.shape == shape:
+        result = a.partial_trace(axes)
     elif isinstance(a, TensorTrain) and tuple(c.shape[1:3] for c in a.cores) == tuple(
         (n, n) for n in shape
     ):
-        result = PartialTrace(a, shape, axes)
+        space = TensorSpace(tuple(map(Axis, shape)))
+        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
+            axes
+        )
     elif isinstance(a, (Dense, Diagonal)):
-        result = PartialTrace(a, shape, axes)
+        space = TensorSpace(tuple(map(Axis, shape)))
+        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
+            axes
+        )
     else:
         result = _trace_blocks(a, shape, axes) if isinstance(a, BlockDiagonal) else None
         if result is None:
@@ -336,7 +320,7 @@ def cp_unfold(
     mode: int = 0,
     *,
     row_modes: int | tuple[int, ...] | None = None,
-) -> OpenHypergraph:
+) -> TensorNetwork:
     """A matrix unfolding of a CP (canonical polyadic) tensor, kept in factored form.
 
     The tensor has entries T[i₁, …, i_d] = Σᵣ wᵣ F₁[i₁, r] ⋯ F_d[i_d, r], with no
@@ -373,51 +357,16 @@ def cp_unfold(
     rows = _modes(mode if row_modes is None else row_modes, len(factors), "row_modes")
     rank_axis = Axis(rank)
     modes = tuple(Axis(f.shape[0]) for f in factors)
-    wires = (*map(Spider, modes), Spider(rank_axis, weights))
+    wires = (*map(Wire, modes), Wire(rank_axis, weights))
     generators = tuple(
-        Factor(f, Signature(Space((rank_axis,)), Space((axis,))), (i, len(modes)))
+        TensorNode(
+            f,
+            Signature(inputs=TensorSpace((rank_axis,)), outputs=TensorSpace((axis,))),
+            (i, len(modes)),
+        )
         for i, (f, axis) in enumerate(zip(factors, modes, strict=True))
     )
-    return OpenHypergraph(generators, wires, rows, _complement(rows, len(modes)))
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class TuckerCore(Leaf):
-    """A stored Tucker core and its row-major unfolding order.
-
-    The middle factor G of the product L G Cᵀ that `tucker_unfold` returns.
-    """
-
-    core: Array
-    row_modes: tuple[int, ...] = static()
-    serializable: ClassVar[bool] = True
-
-    @property
-    def shape(self):
-        cols = _complement(self.row_modes, len(self.core.shape))
-        return self._size(
-            tuple(prod(_at_modes(self.core.shape, modes)) for modes in (self.row_modes, cols))
-        )
-
-    @property
-    def dtype(self):
-        return canonical_dtype(self.core)
-
-    def entries(self):
-        core = _leading_modes(self.core, self.row_modes)
-        return self.oriented(kernels.reshape(core, shape=self._size(self.shape)))
-
-    def matvec(self, x):
-        return kernels.matmul(self.entries(), x)
-
-    def norm_bound(self):
-        return dense(self.entries()).norm_bound()
-
-
-@rewrite(proof="Structax.TensorOps.tucker_mode_product")
-def unfold_tucker_core(a: TuckerCore):
-    """Expose the permuted core as stored entries, including for an identity basis."""
-    yield dense(a.entries(), *a.properties)
+    return TensorNetwork(generators, wires, rows, _complement(rows, len(modes)))
 
 
 def _tucker_factor(factor):
@@ -433,12 +382,12 @@ def _tucker_factor(factor):
 
 def tucker_unfold(
     core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...]
-) -> Operator:
+) -> TensorNetwork:
     """A matrix unfolding of a Tucker tensor G ×₁ U₁ ⋯ ×_d U_d, kept in factored form.
 
     Row modes follow `row_modes` in the given order, and column modes follow
     increasing mode index. Flattening is row-major. The matrix is L G Cᵀ, where G
-    is the unfolded core (a `TuckerCore` operator) and L and C are Kronecker
+    is the unfolded core and L and C are Kronecker
     products of the row and column factors. No conjugation appears in the tensor
     entries. Isometric factors preserve the core's singular values and Frobenius
     norm. The mode-product identity is `Structax.TensorOps.tucker_mode_product`.
@@ -463,11 +412,19 @@ def tucker_unfold(
         raise ValueError("Tucker factor column counts must match the core mode sizes")
     rows = _modes(row_modes, len(factors), "row_modes")
     cols = _complement(rows, len(factors))
-    parts = [kron(*_at_modes(factors, rows))] if rows else []
-    parts.append(TuckerCore(core, rows))
-    if cols:
-        parts.append(kron(*_at_modes(factors, cols)).T)
-    return product(*parts)
+    inner = tuple(map(Axis, core.shape))
+    outer = tuple(Axis(f.shape[0]) for f in factors)
+    rank = len(inner)
+    nodes = [TensorNode(core, Signature(outputs=TensorSpace(inner)), tuple(range(rank)))]
+    for i, factor in enumerate(factors):
+        sig = Signature(outputs=TensorSpace((outer[i],)), inputs=TensorSpace((inner[i],)))
+        nodes.append(TensorNode(factor, sig, (rank + i, i)))
+    return TensorNetwork(
+        tuple(nodes),
+        tuple(map(Wire, inner + outer)),
+        tuple(rank + i for i in rows),
+        tuple(rank + i for i in cols),
+    )
 
 
 def _adjoint(x):
@@ -476,11 +433,11 @@ def _adjoint(x):
 
 @reduction(
     Apply,
-    where=lambda a: a.spokes is not None or a.permutation_axes is not None,
+    where=lambda a: a.star_incidence() is not None or a.as_axis_permutation() is not None,
     batchable=True,
     proof="Structax.TensorOps.cp_unfold",
 )
-def apply_spider_map(a: OpenHypergraph, vector: Array) -> Array:
+def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
     """Apply a permutation or a single-spider map directly to batched inputs."""
     return a.matvec(vector)
 
@@ -492,44 +449,57 @@ def _isometric(a):
 
 
 def _tucker_parts(a):
-    if isinstance(a, Product):
-        for i, core in enumerate(a.factors):
-            if isinstance(core, TuckerCore):
-                left = product(*a.factors[:i]) if i else identity(core.shape[0])
-                right = (
-                    product(*a.factors[i + 1 :]).H
-                    if i + 1 < len(a.factors)
-                    else identity(core.shape[1])
-                )
-                if all(isinstance(p, Identity) or _isometric(p) for p in (left, right)):
-                    return left, core, right
-    return None
+    core, rows, cols = a.tucker_modes
+
+    def basis(modes):
+        parts = [op if op is not None else identity(core.value.shape[i]) for i, op in modes]
+        return kron(*parts) if parts else identity(1)
+
+    values = _leading_modes(core.value, tuple(i for i, _ in (*rows, *cols)))
+    if core.conjugated:
+        values = kernels.conj(values)
+    shape = tuple(prod(core.value.shape[i] for i, _ in modes) for modes in (rows, cols))
+    return basis(rows), dense(kernels.reshape(values, shape=shape)), basis(cols).conj()
+
+
+def _isometric_tucker(a):
+    if a.tucker_modes is None:
+        return False
+    _, rows, cols = a.tucker_modes
+    return all(op is None or _isometric(op) for _, op in (*rows, *cols))
+
+
+@rewrite(where=lambda a: a.tucker_modes is not None, proof="Structax.TensorOps.tucker_mode_product")
+def unfold_tucker_modes(a: TensorNetwork):
+    """Apply the row and column bases to the stored core in its requested unfolding."""
+    left, core, right = _tucker_parts(a)
+    yield assume(product(left, core, right.H), *a.properties)
 
 
 @reduction(
     Norm,
-    where=lambda a: _tucker_parts(a) is not None,
+    where=_isometric_tucker,
     proof="Structax.TensorOps.tucker_isometric_frobenius",
 )
-def tucker_frobenius_norm(a: Product, ord: str | int) -> Array:
+def tucker_frobenius_norm(a: TensorNetwork, ord: str | int) -> Array:
     """Isometric Tucker factors preserve the Frobenius norm of the unfolded core."""
     if ord != "fro":
         raise Unsupported("the core Frobenius reduction requires ord='fro'")
     _, core, _ = _tucker_parts(a)
-    return ask(norm(dense(_cast(core.entries(), working_precision(a)))))
+    return ask(norm(dense(_cast(core.matrix, working_precision(a)))))
 
 
 @reduction(
     SVDvals,
-    where=lambda a: _tucker_parts(a) is not None,
+    where=_isometric_tucker,
     proof="Structax.TensorOps.tucker_isometric_restriction",
 )
-def tucker_singular_values(a: Product, k: int | None) -> Array:
+def tucker_singular_values(a: TensorNetwork, k: int | None) -> Array:
     """Read the singular values from the unfolded core and pad to the ambient size."""
     _, core, _ = _tucker_parts(a)
-    entries = _cast(core.entries(), working_precision(a))
+    entries = _cast(core.matrix, working_precision(a))
     left, values, right_h = kernels.svd(entries)
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     hold("left", left)
     hold("values", values)
     hold("right", _adjoint(right_h))
@@ -592,36 +562,30 @@ def tucker_singular_values_tangent(query: SVDvals, value: Array, d, *, held) -> 
     return guard(_tucker_spectrum(projected, int(value.shape[0])), valid)
 
 
-def _tucker_normal_parts(a):
-    for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
-        if i and i + 2 < len(a.factors) and isinstance(a.factors[i + 2], TuckerCore):
-            if same(left, right.H) and _isometric(right):
-                return a.factors[:i] + a.factors[i + 2 :]
-    return None
-
-
 @reduction(
     Apply,
-    where=lambda a: _tucker_normal_parts(a) is not None,
+    where=lambda a: a.tucker_gram_factor() is not None,
     batchable=True,
     proof="Structax.TensorOps.tucker_isometric_gram",
 )
-def apply_tucker_normal(a: Product, vector: Array) -> Array:
-    """Cancel the adjacent isometric basis pair in a Tucker normal action."""
+def apply_tucker_normal(a: TensorNetwork, vector: Array) -> Array:
+    """Apply the reduced core and its adjoint after cancellation of isometric bases."""
+    left, core, right = _tucker_parts(a.tucker_gram_factor())
+    factor = product(left, core, right.H)
     vector = _cast(vector, action_dtype(a, vector))
-    return ask(apply(product(*_tucker_normal_parts(a)), vector), columns=True)
+    return ask(apply(factor.H, ask(apply(factor, vector), columns=True)), columns=True)
 
 
 rules = (
+    apply_tucker_normal,
     apply_spider_map,
     contract_partial_trace,
     trace_partial_trace,
-    unfold_tucker_core,
+    unfold_tucker_modes,
     tucker_frobenius_norm,
     tucker_singular_values,
     tucker_singular_values_pullback,
     tucker_singular_values_tangent,
-    apply_tucker_normal,
 )
 
 register_kinds()

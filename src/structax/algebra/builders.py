@@ -4,12 +4,12 @@ from collections.abc import Sequence
 from operator import index
 
 from ..operators.helpers import array_input, static_size
-from .generators import Spider
-from .hypergraph import OpenHypergraph
-from .space import Axis, Signature, Space
+from .network import TensorNetwork
+from .nodes import Wire
+from .space import Axis, Signature, TensorSpace
 
 
-def axis_permutation(shape: Sequence[int], axes: Sequence[int]) -> OpenHypergraph:
+def axis_permutation(shape: Sequence[int], axes: Sequence[int]) -> TensorNetwork:
     """Permute tensor axes after reshaping a vector to ``shape`` in row-major order.
 
     The result is a square orthogonal operator of order ``prod(shape)``. Applying
@@ -35,15 +35,17 @@ def axis_permutation(shape: Sequence[int], axes: Sequence[int]) -> OpenHypergrap
     axes = tuple(axis % rank for axis in axes)
     if len(set(axes)) != rank:
         raise ValueError("axes must be a permutation of the tensor axes")
-    return OpenHypergraph((), tuple(Spider(Axis(n)) for n in shape), axes, tuple(range(rank)))
+    return TensorNetwork((), tuple(Wire(Axis(n)) for n in shape), axes, tuple(range(rank)))
 
 
-def rowwise_kron(left, right) -> OpenHypergraph:
+def rowwise_kron(left, right) -> TensorNetwork:
     """Return the matrix whose ith row is the Kronecker product of the two ith rows."""
 
     def matrix(value):
         value = array_input(value, 2)
         m, n = value.shape
-        return OpenHypergraph.atom(value, Signature(Space((Axis(n),)), Space((Axis(m),))))
+        return TensorNetwork.from_array(
+            value, Signature(inputs=TensorSpace((Axis(n),)), outputs=TensorSpace((Axis(m),)))
+        )
 
     return matrix(left).rowwise_kron(matrix(right))

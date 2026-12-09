@@ -79,7 +79,7 @@ def test_unchecked_plans():
             if name == "precision_sample":
                 rules = rules.without("root_inverse")  # Exercise the perturb-and-solve rule.
             plan = stx.plan(query, check=False, rules=rules)
-            body = list(_instructions(plan.program))
+            body = list(_instructions(plan._program))
             producers = {out: ins.op for ins in body for out in ins.outputs}
             checks = [producers[ins.inputs[0]] for ins in body if ins.op == "check"]
             assert sorted(checks) == sorted(permitted[name]), name
@@ -101,7 +101,7 @@ def test_unchecked_plans():
                 if ins.op == "verify":
                     assert dict(ins.static)["property"] == "positive_definite", name
                 assert not any(s in ins.op for s in ("backward_error", "residual_check")), name
-            assert "backward_error" not in dict(plan.program.results[0].diagnostics), name
+            assert "backward_error" not in dict(plan._program.results[0].diagnostics), name
             if name in {"precision_sample", "update_4x3", "cyclic"}:
                 rule = {
                     "precision_sample": "sample_precision",
@@ -184,22 +184,28 @@ def test_registered_lifecycle(backend):
                     assert all(getattr(rebuilt, k) is values for k in dynamic[1:])
 
         op = stx.diag(values)
-        factored = stx.Factored(op, op, array(0), saved_forms=((op, op),))
+        factored = stx.Factored(op, op, array(0), cached_factorizations=((op, op),))
         prior = Gaussian.from_covariance(factored)
         rebuilt = _roundtrip(flatten, prior)
         changed = _replace(
-            rebuilt, _parameter=new, operator=replace(rebuilt.operator, original=stx.diag(new))
+            rebuilt, _parameter=new, operator=replace(rebuilt.operator, operator=stx.diag(new))
         )
         edited = _roundtrip(flatten, changed)
-        assert edited._parameter is edited.operator.original.values is new
-        assert edited.operator.form.values is edited.operator.saved_forms[0][1].values is values
+        assert edited._parameter is edited.operator.operator.values is new
+        assert (
+            edited.operator.factorization.values
+            is edited.operator.cached_factorizations[0][1].values
+            is values
+        )
         assert _roundtrip(flatten, _replace(edited, _parameter=None))._parameter is None
 
 
 def test_nested_vmap_field_edits():
     x = jnp.arange(8, dtype=jnp.float32).reshape(2, 2, 2)
     op = stx.diag(jnp.ones(2))
-    saved = stx.Factored(stx.diag(jnp.zeros(2)), op, jnp.int32(0), saved_forms=((op, op),))
+    saved = stx.Factored(
+        stx.diag(jnp.zeros(2)), op, jnp.int32(0), cached_factorizations=((op, op),)
+    )
     gaussian = Gaussian.from_covariance(saved)
     student = StudentT.from_scale(5, saved)
     leaves, tree = jax.tree.flatten(gaussian)
@@ -207,16 +213,16 @@ def test_nested_vmap_field_edits():
     axes = tree.unflatten([0, *([None] * (len(leaves) - 1))])
 
     def edit(g, t):
-        loc = g.operator.original.values
-        factor = replace(g.operator, original=stx.diag(loc + 1))
+        loc = g.operator.operator.values
+        factor = replace(g.operator, operator=stx.diag(loc + 1))
         return _replace(g, operator=factor, _parameter=loc), replace(t, loc=loc + 2)
 
     inner = jax.vmap(edit, in_axes=(axes, None))
     g, t = jax.vmap(inner, in_axes=(axes, None))(batch, student)
     np.testing.assert_array_equal(g._parameter, x)
-    np.testing.assert_array_equal(g.operator.original.values, x + 1)
-    np.testing.assert_array_equal(g.operator.form.values, np.ones(x.shape))
-    assert g.operator.form.values is g.operator.saved_forms[0][1].values
+    np.testing.assert_array_equal(g.operator.operator.values, x + 1)
+    np.testing.assert_array_equal(g.operator.factorization.values, np.ones(x.shape))
+    assert g.operator.factorization.values is g.operator.cached_factorizations[0][1].values
     np.testing.assert_array_equal(t.loc, x + 2)
 
 
@@ -296,7 +302,7 @@ def _unchecked_subplans():
     assert all(
         "backward_error" not in dict(result.diagnostics)
         for plan in report.plans
-        for result in plan.program.results
+        for result in plan._program.results
     )
 
 
@@ -382,6 +388,7 @@ def test_unchecked_student_condition():
 def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
+    from structax.api.network_plan import _NetworkOutputSlot
     from structax.functions.compatible import _KernelShift
     from structax.structures import hierarchical as hier
     from structax.structures import semiseparable as semi
@@ -420,7 +427,7 @@ def _bound_cases(large, small):
         (
             op.Identity(1),
             op.Orthonormal(one),
-            op.axis_permutation((1,), (0,)),
+            stx.axis_permutation((1,), (0,)),
             op.Permutation(i),
             _SparsePermutation(i, (0,)),
             select,
@@ -456,16 +463,16 @@ def _bound_cases(large, small):
             sparse.SparseQR(x, one[0], z, sparse.analyze_sparse_qr(coo)),
             op.Block(((d,),)),
             op.BlockDiagonal((d,)),
-            op.Component(d),
-            op.Stack(op.Diagonal(m), 1),
+            _NetworkOutputSlot(m, i[0]),
+            op.RealPart(d),
+            op.ImagPart(d),
+            op.MappedDirectSum(op.Diagonal(m), 1),
             op.Factored(d, d, i[0]),
             BoundaryConvolution(x, (1,), "reflect"),
             toeplitz.BCCB(x),
             toeplitz.BlockCirculant(bank),
             toeplitz.BTTB(x, (1,)),
             toeplitz.BlockToeplitz(bank, None),
-            tensor_ops.TuckerCore(m, (0,)),
-            tensor_ops.PartialTrace(d, (1, 1), (0,)),
             BlockBanded((bank,), (0,), (1, 1)),
             BlockBidiagonal(bank, bank[:0]),
             ss,
@@ -485,9 +492,9 @@ def _bound_cases(large, small):
     yield (
         product,
         (
-            op.Hadamard(d, e),
+            stx.hadamard(d, e),
             op.Sum((y[0],), (d,)),
-            op.rowwise_kron(m, n),
+            stx.rowwise_kron(m, n),
             tensor_ops.cp_unfold((m, n)),
             cauchy,
             GKOFactor(cauchy, i, x, x, x),
@@ -518,7 +525,7 @@ def test_operator_norm_registry():
     # These base classes and implicit actions explicitly inherit the no-bound protocol.
     unbounded = set(
         """
-        Operator Leaf Entrywise ProductExpression Applied Inverse Linear Pseudoinverse
+        Operator Leaf Entrywise Applied Inverse Linear Pseudoinverse
         FunctionVariation SingularValueMap BandedLU ToeplitzLevinson _Frames _MetricMap
         _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
@@ -733,7 +740,7 @@ def test_method_controls():
                 covered.add(cls)
                 limits = stx.Limits(form=0) if cls is stx.Approx else stx.Limits()
                 p = stx.plan(q, limits=limits, check=cls is CyclicReduction)
-                body = list(_instructions(p.program))
+                body = list(_instructions(p._program))
                 attrs = [dict(ins.static) for ins in body]
                 constants = [dict(ins.static)["value"] for ins in body if ins.op == "constant"]
                 for name, value in (("rtol", rtol), ("atol", atol), ("max_iterations", count)):

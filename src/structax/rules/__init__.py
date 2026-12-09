@@ -44,7 +44,7 @@ and imports the IR helpers directly. A rule body computes with
 
 from importlib import import_module as _import_module
 
-from ..ir import ask, check, guard, measure, norm_witness, verify
+from ..ir import ask, guard, measure, norm_witness, require, verify_promise
 from . import (
     banded_spectral,
     cancellation,
@@ -54,6 +54,7 @@ from . import (
     factor_updates,
     factorizations,
     facts,
+    identities,
     kron_block,
     kronecker_exponential,
     least_squares,
@@ -65,7 +66,6 @@ from . import (
     polar_wy,
     protocols,
     randnla,
-    rewrites,
     sampling,
     schur,
     selection,
@@ -87,6 +87,7 @@ from .core import (
     factorization,
     fusion,
     infer,
+    network_rewrite,
     properties_of,
     reduction,
     rewrite,
@@ -94,7 +95,7 @@ from .core import (
 )
 
 core_rules = Rules(
-    rewrites.rules
+    identities.rules
     + factorizations.rules
     + closure.rules
     + structured.rules
@@ -131,7 +132,7 @@ __all__ = [
     "Rule",
     "Rules",
     "ask",
-    "check",
+    "require",
     "core_rules",
     "default_rules",
     "derivative",
@@ -143,11 +144,12 @@ __all__ = [
     "measure",
     "norm_witness",
     "properties_of",
+    "network_rewrite",
     "reduction",
     "rewrite",
     "shapes",
     "tangent",
-    "verify",
+    "verify_promise",
 ]
 
 

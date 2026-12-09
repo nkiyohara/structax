@@ -5,7 +5,7 @@ from dataclasses import replace
 from .. import kernels
 from ..checks import backward_error_metrics, column_norm, tolerance
 from ..fields import literal_one
-from ..ir import ask, check, guard, measure
+from ..ir import ask, guard, measure, require
 from ..ir.trace import current
 from ..operators import (
     Identity,
@@ -17,7 +17,8 @@ from ..operators import (
     inv,
     product,
 )
-from ..queries import Apply, Diag, ResidualAction, apply, norm, solve
+from ..planner.internal_queries import ResidualAction
+from ..queries import Apply, Diag, apply, norm, solve
 from . import derivatives, shapes, tangents
 from .core import (
     Pullback,
@@ -177,7 +178,7 @@ def apply_push_through(a: Product, vector, *, choice):
         measure("residual_norm", residual)
         measure("rhs_norm", rhs_norm)
         value = guard(
-            value, check(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
+            value, require(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
         )
     return ask(apply(product(*a.factors[:i]), value), columns=True) if i else value
 

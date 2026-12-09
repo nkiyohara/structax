@@ -9,8 +9,8 @@ from ..operators import (
     Applied,
     BlockDiagonal,
     Inverse,
+    MappedDirectSum,
     Operator,
-    Stack,
     inv,
     inverse_operand,
 )
@@ -43,7 +43,7 @@ def matrix_from_dense(a: Operator, forms: Any) -> Array:
 def _coefficient(a):
     if isinstance(a, Inverse):
         return a.operand
-    return inverse_operand(a) if isinstance(a, Stack) else None
+    return inverse_operand(a) if isinstance(a, MappedDirectSum) else None
 
 
 def _to_solve_with(a: Operator) -> Any:

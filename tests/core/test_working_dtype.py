@@ -63,11 +63,11 @@ def test_elevated_solve_and_checks(backend, complex):
             host(result.value) - reference
         )
     assert float(result.diagnostics.backward_error) < 1e-14
-    working = planned.assembled.working
+    working = planned._assembled.working
     expected = np.dtype("complex128" if complex else "float64")
     assert all(v.dtype == expected for v in working.program.inputs)
-    assert any(ins.op == "astype" for ins in planned.program.body)
-    assert planned.program.results[0].value.dtype == a.dtype
+    assert any(ins.op == "astype" for ins in planned._program.body)
+    assert planned._program.results[0].value.dtype == a.dtype
     assert planned.cost().factor.flops > 0
 
 
@@ -83,7 +83,7 @@ def test_wider_inputs_and_explicit_complex_precision(backend, target):
     assert bool(result.ok)
     assert host(result.value).dtype == np.dtype(dtype)
     np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-14)
-    working = planned.assembled.working.program
+    working = planned._assembled.working.program
     assert working.inputs[0].dtype == np.dtype("float64" if target == "float32" else target)
 
 
@@ -145,18 +145,18 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
     result = planned(query, return_result=True)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [3, 1])
-    discrete = [v for v in planned.program.inputs if v.dtype.kind in "iu"]
+    discrete = [v for v in planned._program.inputs if v.dtype.kind in "iu"]
     assert discrete
     assert not any(
         ins.op == "astype" and ins.inputs[0] in discrete and ins.outputs[0].dtype.kind in "fc"
-        for ins in planned.program.body
+        for ins in planned._program.body
     )
     key = jax.random.key(4) if name == "jax" else array(np.array(4, dtype="int64"))
     query = stx.sample(stx.diag(values, stx.positive_definite), key)
     planned = stx.plan(query, limits=WIDE)
-    keys = [v for v in planned.program.inputs if v.dtype == "key"]
+    keys = [v for v in planned._program.inputs if v.dtype == "key"]
     assert keys
-    assert not any(ins.op == "astype" and ins.inputs[0] in keys for ins in planned.program.body)
+    assert not any(ins.op == "astype" and ins.inputs[0] in keys for ins in planned._program.body)
     result = planned(query, return_result=True)
     assert bool(result.ok)
     assert host(result.value).dtype == np.float32
@@ -249,7 +249,7 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
     result = planned(query, return_result=True)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [8, 6, 12])
-    assert all(v.dtype.kind in "iu" for v in planned.assembled.working.program.inputs[1:3])
+    assert all(v.dtype.kind in "iu" for v in planned._assembled.working.program.inputs[1:3])
 
 
 @pytest.mark.parametrize("name", ("jax", "torch"))
@@ -281,8 +281,8 @@ def test_resource_caps_keep_public_bindings_and_derivative_limits():
         query = stx.solve(stx.dense(np.eye(3, dtype="float32")), np.ones(3, dtype="float32"))
         limits = stx.Limits(working_dtype="float64", memory=10000, flops=10000)
         planned = stx.plan(query, limits=limits)
-        assert planned.graph.inputs == planned.program.inputs
-        assert planned.assembled.working.graph.limits == limits
+        assert planned._graph.inputs == planned._program.inputs
+        assert planned._assembled.working.graph.limits == limits
         assert bool(planned(query, return_result=True).ok)
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=stx.Limits(working_dtype="float64", flops=1))
@@ -316,14 +316,14 @@ def test_contraction_budget_includes_optional_residual():
 
 
 def test_direct_relational_executable_respects_working_precision():
-    from structax.egraph import EGraph, compile_plan
-    from structax.egraph.lower import query_node
+    from structax.egraph import EGraph, make_runner
+    from structax.egraph.lower import lower_query
 
     with stx.use_backend("numpy"):
         a, b, reference = problem()
         graph = EGraph()
-        root = query_node(graph, stx.solve(stx.einsum("ij->ij", a), b))
-        (result,) = compile_plan(graph, root, WIDE)()
+        root = lower_query(graph, stx.solve(stx.einsum("ij->ij", a), b))
+        (result,) = make_runner(graph, root, WIDE)()
         np.testing.assert_allclose(result.unwrap(), reference, rtol=8e-8, atol=0.02)
         assert result.value.dtype == np.float32
         assert result.diagnostics.backward_error.dtype == np.float64

@@ -23,7 +23,7 @@ def test_default_positive_definite_factor_serves_later_queries():
     key = jax.random.key(0)
     queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
     plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
-    assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan.program.body)
+    assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan._program.body)
     solved, determinant, diagonal, sampled = (
         result.unwrap() for result in plan(queries, return_result=True)
     )
@@ -48,7 +48,7 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     selected = RULES.without("root_inverse", "sample_inverse_whitened_update")
     plan = stx.plan(query, rules=selected, limits=stx.Limits(form=2))
     assert "sample_precision" in plan.explain(brief=True)
-    assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan.program.body if ins.outputs)
+    assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan._program.body if ins.outputs)
     rhs = stx.compute(stx.sample(p, key, count=3), rules=selected, return_result=True).unwrap()
     answer = plan(query, return_result=True).unwrap()
     np.testing.assert_allclose(matrix @ answer, rhs, atol=2e-12, rtol=2e-12)
@@ -160,8 +160,8 @@ def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
     direct_query = stx.lstsq(stx.dense(jnp.asarray(matrix), stx.full_column_rank), rhs)
     direct_plan = stx.plan(direct_query)
     assert "qr" in direct_plan.explain(brief=True)
-    assert plan.program.work.flops < direct_plan.program.work.flops
-    assert plan.program.work.memory < direct_plan.program.work.memory
+    assert plan._program.work.flops < direct_plan._program.work.flops
+    assert plan._program.work.memory < direct_plan._program.work.memory
     fit = plan(query, return_result=True)
     direct = direct_plan(direct_query, return_result=True)
     np.testing.assert_allclose(fit.unwrap(), direct.unwrap(), rtol=6e-8, atol=1e-6)

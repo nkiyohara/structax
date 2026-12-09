@@ -3,20 +3,17 @@
 from dataclasses import dataclass, replace
 from math import prod
 
+from .. import properties as props
+from ..properties import Property, implied
+
 
 def _tight(a, b):
     return b if a is None else a if b is None else min(a, b)
 
 
 @dataclass(frozen=True)
-class ClassFacts:
-    hermitian: bool = False
-    symmetric: bool = False
-    positive_definite: bool = False
-    positive_semidefinite: bool = False
-    unitary: bool = False
-    isometry: bool = False
-    invertible: bool = False
+class EClassFacts:
+    properties: frozenset[Property] = frozenset()
     zero: bool = False
     identity: bool = False
     diagonal_axes: frozenset[int] = frozenset()
@@ -30,39 +27,43 @@ class ClassFacts:
             raise ValueError("rank bounds must be nonnegative")
         if self.bandwidth is not None and (len(self.bandwidth) != 2 or min(self.bandwidth) < 0):
             raise ValueError("bandwidth needs nonnegative lower and upper bounds")
-        implications = {
-            "positive_definite": self.identity,
-            "positive_semidefinite": self.positive_definite or self.identity,
-            "hermitian": self.positive_semidefinite or self.positive_definite or self.identity,
-            "symmetric": self.identity,
-            "unitary": self.identity,
-            "isometry": self.unitary or self.identity,
-            "invertible": self.positive_definite or self.unitary or self.identity,
-        }
-        for flag, implied in implications.items():
-            if implied:
-                object.__setattr__(self, flag, True)
+        properties = self.properties
+        if self.identity:
+            properties = properties | {props.unitary, props.positive_definite, props.symmetric}
+        object.__setattr__(self, "properties", implied(properties))
         if self.zero:
             object.__setattr__(self, "rank_bound", 0)
 
-    def merge(self, other):
-        return merge(self, other)
+    @property
+    def symmetric(self):
+        return props.symmetric in self.properties
+
+    @property
+    def hermitian(self):
+        return props.hermitian in self.properties
+
+    @property
+    def unitary(self):
+        return props.unitary in self.properties
+
+    @property
+    def isometry(self):
+        return props.isometry in self.properties
+
+    @property
+    def invertible(self):
+        return props.invertible in self.properties
+
+    @property
+    def positive_definite(self):
+        return props.positive_definite in self.properties
+
+    @property
+    def positive_semidefinite(self):
+        return props.positive_semidefinite in self.properties
 
 
-FLAGS = (
-    "hermitian",
-    "symmetric",
-    "positive_definite",
-    "positive_semidefinite",
-    "unitary",
-    "isometry",
-    "invertible",
-    "zero",
-    "identity",
-)
-
-
-def merge(a: ClassFacts, b: ClassFacts) -> ClassFacts:
+def merge_facts(a: EClassFacts, b: EClassFacts) -> EClassFacts:
     """Join proofs and intersect upper bounds componentwise.
 
     The single triangular witness keeps the lexicographically first proof.
@@ -70,8 +71,10 @@ def merge(a: ClassFacts, b: ClassFacts) -> ClassFacts:
     triangles = sorted(t for t in (a.triangular_axis, b.triangular_axis) if t is not None)
     diagonal = a.diagonal_axes | b.diagonal_axes
     bands = [v for v in (a.bandwidth, b.bandwidth) if v is not None]
-    return ClassFacts(
-        **{k: getattr(a, k) or getattr(b, k) for k in FLAGS},
+    return EClassFacts(
+        properties=implied(a.properties | b.properties),
+        zero=a.zero or b.zero,
+        identity=a.identity or b.identity,
         diagonal_axes=diagonal,
         triangular_axis=triangles[0] if triangles else None,
         bandwidth=tuple(map(min, zip(*bands))) if bands else None,
@@ -79,39 +82,53 @@ def merge(a: ClassFacts, b: ClassFacts) -> ClassFacts:
     )
 
 
-def atom_facts(signature, kind, meta):
+def leaf_facts(signature, kind, meta):
     attrs = dict(meta)
-    facts = {k: attrs[k] for k in ClassFacts.__dataclass_fields__ if k in attrs}
-    if kind in FLAGS:
+    facts = {k: attrs[k] for k in EClassFacts.__dataclass_fields__ if k in attrs}
+    if kind in ("identity", "zero"):
         facts[kind] = True
     if kind == "banded" and "lower" in attrs and "upper" in attrs:
         facts["bandwidth"] = (attrs["lower"], attrs["upper"])
     if kind == "triangular" and "lower" in attrs:
         facts["triangular_axis"] = (0, "lower" if attrs["lower"] else "upper")
     if kind == "orthonormal":
-        facts["isometry"] = signature.cod.size >= signature.dom.size
-        facts["unitary"] = signature.cod.size == signature.dom.size
-    if kind in ("diagonal", "identity", "zero") and signature.cod == signature.dom:
-        facts.update(diagonal_axes=frozenset(range(len(signature.cod))), bandwidth=(0, 0))
-    return ClassFacts(**facts)
+        properties = set(facts.get("properties", ()))
+        if signature.outputs.size >= signature.inputs.size:
+            properties.add(props.isometry)
+        if signature.outputs.size == signature.inputs.size:
+            properties.add(props.unitary)
+        facts["properties"] = frozenset(properties)
+    if kind in ("diagonal", "identity", "zero") and signature.outputs == signature.inputs:
+        facts.update(diagonal_axes=frozenset(range(len(signature.outputs))), bandwidth=(0, 0))
+    return EClassFacts(**facts)
 
 
 def sum_facts(terms):
     if not terms:
-        return ClassFacts(zero=True)
+        return EClassFacts(zero=True)
     weights, parts = zip(*terms, strict=True)
     real = all(complex(w).imag == 0 for w in weights)
     positive = real and all(complex(w).real > 0 for w in weights)
     ranks = [f.rank_bound for f in parts]
     bands = [f.bandwidth for f in parts]
-    return ClassFacts(
+    return EClassFacts(
+        properties=frozenset(
+            ({props.symmetric} if all(f.symmetric for f in parts) else set())
+            | ({props.hermitian} if real and all(f.hermitian for f in parts) else set())
+            | (
+                {props.positive_semidefinite}
+                if positive and all(f.positive_semidefinite for f in parts)
+                else set()
+            )
+            | (
+                {props.positive_definite}
+                if positive
+                and all(f.positive_semidefinite for f in parts)
+                and any(f.positive_definite for f in parts)
+                else set()
+            )
+        ),
         zero=all(f.zero for f in parts),
-        symmetric=all(f.symmetric for f in parts),
-        hermitian=real and all(f.hermitian for f in parts),
-        positive_semidefinite=positive and all(f.positive_semidefinite for f in parts),
-        positive_definite=positive
-        and all(f.positive_semidefinite for f in parts)
-        and any(f.positive_definite for f in parts),
         diagonal_axes=frozenset.intersection(*(f.diagonal_axes for f in parts)),
         triangular_axis=parts[0].triangular_axis
         if all(f.triangular_axis == parts[0].triangular_axis for f in parts)
@@ -123,13 +140,18 @@ def sum_facts(terms):
 
 def block_facts(parts, *, tensor=False):
     if not parts:
-        return ClassFacts()
-    flags = {k: all(getattr(f, k) for f in parts) for k in FLAGS}
+        return EClassFacts()
     ranks = [f.rank_bound for f in parts]
+    # Strict diagonal dominance does not generally survive a Kronecker product.
+    common = frozenset.intersection(*(f.properties for f in parts))
+    common -= {props.symplectic}  # The canonical symplectic form depends on axis ordering.
     if tensor:
-        flags["zero"] = any(f.zero for f in parts)
-    return ClassFacts(
-        **flags, rank_bound=(prod(ranks) if tensor else sum(ranks)) if None not in ranks else None
+        common -= {props.diagonally_dominant, props.skew_hermitian}
+    return EClassFacts(
+        properties=common,
+        identity=all(f.identity for f in parts),
+        zero=(any if tensor else all)(f.zero for f in parts),
+        rank_bound=(prod(ranks) if tensor else sum(ranks)) if None not in ranks else None,
     )
 
 
@@ -138,7 +160,20 @@ def inverse_facts(f):
     return replace(
         f,
         zero=False,
-        invertible=True,
+        properties=(
+            f.properties
+            & {
+                props.hermitian,
+                props.symmetric,
+                props.unitary,
+                props.positive_definite,
+                props.positive_semidefinite,
+                props.normal,
+                props.skew_hermitian,
+                props.symplectic,
+            }
+        )
+        | {props.invertible},
         rank_bound=None,
         bandwidth=(0, 0) if f.bandwidth == (0, 0) else None,
     )
@@ -146,10 +181,20 @@ def inverse_facts(f):
 
 def function_facts(name, f):
     pd = (name == "exp" and f.hermitian) or (name == "sqrt" and f.positive_definite)
-    return ClassFacts(
+    return EClassFacts(
+        properties=frozenset(
+            (
+                {props.hermitian}
+                if pd or (name in ("sqrt", "log") and f.positive_definite)
+                else set()
+            )
+            | ({props.positive_definite} if pd else set())
+            | ({props.invertible} if name == "exp" or (name == "sqrt" and f.invertible) else set())
+            | (
+                {props.positive_semidefinite}
+                if name == "sqrt" and f.positive_semidefinite
+                else set()
+            )
+        ),
         diagonal_axes=f.diagonal_axes,
-        hermitian=pd or (name in ("sqrt", "log") and f.positive_definite),
-        positive_definite=pd,
-        invertible=name == "exp" or (name == "sqrt" and f.invertible),
-        positive_semidefinite=name == "sqrt" and f.positive_semidefinite,
     )

@@ -44,7 +44,7 @@ def test_kfac_shared_eigensolve_and_logdet(factors):
     queries = stx.solve(h, rhs), stx.logdet(h)
     plan = stx.plan(queries, limits=stx.Limits(form=9))
     # One eigendecomposition per axis, shared across columns and logdet.
-    assert sum(i.op == "eigh" for i in plan.program.body) == 2
+    assert sum(i.op == "eigh" for i in plan._program.body) == 2
     solution, logdet = plan(queries, return_result=True)
     _close(solution, jnp.linalg.solve(expected, rhs))
     _close(logdet, jnp.linalg.slogdet(expected)[1])
@@ -106,7 +106,7 @@ def test_ekfac_queries_use_supplied_basis_at_form_zero(factors):
     queries = stx.solve(h, rhs), stx.logdet(h), stx.diagonal(h), stx.sample(h, key, count=4)
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert plan.explain(brief=True).count("solve_diagonal") == 1
-    assert not any(i.op in {"eigh", "cholesky", "lu"} for i in plan.program.body)
+    assert not any(i.op in {"eigh", "cholesky", "lu"} for i in plan._program.body)
     solution, logdet, diagonal, sample = plan(queries, return_result=True)
     _close(solution, jnp.linalg.solve(expected, rhs))
     _close(logdet, jnp.log(eigenvalues).sum())
@@ -174,7 +174,7 @@ def test_empirical_fisher_shares_woodbury_factor_across_columns():
     query = stx.solve(h, rhs)
     plan = stx.plan(query, limits=limit)
     assert "woodbury" in plan.explain(brief=True)
-    assert sum(i.op == "cholesky" for i in plan.program.body) == 1
+    assert sum(i.op == "cholesky" for i in plan._program.body) == 1
     _close(plan(query, return_result=True), jnp.linalg.solve(expected, rhs))
     _close(
         stx.compute(stx.logdet(h), limits=limit, return_result=True),

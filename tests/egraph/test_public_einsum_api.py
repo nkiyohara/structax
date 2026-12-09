@@ -40,7 +40,7 @@ def test_shared_plan_and_rebinding():
         q = queries(*args)
         plan = stx.plan(q, limits=stx.Limits(form=16))
         assert isinstance(plan, stx.Plan)
-        assert "woodbury" in plan.explain() and "lu(" in plan.explain()
+        assert "woodbury_inverse" in plan.explain() and "lu" in plan._program.strategies.values()
         assert "[shared]" in stx.explain(q, limits=stx.Limits(form=16))
         assert plan.cost() == stx.cost(q, limits=stx.Limits(form=16))
         for c in (1, 2):
@@ -209,14 +209,15 @@ def test_gaussian():
 @pytest.mark.parametrize("check", [True, False])
 @pytest.mark.parametrize("code", list(stx.Status))
 def test_stored_factor_status_survives_extraction_and_cancellation(check, code):
-    from structax.algebra import OpenHypergraph
+    from structax.algebra import TensorNetwork
 
     with stx.use_backend("numpy"):
         d = stx.diag(np.array([2.0, 3.0]))
         factor = stx.Factored(d, d, np.int32(code))
-        g = OpenHypergraph.atom(factor)
-        iso = OpenHypergraph.atom(
-            stx.Factored(stx.identity(2), stx.identity(2), np.int32(code)), properties=("isometry",)
+        g = TensorNetwork.from_array(factor)
+        iso = TensorNetwork.from_array(
+            stx.Factored(stx.identity(2), stx.identity(2), np.int32(code)),
+            properties=(stx.isometry,),
         )
         rhs = np.ones(2)
         for query, expected in (
@@ -278,10 +279,10 @@ def test_logdet_of_pd_low_rank_update():
 def test_shared_spider_reduces_only_requested_boundary_positions():
     from itertools import combinations
 
-    from structax.algebra import Axis, spider
+    from structax.algebra import Axis
 
     with stx.use_backend("numpy"):
-        g = spider(Axis(2), outputs=2, inputs=1, weight=np.array([2.0, 3.0]))
+        g = stx.TensorNetwork.from_wire(Axis(2), outputs=2, inputs=1, weight=np.array([2.0, 3.0]))
         entries = stx.compute(g)
         for size in range(4):
             for positions in combinations(range(3), size):

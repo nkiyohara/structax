@@ -7,7 +7,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype
-from ...ir import check, guard
+from ...ir import guard, require
 from ...operators import (
     Toeplitz,
     diag,
@@ -147,4 +147,4 @@ def _square_displacement(a):
 def _gko_factor(a):
     omega, lam, u, v = a._generators()
     order, left, right, pivots, resolved = _gko_elimination(omega, lam, u, v)
-    return GKOFactor(a, order, left, right, guard(pivots, check(resolved)))
+    return GKOFactor(a, order, left, right, guard(pivots, require(resolved)))

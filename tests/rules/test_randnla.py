@@ -589,7 +589,7 @@ def test_id_interpolates_selected_columns_even_when_rank_deficient(backend):
 def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     from functools import partial
 
-    from structax.planner import compile as compilation
+    from structax.planner import trials as compilation
 
     array, _ = backend
     target = stx.TargetProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)

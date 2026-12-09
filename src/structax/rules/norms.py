@@ -6,9 +6,8 @@ from typing import Any
 
 from .. import checks
 from .. import kernels as k
-from ..answers import Status
 from ..errors import Unsupported
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..operators import (
     Banded,
     Block,
@@ -34,6 +33,7 @@ from ..queries import (
     svdvals,
     trace,
 )
+from ..result import Status
 from . import shapes
 from .core import Pullback, derivative, reduction, tangent
 from .lowrank import PROOF, concat_lowrank, thin_parts
@@ -102,7 +102,7 @@ def norm_isometry(a: Permutation | Selection | Identity | Fourier | Zero, ord: s
         valid = a.index_status()
     elif isinstance(a, Permutation):
         ordered = k.sort(a.indices)
-        valid = check(
+        valid = require(
             k.all(k.eq(ordered, k.arange(ordered, n=a.shape[0]))), otherwise=int(Status.VIOLATED)
         )
     count = (
@@ -203,7 +203,7 @@ def _normalized(a, value):
 @derivative(Norm, where=lambda q: q.ord == "fro", proof=PROOF + "frobenius_differential")
 def norm_pullback(query: Norm, value: Any, cotangent: Any) -> Pullback:
     """d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization."""
-    valid = check(value > 0)
+    valid = require(value > 0)
     unit = _normalized(query.operator, value)
     return Pullback({}, lambda a: guard(cotangent * k.real(ask(trace(unit.H @ a))), valid))
 
@@ -211,7 +211,7 @@ def norm_pullback(query: Norm, value: Any, cotangent: Any) -> Pullback:
 @tangent(Norm, where=lambda q: q.ord == "fro", proof=PROOF + "frobenius_differential")
 def norm_tangent(query: Norm, value: Any, d: Any) -> Any:
     """The Frobenius tangent pairs the normalized original operator with its variation."""
-    valid = check(value > 0)
+    valid = require(value > 0)
     unit = _normalized(query.operator, value)
     return guard(d(lambda q: k.real(ask(trace(unit.H @ q.operator)))), valid)
 

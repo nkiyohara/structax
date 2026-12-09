@@ -25,10 +25,10 @@ from ..operators import (
 from ..properties import assume
 from ..queries import Apply, LogDet, Query
 from . import report
-from .compile import failed_trial
 from .goals import Answer, Form, operand
 from .search import search
-from .structure import join, split
+from .structure import bind_inputs, separate_inputs
+from .trials import failed_trial
 
 
 def derivative_error(graph, reason, *, mode, root=None, works=None):
@@ -237,10 +237,10 @@ def _remedies(graph, index, paths, operators, question):
                 )
             return node
 
-        tree = join(graph.structure, graph.inputs)
+        tree = bind_inputs(graph.structure, graph.inputs)
         if method is not unchanged or changes or positive_weights:
             tree = map_nodes(tree, update)
-        structure, _ = split(tree, backend=backend)
+        structure, _ = separate_inputs(tree, backend=backend)
         return failed_trial(graph, structure, limits, expand=search)
 
     failures = [
@@ -365,7 +365,7 @@ def trial_program(graph, compile_program):
     `compile_program` then compiles the derivative program that failed."""
 
     def works(queries):
-        structure, _ = split(queries, backend=graph.structure.backend)
+        structure, _ = separate_inputs(queries, backend=graph.structure.backend)
         return (
             failed_trial(
                 graph, structure, graph.limits, expand=search, compile_program=compile_program

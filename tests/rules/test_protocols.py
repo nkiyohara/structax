@@ -15,7 +15,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.backends import canonical_dtype, register_kinds, use_backend
-from structax.ir import check, guard
+from structax.ir import guard, require
 from structax.operators import Array, Inverse, Leaf, Sum, Zero, same
 from structax.queries import Apply
 from structax.rules import default_rules, protocols, reduction, shapes
@@ -452,7 +452,7 @@ class CustomDiagonal(Leaf):
 def solve_custom_diagonal(a: Inverse, vector: Array) -> Array:
     values = a.operand.oriented(a.operand.values)
     divisor = values if len(vector.shape) == 1 else values[:, None]
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     return guard(vector / divisor, valid)
 
 
@@ -509,7 +509,7 @@ import structax as stx
 from structax.api import default_rules as api_rules
 assert default_rules is stx.rules.default_rules is api_rules
 from structax import ir
-for name in ("ask", "check", "guard", "measure", "norm_witness", "verify"):
+for name in ("ask", "require", "guard", "measure", "norm_witness", "verify_promise"):
     assert getattr(stx.rules, name) is getattr(ir, name)
 assert set(core_rules.rules) < set(default_rules.rules)
 assert len(default_rules.rules) == len(set(default_rules.rules))

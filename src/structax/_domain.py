@@ -3,9 +3,9 @@
 import numpy as np
 from array_api_compat import array_namespace, is_jax_array, is_torch_array
 
-from .answers import Status
 from .backends import canonical_dtype
 from .operators import dense, identity, kron, kron_sum
+from .result import Status
 
 
 def adjoint(x):

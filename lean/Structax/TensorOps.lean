@@ -102,7 +102,7 @@ lemma partialTrace_bond [Semiring R] [Fintype J] [Fintype K]
 
 /-- After projecting the column modes of a CP tensor onto each rank coordinate,
 the weighted row-mode expansion gives its unfolded action. -/
-lemma cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
+theorem cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
     (U : Matrix I K R) (V : Matrix J K R) (w : K → R) (x : J → R) (i : I) :
     (Matrix.of (fun a b ↦ ∑ r, U a r * w r * V b r)).mulVec x i =
       ∑ r, U i r * (w r * ∑ j, V j r * x j) := by

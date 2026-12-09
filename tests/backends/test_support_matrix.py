@@ -26,7 +26,7 @@ from support.support_matrix import torch_compile as torch_compile
 from support.support_matrix import torch_cpu as torch_cpu
 
 import structax as stx
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 
 
 @pytest.mark.parametrize(
@@ -228,7 +228,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     request, plan, inputs, weight, expected_bars = _transform_problem(torch_cpu, dtype, case)
     torch = torch_cpu.torch
     query = request(*inputs)
-    _, arrays = split(query)
+    _, arrays = separate_inputs(query)
     eager = plan(query, return_result=True)
     eager_value = _value(eager, torch_cpu, dtype)
     compiled = torch_compile(plan.call, backend="eager", fullgraph=True)

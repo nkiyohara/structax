@@ -45,17 +45,6 @@ from .rules import (
     trace_semiseparable,
 )
 
-
-# Keep the legacy callable names aligned with the recorded kernel operation names
-# until Batch B2 updates scan-cost tests to import the public kernel declarations.
-def _semiseparable_associative_scan(*args, **kwargs):
-    return semiseparable_associative_scan(*args, **kwargs)
-
-
-def _semiseparable_scan(*args, **kwargs):
-    return semiseparable_scan(*args, **kwargs)
-
-
 __all__ = [
     "BlockSemiseparable",
     "block_causal_ssm",

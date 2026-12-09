@@ -12,22 +12,22 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
 from ..checks import resolved
 from ..errors import Unsupported
 from ..fields import map_leaves
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     BlockDiagonal,
     Dense,
     Diagonal,
-    Hadamard,
     Identity,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Product,
-    Stack,
     Sum,
     block_diag,
     dense,
@@ -87,7 +87,7 @@ def root_stored_gram(a: Product):
     else:
         padding = kernels.zeros((u.shape[0], u.shape[0] - u.shape[1]), dtype=u.dtype, like=u)
         root = kernels.concatenate((u, padding), axis=1)
-    return guard(root, check(kernels.all(kernels.isfinite(root))))
+    return guard(root, require(kernels.all(kernels.isfinite(root))))
 
 
 @factorization(
@@ -105,7 +105,7 @@ def root_diagonal(a: Diagonal) -> Operator:
 def _diagonal_root(values, subject):
     entries = kernels.real(values)
     valid = kernels.isfinite(entries) & (entries > 0) & kernels.eq(kernels.imag(values), 0)
-    status = verify(positive_definite, subject, kernels.all(valid))
+    status = verify_promise(positive_definite, subject, kernels.all(valid))
     return diag(guard(kernels.sqrt(kernels.where(valid, entries, 1)), status))
 
 
@@ -148,7 +148,7 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     (form,) = stored
     (matrix,) = shapes.dense.parts(form)
     lower = kernels.cholesky(matrix.matrix)
-    valid = verify(positive_definite, a, kernels.all(kernels.isfinite(lower)))
+    valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower)))
     factor = triangular(guard(lower, valid))
     return matrix.in_orientation(factor @ factor.H)
 
@@ -165,7 +165,7 @@ def lu(a: Operator, stored: Any) -> Operator:
     (form,) = stored
     (matrix,) = shapes.dense.parts(form)
     packed, pivots = kernels.lu(matrix.matrix)
-    packed = guard(packed, check(kernels.all(kernels.isfinite(packed))))
+    packed = guard(packed, require(kernels.all(kernels.isfinite(packed))))
     row_permutation = permutation_from_bijection(kernels.pivots_to_permutation(pivots))
     factors = row_permutation.T @ triangular(packed, unit=True) @ triangular(packed, lower=False)
     return matrix.in_orientation(factors)
@@ -182,7 +182,7 @@ def eigh(a: Operator, stored: Any) -> Operator:
     """A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only."""
     (matrix,) = shapes.dense.parts(stored[0])
     values, vectors = kernels.eigh(matrix.matrix)
-    valid = check(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
+    valid = require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
     basis = orthonormal(guard(vectors, valid))
     return matrix.in_orientation(basis @ diag(guard(values, valid)) @ basis.H)
 
@@ -219,9 +219,9 @@ def lq(a: Operator, stored: Any) -> Operator:
 
 def _qr(matrix):
     q, r = kernels.qr(matrix)
-    valid = check(kernels.all(kernels.isfinite(q)) & kernels.all(kernels.isfinite(r)))
+    valid = require(kernels.all(kernels.isfinite(q)) & kernels.all(kernels.isfinite(r)))
     if int(r.shape[0]):
-        valid_rank = check(resolved(kernels.diagonal(r), kernels.max(kernels.abs(r))))
+        valid_rank = require(resolved(kernels.diagonal(r), kernels.max(kernels.abs(r))))
         r = guard(r, valid_rank)
     return orthonormal(guard(q, valid)) @ triangular(r, lower=False)
 
@@ -234,7 +234,7 @@ def svd(a: Operator, stored: Any) -> Operator:
     decreasing, for a matrix of any shape and rank."""
     (matrix,) = shapes.dense.parts(stored[0])
     u, values, vh = kernels.svd(matrix.matrix)
-    valid = check(
+    valid = require(
         kernels.all(kernels.isfinite(values))
         & kernels.all(kernels.isfinite(u))
         & kernels.all(kernels.isfinite(vh))
@@ -333,11 +333,13 @@ def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Oper
     lower = kernels.cholesky(first.matrix)
     if first.orientation in ("transpose", "conjugate"):
         lower = kernels.conj(lower)
-    lower = guard(lower, verify(positive_definite, pair[0], kernels.all(kernels.isfinite(lower))))
+    lower = guard(
+        lower, verify_promise(positive_definite, pair[0], kernels.all(kernels.isfinite(lower)))
+    )
     left = kernels.solve_triangular(lower, second.oriented(second.matrix), lower=True)
     reduced = kernels.solve_triangular(lower, kernels.conj(kernels.transpose(left)), lower=True)
     values, vectors = kernels.eigh(reduced)
-    valid = check(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
+    valid = require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
     basis = triangular(lower) @ orthonormal(guard(vectors, valid))
     unit = diag(kernels.ones((first.shape[0],), dtype=values.dtype))
     return basis @ unit @ basis.H, basis @ diag(guard(values, valid)) @ basis.H
@@ -461,7 +463,7 @@ def separate_one_axis(a: Sum, forms: Any, *, requests: Any) -> Operator:
     properties = core.properties_of(a).intersection(
         (hermitian, positive_semidefinite, positive_definite)
     )
-    blocks = Stack(Sum(tuple(weights), batched, properties=properties), count)
+    blocks = MappedDirectSum(Sum(tuple(weights), batched, properties=properties), count)
 
     widths = tuple(family[0].shape[0] for family in axes)
     transform = kron(basis, identity(prod(widths[:axis] + widths[axis + 1 :])))
@@ -535,12 +537,16 @@ def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
 
 @factorization(
     shapes.dense,
+    where=lambda a: bool(a.entrywise_operands),
     forms=lambda a: (
-        (shapes.Request(a.left, shapes.dense), shapes.Request(a.right, shapes.dense)),
+        (
+            shapes.Request(a.entrywise_operands[0], shapes.dense),
+            shapes.Request(a.entrywise_operands[1], shapes.dense),
+        ),
     ),
     proof="Structax.Dense.hadamard",
 )
-def multiply_entrywise(a: Hadamard, stored: Any) -> Operator:
+def multiply_entrywise(a: TensorNetwork, stored: Any) -> Operator:
     """The entrywise product of two stored matrices is the stored matrix of their
     entrywise products. It is what the diagonal of a factored form needs of each small
     factor."""

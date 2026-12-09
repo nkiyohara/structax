@@ -34,11 +34,9 @@ from ..operators import Dense, Factored, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
-    Joint,
     LeastSquares,
     Norm,
     Query,
-    ResidualAction,
     diagonal,
     promoted_working_dtype,
     working_precision,
@@ -48,7 +46,6 @@ from ..rules.closure import as_original, original_action
 from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
 from ..rules.soundness import verify_promises
-from .compile import automatic_preconditioner
 from .extract import assemble_feasible, extract
 from .fusion import ColumnAgreement, bind_projections, delegated_calls
 from .goals import (
@@ -56,32 +53,34 @@ from .goals import (
     Candidate,
     CandidateCost,
     Form,
-    Graph,
+    GoalGraph,
     Refusal,
     RewriteStep,
     answer_call,
     make_query,
     operand,
     query_leaves,
-    uses_approx,
+    uses_auto_method,
 )
+from .internal_queries import JointQuery, ResidualAction
 from .preconditioners import (
     PreconditionerChoice,
     nystrom,
     pivoted_cholesky,
 )
-from .structure import Slot, Structure, join, slots, split
+from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
+from .trials import automatic_preconditioner
 
 
 def search(
-    structure: Structure,
+    structure: InputLayout,
     rules: Rules,
     limits: Limits,
     *,
     check: bool,
     varied=None,
     default_dtype=None,
-) -> Graph:
+) -> GoalGraph:
     """Expand candidate rules on structure. In a derivative, `varied` gives the input
     slots being differentiated, and each asked query keeps its independent inputs.
     An incomplete graph exhausted its expansion budget."""
@@ -92,7 +91,7 @@ def search(
             if getattr(s.dtype, "kind", None) in ("f", "c")
             else s.dtype,
         )
-        for s in slots(structure)
+        for s in input_slots(structure)
     )
     if default_dtype is None:
         default_dtype = by_name(structure.backend).default_dtype
@@ -126,12 +125,14 @@ def search(
             (int(n) for q in query_leaves(structure.tree) for n in q.operator.shape), default=0
         ),
     )
-    roots = tuple(answer_call(q, structure.backend) for q in query_leaves(join(structure, inputs)))
+    roots = tuple(
+        answer_call(q, structure.backend) for q in query_leaves(bind_inputs(structure, inputs))
+    )
     with engine.context:
         for goal, _ in roots:
             engine.expand(goal)
         residuals = engine.residuals(roots) if check else {}
-    graph = Graph(
+    graph = GoalGraph(
         inputs,
         roots,
         engine.candidates,
@@ -262,7 +263,7 @@ class _Search:
 
         @lru_cache(maxsize=None)
         def properties(a):
-            structure, _ = split(a, backend=backend)
+            structure, _ = separate_inputs(a, backend=backend)
             if structure not in inferred:
                 inferred[structure] = infer(a, rules, memo=inference_memo)
             return inferred[structure]
@@ -324,7 +325,7 @@ class _Search:
                     if key in seen:
                         continue
                     seen.add(key)
-                    shared = Answer(Joint, subject, None, (), variant=len(seen))
+                    shared = Answer(JointQuery, subject, None, (), variant=len(seen))
                     alternative = self._fusion_trial(sites, rule, shared)
                     if alternative is None:
                         continue
@@ -499,14 +500,14 @@ class _Search:
             # global selection. In particular, equivalent eigen forms of inverse
             # blocks must not multiply the consumers into a Cartesian product.
             # Weaker forms retain the stronger form's identity and names.
-            structure, values = split(found[0].result, backend=self.backend)
-            alternatives = (split(c.result, backend=self.backend) for c in found[1:])
+            structure, values = separate_inputs(found[0].result, backend=self.backend)
+            alternatives = (separate_inputs(c.result, backend=self.backend) for c in found[1:])
             if all(
                 s == structure
                 and tuple(v.repeats for v in leaves) == tuple(v.repeats for v in values)
                 for s, leaves in alternatives
             ):
-                self.placeholders[goal] = join(
+                self.placeholders[goal] = bind_inputs(
                     structure, tuple(Value(v.shape, v.dtype, repeats=v.repeats) for v in values)
                 )
         self.candidates[goal] = found
@@ -640,8 +641,8 @@ class _Search:
                     yield form, status, orient
 
     def _guarded_form(self, form, status):
-        structure, values = split(form, backend=self.backend)
-        return join(structure, tuple(guard(v, status) for v in values))
+        structure, values = separate_inputs(form, backend=self.backend)
+        return bind_inputs(structure, tuple(guard(v, status) for v in values))
 
     def _saved_form(self, operator, *, original=False):
         if isinstance(operator, Factored):
@@ -649,13 +650,13 @@ class _Search:
             self.saved_inputs.add(operator.status)
             if original:
                 return self._guarded_form(
-                    self._saved_form(operator.original, original=True), operator.status
+                    self._saved_form(operator.operator, original=True), operator.status
                 )
-            self.saved_inputs.update(operand(operator.form, self.backend).values)
-            primary = self._guarded_form(operator.form, operator.status)
-            for source, form in operator.saved_forms:
+            self.saved_inputs.update(operand(operator.factorization, self.backend).values)
+            primary = self._guarded_form(operator.factorization, operator.status)
+            for source, form in operator.cached_factorizations:
                 # The status guard scopes each operand to its own snapshot.
-                if operators.same(source, operator.original):
+                if operators.same(source, operator.operator):
                     representation = primary
                 else:
                     representation = self._guarded_form(source, operator.status)
@@ -668,7 +669,7 @@ class _Search:
             return primary
         if isinstance(operator, tuple):
             return tuple(self._saved_form(v, original=original) for v in operator)
-        if not isinstance(operator, Operator) or isinstance(operator, operators.Stack):
+        if not isinstance(operator, Operator) or isinstance(operator, operators.MappedDirectSum):
             return operator
         updates = {}
         for f in fields(operator):
@@ -804,16 +805,16 @@ class _Search:
                 )
 
     def _mapped_form(self, goal, stack):
-        if not isinstance(stack, operators.Stack):
+        if not isinstance(stack, operators.MappedDirectSum):
             return
         arrays = stack.arrays()
         repeats = deepest_repeats(arrays)
         if goal.operators not in self.slices:
             slices = tuple(
-                Value(v.shape[1:], v.dtype, repeats=(*repeats, stack.count)) for v in arrays
+                Value(v.shape[1:], v.dtype, repeats=(*repeats, stack.num_blocks)) for v in arrays
             )
             with self.builder(slices) as builder:
-                block = stack.block(slices)
+                block = stack.bind_block(slices)
             moving = tuple(s for v, s in zip(arrays, slices, strict=True) if v in self.varied)
             self.varied.update(variation(builder.body, moving)[0])
             self.slices[goal.operators] = block
@@ -825,16 +826,16 @@ class _Search:
         if not producers:
             self.refusals[goal].append(Refusal(goal, None, "requires the block's form", need=need))
         for pair in self._form_options(need, producers):
-            structure, values = split(self._form_template(pair), backend=self.backend)
+            structure, values = separate_inputs(self._form_template(pair), backend=self.backend)
             outputs = []
             for value in values:
                 key = goal.operators, value
                 if key not in self.mapped_values:
                     self.mapped_values[key] = Value(
-                        (stack.count, *value.shape), value.dtype, repeats=repeats
+                        (stack.num_blocks, *value.shape), value.dtype, repeats=repeats
                     )
                 outputs.append(self.mapped_values[key])
-            result = operators.Stack(join(structure, outputs), stack.count)
+            result = operators.MappedDirectSum(bind_inputs(structure, outputs), stack.num_blocks)
             yield Candidate(
                 goal,
                 None,
@@ -905,10 +906,10 @@ class _Search:
                     and type(part).apply_parts is Operator.apply_parts
                 )
                 or (
-                    isinstance(part, operators.Hadamard)
+                    getattr(part, "entrywise_operands", ())
                     and not (
-                        isinstance(part.left, operators.Dense)
-                        and isinstance(part.right, operators.Dense)
+                        isinstance(part.entrywise_operands[0], operators.Dense)
+                        and isinstance(part.entrywise_operands[1], operators.Dense)
                     )
                 )
                 for part in operators.operators_in(a)
@@ -946,7 +947,7 @@ class _Search:
         params.extend(
             Value(v.shape, v.dtype, repeats=v.repeats)
             for _, v in goal.arguments
-            if isinstance(v, Slot)
+            if isinstance(v, InputSlot)
         )
         params = tuple(params)
         query = make_query(goal, params)
@@ -980,7 +981,7 @@ class _Search:
     def _answer_with_method(self, goal, params, query, *, original=False):
         settings = (
             operand(query.method, self.backend)
-            if query.method is not None and uses_approx(goal)
+            if query.method is not None and uses_auto_method(goal)
             else None
         )
 
@@ -1137,7 +1138,7 @@ class _Search:
             # Retain the storage orientation of an existing leaf, including a
             # literal identity, whose template has no array to bind.
             arrays = tuple(Value(v.shape, v.dtype, repeats=repeats) for v in goal.operators.values)
-            return join(goal.operators.structure, arrays)
+            return bind_inputs(goal.operators.structure, arrays)
         size, dtype = diagonal(a).result(frozenset())
         leaf = operators.Diagonal if goal.shape == shapes.diagonal else Dense
         if goal.shape == working_dense:

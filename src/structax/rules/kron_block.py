@@ -10,17 +10,17 @@ import numpy as np
 from .. import kernels
 from ..errors import Unsupported
 from ..fields import map_leaves
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels.kron_multi import kron_multi_triangular
 from ..operators import (
     Diagonal,
     Identity,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Permutation,
     Product,
-    Stack,
     Sum,
     identity,
     inv,
@@ -152,7 +152,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
     if body.dtype != a.dtype:
         batched_terms[0] = identity(widths[1 - axis], dtype=a.dtype) @ batched_terms[0]
         body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
-    blocks = Stack(body, count)
+    blocks = MappedDirectSum(body, count)
     if axis == 0:
         return blocks
     size = a.shape[0]
@@ -335,7 +335,7 @@ def _solve_multi(a, forms, vector):
     def substitute(rhs):
         reduced = basis.H.matvec(rhs)
         value, valid = kron_multi_triangular(reduced, shift, *cores, product=product)
-        result = basis.matvec(guard(value, check(valid, per_column=vector.ndim == 2)))
+        result = basis.matvec(guard(value, require(valid, per_column=vector.ndim == 2)))
         return as_original(result, dtype)
 
     result = substitute(vector)
@@ -369,7 +369,7 @@ def slogdet_kron_multi(a: Sum, forms: Any):
 
     values, scale = _multi_spectrum(a, forms)
     magnitude = kernels.abs(values)
-    valid = check(resolved(values, scale))
+    valid = require(resolved(values, scale))
     phase = kernels.prod(values / kernels.where(magnitude > 0, magnitude, 1))
     return as_original(guard(phase, valid), working_precision(a)), guard(
         kernels.sum(kernels.log(magnitude)), valid
@@ -388,8 +388,8 @@ def logdet_kron_multi(a: Sum, forms: Any):
     from ..checks import resolved
 
     values, scale = _multi_spectrum(a, forms)
-    valid = check(resolved(values, scale))
-    positive = verify(positive_definite, a, kernels.all(kernels.real(values) > 0))
+    valid = require(resolved(values, scale))
+    positive = verify_promise(positive_definite, a, kernels.all(kernels.real(values) > 0))
     return guard(kernels.sum(kernels.log(kernels.abs(values))), valid, positive)
 
 
@@ -402,7 +402,7 @@ def logdet_kron_multi(a: Sum, forms: Any):
 def eigvals_kron_multi(a: Sum, forms: Any, k: int | None, which: str):
     """The outer sum or product of the scalar Schur diagonals is the spectrum."""
     values, _ = _multi_spectrum(a, forms)
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return kernels.gather(values, magnitude_order(values, "largest" if k is None else which)[:k])
 
 
@@ -469,7 +469,7 @@ def _inverse_sum_blocks(a, forms, requests):
         (*batched, identity(int(a.shape[0]) // int(count), dtype=a.dtype)),
         properties=properties,
     )
-    return selected, basis, Stack(block, count), tuple(axis.shape[0] for axis in axes)
+    return selected, basis, MappedDirectSum(block, count), tuple(axis.shape[0] for axis in axes)
 
 
 @reduction(

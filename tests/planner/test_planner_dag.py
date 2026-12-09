@@ -10,7 +10,7 @@ from structax.planner.assemble import LimitExceeded, assemble
 from structax.planner.extract import extract
 from structax.planner.preconditioners import chan, strang
 from structax.planner.search import search
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import Trace
 from structax.rules import Rules, closure, default_rules, factorizations, reduction, shapes
 
@@ -24,7 +24,7 @@ def numpy_backend():
 @pytest.mark.parametrize("resource", ["flops", "memory"])
 def test_assembly_carries_measurements_and_api_explains_limits(resource):
     query = stx.apply(stx.diag(np.arange(1.0, 5.0)), np.ones(4))
-    graph = search(split(query)[0], default_rules, stx.Limits(), check=True)
+    graph = search(separate_inputs(query)[0], default_rules, stx.Limits(), check=True)
     choice = extract(graph)
     work = assemble(graph, choice).program.work
     limited = replace(graph, limits=stx.Limits(**{resource: 0}))
@@ -51,9 +51,9 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
     )
     query = stx.diagonal(a)
     plan = stx.plan(query)
-    limited = replace(plan.graph, limits=stx.Limits(column_loops=0))
+    limited = replace(plan._graph, limits=stx.Limits(column_loops=0))
     with pytest.raises(LimitExceeded) as signal:
-        assemble(limited, plan.choice)
+        assemble(limited, plan._choice)
     assert signal.value.column_loops == 1
     assert signal.value.work is None
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0") as failed:
@@ -95,7 +95,7 @@ def test_auto_preconditioner_trials_fall_back_and_solve(excluded, factory):
     rhs = np.arange(1.0, 8.0)
     query = stx.solve(a, rhs, method=stx.CG(preconditioner="auto", rtol=1e-12))
     plan = stx.plan(query, rules=default_rules.without(*excluded), limits=stx.Limits(form=7))
-    choices = [step.preconditioner for step in plan.choice.values() if step.preconditioner]
+    choices = [step.preconditioner for step in plan._choice.values() if step.preconditioner]
     assert any(choice.name == factory for choice in choices)
     if excluded:
         assert any("inverse has no exact plan" in reason for c in choices for reason in c.skipped)
@@ -119,7 +119,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
         choices.append(
             tuple(
                 (c.preconditioner.name, c.preconditioner.skipped)
-                for c in plan.choice.values()
+                for c in plan._choice.values()
                 if c.preconditioner
             )
         )
@@ -165,7 +165,7 @@ def test_derivative_resource_failures_keep_public_diagnostics(mode):
     query = stx.logdet(stx.diag(np.arange(2.0, 7.0), stx.positive_definite))
     unlimited = stx.plan(query, check=False)
     needed = unlimited._derivative_program(mode).work.flops
-    cap = int(unlimited.program.work.flops)
+    cap = int(unlimited._program.work.flops)
     assert needed > cap
     limited = stx.plan(query, check=False, limits=stx.Limits(flops=cap))
     for operation in (limited.cost, limited.explain):
@@ -177,12 +177,12 @@ def test_derivative_resource_failures_keep_public_diagnostics(mode):
 
 
 def test_auto_trial_budget_exhaustion_is_not_a_fallback(monkeypatch):
-    from structax.planner import compile
+    from structax.planner import trials
 
     def exhausted(graph):
         raise stx.SearchBudgetExceeded("plan", "trial", ("budget exhausted",), ())
 
-    monkeypatch.setattr(compile, "select", exhausted)
+    monkeypatch.setattr(trials, "select", exhausted)
     a = stx.toeplitz(np.array([7.0, 0.2]), stx.positive_definite, n=4)
     query = stx.solve(a, np.ones(4), method=stx.CG(preconditioner="auto"))
     with pytest.raises(stx.SearchBudgetExceeded, match="budget exhausted"):

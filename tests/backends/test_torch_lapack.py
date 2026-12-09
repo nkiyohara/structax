@@ -17,7 +17,7 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import logabsdet
 
 torch = pytest.importorskip("torch")
@@ -204,7 +204,7 @@ def test_plan_consumers(dtype, spd, lapack_calls):
         request = queries(convert)
         plan = stx.plan(request, limits=stx.Limits(form=0))
         if spd:
-            assert any(ins.op == "banded_inverse_diagonal" for ins in plan.program.body)
+            assert any(ins.op == "banded_inverse_diagonal" for ins in plan._program.body)
         results = plan(request, return_result=True)
         assert all(np.all(np.asarray(r.status) == stx.Status.OK) for r in results)
         return tuple(r.value for r in results)
@@ -444,7 +444,7 @@ def _benchmark():
         )
         a = stx.banded(bands, tuple(range(-width, width + 1)), stx.positive_definite)
         query = stx.solve(a, convert(np.linspace(-1, 1, n))), stx.logdet(a)
-        return stx.plan(query, limits=stx.Limits(form=0)).call, split(query)[1]
+        return stx.plan(query, limits=stx.Limits(form=0)).call, separate_inputs(query)[1]
 
     def time(call, args, *, sync=lambda result: result):
         records, _ = sync(call(*args))

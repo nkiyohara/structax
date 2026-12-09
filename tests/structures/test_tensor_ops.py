@@ -94,9 +94,9 @@ def test_partial_trace_kronecker_and_train(backend, axes):
         if not axes:
             assert reduced is original
         if isinstance(original, TensorTrain) and 0 < len(axes) < len(shape):
-            contracted = reduced.contracted()
-            assert isinstance(contracted, TensorTrain)
-            assert len(contracted.cores) == len(shape) - len(axes)
+            assert isinstance(reduced, stx.TensorNetwork)
+            stored, _, traced = reduced.traced_generator
+            assert isinstance(stored, TensorTrain) and traced == tuple(sorted(axes))
         assert all(v.shape != full.shape for v in array_leaves(reduced))
         expected = trace_reference(full, shape, axes)
         x = random(rng, (expected.shape[1], 2))
@@ -217,7 +217,7 @@ def test_factored_spectrum_norm_and_normal_equations(backend):
     )
     plan = stx.plan(queries, rules=TENSOR_RULES, limits=MATRIX_FREE)
     explanation = plan.explain()
-    for step in ("tucker_singular_values", "apply_tucker_normal", "spider_trace"):
+    for step in ("tucker_singular_values", "wire_trace"):
         assert step in explanation
     for result, reference in zip(plan(queries, return_result=True), expected, strict=True):
         close(result.unwrap(), reference)
@@ -523,15 +523,15 @@ def test_cp_gram_both_cuts_stay_in_rank_coordinates():
     weights = random(rng, 3)
     with stx.use_backend("numpy"):
         op = stx.cp_unfold(factors, weights, mode=1)
-        assert isinstance(op, stx.OpenHypergraph)
-        assert len(set.intersection(*(set(f.ports) for f in op.factors))) == 1
+        assert isinstance(op, stx.TensorNetwork)
+        assert len(set.intersection(*(set(f.ports) for f in op.nodes))) == 1
         assert stx.cp_unfold(factors).shape == (5, 7 * 11 * 13)
         matrix = cp_reference(factors, weights, (1,))
         for a, m in ((op, matrix), (op.H, matrix.conj().T)):
             rhs = random(rng, (m.shape[1],))
             query = (a.H @ a) @ rhs
             plan = stx.plan(query, limits=MATRIX_FREE)
-            assert plan.program.peak_formation == 0
+            assert plan._program.peak_formation == 0
             close(plan(query, return_result=True).unwrap(), m.conj().T @ (m @ rhs))
 
 

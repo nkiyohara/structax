@@ -181,7 +181,9 @@ def test_cholesky_queries_on_a_state_space_precision():
         "solve_block_bidiagonal",
         "diagonal_inv_block_tridiagonal",
     } <= names(planned)
-    (factor_scan,) = (ins for ins in planned.program.body if ins.op == "_semiseparable_factor_scan")
+    (factor_scan,) = (
+        ins for ins in planned._program.body if ins.op == "_semiseparable_factor_scan"
+    )
     assert k.declaration(factor_scan.op).kind == "factorization"
     (step,) = (arg for arg in factor_scan.inputs if isinstance(arg, Region))
     assert sum(ins.op == "cholesky" for ins in step.body) == 1
@@ -232,8 +234,8 @@ def test_long_tridiagonal_plans_have_constant_size(n, symmetric):
     joint = plan(queries)
     individual = tuple(plan(query) for query in queries)
     for actual, small in zip((*individual, joint), (*small_queries, small_queries), strict=True):
-        assert len(actual.program.body) == len(plan(small).program.body)
-        assert sum(ins.op == "_semiseparable_factor_scan" for ins in actual.program.body) == 1
+        assert len(actual._program.body) == len(plan(small)._program.body)
+        assert sum(ins.op == "_semiseparable_factor_scan" for ins in actual._program.body) == 1
     factor_rule = "block_tridiagonal_cholesky" if symmetric else "block_tridiagonal_lu"
     assert {factor_rule, "solve_block_bidiagonal", "diagonal_inv_block_tridiagonal"} <= names(joint)
 
@@ -288,7 +290,7 @@ def test_plan_resolves_a_deep_instruction_chain():
 
     query = stx.trace(stx.dense(np.diag([2.0, 3.0])))
     planned = plan(query, rules=Rules((deep_trace, closure.diagonal_stored)))
-    assert [ins.op for ins in planned.program.body].count("add") == depth
+    assert [ins.op for ins in planned._program.body].count("add") == depth
     assert ok(planned(query, return_result=True)) == 5 + 2 * depth
 
 
@@ -367,7 +369,7 @@ def test_cyclic_reduction_against_sequential_and_dense(n, b):
     planned = plan(parallel)
     assert "solve_cyclic_reduction" in names(planned)
     assert "stx.CyclicReduction()" in planned.explain()
-    assert {instruction.op for instruction in planned.program.body}.isdisjoint({"map", "lu"})
+    assert {instruction.op for instruction in planned._program.body}.isdisjoint({"map", "lu"})
     value = ok(planned(parallel, return_result=True))
     np.testing.assert_allclose(
         value, ok(plan(sequential)(sequential, return_result=True)), rtol=2e-13, atol=2e-14
@@ -391,7 +393,7 @@ def test_scalar_banded_qr_square_solve():
     )
     factor = stx.factor(a, rules=qr_rules, limits=NO_FORM)
     assert factor.ok
-    assert isinstance(factor.form.factors[0], BandedQ)
+    assert isinstance(factor.factorization.factors[0], BandedQ)
 
 
 @pytest.mark.slow

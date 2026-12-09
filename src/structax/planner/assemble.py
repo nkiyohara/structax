@@ -3,19 +3,20 @@
 from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
-from ..answers import Status
 from ..backends import by_name
 from ..errors import PlanningError, Unsupported
-from ..ir import Builder, Instruction, Output, Program, Region, Value, check, guard
+from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.trace import current
-from ..operators import Stack, coefficient, operators_in
-from ..queries import Apply, Joint, LeastSquares, Norm, promoted_working_dtype
+from ..operators import MappedDirectSum, coefficient, operators_in
+from ..queries import Apply, LeastSquares, Norm, promoted_working_dtype
+from ..result import Status
 from ..rules import infer, shapes
 from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
-from .goals import Candidate, Form, Goal, Graph, answer_call, make_query, operand, query_leaves
-from .structure import join, slots, split
+from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
+from .internal_queries import JointQuery
+from .structure import bind_inputs, input_slots, separate_inputs
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ class Assembled:
     unrounded answers follow the other retained arrays in the public program.
     """
 
-    graph: Graph
+    graph: GoalGraph
     choice: dict[Goal, Candidate]
     program: Program
     forms: dict
@@ -62,7 +63,7 @@ class Assembled:
                 )
 
 
-def assemble(graph: Graph, choice: dict[Goal, Candidate]) -> Assembled:
+def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
     """The program for a choice of candidates in the graph.
 
     Every candidate is replayed into one builder: its parameters are bound to the
@@ -123,7 +124,7 @@ def precision_boundary(assembled):
     graph = assembled.graph
     original = tuple(
         Value(v.shape, slot.dtype)
-        for v, slot in zip(graph.inputs, slots(graph.structure), strict=True)
+        for v, slot in zip(graph.inputs, input_slots(graph.structure), strict=True)
     )
     builder = Builder(
         original,
@@ -131,7 +132,7 @@ def precision_boundary(assembled):
         default_dtype=by_name(graph.structure.backend).default_dtype,
         check=graph.check,
     )
-    queries = tuple(query_leaves(join(graph.structure, original)))
+    queries = tuple(query_leaves(bind_inputs(graph.structure, original)))
     with builder:
         bound = {
             v: kernels.astype(source, dtype=v.dtype) if v.dtype != source.dtype else source
@@ -171,7 +172,7 @@ def precision_boundary(assembled):
                 trailing = bool(columns) and value.shape[-len(columns) :] == columns
                 axes = tuple(range(value.ndim - len(columns) if trailing else value.ndim))
                 finite = finite & (kernels.all(holds, axis=axes) if axes else holds)
-            valid = check(
+            valid = require(
                 kernels.where(kernels.eq(record.status, int(Status.OK)), finite, True),
                 per_column=True,
             )
@@ -200,7 +201,7 @@ def precision_boundary(assembled):
     forms = {
         form: Form(
             operand(
-                join(
+                bind_inputs(
                     form.operators.structure,
                     tuple(originals.get(v, v) for v in form.operators.values),
                 ),
@@ -344,7 +345,7 @@ class Fragments:
                 if axes:
                     holds = kernels.all(holds, axis=axes)
                 finite = finite & holds
-            valid = check(
+            valid = require(
                 kernels.where(kernels.eq(result.status, int(Status.OK)), finite, True),
                 per_column=True,
             )
@@ -374,7 +375,7 @@ class Fragments:
         live = {out for ins in primal.body for out in ins.outputs}
         live.update(v for result in primal.results for v in components(result.value))
         for goal, form in self.forms.items():
-            structure, leaves = split(form, backend=goal.operators.structure.backend)
+            structure, leaves = separate_inputs(form, backend=goal.operators.structure.backend)
             if not any(v in live for v in leaves):
                 continue
             for value in leaves:
@@ -500,7 +501,7 @@ class Fragments:
             )
         if query.method is None:
             cutoff = checks.tolerance(max(a.shape, key=int), result.value.dtype)
-            valid = check(error <= cutoff, per_column=True)
+            valid = require(error <= cutoff, per_column=True)
         else:
             method = query.method
             rtol = methods.tolerance(method, result.value.dtype)
@@ -513,7 +514,7 @@ class Fragments:
                 )
             else:
                 holds = checks.within_tolerance(ax, b, rtol, method.atol)
-            valid = check(holds, Status.NOT_CONVERGED, per_column=True)
+            valid = require(holds, Status.NOT_CONVERGED, per_column=True)
         return self.builder.result(
             guard(result.value, valid),
             diagnostics,
@@ -540,7 +541,9 @@ class Fragments:
                     outer = set(self.builder.inputs)
                     outer.update(v for ins in self.builder.body for v in ins.outputs)
                     for form, result in nested.forms.items():
-                        _, leaves = split(result, backend=form.operators.structure.backend)
+                        _, leaves = separate_inputs(
+                            result, backend=form.operators.structure.backend
+                        )
                         if outer.issuperset(leaves) and outer.issuperset(form.operators.values):
                             self.forms[form] = result
                             if form in nested.requested_forms:
@@ -619,24 +622,24 @@ class Fragments:
 
     def _mapped_form(self, candidate, arrays, saved):
         backend = self.graph.structure.backend
-        stack = join(candidate.goal.operators.structure, arrays)
+        stack = bind_inputs(candidate.goal.operators.structure, arrays)
         ((need, pinned),) = candidate.forms
         producer = pinned or self.choice[need]
-        template, leaves = split(producer.result, backend=backend)
+        template, leaves = separate_inputs(producer.result, backend=backend)
         if not leaves:
-            return Stack(join(template, ()), stack.count)
+            return MappedDirectSum(bind_inputs(template, ()), stack.num_blocks)
 
         def factor_block(*slices):
-            block = stack.block(slices if arrays else ())
+            block = stack.bind_block(slices if arrays else ())
             inputs = operand(block, backend).values
             nested = Fragments(current(), self.graph, self.choice)
             form = nested.instantiate(producer, inputs, saved)
             return operand(form, backend).values
 
         outputs = kernels.map(
-            factor_block, arrays or (kernels.arange(n=stack.count),), count=stack.count
+            factor_block, arrays or (kernels.arange(n=stack.num_blocks),), count=stack.num_blocks
         )
-        return Stack(join(template, components(outputs)), stack.count)
+        return MappedDirectSum(bind_inputs(template, components(outputs)), stack.num_blocks)
 
     def instantiate(self, candidate, actuals, saved=None):
         key = candidate, actuals
@@ -662,11 +665,11 @@ class Fragments:
                 while chosen.rule is None and chosen.forms:
                     (stronger,) = chosen.forms
                     chosen = self.choice[stronger[0]]
-                source = join(form.operators.structure, inputs)
+                source = bind_inputs(form.operators.structure, inputs)
                 self.requested_forms.add(Form(operand(source, backend), chosen.goal.shape))
             template = producer.result if producer is not None else self.graph.placeholders[form]
-            _, formal_values = split(template, backend=backend)
-            _, actual_values = split(actual_form, backend=backend)
+            _, formal_values = separate_inputs(template, backend=backend)
+            _, actual_values = separate_inputs(actual_form, backend=backend)
             bound.update(zip(formal_values, actual_values, strict=True))
         result = candidate.result
         if isinstance(result, Output):
@@ -678,7 +681,7 @@ class Fragments:
             columns = next(
                 (s.shape[1:] for name, s in candidate.goal.arguments if name == "vector"), ()
             )
-            if candidate.goal.query is Joint:
+            if candidate.goal.query is JointQuery:
                 # The projection of each answer will collect its component guards.
                 output = Output(value, resolve(result.status))
             else:
@@ -693,12 +696,12 @@ class Fragments:
             if candidate.held:
                 self.held[key] = {name: resolve(v) for name, v in candidate.held.items()}
         else:
-            structure, values = split(result, backend=backend)
-            output = join(
+            structure, values = separate_inputs(result, backend=backend)
+            output = bind_inputs(
                 structure, tuple(self.builder.boundary(resolve(v), False) for v in values)
             )
             if isinstance(candidate.goal, Form) and candidate.rule is not None:
-                source = join(candidate.goal.operators.structure, actuals)
+                source = bind_inputs(candidate.goal.operators.structure, actuals)
                 form = Form(operand(source, backend), candidate.goal.shape)
                 self.forms[form] = output
         self.calls[key] = output

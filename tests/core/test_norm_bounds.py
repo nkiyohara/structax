@@ -115,10 +115,10 @@ def test_optional_norm_respects_total_work_budget():
         op = stx.inv(stx.dense(2 * eye)) + stx.dense(0.5 * eye)
         query = stx.solve(op, np.ones(3, np.float32))
         baseline = stx.plan(query, rules=stx.rules.default_rules.without("norm_fallback"))
-        budget = int(baseline.program.work.flops)
-        assert int(stx.plan(query).program.work.flops) > budget
+        budget = int(baseline._program.work.flops)
+        assert int(stx.plan(query)._program.work.flops) > budget
         limited = stx.plan(query, limits=stx.Limits(flops=budget))
-        assert int(limited.program.work.flops) <= budget
+        assert int(limited._program.work.flops) <= budget
         np.testing.assert_allclose(limited(query, return_result=True).unwrap(), [1, 1, 1])
 
 
@@ -150,7 +150,7 @@ def test_unrepresentable_complex_factor_norms_cancel(backend):
 
 
 def test_compiled_torch_checked_factor_bounds():
-    from structax.planner.structure import join, split
+    from structax.planner.structure import bind_inputs, separate_inputs
 
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
@@ -163,10 +163,10 @@ def test_compiled_torch_checked_factor_bounds():
         plan = stx.plan(queries)
         from torch.fx.experimental.proxy_tensor import make_fx
 
-        structure, arrays = split(queries)
+        structure, arrays = separate_inputs(queries)
 
         def checked_solutions(*values):
-            answers = plan(join(structure, values), return_result=True)
+            answers = plan(bind_inputs(structure, values), return_result=True)
             return tuple((a.value, a.status) for a in answers)
 
         # Capture the mixed plan's tensor program before full-graph compilation.
@@ -186,9 +186,9 @@ def test_long_half_precision_columns(backend):
 
 
 def test_static_bound_recurses_through_hypergraph_generators():
-    from structax.algebra import OpenHypergraph
+    from structax.algebra import TensorNetwork
     from structax.operators.base import bounded
 
     with stx.use_backend("numpy"):
-        op = OpenHypergraph.atom(stx.inv(stx.dense(np.eye(2))))
+        op = TensorNetwork.from_array(stx.inv(stx.dense(np.eye(2))))
         assert not bounded(op) and op.norm_bound() is None

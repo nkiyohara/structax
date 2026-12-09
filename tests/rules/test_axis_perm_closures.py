@@ -70,17 +70,17 @@ def test_axis_permutation_actions_and_determinants(backend, shape, axes):
     op = stx.axis_permutation(shape, axes)
     n = prod(shape)
     expected = permutation_matrix(shape, axes)
-    assert isinstance(op, stx.OpenHypergraph) and not op.factors
+    assert isinstance(op, stx.TensorNetwork) and not op.nodes
     assert {stx.unitary, stx.invertible} <= infer(op, stx.rules.default_rules)
     inverse_axes = tuple(axes.index(i) for i in range(len(axes)))
     assert same(op.H, stx.axis_permutation(tuple(shape[i] for i in axes), inverse_axes))
     assert same(op.H.H, op) and same(stx.inv(op), op.H)
-    assert (op.H @ op).cod_ports == (op.H @ op).dom_ports
+    assert (op.H @ op).output_ports == (op.H @ op).input_ports
     assert op.norm_bound() == 1
     for oriented, matrix in ((op, expected), (op.H, expected.T), (op.T, expected.T)):
         for rhs in (np.arange(n, dtype=float) + 0.5j, np.arange(n * 2.0).reshape(n, 2)):
             plan = checked(oriented @ xp(rhs), matrix @ rhs)
-            assert plan.program.peak_formation == 0
+            assert plan._program.peak_formation == 0
             checked(stx.solve(oriented, xp(rhs)), matrix.T @ rhs)
         signed = stx.compute(stx.slogdet(oriented), limits=LIMITS, return_result=True)
         assert signed.ok
@@ -99,7 +99,7 @@ def test_axis_sign_all_small_axis_orders():
                     where=np.triu(np.ones((len(picks), len(picks)), dtype=bool), 1),
                 )
                 op = stx.axis_permutation(shape, axes)
-                assert permutation_sign(op.dom.shape, op.permutation_axes) == (-1) ** int(
+                assert permutation_sign(op.inputs.shape, op.as_axis_permutation()) == (-1) ** int(
                     inversions
                 )
 
@@ -253,8 +253,8 @@ def test_dense_selection_cost_scales_with_selected_dimensions():
         full = stx.plan(a @ np.ones(n), limits=LIMITS)
         for op in (r @ a, a @ r.H, r @ a @ r.H):
             p = stx.plan(op @ np.ones(op.shape[1]), limits=LIMITS)
-            assert int(p.program.work.flops) < int(full.program.work.flops) / 8
-            products = [ins for ins in p.program.body if ins.op == "matmul"]
+            assert int(p._program.work.flops) < int(full._program.work.flops) / 8
+            products = [ins for ins in p._program.body if ins.op == "matmul"]
             assert len(products) == 1
             assert prod(products[0].inputs[0].shape) <= n * k
 
@@ -289,7 +289,7 @@ def test_kronecker_selection_cost_uses_only_selected_rows_and_columns():
         for op in (r @ a, a @ r.H):
             p = stx.plan(op @ np.ones(op.shape[1]), limits=LIMITS)
             assert "apply_sliced_kronecker" in p.explain()
-            assert int(p.program.work.flops) < int(full.program.work.flops) / 4
+            assert int(p._program.work.flops) < int(full._program.work.flops) / 4
 
 
 @pytest.mark.parametrize("kind", ["dense", "diagonal", "lowrank", "kronecker"])

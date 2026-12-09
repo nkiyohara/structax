@@ -23,7 +23,7 @@ from structax.backends import (
     register_kinds,
 )
 from structax.operators import Dense
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.preconditioning import solve_adi
 from structax.queries import Apply
 from structax.structures.sparse_direct.kernels import _register_sparse_backend
@@ -76,7 +76,7 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     assert calls == [((2, n), 1)]
     (mapped_factor,) = (
         ins
-        for ins in plan.program.body
+        for ins in plan._program.body
         if ins.op == "map" and any(j.op == "banded_cholesky" for j in ins.inputs[0].body)
     )
     body = mapped_factor.inputs[0].body
@@ -318,7 +318,7 @@ def test_method_pytrees_and_nested_weights_share_the_planners_data_fields():
 
     for preconditioner in ("auto", unit, explicit):
         q = stx.solve(coefficient, rhs, method=stx.CG(preconditioner=preconditioner))
-        _, arrays = split(q)
+        _, arrays = separate_inputs(q)
         leaves = jax.tree.leaves(q)
         assert tuple(map(id, leaves)) == tuple(map(id, arrays))
         assert all(isinstance(x, jax.Array) for x in leaves)
@@ -985,7 +985,7 @@ for name in classes:
         rules = stx.rules.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
         queries = (stx.solve(recurrence, rhs), stx.solve(toeplitz, rhs))
         plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0), check=False)
-        programs[name] = instructions(plan.program.body)
+        programs[name] = instructions(plan._program.body)
 print(json.dumps({"tables": tables, "programs": programs}, sort_keys=True))
 """
 
@@ -1051,8 +1051,8 @@ def test_factored_pytree_axis_placeholders_and_aliases():
         assert all(a is b for a, b in zip(mapped, placeholders, strict=True))
     batched = tree.unflatten((jnp.stack((matrix, 2 * matrix)), leaves[1]))
     axes = tree.unflatten((0, None))
-    values = jax.vmap(lambda op: op.form.matrix, in_axes=(axes,))(batched)
-    np.testing.assert_array_equal(values, batched.original.matrix)
+    values = jax.vmap(lambda op: op.factorization.matrix, in_axes=(axes,))(batched)
+    np.testing.assert_array_equal(values, batched.operator.matrix)
 
 
 def test_shared_leaves_revalidates_saved_aliases():

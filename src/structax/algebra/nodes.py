@@ -8,8 +8,8 @@ from typing import Any
 
 from .. import kernels
 from ..fields import Structured, array_leaves, static
-from ..operators import Identity, Operator, Orthonormal, Zero
-from ..properties import implied
+from ..operators import Identity, Operator, Orthonormal
+from ..properties import Property, hermitian, implied, isometry, unitary
 from .space import Axis, Signature
 
 
@@ -23,7 +23,7 @@ def operator_entries(x):
 
 
 @dataclass(frozen=True, eq=False)
-class Spider(Structured):
+class Wire(Structured):
     axis: Axis = static()
     weight: Any = None
     conjugated: bool = static(default=False)
@@ -35,7 +35,7 @@ class Spider(Structured):
             raise ValueError("only a weighted wire can carry conjugation")
 
     @property
-    def color(self):
+    def sort_key(self):
         return self.axis.key, self.weight is not None, self.conjugated
 
     def entries(self):
@@ -46,7 +46,7 @@ class Spider(Structured):
 
 
 @dataclass(frozen=True, eq=False)
-class Factor(Structured):
+class TensorNode(Structured):
     """Ports follow the stored generator's codomain axes, then its domain axes.
 
     Transposition exchanges the graph's boundaries. Adjoint additionally toggles
@@ -56,57 +56,51 @@ class Factor(Structured):
     value: Any
     signature: Signature = static()
     ports: tuple[int, ...] = static()
-    properties: frozenset[str] = static(default=frozenset())
+    properties: frozenset[Property] = static(default=frozenset())
     conjugated: bool = static(default=False)
 
     def __post_init__(self):
         axes = self.signature.axes
         if isinstance(self.value, Operator):
-            if self.value.shape != (self.signature.cod.size, self.signature.dom.size):
+            if self.value.shape != (self.signature.outputs.size, self.signature.inputs.size):
                 raise ValueError("operator generator shape disagrees with its matrix cut")
         elif tuple(self.value.shape) != tuple(a.size for a in axes):
             raise ValueError("generator shape and ports must agree with its signature")
         if len(self.ports) != len(axes):
             raise ValueError("generator shape and ports must agree with its signature")
         object.__setattr__(self, "ports", tuple(self.ports))
-        props = {getattr(p, "name", p) for p in self.properties}
+        props = set(self.properties)
+        if not all(isinstance(p, Property) for p in props):
+            raise TypeError("tensor node properties must be Property objects")
         if isinstance(self.value, Operator):
-            props.update(p.name for p in implied(self.value.properties))
-            if isinstance(self.value, Identity):
-                props.add("identity")
-            if isinstance(self.value, Zero):
-                props.add("zero")
-            if isinstance(self.value, Orthonormal):
-                m, n = self.value.shape
-                if m >= n:
-                    props.add("isometry")
-                if m == n:
-                    props.add("unitary")
-        if "positive_definite" in props:
-            props.add("hermitian")
+            props.update(self.value.properties)
+        if isinstance(self.value, Orthonormal):
+            m, n = self.value.shape
+            if m >= n:
+                props.add(isometry)
+            if m == n:
+                props.add(unitary)
+        props = implied(props)
         if (
-            props.intersection(("identity", "hermitian"))
-            and self.signature.cod != self.signature.dom
-        ):
+            hermitian in props or isinstance(self.value, Identity)
+        ) and self.signature.outputs != self.signature.inputs:
             raise ValueError("identity and Hermitian generators require an endomorphism")
-        if "unitary" in props:
-            if self.signature.cod.size != self.signature.dom.size:
-                raise ValueError("unitary needs equally sized spaces")
-            props.add("isometry")
-        if "isometry" in props and self.signature.cod.size < self.signature.dom.size:
+        if unitary in props and self.signature.outputs.size != self.signature.inputs.size:
+            raise ValueError("unitary needs equally sized spaces")
+        if isometry in props and self.signature.outputs.size < self.signature.inputs.size:
             raise ValueError("an isometry needs at least as many rows as columns")
-        object.__setattr__(self, "properties", frozenset(props))
+        object.__setattr__(self, "properties", props)
 
     @property
-    def cod_ports(self):
-        return self.ports[: len(self.signature.cod)]
+    def output_ports(self):
+        return self.ports[: len(self.signature.outputs)]
 
     @property
-    def dom_ports(self):
-        return self.ports[len(self.signature.cod) :]
+    def input_ports(self):
+        return self.ports[len(self.signature.outputs) :]
 
     @property
-    def color(self):
+    def sort_key(self):
         kind = type(self.value)
         symbol = (
             (kind.__module__, kind.__qualname__, getattr(self.value, "orientation", ""))
@@ -116,8 +110,8 @@ class Factor(Structured):
         return (
             symbol,
             tuple(a.key for a in self.signature.axes),
-            len(self.signature.cod),
-            tuple(sorted(self.properties)),
+            len(self.signature.outputs),
+            tuple(sorted(p.name for p in self.properties)),
             self.conjugated,
         )
 
@@ -128,12 +122,14 @@ class Factor(Structured):
     def entries(self):
         x = self.value
         if isinstance(x, Operator):
-            x = operator_entries(x).reshape(self.signature.cod.shape + self.signature.dom.shape)
+            x = operator_entries(x).reshape(
+                self.signature.outputs.shape + self.signature.inputs.shape
+            )
         return x.conj() if self.conjugated else x
 
 
 @dataclass(frozen=True, eq=False)
-class _Coefficient(Factor):
+class _Coefficient(TensorNode):
     """A scalar unit or zero retaining the field and device of an erased generator."""
 
     _statuses: tuple = ()

@@ -10,7 +10,7 @@ import pytest
 import structax as stx
 from structax.algebra import evaluate_dense
 from structax.egraph import EGraph, execute, extract, saturate
-from structax.egraph.lower import operator_node, query_node
+from structax.egraph.lower import lower_operator, lower_query
 from structax.fields import array_leaves
 from structax.operators import Banded
 from structax.structures.semiseparable import SemiseparableTriangular
@@ -65,7 +65,7 @@ def test_numpy_builders(backend):
             native = torch.from_numpy(x) if backend == "torch" else x
             graphs = examples(stx, native)
             for g, reference in zip(graphs, expected, strict=True):
-                assert isinstance(g, stx.OpenHypergraph)
+                assert isinstance(g, stx.TensorNetwork)
                 actual = np.asarray(stx.compute(g) if backend == "numpy" else evaluate_dense(g))
                 np.testing.assert_allclose(actual, reference, atol=1e-5)
                 assert actual.dtype == reference.dtype
@@ -76,7 +76,7 @@ def test_boundaries_and_uniform_counts():
     with stx.use_backend("numpy"):
         g = stx.as_operator(x, out_axes=(0, 1), in_axes=(2,))
         grouped = g.reshape((6, 4))
-        assert grouped.shape == g.shape and grouped.cod.shape == (6,)
+        assert grouped.shape == g.shape and grouped.outputs.shape == (6,)
         assert array_leaves(grouped)[0] is x
         np.testing.assert_array_equal(stx.compute(stx.repeat(x, [2, 2, 2], 1)), np.repeat(x, 2, 1))
         assert stx.zeros_like(stx.identity(3, dtype=np.complex64)).dtype == np.complex64
@@ -102,20 +102,20 @@ def test_shift_padding_and_fourier():
         unit = np.eye(n)
         flip = stx.flip(n)
         eg = EGraph()
-        root = operator_node(eg, flip @ flip)
-        saturate(eg)
+        root = lower_operator(eg, flip @ flip)
+        saturate(eg, stx.default_rules.network_rewrites)
         assert eg[root].facts.identity
         np.testing.assert_array_equal((flip @ flip).matvec(unit), unit)
         np.testing.assert_array_equal(flip.T.matvec(unit), flip.matvec(unit))
         pad = stx.pad(n, (2, 3))
         picks = stx.select(slice(2, 2 + n), n + 5)
-        root = operator_node(eg, picks @ pad)
-        saturate(eg)
+        root = lower_operator(eg, picks @ pad)
+        saturate(eg, stx.default_rules.network_rewrites)
         assert eg[root].facts.identity
         # A reused plan must still check the interval against rebound coordinates.
         invalid = replace(picks, indices=picks.indices + 1)
-        query = query_node(eg, stx.apply(invalid @ pad, unit[:, 0]))
-        saturate(eg)
+        query = lower_query(eg, stx.apply(invalid @ pad, unit[:, 0]))
+        saturate(eg, stx.default_rules.network_rewrites)
         plan = extract(eg, (query,))
         (result,) = execute(plan, eg.storage)
         assert not result.ok
@@ -144,11 +144,11 @@ def test_difference_and_prefix_inverse():
         np.testing.assert_array_equal(inverse.bands[1], -1)
         for expr in (cumulative @ inverse, inverse @ cumulative):
             eg = EGraph()
-            root = operator_node(eg, expr)
-            saturate(eg)
+            root = lower_operator(eg, expr)
+            saturate(eg, stx.default_rules.network_rewrites)
             assert eg[root].facts.identity
-            query = query_node(eg, stx.apply(expr, x))
-            saturate(eg)
+            query = lower_query(eg, stx.apply(expr, x))
+            saturate(eg, stx.default_rules.network_rewrites)
             plan = extract(eg, (query,), stx.Limits(form=1))
             assert plan.peak_formation <= 1 and plan.total_work.flops < 16 * len(x)
             (result,) = execute(plan, eg.storage)
@@ -189,15 +189,17 @@ def test_boolean_identity_constants_and_difference(backend):
 
 
 def test_typed_identity_zero_and_isometry_cancellation():
-    from structax.algebra import Axis, OpenHypergraph, Signature, Space
+    from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 
     with stx.use_backend("numpy"):
         for dtype in (np.complex64, np.float32, np.int32):
             eye = stx.einsum("ij->ij", stx.identity(2, dtype=dtype))
             np.testing.assert_array_equal(stx.compute(eye), np.eye(2, dtype=dtype), strict=True)
         dtype = np.complex64
-        signature = Signature(Space((Axis(2),)), Space((Axis(3),)))
-        q = OpenHypergraph.atom(np.eye(3, 2, dtype=dtype), signature, properties=("isometry",))
+        signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
+        q = TensorNetwork.from_array(
+            np.eye(3, 2, dtype=dtype), signature, properties=(stx.isometry,)
+        )
         cancelled = q.H @ q
         zero = 0 * stx.einsum("i->i", np.empty(0, dtype=np.float32))
         for graphs in ((cancelled, zero), (zero, cancelled)):

@@ -35,7 +35,7 @@ from ..operators import (
     sparse,
 )
 from ..operators.helpers import promote_dtypes
-from ..planner.structure import join, split
+from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
 from ..rules import default_rules
@@ -159,8 +159,8 @@ def to_scipy_linear_operator(
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
     with use_backend("numpy"):
-        structure, arrays = split(operator, backend="numpy")
-        current = join(structure, tuple(_concrete(a) for a in arrays))
+        structure, arrays = separate_inputs(operator, backend="numpy")
+        current = bind_inputs(structure, tuple(_concrete(a) for a in arrays))
         current = _save_inverse_factors(current, limits, rules)
         dtype = kernels.resolve_dtype(current.dtype or "real", (), np.dtype("float64"))
         operators = (current, current.H)

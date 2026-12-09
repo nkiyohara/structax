@@ -154,7 +154,8 @@ def inverse_permutation(x): ...
 
 
 @kernel(result=lambda x: ((), "index"), flops=lambda x: 3 * x.shape[0], memory=lambda x: x.shape[0])
-def permutation_sign(x): ...
+def permutation_sign(x):
+    """The permutation matrix determinant (`Structax.AxisPerm.determinant`)."""
 
 
 @kernel(

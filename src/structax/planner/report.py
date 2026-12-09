@@ -19,9 +19,9 @@ from ..operators import (
     Inverse,
     Kronecker,
     Leaf,
+    MappedDirectSum,
     Operator,
     Product,
-    Stack,
     Sum,
     Toeplitz,
     coefficient,
@@ -29,12 +29,13 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import Property, implied
-from ..queries import Apply, Diag, Joint, LeastSquares
+from ..queries import Apply, Diag, LeastSquares
 from ..rules import infer
 from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
-from .goals import Form, Graph, concrete_method, make_query, operand, uses_approx
-from .structure import Slot
+from .goals import Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
+from .internal_queries import JointQuery
+from .structure import InputSlot
 
 _QUERY_NAMES = {
     Diag: "diagonal",
@@ -49,7 +50,7 @@ def right_hand_sides(graph):
         values[slot.index]
         for goal, values in graph.roots
         for name, slot in goal.arguments
-        if name == "vector" and isinstance(slot, Slot)
+        if name == "vector" and isinstance(slot, InputSlot)
     )
     return {"y" if len(vectors) == 1 else f"y[{i}]": vector for i, vector in enumerate(vectors)}
 
@@ -99,9 +100,9 @@ def _walk(value, path, blocks=None):
         if isinstance(value, Operator):
             yield path, value
         if isinstance(value, Factored):
-            yield from _walk(value.original, f"{path}.original", blocks)
+            yield from _walk(value.operator, f"{path}.operator", blocks)
             return
-        if isinstance(value, Stack) and blocks is not None:
+        if isinstance(value, MappedDirectSum) and blocks is not None:
             for block in blocks(value):
                 yield from _walk(block, f"{path}.operand", blocks)
             return
@@ -113,7 +114,7 @@ def _walk(value, path, blocks=None):
             yield from _walk(part, f"{path}[{index}]", blocks)
 
 
-def locations(graph: Graph) -> dict[str, Operator]:
+def locations(graph: GoalGraph) -> dict[str, Operator]:
     """The operator at each path in the user's queries, with symbolic input leaves."""
     return dict(_locations(graph))
 
@@ -174,7 +175,7 @@ def _plan_paths(assembled, places, blocks=None):
         name = "M" if len(matrices) == 1 else f"M[{i}]"
         for path, part in _walk(matrix, name):
             paths.setdefault(operand(part, graph.structure.backend), path)
-    if not any(isinstance(op, Stack) for op in places.values()):
+    if not any(isinstance(op, MappedDirectSum) for op in places.values()):
         return paths
     for path, part in _locations(graph, blocks or _block_slices(assembled.choice)):
         paths.setdefault(operand(part, graph.structure.backend), path)
@@ -184,7 +185,7 @@ def _plan_paths(assembled, places, blocks=None):
 def _block_slices(choice):
     regions = defaultdict(list)
     for step in choice.values():
-        if not isinstance(step.operator.structure.tree, Stack):
+        if not isinstance(step.operator.structure.tree, MappedDirectSum):
             continue
         for ins in step.body:
             for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
@@ -202,7 +203,7 @@ def _block_slices(choice):
         arrays = stack.arrays()
         for slices in regions.get(frozenset(arrays), ()):
             if all(v in slices for v in arrays):
-                yield stack.block(tuple(slices[v] for v in arrays))
+                yield stack.bind_block(tuple(slices[v] for v in arrays))
 
     return blocks
 
@@ -317,7 +318,7 @@ class _FormPaths:
             if adjoint not in self.depths or self.depths[adjoint] > depth:
                 self.names[adjoint] = f"{name}, adjoint"
                 self.depths[adjoint] = depth
-        if isinstance(part, Stack):
+        if isinstance(part, MappedDirectSum):
             for block in self.blocks(part):
                 self._label(block, name, depth + 1)
             return
@@ -529,7 +530,7 @@ def explain(
     owners = defaultdict(list)
     for label, _, root in roots:
         for goal in _reachable(choice, root):
-            if isinstance(goal, Form) or goal.query is Joint:
+            if isinstance(goal, Form) or goal.query is JointQuery:
                 owners[goal].append(label)
     lines = [
         f"{_display_path(p, names)} = {_scale(a)}"
@@ -568,7 +569,7 @@ def explain(
                     text = f"{'  ' * depth}{rule.name}  ({location})"
                     if label_part is not None:
                         text += f"  [{choice_text(label_part, originals, paths, here or parent)}]"
-                    if rule is step.rule and step.settings is not None and uses_approx(goal):
+                    if rule is step.rule and step.settings is not None and uses_auto_method(goal):
                         text += f"  [{step.settings.read().describe()}]"
                     if rule is step.rule and len(owners.get(goal, ())) > 1:
                         text += f"  [shared by {', '.join(owners[goal])}]"
@@ -711,7 +712,7 @@ def _promise_report(assembled):
                     if (part_subject, premise) in checked:
                         continue
                     part_path = path_of(part_subject, paths)
-                    if isinstance(op, Stack) and path and not part_path:
+                    if isinstance(op, MappedDirectSum) and path and not part_path:
                         part_path = f"{path}.operand"
                         for name, node in _walk(part, part_path):
                             paths.setdefault(operand(node, backend), name)
@@ -740,8 +741,8 @@ def _atom(size):
 def _axis_names(graph, choice, places, names):
     axes = {atom: int(n) for value in graph.inputs for n in value.shape if (atom := _atom(n))}
     sizes, named = {}, {}
-    if names and any(isinstance(op, Stack) for op in places.values()):
-        places = dict(_locations(graph, lambda stack: (stack.block(),)))
+    if names and any(isinstance(op, MappedDirectSum) for op in places.values()):
+        places = dict(_locations(graph, lambda stack: (stack.bind_block(),)))
     stored = {
         p
         for p, a in places.items()
@@ -830,7 +831,7 @@ def cost(
         values[slot.index]
         for goal, values in graph.roots
         for _, slot in goal.arguments
-        if isinstance(slot, Slot)
+        if isinstance(slot, InputSlot)
     }
     for form, (_, positions) in assembled.forms.items():
         fragment = project(program, tuple(program.results[i] for i in positions))

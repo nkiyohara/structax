@@ -154,7 +154,7 @@ def test_generator_closure(arrays):
             rules=stx.rules.default_rules.without("apply_sum"),
             limits=LIMITS,
         )
-        assert saved.form.u.shape == (n, rank)
+        assert saved.factorization.u.shape == (n, rank)
         close(planned(query), matrix)
         close(value(stx.solve(expression, array(np.ones(n)))), np.linalg.solve(matrix, np.ones(n)))
         close(value(stx.diagonal(expression)), np.diag(matrix))
@@ -334,12 +334,12 @@ def test_saved_general_factor_reuses_rotations(arrays):
     )
     matrix = np.diag(1j * np.arange(4)) + np.tril(u @ u.T, -1) - np.triu(u @ u.T, 1)
     saved = stx.factor(op, serve=(stx.solve, stx.slogdet), limits=LIMITS)
-    assert saved.form.__class__.__name__ == "SemiseparableQR"
+    assert saved.factorization.__class__.__name__ == "SemiseparableQR"
     rhs = np.arange(4.0)
     for current, reference in ((saved, matrix), (saved.T, matrix.T), (saved.H, matrix.conj().T)):
         query = stx.solve(current, array(rhs))
         planned = stx.plan(query, limits=LIMITS)
-        assert all(i.op != "semisep_banded_qr" for i in planned.program.body)
+        assert all(i.op != "semisep_banded_qr" for i in planned._program.body)
         close(planned(query), np.linalg.solve(reference, rhs))
 
 

@@ -3,15 +3,15 @@
 from collections.abc import Mapping, Sequence
 from typing import Any, TypeAlias, TypeVar
 
-from ..algebra import OpenHypergraph
-from ..answers import Result
+from ..algebra import TensorNetwork
 from ..planner.structure import (
     Batch,
 )
 from ..queries import Query
+from ..result import Result
 
 Queries: TypeAlias = (
-    OpenHypergraph | Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
+    TensorNetwork | Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
 )
 _Tree = TypeVar("_Tree", bound=Queries)
 _QueryRoot: TypeAlias = Queries | list[_Tree] | Batch

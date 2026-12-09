@@ -20,11 +20,10 @@ from operator import add
 from typing import Any
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
-from ..ir import Builder, ask, check, guard, hold, measure, norm_witness
+from ..ir import Builder, ask, guard, hold, measure, norm_witness, require
 from ..ir.statistics import sample_mean
 from ..ir.trace import current
 from ..kernels.loops import iterative_solve, shifted_gmres, warm_lsmr
@@ -66,6 +65,7 @@ from ..queries import (
     solve,
     working_precision,
 )
+from ..result import Status
 from .core import fusion, properties_of, reduction
 
 Array = Any
@@ -118,7 +118,7 @@ def _guard_preconditioner(value, method):
 
 def _solution(result):
     measure("iterations", result.iterations)
-    return guard(result.value, check(result.converged, Status.NOT_CONVERGED, per_column=True))
+    return guard(result.value, require(result.converged, Status.NOT_CONVERGED, per_column=True))
 
 
 @reduction(
@@ -270,7 +270,7 @@ def least_squares_minimal_residual(
         optimal = checks.column_norm(normal) <= method.atol + relative * bound * error
         value = guard(
             value,
-            check(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),
+            require(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),
         )
     return value
 
@@ -407,7 +407,7 @@ def _ritz_values(result, k):
     hold("vectors", result.vectors)
     hold("converged", result.converged)
     measure("iterations", result.iterations)
-    valid = check(kernels.all(result.converged[:k]), Status.NOT_CONVERGED)
+    valid = require(kernels.all(result.converged[:k]), Status.NOT_CONVERGED)
     return guard(result.values[:k], valid)
 
 
@@ -486,7 +486,7 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
         right, _ = kernels.qr(ask(apply(adjoint, basis)))
         basis, _ = kernels.qr(ask(apply(a, right)))
     _, values, _ = kernels.svd(ask(apply(adjoint, basis)))
-    return guard(values[:k], check(kernels.all(kernels.isfinite(values))))
+    return guard(values[:k], require(kernels.all(kernels.isfinite(values))))
 
 
 @reduction(
@@ -749,7 +749,7 @@ def _log_quadrature(tridiagonal, n):
     valid = kernels.isfinite(nodes) & (nodes > 0)
     logs = kernels.log(kernels.where(valid, nodes, float("nan")))
     samples = n * kernels.sum(weights * logs, axis=0)
-    return guard(sample_mean(samples), check(kernels.all(valid), Status.UNRESOLVED))
+    return guard(sample_mean(samples), require(kernels.all(valid), Status.UNRESOLVED))
 
 
 def _stored_coefficient(operator):
@@ -864,7 +864,7 @@ def shared_krylov(a: Operator, queries, *, precondition):
         selected = columns[q.vector]
         value = guard(
             result.value[:, selected],
-            check(result.converged[selected], Status.NOT_CONVERGED, per_column=True),
+            require(result.converged[selected], Status.NOT_CONVERGED, per_column=True),
         )
         if quadrature is not None:
             value = guard(value, result.solve_status[selected], per_column=True)

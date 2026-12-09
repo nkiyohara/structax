@@ -56,7 +56,7 @@ def lower_case(convert, complex_=False, n=7):
 
 
 def root_values(f):
-    root = f.form.factors[0]
+    root = f.factorization.factors[0]
     if isinstance(root, Banded):
         n = root.shape[0]
         result = np.zeros((n, n), dtype=root.dtype)
@@ -136,7 +136,7 @@ def test_qr_rank_k(backend, complex_, m, n):
     old = Factored(dense(convert(a)), form, convert(np.array(0, dtype=np.int32)))
     result = updates.update_qr(old, convert(u), convert(v))
     assert int(result.status) == 0
-    q1, r1 = (array(part.matrix) for part in result.form.factors)
+    q1, r1 = (array(part.matrix) for part in result.factorization.factors)
     np.testing.assert_allclose(q1 @ r1, a + u @ v.conj().T, atol=3e-13)
     np.testing.assert_allclose(q1.conj().T @ q1, np.eye(n), atol=3e-13)
     np.testing.assert_array_equal(np.tril(r1, -1), 0)
@@ -181,7 +181,7 @@ def test_banded_cholesky(backend, complex_, width):
         factor, convert(u), weights=convert(weights), limits=stx.Limits(form=0)
     )
     assert int(result.status) == 0
-    assert isinstance(result.form.factors[0], Banded)
+    assert isinstance(result.factorization.factors[0], Banded)
     l1 = root_values(result)
     np.testing.assert_allclose(
         l1 @ l1.conj().T, lower @ lower.conj().T + (u * weights) @ u.conj().T, atol=2e-13
@@ -197,7 +197,7 @@ def test_banded_cholesky(backend, complex_, width):
     outside[0] = outside[-1] = 0.1
     failed = updates.update_cholesky(factor, convert(outside))
     assert int(failed.status) == 3
-    assert all(np.isnan(array(band)).all() for band in failed.form.factors[0].bands)
+    assert all(np.isnan(array(band)).all() for band in failed.factorization.factors[0].bands)
 
 
 def test_banded_qr_envelope_and_limits(backend):
@@ -211,7 +211,7 @@ def test_banded_qr_envelope_and_limits(backend):
     v = np.eye(n)[:, 1:2]
     result = updates.update_qr(old, convert(u), convert(v))
     assert int(result.status) == 0
-    assert isinstance(result.form.factors[1], Banded)
+    assert isinstance(result.factorization.factors[1], Banded)
     bad = updates.update_qr(old, convert(u), convert(np.eye(n)[:, -1:]))
     assert int(bad.status) == 3
     expanded = updates.update_qr(old, convert(u), convert(np.eye(n)[:, -1:]), bandwidth=n - 1)
@@ -249,7 +249,7 @@ def test_planner_rule(backend):
     assert any(rule.name == "updated_cholesky" for rule in plan.rules_used)
     result = plan(query, return_result=True)
     assert result.ok
-    assert any(i.op == "cholesky_update" for i in plan.program.body)
+    assert any(i.op == "cholesky_update" for i in plan._program.body)
 
 
 def test_jax_jit_vmap_and_derivatives(backend):

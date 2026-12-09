@@ -8,7 +8,7 @@ from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...fields import array_leaves
-from ...ir import ask, check, guard, verify
+from ...ir import ask, guard, require, verify_promise
 from ...kernels.scans import (
     semiseparable_factor_scan,
     semiseparable_scan,
@@ -23,9 +23,9 @@ from ...operators import (
     Diagonal,
     Identity,
     Inverse,
+    MappedDirectSum,
     Operator,
     Product,
-    Stack,
     Sum,
     banded,
     diag,
@@ -98,7 +98,7 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
 
     _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
     is_hermitian = _adjoints_agree(diagonal, diagonal) & _adjoints_agree(upper, lower)
-    status = verify(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
+    status = verify_promise(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
     root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
     return root @ root.H
 
@@ -137,7 +137,7 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
             step, state, diagonal, k.pad(lower, after=1), k.pad(upper, after=1)
         )
     )
-    status = check(k.all(valid))
+    status = require(k.all(valid))
     left = BlockBidiagonal(guard(left_diagonal, status), guard(left_off[1:], status))
     right = BlockBidiagonal(
         guard(right_diagonal, status), guard(right_off[:-1], status), lower=False
@@ -170,7 +170,7 @@ def solve_block_bidiagonal(a: Inverse, vector: Array) -> Array:
         result = k.flip(result)
     pivots = _block_diagonal(diagonal)
     valid = k.all(k.isfinite(pivots) & (k.abs(pivots) > 0))
-    return guard(k.reshape(result, shape=vector.shape), check(valid))
+    return guard(k.reshape(result, shape=vector.shape), require(valid))
 
 
 def _dplr_parts(part):
@@ -245,7 +245,7 @@ def _solve_dplr(diagonal, off, rhs, lower):
     _, result = structured_bidiagonal_scan(
         step, state, d, k.pad(a, before=1), k.pad(u, before=1), k.pad(v, before=1), rhs
     )
-    status = check(k.all(k.isfinite(d) & (k.abs(d) > 0)))
+    status = require(k.all(k.isfinite(d) & (k.abs(d) > 0)))
     return guard(k.flip(result) if not lower else result, status)
 
 
@@ -385,7 +385,7 @@ def solve_cyclic_reduction(
     rhs = k.reshape(_cast(vector, dtype), shape=(*diagonal.shape[:2], prod(vector.shape[1:])))
     value, valid = _cyclic_reduction(lower, diagonal, upper, rhs)
     value = k.reshape(value, shape=vector.shape)
-    return guard(value, check(valid))
+    return guard(value, require(valid))
 
 
 def _plane_rotation(pair):
@@ -602,8 +602,8 @@ def _pack_expression(a):
 def _direct_sum_parts(a):
     if isinstance(a, BlockDiagonal):
         return a.blocks
-    if isinstance(a, Stack):
-        return tuple(a.block(tuple(x[i] for x in a.arrays())) for i in range(a.count))
+    if isinstance(a, MappedDirectSum):
+        return tuple(a.bind_block(tuple(x[i] for x in a.arrays())) for i in range(a.num_blocks))
     return None
 
 
@@ -614,8 +614,8 @@ def _aligned_sum(a, kind):
 
     def partition(t):
         return (
-            (t.block().shape,) * t.count
-            if isinstance(t, Stack)
+            (t.bind_block().shape,) * t.num_blocks
+            if isinstance(t, MappedDirectSum)
             else tuple(p.shape for p in t.blocks)
         )
 
@@ -682,7 +682,7 @@ def parallel_solve(a, vector):
     value, valid = block_cyclic_solve(
         lower, diagonal, upper, rhs, positive=positive_definite in properties_of(a)
     )
-    return guard(k.reshape(value, shape=vector.shape), check(valid))
+    return guard(k.reshape(value, shape=vector.shape), require(valid))
 
 
 def parallel_slogdet(a):
@@ -692,7 +692,7 @@ def parallel_slogdet(a):
     phase, value, valid = block_cyclic_slogdet(
         *_tridiagonal(a, working_precision(a)), positive=positive_definite in properties_of(a)
     )
-    status = check(valid)
+    status = require(valid)
     return guard(phase, status), guard(value, status)
 
 
@@ -748,4 +748,4 @@ def selected_blocks(a, offset):
         blocks.append(
             data[min(bi, bj), ri * width : (ri + 1) * width, rj * width : (rj + 1) * width]
         )
-    return guard(_stack(blocks), check(valid))
+    return guard(_stack(blocks), require(valid))

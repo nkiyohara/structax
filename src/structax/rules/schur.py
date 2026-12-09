@@ -10,7 +10,7 @@ from ..backends import working_dtype
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..methods import GMRES, Method
 from ..operators import (
     Dense,
@@ -335,13 +335,13 @@ def _stein_columns(t, rhs):
     for j in range(int(n) - 1, -1, -1):
         weights = kernels.reshape(kernels.conj(t[j, :]), shape=(n, *((1,) * (rhs.ndim - 2))))
         residual = rhs[:, j] + kernels.sum(image * weights, axis=1)
-        shifted = guard(one - kernels.conj(nodes[j]) * t, check(separate))
+        shifted = guard(one - kernels.conj(nodes[j]) * t, require(separate))
         column = kernels.solve_triangular(shifted, residual, lower=False)
         position = kernels.reshape(kernels.eq(columns, j), shape=weights.shape)
         solution += kernels.where(position, column[:, None], 0)
         image += kernels.where(position, (t @ column)[:, None], 0)
     finite = kernels.all(kernels.isfinite(solution), axis=(0, 1))
-    return guard(solution, check(separate & finite, per_column=rhs.ndim == 3))
+    return guard(solution, require(separate & finite, per_column=rhs.ndim == 3))
 
 
 @reduction(

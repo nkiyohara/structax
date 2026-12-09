@@ -8,14 +8,14 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..fields import map_leaves
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..operators import (
     BlockDiagonal,
     Dense,
     Diagonal,
     Factored,
-    Hadamard,
     Identity,
     Inverse,
     Kronecker,
@@ -335,14 +335,16 @@ def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
         weight = kernels.constant(value=weight, dtype=working_precision(a))
     return guard(
         values / weight,
-        check(kernels.isfinite(weight) & kernels.ne(weight, 0)),
+        require(kernels.isfinite(weight) & kernels.ne(weight, 0)),
     )
 
 
-@reduction(Diag, proof="Matrix.hadamard_apply")
-def diagonal_hadamard(a: Hadamard, offset: int) -> Array:
+@reduction(Diag, where=lambda a: bool(a.entrywise_operands), proof="Matrix.hadamard_apply")
+def diagonal_hadamard(a: TensorNetwork, offset: int) -> Array:
     """An entrywise product is the product of the two diagonals at the same offset."""
-    return ask(diagonal(a.left, offset)) * ask(diagonal(a.right, offset))
+    return ask(diagonal(a.entrywise_operands[0], offset)) * ask(
+        diagonal(a.entrywise_operands[1], offset)
+    )
 
 
 def _main_diagonal_of_square_parts(query):
@@ -520,7 +522,7 @@ def diagonal_retained_product(a: Product, offset: int) -> Array:
     def expose(part):
         if isinstance(part, Factored):
             statuses.append(part.status)
-            form = map_leaves(part.form, lambda _, value: guard(value, part.status))
+            form = map_leaves(part.factorization, lambda _, value: guard(value, part.status))
             return expose(form)
         if isinstance(part, Inverse) and isinstance(part.operand, Factored):
             return inv(expose(part.operand))

@@ -78,7 +78,7 @@ def test_solve_and_inverse_sample_run_one_cholesky_on_torch(dtype):
         solve, sample = plan(queries, return_result=True)
     cholesky.assert_called_once()
     torch.testing.assert_close(cholesky.call_args.args[0], precision)
-    assert sum(step.op == "cholesky" for step in plan.program.body) == 1
+    assert sum(step.op == "cholesky" for step in plan._program.body) == 1
 
     assert solve.ok and sample.ok
     torch.testing.assert_close(

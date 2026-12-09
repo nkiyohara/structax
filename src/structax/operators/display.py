@@ -10,13 +10,12 @@ from .expressions import (
     Block,
     BlockDiagonal,
     Factored,
-    Hadamard,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     NullSpace,
     Product,
     Pseudoinverse,
-    Stack,
     Sum,
 )
 from .leaves import Triangular
@@ -60,8 +59,8 @@ def _operator_text(a, depth, *, top=False):
         text = "(" + joined(a.terms, " + ", a.weights) + ")"
     elif isinstance(a, BlockDiagonal):
         text = "(" + joined(a.blocks, " ⊕ ") + ")"
-    elif isinstance(a, Hadamard):
-        text = f"({child(a.left)} ⊙ {child(a.right)})"
+    elif parts := getattr(a, "entrywise_operands", ()):
+        text = f"({child(parts[0])} ⊙ {child(parts[1])})"
     elif isinstance(a, Inverse):
         text = f"inv({child(a.operand)})"
     elif isinstance(a, (Pseudoinverse, NullSpace)):
@@ -73,9 +72,9 @@ def _operator_text(a, depth, *, top=False):
         exponent = f", {a.function.exponent}" if a.function.name == "power" else ""
         text = f"{a.function.name}({child(a.operand)}{exponent})"
     elif isinstance(a, Factored):
-        text = f"Factored({child(a.original)})"
-    elif isinstance(a, Stack):
-        text = f"Stack({a.count} blocks, {child(a.block())})"
+        text = f"Factored({child(a.operator)})"
+    elif isinstance(a, MappedDirectSum):
+        text = f"MappedDirectSum({a.num_blocks} blocks, {child(a.bind_block())})"
     elif isinstance(a, Block):
         rows = ["[" + joined(row, ", ") + "]" for row in a.rows[:2]]
         if len(a.rows) > 2:

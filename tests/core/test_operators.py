@@ -9,7 +9,7 @@ import structax as stx
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
-from structax.planner.structure import join, path, slots, split
+from structax.planner.structure import bind_inputs, input_path, input_slots, separate_inputs
 from structax.properties import implied
 from structax.queries import LogAbsDet, SLogDet, logabsdet
 from structax.rules import closure, factorizations, infer, shapes
@@ -60,12 +60,12 @@ def test_combining_oriented_leaf_terms_preserves_their_stored_coordinates(kind):
         a, b = stx.diag(first), stx.diag(second)
         a_dense, b_dense = np.diag(first), np.diag(second)
     operator = a.T + weight * b.H
-    structure, arrays = split(operator)
+    structure, arrays = separate_inputs(operator)
     symbols = tuple(Value(arr.shape, arr.dtype) for arr in arrays)
     rhs = np.arange(1, 5, dtype=np.float64)
     vector = Value(rhs.shape, rhs.dtype)
     with Builder((*symbols, vector)) as builder:
-        combined = combine_terms.body(join(structure, symbols))
+        combined = combine_terms.body(bind_inputs(structure, symbols))
         assert type(combined) is type(a)
         if kind == "toeplitz":
             assert combined.column.shape == (3,) and combined.row.shape == (4,)
@@ -268,15 +268,15 @@ def test_integer_inverse_and_matrix_function_entries_have_working_precision():
 
 def test_split_symbolic_leaves_with_the_root_backend():
     array = np.eye(2)
-    root, _ = split(stx.dense(array) @ stx.dense(array))
+    root, _ = separate_inputs(stx.dense(array) @ stx.dense(array))
     value = Value(array.shape, array.dtype)
     symbolic = stx.dense(value) @ stx.dense(value)
     with pytest.raises(stx.Unsupported, match="pass backend="):
-        split(symbolic)
-    structure, values = split(symbolic, backend=root.backend)
+        separate_inputs(symbolic)
+    structure, values = separate_inputs(symbolic, backend=root.backend)
     assert structure == root
     assert values == (value,)
-    assert same(join(structure, values), symbolic)
+    assert same(bind_inputs(structure, values), symbolic)
 
 
 def orientations(operator, matrix):
@@ -373,14 +373,14 @@ def test_slots_facts_and_shapes():
     assert stx.positive_definite in infer(a + a, stx.default_rules)
     assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.default_rules)
     b = np.ones(2)
-    structure, arrays = split({"quantities": [stx.apply(root, b), stx.slogdet(root)]})
-    assert len(slots(structure)) == len(arrays) == 2
+    structure, arrays = separate_inputs({"quantities": [stx.apply(root, b), stx.slogdet(root)]})
+    assert len(input_slots(structure)) == len(arrays) == 2
     assert hash(structure) == hash(
-        split({"quantities": [stx.apply(root, b.copy()), stx.slogdet(root)]})[0]
+        separate_inputs({"quantities": [stx.apply(root, b.copy()), stx.slogdet(root)]})[0]
     )
     root_slots = structure.tree["quantities"][0].operator
-    assert path(structure, root_slots.factors[0]) == "K.factors[0]"
-    updated = join(structure, (2 * values, b))["quantities"][0].operator
+    assert input_path(structure, root_slots.factors[0]) == "K.factors[0]"
+    updated = bind_inputs(structure, (2 * values, b))["quantities"][0].operator
     np.testing.assert_allclose(updated.matvec(b), 4 * values @ values.T @ b)
 
 
@@ -447,9 +447,9 @@ def test_dynamic_weight_aliases_and_scalar_promotion():
     b = stx.diag(np.arange(1.0, 3.0, dtype=np.float32))
     assert (a + a).dtype == np.float32
     weight = np.array(0.75, np.float32)
-    coalesced_structure, coalesced_arrays = split(weight * a + weight * a)
+    coalesced_structure, coalesced_arrays = separate_inputs(weight * a + weight * a)
     assert len(coalesced_arrays) == 2 and np.allclose(coalesced_arrays[0], 1.5)
-    structure, arrays = split(weight * a + weight * b)
+    structure, arrays = separate_inputs(weight * a + weight * b)
     assert len(arrays) == 3 and arrays[0] is weight
     assert structure.tree.weights[0] is structure.tree.weights[1]
 
@@ -513,18 +513,18 @@ def test_partial_separation_preserves_tensor_order_on_equal_sized_axes(axis):
         parts.insert(axis, np.diag(entries))
         matrices.append(np.kron(np.kron(parts[0], parts[1]), parts[2]))
     a = stx.assume(terms[0] + 0.7 * terms[1], stx.positive_definite)
-    structure, arrays = split(a)
+    structure, arrays = separate_inputs(a)
     symbols = tuple(Value(v.shape, v.dtype) for v in arrays)
     rhs = np.arange(1, 9, dtype=np.float64).reshape(8, 1)
     vector = Value(rhs.shape, rhs.dtype)
     with Builder((*symbols, vector), properties=lambda op: infer(op, stx.default_rules)) as ir:
-        operator = join(structure, symbols)
+        operator = bind_inputs(structure, symbols)
         rule = factorizations.separate_one_axis
         requests = rule.forms(operator)[axis]
         form = rule.body(operator, (requests[0].operators,), requests=requests)
         _, blocks = shapes.blockwise.parts(form)
-        assert blocks.count == 2 and blocks.block().shape == (4, 4)
-        assert stx.positive_definite in blocks.block().properties
+        assert blocks.num_blocks == 2 and blocks.bind_block().shape == (4, 4)
+        assert stx.positive_definite in blocks.bind_block().properties
         program = ir.finish(form.matvec(vector))
     (answer,) = run(program, (*arrays, rhs), backend_of(first))
     assert answer.status == stx.Status.OK
@@ -716,12 +716,12 @@ def test_actions_and_bounds_record_the_original_operator_in_every_orientation():
     )
     for operator, matrix in examples:
         for oriented, reference in orientations(operator, matrix):
-            tree, arrays = split(oriented)
+            tree, arrays = separate_inputs(oriented)
             params = tuple(Value(v.shape, v.dtype) for v in arrays)
             rhs = np.linspace(1, 2, reference.shape[1]).astype(np.complex128)
             vector = Value(rhs.shape, rhs.dtype)
             with Builder((*params, vector)) as builder:
-                symbolic = join(tree, params)
+                symbolic = bind_inputs(tree, params)
                 result = symbolic.matvec(vector)
                 bound = symbolic.norm_bound()
                 program = builder.finish((result, bound) if bound is not None else result)
@@ -753,7 +753,7 @@ def test_two_term_logdet_drops_the_unused_unitary_phases():
     other_second = stx.dense(np.diag([3.0, 2.0, 1.0]), stx.hermitian)
     matrix = stx.kron(first, second) + stx.kron(other_first, other_second)
     plan = stx.plan(stx.logdet(matrix))
-    names = [instruction.op for instruction in plan.program.body]
+    names = [instruction.op for instruction in plan._program.body]
     assert names.count("eigh") == 2
     assert "lu" not in names
 
@@ -811,7 +811,7 @@ def test_logabsdet_compares_to_the_dense_reference():
         np.testing.assert_allclose(result.value, np.linalg.slogdet(entries)[1], rtol=1e-6)
         if matrix is basis:
             assert "logabsdet_unitary" in plan.explain()
-            assert all(instruction.op != "lu" for instruction in plan.program.body)
+            assert all(instruction.op != "lu" for instruction in plan._program.body)
 
 
 def test_zero_determinant_and_its_inverse_have_unresolved_log_magnitude():
@@ -883,13 +883,13 @@ def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
     ref = weakref.ref(first_entries)
     first = query(first_entries)
     second = query(np.ones_like(diagonal))
-    first_structure, first_values = split(first)
-    second_structure, second_values = split(second)
+    first_structure, first_values = separate_inputs(first)
+    second_structure, second_values = separate_inputs(second)
     assert first_structure == second_structure
-    assert first_structure.tree.method.preconditioner.values in slots(first_structure)
+    assert first_structure.tree.method.preconditioner.values in input_slots(first_structure)
     assert any(value is first_entries for value in first_values)
     assert (
-        join(first_structure, second_values).method.preconditioner.values
+        bind_inputs(first_structure, second_values).method.preconditioner.values
         is second.method.preconditioner.values
     )
     plan = stx.plan(first)
@@ -903,13 +903,13 @@ def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
 
 def test_literal_weights_and_scalar_array_weights_have_distinct_structures():
     matrix = stx.dense(np.eye(2))
-    real, real_leaves = split(matrix * 2.0)
-    complex_number, _ = split(matrix * (2.0 + 0j))
-    dynamic, dynamic_leaves = split(matrix * np.array(2.0))
+    real, real_leaves = separate_inputs(matrix * 2.0)
+    complex_number, _ = separate_inputs(matrix * (2.0 + 0j))
+    dynamic, dynamic_leaves = separate_inputs(matrix * np.array(2.0))
     assert real != complex_number
     assert real != dynamic
     assert len(real_leaves) == 1 and len(dynamic_leaves) == 2
-    assert dynamic == split(matrix * np.array(3.0))[0]
+    assert dynamic == separate_inputs(matrix * np.array(3.0))[0]
 
 
 def test_psd_congruence_distinguishes_complex_transposes_and_adjoints():
@@ -957,8 +957,8 @@ def test_a_typeless_identity_takes_the_other_terms_entry_dtype(backend, dtype, s
     np.testing.assert_array_equal(diagonal.value, expected)
     np.testing.assert_array_equal(trace.value, np.sum(expected, dtype=dtype))
     factored = stx.factor(K, limits=limits)
-    assert factored.ok and np.asarray(factored.form.values).dtype == dtype
-    np.testing.assert_array_equal(factored.form.values, expected)
+    assert factored.ok and np.asarray(factored.factorization.values).dtype == dtype
+    np.testing.assert_array_equal(factored.factorization.values, expected)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -1241,7 +1241,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
         cg = stx.CG(max_iterations=iterations, rtol=1e-12, preconditioner=None)
         query = stx.solve(k, rhs, method=cg)
         plan = stx.plan(query)
-        assert any(i.op == "conjugate_gradient" for i in plan.program.body)
+        assert any(i.op == "conjugate_gradient" for i in plan._program.body)
         answer = plan(query, return_result=True)
         assert np.isfinite(answer.diagnostics.backward_error)
         if iterations == 0:
@@ -1254,6 +1254,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
+    from structax.api.network_plan import _NetworkOutputSlot
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -1288,8 +1289,10 @@ def test_bound_availability_for_every_operator_kind():
     pattern = stx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
     cases = (
         a,
+        _NetworkOutputSlot(matrix, np.int32(0)),
         stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)),
         stx.dense(matrix.astype(complex)).real,
+        stx.dense(matrix.astype(complex)).imag,
         d,
         stx.identity(3),
         Zero((3, 3)),
@@ -1363,7 +1366,7 @@ def test_bound_availability_for_every_operator_kind():
                 stx.positive_definite,
             ),
             limits=stx.Limits(form=4),
-        ).form.factors[0],
+        ).factorization.factors[0],
         SparseQR(
             np.ones(3),
             np.zeros(0),
@@ -1380,7 +1383,7 @@ def test_bound_availability_for_every_operator_kind():
         stx.polar(a),
         stx.partial_trace(stx.dense(np.eye(4)), shape=(2, 2), axes=0),
         stx.cp_unfold((np.ones((2, 2)), np.ones((3, 2))), row_modes=0),
-        stx.tucker_unfold(np.ones((2, 2)), (np.eye(2), np.eye(2)), row_modes=0).factors[1],
+        stx.tucker_unfold(np.ones((2, 2)), (np.eye(2), np.eye(2)), row_modes=0),
         stx.reflective_tridiagonal(3),
         _Pencil(a, d),
         _MetricMap(a, d, d),
@@ -1490,7 +1493,7 @@ def test_stack_requires_unchanged_slices_and_preserves_aliases():
     assert stacked.arrays()[0] is matrices
     assert len(stacked.arrays()) == 1
     for original in (stacked, stacked.H, stx.inv(stacked)):
-        parts = original.block((matrices[1],))
+        parts = original.bind_block((matrices[1],))
         assert parts.shape == (2, 2)
     assert calls == [(2, 2)]
     with pytest.raises(TypeError, match="ShapeOnlyArray"):
@@ -1514,7 +1517,7 @@ def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
     matrices = np.array([[[2.0, 1.0], [0.0, 3.0]], [[1.0, 0.0], [-1.0, 2.0]]])
     weights = np.array([2 + 1j, 1 - 2j])
     a = stx.direct_sum(lambda w, m: stx.dense(m) * w, weights, matrices)
-    _, inputs = split((a, a.H, stx.inv(a.H)))
+    _, inputs = separate_inputs((a, a.H, stx.inv(a.H)))
     assert len(inputs) == 2
     assert a.H.shape == (4, 4)
     rhs = np.ones((2, 2))
@@ -1534,12 +1537,12 @@ def test_keys_share_slots_only_with_other_keys():
         operator = stx.identity(3)
         eigen = stx.eigvals(operator, k=2, method=stx.Lanczos(), key=key)
         singular = stx.svdvals(operator, k=2, method=stx.Lanczos(), key=key)
-        tree, arrays = split((eigen, singular))
+        tree, arrays = separate_inputs((eigen, singular))
         assert tree.tree[0].key is tree.tree[1].key
         assert tree.tree[0].key.dtype == "key" and arrays[0] is key
         assert eigen.result({stx.hermitian})[0] == singular.result(set())[0] == (2,)
     key = jax.random.PRNGKey(2)
-    tree, arrays = split(stx.eigvals(stx.diag(key), key=key))
+    tree, arrays = separate_inputs(stx.eigvals(stx.diag(key), key=key))
     assert tree.tree.operator.values.index != tree.tree.key.index
     assert tree.tree.operator.values.dtype == np.uint32
     assert arrays[0] is arrays[1] is key
@@ -1556,13 +1559,13 @@ def test_levinson_generators_are_reused_for_solve_and_determinants(transpose):
     matrix = np.asarray(a.matvec(np.eye(7)))
     rhs = np.arange(14.0).reshape(7, 2)
     queries = (stx.solve(a, rhs), stx.logdet(a))
-    assert sum(i.op == "levinson" for i in stx.plan(queries).program.body) == 1
+    assert sum(i.op == "levinson" for i in stx.plan(queries)._program.body) == 1
     saved = stx.factor(a, serve=(stx.solve, stx.logdet))
-    assert isinstance(saved.form, ToeplitzLevinson) and saved.ok
-    assert saved.form.last.shape == saved.form.variances.shape == (7,)
+    assert isinstance(saved.factorization, ToeplitzLevinson) and saved.ok
+    assert saved.factorization.last.shape == saved.factorization.variances.shape == (7,)
     reused = (stx.solve(saved, rhs), stx.logdet(saved), stx.slogdet(saved), logabsdet(saved))
     plan = stx.plan(reused)
-    assert all(i.op != "levinson" for i in plan.program.body)
+    assert all(i.op != "levinson" for i in plan._program.body)
     x, ld, signed, magnitude = plan(reused, return_result=True)
     phase, reference = np.linalg.slogdet(matrix)
     assert all(np.all(r.ok) for r in (x, ld, signed, magnitude))
@@ -1598,7 +1601,7 @@ def test_truncating_a_triangular_core_and_typeless_isometries():
         rhs = np.ones(operator.shape[0], dtype=np.float32)
         query = stx.lstsq(operator, rhs, rtol=0.1)
         plan = stx.plan(query)
-        assert all(i.op != "svd" for i in plan.program.body)
+        assert all(i.op != "svd" for i in plan._program.body)
         x = plan(query, return_result=True)
         assert x.ok
         np.testing.assert_allclose(x.value, operator.H.matvec(rhs))

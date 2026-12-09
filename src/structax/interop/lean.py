@@ -597,7 +597,14 @@ def proof(plan: Plan, root: Path) -> Proof:
     validations, goals, unvalidated, compositions = [], [], [], []
     rewrite_rules = set()
     index = 0
-    for candidate in selected_steps(plan.assembled):
+    if hasattr(plan, "_assembled"):
+        candidates = selected_steps(plan._assembled)
+    else:
+        candidates = ()
+        for step in plan.rewrite_steps:
+            unvalidated.append(Unvalidated(step.rule, "no instantiated network equality", step))
+            rewrite_rules.add(step.rule)
+    for candidate in candidates:
         names, chain = {}, []
         if not candidate.rewrites:
             continue

@@ -6,7 +6,7 @@ from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     Inverse,
     Product,
@@ -57,7 +57,7 @@ def determinant_lemma(a: Sum, *, choice: LowRankChoice) -> tuple[Array, Array]:
     phase, magnitude = determinant_of_part(base, a)
     core = lowrank_core(base, left, right, weight, a.dtype)
     small_phase, small_magnitude = determinant_of_part(core, a)
-    valid = check(kernels.abs(phase) > 0)
+    valid = require(kernels.abs(phase) > 0)
     return guard(phase * small_phase, valid), guard(magnitude + small_magnitude, valid)
 
 
@@ -96,7 +96,7 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     magnitude = as_original(ask(logdet(small)), dtype)
     return guard(
         base_magnitude + magnitude,
-        verify(positive_definite, a, kernels.isfinite(magnitude)),
+        verify_promise(positive_definite, a, kernels.isfinite(magnitude)),
         *_selection_hermitian_status(a, base, basis, middle, weight),
     )
 
@@ -131,7 +131,7 @@ def _selection_hermitian_status(a, base, basis, middle, weight):
     used = ask(diagonal(basis.H @ basis)) > 0
     active = used[:, None] & used[None, :]
     holds = kernels.all(kernels.where(active, close, True))
-    return (verify(hermitian, a, holds),)
+    return (verify_promise(hermitian, a, holds),)
 
 
 def _inverse_diagonal_root(root):
@@ -184,8 +184,8 @@ def solve_whitened_update(a: Inverse, vector: Array, *, choice: int) -> Array:
     correction = ask(apply(inv(base) @ basis @ middle @ root, solved), columns=True)
     return guard(
         solution - (correction if literal_one(weight) else weight * correction),
-        verify(positive_definite, coefficient, kernels.isfinite(ask(logdet(small)))),
-        check(kernels.isfinite(ask(logdet(base)))),
+        verify_promise(positive_definite, coefficient, kernels.isfinite(ask(logdet(small)))),
+        require(kernels.isfinite(ask(logdet(base)))),
         *_selection_hermitian_status(coefficient, base, basis, middle, weight),
     )
 
@@ -214,7 +214,7 @@ def _sample_selection_update(a, forms, key, count, choice, *, inverse):
     value = ask(apply(inv(base_root.H) if inverse else base_root, updated), columns=True)
     return guard(
         value,
-        verify(positive_definite, a, kernels.isfinite(ask(logdet(small)))),
+        verify_promise(positive_definite, a, kernels.isfinite(ask(logdet(small)))),
         *_selection_hermitian_status(a, base, basis, middle, weight),
     )
 

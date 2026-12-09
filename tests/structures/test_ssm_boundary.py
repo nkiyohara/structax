@@ -204,7 +204,7 @@ def test_joint_response_has_one_scan_and_is_inspectable():
     data = tuple(map(jnp.asarray, _data("dplr")))
     query = stx.state_response(_build("dplr", data, 0, 5), data[4], initial_state=data[5])
     plan = stx.plan(query, limits=LIMITS)
-    assert sum(ins.op == "_semiseparable_scan" for ins in _instructions(plan.program.body)) == 1
+    assert sum(ins.op == "_semiseparable_scan" for ins in _instructions(plan._program.body)) == 1
     assert stx.explain(query, limits=LIMITS)
     assert stx.cost(query, limits=LIMITS)
     assert plan.forward.program

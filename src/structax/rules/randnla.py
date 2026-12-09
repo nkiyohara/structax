@@ -8,12 +8,11 @@ from typing import Any
 import numpy as np
 
 from .. import kernels as k
-from ..answers import Status
 from ..backends import backend_of, canonical_dtype
 from ..backends.sketches import pivot_columns, range_svd, thin_pseudoinverse
 from ..errors import Unsupported
 from ..fields import array_leaves, map_leaves
-from ..ir import Builder, Value, ask, check, guard, measure, run
+from ..ir import Builder, Value, ask, guard, measure, require, run
 from ..ir.trace import current
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
 from ..operators import (
@@ -29,6 +28,7 @@ from ..operators import (
 )
 from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import Diag, LogAbsDet, LogDet, SLogDet, Trace, apply, working_precision
+from ..result import Status
 from .core import Pullback, derivative, fusion, properties_of, reduction, tangent
 from .derivatives import slq_variation, trace_pullback
 from .named import (
@@ -155,7 +155,7 @@ def nystrom_operator(
     except LookupError:
         s = k.where(valid, s[:rank], float("nan"))
     else:
-        s = guard(s[:rank], check(valid, Status.VIOLATED))
+        s = guard(s[:rank], require(valid, Status.VIOLATED))
     basis = orthonormal(u[:, :rank])
     return _checked_approximation(a, assume(basis @ diag(s * s) @ basis.H, positive_semidefinite))
 
@@ -386,7 +386,7 @@ def shared_lanczos(a: Operator, queries):
         samples = k.sum(k.real(probes), axis=0)
         valid = k.all(k.isfinite(samples))
     for query in queries:
-        value = guard(_mean(samples), check(valid))
+        value = guard(_mean(samples), require(valid))
         yield (
             (k.constant(value=1, dtype=working_precision(a)), value)
             if isinstance(query, SLogDet)

@@ -192,9 +192,9 @@ def test_memory_cap_selects_the_cheapest_feasible_method():
     assert approximate.methods == (stx.HutchPP,)
 
     exact = stx.plan(stx.trace(operator), limits=no_form)
-    memory = int(exact.program.work.memory)
-    assert approximate.program.work.memory > memory
-    assert approximate.program.work.flops < exact.program.work.flops
+    memory = int(exact._program.work.memory)
+    assert approximate._program.work.memory > memory
+    assert approximate._program.work.flops < exact._program.work.flops
     constrained = stx.plan(query, limits=stx.Limits(form=0, memory=memory))
     assert constrained.exact
     np.testing.assert_allclose(constrained(query), np.trace(matrix))
@@ -244,7 +244,7 @@ def test_eigenvalue_candidates_and_exact_full_spectrum():
     query = stx.eigvals(operator, k=2, method=stx.Approx(), key=key)
     plan = stx.plan(query, limits=no_form)
     assert plan.methods in ((stx.Lanczos,), (stx.LOBPCG,))
-    assert {step.rule.method for step in plan.graph.candidates[plan.graph.roots[0][0]]} == {
+    assert {step.rule.method for step in plan._graph.candidates[plan._graph.roots[0][0]]} == {
         stx.Lanczos,
         stx.LOBPCG,
     }

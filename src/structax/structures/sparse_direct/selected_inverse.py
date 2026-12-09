@@ -6,10 +6,9 @@ from operator import index
 from typing import Any, ClassVar
 
 from ... import kernels as k
-from ...answers import Status
 from ...errors import Unsupported
 from ...fields import array_leaves, static
-from ...ir import ask, check, guard
+from ...ir import ask, guard, require
 from ...kernels.declare import inexact
 from ...operators import (
     Array,
@@ -29,6 +28,7 @@ from ...queries import (
     diagonal,
     working_precision,
 )
+from ...result import Status
 from ...rules import shapes
 from ...rules.closure import as_original
 from ...rules.core import (
@@ -112,7 +112,7 @@ def _selected_inverse(lower, middle):
         depth=depth,
     )
     valid = k.all(k.isfinite(lo)) & k.all(k.isfinite(hi))
-    status = check(valid)
+    status = require(valid)
     return guard(lo, status), guard(hi, status)
 
 
@@ -281,7 +281,7 @@ def read_selected_inverse_entries(
         # Metadata describes a static request. A caller rebinding its runtime
         # coordinate arrays must not silently receive values at the old indices.
         statuses = (
-            check(
+            require(
                 k.all(k.eq(query.rows, _indices(rows, query.rows)))
                 & k.all(k.eq(query.cols, _indices(cols, query.cols))),
                 Status.VIOLATED,

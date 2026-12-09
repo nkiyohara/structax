@@ -1,4 +1,4 @@
-"""Contractions of matrices incident on a single common Frobenius spider."""
+"""Contractions of side_matrices incident on a single common Frobenius spider."""
 
 from dataclasses import dataclass
 from functools import reduce
@@ -11,37 +11,37 @@ from ..operators.expressions import column_norm_product
 
 
 @dataclass(frozen=True)
-class Spokes:
-    """Incidence of a star. A boundary equal to the center passes rank coordinates directly."""
+class StarIncidence:
+    """Incidence of a star. A boundary equal to the rank_wire passes rank coordinates directly."""
 
-    center: int
-    rows: tuple | None
-    cols: tuple | None
+    rank_wire: int
+    row_labels: tuple | None
+    column_labels: tuple | None
 
     @classmethod
-    def match(cls, ports, cod, dom):
+    def match(cls, ports, outputs, inputs):
         if not ports or any(len(p) != 2 or p[0] == p[1] for p in ports):
             return None
         for w in ports[0]:
             if any(w not in p for p in ports):
                 continue
             ends = {p[1 - p.index(w)]: (i, p[0] == w) for i, p in enumerate(ports)}
-            boundary = cod + dom
+            boundary = outputs + inputs
             if (
                 len(ends) != len(ports)
                 or len(set(boundary)) != len(boundary)
                 or set(boundary) - {w} != set(ends)
-                or (w in boundary and (w,) not in (cod, dom))
+                or (w in boundary and (w,) not in (outputs, inputs))
             ):
                 continue
 
             def side(labels):
                 return None if labels == (w,) else tuple(ends[v] for v in labels)
 
-            return cls(w, side(cod), side(dom))
+            return cls(w, side(outputs), side(inputs))
         return None
 
-    def matrices(self, entries):
+    def side_matrices(self, entries):
         def side(indices):
             if indices is None:
                 return None
@@ -50,10 +50,10 @@ class Spokes:
                 for i, transposed in indices
             )
 
-        return side(self.rows), side(self.cols)
+        return side(self.row_labels), side(self.column_labels)
 
 
-def star_action(rows, cols, weights, rank, shape, x):
+def apply_star(rows, cols, weights, rank, shape, x):
     if not rank or 0 in shape or 0 in x.shape[1:]:
         return kernels.zeros((shape[0], *x.shape[1:]), dtype=canonical_dtype(x), like=x)
     coords = contract_side(cols, x, rank, project=True)
@@ -62,7 +62,7 @@ def star_action(rows, cols, weights, rank, shape, x):
     return contract_side(rows, coords, rank, project=False)
 
 
-def star_bound(rows, cols, weights, rank):
+def star_norm_bound(rows, cols, weights, rank):
     factors = (rows or ()) + (cols or ())
     if not rank:
         return kernels.real(kernels.zeros((), like=factors[0], dtype=canonical_dtype(factors[0])))
@@ -74,9 +74,9 @@ def star_bound(rows, cols, weights, rank):
     return kernels.sum(norms)
 
 
-def gram(factors):
+def gram_matrix(nodes):
     """Gram of a columnwise tensor product, computed entirely in rank coordinates."""
-    return reduce(mul, (kernels.matmul(kernels.conj(kernels.transpose(f)), f) for f in factors))
+    return reduce(mul, (kernels.matmul(kernels.conj(kernels.transpose(f)), f) for f in nodes))
 
 
 def contract_side(factors, x, rank, *, project):
@@ -154,7 +154,7 @@ def sequential_normal(rank, row_sizes):
     return rank * sum(row_sizes) > 2 * prod(row_sizes)
 
 
-def normal_action(rows, cols, weights, rank, shape):
+def apply_gram(rows, cols, weights, rank, shape):
     """Build the rank-space normal action, sharing its row-side Gram across right-hand sides."""
     if not rank or 0 in shape:
         return lambda x: kernels.zeros(x.shape, dtype=canonical_dtype(x), like=x)
@@ -163,11 +163,11 @@ def normal_action(rows, cols, weights, rank, shape):
         conjugate = None if weights is None else kernels.conj(weights)
 
         def apply_pair(x):
-            image = star_action(rows, None, weights, rank, shape, x)
-            return star_action(None, adjoints, conjugate, rank, shape[::-1], image)
+            image = apply_star(rows, None, weights, rank, shape, x)
+            return apply_star(None, adjoints, conjugate, rank, shape[::-1], image)
 
         return apply_pair
-    core = gram(rows) if rows else None
+    core = gram_matrix(rows) if rows else None
     conjugates = None if cols is None else tuple(kernels.conj(f) for f in cols)
 
     def apply(x):

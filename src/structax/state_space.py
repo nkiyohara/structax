@@ -24,7 +24,6 @@ from . import kernels as k
 from ._domain import adjoint as _adjoint
 from ._domain import equation_operator, eye_like, pd_status, stability_status
 from ._domain import stop_gradient as _stop
-from .answers import Diagnostics, Result, Status
 from .api import batch, compute
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
@@ -33,6 +32,7 @@ from .limits import Limits
 from .operators import Operator, block_diag, dense, inv
 from .properties import positive_definite
 from .queries import logdet, matrix, sample, solve
+from .result import Diagnostics, Result, Status
 from .structures.block_banded import block_tridiagonal, inverse_blocks
 from .structures.lti_ssm import van_loan_step
 from .structures.lti_ssm.algorithms import time_scan

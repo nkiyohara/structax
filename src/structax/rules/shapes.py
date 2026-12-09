@@ -14,7 +14,7 @@ reduction asks for an operator in a shape; factorizations say which shape they g
     isometric    A = U C Vᴴ           U, V with orthonormal columns, C triangular or
                                       diagonal: QR, LQ and the SVD; any shape of A
     separated    Aₜ = X Mₜ Xᴴ  ∀ t    several operators reduced by the same X
-    each(s)      ⊕ᵢ Aᵢ, each Aᵢ in s  the blocks of a Stack, each in the shape s
+    each(s)      ⊕ᵢ Aᵢ, each Aᵢ in s  the blocks of a MappedDirectSum, each in the shape s
     blockwise    A = X B Xᴴ           X solvable, B a direct sum of blocks: one axis
                                       reduced, the rest left as a block per mode
     leaf         a single leaf        a sum of same-kind structured leaves, combined
@@ -48,13 +48,13 @@ from ..operators import (
     Inverse,
     Kronecker,
     Leaf,
+    MappedDirectSum,
     Operator,
     Orthonormal,
     Permutation,
     Product,
     Selection,
     Sine,
-    Stack,
     Sum,
     Toeplitz,
     Triangular,
@@ -70,7 +70,6 @@ from ..operators import (
 from ..operators import (
     sqrt as operator_sqrt,
 )
-from ..operators.expressions import ProductExpression
 from ..properties import (
     Property,
     assume,
@@ -99,12 +98,12 @@ class Shape:
 
 
 def each(shape: Shape) -> Shape:
-    """A Stack whose every block is in `shape`. Asked of a Stack, it is answered once per
-    block, in one map, and the result is the Stack of the blocks' forms: one form of the
-    whole, shared by every query that needs it."""
+    """A mapped direct sum whose blocks all have the requested shape.
+
+    One map builds a shared form for all queries that need it."""
 
     def parts(operator):
-        if isinstance(operator, Stack) and shape.parts(operator.block()) is not None:
+        if isinstance(operator, MappedDirectSum) and shape.parts(operator.bind_block()) is not None:
             return (operator,)
         return None
 
@@ -131,7 +130,7 @@ def _solvable(a: Operator) -> tuple[Operator, ...] | None:
         return (a,)
     if a.is_directly_solvable():
         return (a,)
-    if isinstance(a, Stack) and _solvable(a.block()):
+    if isinstance(a, MappedDirectSum) and _solvable(a.bind_block()):
         return (a,)
     if isinstance(a, BlockDiagonal) and all(_solvable(part) for part in a.blocks):
         return (a,)
@@ -451,7 +450,7 @@ def adjoint_pair(left, right):
 
 def congruent_product(a: Operator) -> tuple[Operator, Operator] | None:
     """The matching outer factors X and the middle M of a product X M Xᴴ."""
-    if not isinstance(a, ProductExpression):
+    if not isinstance(a, Product):
         return None
     factors = a.factors
     count = 0
@@ -482,12 +481,16 @@ def _congruence(a: Operator) -> tuple[Operator, ...] | None:
 
 
 def _blockwise(a: Operator) -> tuple[Operator, ...] | None:
-    if isinstance(a, (BlockDiagonal, Stack)):
+    if isinstance(a, (BlockDiagonal, MappedDirectSum)):
         return (identity(a.shape[0], dtype=a.dtype), a) if _square(a) else None
     parts = congruent_product(a)
     if parts is not None:
         basis, blocks = parts
-        if isinstance(blocks, (BlockDiagonal, Stack)) and _square(basis) and _solvable(basis):
+        if (
+            isinstance(blocks, (BlockDiagonal, MappedDirectSum))
+            and _square(basis)
+            and _solvable(basis)
+        ):
             return parts
     return None
 

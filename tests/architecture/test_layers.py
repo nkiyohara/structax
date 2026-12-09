@@ -15,8 +15,19 @@ LAYERS = (
     (("backends",), ("fields", "errors", "limits")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("algebra", "operators", "properties", "queries", "methods", "answers"), ("kernels",)),
-    (("ir",), ("operators",)),
+    (("algebra", "operators", "properties", "queries", "methods", "result"), ("kernels",)),
+    (("ir", "planner.internal_queries"), ("operators",)),
+    (
+        (
+            "egraph.graph",
+            "egraph.properties",
+            "egraph.lower",
+            "egraph.extraction",
+            "egraph.contraction",
+            "egraph.saturation",
+        ),
+        ("algebra", "ir", "checks"),
+    ),
     (
         (
             "rules",
@@ -24,9 +35,9 @@ LAYERS = (
             "functions",
             "preconditioning",
         ),
-        ("ir", "checks"),
+        ("ir", "checks", "egraph.graph"),
     ),
-    (("egraph",), ("algebra", "ir", "checks")),
+    (("egraph",), ("rules", "egraph.graph")),
     (("planner",), ("rules", "egraph")),
     (("api", "diagnostics", "serialization", "structax"), ("planner",)),
     (
@@ -124,15 +135,20 @@ def test_structax_imports_follow_the_layers():
             imports.update(allowed[base])
         allowed.update(dict.fromkeys(peers, imports))
 
+    def layer(module):
+        parts = module.split(".")
+        specific = ".".join(parts[1:3])
+        return specific if specific in allowed else parts[1] if len(parts) > 1 else module
+
     modules, _, _, imports = _import_model()
     violations = []
     for module in modules:
-        owner = module.split(".")[1] if "." in module else module
+        owner = layer(module)
         if owner not in allowed:
             violations.append(f"{module} has no declared layer")
             continue
         for line, name in imports[module]:
-            target = name.split(".")[1] if "." in name else name
+            target = layer(name)
             if target not in allowed[owner]:
                 violations.append(f"{module}:{line} imports {name}")
     assert not violations, "\n" + "\n".join(violations)

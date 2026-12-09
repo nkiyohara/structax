@@ -106,7 +106,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
     assert int(iterations) == 0 if at_root else int(iterations) > 0
     assert report.calls
     for call in report.calls:
-        assert "lu" not in {instruction.op for instruction in call.plan.program.body}
+        assert "lu" not in {instruction.op for instruction in call.plan._program.body}
         assert not any(rule.name == "form_matrix" for rule in call.plan.rules_used)
 
 

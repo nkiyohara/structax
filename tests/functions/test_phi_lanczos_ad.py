@@ -241,7 +241,7 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
     plan = stx.plan(query(jnp.array(0.4)), limits=LIMITS)
     forward, reverse = plan.forward.program, plan.reverse.scalar_program
     assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_phi_matrix_free_nested_operator_and_empty_inputs():
@@ -270,7 +270,7 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
                 if isinstance(arg, Region):
                     check(arg.body)
 
-    for program in (plan.program, plan.forward.program, plan.reverse.scalar_program):
+    for program in (plan._program, plan.forward.program, plan.reverse.scalar_program):
         check(program.body)
     for n, count in ((0, 1), (3, 0)):
         a, rhs = jnp.eye(n), jnp.zeros((n, count))

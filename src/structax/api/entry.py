@@ -7,9 +7,7 @@ from math import prod
 from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
 
-from ..algebra import OpenHypergraph
-from ..answers import Result
-from ..answers import unwrap as unwrap_results
+from ..algebra import TensorNetwork
 from ..backends import by_name, storage_backend
 from ..errors import PlanningError, Unsupported
 from ..kernels.cost import Cost
@@ -21,17 +19,19 @@ from ..planner.goals import require_query
 from ..planner.structure import (
     Batch,
     batch_queries,
-    split,
+    separate_inputs,
 )
 from ..queries import Query, matrix
+from ..result import Result
+from ..result import unwrap as unwrap_results
 from ..rules import Rules
 from ..serialization.plans import load_or_save_plan, plan_cache_key
-from ._display import _batch_cost
+from ._batch_cost import _batch_cost
 from ._types import _K, _Q, Results, _QueryRoot, _Tree
 from .calibrate import calibrate_target
-from .plan import Plan, _compile, _named_paths
+from .network_plan import _compile_network_plan, _NetworkPlan, contains_network, named_sizes
+from .plans import Plan, _compile_rule_plan, _named_paths
 from .registry import default_rules
-from .relational import RelationalPlan, contains_contraction, named_sizes, relational_plan
 
 
 def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
@@ -104,7 +104,7 @@ class ComputedFunction(Generic[_P]):
 
 @overload
 def compute(
-    queries: Query | OpenHypergraph,
+    queries: Query | TensorNetwork,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
@@ -295,14 +295,14 @@ def plan(
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
-    if contains_contraction(queries):
+    if contains_network(queries):
         if tune or cache is not None:
             raise Unsupported("Relational plans support static in-memory planning")
-        structure, _ = split(queries)
-        return _static_plan(relational_plan, structure, rules, limits, check)
+        structure, _ = separate_inputs(queries)
+        return _static_plan(_compile_network_plan, structure, rules, limits, check)
     if not isinstance(queries, (Batch, Mapping, tuple, list)):
         require_query(queries)
-    structure, arrays = split(queries)
+    structure, arrays = separate_inputs(queries)
 
     def checked(planned):
         if isinstance(queries, Batch):
@@ -317,7 +317,7 @@ def plan(
                     load_or_save_plan(
                         cache,
                         key,
-                        lambda: _compile(
+                        lambda: _compile_rule_plan(
                             structure,
                             rules,
                             limits,
@@ -327,7 +327,7 @@ def plan(
                         rules=rules,
                     )
                 )
-            return checked(_static_plan(_compile, structure, rules, limits, check))
+            return checked(_static_plan(_compile_rule_plan, structure, rules, limits, check))
         return tune_plan(
             structure,
             arrays,
@@ -336,7 +336,7 @@ def plan(
             check,
             tune_candidates=tune_candidates,
             tune_repeats=tune_repeats,
-            compile_plan=_compile.__wrapped__,
+            make_runner=_compile_rule_plan.__wrapped__,
             calibrate_target=calibrate_target,
         )
     except PlanningError as error:
@@ -345,13 +345,13 @@ def plan(
         raise
 
 
-def _static_plan(compile_plan, structure, rules, limits, check):
+def _static_plan(make_runner, structure, rules, limits, check):
     dtype = by_name(structure.backend).default_dtype
     if structure.backend == "torch":
-        from ._torch import select_plan
+        from ._torch import plan_outside_dynamo
 
-        return select_plan(compile_plan, structure, rules, limits, check, dtype)
-    return compile_plan(structure, rules, limits, check, dtype)
+        return plan_outside_dynamo(make_runner, structure, rules, limits, check, dtype)
+    return make_runner(structure, rules, limits, check, dtype)
 
 
 def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
@@ -387,27 +387,27 @@ def explain(
     `derivative` compiles reverse or forward derivative IR without numerical execution.
     """
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
-    if isinstance(planned, RelationalPlan):
+    if isinstance(planned, _NetworkPlan):
         text = planned.explain(brief=brief, derivative=derivative)
         if names:
             labels = named_sizes(queries, names)
             text += "\n" + ", ".join(f"{name} = {size}" for name, size in labels.items())
         return text
     if isinstance(queries, Batch):
-        paths = _named_paths(planned.assembled.graph, queries.arrays, names) if names else None
+        paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
         if not brief:
             text += "\n" + str(
                 _batch_cost(
                     planned.cost(paths=paths, derivative=derivative),
                     queries.shape,
-                    queries.structure.backend,
+                    queries.layout.backend,
                 )
             )
         return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
     if not names:
         return planned.explain(brief=brief, derivative=derivative)
-    paths = _named_paths(planned.assembled.graph, split(queries)[1], names)
+    paths = _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
     return planned._explain(paths, brief=brief, derivative=derivative)
 
 
@@ -427,13 +427,17 @@ def cost(
     Reverse work uses the same three-times AD estimate as forward directional regions.
     """
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
-    if isinstance(planned, RelationalPlan):
+    if isinstance(planned, _NetworkPlan):
         result = planned.cost(derivative=derivative)
         return replace(result, sizes=named_sizes(queries, names)) if names else result
-    paths = _named_paths(planned.assembled.graph, split(queries)[1], names) if names else None
+    paths = (
+        _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
+        if names
+        else None
+    )
     result = planned.cost(paths=paths, derivative=derivative)
     return (
-        _batch_cost(result, queries.shape, queries.structure.backend)
+        _batch_cost(result, queries.shape, queries.layout.backend)
         if isinstance(queries, Batch)
         else result
     )

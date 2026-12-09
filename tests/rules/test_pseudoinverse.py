@@ -151,7 +151,7 @@ def test_joint_planning_shares_svd_and_keeps_cutoff_global():
     x = jnp.ones(3)
     queries = pinv(a, rtol=1 / 3) @ b, stx.lstsq(a, b, rtol=1 / 3), null_space(a, rtol=1 / 3) @ x
     plan = stx.plan(queries)
-    assert sum(step.op == "svd" for step in plan.program.body) == 1
+    assert sum(step.op == "svd" for step in plan._program.body) == 1
     inverse, fit, projection = plan(queries, return_result=True)
     assert inverse.ok and fit.ok and projection.ok
     np.testing.assert_allclose(inverse.value, fit.value, atol=1e-15)

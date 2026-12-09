@@ -180,7 +180,7 @@ def test_kron_inverse_contractions(backend, structure, complex_data, axis):
         plan = stx.plan(query, limits=limits)
         result = plan(query, return_result=True)
         assert np.all(host(result.ok))
-        assert column_loops(plan.program) == 0
+        assert column_loops(plan._program) == 0
         np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
 
 

@@ -16,8 +16,8 @@ again, so there is nothing to replay and no state outside the program.
 """
 
 from .program import Instruction, Output, Program, Region, Value
-from .run import run
-from .trace import Builder, ask, check, guard, hold, measure, norm_witness, verify
+from .runtime import run
+from .trace import Builder, ask, guard, hold, measure, norm_witness, require, verify_promise
 
 __all__ = [
     "Builder",
@@ -27,11 +27,11 @@ __all__ = [
     "Region",
     "Value",
     "ask",
-    "check",
+    "require",
     "guard",
     "hold",
     "measure",
     "norm_witness",
     "run",
-    "verify",
+    "verify_promise",
 ]

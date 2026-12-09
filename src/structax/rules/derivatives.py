@@ -32,7 +32,7 @@ from typing import Any
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
     Applied,
@@ -44,13 +44,13 @@ from ..operators import (
     FunctionVariation,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     MatrixFunction,
     NullSpace,
     Operator,
     Orthonormal,
     Product,
     Pseudoinverse,
-    Stack,
     Sum,
     Zero,
     diag,
@@ -99,14 +99,14 @@ def has_nested_action(a):
 def needs_composed_variation(a):
     """Whether a query's coefficient contains an inverse or matrix function."""
     while isinstance(a, Factored):
-        a = a.original
+        a = a.operator
     return has_nested_action(a.operand if isinstance(a, Inverse) else a)
 
 
 def operator_variation(fixed, varied, rhs):
     """An action with the derivative of A(x) b at fixed A and b."""
     while isinstance(fixed, Factored):
-        fixed = fixed.original
+        fixed = fixed.operator
     if isinstance(varied, Inverse):
         if fixed is None:
             raise Unsupported("nested inverse differentiation needs the saved coefficient forms")
@@ -169,7 +169,7 @@ def _spectral_inverse_variation(fixed, varied, rhs):
     if varied.rtol is not None:
         raise Unsupported("nested truncated pseudoinverse derivatives need a spectral cutoff rule")
     a, da = fixed.operand, varied.operand
-    form = a.form if isinstance(a, Factored) else a
+    form = a.factorization if isinstance(a, Factored) else a
     checks = differentials.pseudoinverse_rank_checks(form) if fixed.rank is None else ()
     p = Pseudoinverse(a, rank=fixed.rank)
 
@@ -220,10 +220,10 @@ def _normal_chain(form, functions, *, original=None):
         scale = kernels.max(kernels.where(finite, kernels.abs(entries), 0))
         error = kernels.abs(entries - entries.conj().T)
         matches = error <= tolerance(original.shape[0], entries.dtype) * scale
-        status = verify(
+        status = verify_promise(
             hermitian, original, kernels.all(kernels.where(finite & finite.T, matches, True))
         )
-        values = guard(values, status, check(kernels.all(finite)))
+        values = guard(values, status, require(kernels.all(finite)))
     stages = []
     for fn in functions:
         mapped = ask(Diag(operator=fn(diag(values))))
@@ -256,11 +256,11 @@ def normal_function_chain(query: Query, forms: Any) -> Array:
         coordinates = _apply(basis.H, query.vector, columns=True)
         result = _apply(basis, diag(values).matvec(coordinates), columns=True)
         finite = kernels.all(kernels.isfinite(result), axis=0)
-        status = check(finite, per_column=query.vector.ndim == 2)
+        status = require(finite, per_column=query.vector.ndim == 2)
     else:
         _, values, _ = _normal_chain(forms[0], functions[:-1], original=base)
         result = ask(Trace(operator=functions[-1](diag(values))))
-        status = check(kernels.isfinite(result))
+        status = require(kernels.isfinite(result))
     return as_original(guard(result, status), query.result(frozenset())[1])
 
 
@@ -292,7 +292,7 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
         diagonal = ask(Diag(operator=basis.H @ rest @ basis))
     result = kernels.sum(values * diagonal)
     return as_original(
-        guard(result, check(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
+        guard(result, require(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
     )
 
 
@@ -315,7 +315,7 @@ def _frechet_row(base, variable, basis, column, stages, i, differences_of):
             fn, before, after, kernels.gather(before, i), kernels.gather(after, i)
         )
     return guard(
-        differences * kernels.conj(projected), check(kernels.all(kernels.isfinite(differences)))
+        differences * kernels.conj(projected), require(kernels.all(kernels.isfinite(differences)))
     )
 
 
@@ -392,7 +392,7 @@ def jacobi_variation(query, varied):
     """Contract K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     fixed = query.operator
     while isinstance(fixed, Factored):
-        fixed = fixed.original
+        fixed = fixed.operator
     if (
         query.method is None
         and isinstance(fixed, BlockDiagonal)
@@ -402,23 +402,26 @@ def jacobi_variation(query, varied):
             jacobi_variation(replace(query, operator=a), da)
             for a, da in zip(fixed.blocks, varied.blocks, strict=True)
         )
-    if query.method is None and isinstance(varied, Stack):
+    if query.method is None and isinstance(varied, MappedDirectSum):
         factors = fixed.factors if isinstance(fixed, Product) else (fixed,)
-        if all(isinstance(p, Stack) and p.count == varied.count for p in factors):
+        if all(
+            isinstance(p, MappedDirectSum) and p.num_blocks == varied.num_blocks for p in factors
+        ):
             arrays = tuple(value for part in factors for value in part.arrays())
 
             def block_change(*parts):
                 blocks, offset = [], 0
                 for factor in factors:
                     end = offset + len(factor.arrays())
-                    blocks.append(factor.block(parts[offset:end]))
+                    blocks.append(factor.bind_block(parts[offset:end]))
                     offset = end
                 return jacobi_variation(
-                    replace(query, operator=reduce(matmul, blocks)), varied.block(parts[offset:])
+                    replace(query, operator=reduce(matmul, blocks)),
+                    varied.bind_block(parts[offset:]),
                 )
 
             return kernels.sum(
-                kernels.map(block_change, (*arrays, *varied.arrays()), count=varied.count)
+                kernels.map(block_change, (*arrays, *varied.arrays()), count=varied.num_blocks)
             )
     if (
         query.method is None
@@ -476,7 +479,9 @@ def fixed_solve_operator(a):
     """
     if isinstance(a, Factored):
         return replace(
-            a, original=fixed_solve_operator(a.original), form=fixed_solve_operator(a.form)
+            a,
+            operator=fixed_solve_operator(a.operator),
+            factorization=fixed_solve_operator(a.factorization),
         )
     if not isinstance(a, Block) or len(a.rows) != 2 or len(a.rows[0]) != 2:
         return a
@@ -488,7 +493,7 @@ def fixed_solve_operator(a):
     ):
         return a
     values = ask(Diag(operator=first))
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     pivot = Factored(first, first, valid, properties=frozenset({invertible}))
     return replace(a, rows=((pivot, upper), (lower, last)))
 
@@ -989,7 +994,7 @@ def null_space_pullback(query: Apply, value: Array, cotangent: Array) -> Pullbac
 
 def _spectral_inverse_pullback(query, cotangent):
     a = query.operator
-    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
+    form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
     checks = differentials.pseudoinverse_rank_checks(form) if a.rank is None else ()
 
     def scalar(operator):

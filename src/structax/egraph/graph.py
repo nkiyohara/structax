@@ -5,34 +5,116 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
+from enum import StrEnum, auto
 from functools import cached_property
 from math import prod
 from numbers import Number
 
-from ..algebra import Axis, Factor, OpenHypergraph, Signature, Space, Spider
-from ..algebra.spokes import Spokes
+from .. import properties as props
+from ..algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
+from ..algebra.star import StarIncidence
 from ..algebra.topology import boundary_order, connectivity
 from ..fields import array_leaves
 from ..operators import operators_in
 from .properties import (
-    ClassFacts,
-    atom_facts,
+    EClassFacts,
     block_facts,
     function_facts,
     inverse_facts,
-    merge,
+    leaf_facts,
+    merge_facts,
     sum_facts,
 )
 
 
+class LeafKind(StrEnum):
+    IDENTITY = auto()
+    ZERO = auto()
+    DENSE = auto()
+    DIAGONAL = auto()
+    ORTHONORMAL = auto()
+    TRIANGULAR = auto()
+    BANDED = auto()
+    CIRCULANT = auto()
+    FOURIER = auto()
+    FOURIER_ADJOINT = auto()
+    KEY = auto()
+    STATUS = auto()
+    AXIS_ORDER = auto()
+    SCALAR = auto()
+    CIRCULANT_COLUMN = auto()
+    SELECTION = auto()
+    SEMISEPARABLETRIANGULAR = auto()
+    OPERATOR = auto()
+
+
+class Op(StrEnum):
+    RESHAPE = auto()
+    SCALE = auto()
+    REAL = auto()
+    IMAG = auto()
+    PRODUCT = auto()
+    KRONECKER = auto()
+    PERMUTED_KRONECKER = auto()
+    BASIS_CONGRUENCE = auto()
+    FOURIER_DIAGONALIZATION = auto()
+    FOURIER_SPECTRUM = auto()
+    TUCKER = auto()
+    CAPACITANCE = auto()
+    WOODBURY = auto()
+    SOLVE_COLUMNS = auto()
+    QUADRATIC_FORM = auto()
+    SAMPLE_UPDATE = auto()
+    CHECKED_IDENTITY = auto()
+    INVERSE_DIAGONAL = auto()
+    EIGENVALUE_PRODUCTS = auto()
+    KRONECKER_LOGDET = auto()
+    KRONECKER_SLOGDET = auto()
+    LOGDET_LEMMA = auto()
+    SLOGDET_LEMMA = auto()
+    WIRE_NORMAL = auto()
+    WIRE_NORM = auto()
+    WIRE_TRACE = auto()
+    WIRE_VARIANCE = auto()
+    WITH_STATUS = auto()
+
+
+class Factorization(StrEnum):
+    LU = auto()
+    CHOLESKY = auto()
+    QR = auto()
+    EIGH = auto()
+    SCHUR = auto()
+    SYLVESTER_SCHUR = auto()
+    SHIFTED_KRONECKER_SCHUR = auto()
+
+
+class QueryKind(StrEnum):
+    APPLY = auto()
+    SOLVE = auto()
+    CONTRACT = auto()
+    SAMPLE = auto()
+    SLOGDET = auto()
+    LOGDET = auto()
+    LOGABSDET = auto()
+    TRACE = auto()
+    DIAGONAL = auto()
+    OFFSET_DIAGONAL = auto()
+    DENSE_ENTRIES = auto()
+    EIGENVALUES = auto()
+    SINGULAR_VALUES = auto()
+    FROBENIUS_NORM = auto()
+
+
 @dataclass(frozen=True)
-class AtomNode:
+class LeafNode:
     signature: Signature
-    kind: str
+    kind: LeafKind
     key: Hashable
     meta: tuple = ()
 
     def __post_init__(self):
+        object.__setattr__(self, "kind", LeafKind(self.kind))
         attrs = self.meta.items() if isinstance(self.meta, Mapping) else self.meta
         object.__setattr__(self, "meta", tuple(sorted(attrs)))
 
@@ -43,89 +125,80 @@ class _Ports:
 
 
 @dataclass(frozen=True)
-class HypergraphNode:
+class NetworkNode:
     """A contraction of child maps. Incidences use each child's stored axis order.
 
-    topology_key contains (scalar coefficient, ordered factor ports, conjugation bits).
     Weighted wires carry (storage key, conjugation bit), or None.
     """
 
     signature: Signature
-    topology_key: tuple
-    child_eclasses: tuple[int, ...]
+    coefficient: Number
+    ports: tuple[tuple[int, ...], ...]
+    conjugated: tuple[bool, ...]
+    children: tuple[int, ...]
     wire_axes: tuple[Axis, ...]
     wire_weights: tuple
-    cod_ports: tuple[int, ...]
-    dom_ports: tuple[int, ...]
-
-    @property
-    def scalar(self):
-        return self.topology_key[0]
-
-    @property
-    def ports(self):
-        return self.topology_key[1]
-
-    @property
-    def conjugated(self):
-        return self.topology_key[2]
+    output_ports: tuple[int, ...]
+    input_ports: tuple[int, ...]
 
     @cached_property
     def connectivity(self):
         return connectivity(self)
 
     @cached_property
-    def factors(self):
+    def nodes(self):
         return tuple(map(_Ports, self.ports))
 
     @cached_property
     def wires(self):
-        return tuple(map(Spider, self.wire_axes))
+        return tuple(map(Wire, self.wire_axes))
 
     @cached_property
-    def permutation_axes(self):
-        if not self.ports and self.scalar == 1 and not any(self.wire_weights):
-            return boundary_order(self.cod_ports, self.dom_ports)
+    def as_axis_permutation(self):
+        if not self.ports and self.coefficient == 1 and not any(self.wire_weights):
+            return boundary_order(self.output_ports, self.input_ports)
         return None
 
     @cached_property
-    def spokes(self):
-        if self.scalar == 1:
-            layout = Spokes.match(self.ports, self.cod_ports, self.dom_ports)
-            if layout and all(i == layout.center or not w for i, w in enumerate(self.wire_weights)):
+    def star_incidence(self):
+        if self.coefficient == 1:
+            layout = StarIncidence.match(self.ports, self.output_ports, self.input_ports)
+            if layout and all(
+                i == layout.rank_wire or not w for i, w in enumerate(self.wire_weights)
+            ):
                 return layout
         return None
 
     def cut_sides(self):
         """Only bonds separating *all* row ports from *all* column ports bound matrix rank."""
-        if len(self.connectivity.components) != 1 or not self.cod_ports or not self.dom_ports:
+        if len(self.connectivity.components) != 1 or not self.output_ports or not self.input_ports:
             return
         for bond in self.connectivity.bonds:
             for left, right in (bond.sides, bond.sides[::-1]):
                 wires = {w for i in left for w in self.ports[i]}
-                if wires.issuperset(self.cod_ports) and wires.isdisjoint(self.dom_ports):
+                if wires.issuperset(self.output_ports) and wires.isdisjoint(self.input_ports):
                     yield bond, left, right
                     break
 
     def chain(self, signatures):
         """Recover an ordinary matrix chain, excluding traces, weights and copy tensors."""
-        if self.scalar != 1 or any(self.wire_weights) or not self.ports:
+        if self.coefficient != 1 or any(self.wire_weights) or not self.ports:
             return ()
-        degrees = Counter(self.cod_ports + self.dom_ports + sum(self.ports, ()))
+        degrees = Counter(self.output_ports + self.input_ports + sum(self.ports, ()))
         if any(n != 2 for n in degrees.values()):
             return ()
-        end = self.cod_ports
+        end = self.output_ports
         order = []
         for _ in self.ports:
             for i, (s, p) in enumerate(zip(signatures, self.ports, strict=True)):
-                if i in order or p[: len(s.cod)] != end:
+                if i in order or p[: len(s.outputs)] != end:
                     continue
                 order.append(i)
-                end = p[len(s.cod) :]
+                end = p[len(s.outputs) :]
                 break
             else:
                 return ()
-        return tuple(order) if end == self.dom_ports else ()
+        return tuple(order) if end == self.input_ports else ()
 
 
 @dataclass(frozen=True)
@@ -155,52 +228,62 @@ class FunctionNode:
 
 
 @dataclass(frozen=True)
-class FactoredNode:
-    """A structured value or reusable decomposition of its operand(s).
-
-    basis(Q,A) and fft_diag(Q,A) denote Q A Q*, kron_parts denotes the ordered
-    tensor product. lu(A), cholesky(A), schur(A) store reusable decompositions.
-    woodbury(D,X,C,V) represents the inverse action z - X solve(C,V z), z=solve(D,y).
-    """
-
+class OperationNode:
     signature: Signature
-    form: str
+    op: Op
     parts: tuple[int, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "op", Op(self.op))
+
+
+@dataclass(frozen=True)
+class FactorizationNode:
+    signature: Signature
+    method: Factorization
+    parts: tuple[int, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "method", Factorization(self.method))
 
 
 @dataclass(frozen=True)
 class QueryNode:
-    kind: str
+    kind: QueryKind
     operands: tuple[int, ...]
     method: str | None = None
     parameter: int | None = None
 
+    def __post_init__(self):
+        object.__setattr__(self, "kind", QueryKind(self.kind))
+
 
 ENode = (
-    AtomNode
-    | HypergraphNode
+    LeafNode
+    | NetworkNode
     | SumNode
     | DirectSumNode
     | InverseNode
     | FunctionNode
-    | FactoredNode
+    | FactorizationNode
+    | OperationNode
     | QueryNode
 )
 
 
 def children(node):
     match node:
-        case AtomNode():
+        case LeafNode():
             return ()
-        case HypergraphNode():
-            return node.child_eclasses
+        case NetworkNode():
+            return node.children
         case SumNode():
             return tuple(i for _, i in node.terms)
         case DirectSumNode():
             return node.blocks
         case InverseNode() | FunctionNode():
             return (node.operand,)
-        case FactoredNode():
+        case OperationNode() | FactorizationNode():
             return node.parts
         case QueryNode():
             return node.operands
@@ -210,64 +293,66 @@ def children(node):
 def _check_factorization(node, sigs):
     """Check matrix cuts for forms whose parts are themselves linear maps."""
     s = node.signature
-    match node.form:
+    match node.method if isinstance(node, FactorizationNode) else node.op:
         case "with_status":
             valid = len(sigs) >= 2 and s == sigs[0] and all(sig == Signature() for sig in sigs[1:])
         case "reshape":
-            valid = len(sigs) == 1 and (sigs[0].cod.size, sigs[0].dom.size) == (
-                s.cod.size,
-                s.dom.size,
+            valid = len(sigs) == 1 and (sigs[0].outputs.size, sigs[0].inputs.size) == (
+                s.outputs.size,
+                s.inputs.size,
             )
         case "scale":
             valid = sigs == [Signature(), s]
         case "real" | "imag":
             valid = sigs == [s]
-        case "quadratic":
-            valid = len(sigs) == 2 and sigs[0] == sigs[1] and s == Signature(dom=sigs[0].dom)
+        case "quadratic_form":
+            valid = len(sigs) == 2 and sigs[0] == sigs[1] and s == Signature(inputs=sigs[0].inputs)
         case "sample_update":
             valid = len(sigs) in (3, 4) and (
-                sigs[0].dom == sigs[0].cod == s.cod == sigs[1].cod == sigs[2].dom
-                and sigs[1].dom == sigs[2].cod
+                sigs[0].inputs == sigs[0].outputs == s.outputs == sigs[1].outputs == sigs[2].inputs
+                and sigs[1].inputs == sigs[2].outputs
             )
         case "lu" | "cholesky" | "qr" | "eigh" | "schur":
-            valid = sigs == [s] and (node.form == "qr" or s.dom == s.cod)
-        case "basis" | "fft_diag":
+            valid = sigs == [s] and (node.method == "qr" or s.inputs == s.outputs)
+        case "basis_congruence" | "fourier_diagonalization":
             valid = (
                 len(sigs) == 2
-                and s.dom == s.cod == sigs[0].cod
-                and sigs[0].dom == sigs[1].cod == sigs[1].dom
+                and s.inputs == s.outputs == sigs[0].outputs
+                and sigs[0].inputs == sigs[1].outputs == sigs[1].inputs
             )
-        case "kron_parts":
+        case "kronecker":
             valid = (
-                Space(tuple(a for sg in sigs for a in sg.dom.axes)) == s.dom
-                and Space(tuple(a for sg in sigs for a in sg.cod.axes)) == s.cod
+                TensorSpace(tuple(a for sg in sigs for a in sg.inputs.axes)) == s.inputs
+                and TensorSpace(tuple(a for sg in sigs for a in sg.outputs.axes)) == s.outputs
             )
         case "product":
             valid = (
                 bool(sigs)
-                and sigs[0].cod == s.cod
-                and sigs[-1].dom == s.dom
-                and all(a.dom == b.cod for a, b in zip(sigs, sigs[1:]))
+                and sigs[0].outputs == s.outputs
+                and sigs[-1].inputs == s.inputs
+                and all(a.inputs == b.outputs for a, b in zip(sigs, sigs[1:]))
             )
         case "solve_columns":
-            valid = len(sigs) == 2 and s == sigs[1] and s.cod == sigs[0].cod == sigs[0].dom
+            valid = (
+                len(sigs) == 2 and s == sigs[1] and s.outputs == sigs[0].outputs == sigs[0].inputs
+            )
         case "capacitance":
             valid = (
                 len(sigs) == 2
-                and s.cod == s.dom == sigs[0].cod == sigs[1].dom
-                and sigs[0].dom == sigs[1].cod
+                and s.outputs == s.inputs == sigs[0].outputs == sigs[1].inputs
+                and sigs[0].inputs == sigs[1].outputs
             )
         case "woodbury":
             valid = (
                 len(sigs) == 4
                 and sigs[0] == s
-                and s.dom == s.cod == sigs[1].cod == sigs[3].dom
-                and sigs[1].dom == sigs[2].dom == sigs[2].cod == sigs[3].cod
+                and s.inputs == s.outputs == sigs[1].outputs == sigs[3].inputs
+                and sigs[1].inputs == sigs[2].inputs == sigs[2].outputs == sigs[3].outputs
             )
         case _:
             return
     if not valid:
-        raise ValueError(f"incompatible {node.form} factor signatures")
+        raise ValueError(f"incompatible signatures for {node}")
 
 
 @dataclass
@@ -275,7 +360,7 @@ class EClass:
     id: int
     signature: Signature
     nodes: set[ENode]
-    facts: ClassFacts = field(default_factory=ClassFacts)
+    facts: EClassFacts = field(default_factory=EClassFacts)
 
 
 @dataclass(frozen=True)
@@ -300,12 +385,26 @@ class EGraph:
         self.storage_key = storage_key
         self.classes: dict[int, EClass] = {}
         self._parent: list[int] = []
+        self.promise_sources = {}
+        self.provenance = {}
+        self.rewrite_requirements = {}
+        self.active_requirements = set()
+        self.active_rewrite = None
         self._intern: dict[ENode, int] = {}
         self.storage = {}
         self._slots = {}
         self._layouts = {}
         self.node_limit = None
         self.revision = 0
+
+    def has_property(self, i, prop):
+        """Record the property witness used to justify an active network rewrite."""
+        root = self.find(i)
+        if prop not in self[root].facts.properties:
+            return False
+        if self.active_rewrite is not None:
+            self.active_requirements.add((root, prop))
+        return True
 
     def find(self, i):
         if not 0 <= i < len(self._parent):
@@ -331,21 +430,32 @@ class EGraph:
         if node in self._layouts:
             return self._layouts[node]
 
+        result = self.incidence_node(self.incidence_network(node))
+        self._layouts[node] = self._layouts[result] = result
+        return result
+
+    def incidence_node(self, network):
+        return _network_node(network, tuple(n.value.key for n in network.nodes), lambda w: w.key)
+
+    def incidence_network(self, node):
+        """Use e-class IDs as shape-only storage to compare subnetworks."""
+
         def slot(key, shape):
             return self._slots.setdefault((key, shape), _Slot(key, shape))
 
         factors = []
-        for i, p, conj in zip(node.child_eclasses, node.ports, node.conjugated, strict=True):
+        for i, p, conj in zip(node.children, node.ports, node.conjugated, strict=True):
             sig = self[i].signature
-            factors.append(Factor(slot(i, sig.cod.shape + sig.dom.shape), sig, p, conjugated=conj))
+            factors.append(
+                TensorNode(slot(i, sig.outputs.shape + sig.inputs.shape), sig, p, conjugated=conj)
+            )
         wires = tuple(
-            Spider(a) if w is None else Spider(a, slot(w[0], (a.size,)), w[1])
+            Wire(a) if w is None else Wire(a, slot(w[0], (a.size,)), w[1])
             for a, w in zip(node.wire_axes, node.wire_weights, strict=True)
         )
-        h = OpenHypergraph(tuple(factors), wires, node.cod_ports, node.dom_ports, node.scalar)
-        result = _network_node(h, tuple(f.value.key for f in h.factors), lambda w: w.key)
-        self._layouts[node] = self._layouts[result] = result
-        return result
+        return TensorNetwork(
+            tuple(factors), wires, node.output_ports, node.input_ports, node.coefficient
+        )
 
     def _canonical(self, node, ids=None):
         if ids is None:
@@ -356,13 +466,13 @@ class EGraph:
                 for (weight, _), i in zip(node.terms, ids, strict=True):
                     terms[i] += weight
                 return replace(node, terms=tuple((w, i) for i, w in sorted(terms.items()) if w))
-            case HypergraphNode():
-                return self._layout(replace(node, child_eclasses=ids))
+            case NetworkNode():
+                return self._layout(replace(node, children=ids))
             case InverseNode() | FunctionNode():
                 return replace(node, operand=ids[0])
             case DirectSumNode():
                 return replace(node, blocks=ids)
-            case FactoredNode():
+            case OperationNode() | FactorizationNode():
                 return replace(node, parts=ids)
             case QueryNode():
                 return replace(node, operands=ids)
@@ -405,46 +515,54 @@ class EGraph:
     def _signature(self, node):
         sigs = [self[i].signature for i in children(node)]
         match node:
-            case AtomNode():
+            case LeafNode():
                 s = node.signature
-                facts = atom_facts(s, node.kind, node.meta)
-                if (facts.hermitian or facts.symmetric or facts.identity) and s.cod != s.dom:
+                facts = leaf_facts(s, node.kind, node.meta)
+                if (facts.hermitian or facts.symmetric or facts.identity) and s.outputs != s.inputs:
                     raise ValueError("self-adjoint or identity atom requires an endomorphism")
-                if facts.unitary and s.cod.size != s.dom.size:
+                if facts.unitary and s.outputs.size != s.inputs.size:
                     raise ValueError("unitary atom requires equal dimensions")
-                if facts.isometry and s.cod.size < s.dom.size:
+                if facts.isometry and s.outputs.size < s.inputs.size:
                     raise ValueError("an isometry needs at least as many rows as columns")
             case QueryNode(kind=k):
                 if not sigs or (k not in ("apply", "solve", "sample") and len(sigs) != 1):
                     raise ValueError(f"invalid number of operands for {k}")
                 op = sigs[0]
                 if k in ("apply", "solve"):
-                    if len(sigs) != 2 or sigs[1].cod != (op.dom if k == "apply" else op.cod):
+                    if len(sigs) != 2 or sigs[1].outputs != (
+                        op.inputs if k == "apply" else op.outputs
+                    ):
                         raise ValueError(f"{k} requires a matching right-hand side")
-                    if k == "solve" and op.dom != op.cod:
+                    if k == "solve" and op.inputs != op.outputs:
                         raise ValueError("solve requires an endomorphism")
-                    return Signature(sigs[1].dom, op.cod if k == "apply" else op.dom)
+                    return Signature(
+                        inputs=sigs[1].inputs, outputs=op.outputs if k == "apply" else op.inputs
+                    )
                 if k == "contract":
                     return op
                 if k == "sample":
-                    if len(sigs) > 2 or op.dom != op.cod:
+                    if len(sigs) > 2 or op.inputs != op.outputs:
                         raise ValueError("sample requires a square covariance and an optional key")
                     return Signature(
-                        Space((Axis(node.parameter),)) if node.parameter is not None else Space(),
-                        op.cod,
+                        inputs=TensorSpace((Axis(node.parameter),))
+                        if node.parameter is not None
+                        else TensorSpace(),
+                        outputs=op.outputs,
                     )
                 if k == "offset_diagonal":
                     offset = node.parameter
-                    length = min(op.cod.size - max(0, -offset), op.dom.size - max(0, offset))
-                    return Signature(cod=Space((Axis(max(length, 0)),)))
-                if op.dom != op.cod:
+                    length = min(op.outputs.size - max(0, -offset), op.inputs.size - max(0, offset))
+                    return Signature(outputs=TensorSpace((Axis(max(length, 0)),)))
+                if k == QueryKind.FROBENIUS_NORM:
+                    return Signature()
+                if op.inputs != op.outputs:
                     raise ValueError(f"{k} requires an endomorphism")
                 if k in ("trace", "logdet"):
                     return Signature()
                 if k == "slogdet":
-                    return Signature(cod=Space((Axis(2),)))
-                if k in ("eigvals", "diagonal"):
-                    return Signature(cod=op.cod)
+                    return Signature(outputs=TensorSpace((Axis(2),)))
+                if k in ("eigenvalues", "diagonal"):
+                    return Signature(outputs=op.outputs)
                 raise ValueError(f"unknown query {k}")
             case SumNode():
                 if any(not isinstance(w, Number) for w, _ in node.terms):
@@ -452,17 +570,17 @@ class EGraph:
                 if any(s != node.signature for s in sigs):
                     raise ValueError("sum signatures differ")
             case InverseNode() | FunctionNode():
-                if sigs[0] != node.signature or sigs[0].dom != sigs[0].cod:
+                if sigs[0] != node.signature or sigs[0].inputs != sigs[0].outputs:
                     raise ValueError("matrix functions and inverses require an endomorphism")
-            case FactoredNode():
+            case OperationNode() | FactorizationNode():
                 _check_factorization(node, sigs)
             case DirectSumNode():
-                if (sum(s.cod.size for s in sigs), sum(s.dom.size for s in sigs)) != (
-                    node.signature.cod.size,
-                    node.signature.dom.size,
+                if (sum(s.outputs.size for s in sigs), sum(s.inputs.size for s in sigs)) != (
+                    node.signature.outputs.size,
+                    node.signature.inputs.size,
                 ):
                     raise ValueError("direct sum dimensions differ")
-            case HypergraphNode():
+            case NetworkNode():
                 if (
                     len(node.ports) != len(sigs)
                     or len(node.conjugated) != len(sigs)
@@ -471,7 +589,7 @@ class EGraph:
                     raise ValueError("incidence table arity mismatch")
                 for sig, ports in zip(
                     (*sigs, node.signature),
-                    (*node.ports, node.cod_ports + node.dom_ports),
+                    (*node.ports, node.output_ports + node.input_ports),
                     strict=True,
                 ):
                     if (
@@ -492,14 +610,14 @@ class EGraph:
                 (
                     n
                     for n in self[i].nodes
-                    if isinstance(n, FactoredNode) and n.form == "with_status"
+                    if isinstance(n, OperationNode) and n.op == "with_status"
                 ),
                 None,
             )
             inputs.append(i if wrapped is None else wrapped.parts[0])
             if wrapped is not None:
                 statuses.update(wrapped.parts[1:])
-        if isinstance(node, FactoredNode) and node.form == "with_status":
+        if isinstance(node, OperationNode) and node.op == "with_status":
             root, *codes = inputs
             statuses.update(codes)
         elif statuses:
@@ -507,7 +625,7 @@ class EGraph:
         else:
             return self._add(node, signature)
         return self._add(
-            FactoredNode(signature, "with_status", (root, *sorted(statuses))), signature
+            OperationNode(signature, Op.WITH_STATUS, (root, *sorted(statuses))), signature
         )
 
     def _add(self, node, signature):
@@ -524,6 +642,9 @@ class EGraph:
         self._parent.append(i)
         self.classes[i] = EClass(i, signature, {node}, self._facts(node))
         self._intern[node] = i
+        if self.active_rewrite is not None:
+            self.provenance[node] = (*self.active_rewrite, node)
+            self.rewrite_requirements[node] = frozenset(self.active_requirements)
         self.revision += 1
         return i
 
@@ -533,7 +654,7 @@ class EGraph:
             return a
         if self[a].signature != self[b].signature:
             raise ValueError("cannot union unlike signatures")
-        self[a].facts = merge(self[a].facts, self[b].facts)
+        self[a].facts = merge_facts(self[a].facts, self[b].facts)
         self[a].nodes.update(self[b].nodes)
         self._parent[b] = a
         del self.classes[b]
@@ -550,10 +671,18 @@ class EGraph:
             for i in self.classes:
                 expand(i)
             for i, cls in self.classes.items():
-                cls.nodes = {
-                    self._canonical(self._flatten(n, expand) if isinstance(n, SumNode) else n)
-                    for n in cls.nodes
-                }
+                nodes = set()
+                for node in cls.nodes:
+                    result = self._canonical(
+                        self._flatten(node, expand) if isinstance(node, SumNode) else node
+                    )
+                    if node in self.provenance:
+                        self.provenance.setdefault(result, self.provenance[node])
+                        self.rewrite_requirements.setdefault(
+                            result, self.rewrite_requirements[node]
+                        )
+                    nodes.add(result)
+                cls.nodes = nodes
                 for n in cls.nodes:
                     if n in table:
                         collisions.append((i, table[n]))
@@ -561,7 +690,7 @@ class EGraph:
                     if isinstance(n, SumNode) and len(n.terms) == 1 and n.terms[0][0] == 1:
                         if self.find(n.terms[0][1]) != i:
                             collisions.append((i, n.terms[0][1]))
-                    facts = merge(cls.facts, self._facts(n))
+                    facts = merge_facts(cls.facts, self._facts(n))
                     changed |= facts != cls.facts
                     cls.facts = facts
             self._intern = table
@@ -574,14 +703,14 @@ class EGraph:
         ids = children(node)
         fs = [self[i].facts for i in ids]
         match node:
-            case AtomNode():
-                return atom_facts(node.signature, node.kind, node.meta)
+            case LeafNode():
+                return leaf_facts(node.signature, node.kind, node.meta)
             case DirectSumNode():
                 facts = block_facts(fs)
                 if (
-                    len(node.signature.cod) == len(node.signature.dom) == 1
+                    len(node.signature.outputs) == len(node.signature.inputs) == 1
                     and fs
-                    and all(self[j].signature.cod == self[j].signature.dom for j in ids)
+                    and all(self[j].signature.outputs == self[j].signature.inputs for j in ids)
                 ):
                     bands = [f.bandwidth for f in fs]
                     return replace(
@@ -598,48 +727,56 @@ class EGraph:
                 return function_facts(node.name, fs[0])
             case SumNode():
                 return sum_facts([(w, self[i].facts) for w, i in node.terms])
-            case FactoredNode(form="kron_parts"):
+            case OperationNode(op="kronecker"):
                 diagonal = set()
                 offset = 0
                 for i, f in zip(ids, fs, strict=True):
                     diagonal.update(offset + a for a in f.diagonal_axes)
-                    offset += len(self[i].signature.cod)
+                    offset += len(self[i].signature.outputs)
                 return replace(block_facts(fs, tensor=True), diagonal_axes=frozenset(diagonal))
-            case FactoredNode(form="reshape"):
+            case OperationNode(op="reshape"):
                 # Flattened matrix properties survive a row-major change of coordinates.
-                diagonal = fs[0].bandwidth == (0, 0) and node.signature.cod == node.signature.dom
+                diagonal = (
+                    fs[0].bandwidth == (0, 0) and node.signature.outputs == node.signature.inputs
+                )
                 return replace(
                     fs[0],
-                    diagonal_axes=frozenset(range(len(node.signature.cod)))
+                    diagonal_axes=frozenset(range(len(node.signature.outputs)))
                     if diagonal
                     else frozenset(),
                     triangular_axis=None,
                 )
-            case FactoredNode(form="with_status"):
+            case OperationNode(op="with_status"):
                 return fs[0]
-            case FactoredNode(form="checked_identity"):
-                return ClassFacts(identity=True)
-            case FactoredNode(form="product"):
+            case OperationNode(op="checked_identity"):
+                return EClassFacts(identity=True)
+            case OperationNode(op="product"):
                 return _product_facts(fs)
-            case FactoredNode(form="spider_normal"):
-                return ClassFacts(positive_semidefinite=True)
-            case FactoredNode(form="woodbury"):
-                return ClassFacts(invertible=True)
-            case FactoredNode(form="fourier_spectrum"):
-                return atom_facts(node.signature, "diagonal", ())
-            case FactoredNode(form="basis" | "fft_diag"):
+            case OperationNode(op="wire_normal"):
+                return EClassFacts(properties=frozenset({props.positive_semidefinite}))
+            case OperationNode(op="woodbury"):
+                return EClassFacts(properties=frozenset({props.invertible}))
+            case OperationNode(op="fourier_spectrum"):
+                return leaf_facts(node.signature, "diagonal", ())
+            case OperationNode(op="basis_congruence" | "fourier_diagonalization"):
                 q, f = fs
-                return ClassFacts(
-                    hermitian=f.hermitian,
-                    positive_semidefinite=f.positive_semidefinite,
-                    positive_definite=q.unitary and f.positive_definite,
+                return EClassFacts(
+                    properties=frozenset(
+                        ({props.hermitian} if f.hermitian else set())
+                        | ({props.positive_semidefinite} if f.positive_semidefinite else set())
+                        | (
+                            {props.positive_definite}
+                            if q.unitary and f.positive_definite
+                            else set()
+                        )
+                    ),
                     rank_bound=f.rank_bound,
                 )
-            case FactoredNode(form="cholesky" | "lu" | "schur" | "qr" | "eigh"):
+            case FactorizationNode(method="cholesky" | "lu" | "schur" | "qr" | "eigh"):
                 return fs[0]
-            case HypergraphNode():
+            case NetworkNode():
                 return _network_facts(node, fs, [self[i].signature for i in ids])
-        return ClassFacts()
+        return EClassFacts()
 
     def bind(self, value):
         key = self.storage_key(value)
@@ -648,44 +785,44 @@ class EGraph:
 
 
 def _network_facts(h, facts, signatures):
-    if h.scalar == 0 or any(f.zero for f in facts):
-        return ClassFacts(zero=True)
-    diagonal = frozenset(i for i, (a, b) in enumerate(zip(h.cod_ports, h.dom_ports)) if a == b)
+    if h.coefficient == 0 or any(f.zero for f in facts):
+        return EClassFacts(zero=True)
+    diagonal = frozenset(i for i, (a, b) in enumerate(zip(h.output_ports, h.input_ports)) if a == b)
     identity = (
         not facts
         and not any(h.wire_weights)
-        and h.scalar == 1
-        and h.cod_ports == h.dom_ports
-        and len(set(h.cod_ports)) == len(h.cod_ports)
+        and h.coefficient == 1
+        and h.output_ports == h.input_ports
+        and len(set(h.output_ports)) == len(h.output_ports)
     )
     ranks = [bond.space.size for bond, _, _ in h.cut_sides()]
-    result = ClassFacts(
+    result = EClassFacts(
+        properties=frozenset(({props.unitary} if h.as_axis_permutation is not None else set())),
         diagonal_axes=diagonal,
         identity=identity,
-        unitary=h.permutation_axes is not None,
         bandwidth=(0, 0)
-        if diagonal and len(diagonal) == len(h.cod_ports) == len(h.dom_ports)
+        if diagonal and len(diagonal) == len(h.output_ports) == len(h.input_ports)
         else None,
         rank_bound=min(ranks, default=None),
     )
     chain = h.chain(signatures)
     if chain:
-        return merge(result, facts[0] if len(chain) == 1 else _product_facts(facts))
+        return merge_facts(result, facts[0] if len(chain) == 1 else _product_facts(facts))
     groups = h.connectivity.components
-    if len(groups) > 1 and h.scalar == 1 and not any(h.wire_weights):
+    if len(groups) > 1 and h.coefficient == 1 and not any(h.wire_weights):
         parts = []
         for c in groups:
-            rows = tuple(h.cod_ports[i] for i in c.rows)
-            cols = tuple(h.dom_ports[i] for i in c.cols)
-            if c.rows != c.cols:
+            rows = tuple(h.output_ports[i] for i in c.output_ports)
+            cols = tuple(h.input_ports[i] for i in c.input_ports)
+            if c.output_ports != c.input_ports:
                 break
-            if not c.factors and rows == cols and len(set(rows)) == len(rows):
-                parts.append(ClassFacts(identity=True))
-            elif len(c.factors) == 1:
-                (j,) = c.factors
+            if not c.nodes and rows == cols and len(set(rows)) == len(rows):
+                parts.append(EClassFacts(identity=True))
+            elif len(c.nodes) == 1:
+                (j,) = c.nodes
                 if (
                     h.ports[j] != rows + cols
-                    or len(signatures[j].cod) != len(rows)
+                    or len(signatures[j].outputs) != len(rows)
                     or len(set(rows + cols)) != len(rows + cols)
                 ):
                     break
@@ -693,17 +830,19 @@ def _network_facts(h, facts, signatures):
             else:
                 break
         else:
-            return merge(result, block_facts(parts, tensor=True))
+            return merge_facts(result, block_facts(parts, tensor=True))
     return result
 
 
 def _product_facts(facts):
     bands = [f.bandwidth for f in facts]
-    return ClassFacts(
+    return EClassFacts(
+        properties=frozenset(
+            ({props.isometry} if all(f.isometry for f in facts) else set())
+            | ({props.unitary} if all(f.unitary for f in facts) else set())
+            | ({props.invertible} if all(f.invertible for f in facts) else set())
+        ),
         diagonal_axes=frozenset.intersection(*(f.diagonal_axes for f in facts)),
-        isometry=all(f.isometry for f in facts),
-        unitary=all(f.unitary for f in facts),
-        invertible=all(f.invertible for f in facts),
         zero=any(f.zero for f in facts),
         bandwidth=tuple(map(sum, zip(*bands))) if None not in bands else None,
         rank_bound=min((f.rank_bound for f in facts if f.rank_bound is not None), default=None),
@@ -712,8 +851,9 @@ def _product_facts(facts):
 
 def add_leaf(graph, f):
     value = f.value
-    kind = f.color[0][1].lower() if f.color[0][0] else "dense"
-    attrs = dict.fromkeys(f.properties, True)
+    kind = f.sort_key[0][1].lower() if f.sort_key[0][0] else "dense"
+    kind = LeafKind.__members__.get(kind.upper(), LeafKind.OPERATOR)
+    attrs = {"properties": f.properties}
     sizes = [prod(a.shape) for a in array_leaves(value) if hasattr(a, "shape")]
     attrs["storage_entries"] = max(sizes, default=0)
     if kind == "selection" and value.interval is not None:
@@ -725,22 +865,20 @@ def add_leaf(graph, f):
     if kind == "triangular":
         lower = value.lower != (value.orientation in ("adjoint", "transpose"))
         attrs["triangular_axis"] = (0, "lower" if lower else "upper")
-    return graph.add(AtomNode(f.signature, kind, graph.bind(value), tuple(sorted(attrs.items()))))
+    return graph.add(LeafNode(f.signature, kind, graph.bind(value), tuple(sorted(attrs.items()))))
 
 
 def _network_node(h, ids, weight_key):
-    return HypergraphNode(
+    return NetworkNode(
         h.signature,
-        (
-            1 if h.scalar == 0 and h._coefficients else h.scalar,
-            tuple(f.ports for f in h._generators),
-            tuple(f.conjugated for f in h._generators),
-        ),
+        1 if h.coefficient == 0 and h._coefficients else h.coefficient,
+        tuple(f.ports for f in h._generators),
+        tuple(f.conjugated for f in h._generators),
         ids,
         tuple(w.axis for w in h.wires),
         tuple(None if w.weight is None else (weight_key(w.weight), w.conjugated) for w in h.wires),
-        h.cod_ports,
-        h.dom_ports,
+        h.output_ports,
+        h.input_ports,
     )
 
 
@@ -750,52 +888,57 @@ def _with_status(graph, root, expression):
     )
     if not codes:
         return root
-    dependencies = tuple(graph.add(AtomNode(Signature(), "status", key)) for key in codes)
-    return graph.add(FactoredNode(graph[root].signature, "with_status", (root, *dependencies)))
+    dependencies = tuple(graph.add(LeafNode(Signature(), LeafKind.STATUS, key)) for key in codes)
+    return graph.add(OperationNode(graph[root].signature, Op.WITH_STATUS, (root, *dependencies)))
 
 
-def add_hypergraph(graph: EGraph, h: OpenHypergraph, *, lift=add_leaf):
+def add_network(graph: EGraph, network: TensorNetwork, *, lift=add_leaf):
     """Bind storage by identity. Equal shapes or colors never equate unrelated arrays."""
-    root = add_network(
-        graph, _network_node(h, tuple(lift(graph, f) for f in h._generators), graph.bind)
+    root = add_network_node(
+        graph,
+        _network_node(network, tuple(lift(graph, f) for f in network._generators), graph.bind),
     )
-    return _with_status(graph, root, h)
+    root = _with_status(graph, root, network)
+    graph[root].facts = merge_facts(graph[root].facts, EClassFacts(properties=network.properties))
+    return root
 
 
-def add_network(graph, node):
+def add_network_node(graph, node):
     """Expose a boundary-aligned generator as the same value as its singleton network."""
     i = graph.add(node)
     if (
         len(node.ports) == 1
         and not node.conjugated[0]
-        and node.chain([graph[node.child_eclasses[0]].signature])
-        and graph[node.child_eclasses[0]].signature == node.signature
+        and node.chain([graph[node.children[0]].signature])
+        and graph[node.children[0]].signature == node.signature
     ):
-        return graph.union(i, node.child_eclasses[0])
+        return graph.union(i, node.children[0])
     return i
 
 
-def subnetwork(graph, h, indices, rows, cols, *, scalar=1, unweight=()):
+def subnetwork(graph, h, indices, output_ports, input_ports, *, coefficient=1, unweight=()):
     """Induce a typed subnetwork, exposing cut wires in the specified port order."""
     ports = tuple(h.ports[i] for i in indices)
-    wires = tuple(dict.fromkeys(rows + cols + sum(ports, ())))
+    wires = tuple(dict.fromkeys(output_ports + input_ports + sum(ports, ())))
     labels = {w: i for i, w in enumerate(wires)}
 
     def relabel(p):
         return tuple(labels[w] for w in p)
 
     def space(p):
-        return Space(tuple(h.wire_axes[w] for w in p))
+        return TensorSpace(tuple(h.wire_axes[w] for w in p))
 
-    return add_network(
+    return add_network_node(
         graph,
-        HypergraphNode(
-            Signature(space(cols), space(rows)),
-            (scalar, tuple(map(relabel, ports)), tuple(h.conjugated[i] for i in indices)),
-            tuple(h.child_eclasses[i] for i in indices),
+        NetworkNode(
+            Signature(inputs=space(input_ports), outputs=space(output_ports)),
+            coefficient,
+            tuple(map(relabel, ports)),
+            tuple(h.conjugated[i] for i in indices),
+            tuple(h.children[i] for i in indices),
             tuple(h.wire_axes[w] for w in wires),
             tuple(None if w in unweight else h.wire_weights[w] for w in wires),
-            relabel(rows),
-            relabel(cols),
+            relabel(output_ports),
+            relabel(input_ports),
         ),
     )

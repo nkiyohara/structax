@@ -63,7 +63,7 @@ def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
         return stx.solve(a, b), stx.solve(a, b, method=method)
 
     plan = stx.plan(queries(rhs))
-    assert plan.forms
+    assert plan._forms
     for program in (plan.forward.program, plan.reverse.scalar_program):
         (action,) = (step.inputs[0] for step in program.body if step.op == "gmres")
         assert sum(ins.op == "matmul" for ins in action.body) == 1
@@ -483,11 +483,11 @@ def test_forward_masks_only_the_failed_rhs_column():
     from structax import kernels
     from structax.operators import Dense
     from structax.queries import Apply
-    from structax.rules import Rules, check, guard, reduction, tangents
+    from structax.rules import Rules, guard, reduction, require, tangents
 
     @reduction(Apply)
     def checked_apply(a: Dense, vector):
-        return guard(a.matvec(vector), check(kernels.all(vector >= 0, axis=0), per_column=True))
+        return guard(a.matvec(vector), require(kernels.all(vector >= 0, axis=0), per_column=True))
 
     rules = Rules((checked_apply, tangents.apply_tangent))
     a = stx.dense(jnp.array([[2.0, 0.5], [0.1, 3.0]]))

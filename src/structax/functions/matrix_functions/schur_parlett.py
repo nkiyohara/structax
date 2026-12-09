@@ -7,11 +7,11 @@ same order. Reordering returns that order along with its unitary change of basis
 from collections.abc import Sequence
 
 from ... import kernels
-from ...answers import Status
-from ...ir import ask, check, guard, verify
+from ...ir import ask, guard, require, verify_promise
 from ...operators import Applied, MatrixFunction, Operator
 from ...properties import invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Quad, Query, apply
+from ...result import Status
 from ...rules.closure import as_original
 from ._common import Array
 from .scalar import _cosh, _domain, _factorial_inverse, _map_nodes, _ScalarFunction, inv_sqrt, tanh
@@ -45,10 +45,10 @@ def spectrum(
         else None
     )
     if premise is not None and not ritz and not schur:
-        status = verify(premise, a.operand, defined)
+        status = verify_promise(premise, a.operand, defined)
     else:
-        status = check(defined, Status.UNRESOLVED if ritz else Status.VIOLATED)
-    return safe, guard(mapped, status, check(kernels.all(finite)))
+        status = require(defined, Status.UNRESOLVED if ritz else Status.VIOLATED)
+    return safe, guard(mapped, status, require(kernels.all(finite)))
 
 
 def function_result(query: Query, value: Array) -> Array:
@@ -58,7 +58,9 @@ def function_result(query: Query, value: Array) -> Array:
     per_column = isinstance(query, (Apply, Quad)) and query.vector.ndim == 2
     if isinstance(query, Apply) and per_column:
         finite = kernels.all(finite, axis=0)
-    return guard(value, check(finite if per_column else kernels.all(finite), per_column=per_column))
+    return guard(
+        value, require(finite if per_column else kernels.all(finite), per_column=per_column)
+    )
 
 
 def cluster_labels(function: MatrixFunction, values: Array) -> Array:
@@ -287,4 +289,4 @@ def polynomial_action(
     result = coefficients[-1] * vector
     for k in range(len(coefficients) - 2, -1, -1):
         result = ask(apply(a, result), columns=True) - nodes[k] * result + coefficients[k] * vector
-    return guard(result, check(kernels.all(kernels.isfinite(result))))
+    return guard(result, require(kernels.all(kernels.isfinite(result))))

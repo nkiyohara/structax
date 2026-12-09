@@ -4,5 +4,5 @@ from torch.compiler import disable
 
 
 @disable
-def select_plan(compile_plan, *args):
-    return compile_plan(*args)
+def plan_outside_dynamo(make_runner, *args):
+    return make_runner(*args)

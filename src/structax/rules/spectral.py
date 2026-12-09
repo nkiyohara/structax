@@ -13,7 +13,7 @@ from typing import Any
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     BlockDiagonal,
     Diagonal,
@@ -94,11 +94,11 @@ def resolved_singular_values(a, values):
 def _rank_mask(a, values, rtol, rank):
     keep = kept_singular_values(values, rtol)
     finite = kernels.all(kernels.isfinite(values))
-    statuses = [check(finite)]
+    statuses = [require(finite)]
     if rtol is None:
         resolved = resolved_singular_values(a, values)
         if rank is None:
-            statuses.append(check(kernels.all(kernels.where(keep, resolved, True))))
+            statuses.append(require(kernels.all(kernels.where(keep, resolved, True))))
         else:
             count = kernels.sum(kernels.astype(resolved, dtype="index"))
             nonzero = kernels.sum(kernels.astype(keep, dtype="index"))
@@ -109,9 +109,11 @@ def _rank_mask(a, values, rtol, rank):
             else:
                 can_have_rank = (count <= rank) & (nonzero >= rank)
             statuses.append(
-                verify(Property(f"rank={rank}"), a, kernels.where(finite, can_have_rank, True))
+                verify_promise(
+                    Property(f"rank={rank}"), a, kernels.where(finite, can_have_rank, True)
+                )
             )
-            statuses.append(check(kernels.eq(count, rank)))
+            statuses.append(require(kernels.eq(count, rank)))
             keep = resolved
     return keep, statuses
 
@@ -184,7 +186,7 @@ def least_squares_isometric(
         projected = ask(apply(left.H, vector), columns=True)
         keep, statuses = _rank_mask(a, values, rtol, rank)
         reciprocal = kernels.where(keep, 1 / kernels.where(keep, values, 1), 0)
-        valid = check(kernels.all(kernels.isfinite(reciprocal)))
+        valid = require(kernels.all(kernels.isfinite(reciprocal)))
         coordinates = diag(guard(reciprocal, valid, *statuses)).matvec(projected)
     value = ask(apply(right, coordinates), columns=True)
     _, dtype = LeastSquares(operator=a, vector=vector).result(frozenset())
@@ -205,7 +207,7 @@ def svdvals_from_unitary_eigen(a: Operator, forms: Any, k: int | None) -> Array:
     if unitary not in properties_of(basis):
         raise Unsupported("singular values need a unitary eigenbasis")
     values = kernels.flip(kernels.sort(kernels.abs(ask(diagonal(middle)))))
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return values if k is None else values[:k]
 
 
@@ -219,7 +221,7 @@ def svdvals_isometric(a: Operator, forms: Any, k: int | None) -> Array:
     missing = min(a.shape, key=int) - values.shape[0]
     if int(missing):
         values = kernels.pad(values, after=missing)
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return values if k is None else values[:k]
 
 
@@ -299,7 +301,7 @@ def eigen_inverse(a: Inverse, forms: Any) -> Operator:
     reciprocal = 1 / kernels.where(valid, values, 1)
     return (
         basis
-        @ diag(guard(reciprocal, check(kernels.all(valid & kernels.isfinite(reciprocal)))))
+        @ diag(guard(reciprocal, require(kernels.all(valid & kernels.isfinite(reciprocal)))))
         @ inv(basis)
     )
 

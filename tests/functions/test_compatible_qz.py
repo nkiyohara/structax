@@ -183,7 +183,7 @@ def test_nonhermitian_metric(backend, structure):
     np.testing.assert_allclose(np.sort(w.imag), [-np.sqrt(56), np.sqrt(56)], atol=1e-11)
     np.testing.assert_allclose(a @ v, (m @ v) * w, atol=1e-11)
     np.testing.assert_allclose(np.sum(v.conj() * (m @ v), axis=0), 1, atol=1e-12)
-    assert "cholesky" not in {ins.op for ins in plan.program.body}
+    assert "cholesky" not in {ins.op for ins in plan._program.body}
 
 
 def test_homogeneous_pencil(backend):

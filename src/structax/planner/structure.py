@@ -1,4 +1,4 @@
-"""Structure and values.
+"""InputLayout and values.
 
 Queries split into a hashable structure, which holds everything static, and the tuple
 of arrays they refer to. Two leaves that hold the same array object share a slot, which
@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from ..algebra import Factor, Spider
+from ..algebra import TensorNode, Wire
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
@@ -126,7 +126,7 @@ def _capture_methods(tree):
 
 
 @dataclass(frozen=True)
-class Slot:
+class InputSlot:
     """A reference to one input array, with its shape and dtype. `repeats` carries, for the argument
     of a sub-query, the counts of the regions it is computed in."""
 
@@ -137,7 +137,7 @@ class Slot:
 
 
 @dataclass(frozen=True)
-class Structure:
+class InputLayout:
     """The static form of a pytree of queries: the tree with slots in place of arrays,
     and the name of the backend the arrays belong to."""
 
@@ -151,7 +151,7 @@ class Structure:
         numeric = set()
 
         def entry(_, value):
-            if isinstance(value, Slot):
+            if isinstance(value, InputSlot):
                 numeric.add(value.index)
             return value
 
@@ -176,7 +176,7 @@ class Structure:
     def __eq__(self, other):
         if self is other:
             return True
-        if not isinstance(other, Structure):
+        if not isinstance(other, InputLayout):
             return NotImplemented
         if self._hash != other._hash:
             return False
@@ -191,7 +191,7 @@ class Batch(Structured):
     execution, never to the structural cache key. This is not a linear operator.
     """
 
-    structure: Structure = static()
+    layout: InputLayout = static()
     arrays: tuple
     shape: tuple[int, ...] = static()
     ndims: tuple[int, ...] = static()
@@ -236,7 +236,7 @@ def batch_queries(function, arrays, ndims):
         raise TypeError("batch function must return a query or a tree of queries")
 
     validate(queries)
-    structure, leaves = split(queries, backend=backend_of(*arrays).name)
+    structure, leaves = separate_inputs(queries, backend=backend_of(*arrays).name)
     if not leaves:
         raise ValueError("batch function must use at least one array")
     bound = tuple(bindings.get(id(leaf), (leaf, 0)) for leaf in leaves)
@@ -245,17 +245,19 @@ def batch_queries(function, arrays, ndims):
     return Batch(structure, tuple(a for a, _ in bound), shape, tuple(n for _, n in bound))
 
 
-def split(queries: Any, *, backend: str | None = None) -> tuple[Structure, tuple[Array, ...]]:
+def separate_inputs(
+    queries: Any, *, backend: str | None = None
+) -> tuple[InputLayout, tuple[Array, ...]]:
     """The structure of a pytree of queries, and its arrays in slot order. Containers
     are tuples, lists and dicts. Pass `backend` to split something whose leaves are
     not arrays, such as an operator inside a program being built."""
     if isinstance(queries, Batch):
-        if backend_of(*queries.arrays).name != queries.structure.backend:
+        if backend_of(*queries.arrays).name != queries.layout.backend:
             raise ValueError("The batch arrays differ from its bound backend")
         if len(queries.arrays) != len(queries.ndims):
             raise ValueError("The batch input count differs from its binding")
         for array, ndim, slot in zip(
-            queries.arrays, queries.ndims, slots(queries.structure), strict=True
+            queries.arrays, queries.ndims, input_slots(queries.layout), strict=True
         ):
             if (
                 tuple(array.shape[ndim:]) != slot.shape
@@ -264,20 +266,20 @@ def split(queries: Any, *, backend: str | None = None) -> tuple[Structure, tuple
                 raise ValueError("The batch array shape or dtype differs from its binding")
             if np.broadcast_shapes(tuple(array.shape[:ndim]), queries.shape) != queries.shape:
                 raise ValueError("The batch leading shape differs from its binding")
-        return queries.structure, queries.arrays
+        return queries.layout, queries.arrays
     arrays = []
-    input_slots = {}
+    slots_by_identity = {}
 
     def encode(path, value, *, key=False):
-        if isinstance(value, Slot):
+        if isinstance(value, InputSlot):
             return value
         if key or hasattr(value, "shape") and hasattr(value, "dtype"):
             identity = (id(value), key)
-            if identity not in input_slots:
+            if identity not in slots_by_identity:
                 dtype = canonical_dtype(value, key=key)
-                input_slots[identity] = Slot(len(arrays), tuple(value.shape), dtype)
+                slots_by_identity[identity] = InputSlot(len(arrays), tuple(value.shape), dtype)
                 arrays.append(value)
-            return input_slots[identity]
+            return slots_by_identity[identity]
         return value
 
     tree = map_leaves(
@@ -294,17 +296,17 @@ def split(queries: Any, *, backend: str | None = None) -> tuple[Structure, tuple
             for array in arrays
         ):
             raise Unsupported(
-                "Cannot infer the backend of a non-array leaf; pass backend= to split()."
+                "Cannot infer the backend of a non-array leaf; pass backend= to separate_inputs()."
             )
         backend = backend_of(*arrays).name
-    return Structure(tree, backend), tuple(arrays)
+    return InputLayout(tree, backend), tuple(arrays)
 
 
-def join(structure: Structure, values: tuple[Any, ...]) -> Any:
+def bind_inputs(layout: InputLayout, values: tuple[Any, ...]) -> Any:
     """The inverse of `split`. The values may be arrays or the symbolic values of a
     program being built."""
     return map_leaves(
-        structure.tree, lambda _, part: values[part.index] if isinstance(part, Slot) else part
+        layout.tree, lambda _, part: values[part.index] if isinstance(part, InputSlot) else part
     )
 
 
@@ -331,7 +333,7 @@ def strong_arrays(arrays, backend, structure):
     return tuple(bind(i, array) for i, array in enumerate(arrays))
 
 
-def separated_slots(expected: Structure, actual: Structure) -> tuple[str, str] | None:
+def separated_slots(expected: InputLayout, actual: InputLayout) -> tuple[str, str] | None:
     """The paths of two places that share one array in `expected` but hold different
     arrays in `actual`, as when `jax.jit` traces each occurrence of a passed array on
     its own; None when the structures differ otherwise or not at all."""
@@ -343,13 +345,13 @@ def separated_slots(expected: Structure, actual: Structure) -> tuple[str, str] |
     separated = None
 
     def record(path, slot):
-        if isinstance(slot, Slot):
+        if isinstance(slot, InputSlot):
             expected_at[path] = slot
         return slot
 
     def align(path, slot):
         nonlocal separated
-        if not isinstance(slot, Slot) or path not in expected_at:
+        if not isinstance(slot, InputSlot) or path not in expected_at:
             return slot
         original = expected_at[path]
         index = signatures.setdefault(slot.index, original.index)
@@ -360,10 +362,10 @@ def separated_slots(expected: Structure, actual: Structure) -> tuple[str, str] |
 
     map_leaves(expected.tree, record)
     aligned = map_leaves(actual.tree, align)
-    return separated if Structure(aligned, actual.backend) == expected else None
+    return separated if InputLayout(aligned, actual.backend) == expected else None
 
 
-def path(structure: Structure, operator: Any) -> str:
+def input_path(layout: InputLayout, operator: Any) -> str:
     """Where an operator sits in the queries, written as the user would:
     `K.terms[0].factors[1]`."""
     key = _key(operator)
@@ -390,15 +392,15 @@ def path(structure: Structure, operator: Any) -> str:
                 yield from walk(part, f"{name}[{label!r}]")
 
     try:
-        return next(walk(structure.tree, "K"))
+        return next(walk(layout.tree, "K"))
     except StopIteration:
-        raise ValueError("operator does not occur in the structure") from None
+        raise ValueError("operator does not occur in the layout") from None
 
 
 def _key(tree):
     if is_structure(tree):
         return literal_key(tree)
-    if isinstance(tree, (Operator, Query, Method, _Factory, Factor, Spider)):
+    if isinstance(tree, (Operator, Query, Method, _Factory, TensorNode, Wire)):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else _key)(getattr(tree, f.name))
             for f in dataclass_fields(type(tree))
@@ -410,7 +412,7 @@ def _key(tree):
     return tree
 
 
-def slots(structure: Structure) -> tuple[Slot, ...]:
-    """The input slots of a structure, in slot order."""
-    found = {slot.index: slot for slot in array_leaves(structure.tree) if isinstance(slot, Slot)}
+def input_slots(layout: InputLayout) -> tuple[InputSlot, ...]:
+    """The input slots of a layout, in slot order."""
+    found = {slot.index: slot for slot in array_leaves(layout.tree) if isinstance(slot, InputSlot)}
     return tuple(found[index] for index in sorted(found))

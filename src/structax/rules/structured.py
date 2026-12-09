@@ -18,9 +18,10 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
 from ..checks import resolved, tolerance
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels import structured as structured_kernels
 from ..operators import (
     Banded,
@@ -28,13 +29,12 @@ from ..operators import (
     Circulant,
     Dense,
     Diagonal,
-    Hadamard,
     Identity,
     Inverse,
+    MappedDirectSum,
     Operator,
     Product,
     Selection,
-    Stack,
     Sum,
     Toeplitz,
     ToeplitzLevinson,
@@ -116,7 +116,7 @@ def _circulant_values(a):
         holds = (kernels.abs(kernels.imag(column[0])) <= threshold) & kernels.all(
             kernels.abs(column[1:] - kernels.conj(kernels.flip(column[1:]))) <= threshold
         )
-        values = guard(kernels.real(values), verify(hermitian, a, holds))
+        values = guard(kernels.real(values), verify_promise(hermitian, a, holds))
     return values
 
 
@@ -216,7 +216,7 @@ def banded_cholesky(a: Banded) -> Operator:
     width = max(abs(k) for k in a.offsets)
     packed = _pack(a, width, 0)
     lower = structured_kernels.banded_cholesky(packed, width=width)
-    lower = guard(lower, verify(positive_definite, a, kernels.all(kernels.isfinite(lower))))
+    lower = guard(lower, verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower))))
     bands = tuple(lower[d, : int(a.shape[0]) - d] for d in range(width + 1))
     factor = Banded(bands, tuple(-d for d in range(width + 1)))
     return a.in_orientation(factor @ factor.H)
@@ -234,7 +234,7 @@ def banded_lu(a: Banded) -> Operator:
     packed = _pack(a, lower, upper)
     factors, pivots = structured_kernels.banded_lu(packed, lower=lower, upper=upper)
     pivot = factors[lower + upper]
-    valid = check(resolved(pivot, kernels.max(kernels.abs(packed))))
+    valid = require(resolved(pivot, kernels.max(kernels.abs(packed))))
     return BandedLU(guard(factors, valid), pivots, lower, upper, orientation=a.orientation)
 
 
@@ -262,7 +262,7 @@ def solve_banded_triangular(a: Inverse, vector: Array) -> Array:
     value = structured_kernels.banded_substitution(
         packed, vector, width=width, orientation=orientation
     )
-    return guard(value, check(resolved(packed[0], kernels.max(kernels.abs(packed)))))
+    return guard(value, require(resolved(packed[0], kernels.max(kernels.abs(packed)))))
 
 
 def _inverse_of_banded_lu(a: Inverse) -> bool:
@@ -342,7 +342,7 @@ def selected_inversion(query: Diag) -> Array:
     width = -min(lower.offsets)
     packed = _pack(lower, width, 0)
     values = structured_kernels.banded_inverse_diagonal(packed, width=width)
-    valid = check(resolved(packed[0], kernels.max(kernels.abs(packed))))
+    valid = require(resolved(packed[0], kernels.max(kernels.abs(packed))))
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
@@ -399,8 +399,10 @@ def levinson(a: Toeplitz) -> Operator:
         row = kernels.pad(a.row, after=a.n - a.row.shape[0])
         holds = holds & kernels.all(kernels.eq(row[1:], kernels.conj(column[1:])))
     column = kernels.astype(column, dtype=a.dtype)
-    last, variances = structured_kernels.levinson(guard(column, verify(hermitian, a, holds)))
-    status = verify(
+    last, variances = structured_kernels.levinson(
+        guard(column, verify_promise(hermitian, a, holds))
+    )
+    status = verify_promise(
         positive_definite, a, kernels.all(kernels.isfinite(variances) & (variances > 0))
     )
     return ToeplitzLevinson(
@@ -452,13 +454,13 @@ def logdet_toeplitz(a: ToeplitzLevinson) -> Array:
 
 
 def _stack_part(blocks, shape, position):
-    part = shape.parts(blocks.block())[position]
+    part = shape.parts(blocks.bind_block())[position]
     if isinstance(part, Identity):
-        return identity(blocks.count * part.n, dtype=part.dtype)
+        return identity(blocks.num_blocks * part.n, dtype=part.dtype)
     arrays = blocks.arrays()
     if not arrays:
-        return Stack(part, blocks.count)
-    return direct_sum(lambda *slices: shape.parts(blocks.block(slices))[position], *arrays)
+        return MappedDirectSum(part, blocks.num_blocks)
+    return direct_sum(lambda *slices: shape.parts(blocks.bind_block(slices))[position], *arrays)
 
 
 @factorization(
@@ -466,7 +468,7 @@ def _stack_part(blocks, shape, position):
     forms=lambda a, *, shape: (shapes.Request(a, shapes.each(shape)),),
     proof="Structax.Structured.stack_form",
 )
-def stack_form(a: Stack, forms: Any, *, requests: Any) -> Operator:
+def stack_form(a: MappedDirectSum, forms: Any, *, requests: Any) -> Operator:
     """A direct sum of blocks in the same root, congruence, solvable or eigen form has
     that form: the block bases and factors are taken in direct sum, and diagonal entries
     are concatenated."""
@@ -478,19 +480,19 @@ def stack_form(a: Stack, forms: Any, *, requests: Any) -> Operator:
     if shape == shapes.root:
         return basis @ basis.H
     middle = _stack_part(blocks, shape, 1)
-    if isinstance(middle, Stack):
-        diagonal = middle.operand
+    if isinstance(middle, MappedDirectSum):
+        diagonal = middle.block
         values = kernels.reshape(diagonal.values, shape=(middle.shape[0],))
         middle = diag(diagonal.oriented(values))
     if shape == shapes.congruence:
         return basis @ middle @ basis.H
-    if isinstance(basis, Stack) and unitary in properties_of(basis):
+    if isinstance(basis, MappedDirectSum) and unitary in properties_of(basis):
         basis = assume(basis, unitary)
     return basis @ middle @ inv(basis)
 
 
 def _block_query(query):
-    if not isinstance(query.operator, Stack):
+    if not isinstance(query.operator, MappedDirectSum):
         return False
     if isinstance(query, Apply):
         return True
@@ -498,7 +500,7 @@ def _block_query(query):
         return False
     if isinstance(query, Diag) and query.offset:
         return False
-    block = query.operator.block()
+    block = query.operator.bind_block()
     return block.shape[0] == block.shape[1] and isinstance(
         query, (Diag, Trace, Quad, LogDet, LogAbsDet, SLogDet, Eigvals)
     )
@@ -516,19 +518,23 @@ def blockwise(query: Query) -> Any:
     arrays = a.arrays()
     if isinstance(query, Quad):
         rhs = kernels.reshape(
-            query.vector, shape=(a.count, a.block().shape[1], *query.vector.shape[1:])
+            query.vector, shape=(a.num_blocks, a.bind_block().shape[1], *query.vector.shape[1:])
         )
 
         def evaluate(*parts):
-            return ask(replace(query, operator=a.block(parts[:-1]), vector=parts[-1]), columns=True)
+            return ask(
+                replace(query, operator=a.bind_block(parts[:-1]), vector=parts[-1]), columns=True
+            )
 
-        values = kernels.map(evaluate, (*arrays, rhs), count=a.count)
+        values = kernels.map(evaluate, (*arrays, rhs), count=a.num_blocks)
     else:
 
         def evaluate(*parts):
-            return ask(replace(query, operator=a.block(parts if arrays else ())))
+            return ask(replace(query, operator=a.bind_block(parts if arrays else ())))
 
-        values = kernels.map(evaluate, arrays or (kernels.arange(n=a.count),), count=a.count)
+        values = kernels.map(
+            evaluate, arrays or (kernels.arange(n=a.num_blocks),), count=a.num_blocks
+        )
     if isinstance(query, SLogDet):
         phases, magnitudes = values
         return kernels.prod(phases), kernels.sum(magnitudes)
@@ -545,8 +551,8 @@ def blockwise(query: Query) -> Any:
 @reduction(
     Query,
     where=lambda q: (
-        isinstance(q.operator, Stack)
-        and (q.offset or q.operator.block().shape[0] != q.operator.block().shape[1])
+        isinstance(q.operator, MappedDirectSum)
+        and (q.offset or q.operator.bind_block().shape[0] != q.operator.bind_block().shape[1])
     ),
     proof="Matrix.blockDiagonal_apply",
 )
@@ -556,7 +562,7 @@ def diagonal_stack(query: Diag) -> Array:
     (length,), dtype = query.result(frozenset())
     if not int(length):
         return kernels.zeros((length,), dtype=dtype)
-    m, n = a.block().shape
+    m, n = a.bind_block().shape
     arrays = a.arrays()
     offset = query.offset
     if m == n:
@@ -565,19 +571,20 @@ def diagonal_stack(query: Diag) -> Array:
             return kernels.zeros((length,), dtype=dtype)
 
         def evaluate(*parts):
-            values = ask(diagonal(a.block(parts if arrays else ()), offset))
+            values = ask(diagonal(a.bind_block(parts if arrays else ()), offset))
             return kernels.pad(values, after=gap)
 
-        values = kernels.map(evaluate, arrays or kernels.arange(n=a.count), count=a.count)
+        values = kernels.map(evaluate, arrays or kernels.arange(n=a.num_blocks), count=a.num_blocks)
         return kernels.reshape(values, shape=(a.shape[0],))[:length]
 
     # Block i can contribute only when its local offset, k + i(m − n), fits.
     rows, cols, k = (int(m), int(n), offset) if m > n else (int(n), int(m), -offset)
     step = rows - cols
     first = max(0, -((rows - 1 + k) // step))
-    last = min(int(a.count) - 1, (cols - 1 - k) // step)
+    last = min(int(a.num_blocks) - 1, (cols - 1 - k) // step)
     blocks = (
-        (i * m, i * n, a.block(tuple(array[i] for array in arrays))) for i in range(first, last + 1)
+        (i * m, i * n, a.bind_block(tuple(array[i] for array in arrays)))
+        for i in range(first, last + 1)
     )
     return diagonal_block_parts(query, blocks)
 
@@ -790,7 +797,7 @@ def diagonal_inverse_triangular(query: Diag) -> Array:
     values = ask(diagonal(a))
     result = _checked_reciprocal(a, values)
     for valid in a.inverse_diagonal_guards(values, rtol=tolerance(1, values.dtype)):
-        result = guard(result, check(valid))
+        result = guard(result, require(valid))
     return result
 
 
@@ -893,18 +900,21 @@ def through_banded_expression(a: Product | Sum, forms: Any) -> Operator:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: _stored_lowrank(a.left) and _stored_lowrank(a.right),
+    where=lambda a: (
+        bool(a.entrywise_operands)
+        and (_stored_lowrank(a.entrywise_operands[0]) and _stored_lowrank(a.entrywise_operands[1]))
+    ),
     proof="Structax.Closure.hadamard_lowrank",
 )
-def hadamard_lowrank(a: Hadamard, vector: Array) -> Array:
+def hadamard_lowrank(a: TensorNetwork, vector: Array) -> Array:
     """Row-wise tensor products of the two bases give rank r times s generators."""
 
     def factors(part):
         left, right = part.factors
         return left.oriented(left.matrix), right.T.oriented(right.matrix)
 
-    u, v = factors(a.left)
-    p, q = factors(a.right)
+    u, v = factors(a.entrywise_operands[0])
+    p, q = factors(a.entrywise_operands[1])
     left = kernels.reshape(
         u[:, :, None] * p[:, None, :], shape=(a.shape[0], u.shape[1] * p.shape[1])
     )

@@ -5,13 +5,13 @@ from math import pi, sqrt
 from typing import ClassVar
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import working_dtype
 from ..fields import array_leaves
-from ..ir import check, guard, hold, verify
+from ..ir import guard, hold, require, verify_promise
 from ..operators import Array, Dense, Operator, Orthonormal, dense
 from ..properties import isometry, unitary
 from ..queries import Query, real_dtype, working_precision
+from ..result import Status
 from ..rules import shapes
 from ..rules.core import Pullback, derivative, properties_of, reduction, tangent
 from .spectral import matrix_array
@@ -88,8 +88,8 @@ def _frame_check(frame, entries):
     )
     valid = kernels.where(finite, valid, True)
     if isinstance(frame, Orthonormal) and frame.orientation in ("plain", "conjugate"):
-        return check(finite), verify(isometry, frame, valid)
-    return check(finite), check(valid, Status.VIOLATED)
+        return require(finite), verify_promise(isometry, frame, valid)
+    return require(finite), require(valid, Status.VIOLATED)
 
 
 def _arcsin(x):
@@ -153,7 +153,7 @@ def frame_principal_angles(a: _Frames, forms):
     """Match descending overlap singular values with ascending residual singular values."""
     if int(a.wide.shape[1]) > int(a.wide.shape[0]):
         values = kernels.zeros(a.shape[1:], dtype=real_dtype(a))
-        return guard(values, check(kernels.constant(value=False, dtype=bool), Status.VIOLATED))
+        return guard(values, require(kernels.constant(value=False, dtype=bool), Status.VIOLATED))
     formed = iter(forms)
     u, v = (
         _frame_matrix(frame if _stored(frame) else next(formed)) for frame in (a.wide, a.narrow)
@@ -208,7 +208,7 @@ def _angle_variation(value, held, varied):
     rounding = checks.tolerance(max(u.shape, key=int), value.dtype)
     interior = (held["sine"] > rounding) & (held["cosine"] > rounding)
     separated = kernels.all(value[1:] - value[:-1] > rounding)
-    valid = check(kernels.all(interior) & separated)
+    valid = require(kernels.all(interior) & separated)
     slopes = kernels.where(small, ds, -dc) / kernels.sqrt((1 - argument) * (1 + argument))
     return guard(slopes, valid)
 

@@ -3,15 +3,15 @@
 from dataclasses import dataclass
 
 from ... import kernels
-from ...answers import Status
 from ...errors import Unsupported
 from ...fields import static
-from ...ir import ask, check, guard, measure
+from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.scans import semiseparable_scan
 from ...methods import TaylorExp, tolerance
 from ...operators import Applied, Operator
 from ...queries import Apply, Query, apply, working_precision
+from ...result import Status
 from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, reduction, tangent
 from ...rules.derivatives import operator_variation
@@ -121,8 +121,8 @@ def apply_taylor_exp(a: Applied, vector: Array, method: TaylorExp):
         lambda x: ask(apply(coefficient, x)), rhs, coefficient.norm_bound(), method
     )
     if vector.ndim == 1:
-        return guard(values[:, 0], check(passed[0], Status.NOT_CONVERGED))
-    return guard(values, check(passed, Status.NOT_CONVERGED, per_column=True))
+        return guard(values[:, 0], require(passed[0], Status.NOT_CONVERGED))
+    return guard(values, require(passed, Status.NOT_CONVERGED, per_column=True))
 
 
 # The augmentation norm and stopping decision couple RHS columns.
@@ -163,7 +163,7 @@ def augmented_phi_action(
 
     values, passed = _taylor(action, rhs, bound, method)
     result = values[:n, 0] if vector_rhs else values[:n]
-    return guard(result, check(kernels.all(passed), Status.NOT_CONVERGED))
+    return guard(result, require(kernels.all(passed), Status.NOT_CONVERGED))
 
 
 def _fixed_exp(action, rhs, method):

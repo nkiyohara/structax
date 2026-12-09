@@ -14,7 +14,6 @@ import numpy as np
 
 from .. import kernels
 from ..backends import canonical_dtype, working_dtype
-from ..errors import Unsupported
 from ..fields import (
     LiteralFields,
     Structured,
@@ -41,7 +40,7 @@ from .helpers import (
     weight_dtype,
 )
 from .leaves import Dense, Diagonal, Fourier, Identity, Permutation, Selection, Sine, Zero
-from .positive import PositiveScalar, checked_positive
+from .positive_scalar import PositiveScalar, checked_positive
 
 
 def _binary_parts(value):
@@ -158,16 +157,8 @@ class Sum(Operator):
         )
 
 
-class ProductExpression(Operator):
-    """An operator whose ordered factors are available to algebraic facts."""
-
-    serializable: ClassVar[bool] = False
-
-    factors: tuple[Operator, ...]
-
-
 @dataclass(frozen=True, repr=False, eq=False)
-class Product(ProductExpression):
+class Product(Operator):
     """`factors[0] @ factors[1] @ …`."""
 
     serializable: ClassVar[bool] = True
@@ -433,64 +424,31 @@ class Block(Operator):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Hadamard(Operator):
-    """The entrywise product `left ∘ right`. It appears in diagonals:
-    `diag(X D Y) = (X ∘ Yᵀ) d`. It has a direct action only when both sides are stored matrices."""
-
-    left: Operator
-    right: Operator
-
-    @property
-    def shape(self):
-        return self.left.shape
-
-    @property
-    def dtype(self):
-        return promote_dtypes(self.left.dtype, self.right.dtype)
-
-    def norm_bound(self):
-        return _combine_bounds((self.left, self.right), prod)
-
-    def matvec(self, x):
-        if not isinstance(self.left, Dense) or not isinstance(self.right, Dense):
-            raise Unsupported("the direct entrywise product needs two stored matrices")
-        entries = self.left.oriented(self.left.matrix) * self.right.oriented(self.right.matrix)
-        return kernels.matmul(entries, x)
-
-    def _transform(self, adjoint):
-        return Hadamard(
-            self.left.H if adjoint else self.left.T,
-            self.right.H if adjoint else self.right.T,
-            properties=transposed_properties(self.properties),
-        )
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class Stack(Operator):
-    """The direct sum of `count` operators of one structure: `operand` is built on
-    arrays that carry a leading axis of length `count`, and slice i of every array gives
+class MappedDirectSum(Operator):
+    """The direct sum of `num_blocks` operators of one structure: `block` is built on
+    arrays that carry a leading axis of length `num_blocks`, and slice i of every array gives
     the i-th block. Queries on it run once per block, as a map, so a batch of small
-    systems costs `count` times one of them and holds one at a time. `orientation` is
+    systems costs `num_blocks` times one of them and holds one at a time. `orientation` is
     applied to each block when it is rebuilt, so taking .T or .H of a stack touches no array."""
 
-    operand: Operator
-    count: int = static()
+    block: Operator
+    num_blocks: int = static()
     orientation: Orientation = static(default="plain")
 
     @property
     def shape(self):
-        return tuple(self.count * n for n in self.block().shape)
+        return tuple(self.num_blocks * n for n in self.bind_block().shape)
 
     @property
     def dtype(self):
-        return self.block().dtype
+        return self.bind_block().dtype
 
     def arrays(self) -> tuple[Array, ...]:
         """The arrays of the blocks, each with the leading axis, in field order without repeats."""
-        return array_leaves(self.operand)
+        return array_leaves(self.block)
 
-    def block(self, arrays: tuple[Array, ...] | None = None) -> Operator:
-        """The operand rebuilt on one slice of each of its arrays. Without arrays, only
+    def bind_block(self, arrays: tuple[Array, ...] | None = None) -> Operator:
+        """The block rebuilt on one slice of each of its arrays. Without arrays, only
         the block's shapes and dtypes are available."""
         from .builders import inv
 
@@ -501,33 +459,33 @@ class Stack(Operator):
             else arrays
         )
         replacements = dict(zip(map(id, inputs), slices, strict=True))
-        operand = map_leaves(self.operand, lambda _, a: replacements[id(a)])
-        operand = in_orientation(operand, self.orientation)
-        if arrays is not None and isinstance(operand, Inverse) and not operand.properties:
-            return inv(operand.operand)
-        return operand
+        block = map_leaves(self.block, lambda _, a: replacements[id(a)])
+        block = in_orientation(block, self.orientation)
+        if arrays is not None and isinstance(block, Inverse) and not block.properties:
+            return inv(block.operand)
+        return block
 
     def norm_bound(self):
-        if not bounded(self.operand):
+        if not bounded(self.block):
             return None
         arrays = self.arrays()
         if not arrays:
-            return self.block(()).norm_bound()
+            return self.bind_block(()).norm_bound()
         return kernels.max(
-            kernels.map(lambda *xs: self.block(xs).norm_bound(), arrays, count=self.count)
+            kernels.map(lambda *xs: self.bind_block(xs).norm_bound(), arrays, count=self.num_blocks)
         )
 
     def apply_parts(self, vector, action):
         """The operator applied to `vector`, given `action(part, x)` for applying one part:
         the one place that says how the whole acts through its parts."""
-        rows, columns = self.block().shape
-        rhs = kernels.reshape(vector, shape=(self.count, columns, *vector.shape[1:]))
+        rows, columns = self.bind_block().shape
+        rhs = kernels.reshape(vector, shape=(self.num_blocks, columns, *vector.shape[1:]))
 
         def apply_block(*parts):
-            return action(self.block(parts[:-1]), parts[-1])
+            return action(self.bind_block(parts[:-1]), parts[-1])
 
-        result = kernels.map(apply_block, (*self.arrays(), rhs), count=self.count)
-        return kernels.reshape(result, shape=(self.count * rows, *vector.shape[1:]))
+        result = kernels.map(apply_block, (*self.arrays(), rhs), count=self.num_blocks)
+        return kernels.reshape(result, shape=(self.num_blocks * rows, *vector.shape[1:]))
 
     def _transform(self, adjoint):
         return replace(
@@ -751,24 +709,24 @@ class NullSpace(Operator):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Factored(Operator):
-    """An operator together with a factored form of it, computed for particular values.
+    """An operator and its retained factorization for particular input values.
 
-    `form` is the primary representation. `saved_forms` holds additional pairs
-    of an operand and its precomputed form. Queries measure backward errors against
-    `original` and inherit `status`, so a factorization that
+    `factorization` is the primary representation. `cached_factorizations` holds additional pairs
+    of an operand and its precomputed factorization. Queries measure backward errors against
+    `operator` and inherit `status`, so a factorization that
     refuted a promise still answers `VIOLATED` later.
     Every answer to a query on an expression that contains it inherits its status,
     even one that its stored values do not affect.
     """
 
-    bound_fields = ("original",)
+    bound_fields = ("operator",)
 
-    original: Operator
-    form: Operator
+    operator: Operator
+    factorization: Operator
     status: Array
     verified: tuple[tuple[str, Property], ...] = static(default=())
     relied_on: tuple[tuple[str, Property], ...] = static(default=())
-    saved_forms: tuple[tuple[Operator | tuple, Operator | tuple], ...] = ()
+    cached_factorizations: tuple[tuple[Operator | tuple, Operator | tuple], ...] = ()
 
     # One stored factor can occur several times, as in S @ S.H. Transform its
     # array once and retain these references when reconstructing the operator.
@@ -785,17 +743,17 @@ class Factored(Operator):
 
     @property
     def shape(self):
-        return self.original.shape
+        return self.operator.shape
 
     @property
     def dtype(self):
-        return self.original.dtype
+        return self.operator.dtype
 
     def norm_bound(self):
-        return self.original.norm_bound()
+        return self.operator.norm_bound()
 
     def apply_parts(self, vector, action):
-        return action(self.original, vector)
+        return action(self.operator, vector)
 
     def _transform(self, adjoint):
         def orient(a):
@@ -803,14 +761,14 @@ class Factored(Operator):
                 return tuple(orient(part) for part in a)
             return a.H if adjoint else a.T
 
-        original = orient(self.original)
+        operator = orient(self.operator)
         return replace(
             self,
-            original=original,
-            form=orient(self.form),
-            saved_forms=tuple(
-                (original if same(source, self.original) else orient(source), orient(form))
-                for source, form in self.saved_forms
+            operator=operator,
+            factorization=orient(self.factorization),
+            cached_factorizations=tuple(
+                (operator if same(source, self.operator) else orient(source), orient(factorization))
+                for source, factorization in self.cached_factorizations
             ),
             properties=transposed_properties(self.properties),
         )
@@ -864,7 +822,7 @@ def operators_in(value):
     if isinstance(value, Operator):
         yield value
         if isinstance(value, Factored):
-            yield from operators_in(value.original)
+            yield from operators_in(value.operator)
             return
     if isinstance(value, Structured):
         for f in fields(value):
@@ -886,11 +844,11 @@ def real_dtype(dtype):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Component(Operator):
+class _ComplexPart:
     """An entrywise component of a leaf or a non-polynomial operator."""
 
     operand: Operator
-    imaginary: bool = static(default=False)
+    imaginary: ClassVar[bool]
 
     @property
     def shape(self):
@@ -911,10 +869,28 @@ class Component(Operator):
         return real + 1j * part(action(self.operand, kernels.imag(vector)))
 
     def _transform(self, adjoint):
-        return component(self.operand.T, self.imaginary)
+        return _complex_part(self.operand.T, self.imaginary)
 
 
-def component(a, imaginary):
+@dataclass(frozen=True, repr=False, eq=False)
+class RealPart(_ComplexPart, Operator):
+    imaginary = False
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class ImagPart(_ComplexPart, Operator):
+    imaginary = True
+
+
+def real_part(a):
+    return _complex_part(a, False)
+
+
+def imag_part(a):
+    return _complex_part(a, True)
+
+
+def _complex_part(a, imaginary):
     """Distribute components over sums, blocks and bilinear products."""
     if is_real(a.dtype):
         return Zero(a.shape, a.dtype) if imaginary else a
@@ -927,14 +903,14 @@ def component(a, imaginary):
                 wr, wi = kernels.real(weight), kernels.imag(weight)
             else:
                 wr, wi = weight.real, weight.imag
-            terms.append(wr * component(term, imaginary))
+            terms.append(wr * _complex_part(term, imaginary))
             if not is_real(canonical_dtype(weight if hasattr(weight, "dtype") else type(weight))):
-                terms.append((wi if imaginary else -wi) * component(term, not imaginary))
+                terms.append((wi if imaginary else -wi) * _complex_part(term, not imaginary))
         return sum(terms[1:], terms[0])
     if isinstance(a, BlockDiagonal):
-        return BlockDiagonal(tuple(component(p, imaginary) for p in a.blocks))
+        return BlockDiagonal(tuple(_complex_part(p, imaginary) for p in a.blocks))
     if isinstance(a, Block):
-        return Block(tuple(tuple(component(p, imaginary) for p in row) for row in a.rows))
+        return Block(tuple(tuple(_complex_part(p, imaginary) for p in row) for row in a.rows))
     if isinstance(a, (Product, Kronecker)):
         from .builders import kron
 
@@ -946,7 +922,7 @@ def component(a, imaginary):
                 multiply(real, part.imag) + multiply(imag, part.real),
             )
         return imag if imaginary else real
-    return Component(a, imaginary)
+    return ImagPart(a) if imaginary else RealPart(a)
 
 
 @dataclass(frozen=True, repr=False, eq=False)

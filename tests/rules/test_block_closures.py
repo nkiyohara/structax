@@ -573,7 +573,7 @@ def test_bidiagonal_diagonal_reads_only_pivots(backend):
     expected = np.tile(pivots, 3), 3 * np.sum(pivots), np.tile(1 / pivots, 3)
     for query, reference in zip(queries, expected, strict=True):
         plan = stx.plan(query, limits=LIMITS)
-        assert {ins.op for ins in plan.program.body}.isdisjoint(
+        assert {ins.op for ins in plan._program.body}.isdisjoint(
             {"tril", "triu", "matmul", "lu", "solve_triangular"}
         )
         actual = host(plan(query))

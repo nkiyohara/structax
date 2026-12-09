@@ -112,7 +112,7 @@ def map_nodes(tree, update):
     node's fields then mapped in turn. Static fields are left as they are."""
     if isinstance(tree, Structured):
         node = update(tree)
-        # A Stack carries whole storage arrays in a logical single-block node.
+        # A MappedDirectSum carries whole storage arrays in a logical single-block node.
         # Walking that storage must not rerun single-block constructor checks.
         result = copy_structure(node)
         for f in dataclass_fields(type(node)):

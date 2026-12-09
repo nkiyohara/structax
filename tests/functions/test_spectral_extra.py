@@ -57,7 +57,7 @@ def test_shifted_solves_share_actions_and_keep_independent_budgets():
     queries = questions(entries, b)
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" in plan.explain()
-    assert sum(step.op == "shifted_lanczos" for step in plan.program.body) == 1
+    assert sum(step.op == "shifted_lanczos" for step in plan._program.body) == 1
     solved, failed, quick = jax.jit(lambda a, b: plan(questions(a, b), return_result=True))(
         entries, b
     )
@@ -185,7 +185,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     queries = family(matrix, b)
     plan = stx.plan(queries, limits=NO_FORM)
     assert "shared_chebyshev" in plan.explain()
-    (stream,) = tuple(step for step in plan.program.body if step.op == "chebyshev_stream")
+    (stream,) = tuple(step for step in plan._program.body if step.op == "chebyshev_stream")
     assert len(dict(stream.static)["coefficients"]) - 1 == 4
     assert sum(step.op == "matmul" for step in stream.inputs[0].body) == 1
     scaled = np.asarray(matrix) - 2 * np.eye(2)

@@ -11,7 +11,6 @@ import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
-from ..answers import Status
 from ..backends import arithmetic_dtype, canonical_dtype, working_dtype
 from ..fields import (
     array_leaves,
@@ -27,7 +26,8 @@ from ..properties import (
     isometry,
     positive_semidefinite,
 )
-from .positive import PositiveScalar, checked_positive
+from ..result import Status
+from .positive_scalar import PositiveScalar, checked_positive
 
 Array = Any
 

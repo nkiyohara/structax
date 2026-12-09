@@ -7,7 +7,7 @@ from numbers import Real
 from ... import kernels
 from ...backends import working_dtype
 from ...fields import static
-from ...ir import ask, check, guard
+from ...ir import ask, guard, require
 from ...kernels.declare import RegionArgument, kernel
 from ...operators import Operator
 from ...queries import Query, apply, working_precision
@@ -146,7 +146,7 @@ def read_chebyshev(a: Operator, vector: Array, coefficients, interval, index):
             _ChebyshevBatch(operator=a, vector=vector, coefficients=coefficients, interval=interval)
         )
         value = batch[index]
-    return guard(value, check(kernels.all(kernels.isfinite(value))))
+    return guard(value, require(kernels.all(kernels.isfinite(value))))
 
 
 def _cheb_value(q, a, vector):

@@ -10,7 +10,6 @@ import jax
 import jax.numpy as jnp
 from array_api_compat import array_namespace, is_torch_array
 
-from ..answers import Diagnostics, Result, Status
 from ..api import compute, factor
 from ..api.registry import default_rules
 from ..backends import backend_of, by_name, canonical_dtype, register_kinds
@@ -23,6 +22,7 @@ from ..operators import Operator, block, dense, hessian, jacobian, linear
 from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
 from ..queries import solve as linear_solve
+from ..result import Diagnostics, Result, Status
 
 
 @dataclass(frozen=True)

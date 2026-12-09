@@ -1,15 +1,15 @@
 """Hermitian Lanczos actions and stochastic trace quadrature."""
 
 from ... import kernels
-from ...answers import Status
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...ir import ask, check, guard, hold, measure
+from ...ir import ask, guard, hold, measure, require
 from ...ir.statistics import sample_mean
 from ...methods import SLQ, LanczosFunction, tolerance
 from ...operators import Applied
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Trace, apply, working_precision
+from ...result import Status
 from ...rules.closure import as_original
 from ...rules.core import fact, reduction
 from ...rules.named import sign_probes
@@ -203,6 +203,6 @@ def apply_function_lanczos(a: Applied, vector: Array, method: LanczosFunction) -
     each = vector.ndim == 2
     return guard(
         as_original(values, dtype),
-        check(passed, Status.NOT_CONVERGED, per_column=each),
-        check(valid, per_column=each),
+        require(passed, Status.NOT_CONVERGED, per_column=each),
+        require(valid, per_column=each),
     )

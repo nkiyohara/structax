@@ -10,25 +10,26 @@ import pytest
 
 import structax as stx
 from structax import Limits, Result, Status
-from structax.algebra import Axis, OpenHypergraph, Signature, Space, diag, einsum, spider
+from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace, einsum
 from structax.egraph import (
-    AtomNode,
     DirectSumNode,
     EGraph,
-    FactoredNode,
+    FactorizationNode,
     FunctionNode,
-    HypergraphNode,
     InverseNode,
+    LeafNode,
+    NetworkNode,
     QueryNode,
     SumNode,
-    add_hypergraph,
-    compile_plan,
+    add_network,
     execute,
     extract,
+    make_runner,
     saturate,
 )
+from structax.egraph import _wire_execution as wire_execution
 
-runtime = import_module("structax.egraph.execute")
+runtime = import_module("structax.egraph.execution")
 
 
 def goals(g, a, *names, rhs=None):
@@ -36,11 +37,11 @@ def goals(g, a, *names, rhs=None):
 
 
 def rhs_slot(g, sig):
-    return g.add(AtomNode(Signature(cod=sig.cod), "dense", "y"))
+    return g.add(LeafNode(Signature(outputs=sig.outputs), "dense", "y"))
 
 
 def plan(g, roots, form):
-    saturate(g)
+    saturate(g, stx.default_rules.network_rewrites)
     return extract(g, roots, Limits(form=form))
 
 
@@ -59,8 +60,10 @@ def compound():
     y = rng.normal(size=n).astype("f")
     h = einsum("bir,bjr->ij", u, v)
     g = EGraph()
-    low_rank = add_hypergraph(g, h)
-    diagonal = g.add(AtomNode(h.signature, "diagonal", "d", {"positive_definite": True}))
+    low_rank = add_network(g, h)
+    diagonal = g.add(
+        LeafNode(h.signature, "diagonal", "d", {"properties": frozenset({stx.positive_definite})})
+    )
     a = g.add(SumNode(h.signature, ((1, diagonal), (1, low_rank))))
     p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, h.signature)), n * 4)
     assert {"woodbury", "slogdet_lemma"} <= set(p.strategies.values())
@@ -91,7 +94,7 @@ def test_compound_shares_factorization_without_ambient_formation(compound, monke
         return measured
 
     monkeypatch.setattr(runtime.k, "lu", record(runtime.k.lu, factored))
-    monkeypatch.setattr(runtime, "_einsum", record(runtime._einsum, shapes))
+    monkeypatch.setattr(wire_execution, "_einsum", record(wire_execution._einsum, shapes))
     with stx.use_backend("numpy"):
         answers = run(*args)
         for result, ref in zip(answers, reference(*args), strict=True):
@@ -153,13 +156,13 @@ def test_weighted_wires_reduction_trace_and_order():
     rng = np.random.default_rng(441)
     a = rng.normal(size=(3, 4, 3))
     w = np.arange(4.0) + 1j
-    h = einsum("iji,jk->k|", a, diag(w).H)
+    h = einsum("iji,jk->k|", a, TensorNetwork.from_diagonal(w).H)
     g = EGraph()
-    net = add_hypergraph(g, h)
-    copy = add_hypergraph(g, spider(Axis(3), 2, 1))
+    net = add_network(g, h)
+    copy = add_network(g, TensorNetwork.from_wire(Axis(3), outputs=2, inputs=1))
     roots = goals(g, net, "contract") + goals(g, copy, "contract")
     with stx.use_backend("numpy"):
-        run = compile_plan(g, roots, Limits(form=27))
+        run = make_runner(g, roots, Limits(form=27))
         x, delta = run()
         check_value(x, np.einsum("iji,j->j", a, w.conj()))
         i, j, k = np.indices((3, 3, 3))
@@ -174,16 +177,20 @@ def test_inverse_after_upstream_contraction(monkeypatch):
     h = einsum("abc,ia,jb->ijc", core, u, v)
     # The composite is a map from channels to spatial modes. Applying it to z
     # can consume the channel before forming either spatial output mode.
-    t = h.repartition((0, 1), (2,))
+    t = h._recut((0, 1), (2,))
     d, e = [1 + rng.random(n) for _ in range(2)]
     g = EGraph()
-    k = add_hypergraph(g, diag(d).tensor(diag(e)))
+    k = add_network(
+        g, TensorNetwork.from_diagonal(d).tensor_product(TensorNetwork.from_diagonal(e))
+    )
     inverse = g.add(InverseNode(g[k].signature, k))
-    tensor = add_hypergraph(g, t)
+    tensor = add_network(g, t)
     composite = g.add(
-        HypergraphNode(
+        NetworkNode(
             t.signature,
-            (1, ((0, 1, 2, 3), (2, 3, 4)), (False, False)),
+            1,
+            ((0, 1, 2, 3), (2, 3, 4)),
+            (False, False),
             (inverse, tensor),
             tuple(Axis(size) for size in (n, n, n, n, c)),
             (None,) * 5,
@@ -191,20 +198,20 @@ def test_inverse_after_upstream_contraction(monkeypatch):
             (4,),
         )
     )
-    y = add_hypergraph(g, OpenHypergraph.atom(z))
+    y = add_network(g, TensorNetwork.from_array(z))
     p = plan(g, goals(g, composite, "apply", rhs=y), 0)
-    assert p.strategies[g.find(inverse)] == "kron_parts"
+    assert p.strategies[g.find(inverse)] == "kronecker"
     assert p.contraction_trees[g.find(tensor)].action and p.peak_formation == 0
     assert max(t.peak for t in p.contraction_trees.values()) <= n * n
     shapes = []
-    contract = runtime._einsum
+    contract = wire_execution._einsum
 
     def record(*args):
         value = contract(*args)
         shapes.append(value.shape)
         return value
 
-    monkeypatch.setattr(runtime, "_einsum", record)
+    monkeypatch.setattr(wire_execution, "_einsum", record)
     with stx.use_backend("numpy"):
         (result,) = execute(p, g.storage)
     tensor = np.einsum("abc,ia,jb->ijc", core, u, v)
@@ -222,8 +229,10 @@ def test_absorbed_tucker_modes():
     core = rng.normal(size=(r, r))
     ds = [1 + rng.random(n) for _ in range(2)]
     g = EGraph()
-    op = add_hypergraph(g, diag(ds[0]).tensor(diag(ds[1])))
-    b = add_hypergraph(g, einsum("ab,ia,jb->ij|", core, u, v))
+    op = add_network(
+        g, TensorNetwork.from_diagonal(ds[0]).tensor_product(TensorNetwork.from_diagonal(ds[1]))
+    )
+    b = add_network(g, einsum("ab,ia,jb->ij|", core, u, v))
     roots = goals(g, op, "solve", rhs=b)
     p = plan(g, roots, n * r)
     assert extract(g, roots, Limits(form=n * r), check=False).strategies[p.roots[0]] == "tucker"
@@ -238,10 +247,10 @@ def test_disconnected_kronecker():
     b = np.array([[1.0, 0.1, 0], [0, 3.0, 0.2], [0, 0, -0.7]])
     h = einsum("ia,jb->ij|ab", a, b)
     g = EGraph()
-    op = add_hypergraph(g, h)
-    roots = goals(g, op, "solve", "slogdet", "eigvals", rhs=rhs_slot(g, h.signature))
+    op = add_network(g, h)
+    roots = goals(g, op, "solve", "slogdet", "eigenvalues", rhs=rhs_slot(g, h.signature))
     p = plan(g, roots, 9)
-    assert {"kron_parts", "kron_slogdet", "eigenvalue_products"} <= set(p.strategies.values())
+    assert {"kronecker", "kronecker_slogdet", "eigenvalue_products"} <= set(p.strategies.values())
     y = np.arange(6.0).reshape(2, 3)
     with stx.use_backend("numpy"):
         x, sd, ev = execute(p, g.storage | {"y": y})
@@ -262,12 +271,12 @@ def test_shared_fourier_basis():
     for col in columns:
         col[0] += 2
     nodes = [
-        add_hypergraph(g, OpenHypergraph.atom(stx.operators.Circulant(col))) for col in columns
+        add_network(g, TensorNetwork.from_array(stx.operators.Circulant(col))) for col in columns
     ]
     sig = g[nodes[0]].signature
     a = g.add(SumNode(sig, tuple((1, j) for j in nodes)))
     p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, sig)), 0)
-    assert "basis" in p.strategies.values() and "diagonal sum" in p.strategies.values()
+    assert "basis_congruence" in p.strategies.values() and "diagonal sum" in p.strategies.values()
     y = rng.normal(size=9)
     with stx.use_backend("numpy"):
         x, ld = execute(p, g.storage | {"y": y})
@@ -284,16 +293,28 @@ def test_matrix_free_iterative(method):
     # Conjugate transpose supplies the positive operator for CG.
     if method == "cg":
         a = np.eye(6) + np.diag(rng.normal(size=5) * 0.07, -1)
-        factor = OpenHypergraph.atom(stx.operators.Banded((a.diagonal(-1), a.diagonal()), (-1, 0)))
-        h = factor @ OpenHypergraph.atom(
+        factor = TensorNetwork.from_array(
+            stx.operators.Banded((a.diagonal(-1), a.diagonal()), (-1, 0))
+        )
+        h = factor @ TensorNetwork.from_array(
             stx.operators.Banded((a.diagonal(), a.diagonal(-1)), (0, 1))
         )
     else:
         h = einsum("ia,aj->ij", a, a.T.copy())
     g = EGraph()
-    op = add_hypergraph(g, h)
+    op = add_network(g, h)
     if method == "cg":
-        g.union(op, g.add(AtomNode(h.signature, "positive_definite", "promise")))
+        g.union(
+            op,
+            g.add(
+                LeafNode(
+                    h.signature,
+                    "dense",
+                    "promise",
+                    {"properties": frozenset({stx.positive_definite})},
+                )
+            ),
+        )
     rhs = rhs_slot(g, h.signature)
     query = g.add(QueryNode("solve", (op, rhs), method))
     p = plan(g, (query,), 0)
@@ -306,15 +327,15 @@ def test_matrix_free_iterative(method):
 
 
 def test_checked_status_and_optional_residual(monkeypatch):
-    sig = Signature(Space((Axis(2),)), Space((Axis(2),)))
+    sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(2),)))
     g = EGraph()
-    a = g.add(AtomNode(sig, "dense", "a", {"positive_definite": True}))
+    a = g.add(LeafNode(sig, "dense", "a", {"properties": frozenset({stx.positive_definite})}))
     roots = goals(g, a, "solve", "logdet", rhs=rhs_slot(g, sig))
     p = plan(g, roots, 4)
     with stx.use_backend("numpy"):
 
         def solve(m, y, check=True):
-            return execute(p, {"a": np.array(m), "y": np.array(y)}, check=check)
+            return execute(p, {"a": np.array(m), "y": np.array(y)}, verify_residuals=check)
 
         y = np.array([1e300, -1e300])
         x, _ = solve(np.eye(2), y)
@@ -337,10 +358,10 @@ def test_checked_status_and_optional_residual(monkeypatch):
 @pytest.mark.parametrize("form", ["lu", "qr", "eigh", "cholesky", "schur"])
 def test_explicit_decompositions(form):
     g = EGraph()
-    dim = Space((Axis(3),))
-    sig = Signature(dim, dim)
-    op = g.add(AtomNode(sig, "dense", "a"))
-    decomposed = g.add(FactoredNode(sig, form, (op,)))
+    dim = TensorSpace((Axis(3),))
+    sig = Signature(inputs=dim, outputs=dim)
+    op = g.add(LeafNode(sig, "dense", "a"))
+    decomposed = g.add(FactorizationNode(sig, form, (op,)))
     roots = goals(g, decomposed, "solve", "logdet", rhs=rhs_slot(g, sig))
     a = np.array([[4.0, 0.3, 1.0], [0.3, 2.0, -0.5], [1.0, -0.5, 3.0]])
     y = np.array([2.0, 3.0, -2.0])
@@ -357,12 +378,12 @@ def test_functions_on_defective_blocks(name, p):
     from scipy import linalg
 
     g = EGraph()
-    dim = Space((Axis(2),))
-    sig = Signature(dim, dim)
-    a = g.add(AtomNode(sig, "dense", "a"))
+    dim = TensorSpace((Axis(2),))
+    sig = Signature(inputs=dim, outputs=dim)
+    a = g.add(LeafNode(sig, "dense", "a"))
     f = g.add(FunctionNode(sig, name, a, () if p is None else (p,)))
-    total = Space((Axis(4),))
-    block = g.add(DirectSumNode(Signature(total, total), (a, f)))
+    total = TensorSpace((Axis(4),))
+    block = g.add(DirectSumNode(Signature(inputs=total, outputs=total), (a, f)))
     roots = goals(g, block, "contract")
     m = np.array([[2.0, 1.0], [0.0, 2.0]])
     fn = {
@@ -384,10 +405,10 @@ def test_multi_axis_schur(product):
         np.array([[2.0, 0.7], [-0.2, 1.0]]),
         np.array([[3.0, 0.3], [0, 1.0]]),
     ]
-    eye = spider(Axis(2))
+    eye = TensorNetwork.from_wire(Axis(2))
 
     def kron(factors):
-        return add_hypergraph(g, factors[0].tensor(factors[1]).tensor(factors[2]))
+        return add_network(g, factors[0].tensor_product(factors[1]).tensor_product(factors[2]))
 
     factors = [einsum("ij->i|j", a) for a in matrices]
     identity = kron([eye] * 3)
@@ -408,7 +429,7 @@ def test_multi_axis_schur(product):
     op = g.add(SumNode(sig, ((2, identity), *terms)))
     (root,) = goals(g, op, "solve", rhs=rhs_slot(g, sig))
     p = plan(g, root, 4)
-    assert ("shifted_kron_schur" if product else "sylvester_schur") in p.strategies.values()
+    assert ("shifted_kronecker_schur" if product else "sylvester_schur") in p.strategies.values()
     y = np.arange(8.0).reshape(2, 2, 2)
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage | {"y": y})
@@ -420,12 +441,12 @@ def test_selected_pairwise_order(monkeypatch):
     a, b, c = [rng.normal(size=s) for s in ((12, 2), (2, 19), (19, 3))]
     h = einsum("ia,ab,bj->ij", a, b, c)
     g = EGraph()
-    net = add_hypergraph(g, h)
+    net = add_network(g, h)
     p = plan(g, goals(g, net, "contract"), 12 * 3)
     t = p.contraction_trees[g.find(net)]
     assert t.flops == 2 * 19 * 3 + 12 * 2 * 3
     products = []
-    contract = runtime._einsum
+    contract = wire_execution._einsum
 
     def record(values, labels, outputs):
         result = contract(values, labels, outputs)
@@ -434,7 +455,7 @@ def test_selected_pairwise_order(monkeypatch):
             products.append(sorted(result.shape))
         return result
 
-    monkeypatch.setattr(runtime, "_einsum", record)
+    monkeypatch.setattr(wire_execution, "_einsum", record)
     with stx.use_backend("numpy"):
         (answer,) = execute(p, g.storage)
     check_value(answer, a @ b @ c)
@@ -442,11 +463,11 @@ def test_selected_pairwise_order(monkeypatch):
 
 
 def test_singular_unresolved_and_per_column_masking():
-    space = Space((Axis(3),))
-    sig = Signature(space, space)
+    space = TensorSpace((Axis(3),))
+    sig = Signature(inputs=space, outputs=space)
     g = EGraph()
-    a = g.add(AtomNode(sig, "dense", "a"))
-    b = g.add(AtomNode(Signature(Space((Axis(2),)), space), "dense", "y"))
+    a = g.add(LeafNode(sig, "dense", "a"))
+    b = g.add(LeafNode(Signature(inputs=TensorSpace((Axis(2),)), outputs=space), "dense", "y"))
     roots = goals(g, a, "solve", "slogdet", rhs=b)
     p = plan(g, roots, 9)
     y = np.ones((3, 2))
@@ -462,10 +483,10 @@ def test_singular_unresolved_and_per_column_masking():
 
 
 def test_power_semisimple_zero_and_function_domain():
-    dim = Space((Axis(2),))
-    sig = Signature(dim, dim)
+    dim = TensorSpace((Axis(2),))
+    sig = Signature(inputs=dim, outputs=dim)
     g = EGraph()
-    a = g.add(AtomNode(sig, "dense", "a"))
+    a = g.add(LeafNode(sig, "dense", "a"))
     f = g.add(FunctionNode(sig, "power", a, (0.25,)))
     p = extract(g, f, Limits(form=4))
     with stx.use_backend("numpy"):
@@ -476,11 +497,11 @@ def test_power_semisimple_zero_and_function_domain():
 
 
 def test_inverse_diagonal_and_keyed_sampling():
-    dim = Space((Axis(3),))
-    sig = Signature(dim, dim)
+    dim = TensorSpace((Axis(3),))
+    sig = Signature(inputs=dim, outputs=dim)
     g = EGraph()
-    a = g.add(AtomNode(sig, "dense", "a", {"positive_definite": True}))
-    key = g.add(AtomNode(Signature(), "dense", "seed"))
+    a = g.add(LeafNode(sig, "dense", "a", {"properties": frozenset({stx.positive_definite})}))
+    key = g.add(LeafNode(Signature(), "dense", "seed"))
     inv = g.add(InverseNode(sig, a))
     s = g.add(QueryNode("sample", (a, key)))
     p = plan(g, (*goals(g, inv, "diagonal"), s), 9)
@@ -497,9 +518,9 @@ def test_permuted_kronecker_components():
     b = np.diag([1.0, 2.0, 3.0])
     h = einsum("ikac,jb->ijk|abc", a.reshape(2, 2, 2, 2), b)
     g = EGraph()
-    op = add_hypergraph(g, h)
+    op = add_network(g, h)
     p = plan(g, goals(g, op, "solve", rhs=rhs_slot(g, h.signature)), 16)
-    assert "permuted_kron" in p.strategies.values()
+    assert "permuted_kronecker" in p.strategies.values()
     y = rng.normal(size=(2, 3, 2))
     mat = np.einsum("ikac,jb->ijkabc", a.reshape(2, 2, 2, 2), b).reshape(12, 12)
     with stx.use_backend("numpy"):
@@ -511,11 +532,11 @@ def test_permuted_kronecker_components():
 def test_direct_egraph_cancellation_preserves_factor_status(check):
     with stx.use_backend("numpy"):
         d = stx.diag(np.array([2.0, 3.0]))
-        op = OpenHypergraph.atom(stx.Factored(d, d, np.int32(stx.Status.VIOLATED)))
+        op = TensorNetwork.from_array(stx.Factored(d, d, np.int32(stx.Status.VIOLATED)))
         graph = EGraph()
-        source = add_hypergraph(graph, op)
+        source = add_network(graph, op)
         zero = graph.add(SumNode(op.signature, ((1, source), (-1, source))))
         root = graph.add(QueryNode("contract", (zero,)))
-        (result,) = compile_plan(graph, root, check=check)()
+        (result,) = make_runner(graph, root, verify_residuals=check)()
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()

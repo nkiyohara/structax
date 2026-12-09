@@ -8,7 +8,7 @@ from pathlib import Path
 import jax
 import pytest
 
-from structax.api.plan import _compile
+from structax.api import clear_plan_caches
 
 # Linux CI workers share a small memory budget. Returning unused allocator pages
 # makes resident memory reflect live executable caches, rather than past peaks.
@@ -35,7 +35,7 @@ def release_plans_and_executables():
     # Clearing every module forced each worker to compile the same basic kernels
     # repeatedly. Retain them while the worker is below its 2 GiB cache budget.
     if _resident_bytes() > 2 * 1024**3:
-        _compile.cache_clear()
+        clear_plan_caches()
         jax.clear_caches()
         gc.collect()
         if _trim is not None:

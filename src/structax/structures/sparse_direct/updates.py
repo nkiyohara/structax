@@ -7,15 +7,15 @@ from math import prod
 import numpy as np
 
 from ... import kernels as k
-from ...answers import Status
 from ...backends import canonical_dtype
 from ...errors import Unsupported
 from ...fields import static
-from ...ir import check, guard
+from ...ir import guard, require
 from ...kernels.declare import inexact
 from ...operators import Array, Factored, Identity, Operator
 from ...operators.helpers import array_input
 from ...queries import Query
+from ...result import Status
 from ...rules.core import reduction
 from .analysis import (
     SparseOrdering,
@@ -44,7 +44,7 @@ def _cholesky_storage(a):
     if isinstance(a, SparseTriangular):
         order, lower = tuple(range(a.shape[0])), a
     else:
-        parts = _sparse_congruence(a.form if isinstance(a, Factored) else a)
+        parts = _sparse_congruence(a.factorization if isinstance(a, Factored) else a)
         if parts is None or not isinstance(parts[2], Identity):
             return None
         order, lower, _ = parts
@@ -241,8 +241,10 @@ def update_sparse_cholesky(
         beta = k.div(beta, k.where(holds, radicand, 1))
 
     entries = _stack(updated, values)
-    pattern_status = check(k.all(_stack(in_pattern, values)), Status.VIOLATED)
-    numerical_status = check(safe_alpha & k.all(_stack(valid, values)) & k.all(k.isfinite(entries)))
+    pattern_status = require(k.all(_stack(in_pattern, values)), Status.VIOLATED)
+    numerical_status = require(
+        safe_alpha & k.all(_stack(valid, values)) & k.all(k.isfinite(entries))
+    )
     return guard(entries, pattern_status, numerical_status)
 
 
@@ -300,4 +302,4 @@ def update_sparse_cholesky_columns(
         _indices(touched, values),
         entries=sum(ptr[j + 1] - ptr[j] for j in touched),
     )
-    return guard(result, check(valid_input & valid))
+    return guard(result, require(valid_input & valid))

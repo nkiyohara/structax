@@ -32,9 +32,9 @@ from importlib.metadata import version as _version
 
 from .algebra import (
     Axis,
-    OpenHypergraph,
     Signature,
-    Space,
+    TensorNetwork,
+    TensorSpace,
     as_operator,
     broadcast_to,
     concatenate,
@@ -62,7 +62,7 @@ from .algebra import (
     zeros,
     zeros_like,
 )
-from .answers import Diagnostics, Result, Status, ok, status
+from .algebra.builders import axis_permutation, rowwise_kron
 from .api import (
     Batch,
     InspectionReport,
@@ -138,7 +138,6 @@ from .operators import (
     Factored,
     Operator,
     PositiveScalar,
-    axis_permutation,
     banded,
     block,
     block_diag,
@@ -171,7 +170,6 @@ from .operators import (
     power,
     product,
     reflective_tridiagonal,
-    rowwise_kron,
     select,
     sine,
     sparse,
@@ -232,6 +230,7 @@ from .queries import (
     svdvals,
     trace,
 )
+from .result import Diagnostics, Result, Status, ok, status
 from .rules import Rules
 from .rules.factor_updates import (
     downdate_cholesky,
@@ -305,9 +304,9 @@ register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
     "Axis",
-    "OpenHypergraph",
+    "TensorNetwork",
     "Signature",
-    "Space",
+    "TensorSpace",
     "broadcast_to",
     "concatenate",
     "cumsum",

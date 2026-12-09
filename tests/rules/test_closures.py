@@ -44,7 +44,7 @@ def value(query, expected, *, limits=0):
 
 def no_columns(p):
     assert "diagonal_by_columns" not in {r.name for r in p.rules_used}
-    assert all(i.op != "map" for i in p.program.body)
+    assert all(i.op != "map" for i in p._program.body)
 
 
 @pytest.mark.usefixtures("precision")
@@ -234,7 +234,7 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
         return stx.quad(stx.inv(k), y), stx.logdet(k)
 
     p = stx.plan(queries(d, u))
-    for program in (p.program, p.reverse.scalar_program):
+    for program in (p._program, p.reverse.scalar_program):
         assert all(i.op != "map" for i in program.body)
 
     def actual(d, u):
@@ -332,7 +332,7 @@ def test_scaled_solve_shares_factorization_and_dynamic_weight_guards(backend):
     rhs = backend(np.ones(2))
     queries = stx.solve(a, rhs), stx.solve(2 * a, rhs)
     p = stx.plan(queries)
-    assert sum(i.op == "cholesky" for i in p.program.body) == 1
+    assert sum(i.op == "cholesky" for i in p._program.body) == 1
     first, second = p(queries)
     np.testing.assert_allclose(first, 2 * np.asarray(second))
     for weight in (0.0, np.inf, np.nan):
@@ -480,7 +480,7 @@ def _audit_leaf_projection(query):
     def operations(plan):
         return Counter(
             (i.op, tuple((tuple(map(int, v.shape)), str(v.dtype)) for v in i.outputs))
-            for i in plan.program.body
+            for i in plan._program.body
         )
 
     assert operations(direct) == operations(projected)
@@ -515,7 +515,7 @@ def test_leaf_magnitude_projection(_prune_closure_backend, kind, complex_, edge,
     a = _oriented(_leaf(array(entries if kind == "diagonal" else matrix), kind), orientation)
     query = stx.logabsdet(a)
     plan, answer = _audit_leaf_projection(query)
-    ops = [i.op for i in plan.program.body]
+    ops = [i.op for i in plan._program.body]
     assert not {"prod", "div", "permutation_sign", "matmul", "slogdet"} & set(ops)
     if kind != "unit":
         assert ops.count("abs") == ops.count("log") == ops.count("sum") == 1
@@ -523,7 +523,7 @@ def test_leaf_magnitude_projection(_prune_closure_backend, kind, complex_, edge,
         assert not {"abs", "log", "sum", "diagonal"} & set(ops)
         np.fill_diagonal(matrix, 1)
     if not complex_:
-        assert all(v.dtype.kind != "c" for i in plan.program.body for v in i.outputs)
+        assert all(v.dtype.kind != "c" for i in plan._program.body for v in i.outputs)
     if kind != "unit" and (not np.isfinite(edge) or edge == 0):
         assert answer.status == stx.Status.UNRESOLVED
         assert np.isnan(np.asarray(answer.value))
@@ -542,7 +542,7 @@ def test_permutation_phase_is_dead_but_bijection_checks_survive(_prune_closure_b
     a = stx.permutation(array(np.array(indices, dtype=np.int32)))
     query = stx.logabsdet(a)
     plan, answer = _audit_leaf_projection(query)
-    assert "permutation_sign" not in {i.op for i in plan.program.body}
+    assert "permutation_sign" not in {i.op for i in plan._program.body}
     if indices in ([1, 0], []):
         assert answer.status == stx.Status.OK and answer.value == 0
     else:
@@ -554,7 +554,7 @@ def test_permutation_phase_is_dead_but_bijection_checks_survive(_prune_closure_b
 def test_identity_generic_projection_has_no_phase_or_diagonal_work(_prune_closure_backend, n):
     query = stx.logabsdet(stx.identity(n))
     plan, answer = _audit_leaf_projection(query)
-    assert not {"prod", "div", "diagonal", "ones"} & {i.op for i in plan.program.body}
+    assert not {"prod", "div", "diagonal", "ones"} & {i.op for i in plan._program.body}
     assert answer.ok and answer.value == 0
 
 
@@ -641,8 +641,8 @@ def test_inverse_magnitude_avoids_live_phase_checks(_prune_closure_backend):
     )
     assert "logabsdet_inverse" in _names(direct)
     assert _flops(direct) < _flops(generic)
-    assert "prod" not in {i.op for i in direct.program.body}
-    assert "prod" in {i.op for i in generic.program.body}
+    assert "prod" not in {i.op for i in direct._program.body}
+    assert "prod" in {i.op for i in generic._program.body}
     np.testing.assert_allclose(direct(query), generic(query))
 
 
@@ -655,7 +655,7 @@ def test_unitary_magnitude_stays_constant(_prune_closure_backend, orthonormal):
     query = stx.logabsdet(a)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "logabsdet_unitary" in _names(plan)
-    assert not {"matmul", "slogdet", "qr", "cholesky"} & {i.op for i in plan.program.body}
+    assert not {"matmul", "slogdet", "qr", "cholesky"} & {i.op for i in plan._program.body}
     assert plan(query, return_result=True).ok and plan(query) == 0
 
 
@@ -699,7 +699,7 @@ def test_cheaper_trace_contractions_remain(_prune_closure_backend, kind, complex
     query = stx.trace(operator)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert rule in _names(plan)
-    assert not {"kron", "matmul", "map"} & {i.op for i in plan.program.body}
+    assert not {"kron", "matmul", "map"} & {i.op for i in plan._program.body}
     assert plan(query, return_result=True).ok
     np.testing.assert_allclose(plan(query), np.trace(matrix), atol=1e-12)
 

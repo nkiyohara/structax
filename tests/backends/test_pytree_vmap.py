@@ -21,7 +21,10 @@ def test_jax_factored_vmap_with_partially_mapped_saved_forms(axes):
     eye = jnp.eye(2)
     operator = stx.factor(stx.dense(eye, stx.positive_definite))
     other = stx.dense(2 * eye)
-    operator = replace(operator, saved_forms=((operator.original, operator.form), (other, other)))
+    operator = replace(
+        operator,
+        cached_factorizations=((operator.operator, operator.factorization), (other, other)),
+    )
     leaves, tree = jax.tree.flatten(operator)
     original, factor, status, saved_matrix = leaves
     second = (original, factor, status, 3 * saved_matrix)
@@ -32,8 +35,8 @@ def test_jax_factored_vmap_with_partially_mapped_saved_forms(axes):
     vectors = jnp.array([[1.0, 1.0], [2.0, 3.0]])
 
     def apply(op, vector):
-        assert op.original.matrix is op.saved_forms[0][0].matrix
-        assert op.saved_forms[1][0].matrix is op.saved_forms[1][1].matrix
+        assert op.operator.matrix is op.cached_factorizations[0][0].matrix
+        assert op.cached_factorizations[1][0].matrix is op.cached_factorizations[1][1].matrix
         return stx.compute(op @ vector), jax.tree.leaves(op)
 
     values, saved = jax.vmap(apply, in_axes=(tree.unflatten(axes), 0))(
@@ -62,7 +65,7 @@ def test_factored_leaf_replacements_and_edits_preserve_their_own_sharing(backend
         flatten = torch.utils._pytree.tree_flatten
     with stx.use_backend(backend):
         dense = stx.dense(matrix)
-        operator = stx.Factored(dense, dense, status, saved_forms=((dense, dense),))
+        operator = stx.Factored(dense, dense, status, cached_factorizations=((dense, dense),))
         leaves, tree = flatten(operator)
         assert len(leaves) == 2
         marker = {"axes": (0, None)}
@@ -70,15 +73,15 @@ def test_factored_leaf_replacements_and_edits_preserve_their_own_sharing(backend
             replaced = tree.unflatten(replacements)
             slots = tree.flatten_up_to(replaced)
             assert all(slot is expected for slot, expected in zip(slots, replacements, strict=True))
-            assert replaced.form.matrix is replaced.saved_forms[0][1].matrix
+            assert replaced.factorization.matrix is replaced.cached_factorizations[0][1].matrix
 
         rebuilt = tree.unflatten(leaves)
-        edited = map_leaves(rebuilt, lambda path, x: 2 * x if path == ".original.matrix" else x)
+        edited = map_leaves(rebuilt, lambda path, x: 2 * x if path == ".operator.matrix" else x)
         values, definition = flatten(edited)
         assert len(values) == 3
         result = definition.unflatten(values)
-        np.testing.assert_array_equal(result.original.matrix, 2 * matrix)
-        assert result.form.matrix is result.saved_forms[0][1].matrix
+        np.testing.assert_array_equal(result.operator.matrix, 2 * matrix)
+        assert result.factorization.matrix is result.cached_factorizations[0][1].matrix
 
 
 @pytest.mark.parametrize("kind", ["dense", "factored", "gaussian", "student_t", "ssm"])

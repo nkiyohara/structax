@@ -134,7 +134,7 @@ def test_empty_axes(dtype):
 
 def _public_answers(monkeypatch, make_query, args):
     plan = stx.plan(make_query(*args), limits=stx.Limits(form=0))
-    assert any(step.op == "banded_substitution" for step in plan.program.body)
+    assert any(step.op == "banded_substitution" for step in plan._program.body)
     result = jax.jit(lambda *xs: plan(make_query(*xs), return_result=True))(*args)
     with monkeypatch.context() as patch:
         patch.setitem(by_name("jax").kernels, "banded_substitution", REFERENCE)
@@ -251,7 +251,7 @@ def test_public_solve_and_sample_differentiation(operation):
         return stx.sample(stx.inv(operator) if operation == "sample inverse" else operator, key)
 
     plan = stx.plan(query(0.0), limits=stx.Limits(form=0))
-    steps = {step.op for step in plan.program.body}
+    steps = {step.op for step in plan._program.body}
     assert "banded_cholesky" in steps
     if operation != "sample":
         assert "banded_substitution" in steps

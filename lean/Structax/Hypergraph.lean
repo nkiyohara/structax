@@ -23,7 +23,7 @@ lemma tensor_transpose [Mul R] (A : Matrix I J R) (B : Matrix K L R) :
     (A ⊗ₖ B)ᵀ = Aᵀ ⊗ₖ Bᵀ := rfl
 
 /-- Tensoring maps respects composition on finite coordinate spaces. -/
-lemma monoidal_interchange [CommSemiring R] [Fintype J] [Fintype M]
+theorem monoidal_interchange [CommSemiring R] [Fintype J] [Fintype M]
     (A : Matrix I J R) (B : Matrix J K R) (C : Matrix L M R) (D : Matrix M N R) :
     (A * B) ⊗ₖ (C * D) = (A ⊗ₖ C) * (B ⊗ₖ D) :=
   Matrix.mul_kronecker_mul A B C D
@@ -53,7 +53,7 @@ lemma copy_assoc [Fintype I] :
   simp [Matrix.submatrix_apply, Matrix.one_apply, ← ite_and, and_assoc, and_comm]
 
 /-- Fusing two weighted equality wires multiplies their coordinate weights. -/
-lemma weighted_spider_fuse [Fintype I] (u v : I → R) :
+theorem weighted_spider_fuse [Fintype I] (u v : I → R) :
     Matrix.diagonal u * Matrix.diagonal v = Matrix.diagonal (fun i ↦ u i * v i) :=
   Matrix.diagonal_mul_diagonal u v
 

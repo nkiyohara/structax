@@ -2,7 +2,7 @@
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...ir import ask, check, guard, verify
+from ...ir import ask, guard, require, verify_promise
 from ...operators import (
     Array,
     Fourier,
@@ -88,10 +88,10 @@ def superfast_toeplitz(a: Toeplitz) -> Operator:
     holds = k.eq(k.imag(column[0]), 0)
     if a.row is not None:
         holds = holds & k.all(k.eq(row[1:], k.conj(column[1:])))
-    hermitian_status = verify(hermitian, a, holds)
+    hermitian_status = verify_promise(hermitian, a, holds)
     last, variances, refuted = _generalized_schur(column)
-    positive_status = verify(positive_definite, a, k.eq(refuted, False))
-    resolved = check(k.all(k.isfinite(variances) & (variances > 0)) & k.all(k.isfinite(last)))
+    positive_status = verify_promise(positive_definite, a, k.eq(refuted, False))
+    resolved = require(k.all(k.isfinite(variances) & (variances > 0)) & k.all(k.isfinite(last)))
     statuses = hermitian_status, positive_status, resolved
     return ToeplitzLevinson(
         guard(last, *statuses),

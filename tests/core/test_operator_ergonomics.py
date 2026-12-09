@@ -198,8 +198,8 @@ def test_stack_cast_and_saved_factorization(family):
     entries = make(np.array([[2.0, 3.0], [4.0, 5.0]], dtype=np.float32))
     stacked = stx.direct_sum(lambda row: stx.diag(row, stx.positive_definite), entries)
     cast = stacked.astype("complex128")
-    assert cast.dtype == np.dtype("complex128") and cast.count == 2
-    assert cast.block().properties == stacked.block().properties
+    assert cast.dtype == np.dtype("complex128") and cast.num_blocks == 2
+    assert cast.bind_block().properties == stacked.bind_block().properties
     rhs = make(np.ones(4, dtype=np.complex128))
     np.testing.assert_array_equal(
         stx.compute(cast @ rhs, return_result=True).unwrap(), [2, 3, 4, 5]

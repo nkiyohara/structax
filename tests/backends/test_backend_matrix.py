@@ -24,7 +24,7 @@ from support.support_matrix import torch_cpu as torch_cpu
 import structax as stx
 from structax import kernels
 from structax.backends import backend_of, by_name, providing, use_backend
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 
 
 @pytest.fixture
@@ -346,7 +346,7 @@ def test_new_operator_matrix(cpu, dtype, build):
         expected = case.matrix @ rhs
     plan = stx.plan(query, limits=stx.Limits(form=case.form))
     if build is _sylvester:
-        assert "schur" in {ins.op for ins in plan.program.body}
+        assert "schur" in {ins.op for ins in plan._program.body}
     result = plan(query, return_result=True)
     assert result.ok, result
     value = cpu.host(result.value)
@@ -490,7 +490,7 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     td, tb = torch_cpu.array(d, dtype), torch_cpu.array(b, dtype)
     query = stx.solve(stx.diag(td), tb)
     plan = stx.plan(query)
-    _, inputs = split(query)
+    _, inputs = separate_inputs(query)
     torch._dynamo.reset()
     compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*inputs)

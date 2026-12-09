@@ -4,7 +4,7 @@ from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...errors import Unsupported
-from ...ir import check, guard, verify
+from ...ir import guard, require, verify_promise
 from ...operators import Array, Inverse, Operator
 from ...properties import hermitian, positive_definite
 from .operators import (
@@ -62,7 +62,7 @@ def _thin_qr(x):
 
 
 def _hermitian_leaf(a, d):
-    return verify(hermitian, a, k.all(k.eq(d, _adjoint(d))))
+    return verify_promise(hermitian, a, k.all(k.eq(d, _adjoint(d))))
 
 
 def _hermitian_siblings(upper, lower):
@@ -92,7 +92,7 @@ def _hodlr_root(a, blocks, levels):
                 guard(
                     root,
                     _hermitian_leaf(a, block),
-                    verify(positive_definite, a, k.all(k.isfinite(root))),
+                    verify_promise(positive_definite, a, k.all(k.isfinite(root))),
                 ),
             )
         )
@@ -113,9 +113,9 @@ def _hodlr_root(a, blocks, levels):
                 ql, qr = ul, vr
                 coupling = core = k.zeros((0, 0), dtype=ul.dtype, like=ul)
                 finite = k.all(k.isfinite(ul))
-            statuses = [verify(positive_definite, a, finite & k.all(k.isfinite(core)))]
+            statuses = [verify_promise(positive_definite, a, finite & k.all(k.isfinite(core)))]
             if lower is not None:
-                statuses.append(verify(hermitian, a, _hermitian_siblings(upper, lower)))
+                statuses.append(verify_promise(hermitian, a, _hermitian_siblings(upper, lower)))
             parents.append((left, right, ql, qr, coupling, guard(core, *statuses)))
         trees = parents + list(_carry(trees))
     return HODLRFactor(trees[0])
@@ -205,7 +205,7 @@ def _lu(matrix):
     swaps = k.ne(pivots, k.arange(pivots, n=size))
     parity = k.prod(k.where(swaps, -1, 1))
     phase = parity * k.prod(values / k.where(absolute > 0, absolute, 1))
-    status = check(valid)
+    status = require(valid)
     return guard(lu, status), pivots, guard(phase, status), guard(real_log, status)
 
 
@@ -242,7 +242,7 @@ def _eliminate(matrix, u, v, children=(), interactions=(), transfers=()):
     valid = k.all(k.isfinite(lower))
     if int(count):
         valid = valid & resolved(diag, k.max(k.abs(rotated[:count])))
-    status = check(valid)
+    status = require(valid)
     phase = guard(phase * k.prod(diag / k.where(absolute > 0, absolute, 1)), status)
     magnitude = guard(k.sum(k.log(absolute)), status)
     node = _ULVNode(
@@ -505,7 +505,7 @@ def _symmetric_eliminate(a, matrix, u, v, children=(), shared=True):
     q = _join((q[:, active:], q[:, :active]), axis=1)
     rotated = k.matmul(k.matmul(_adjoint(q), matrix), q)
     pivot = k.cholesky(rotated[:count, :count]) if int(count) else rotated[:0, :0]
-    pivot = guard(pivot, verify(positive_definite, a, k.all(k.isfinite(pivot))))
+    pivot = guard(pivot, verify_promise(positive_definite, a, k.all(k.isfinite(pivot))))
     cross = (
         _adjoint(k.solve_triangular(pivot, _adjoint(rotated[count:, :count]), lower=True))
         if int(count)
@@ -547,7 +547,7 @@ def hss_cholesky(a):
                     else k.sum(k.abs(upper))
                 )
                 scale = k.maximum(_matrix_scale(dl), _matrix_scale(dr))
-                status = verify(
+                status = verify_promise(
                     hermitian, a, gap <= tolerance(dl.shape[0] + dr.shape[0], gap.dtype) * scale
                 )
                 matrix = guard(
@@ -566,7 +566,7 @@ def hss_cholesky(a):
                     parents.append(_symmetric_eliminate(a, matrix, pu, pv, children, shared))
             level = tuple(parents) + _carry(level)
     root = k.cholesky(matrix) if matrix.shape[0] else matrix
-    root = guard(root, verify(positive_definite, a, k.all(k.isfinite(root))))
+    root = guard(root, verify_promise(positive_definite, a, k.all(k.isfinite(root))))
     n = matrix.shape[0]
     node = _SymmetricNode(_identity(n, matrix), matrix[:0, :0], matrix[:, :0], children, a.shape[0])
 

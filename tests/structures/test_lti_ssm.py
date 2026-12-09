@@ -348,7 +348,7 @@ def _check_solves_and_shared_spectral_kernel(length, rank):
             ins.op == "fft"
             and dict(ins.static).get("inverse", False)
             and ins.inputs[0].shape == (length,)
-            for ins in plan.program.body
+            for ins in plan._program.body
         )
         == 1
     )

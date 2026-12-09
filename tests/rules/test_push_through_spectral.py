@@ -334,8 +334,8 @@ def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
     gram = q.H @ a.H @ stx.diag(np.arange(1.0, 18)) @ a @ q
     plan = stx.plan((gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(form=0))
-    assert plan.program.peak_formation == 0
-    assert "spider_variance" in plan.explain()
+    assert plan._program.peak_formation == 0
+    assert "wire_variance" in {rule.name for rule in plan.rules_used}
 
 
 def test_push_through_checks_original_operator_and_keeps_column_status():
@@ -511,7 +511,7 @@ def test_rowwise_woodbury_streams_the_compound_bond():
         plan = stx.plan(query, limits=stx.Limits(form=36, column_loops=0))
         assert "woodbury" in plan.explain()
         assert "stream capacitance columns" in plan.explain()
-        assert plan.program.peak_formation <= 36
+        assert plan._program.peak_formation <= 36
         r = np.einsum("ij,ik->ijk", left, right).reshape(47, 6)
         _check(
             plan(query, return_result=True),
@@ -526,7 +526,7 @@ def test_multiple_rhs_keep_rowwise_factors_implicit():
         rhs = rng.normal(size=(6, 16))
         query = stx.rowwise_kron(left, right) @ rhs
         plan = stx.plan(query)
-        assert plan.program.peak_formation == 0
+        assert plan._program.peak_formation == 0
         _check(
             plan(query, return_result=True),
             np.einsum("ij,ik,jkl->il", left, right, rhs.reshape(2, 3, 16)),

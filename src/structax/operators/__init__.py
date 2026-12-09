@@ -91,21 +91,23 @@ from .expressions import (
     Applied,
     Block,
     BlockDiagonal,
-    Component,
     Factored,
     FixedExpression,
     FunctionVariation,
-    Hadamard,
+    ImagPart,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     MatrixFunction,
     NullSpace,
     Product,
     Pseudoinverse,
+    RealPart,
     SingularValueMap,
-    Stack,
     Sum,
+    imag_part,
     operators_in,
+    real_part,
     selected_kronecker_positions,
     split_block_inputs,
 )
@@ -132,7 +134,7 @@ from .leaves import (
     Triangular,
     Zero,
 )
-from .positive import PositiveScalar, positive
+from .positive_scalar import PositiveScalar, positive
 
 __all__ = [
     "polar",
@@ -141,7 +143,10 @@ __all__ = [
     "SingularValueMap",
     "PositiveScalar",
     "positive",
-    "Component",
+    "RealPart",
+    "ImagPart",
+    "real_part",
+    "imag_part",
     "Array",
     "DType",
     "Operator",
@@ -174,8 +179,7 @@ __all__ = [
     "split_block_inputs",
     "BlockDiagonal",
     "Block",
-    "Hadamard",
-    "Stack",
+    "MappedDirectSum",
     "MatrixFunction",
     "Applied",
     "Inverse",
@@ -192,13 +196,11 @@ __all__ = [
     "tridiagonal_toeplitz",
     "orthonormal",
     "permutation",
-    "axis_permutation",
     "select",
     "sparse",
     "linear",
     "product",
     "kron",
-    "rowwise_kron",
     "kron_sum",
     "block",
     "block_diag",
@@ -229,15 +231,3 @@ __all__ = [
     "bounded",
     "same",
 ]
-
-
-def __getattr__(name: str):
-    if name in {"axis_permutation", "rowwise_kron"}:
-        from importlib import import_module
-
-        return getattr(import_module("..algebra.builders", __name__), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__():
-    return sorted(set(globals()) | set(__all__))

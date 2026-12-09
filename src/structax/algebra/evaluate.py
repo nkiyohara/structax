@@ -23,7 +23,7 @@ def evaluate_dense(graph):
     arrays = [xp.astype(x, dtype, copy=False) for x in arrays]
     output = []
     fresh = len(graph.wires)
-    for w in graph.cod_ports + graph.dom_ports:
+    for w in graph.output_ports + graph.input_ports:
         size = graph.wires[w].axis.size
         if w in output:
             operands.append((w, fresh))
@@ -41,14 +41,14 @@ def evaluate_dense(graph):
     if fresh > len(ascii_letters):
         raise ValueError("the dense reference evaluator supports at most 52 distinct indices")
     if not arrays:
-        return like * graph.scalar
+        return like * graph.coefficient
 
     def labels(legs):
         return "".join(ascii_letters[w] for w in legs)
 
     equation = ",".join(map(labels, operands)) + "->" + labels(output)
     result = xp.einsum(equation, *arrays)
-    return result if graph.scalar == 1 else result * graph.scalar
+    return result if graph.coefficient == 1 else result * graph.coefficient
 
 
 def permute_action(x, dims, axes):

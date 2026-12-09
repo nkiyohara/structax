@@ -24,7 +24,6 @@ from ._domain import default_rtol, entry_scale, eye_like, pd_status
 from ._domain import equation_operator as _equation_operator
 from ._domain import stability_status as _stability_status
 from ._domain import stop_gradient as _stop
-from .answers import Diagnostics, Result, Status
 from .api import compute
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
@@ -36,6 +35,7 @@ from .operators import Dense, Operator, dense, identity
 from .properties import positive_definite
 from .queries import apply, matrix, working_precision
 from .queries import solve as linear_solve
+from .result import Diagnostics, Result, Status
 from .rules import Rules
 from .structures.lti_ssm.algorithms import time_scan
 

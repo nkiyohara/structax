@@ -10,7 +10,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.ir import run
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.rules.core import infer
 from structax.rules.structured import circulant_column
 
@@ -205,8 +205,8 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         return convert(real.astype(dtype))
 
     numerical = SimpleNamespace(kernels={**plan.backend.kernels, "normal": normal})
-    _, inputs = split(query, backend=name)
-    output = run(plan.program, inputs, numerical)[0]
+    _, inputs = separate_inputs(query, backend=name)
+    output = run(plan._program, inputs, numerical)[0]
     assert int(array(output.status)) == stx.Status.OK
     z = array(output.value)
     np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
@@ -245,7 +245,7 @@ def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
     assert "diagonal_kron" in promised.explain()
     assert "diagonal_by_columns" not in promised.explain()
     # The only extra work is the fixed-size runtime scalar promise check.
-    assert promised.program.work.flops.value == literal.program.work.flops.value + 6
+    assert promised._program.work.flops.value == literal._program.work.flops.value + 6
     np.testing.assert_allclose(
         array(promised(query)),
         array(literal(stx.diagonal(stx.inv(2.0 * base)))),

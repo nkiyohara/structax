@@ -18,16 +18,16 @@ from ..limits import Limits
 from ..operators import Factored, Operator
 from ..planner.goals import operand
 from ..planner.structure import (
-    join,
-    slots,
-    split,
+    bind_inputs,
+    input_slots,
+    separate_inputs,
     strong_arrays,
 )
 from ..properties import positive_definite
 from ..queries import Query, lstsq, sample, solve
 from ..rules import Rules, infer, shapes
-from .inspection import _inspection
-from .plan import _compile
+from .plans import _compile_rule_plan
+from .recording import _inspection
 from .registry import default_rules
 
 
@@ -68,16 +68,16 @@ def factor(
         )
     if not functions:
         raise ValueError("factor needs at least one query function in serve")
-    structure, inputs = split(a)
+    structure, inputs = separate_inputs(a)
     backend = by_name(structure.backend)
-    symbols = tuple(Value(s.shape, s.dtype) for s in slots(structure))
-    source = join(structure, symbols)
+    symbols = tuple(Value(s.shape, s.dtype) for s in input_slots(structure))
+    source = bind_inputs(structure, symbols)
     dtype = kernels.resolve_dtype(a.dtype or "real", (), backend.default_dtype)
     key = Value((2,) if backend.name == "jax" else (), "key")
     queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
-    question, actuals = split(queries, backend=structure.backend)
+    question, actuals = separate_inputs(queries, backend=structure.backend)
     try:
-        planned = _compile(question, rules, limits, False, backend.default_dtype)
+        planned = _compile_rule_plan(question, rules, limits, False, backend.default_dtype)
     except PlanningError as error:
         # A structured solve may exist without a covariance root.
         if (
@@ -90,20 +90,20 @@ def factor(
         return factor(a, solve, rules=rules, limits=limits)
     # Factor and verify the same values even if the caller later mutates its array.
     arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
-    a = join(structure, arrays)
-    remap = dict(zip(map(id, actuals), planned.assembled.graph.inputs, strict=True))
+    a = bind_inputs(structure, arrays)
+    remap = dict(zip(map(id, actuals), planned._assembled.graph.inputs, strict=True))
     source_values = tuple(remap.get(id(v), v) for v in symbols)
-    source = join(structure, source_values)
+    source = bind_inputs(structure, source_values)
     bindings = dict(zip(source_values, arrays, strict=True))
     chosen = {}
-    for goal, form in reversed(planned.assembled.forms.items()):
+    for goal, form in reversed(planned._assembled.forms.items()):
         chosen.setdefault(goal.operators, form)
     if serve is None:
-        for goal, form in planned.assembled.forms.items():
+        for goal, form in planned._assembled.forms.items():
             if (
                 goal.shape == shapes.root
                 and shapes.solvable.parts(
-                    join(form[0], tuple(planned.program.results[i].value for i in form[1]))
+                    bind_inputs(form[0], tuple(planned._program.results[i].value for i in form[1]))
                 )
                 is not None
             ):
@@ -114,9 +114,9 @@ def factor(
 
     def keep(form):
         template, indices = form
-        return join(
+        return bind_inputs(
             template,
-            tuple(positions.setdefault(i, planned.program.results[i].value) for i in indices),
+            tuple(positions.setdefault(i, planned._program.results[i].value) for i in indices),
         )
 
     def retain(node):
@@ -150,16 +150,16 @@ def factor(
     # introduced by a rule, such as the small system in the determinant lemma.
     extra = tuple(
         (goal.operators.read(), keep(form))
-        for goal, form in planned.assembled.forms.items()
-        if goal in planned.assembled.requested_forms
+        for goal, form in planned._assembled.forms.items()
+        if goal in planned._assembled.requested_forms
         and (goal.operators, form) not in retained
         and all(v in bindings for v in goal.operators.values)
     )
-    records = planned.program.results
+    records = planned._program.results
     form_records = tuple(records[i] for i in positions)
-    form_program = project(planned.program, form_records) if form_records else None
+    form_program = project(planned._program, form_records) if form_records else None
     if form_program is not None and _verifications(form_program.body) >= _verifications(
-        planned.program.body
+        planned._program.body
     ):
         program = form_program
         status_count = 0
@@ -168,11 +168,11 @@ def factor(
             replace(result, value=result.status, diagnostics=())
             for result in records[: len(queries)]
         )
-        program = project(planned.program, (*statuses, *form_records))
+        program = project(planned._program, (*statuses, *form_records))
         status_count = len(queries)
     if (inspection := _inspection.get()) is not None:
         supplied = dict(zip(source_values, inputs, strict=True))
-        inspection._record(planned, tuple(supplied.get(v) for v in planned.program.inputs))
+        inspection._record(planned, tuple(supplied.get(v) for v in planned._program.inputs))
     like = arrays[0] if arrays else None
     for v in program.inputs:
         if v not in bindings:
@@ -184,8 +184,8 @@ def factor(
     bindings.update(
         (v, r.value) for v, r in zip(positions.values(), results[status_count:], strict=True)
     )
-    template, leaves = split((saved, extra), backend=backend.name)
-    form, extra = join(template, tuple(bindings[v] for v in leaves))
+    template, leaves = separate_inputs((saved, extra), backend=backend.name)
+    form, extra = bind_inputs(template, tuple(bindings[v] for v in leaves))
     if saved is source:
         form = a
 

@@ -121,7 +121,7 @@ def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
     queries = (stx.apply(left, rhs), stx.apply(right, rhs.copy()))
     rules = Rules((closure.apply_leaf,))
     plan = stx.plan(queries, rules=rules)
-    assert set(report.locations(plan.graph)) == {"K[0]", "K[1]"}
+    assert set(report.locations(plan._graph)) == {"K[0]", "K[1]"}
     named = plan.cost(paths={"K[0]": "m", "K[1]": "n"})
     for names in ({left: "m", right: "n"}, [(left, "m"), (right, "n")]):
         assert str(stx.cost(queries, names=names, rules=rules)) == str(named)
@@ -133,9 +133,9 @@ def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
     assert str(named.queries["apply(K[1], y)"].flops) == "n^2"
     assert named.sizes == {"m": 3, "n": 3}
     total = sum((x for x in named.queries.values()), named.factor + named.checks)
-    assert total == plan.program.work
+    assert total == plan._program.work
     with pytest.raises(ValueError, match="Unknown operator path"):
-        report.cost(plan.assembled, {"K[5]": "x"})
+        report.cost(plan._assembled, {"K[5]": "x"})
     product = stx.kron(left, right)
     with pytest.raises(ValueError, match=r"K\.factors\[0\], K\.factors\[1\]"):
         stx.cost(stx.apply(product, np.ones(9)), names=[(product, "N")])
@@ -201,7 +201,7 @@ def test_slq_solve_remedy_needs_a_plan_for_the_derivative_itself(mode):
     )
     option = "method=stx.SLQ(probes=5, steps=2, solve=stx.CG(), derivative='logdet')"
     limits = stx.Limits(form=0)
-    primal_flops = int(stx.plan(query, limits=limits).program.work.flops)
+    primal_flops = int(stx.plan(query, limits=limits)._program.work.flops)
     for rules, budget, viable in (
         (stx.rules.default_rules, limits, True),
         (
@@ -308,19 +308,19 @@ def test_factor_cost_and_verification_come_from_chosen_instructions():
     matrix = stx.dense(np.eye(3), stx.positive_definite)
     scalar = stx.logdet(matrix)
     plan = stx.plan((stx.solve(matrix, np.ones(3)), scalar))
-    description = report.explain(plan.assembled)
+    description = report.explain(plan._assembled)
     assert "cholesky" in description and "Golub & Van Loan" in description
     assert "apply_product  (K)" in description
     assert "solve_triangular  (the root of K)" in description
     assert "solve_triangular  (the root of K, adjoint)" in description
     assert "shared by" in description
-    verified, relied = report.promises(plan.assembled)
+    verified, relied = report.promises(plan._assembled)
     assert ("K", stx.positive_definite) in verified
     assert not set(verified).intersection(relied)
-    stages = report.cost(plan.assembled, {"K": "n"})
+    stages = report.cost(plan._assembled, {"K": "n"})
     assert "n^3" in str(stages.factor.flops)
     assert stages.checks.flops.value > 0
-    assert sum(stages.queries.values(), stages.factor + stages.checks) == plan.program.work
+    assert sum(stages.queries.values(), stages.factor + stages.checks) == plan._program.work
     rhs = (np.ones(3), np.arange(3.0))
     tree, legend = stx.explain(tuple(stx.solve(matrix, y) for y in rhs)).split("\nRules\n")
     shared = [line.strip() for line in tree.splitlines() if "cholesky" in line]
@@ -354,7 +354,7 @@ def test_cg_explains_the_preconditioner_chosen_for_a_matrix_free_solve():
     method = stx.CG(preconditioner=stx.diag(np.arange(1.0, 4.0)))
     plan = stx.plan(stx.solve(operator, rhs, method=method))
     assert "preconditioner: Diagonal" in plan.explain()
-    assert "method.preconditioner" in report.locations(plan.graph)
+    assert "method.preconditioner" in report.locations(plan._graph)
 
 
 def test_explain_prints_a_one_term_sum_as_a_scaled_operator():
@@ -368,7 +368,7 @@ def test_explain_prints_a_one_term_sum_as_a_scaled_operator():
 def factor_programs(monkeypatch):
     from importlib import import_module
 
-    api = import_module("structax.api.factor")
+    api = import_module("structax.api.factoring")
     programs = []
     run = api.run
 
@@ -397,9 +397,9 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     cost = plan.cost()
     assert cost.factor.flops.value == program.work.flops.value
     assert cost.factor.memory.value == program.work.memory.value
-    assert sum(cost.queries.values(), cost.checks + cost.factor) == plan.program.work
-    locations = report.locations(stx.plan(stx.solve(saved, np.ones(6))).graph)
-    assert "K.original.factors[0]" in locations
+    assert sum(cost.queries.values(), cost.checks + cost.factor) == plan._program.work
+    locations = report.locations(stx.plan(stx.solve(saved, np.ones(6)))._graph)
+    assert "K.operator.factors[0]" in locations
     assert not any("form" in path for path in locations)
 
 

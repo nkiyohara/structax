@@ -1,14 +1,13 @@
 """Multi-axis linear maps as canonical contractions of typed generators."""
 
 from ..backends import register_kinds
-from .axis_ops import concatenate, cumsum, flip, pad, roll, stack
-from .axis_ops import diff as _difference
-from .diff import hvp_hypergraph, jvp_hypergraph, punch_hole, vjp_hypergraph, wire_vjp
-from .einsum import as_operator, einsum, mean, sum
+from .autodiff import network_hvp, network_jvp, network_vjp, node_cotangent, wire_cotangent
+from .axis_ops import concatenate, cumsum, diff, flip, pad, roll, stack
+from .einsum_ops import as_operator, einsum, mean, sum
 from .evaluate import evaluate_dense
-from .generators import Factor, Spider
-from .hypergraph import OpenHypergraph, diag, spider
-from .norms import norm_bound
+from .network import TensorNetwork
+from .nodes import TensorNode, Wire
+from .norms import network_norm_bound
 from .numpy_ops import (
     broadcast_to,
     expand_dims,
@@ -26,32 +25,21 @@ from .numpy_ops import (
     zeros,
     zeros_like,
 )
-from .space import Axis, Signature, Space
-from .topology import Bond, Component, Connectivity
+from .space import Axis, Signature, TensorSpace
+from .topology import Bond, ConnectedComponent, Connectivity
 
-register_kinds(Factor, Spider, OpenHypergraph)
-
-diff = _difference
-compose = OpenHypergraph.compose
-tensor = OpenHypergraph.tensor
-diagonal = OpenHypergraph.diagonal
-trace = OpenHypergraph.trace
-partial_trace = OpenHypergraph.partial_trace
-axis_sum = OpenHypergraph.axis_sum
-hadamard = OpenHypergraph.hadamard
-rowwise_kron = OpenHypergraph.rowwise_kron
-batch_diagonal = OpenHypergraph.batch_diagonal
+register_kinds(TensorNode, Wire, TensorNetwork)
 
 __all__ = [
     "Axis",
     "Bond",
-    "Component",
+    "ConnectedComponent",
     "Connectivity",
-    "Factor",
-    "OpenHypergraph",
+    "TensorNode",
+    "TensorNetwork",
     "Signature",
-    "Space",
-    "Spider",
+    "TensorSpace",
+    "Wire",
     "broadcast_to",
     "concatenate",
     "cumsum",
@@ -75,25 +63,14 @@ __all__ = [
     "zeros",
     "zeros_like",
     "as_operator",
-    "axis_sum",
-    "batch_diagonal",
-    "compose",
-    "diag",
-    "diagonal",
     "einsum",
     "evaluate_dense",
-    "hadamard",
-    "hvp_hypergraph",
-    "jvp_hypergraph",
-    "norm_bound",
-    "partial_trace",
-    "punch_hole",
-    "rowwise_kron",
-    "spider",
+    "network_hvp",
+    "network_jvp",
+    "network_norm_bound",
+    "node_cotangent",
     "mean",
     "sum",
-    "tensor",
-    "trace",
-    "vjp_hypergraph",
-    "wire_vjp",
+    "network_vjp",
+    "wire_cotangent",
 ]

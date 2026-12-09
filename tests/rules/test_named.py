@@ -8,10 +8,10 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
-from structax.ir import check, guard, run
+from structax.ir import guard, require, run
 from structax.methods import Method
 from structax.operators import Diagonal
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import Apply
 from structax.rules import Rules, reduction
 from structax.rules.named import logdet_slq
@@ -213,7 +213,7 @@ def test_default_iteration_tolerance_uses_the_working_precision(method, backend)
             stx.dense(a, stx.positive_definite), rhs, method=method(preconditioner=None)
         )
         plan = stx.plan(query)
-        instruction = next(i for i in plan.program.body if i.op in ("gmres", "conjugate_gradient"))
+        instruction = next(i for i in plan._program.body if i.op in ("gmres", "conjugate_gradient"))
         expected = 1e-8 if backend == "jax64" else 100 * np.finfo(np.float32).eps
         assert dict(instruction.static)["rtol"] == expected
         answer = plan(query, return_result=True)
@@ -378,7 +378,7 @@ def test_slq_rejects_a_nonpositive_quadrature_node():
 def test_slq_inherits_the_status_of_its_action():
     @reduction(Apply)
     def guarded_action(a: Diagonal, vector):
-        return guard(a.matvec(vector), check(kernels.abs(vector[0]) > 2, stx.Status.VIOLATED))
+        return guard(a.matvec(vector), require(kernels.abs(vector[0]) > 2, stx.Status.VIOLATED))
 
     a = stx.diag(jnp.array([1.0, 2.0]), stx.positive_definite)
     query = stx.logdet(a, method=stx.SLQ(4, steps=2), key=jax.random.key(25))
@@ -736,7 +736,7 @@ def test_explicit_inverse_solves_its_coefficient_when_a_term_is_an_inverse(itera
     query = stx.trace(stx.inv(coefficient), method=method, key=key)
     plan = stx.plan(query, limits=stx.Limits(form=4))
     answer = plan(query, return_result=True)
-    assert any(i.op == "conjugate_gradient" for i in plan.program.body)
+    assert any(i.op == "conjugate_gradient" for i in plan._program.body)
     if iterations == 0:
         assert answer.status == stx.Status.NOT_CONVERGED
         assert np.isnan(answer.value)
@@ -773,8 +773,8 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
 
     workload = queries(a)
     plan = stx.plan(workload)
-    _, arrays = split(workload)
-    records = run(plan.program, arrays, plan.backend)
+    _, arrays = separate_inputs(workload)
+    records = run(plan._program, arrays, plan.backend)
     roots = records[: len(workload)]
     held = tuple(r.value for r in records[len(workload) :])
     fixed = (*arrays, *held, *(r.value for r in roots))

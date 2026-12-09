@@ -9,7 +9,7 @@ from math import ceil, log2, prod
 
 import numpy as np
 
-from ..algebra import OpenHypergraph
+from ..algebra import TensorNetwork
 from ..errors import PlanningError
 from ..kernels.cost import Work
 from ..limits import Limits
@@ -55,7 +55,7 @@ def _step(flops, out, read, *, form=0):
 
 
 @dataclass(frozen=True)
-class _Value:
+class RepresentationCost:
     """Costs per use of this representation, separate from its one-time setup."""
 
     apply: _Cost
@@ -63,7 +63,7 @@ class _Value:
     determinant: _Cost | None = None
     dense: bool = False
     diagonal: bool = False
-    spokes: bool = False
+    star_incidence: bool = False
     formation: _Cost | None = None
     bound: _Cost | None = None
     forward: _Cost | None = None
@@ -72,17 +72,19 @@ class _Value:
 
 
 def _dense(m, n):
-    return _Value(_step(m * n, m, m * n + n), dense=True, bound=_step(4 * m * n, m * n, m * n))
+    return RepresentationCost(
+        _step(m * n, m, m * n + n), dense=True, bound=_step(4 * m * n, m * n, m * n)
+    )
 
 
 def _diagonal(n):
     step = _step(n, n, 2 * n)
-    return _Value(step, step, _step(n, 2, n), diagonal=True, bound=_step(2 * n, n, n))
+    return RepresentationCost(step, step, _step(n, 2, n), diagonal=True, bound=_step(2 * n, n, n))
 
 
-def _atom_value(node):
+def _leaf_value(node):
     k = node.kind
-    m, n = node.signature.cod.size, node.signature.dom.size
+    m, n = node.signature.outputs.size, node.signature.inputs.size
     if k in ("identity", "zero", "diagonal") or dict(node.meta).get("bandwidth") == (
         0,
         0,
@@ -90,18 +92,18 @@ def _atom_value(node):
         return _diagonal(n)
     elif k in ("fourier", "fourier_adjoint", "circulant"):
         fft = _step(3 * n * max(1, ceil(log2(max(n, 1)))), n, 2 * n)
-        return _Value(fft)
+        return RepresentationCost(fft)
     elif k == "banded" and "bandwidth" in dict(node.meta):
         b = min(n, sum(dict(node.meta)["bandwidth"]) + 1)
-        return _Value(_step(b * n, m, b * n + n))
+        return RepresentationCost(_step(b * n, m, b * n + n))
     elif k == "semiseparabletriangular":
         # One scan carries the generator state; even dense transitions cost
         # linear work in their stored entries over the sequence.
         entries = dict(node.meta).get("storage_entries", n * n)
-        return _Value(_step(4 * max(n, entries), m, entries + n))
+        return RepresentationCost(_step(4 * max(n, entries), m, entries + n))
     elif k == "triangular":
         step = _step(n * n // 2, n, n * n + n)
-        return _Value(step, step, _step(n, 2, n))
+        return RepresentationCost(step, step, _step(n, 2, n))
     elif k in (
         "dense",
         "scalar",
@@ -112,7 +114,7 @@ def _atom_value(node):
     ):
         return _dense(m, n)
     else:
-        return _Value(_step(m * n, m, m * n + n))
+        return RepresentationCost(_step(m * n, m, m * n + n))
 
 
 def _materialize(value, s, limits):
@@ -120,11 +122,11 @@ def _materialize(value, s, limits):
         return _Cost()
     if value.formation is not None:
         return value.formation
-    n, m = s.dom.size, s.cod.size
+    n, m = s.inputs.size, s.outputs.size
     if limits.column_loops is not None and n > limits.column_loops:
         return None
     return value.apply.repeat(n) + _step(
-        0, n * m, n * m, form=n * m if s.dom.axes and s.cod.axes else 0
+        0, n * m, n * m, form=n * m if s.inputs.axes and s.outputs.axes else 0
     )
 
 
@@ -182,21 +184,21 @@ def contraction_paths(
     all newly private indices. An action attaches an input tensor to the domain
     ports: the intermediate carrying that input can be a vector at form=0.
 
-    A bare HypergraphNode describes incidence only and assumes stored dense
-    factors. An OpenHypergraph supplies the actual storage and compact actions.
+    A bare NetworkNode describes incidence only and assumes stored dense
+    factors. An TensorNetwork supplies the actual storage and compact actions.
     Joint extraction supplies the selected representation for each child class.
     Up to ten tensor operands (including wire weights), use exact subset DP.
     Larger contractions choose the cheapest feasible step, breaking ties by size.
     """
-    if isinstance(network, OpenHypergraph):
+    if isinstance(network, TensorNetwork):
         g = EGraph()
         atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network._generators]
-        operands = tuple((a.signature, _atom_value(a)) for a in atoms)
+        operands = tuple((a.signature, _leaf_value(a)) for a in atoms)
         if form_limit is None and limits.form is None:
             form_limit = max(
                 [
-                    network.dom.size,
-                    network.cod.size,
+                    network.inputs.size,
+                    network.outputs.size,
                     *(dict(a.meta)["storage_entries"] for a in atoms),
                     *(w.axis.size for w in network.wires if w.weight is not None),
                 ]
@@ -212,23 +214,23 @@ def contraction_paths(
     stored = [size(p) for p in ports]
     used = set(sum(h.ports, ()))
     if action:
-        used.update(h.dom_ports)
+        used.update(h.input_ports)
     for i, w in enumerate(h.wire_weights):
         if w is not None or i not in used:
             ports.append((i,))
             stored.append(axes[i].size if w is not None else 0)
     if action:
-        ports.append(h.dom_ports)
-        stored.append(h.signature.dom.size)
-    outputs = h.cod_ports if action else h.cod_ports + h.dom_ports
+        ports.append(h.input_ports)
+        stored.append(h.signature.inputs.size)
+    outputs = h.output_ports if action else h.output_ports + h.input_ports
     output_size = size(outputs)
     if form_limit is None:
         form_limit = (
             limits.form
             if limits.form is not None
-            else max(*stored, h.signature.cod.size, h.signature.dom.size)
+            else max(*stored, h.signature.outputs.size, h.signature.inputs.size)
         )
-    vector_limit = max(h.signature.cod.size, h.signature.dom.size)
+    vector_limit = max(h.signature.outputs.size, h.signature.inputs.size)
     if not ports:
         ports, stored = [()], [0]
     count = len(ports)
@@ -279,7 +281,7 @@ def contraction_paths(
                 continue
             v, sig = compact[operand]
             p = ports[operand.bit_length() - 1]
-            rows, cols = set(p[: len(sig.cod)]), set(p[len(sig.cod) :])
+            rows, cols = set(p[: len(sig.outputs)]), set(p[len(sig.outputs) :])
             if (
                 len(set(p)) != len(p)
                 or not cols
@@ -401,7 +403,7 @@ def contraction_paths(
         # Equality on repeated boundary ports expands at the boundary only. A
         # final scalar multiply can be fused into the last contraction's write.
         expand = len(outputs) != len(set(outputs))
-        scale = h.scalar != 1
+        scale = h.coefficient != 1
         if expand or scale:
             alloc = output_size if expand or not t.memory else 0
             t = replace(

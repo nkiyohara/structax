@@ -13,7 +13,7 @@ from structax.planner.search import _Search
 from structax.queries import LogDet
 from structax.rules import default_rules
 from structax.rules.closure import logdet_lowrank_update
-from structax.rules.rewrites import woodbury
+from structax.rules.identities import woodbury
 from structax.rules.shapes import lowrank_choices, weighted_lowrank_parts
 
 
@@ -26,7 +26,7 @@ def enable_x64():
 def factorizations(plan):
     return [
         (ins.op, tuple(map(int, ins.outputs[0].shape)))
-        for ins in plan.program.body
+        for ins in plan._program.body
         if ins.op in ("cholesky", "lu", "eigh")
     ]
 
@@ -102,10 +102,10 @@ def test_canonical_peeling_when_the_group_does_not_fit(n, k, form, expansions):
     assert len(factorizations(plan)) <= k
 
     # The only coefficient sums the planner visits are successive prefixes.
-    original = plan.graph.roots[1][0].operator.values
+    original = plan._graph.roots[1][0].operator.values
     coefficients = {
         tuple(goal.operator.values)
-        for goal in plan.graph.candidates
+        for goal in plan._graph.candidates
         if getattr(goal, "query", None) is LogDet
         and isinstance(goal.operator.read(), type(matrix))
         and goal.operator.values

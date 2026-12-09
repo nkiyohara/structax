@@ -11,7 +11,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.ir.trace import variation
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 
 jax.config.update("jax_enable_x64", True)
 
@@ -186,7 +186,7 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
         atol=1e-8,
     )
     program = plan.reverse.scalar_program
-    assert not variation(program.body, program.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(program.body, program.inputs[-len(plan._program.inputs) :])[1]
     forward = plan.forward.program
     for instruction in forward.body:
         if instruction.op == "directional":
@@ -284,7 +284,7 @@ def test_torch_minres_autograd_and_compile():
         exact = torch.autograd.grad(expected.square().sum(), a)[0]
         torch.testing.assert_close(actual, exact)
         torch._dynamo.reset()
-        _, arrays = split(make(a.detach()))
+        _, arrays = separate_inputs(make(a.detach()))
         compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
         outputs, _ = compiled(*arrays)
         torch.testing.assert_close(outputs[0][0], expected.detach())

@@ -6,7 +6,7 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 
 torch = pytest.importorskip("torch")
 
@@ -28,7 +28,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     rhs = torch.arange(1, 7, dtype=diagonal.real.dtype).to(diagonal.dtype).view(3, 2)
     query = stx.solve(stx.direct_sum(stx.dense, matrices), rhs.flatten())
     plan = stx.plan(query)
-    assert any(ins.op == "map" for ins in plan.program.body)
+    assert any(ins.op == "map" for ins in plan._program.body)
     answer = plan(query, return_result=True)
     dense = torch.linalg.solve(matrices, rhs)
     assert answer.status == stx.Status.OK
@@ -119,7 +119,7 @@ def test_indexed_map_streams_implicit_columns():
 
 def _compiled_answers(queries, *, explain=False, limits=stx.Limits()):
     plan = stx.plan(queries, limits=limits)
-    _, arrays = split(queries)
+    _, arrays = separate_inputs(queries)
     # Construct queries and run the planner outside the tensor graph.
     eager, _ = plan.call(*arrays)
     compiled, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
@@ -209,7 +209,7 @@ def test_compiled_sampling_uses_new_keys_without_recompiling():
     seed = torch.tensor(17)
     query = stx.sample(stx.diag(d, stx.positive_definite), seed, count=2)
     plan = stx.plan(query)
-    _, arrays = split(query)
+    _, arrays = separate_inputs(query)
     graphs = []
 
     def capture(graph, inputs):
@@ -261,7 +261,7 @@ def test_compiled_structured_and_iterative_solves(name):
         "banded_spd": "banded_cholesky",
         "toeplitz": "levinson",
     }[name]
-    assert any(ins.op == kernel for ins in plan.program.body)
+    assert any(ins.op == kernel for ins in plan._program.body)
     assert (status == stx.Status.OK).all()
     torch.testing.assert_close(value, torch.linalg.solve(matrix, b), rtol=1e-9, atol=1e-10)
 
@@ -299,7 +299,7 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
     )
     query = stx.solve(operator, b)
     plan = stx.plan(query)
-    _, arrays = split(query)
+    _, arrays = separate_inputs(query)
 
     compiled = torch.compile(plan.call, backend="aot_eager", fullgraph=True)
     (((value, status, _),), _) = compiled(*arrays)

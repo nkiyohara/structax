@@ -14,7 +14,7 @@ from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...checks import backward_error, tolerance
 from ...errors import Unsupported
 from ...fields import literal_one, static
-from ...ir import check, guard
+from ...ir import guard, require
 from ...ir.trace import Value
 from ...kernels.scans import (
     length,
@@ -274,7 +274,7 @@ def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
         starts = matrix_affine_prefix(transfers, sources)
         values = inputs / divisor - k.sum(row[None, :, None] * starts, axis=1)
         values = values[:, 0] if len(rhs.shape) == 1 else values
-        values = guard(values, check(valid))
+        values = guard(values, require(valid))
         return k.flip(values) if reverse else values
     if inverse:
         pivot = k.sum(c * b) + d
@@ -298,7 +298,7 @@ def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
         _, rest = semiseparable_scan(step, state, rhs[1:])
         values = k.concatenate((values, rest))
     if inverse:
-        values = guard(values, check(valid))
+        values = guard(values, require(valid))
     return k.flip(values) if reverse else values
 
 
@@ -529,7 +529,7 @@ def _spectral_column(a, action):
     valid = valid & k.all(k.isfinite(column))
     if a.truncated:
         if isinstance(column, Value):
-            return guard(column, check(valid))
+            return guard(column, require(valid))
         return k.where(valid, column, float("nan"))
     # A pole in the resolvent is removable in the finite polynomial. Evaluate
     # that polynomial by recurrence when the quotient cannot be resolved.

@@ -17,7 +17,7 @@ from structax.errors import Unsupported
 from structax.ir import Region, ask
 from structax.operators import Dense, Diagonal, Product, direct_sum
 from structax.planner.goals import Form
-from structax.planner.structure import join, slots, split
+from structax.planner.structure import bind_inputs, input_slots, separate_inputs
 from structax.queries import Apply, LeastSquares, LogDet, Trace, lstsq
 from structax.rules import (
     Rules,
@@ -79,13 +79,13 @@ def test_distinct_reduction_choices_share_a_diagonal_subquery_with_another_root(
     a = stx.dense(np.eye(4))
     workload = stx.trace(a), stx.diagonal(a)
     plan = stx.plan(workload, rules=Rules((trace_by, closure.diagonal_stored)))
-    (trace_goal, _), (diagonal_goal, _) = plan.graph.roots
-    alternatives = plan.graph.candidates[trace_goal]
+    (trace_goal, _), (diagonal_goal, _) = plan._graph.roots
+    alternatives = plan._graph.candidates[trace_goal]
     assert [c.choice_label[0] for c in alternatives] == ["row sum", "sum"]
     assert len(set(alternatives)) == 2
     assert all(c.needs == (diagonal_goal,) for c in alternatives)
-    assert plan.choice[trace_goal].choice_label[0] == "sum"
-    assert sum(i.op == "diagonal" for i in plan.program.body) == 1
+    assert plan._choice[trace_goal].choice_label[0] == "sum"
+    assert sum(i.op == "diagonal" for i in plan._program.body) == 1
     baseline = stx.plan(workload[0], rules=Rules((ordinary, closure.diagonal_stored)))
     assert _numeric_work(plan) == _numeric_work(baseline)
 
@@ -133,8 +133,8 @@ def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
     matrix = stx.identity(5) + 2 * stx.low_rank(u1) - 0.1 * stx.low_rank(u2)
     query = stx.logdet(matrix)
     plan = stx.plan(query, limits=stx.Limits(form=1))
-    root, _ = plan.graph.roots[0]
-    step = plan.choice[root]
+    root, _ = plan._graph.roots[0]
+    step = plan._choice[root]
     assert step.rule is closure.logdet_lowrank_update
     assert "logdet_lowrank_update  (K)  [update K.terms[2]]" in plan.explain()
     base, core = step.needs
@@ -228,11 +228,11 @@ def test_partial_separation_serves_when_full_separation_is_removed():
     result = plan(query, return_result=True)
     assert result.ok
     np.testing.assert_allclose(result.value, np.linalg.solve(matrix.matvec(np.eye(12)), rhs))
-    limit = ceil(plan.program.work.flops.value)
-    assert limit < full.program.work.flops.value
+    limit = ceil(plan._program.work.flops.value)
+    assert limit < full._program.work.flops.value
     capped = stx.plan(query, limits=stx.Limits(flops=limit))
     assert "separate_one_axis" in capped.explain()
-    assert capped.program.work.flops.value <= limit
+    assert capped._program.work.flops.value <= limit
 
 
 def test_rule_receives_the_requests_of_its_chosen_alternative():
@@ -294,14 +294,14 @@ def test_joint_choice_reuses_a_product_that_neither_query_would_form_alone():
     queries = (stx.apply(product, vector), stx.trace(product))
 
     def root_rules(plan):
-        return tuple(plan.choice[root].rule for root, _ in plan.graph.roots)
+        return tuple(plan._choice[root].rule for root, _ in plan._graph.roots)
 
     separate = [stx.plan(query, rules=rules) for query in queries]
     assert root_rules(separate[0]) == (closure.apply_product,)
     assert root_rules(separate[1]) == (closure.trace_of_stored_product,)
     together = stx.plan(queries, rules=rules)
     assert root_rules(together) == (apply_stored, trace_stored)
-    assert sum(step.rule is form_product for step in together.choice.values()) == 1
+    assert sum(step.rule is form_product for step in together._choice.values()) == 1
     assert float(_numeric_work(together).flops) == 18
     assert sum(float(_numeric_work(plan).flops) for plan in separate) == 24
 
@@ -330,9 +330,9 @@ def test_assembly_repeats_the_same_instruction_order_and_guard_dependencies():
             operations.append((ins.op, args, options, guards))
         return operations
 
-    expected = listing(plan.program)
+    expected = listing(plan._program)
     for _ in range(3):
-        rebuilt = assemble(plan.graph, plan.choice)
+        rebuilt = assemble(plan._graph, plan._choice)
         assert listing(rebuilt.program) == expected
 
 
@@ -410,7 +410,7 @@ def test_nested_mapped_subqueries_keep_their_parameters_out_of_the_outer_capture
     matrix = np.diag(np.arange(24.0))
     query = stx.trace(stx.dense(matrix))
     plan = stx.plan(query, rules=Rules((mapped_trace, sum_diagonal)))
-    step = plan.choice[plan.graph.roots[0][0]]
+    step = plan._choice[plan._graph.roots[0][0]]
     (outer,) = (arg for ins in step.body for arg in ins.inputs if isinstance(arg, Region))
     (inner,) = (arg for ins in outer.body for arg in ins.inputs if isinstance(arg, Region))
     assert step.result.value.repeats == ()
@@ -442,7 +442,7 @@ def test_factor_keeps_all_requested_forms_in_either_order(reverse, tmp_path):
     for saved in (factor, stx.load_operator(path)):
         queries = tuple(function(saved) for function in serve)
         plan = stx.plan(queries, limits=stx.Limits(form=0))
-        assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan.program.body)
+        assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
         det, values = plan(queries, return_result=True)
         assert det.ok and values.ok
         np.testing.assert_allclose(det.value, np.log(11))
@@ -481,11 +481,11 @@ def test_factor_reuses_forms_of_operands_introduced_by_rules():
         return stx.solve(a, rhs), stx.logdet(a)
 
     initial = stx.plan(queries(operator), limits=limits)
-    assert "cholesky" in {step.op for step in initial.program.body}
+    assert "cholesky" in {step.op for step in initial._program.body}
     factor = stx.factor(operator, (stx.solve, stx.logdet), limits=limits)
     served = queries(factor)
     plan = stx.plan(served, limits=limits)
-    assert not any(step.op == "cholesky" for step in plan.program.body)
+    assert not any(step.op == "cholesky" for step in plan._program.body)
     solved, det = plan(served, return_result=True)
     assert solved.ok and det.ok
     matrix = np.diag(diagonal) + update @ update.T
@@ -505,7 +505,7 @@ def test_factor_pytrees_preserve_shared_arrays_and_differentiate_the_original():
     def values(factor):
         queries = tuple(f(factor) for f in serve)
         plan = stx.plan(queries, limits=stx.Limits(form=0))
-        assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan.program.body)
+        assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
         return tuple(r.value for r in plan(queries, return_result=True))
 
     det, singular = values(prepared(matrix))
@@ -534,7 +534,7 @@ def test_torch_factor_pytree_keeps_shared_storage_when_leaves_are_transformed():
     copied = tree_unflatten([v.clone() for v in arrays], tree)
     queries = tuple(query(copied) for query in serve)
     plan = stx.plan(queries, limits=stx.Limits(form=0))
-    assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan.program.body)
+    assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
     det, singular = plan(queries, return_result=True)
     assert det.ok and singular.ok
     torch.testing.assert_close(det.value, torch.linalg.slogdet(matrix).logabsdet)
@@ -558,13 +558,13 @@ def test_repeated_queries_respect_each_saved_operator_while_sharing_the_same_arr
     ]
     assert np.isnan(answers[1].value)
     np.testing.assert_allclose(answers[0].value, answers[3].value)
-    assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan.program.body)
+    assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
 
 
 def test_factor_runs_the_logdet_verification_when_no_form_is_needed():
     operator = stx.diag(jax.numpy.array([-1.0, 2.0]), stx.positive_definite)
     factor = stx.factor(operator, serve=stx.logdet)
-    assert factor.form is factor.original
+    assert factor.factorization is factor.operator
     assert factor.verified == (("K", stx.positive_definite),)
     assert factor.status == stx.Status.VIOLATED
     assert stx.compute(stx.logdet(operator), return_result=True).status == stx.Status.VIOLATED
@@ -581,13 +581,13 @@ def test_factor_retains_both_block_cholesky_factors_and_their_status(valid):
     )
     rhs = jax.numpy.ones(4)
     original = stx.plan(stx.solve(operator, rhs))
-    assert sum(step.op == "cholesky" for step in original.program.body) == 2
+    assert sum(step.op == "cholesky" for step in original._program.body) == 2
     factor = stx.factor(operator)
-    assert factor.form is not factor.original
+    assert factor.factorization is not factor.operator
     assert factor.verified == tuple((f"K.blocks[{i}]", stx.positive_definite) for i in range(2))
     query = stx.solve(factor, rhs)
     planned = stx.plan(query)
-    assert all(step.op != "cholesky" for step in planned.program.body)
+    assert all(step.op != "cholesky" for step in planned._program.body)
     solved, traced = (
         planned(query, return_result=True),
         stx.compute(stx.trace(factor), return_result=True),
@@ -634,7 +634,7 @@ def test_to_dense_checks_limits_before_allocating_and_counts_the_basis(via_linea
         def materialize(limits):
             return stx.to_dense(operator, limits=limits)
 
-    assembly = stx.plan(stx.matrix(operator), limits=stx.Limits(form=36)).program.work
+    assembly = stx.plan(stx.matrix(operator), limits=stx.Limits(form=36))._program.work
     memory = int(assembly.memory)
     with patch("jax.numpy.eye", wraps=jax.numpy.eye) as eye:
         for limits in (
@@ -861,7 +861,7 @@ def test_joint_queries_keep_distinct_literal_arguments_and_kernel_options(first)
                     np.signbit(result.value), np.signbit(stx.compute(query))
                 )
             if extra:
-                assert sum(ins.op == "chebyshev_stream" for ins in plan.program.body) == 2
+                assert sum(ins.op == "chebyshev_stream" for ins in plan._program.body) == 2
 
 
 def test_lsmr_norm_witness_belongs_to_the_computation():
@@ -910,7 +910,7 @@ def test_stored_matrix_and_its_derivatives_need_no_identity_basis(shape):
         return stx.compute(stx.matrix(stx.dense(x).T), limits=limits)
 
     p = stx.plan(stx.matrix(stx.dense(a).T), limits=limits)
-    for program in (p.program, p.forward.program, p.reverse.scalar_program):
+    for program in (p._program, p.forward.program, p.reverse.scalar_program):
         assert all(instruction.op != "eye" for instruction in program.body)
     np.testing.assert_array_equal(jax.jvp(jax.jit(form), (a,), (a,))[1], a.T)
     np.testing.assert_array_equal(jax.vjp(jax.jit(form), a)[1](a.T)[0], a)
@@ -1046,9 +1046,9 @@ def test_captured_preconditioners_compute_plan_jit_and_grad(kind):
     rhs = jnp.linspace(0.5, 1.5, 12)
     query = factory_query(entries, rhs, kind)
     plan = stx.plan(query)
-    structure, values = split(query)
-    assert len(slots(structure)) == 2
-    assert split(join(structure, values))[0] == structure
+    structure, values = separate_inputs(query)
+    assert len(input_slots(structure)) == 2
+    assert separate_inputs(bind_inputs(structure, values))[0] == structure
     expected = np.asarray(rhs) / np.asarray(entries)
     np.testing.assert_allclose(plan(query), expected, rtol=1e-12)
     np.testing.assert_allclose(stx.compute(query), expected, rtol=1e-12)
@@ -1070,7 +1070,7 @@ def test_factory_plan_rebinds_changed_capture_without_replanning():
     query = stx.solve(coefficient, jnp.ones(12), method=method)
     plan = stx.plan(query)
     captured = stx.diag(entries + 1, stx.positive_definite)
-    assert split(query)[0] == plan.structure
+    assert separate_inputs(query)[0] == plan.structure
     np.testing.assert_allclose(plan(query), 1 / np.linspace(3.0, 4.0, 12), rtol=1e-12)
 
 
@@ -1083,9 +1083,9 @@ def test_factory_globals_are_inputs_and_rebound(monkeypatch):
         coefficient, jnp.ones(12), method=stx.CG(preconditioner=global_preconditioner, rtol=1e-12)
     )
     plan = stx.plan(query)
-    assert len(slots(plan.structure)) == 3
+    assert len(input_slots(plan.structure)) == 3
     monkeypatch.setitem(globals(), "_captured_diagonal", entries + 1)
-    assert split(query)[0] == plan.structure
+    assert separate_inputs(query)[0] == plan.structure
     np.testing.assert_allclose(plan(query), 1 / np.asarray(entries + 1), rtol=1e-12)
 
 
@@ -1156,13 +1156,13 @@ def test_block_queries_match_dense_and_bound_search(kind):
     plan = stx.plan(query)
     elapsed = perf_counter() - start
     np.testing.assert_allclose(plan(query), expected, rtol=2e-12, atol=2e-12)
-    assert plan.graph.complete
+    assert plan._graph.complete
     # Bound graph growth independently of CPU load and JAX compilation time.
-    assert len(plan.graph.candidates) < 1200, (elapsed, len(plan.graph.candidates))
+    assert len(plan._graph.candidates) < 1200, (elapsed, len(plan._graph.candidates))
     if kind == "scale":
         independent = stx.plan(query, limits=stx.Limits(budget=10_001))
         assert independent.explain() == plan.explain()
-        assert independent.program.work == plan.program.work
+        assert independent._program.work == plan._program.work
 
 
 @pytest.mark.usefixtures("double_precision")
@@ -1233,7 +1233,7 @@ def test_kronecker_axis_factors_fit_default_limit(kind, quantity):
         and goal.shape.name == "dense"
         and tuple(map(int, goal.operators.structure.tree.shape)) == (36, 36)
         and candidates
-        for goal, candidates in plan.graph.candidates.items()
+        for goal, candidates in plan._graph.candidates.items()
     )
 
 

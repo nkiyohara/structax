@@ -8,10 +8,10 @@ from numbers import Real
 from typing import Any, ClassVar
 
 from .. import kernels as k
-from ..answers import Status
 from ..backends import canonical_dtype, register_kinds, working_dtype
 from ..fields import Structured
 from ..kernels.array import check, guard
+from ..result import Status
 
 
 def positive_literal(value):

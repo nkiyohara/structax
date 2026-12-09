@@ -8,7 +8,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...algebra.axis_ops import cumsum
-from ...algebra.hypergraph import axis_positions
+from ...algebra.network import normalize_axis_positions
 from ...backends import canonical_dtype, register_kinds, snapshot, working_dtype
 from ...fields import static
 from ...ir import guard
@@ -170,7 +170,7 @@ class SemiseparableTriangular(Leaf):
             return self.inverse_bands.dtype
         return _dtype(self.diagonal, self.u, self.v, self.transitions, self.initial_transition)
 
-    def explicit_inverse(self):
+    def known_inverse(self):
         return self.in_orientation(self.inverse_bands) if self.inverse_bands is not None else None
 
     def diagonal_entries(self):
@@ -211,7 +211,7 @@ class SemiseparableTriangular(Leaf):
 @cumsum.register(Integral)
 def _prefix_sum(n, *, axis=-1, dtype=None, like=None):
     """Unit lower triangle, parameterized by its bidiagonal inverse."""
-    axis_positions(axis, 1)
+    normalize_axis_positions(axis, 1)
     n = static_size(n, "prefix sum length")
     if n < 2:
         return identity(n, dtype=dtype)

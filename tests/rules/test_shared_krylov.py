@@ -11,7 +11,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.errors import Unsupported
-from structax.ir import check, guard
+from structax.ir import guard, require
 from structax.methods import PivotedCholesky
 from structax.operators import Diagonal
 from structax.queries import Apply, Trace
@@ -92,7 +92,7 @@ def test_batched_kernel_solutions_and_tridiagonals(backend, preconditioned):
 def action_calls(plan):
     """The planned number of coefficient-action calls in the Krylov kernels."""
     calls = 0
-    for instruction in plan.program.body:
+    for instruction in plan._program.body:
         if instruction.op in KRYLOV_KERNELS:
             regions = kernels.declaration(instruction.op).regions(
                 *instruction.inputs, **dict(instruction.static)
@@ -103,7 +103,7 @@ def action_calls(plan):
 
 def assert_shared(plan, separate):
     assert "shared_krylov" in plan.explain()
-    (recurrence,) = [step for step in plan.program.body if step.op in KRYLOV_KERNELS]
+    (recurrence,) = [step for step in plan._program.body if step.op in KRYLOV_KERNELS]
     assert action_calls(plan) < sum(map(action_calls, separate))
     # The recurrence appears in one cost row, even though both roots use it.
     assert sum("k" in str(amount.flops) for amount in plan.cost().queries.values()) == 1
@@ -136,7 +136,7 @@ def test_joint_cg_and_slq(preconditioner):
     assert ("action", (n, 81)) in shapes
     if preconditioner is not None:
         assert ("precondition", (n, 1)) in shapes
-        assert sum(step.op == "svd" for step in plan.program.body) == 1
+        assert sum(step.op == "svd" for step in plan._program.body) == 1
 
     x, estimate = plan(questions, return_result=True)
     assert x.ok and estimate.ok
@@ -160,12 +160,12 @@ def test_a_memory_limit_can_stream_probes_instead_of_storing_the_joint_basis():
         stx.logdet(a, method=stx.SLQ(12, steps=5), key=jax.random.key(0)),
     )
     streaming = stx.plan(queries, rules=stx.rules.default_rules.without(shared_krylov.name))
-    limit = int(streaming.program.work.memory)
+    limit = int(streaming._program.work.memory)
     joint = stx.plan(queries)
     capped = stx.plan(queries, limits=stx.Limits(memory=limit))
 
-    assert shared_krylov in joint.rules_used and int(joint.program.work.memory) > limit
-    assert shared_krylov not in capped.rules_used and int(capped.program.work.memory) <= limit
+    assert shared_krylov in joint.rules_used and int(joint._program.work.memory) > limit
+    assert shared_krylov not in capped.rules_used and int(capped._program.work.memory) <= limit
     for packed, streamed in zip(
         joint(queries, return_result=True), capped(queries, return_result=True), strict=True
     ):
@@ -191,7 +191,7 @@ def test_fixed_key_slq_is_independent_of_a_neighboring_solve_and_its_preconditio
     ):
         solve = stx.solve(a, np.ones(2), method=stx.CG(preconditioner=preconditioner))
         plan = stx.plan((solve, q))
-        recurrences = [step.op for step in plan.program.body if step.op in KRYLOV_KERNELS]
+        recurrences = [step.op for step in plan._program.body if step.op in KRYLOV_KERNELS]
         assert recurrences == ["cg_lanczos"]
         solved, estimate = plan((solve, q), return_result=True)
         assert solved.ok and estimate.ok
@@ -324,7 +324,7 @@ def test_pivoted_cholesky_cg_and_lobpcg_with_no_matrix_formation(storage):
     ):
         plan = stx.plan(query, limits=NO_FORM)
         assert "Harbrecht, Peters and Schneider" in plan.explain()
-        assert sum(step.op == "pivoted_cholesky" for step in plan.program.body) == 1
+        assert sum(step.op == "pivoted_cholesky" for step in plan._program.body) == 1
         answer = plan(query, return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, atol=1e-8)
@@ -386,7 +386,7 @@ def test_a_guard_on_an_action_direction_keeps_each_querys_status(quadrature, col
             valid = (magnitude > 0.8) & kernels.all(magnitude > 0.8)
         else:
             valid = magnitude > 0.8
-        status = check(valid, stx.Status.VIOLATED, per_column=collective.startswith("per_column"))
+        status = require(valid, stx.Status.VIOLATED, per_column=collective.startswith("per_column"))
         return guard(a.matvec(vector), status)
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, guarded_action))
@@ -462,7 +462,7 @@ def test_joint_preconditioned_solve_and_truncated_slq_have_the_independent_deriv
 def test_a_shared_coefficient_guard_keeps_the_single_action_batch():
     @reduction(Apply, batchable=True)
     def positive_entries(a: Diagonal, vector):
-        valid = check(kernels.all(a.values > 0), stx.Status.VIOLATED)
+        valid = require(kernels.all(a.values > 0), stx.Status.VIOLATED)
         return guard(a.matvec(vector), valid)
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, positive_entries))
@@ -487,7 +487,7 @@ def test_a_shared_coefficient_guard_keeps_the_single_action_batch():
 def test_an_inadmissible_batch_leaves_unrelated_rule_choices_alone():
     @reduction(Apply)
     def guarded_action(a: Diagonal, vector):
-        return guard(a.matvec(vector), check(kernels.all(kernels.abs(vector[0]) > 0.8)))
+        return guard(a.matvec(vector), require(kernels.all(kernels.abs(vector[0]) > 0.8)))
 
     @reduction(Trace)
     def sum_entries(a: Diagonal):
@@ -529,7 +529,7 @@ def test_a_scalar_specific_action_check_is_preserved(coefficient_only):
         value = a.matvec(vector)
         if vector.ndim == 1:
             observed = a.values[0] if coefficient_only else vector[0]
-            return guard(value, check(kernels.abs(observed) > 0.8, stx.Status.VIOLATED))
+            return guard(value, require(kernels.abs(observed) > 0.8, stx.Status.VIOLATED))
         return value
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, guarded_vector))
@@ -549,7 +549,7 @@ def test_different_coefficient_checks_on_scalar_and_matrix_actions_do_not_share(
     def vector_action(a: Diagonal, vector):
         if vector.ndim != 1:
             raise Unsupported("requires one vector")
-        return guard(a.matvec(vector), check(a.values[0] > 0.8, stx.Status.VIOLATED))
+        return guard(a.matvec(vector), require(a.values[0] > 0.8, stx.Status.VIOLATED))
 
     @reduction(Apply, batchable=True)
     def matrix_action(a: Diagonal, vector):
@@ -578,7 +578,7 @@ def test_a_shared_choice_label_does_not_identify_independent_action_rules(one_pe
         if one_per_shape and vector.ndim != choice + 1:
             raise Unsupported("unavailable at this width")
         value = a.matvec(vector)
-        return guard(value, check(a.values[0] > 0.8)) if choice == 0 else value
+        return guard(value, require(a.values[0] > 0.8)) if choice == 0 else value
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, chosen))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
@@ -602,7 +602,7 @@ def test_shared_actions_use_a_common_producer_even_when_an_incompatible_block_is
     @reduction(Apply, batchable=True)
     def checked_entries(a: Diagonal, vector):
         value = a.matvec(vector)
-        return guard(value, check(kernels.all(a.values > 0.8), stx.Status.VIOLATED))
+        return guard(value, require(kernels.all(a.values > 0.8), stx.Status.VIOLATED))
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, block_only, checked_entries))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
@@ -621,7 +621,7 @@ def test_a_nested_iteration_packs_only_column_independent_actions(coefficient_ch
     @reduction(Apply, batchable=coefficient_check)
     def checked_action(a: Diagonal, vector):
         source = a.values if coefficient_check else vector[0]
-        valid = check(kernels.all(kernels.abs(source) > 0.8), stx.Status.VIOLATED)
+        valid = require(kernels.all(kernels.abs(source) > 0.8), stx.Status.VIOLATED)
         return guard(a.matvec(vector), valid)
 
     @stx.rules.fusion(shared_krylov.groups, producers=(conjugate_gradients,))

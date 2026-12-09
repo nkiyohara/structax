@@ -9,17 +9,17 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from ..checks import tolerance
 from ..fields import static
-from ..ir import ask, guard, verify
+from ..ir import ask, guard, verify_promise
 from ..operators import (
     Array,
     Circulant,
     Diagonal,
     Entrywise,
     Fourier,
-    Hadamard,
     Kronecker,
     Operator,
     Product,
@@ -32,11 +32,12 @@ from ..operators import (
     same,
     select,
 )
-from ..operators.expressions import ProductExpression
 from ..operators.helpers import promote_dtypes, static_size
-from ..properties import Property, assume, hermitian, positive_definite
+from ..properties import Property, assume, hermitian, positive_definite, positive_semidefinite
 from ..queries import Diag, LogDet, Trace, apply, diagonal
+from ..rules import fact
 from ..rules.core import reduction, rewrite
+from ..rules.shapes import congruent_product
 from .boundary import BoundaryConvolution
 
 _TRANSPOSED = ("transpose", "adjoint")
@@ -437,7 +438,7 @@ class _RestrictedKernel(_PointKernel):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class _SelectedKernel(_RestrictedKernel, ProductExpression):
+class _SelectedKernel(_RestrictedKernel):
     serializable: ClassVar[bool] = False
     source: _PointKernel
     support: Selection
@@ -457,7 +458,7 @@ class _SelectedKernel(_RestrictedKernel, ProductExpression):
         source = self.source
         middle = (
             source.factors
-            if isinstance(source, ProductExpression) and not source.properties
+            if isinstance(source, (Product, _SelectedKernel)) and not source.properties
             else (source,)
         )
         factors = (self.support, *middle) if self.axis == 0 else (*middle, self.support)
@@ -497,11 +498,9 @@ class _MaskedKernel(_RestrictedKernel):
         return self._size(self.support.shape)
 
     def _display_expression(self):
-        return Hadamard(
-            self.in_orientation(self.source),
-            self.in_orientation(self.support),
-            properties=self.properties,
-        )
+        left = TensorNetwork.from_array(self.in_orientation(self.source))
+        right = TensorNetwork.from_array(self.in_orientation(self.support))
+        return replace(left.multiply(right), properties=self.properties)
 
     @property
     def dtype(self):
@@ -509,6 +508,28 @@ class _MaskedKernel(_RestrictedKernel):
 
     def norm_bound(self):
         return self._representation().norm_bound()
+
+
+@fact(
+    hermitian,
+    when=hermitian,
+    proof="Structax.Algebra.hermitian_congruence",
+    where=lambda a: congruent_product(Product(a.factors)) is not None,
+)
+def hermitian_selected_kernel(a: _SelectedKernel):
+    """A principal restriction preserves Hermitian symmetry."""
+    return (congruent_product(Product(a.factors))[1],)
+
+
+@fact(
+    positive_semidefinite,
+    when=positive_semidefinite,
+    proof="Structax.Algebra.posSemidef_congruence",
+    where=lambda a: congruent_product(Product(a.factors)) is not None,
+)
+def positive_semidefinite_selected_kernel(a: _SelectedKernel):
+    """A principal restriction preserves positive semidefiniteness."""
+    return (congruent_product(Product(a.factors))[1],)
 
 
 def _gathers(part):
@@ -715,8 +736,8 @@ def logdet_periodic_convolution(a: Circulant | Product) -> Array:
     positive = kernels.all(kernels.real(values) > 0)
     return guard(
         kernels.sum(kernels.log(magnitude)),
-        verify(hermitian, a, symmetric),
-        verify(positive_definite, a, positive & symmetric),
+        verify_promise(hermitian, a, symmetric),
+        verify_promise(positive_definite, a, positive & symmetric),
     )
 
 
@@ -748,6 +769,8 @@ def diagonal_fourier_sandwich(a: Product, offset: int) -> Array:
 
 
 rules = (
+    hermitian_selected_kernel,
+    positive_semidefinite_selected_kernel,
     diagonal_tiled_kernel,
     trace_tiled_kernel,
     select_tiled_kernel,

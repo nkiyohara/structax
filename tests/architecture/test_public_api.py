@@ -15,7 +15,7 @@ def test_every_public_name_exists():
 
 
 def test_concrete_operators_and_queries_live_in_their_own_modules():
-    bases = {stx.Operator, stx.Factored, stx.OpenHypergraph, stx.Query}
+    bases = {stx.Operator, stx.Factored, stx.TensorNetwork, stx.Query}
     for name in stx.__all__:
         value = getattr(stx, name)
         if inspect.isclass(value) and issubclass(value, (stx.Operator, stx.Query)):

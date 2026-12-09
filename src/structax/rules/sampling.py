@@ -3,14 +3,14 @@
 from typing import Any
 
 from .. import checks, methods
-from ..answers import Status
 from ..errors import Unsupported
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import Method
 from ..operators import Inverse
 from ..properties import positive_definite
 from ..queries import Sample, apply, sample, solve, working_precision
+from ..result import Status
 from .core import reduction
 from .forwarding import as_original
 
@@ -39,10 +39,10 @@ def sample_precision(a: Inverse, key: Any, count: int | None, method: Method | N
         product = ask(apply(precision, result))
     if method is None:
         error = checks.backward_error(product, result, rhs, precision.norm_bound())
-        valid = check(error <= checks.tolerance(precision.shape[0], result.dtype))
+        valid = require(error <= checks.tolerance(precision.shape[0], result.dtype))
     else:
         rtol = methods.tolerance(method, result.dtype)
-        valid = check(
+        valid = require(
             checks.within_tolerance(product, rhs, rtol, method.atol), Status.NOT_CONVERGED
         )
     return guard(as_original(result, working_precision(a)), valid)

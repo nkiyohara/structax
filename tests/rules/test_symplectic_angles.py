@@ -75,8 +75,8 @@ def test_symplectic_closures_and_checked_reductions(backend):
     for query in (stx.solve(a, array(rhs)), stx.inv(a) @ array(rhs)):
         plan = stx.plan(query, limits=LIMITS)
         assert "solve_symplectic" in {r.name for r in plan.rules_used}
-        assert not plan.forms
-        assert not {"lu", "cholesky", "qr", "svd"} & {ins.op for ins in plan.program.body}
+        assert not plan._forms
+        assert not {"lu", "cholesky", "qr", "svd"} & {ins.op for ins in plan._program.body}
         assert "verified" in plan.explain() and "symplectic" in plan.explain()
         answer = plan(query, return_result=True)
         assert np.asarray(answer.ok).all()

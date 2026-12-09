@@ -25,19 +25,18 @@ from ..properties import (
     symmetric,
     unitary,
 )
-from .base import Entrywise, Operator, same, tensor_view
+from .base import Entrywise, Operator, as_tensor_network, same
 from .expressions import (
     Block,
     BlockDiagonal,
-    Hadamard,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     MatrixFunction,
     NullSpace,
     Product,
     Pseudoinverse,
     SingularValueMap,
-    Stack,
     Sum,
     _factors,
     operators_in,
@@ -104,10 +103,10 @@ def diag(values: Array, *properties: Property) -> Operator:
         The n × n operator diag(values).
     """
     if isinstance(values, Operator):
-        graph = tensor_view(values)
+        graph = as_tensor_network(values)
         if len(graph.signature.axes) != 1:
             raise ValueError("diagonal entries need a one-dimensional tensor")
-        return assume(graph.repartition((0,), ()).batch_diagonal(), *properties)
+        return assume(graph._recut((0,), ()).expose_as_input(), *properties)
     return assume(Diagonal(array_input(values, 1)), *properties)
 
 
@@ -490,7 +489,11 @@ def hadamard(a: Operator, b: Operator) -> Operator:
             & {hermitian, symmetric, positive_definite, positive_semidefinite}
         )
         return assume(result, *kept)
-    return Hadamard(a, b)
+    left, right = as_tensor_network(a), as_tensor_network(b)
+    if left.signature != right.signature:
+        left = left.reshape(a.shape)._recut((0,), (1,))
+        right = right.reshape(b.shape)._recut((0,), (1,))
+    return left.multiply(right)
 
 
 def circulant(column: Array, *properties: Property) -> Operator:
@@ -655,7 +658,7 @@ def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
             raise ValueError(f"direct_sum block{path} must be an unchanged input slice")
         return by_slice[id(value)]
 
-    return Stack(map_leaves(operand, batched), count)
+    return MappedDirectSum(map_leaves(operand, batched), count)
 
 
 def sqrt(a: Operator) -> Operator:
@@ -709,7 +712,7 @@ def inv(a: Operator) -> Operator:
     """
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
-    if (inverse := a.explicit_inverse()) is not None:
+    if (inverse := a.known_inverse()) is not None:
         return inverse
     if isinstance(a, Identity):
         return a
@@ -723,11 +726,11 @@ def inv(a: Operator) -> Operator:
         result = block_diag(*(inv(part) for part in a.blocks))
     elif isinstance(a, Product) and all(map(_square, a.factors)):
         result = product(*(inv(factor) for factor in reversed(a.factors)))
-    elif isinstance(a, Stack) and not a.properties:
-        operand = a.operand
+    elif isinstance(a, MappedDirectSum) and not a.properties:
+        operand = a.block
         return replace(
             a,
-            operand=operand.operand
+            block=operand.operand
             if isinstance(operand, Inverse) and not operand.properties
             else Inverse(operand),
         )

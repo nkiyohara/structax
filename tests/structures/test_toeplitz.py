@@ -332,7 +332,7 @@ def test_cost_and_limits():
         a = stx.toeplitz(np.array([3.0, 0.2, 0.1]), stx.positive_definite)
         q = stx.diagonal(stx.inv(a))
         plan = stx.plan(q, rules=RULES, limits=LIMITS)
-        instructions = [i for i in plan.program.body if i.op == "toeplitz_gs_diagonal"]
+        instructions = [i for i in plan._program.body if i.op == "toeplitz_gs_diagonal"]
         assert instructions and instructions[0].work.flops == 24
         with pytest.raises(stx.PlanningError):
             stx.plan(stx.sample(a, np.array(2)), rules=RULES, limits=stx.Limits(form=0, flops=1))

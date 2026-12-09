@@ -17,7 +17,7 @@ import pytest
 
 import structax as stx
 from structax import kernels
-from structax.ir import check, guard
+from structax.ir import guard, require
 from structax.operators import Diagonal
 from structax.queries import Apply, Query
 from structax.rules import Rules, default_rules, reduction
@@ -265,7 +265,7 @@ def forward_diagonal(query: Query):
 )
 def checked_diagonal(a: Diagonal, vector):
     """Apply a diagonal and expose a distinct guard for each right-hand side."""
-    status = check(kernels.all(vector >= 0, axis=0), per_column=True)
+    status = require(kernels.all(vector >= 0, axis=0), per_column=True)
     return guard(a.matvec(vector), status)
 
 
@@ -357,10 +357,10 @@ def test_product_candidates_compete_by_cost(columns, selected):
     query = stx.apply(stx.inv(coefficient) @ column, np.ones((1, columns)))
     with stx.use_backend("numpy"):
         plan = stx.plan(query)
-        root, _ = plan.graph.roots[0]
-        candidates = plan.graph.candidates[root]
+        root, _ = plan._graph.roots[0]
+        candidates = plan._graph.candidates[root]
         assert {c.rule for c in candidates} >= {apply_product, apply_product_column}
-        assert plan.choice[root].rule is selected
+        assert plan._choice[root].rule is selected
         alternatives = [
             stx.plan(query, rules=default_rules.without(apply_product_column.name)),
             stx.plan(query, rules=column_only_rules()),
@@ -374,8 +374,8 @@ def test_product_candidates_compete_by_cost(columns, selected):
     assert costs[0] != costs[1]
     # Reversing registration order leaves both the alternatives and the winner intact.
     reversed_plan = stx.plan(query, rules=Rules(tuple(reversed(tuple(default_rules)))))
-    reversed_root, _ = reversed_plan.graph.roots[0]
-    assert reversed_plan.choice[reversed_root].rule is selected
+    reversed_root, _ = reversed_plan._graph.roots[0]
+    assert reversed_plan._choice[reversed_root].rule is selected
 
 
 @pytest.mark.usefixtures("precision")

@@ -5,11 +5,10 @@ from math import prod, sqrt
 from typing import ClassVar
 
 from .. import kernels
-from ..answers import Status
 from ..backends import arithmetic_dtype, register_kinds, working_dtype
 from ..errors import Unsupported
 from ..fields import static
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..operators import (
     Array,
     Cosine,
@@ -27,6 +26,7 @@ from ..operators import (
     sine,
 )
 from ..queries import Diag, apply
+from ..result import Status
 from ..rules import shapes
 from ..rules.core import factorization, reduction
 
@@ -74,8 +74,8 @@ class BoundaryConvolution(Leaf):
             )
         weights = guard(
             kernels.astype(self.kernel, dtype=self.dtype),
-            check(kernels.all(finite)),
-            check(symmetric, Status.VIOLATED),
+            require(kernels.all(finite)),
+            require(symmetric, Status.VIOLATED),
         )
         periodic = tuple(2 * (n + int(self.boundary == "dirichlet")) for n in self.grid)
         coordinates = kernels.grid_coordinates(kernels.arange(weights, n=prod(taps)), taps)

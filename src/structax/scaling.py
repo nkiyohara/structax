@@ -18,7 +18,6 @@ from typing import Any, Literal
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
-from .answers import Diagnostics, Result, Status
 from .api import compute
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
@@ -28,6 +27,7 @@ from .methods import CG, Method
 from .operators import Circulant, Dense, Operator, block, dense, diag, low_rank, select
 from .properties import assume, positive_definite
 from .queries import apply, solve
+from .result import Diagnostics, Result, Status
 from .rules import Rules, default_rules
 from .structures.tiled import tiled_kernel
 

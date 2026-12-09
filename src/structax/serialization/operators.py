@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
-from ..algebra import Axis, Factor, Signature, Space, Spider
+from ..algebra import Axis, Signature, TensorNode, TensorSpace, Wire
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
 from ..fields import Structured
@@ -39,11 +39,15 @@ def _record_types():
             SparseAnalysis,
             SparseQRAnalysis,
             Axis,
-            Factor,
-            *(kind for kind in Factor.__subclasses__() if kind.__module__ == Factor.__module__),
+            TensorNode,
+            *(
+                kind
+                for kind in TensorNode.__subclasses__()
+                if kind.__module__ == TensorNode.__module__
+            ),
             Signature,
-            Space,
-            Spider,
+            TensorSpace,
+            Wire,
         )
     }
     for kind in Structured.__subclasses__():
@@ -61,9 +65,6 @@ def _record_types():
             continue
         seen.add(kind)
         pending.extend(kind.__subclasses__())
-        if kind.__module__ == "structax.structures.tensor_ops" and kind.__name__ == "_TuckerCore":
-            records[kind.__name__.lstrip("_")] = kind
-            continue
         if (
             not kind.__module__.startswith("structax.")
             or kind.shape is Operator.shape
@@ -195,7 +196,7 @@ def _decode(value, array, *, records=None):
         kind = records.get(name)
         if kind is None:
             raise ValueError(f"Unknown checkpoint record {name!r}")
-        if name == "OpenHypergraph" and isinstance(parts, dict):
+        if name == "TensorNetwork" and isinstance(parts, dict):
             # Version-one checkpoints predating typed cancellation have no scalar storage.
             parts = {"_coefficients": {"tuple": []}, **parts}
         if not isinstance(parts, dict) or parts.keys() != {field.name for field in fields(kind)}:

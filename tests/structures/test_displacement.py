@@ -81,7 +81,7 @@ def test_generalized_schur_solve_and_logdet(n, complex_entries):
     queries = stx.solve(a, rhs), stx.logdet(a)
     plan = stx.plan(queries, limits=LIMITS, rules=SCHUR_RULES)
     assert [r.name for r in plan.rules_used].count("superfast_toeplitz") == 1
-    assert sum(i.op == "_generalized_schur" for i in plan.program.body) == 1
+    assert sum(i.op == "_generalized_schur" for i in plan._program.body) == 1
     assert {p.name for _, p in plan.verified} >= {"positive_definite", "hermitian"}
     solved, determinant = plan(queries, return_result=True)
     matrix = _toeplitz_matrix(column, n=n)
@@ -130,8 +130,8 @@ def test_costed_schur_rule_crosses_over_from_levinson(n, chosen):
     assert chosen in {rule.name for rule in plan.rules_used}
     schur = stx.plan(query, limits=LIMITS, rules=SCHUR_RULES)
     levinson = stx.plan(query, limits=LIMITS, rules=RULES.without("superfast_toeplitz"))
-    (schur_kernel,) = (i for i in schur.program.body if i.op == "_generalized_schur")
-    (levinson_kernel,) = (i for i in levinson.program.body if i.op == "levinson")
+    (schur_kernel,) = (i for i in schur._program.body if i.op == "_generalized_schur")
+    (levinson_kernel,) = (i for i in levinson._program.body if i.op == "levinson")
     levels = (n - 1).bit_length() - 1
     assert schur_kernel.work.flops == (n - 1) * (6 * levels**2 + 23 * levels + 2) + 20 * n
     assert schur_kernel.work.memory == 112 * n
@@ -277,7 +277,7 @@ def test_gko_partial_pivoting_and_saved_factor_orientations():
     args = _matrix_generators(matrix, np.array([3.0, 3, 4]), np.array([0.0, 0, 1]))
     a = cauchy_like(*args)
     saved = stx.factor(a, serve=(stx.solve, stx.slogdet), rules=RULES, limits=LIMITS)
-    factor = saved.form
+    factor = saved.factorization
     assert isinstance(factor, GKOFactor)
     assert factor.permutation[0] == 1
     rhs = np.arange(1.0, 7).reshape(3, 2) + 0.1j
@@ -397,7 +397,7 @@ def test_torch_cpu_schur_and_gko():
     a = stx.toeplitz(column, stx.positive_definite)
     rhs = torch.arange(1.0, 6, dtype=column.dtype)
     saved = stx.factor(a, serve=(stx.solve, stx.logdet), rules=SCHUR_RULES, limits=LIMITS)
-    assert isinstance(saved.form, ToeplitzLevinson)
+    assert isinstance(saved.factorization, ToeplitzLevinson)
     solved, determinant = _compute((stx.solve(a, rhs), stx.logdet(a)), rules=SCHUR_RULES)
     matrix = torch.from_numpy(_toeplitz_matrix(column.numpy()))
     torch.testing.assert_close(solved.value, torch.linalg.solve(matrix, rhs))

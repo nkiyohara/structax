@@ -3,9 +3,8 @@
 from typing import Any
 
 from .. import kernels as k
-from ..answers import Status
 from ..errors import Unsupported
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..methods import QRCholesky
 from ..operators import (
     Block,
@@ -28,7 +27,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..operators.positive import checked_positive
+from ..operators.positive_scalar import checked_positive
 from ..properties import (
     full_column_rank,
     invertible,
@@ -50,6 +49,7 @@ from ..queries import (
     solve,
     working_precision,
 )
+from ..result import Status
 from . import shapes
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .forwarding import as_original
@@ -97,7 +97,7 @@ def thin_lowrank_svd(a: Product, forms: Any) -> Operator:
     q, r = k.qr(left)
     p, s = k.qr(right)
     u, values, vh = k.svd(ask(matrix(dense(r) @ dense(s).H)))
-    valid = check(k.all(k.isfinite(values)))
+    valid = require(k.all(k.isfinite(values)))
     return (
         orthonormal(k.matmul(q, u))
         @ diag(guard(values, valid))
@@ -141,7 +141,7 @@ def _psd_parts(a):
 def _psd_sqrt(middle):
     values = middle.oriented(middle.values)
     real = k.real(values)
-    valid = verify(
+    valid = verify_promise(
         positive_semidefinite,
         middle,
         k.all((real >= 0) & k.eq(k.imag(values), 0) & k.isfinite(real)),
@@ -222,7 +222,7 @@ def _sqrt_weight(weight, like):
     if type(weight) in (int, float, complex):
         return weight.real**0.5
     real = k.real(weight)
-    valid = check(
+    valid = require(
         k.isfinite(real) & (real > 0) & k.eq(k.imag(weight), 0), otherwise=int(Status.VIOLATED)
     )
     return guard(k.sqrt(k.where(real > 0, real, 1)), valid)
@@ -273,13 +273,13 @@ def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     base, _, core, wd, wu = _qr_parts(a)
     entries = as_original(ask(diagonal(base)), working_precision(a))
     values = k.real(entries)
-    valid = verify(
+    valid = verify_promise(
         positive_semidefinite,
         base,
         k.all((values >= 0) & k.isfinite(values) & k.eq(k.imag(entries), 0)),
     )
     if positive_definite in properties_of(base):
-        valid = k.maximum(valid, verify(positive_definite, base, k.all(values > 0)))
+        valid = k.maximum(valid, verify_promise(positive_definite, base, k.all(values > 0)))
     roots = k.where(values > 0, k.sqrt(k.where(values > 0, values, 1)), 0)
     diagonal_root = (_sqrt_weight(wd, roots) * guard(roots, valid))[:, None] * k.eye(
         n=base.shape[0], dtype=working_precision(a)
@@ -293,7 +293,7 @@ def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     _, r = k.qr(k.concatenate((upper, diagonal_root)))
     pivots = k.diagonal(r)
     magnitude = k.abs(pivots)
-    valid = check(k.all(k.isfinite(r)) & k.all(magnitude > 0))
+    valid = require(k.all(k.isfinite(r)) & k.all(magnitude > 0))
     phase = pivots / k.where(magnitude > 0, magnitude, 1)
     r = guard(k.conj(phase)[:, None] * r, valid)
     factor = triangular(r, lower=False).H
@@ -492,7 +492,7 @@ def _shifted_thin_data(a, *, require_positive=False):
         sigma = k.constant(value=sigma, dtype=working_precision(a))
     shifted = sigma + weight * values
     if require_positive or positive_definite in properties_of(a):
-        valid = verify(
+        valid = verify_promise(
             positive_definite,
             a,
             k.isfinite(sigma)
@@ -501,7 +501,7 @@ def _shifted_thin_data(a, *, require_positive=False):
             & k.all(k.isfinite(shifted) & (k.real(shifted) > 0) & k.eq(k.imag(shifted), 0)),
         )
         return basis, guard(k.real(sigma), valid), guard(k.real(shifted), valid)
-    valid = check(
+    valid = require(
         k.isfinite(sigma) & k.ne(sigma, 0) & k.all(k.isfinite(shifted) & k.ne(shifted, 0))
     )
     return basis, guard(sigma, valid), guard(shifted, valid)

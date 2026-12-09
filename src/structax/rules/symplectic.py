@@ -1,7 +1,7 @@
 """Real symplectic operators in position-then-momentum coordinate order."""
 
 from .. import checks, kernels
-from ..ir import ask, guard, verify
+from ..ir import ask, guard, verify_promise
 from ..operators import (
     Applied,
     Dense,
@@ -132,7 +132,7 @@ def _verify_dense(a):
     entries = kernels.astype(a.oriented(a.matrix), dtype=dtype)
     m = int(a.shape[0]) // 2
     if not m:
-        return verify(symplectic, a, kernels.all(kernels.isfinite(entries)))
+        return verify_promise(symplectic, a, kernels.all(kernels.isfinite(entries)))
     # The two diagonal blocks of J are zero. In the off-diagonal blocks the
     # signed diagonal entries are +1 and −1, in coordinate order.
     j_entries = SymplecticForm.action(entries, m)
@@ -144,7 +144,7 @@ def _verify_dense(a):
     )
     tolerance = checks.tolerance(2 * m, entries.dtype)
     valid = kernels.all(kernels.isfinite(entries)) & kernels.all(kernels.abs(gram - j) <= tolerance)
-    return verify(symplectic, a, valid)
+    return verify_promise(symplectic, a, valid)
 
 
 def _certificates(a):
@@ -158,7 +158,7 @@ def _certificates(a):
         ):
             entries = h.oriented(h.matrix)
             tolerance = checks.tolerance(h.shape[0], entries.dtype)
-            yield verify(
+            yield verify_promise(
                 hermitian,
                 h,
                 kernels.all(kernels.isfinite(entries))

@@ -105,7 +105,7 @@ def test_kronecker_exponential_under_axis_formation_limit(adjoint):
     q = (op.H if adjoint else op) @ rhs
     plan = stx.plan(q, rules=rules, limits=stx.Limits(form=9))
     assert "exponential_kronecker_sum" in plan.explain()
-    assert sum(i.op == "schur" for i in plan.program.body) == 2
+    assert sum(i.op == "schur" for i in plan._program.body) == 2
     matrix = w1 * np.kron(a, np.eye(2)) + w2 * np.kron(np.eye(3), b)
     expected = expm(matrix.conj().T if adjoint else matrix) @ rhs
     answer = plan(q, return_result=True)

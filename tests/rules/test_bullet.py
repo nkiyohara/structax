@@ -11,9 +11,9 @@ from structax.errors import Unsupported
 from structax.ir import Region
 from structax.operators import Dense, Identity, Sum
 from structax.planner.search import search
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import Apply, Trace, logabsdet
-from structax.rules import Rules, check, derivatives, guard, reduction
+from structax.rules import Rules, derivatives, guard, reduction, require
 
 jax.config.update("jax_enable_x64", True)
 
@@ -23,7 +23,7 @@ def test_cotangent_status_is_isolated_by_rhs_column(failure):
     @reduction(Apply)
     def positive_inputs(a: Dense, vector):
         good = kernels.all(vector >= 0, axis=0)
-        return guard(a.matvec(vector), check(good, per_column=True))
+        return guard(a.matvec(vector), require(good, per_column=True))
 
     rules = Rules((positive_inputs, derivatives.apply_pullback))
 
@@ -99,7 +99,7 @@ def test_dense_solve_and_logdet_under_jit_and_reverse_mode():
 
     operator = stx.dense(matrix, stx.positive_definite)
     plan = stx.plan((stx.solve(operator, rhs), stx.logdet(operator)))
-    forward = [instruction.op for instruction in plan.program.body]
+    forward = [instruction.op for instruction in plan._program.body]
     backward = [instruction.op for instruction in plan.reverse.scalar_program.body]
     assert forward.count("cholesky") == 1
     assert "solve_triangular" in backward
@@ -141,14 +141,14 @@ def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
         a, b, method=stx.CG(rtol=1e-12, max_iterations=1, preconditioner=preconditioner)
     )
     planned = stx.plan(query)
-    root, _ = planned.graph.roots[0]
-    trips = [int(times) for _, _, _, _, times in planned.choice[root].holes]
+    root, _ = planned._graph.roots[0]
+    trips = [int(times) for _, _, _, _, times in planned._choice[root].holes]
     assert trips == [4, 2]  # One iteration per column, plus a final action per column.
     answer = planned(query, return_result=True)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     np.testing.assert_allclose(answer.value[:, 0], [0.5, 0.0, 0.0])
     assert np.isnan(answer.value[:, 1]).all()
-    instructions = planned.program.body
+    instructions = planned._program.body
     assert sum(i.op == "cholesky" for i in instructions) == 1
     (loop,) = (i for i in instructions if i.op == "conjugate_gradient")
     precondition = loop.inputs[2]
@@ -198,7 +198,7 @@ def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_i
 
     plan = stx.plan(queries)
     scalar = plan.reverse.scalar_program
-    varied = set(scalar.inputs[-len(plan.program.inputs) :])
+    varied = set(scalar.inputs[-len(plan._program.inputs) :])
     _check_instructions(scalar.body, varied)
 
 
@@ -282,7 +282,7 @@ def test_unused_factorization_in_a_map_with_a_subquery_is_pruned():
     matrix = jnp.array([[2.0, 0.2], [0.2, 3.0]])
     query = stx.trace(stx.dense(matrix))
     plan = stx.plan(query, rules=rules)
-    for program in (plan.program, plan.reverse.scalar_program):
+    for program in (plan._program, plan.reverse.scalar_program):
         (mapped,) = (ins for ins in program.body if ins.op == "map")
         assert all(ins.op != "cholesky" for ins in mapped.inputs[0].body)
     np.testing.assert_allclose(plan(query), np.trace(matrix))
@@ -360,7 +360,7 @@ def test_pullback_checks_a_dense_form_reached_through_a_rewrite():
     rules = stx.rules.Rules((store_sum, trace_from_lower, stx.rules.derivatives.trace_pullback))
     a, b = stx.dense(np.eye(2)), stx.dense(np.diag([2.0, 3.0]))
     query = stx.trace(stx.assume(a + b, stx.positive_definite))
-    graph = search(split(query)[0], rules, stx.Limits(), check=False, varied=(0,))
+    graph = search(separate_inputs(query)[0], rules, stx.Limits(), check=False, varied=(0,))
     root, _ = graph.roots[0]
     assert not graph.candidates[root]
     assert any(r.rule is trace_from_lower and "cholesky" in r.reason for r in graph.refusals[root])

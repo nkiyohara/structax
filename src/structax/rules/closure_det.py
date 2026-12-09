@@ -8,10 +8,9 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
 from ..errors import Unsupported
 from ..fields import array_leaves
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels.semisep_mimo import mimo_block_slogdet
 from ..operators import (
     Applied,
@@ -43,6 +42,7 @@ from ..queries import (
     trace,
     working_precision,
 )
+from ..result import Status
 from . import core, shapes
 from .closure_parts import Array, determinant_of_part
 from .core import reduction
@@ -97,7 +97,7 @@ def slogdet_unitary_form(a: Leaf, forms):
     entries = kernels.astype(stored.oriented(stored.matrix), dtype=working_precision(a))
     phase, _, finite = mimo_block_slogdet(entries)
     zero = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
-    return guard(phase, check(finite)), zero
+    return guard(phase, require(finite)), zero
 
 
 @reduction(SLogDet, proof="Structax.Closure.det_mul")
@@ -152,7 +152,7 @@ def slogdet_kron(a: Kronecker | BlockDiagonal) -> tuple[Array, Array]:
 def slogdet_inverse(a: Inverse) -> tuple[Array, Array]:
     """det(A⁻¹) = (det A)⁻¹."""
     phase, magnitude = ask(slogdet(a.operand))
-    valid = check(kernels.abs(phase) > 0)
+    valid = require(kernels.abs(phase) > 0)
     return guard(kernels.conj(phase), valid), guard(-magnitude, valid)
 
 
@@ -162,7 +162,7 @@ def _checked_pivots(a):
     values = a.values if isinstance(a, Diagonal) else kernels.diagonal(a.matrix)
     if a.orientation in ("adjoint", "conjugate"):
         values = kernels.conj(values)
-    return guard(values, check(kernels.all(kernels.isfinite(values))))
+    return guard(values, require(kernels.all(kernels.isfinite(values))))
 
 
 def _pivot_magnitude(a, values):
@@ -242,7 +242,7 @@ def _sum_log_magnitudes(a):
 def logabsdet_inverse(a: Inverse) -> Array:
     """log |det A⁻¹| = −log |det A|."""
     value = ask(logabsdet(a.operand))
-    return guard(-value, check(kernels.isfinite(value)))
+    return guard(-value, require(kernels.isfinite(value)))
 
 
 @reduction(LogDet, when=positive_definite, proof="Structax.Closure.logdet_inverse")
@@ -258,8 +258,8 @@ def logdet_kron(a: Kronecker) -> Array:
     magnitude = _sum_log_magnitudes(a)
     return guard(
         magnitude,
-        check(kernels.ne(magnitude, -np.inf), Status.VIOLATED),
-        check(kernels.isfinite(magnitude)),
+        require(kernels.ne(magnitude, -np.inf), Status.VIOLATED),
+        require(kernels.isfinite(magnitude)),
     )
 
 
@@ -305,7 +305,7 @@ def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
     order = int(a.shape[0])
     if order == 0:
         return phase, magnitude
-    valid = check(kernels.isfinite(weight))
+    valid = require(kernels.isfinite(weight))
     return guard(_integer_power(unit, order) * phase, valid), guard(
         magnitude + order * kernels.log(absolute), valid
     )
@@ -338,13 +338,13 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     magnitude = _magnitude_of_part(basis, a)
     finite = kernels.isfinite(magnitude)
     if isinstance(middle, Identity):
-        return guard(2 * magnitude, verify(positive_definite, a, finite))
+        return guard(2 * magnitude, verify_promise(positive_definite, a, finite))
     if isinstance(middle, Diagonal):
         values = middle.values
         positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (kernels.real(values) > 0))
-        status = verify(positive_definite, a, positive & finite)
+        status = verify_promise(positive_definite, a, positive & finite)
         return guard(2 * magnitude + kernels.sum(kernels.log(kernels.real(values))), status)
-    return guard(2 * magnitude + ask(logdet(middle)), check(finite, Status.VIOLATED))
+    return guard(2 * magnitude + ask(logdet(middle)), require(finite, Status.VIOLATED))
 
 
 @reduction(
@@ -362,7 +362,7 @@ def logdet_congruent_product(a: Product) -> Array:
     magnitude = _magnitude_of_part(basis, a)
     return guard(
         2 * magnitude + ask(logdet(middle)),
-        verify(positive_definite, a, kernels.isfinite(magnitude)),
+        verify_promise(positive_definite, a, kernels.isfinite(magnitude)),
     )
 
 
@@ -371,7 +371,7 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     """For a positive definite A, det A > 0, so slogdet A = (1, log det A)."""
     magnitude = ask(logdet(a))
     phase = kernels.constant(value=1, dtype=working_precision(a))
-    return guard(phase, check(kernels.isfinite(magnitude))), magnitude
+    return guard(phase, require(kernels.isfinite(magnitude))), magnitude
 
 
 @reduction(LogDet, where=lambda a: len(a.terms) == 1, proof="Structax.Closure.logdet_weighted")
@@ -384,7 +384,7 @@ def logdet_weighted(a: Sum) -> Array:
     )
     return guard(
         int(a.shape[0]) * kernels.log(kernels.real(weight)) + ask(logdet(part)),
-        verify(positive_definite, a, valid),
+        verify_promise(positive_definite, a, valid),
     )
 
 
@@ -396,7 +396,7 @@ def logdet_weighted(a: Sum) -> Array:
 def logabsdet_exp(a: Applied) -> Array:
     """The logarithm of the determinant magnitude of exp(A) is Re tr(A)."""
     value = ask(trace(a.operand))
-    return guard(kernels.real(value), check(kernels.isfinite(value)))
+    return guard(kernels.real(value), require(kernels.isfinite(value)))
 
 
 @reduction(
@@ -408,7 +408,7 @@ def logdet_exp(a: Applied) -> Array:
     """The log determinant of a Hermitian exponential is its operand's real trace."""
     value = ask(trace(a.operand))
     return guard(
-        kernels.real(value), check(kernels.isfinite(value) & kernels.eq(kernels.imag(value), 0))
+        kernels.real(value), require(kernels.isfinite(value) & kernels.eq(kernels.imag(value), 0))
     )
 
 
@@ -439,13 +439,13 @@ def slogdet_power(a: Applied) -> tuple[Array, Array]:
     phase, magnitude = ask(slogdet(a.operand))
     value = _integer_power(phase if p > 0 else kernels.conj(phase), abs(p))
     if p < 0:
-        status = check(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
+        status = require(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
         return guard(value, status), guard(p * magnitude, status)
     return value, p * magnitude
 
 
 def _positive_inverse_sum(a):
-    from .rewrites import _inverse_terms
+    from .identities import _inverse_terms
 
     return _inverse_terms(a) is not None and shapes.positive_literal_weights(a)
 
@@ -453,7 +453,7 @@ def _positive_inverse_sum(a):
 @reduction(LogDet, where=_positive_inverse_sum, proof="Structax.Closure.logdet_sum_of_inverses")
 def logdet_sum_of_inverses(a: Sum) -> Array:
     """The positive inverse sum has determinant det(w₁ B + w₂ A)/(det A det B)."""
-    from .rewrites import _inverse_terms
+    from .identities import _inverse_terms
 
     first, second = _inverse_terms(a)
     middle = Sum(a.weights, (second, first))

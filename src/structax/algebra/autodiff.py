@@ -2,7 +2,7 @@
 
 Cotangents use the real Frobenius pairing Re sum(conj(seed) * tangent), as in
 PyTorch. For JAX's bilinear cotangent encoding, conjugate the seed on entry
-and the result on exit. Factor ports always follow the stored tensor's axes.
+and the result on exit. TensorNode ports always follow the stored tensor's axes.
 """
 
 from __future__ import annotations
@@ -18,21 +18,21 @@ from array_api_compat import array_namespace
 from .. import kernels
 from ..backends import canonical_dtype
 from ..fields import array_leaves
-from .generators import Factor, Spider
-from .hypergraph import OpenHypergraph
-from .space import Axis, Signature, Space
+from .network import TensorNetwork
+from .nodes import TensorNode, Wire
+from .space import Axis, Signature, TensorSpace
 
 
-def _slots(graph):
-    """Occurrences of differentiable storage, in the canonical graph's numbering."""
+def _slots(network):
+    """Occurrences of differentiable storage, in the canonical network's numbering."""
     return {
-        **{("factor", i): f for i, f in enumerate(graph.factors)},
-        **{("wire", i): w for i, w in enumerate(graph.wires) if w.weight is not None},
+        **{("factor", i): f for i, f in enumerate(network.nodes)},
+        **{("wire", i): w for i, w in enumerate(network.wires) if w.weight is not None},
     }
 
 
 def _storage(slot):
-    return slot.value if isinstance(slot, Factor) else slot.weight
+    return slot.value if isinstance(slot, TensorNode) else slot.weight
 
 
 def _slot(slots, kind, i):
@@ -42,9 +42,9 @@ def _slot(slots, kind, i):
     return key
 
 
-def _directions(slots, factors, wires):
+def _directions(slots, nodes, wires):
     by_storage = {}
-    for kind, mapping in (("factor", factors), ("wire", wires)):
+    for kind, mapping in (("factor", nodes), ("wire", wires)):
         for i, tangent in (mapping or {}).items():
             value = _storage(slots[_slot(slots, kind, i)])
             if tuple(tangent.shape) != tuple(value.shape):
@@ -54,69 +54,71 @@ def _directions(slots, factors, wires):
     return by_storage
 
 
-def jvp_hypergraph(
-    graph: OpenHypergraph,
-    factor_tangents: dict[int, Any],
+def network_jvp(
+    network: TensorNetwork,
+    node_tangents: dict[int, Any],
     wire_tangents: dict[int, Any] | None = None,
-) -> tuple[OpenHypergraph, ...]:
+) -> tuple[TensorNetwork, ...]:
     """One product-rule term per occurrence of a perturbed storage object.
 
     Supply a direction at any occurrence of a shared array. An empty tuple
     denotes zero. Tangents inherit conjugation but have no primal certificates.
     """
-    slots = _slots(graph)
-    directions = _directions(slots, factor_tangents, wire_tangents)
+    slots = _slots(network)
+    directions = _directions(slots, node_tangents, wire_tangents)
     terms = []
     for (kind, i), slot in slots.items():
         tangent = directions.get(id(_storage(slot)))
         if tangent is None:
             continue
         if kind == "factor":
-            factors = list(graph.factors)
-            factors[i] = replace(slot, value=tangent, properties=frozenset())
-            terms.append(replace(graph, factors=tuple(factors), properties=frozenset()))
+            nodes = list(network.nodes)
+            nodes[i] = replace(slot, value=tangent, properties=frozenset())
+            terms.append(replace(network, nodes=tuple(nodes), properties=frozenset()))
         else:
-            wires = list(graph.wires)
+            wires = list(network.wires)
             wires[i] = replace(slot, weight=tangent)
-            terms.append(replace(graph, wires=tuple(wires), properties=frozenset()))
+            terms.append(replace(network, wires=tuple(wires), properties=frozenset()))
     return tuple(terms)
 
 
-def _seed(graph, cotangent):
-    if isinstance(cotangent, OpenHypergraph):
-        if cotangent.signature.axes != graph.signature.axes:
+def _seed(network, cotangent):
+    if isinstance(cotangent, TensorNetwork):
+        if cotangent.signature.axes != network.signature.axes:
             raise ValueError("cotangent axes must match the ordered primal boundary")
         return cotangent
     if not hasattr(cotangent, "shape"):
-        like = next(iter(array_leaves(graph)), None)
+        like = next(iter(array_leaves(network)), None)
         if like is None:
             like = kernels.constant(value=1, dtype="real")
         cotangent = array_namespace(like).asarray(cotangent, device=getattr(like, "device", None))
-    return OpenHypergraph.atom(cotangent, graph.signature)
+    return TensorNetwork.from_array(cotangent, network.signature)
 
 
 def _as_factor(slot, i):
-    if isinstance(slot, Factor):
+    if isinstance(slot, TensorNode):
         return slot
-    return Factor(slot.weight, Signature(cod=Space((slot.axis,))), (i,), conjugated=slot.conjugated)
+    return TensorNode(
+        slot.weight, Signature(outputs=TensorSpace((slot.axis,))), (i,), conjugated=slot.conjugated
+    )
 
 
-def _open_hole(graph, key, slot):
+def _open_hole(network, key, slot):
     """Keep the seed boundary open so a subsequent JVP holds the seed fixed."""
     kind, i = key
     f = _as_factor(slot, i)
-    factors, wires = graph.factors, graph.wires
+    nodes, wires = network.nodes, network.wires
     if kind == "factor":
-        factors = factors[:i] + factors[i + 1 :]
+        nodes = nodes[:i] + nodes[i + 1 :]
     else:
-        wires = wires[:i] + (Spider(slot.axis),) + wires[i + 1 :]
-    return OpenHypergraph(
-        factors,
+        wires = wires[:i] + (Wire(slot.axis),) + wires[i + 1 :]
+    return TensorNetwork(
+        nodes,
         wires,
         f.ports,
-        graph.cod_ports + graph.dom_ports,
-        graph.scalar,
-        _coefficients=graph._coefficients,
+        network.output_ports + network.input_ports,
+        network.coefficient,
+        _coefficients=network._coefficients,
     )
 
 
@@ -125,20 +127,22 @@ def _attach(hole, seed, f):
         seed = seed.H.T
     else:
         hole = hole.H.T
-    factors, wires, rows, cols = hole._union(seed)
-    cut = len(f.signature.cod)
-    return OpenHypergraph(
-        factors,
+    nodes, wires, rows, cols = hole._union(seed)
+    cut = len(f.signature.outputs)
+    return TensorNetwork(
+        nodes,
         wires,
-        hole.cod_ports[:cut],
-        hole.cod_ports[cut:],
-        hole.scalar * seed.scalar,
-        tuple(zip(hole.dom_ports, rows + cols, strict=True)),
+        hole.output_ports[:cut],
+        hole.output_ports[cut:],
+        hole.coefficient * seed.coefficient,
+        tuple(zip(hole.input_ports, rows + cols, strict=True)),
     )
 
 
 def _tensor(value, ports, wires):
-    return Factor(value, Signature(cod=Space(tuple(wires[w].axis for w in ports))), ports)
+    return TensorNode(
+        value, Signature(outputs=TensorSpace(tuple(wires[w].axis for w in ports))), ports
+    )
 
 
 def _complex(value):
@@ -148,79 +152,79 @@ def _complex(value):
     return canonical_dtype(dtype).kind == "c"
 
 
-def _project(graph, target):
+def _project(network, target):
     """Project a complex environment onto real storage using a two-state contraction."""
     if _complex(target):
-        return graph
-    factors = list(graph.factors)
-    wires = list(graph.wires)
+        return network
+    nodes = list(network.nodes)
+    wires = list(network.wires)
     for i, w in enumerate(wires):
         if w.weight is not None and _complex(w.weight):
-            factors.append(_as_factor(w, i))
-            wires[i] = Spider(w.axis)
-    scalar = graph.scalar
-    if isinstance(scalar, (complex, np.complexfloating)):
+            nodes.append(_as_factor(w, i))
+            wires[i] = Wire(w.axis)
+    coefficient = network.coefficient
+    if isinstance(coefficient, (complex, np.complexfloating)):
         like = next(iter(array_leaves(target)), target)
         xp = array_namespace(like)
-        coefficient = xp.asarray(scalar, device=getattr(like, "device", None))
-        factors.append(_tensor(coefficient, (), wires))
-        scalar = 1
-    positions = [i for i, f in enumerate(factors) if _complex(f.value)]
+        coefficient = xp.asarray(coefficient, device=getattr(like, "device", None))
+        nodes.append(_tensor(coefficient, (), wires))
+        coefficient = 1
+    positions = [i for i, f in enumerate(nodes) if _complex(f.value)]
     if not positions:
-        return graph
+        return network
     # Real and imaginary coordinates of the running product. Only state zero
     # enters and leaves the chain, giving Re(product) before summing indices.
     previous = ()
     for i in positions:
-        f = factors[i]
+        f = nodes[i]
         z = f.entries()
         xp = array_namespace(z)
         r, s = xp.real(z), xp.imag(z)
         following = () if i == positions[-1] else (len(wires),)
         if following:
-            wires.append(Spider(Axis(2)))
+            wires.append(Wire(Axis(2)))
         column = xp.stack((r, s)) if following else r
         if previous:
             column = xp.stack((column, xp.stack((-s, r)) if following else -s))
-        factors[i] = _tensor(column, previous + following + f.ports, wires)
+        nodes[i] = _tensor(column, previous + following + f.ports, wires)
         previous = following
-    return replace(graph, factors=tuple(factors), wires=tuple(wires), scalar=scalar)
+    return replace(network, nodes=tuple(nodes), wires=tuple(wires), coefficient=coefficient)
 
 
-def _single(graph, seed, key, slot):
+def _single(network, seed, key, slot):
     f = _as_factor(slot, key[1])
-    return _project(_attach(_open_hole(graph, key, slot), seed, f), f.value)
+    return _project(_attach(_open_hole(network, key, slot), seed, f), f.value)
 
 
-def punch_hole(graph: OpenHypergraph, factor_index: int, cotangent) -> OpenHypergraph:
+def node_cotangent(network: TensorNetwork, node_index: int, cotangent) -> TensorNetwork:
     """Pull back one factor occurrence, retaining its stored port order and cut."""
-    slots = _slots(graph)
-    key = _slot(slots, "factor", factor_index)
-    return _single(graph, _seed(graph, cotangent), key, slots[key])
+    slots = _slots(network)
+    key = _slot(slots, "factor", node_index)
+    return _single(network, _seed(network, cotangent), key, slots[key])
 
 
-def wire_vjp(graph: OpenHypergraph, wire_index: int, cotangent) -> OpenHypergraph:
+def wire_cotangent(network: TensorNetwork, wire_index: int, cotangent) -> TensorNetwork:
     """Pull back one weighted spider to its stored diagonal vector."""
-    slots = _slots(graph)
+    slots = _slots(network)
     key = _slot(slots, "wire", wire_index)
-    return _single(graph, _seed(graph, cotangent), key, slots[key])
+    return _single(network, _seed(network, cotangent), key, slots[key])
 
 
-def _shared(graph, seed, keys, slots):
+def _shared(network, seed, keys, slots):
     """Sum tied holes with one selector wire, retaining the other primal storage.
 
     At selector value k, occurrence k becomes equality legs to the output.
     Other occurrences keep their values and their output legs are unconstrained.
     """
-    factors, wires, rows, cols = graph._union(seed)
-    joins = tuple(zip(graph.cod_ports + graph.dom_ports, rows + cols, strict=True))
+    nodes, wires, rows, cols = network._union(seed)
+    joins = tuple(zip(network.output_ports + network.input_ports, rows + cols, strict=True))
     wires = list(wires)
     result = []
     target = _as_factor(slots[keys[0]], keys[0][1])
     selector = len(wires)
-    wires.append(Spider(Axis(len(keys))))
+    wires.append(Wire(Axis(len(keys))))
     outputs = tuple(range(len(wires), len(wires) + len(target.ports)))
-    wires.extend(Spider(a) for a in target.signature.axes)
+    wires.extend(Wire(a) for a in target.signature.axes)
     choices = {key: j for j, key in enumerate(keys)}
     flips = tuple(not slots[key].conjugated for key in keys)
 
@@ -243,21 +247,21 @@ def _shared(graph, seed, keys, slots):
         return _tensor(xp.stack(entries), (selector, *f.ports), wires)
 
     seed_flips = tuple(not c for c in flips)
-    for i, f in enumerate(factors):
-        orientation = flips if i < len(graph.factors) else seed_flips
+    for i, f in enumerate(nodes):
+        orientation = flips if i < len(network.nodes) else seed_flips
         result.append(conditional(f, choices.get(("factor", i)), orientation))
     for i, w in enumerate(wires[:selector]):
         if w.weight is None:
             continue
-        orientation = flips if i < len(graph.wires) else seed_flips
+        orientation = flips if i < len(network.wires) else seed_flips
         branch = choices.get(("wire", i))
         if branch is None and len(set(orientation)) == 1:
             wires[i] = w.conj() if orientation[0] else w
         else:
             result.append(conditional(_as_factor(w, i), branch, orientation))
-            wires[i] = Spider(w.axis)
-    cut = len(target.signature.cod)
-    coefficient = graph.scalar.conjugate() * seed.scalar
+            wires[i] = Wire(w.axis)
+    cut = len(target.signature.outputs)
+    coefficient = network.coefficient.conjugate() * seed.coefficient
     scalars = tuple(coefficient if flip else coefficient.conjugate() for flip in flips)
     if all(s == scalars[0] for s in scalars):
         coefficient = scalars[0]
@@ -267,7 +271,7 @@ def _shared(graph, seed, keys, slots):
         weights = xp.asarray(scalars, device=getattr(like, "device", None))
         result.append(_tensor(weights, (selector,), wires))
         coefficient = 1
-    total = OpenHypergraph(
+    total = TensorNetwork(
         tuple(result), tuple(wires), outputs[:cut], outputs[cut:], coefficient, joins
     )
     return _project(total, target.value)
@@ -280,17 +284,17 @@ def _groups(slots):
     return groups.values()
 
 
-def vjp_hypergraph(
-    graph: OpenHypergraph, cotangent, *, factors=None, wires=None
-) -> tuple[dict[int, OpenHypergraph], dict[int, OpenHypergraph]]:
+def network_vjp(
+    network: TensorNetwork, cotangent, *, nodes=None, wires=None
+) -> tuple[dict[int, TensorNetwork], dict[int, TensorNetwork]]:
     """Return storage gradients at the requested factor and weighted-wire indices.
 
     Each requested occurrence includes all aliases, even outside the requested
-    indices. Aliases with the same typed cut share the returned graph object.
+    indices. Aliases with the same typed cut share the returned network object.
     """
-    slots = _slots(graph)
+    slots = _slots(network)
     requested = set()
-    for kind, indices in (("factor", factors), ("wire", wires)):
+    for kind, indices in (("factor", nodes), ("wire", wires)):
         if indices is None:
             requested.update(key for key in slots if key[0] == kind)
         else:
@@ -298,15 +302,15 @@ def vjp_hypergraph(
     fs, ws = {}, {}
     if not requested:
         return fs, ws
-    seed = _seed(graph, cotangent)
+    seed = _seed(network, cotangent)
     for keys in _groups(slots):
         if requested.isdisjoint(keys):
             continue
         first = keys[0]
         gradient = (
-            _single(graph, seed, first, slots[first])
+            _single(network, seed, first, slots[first])
             if len(keys) == 1
-            else _shared(graph, seed, keys, slots)
+            else _shared(network, seed, keys, slots)
         )
         views = {gradient.signature: gradient}
         for key in keys:
@@ -318,12 +322,12 @@ def vjp_hypergraph(
     return fs, ws
 
 
-def _alias_boundary(graph, f):
+def _alias_boundary(network, f):
     """Present one storage gradient at the typed boundary of another occurrence."""
-    if graph.signature == f.signature:
-        return graph
-    ports = list(graph.cod_ports + graph.dom_ports)
-    factors, wires = list(graph.factors), list(graph.wires)
+    if network.signature == f.signature:
+        return network
+    ports = list(network.output_ports + network.input_ports)
+    nodes, wires = list(network.nodes), list(network.wires)
     for i, (w, axis) in enumerate(zip(ports, f.signature.axes, strict=True)):
         if wires[w].axis != axis:
             # A typed identity transports equal coordinates across different names.
@@ -334,49 +338,49 @@ def _alias_boundary(graph, f):
                 axis.size, dtype=like.dtype, device=getattr(like, "device", None)
             )
             ports[i] = len(wires)
-            wires.append(Spider(axis))
-            factors.append(_tensor(identity, (w, ports[i]), wires))
-    cut = len(f.signature.cod)
-    return OpenHypergraph(
-        tuple(factors),
+            wires.append(Wire(axis))
+            nodes.append(_tensor(identity, (w, ports[i]), wires))
+    cut = len(f.signature.outputs)
+    return TensorNetwork(
+        tuple(nodes),
         tuple(wires),
         tuple(ports[:cut]),
         tuple(ports[cut:]),
-        graph.scalar,
-        _coefficients=graph._coefficients,
+        network.coefficient,
+        _coefficients=network._coefficients,
     )
 
 
-def hvp_hypergraph(
-    graph: OpenHypergraph,
+def network_hvp(
+    network: TensorNetwork,
     cotangent,
-    factor_tangents: dict[int, Any],
+    node_tangents: dict[int, Any],
     wire_tangents: dict[int, Any] | None = None,
-) -> tuple[dict[int, tuple[OpenHypergraph, ...]], dict[int, tuple[OpenHypergraph, ...]]]:
+) -> tuple[dict[int, tuple[TensorNetwork, ...]], dict[int, tuple[TensorNetwork, ...]]]:
     """JVP of the storage pullback with fixed cotangent, as tuples of additive terms.
 
     Differentiate each open hole before attaching the constant seed. This also
     preserves derivatives when attaching a structured seed would fuse weights
     or cancel an isometry against a primal operand.
     """
-    slots = _slots(graph)
-    directions = _directions(slots, factor_tangents, wire_tangents)
+    slots = _slots(network)
+    directions = _directions(slots, node_tangents, wire_tangents)
     fs, ws = {}, {}
     if not slots:
         return fs, ws
-    seed = _seed(graph, cotangent)
+    seed = _seed(network, cotangent)
     for keys in _groups(slots):
         terms = []
         for key in keys:
             f = _as_factor(slots[key], key[1])
-            hole = _open_hole(graph, key, slots[key])
+            hole = _open_hole(network, key, slots[key])
             df, dw = {}, {}
             for (kind, i), slot in _slots(hole).items():
                 storage_id = id(_storage(slot))
                 if storage_id in directions:
                     (df if kind == "factor" else dw)[i] = directions[storage_id]
             terms.extend(
-                _project(_attach(term, seed, f), f.value) for term in jvp_hypergraph(hole, df, dw)
+                _project(_attach(term, seed, f), f.value) for term in network_jvp(hole, df, dw)
             )
         for key in keys:
             f = _as_factor(slots[key], key[1])

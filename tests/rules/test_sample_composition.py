@@ -106,12 +106,12 @@ def test_joint_samples_preserve_the_solve_and_factor_each_matrix_once():
         joint = stx.plan((solve, sample), limits=limits)
         solve_steps = joint.explain().split("\nsample(K)\n", 1)[0]
         assert solve_rule in solve_steps
-        first, second = (project(p.program, p.program.results[:1]) for p in (alone, joint))
+        first, second = (project(p._program, p._program.results[:1]) for p in (alone, joint))
         assert first.work == second.work
         assert sorted(i.op for i in first.body) == sorted(i.op for i in second.body)
         factored = [
             (i.op, tuple(map(int, i.inputs[0].shape)))
-            for i in joint.program.body
+            for i in joint._program.body
             if i.op in ("cholesky", "eigh", "lu", "svd")
         ]
         assert sorted(factored) == factors
@@ -185,8 +185,8 @@ def test_real_terms_use_one_draw_per_split_key_in_term_order():
     K = 2 * stx.diag(entries, stx.positive_definite) + 0.25 * stx.low_rank(factor)
     query = stx.sample(K, key, count=4)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    assert sum(i.op == "normal" for i in plan.program.body) == 2
-    assert sum(i.op == "split_key" for i in plan.program.body) == 1
+    assert sum(i.op == "normal" for i in plan._program.body) == 2
+    assert sum(i.op == "split_key" for i in plan._program.body) == 1
     first, second = jax.random.split(key)
     diagonal = jnp.sqrt(entries)[:, None] * jax.random.normal(first, (3, 4), dtype=jnp.float64)
     low_rank = factor @ jax.random.normal(second, (1, 4), dtype=jnp.float32)

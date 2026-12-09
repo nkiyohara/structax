@@ -8,8 +8,8 @@ import jax
 import jax.numpy as jnp
 from array_api_compat import is_torch_array
 
-from ..answers import Result
 from ..backends import canonical_dtype
+from ..result import Result
 
 
 class Coordinates:

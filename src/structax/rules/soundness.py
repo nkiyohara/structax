@@ -5,16 +5,17 @@ from numbers import Real
 
 from .. import kernels
 from ..fields import map_leaves
-from ..ir import ask, guard, verify
+from ..ir import ask, guard, verify_promise
 from ..operators import (
     Applied,
-    Component,
     Diagonal,
     Identity,
+    ImagPart,
     Inverse,
     Operator,
     Permutation,
     Product,
+    RealPart,
     Sum,
     dense,
     diag,
@@ -43,14 +44,14 @@ _PROOF = "Structax.SoundnessExtra."
 
 
 @reduction(Apply, batchable=True, proof=_PROOF + "component_apply")
-def apply_component(a: Component, vector):
+def apply_component(a: RealPart | ImagPart, vector):
     """Apply real and imaginary components using real right-hand sides."""
     return a.apply_parts(vector, lambda part, x: ask(apply(part, x), columns=True))
 
 
 @reduction(
     (Diag, Trace),
-    where=lambda q: isinstance(q.operator, Component),
+    where=lambda q: isinstance(q.operator, (RealPart, ImagPart)),
     proof=_PROOF + "component_entries",
 )
 def component_entries(query: Diag | Trace):
@@ -65,7 +66,7 @@ def component_entries(query: Diag | Trace):
     where=lambda a: isinstance(a.operand, Diagonal),
     proof=_PROOF + "component_diagonal",
 )
-def component_diagonal(a: Component):
+def component_diagonal(a: RealPart | ImagPart):
     """An entrywise component of a diagonal map remains diagonal."""
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
@@ -77,7 +78,7 @@ def component_diagonal(a: Component):
     forms=lambda a: (shapes.Request(a.operand, shapes.dense),),
     proof=_PROOF + "component_matrix",
 )
-def component_matrix(a: Component, forms):
+def component_matrix(a: RealPart | ImagPart, forms):
     """Read a component of the stored entries in their actual orientation."""
     (stored,) = forms
     return dense((kernels.imag if a.imaginary else kernels.real)(stored.oriented(stored.matrix)))
@@ -264,14 +265,14 @@ def verify_promises(a, result):
             holds = kernels.all(
                 kernels.isfinite(diagonal) & kernels.isfinite(off) & (kernels.abs(diagonal) > off)
             )
-            statuses.append(verify(diagonally_dominant, part, holds))
+            statuses.append(verify_promise(diagonally_dominant, part, holds))
         if positive_diagonal in promised:
             holds = kernels.all(
                 kernels.isfinite(diagonal)
                 & (kernels.real(diagonal) > 0)
                 & kernels.eq(kernels.imag(diagonal), 0)
             )
-            statuses.append(verify(positive_diagonal, part, holds))
+            statuses.append(verify_promise(positive_diagonal, part, holds))
     if not statuses:
         return result
     return map_leaves(result, lambda _, value: guard(value, *statuses))

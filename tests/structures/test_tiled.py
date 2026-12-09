@@ -262,17 +262,21 @@ def test_typed_identity_preserves_index_map_promises_and_accumulates_at_product_
 
 
 def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientations():
-    from structax.operators import Hadamard, Product
+    from structax import TensorNetwork
+    from structax.operators import Product
+
+    def entrywise(a, b):
+        return TensorNetwork.from_array(a).multiply(TensorNetwork.from_array(b))
 
     kernel = tiled_kernel(_gram, jnp.ones((3, 2)), jnp.ones((4, 2)))
     mask = stx.sparse(jnp.ones(2), jnp.array([1, 2]), jnp.array([2, 3]), (3, 4))
     pick = stx.select(jnp.array([0, 2]), 3)
     weighted = stx.hadamard(kernel, mask)
     for restricted, reference in (
-        (weighted, Hadamard(kernel, mask)),
-        (weighted.H, Hadamard(kernel.H, mask.H)),
-        (pick @ weighted, Product((pick, Hadamard(kernel, mask)))),
-        ((pick @ weighted).H, Product((Hadamard(kernel.H, mask.H), pick.H))),
+        (weighted, entrywise(kernel, mask)),
+        (weighted.H, entrywise(kernel.H, mask.H)),
+        (pick @ weighted, Product((pick, entrywise(kernel, mask)))),
+        ((pick @ weighted).H, Product((entrywise(kernel.H, mask.H), pick.H))),
     ):
         assert repr(restricted) == repr(reference)
         assert "_SelectedKernel" not in str(restricted)

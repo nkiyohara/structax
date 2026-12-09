@@ -16,7 +16,7 @@ from ..queries import Query
 from ..rules import Rule, Rules
 from ..rules.shapes import Shape
 from .preconditioners import PreconditionerChoice
-from .structure import Slot, Structure, join, split
+from .structure import InputLayout, InputSlot, bind_inputs, separate_inputs
 
 if TYPE_CHECKING:
     from .fusion import ColumnAgreement
@@ -190,7 +190,7 @@ class Refusal:
 
 
 @dataclass(frozen=True)
-class Graph:
+class GoalGraph:
     """Every goal reached from the queries, with its candidates and refusals.
     `roots` gives each query's goal and the input values it is asked on.
     `inputs` are the program's input values, in slot order.
@@ -203,7 +203,7 @@ class Graph:
     candidates: dict[Goal, tuple[Candidate, ...]]
     refusals: dict[Goal, tuple[Refusal, ...]]
     complete: bool
-    structure: Structure
+    structure: InputLayout
     rules: Rules
     limits: Limits
     check: bool
@@ -217,16 +217,16 @@ class Graph:
 class Operand(_CachedGoal):
     """The structure of an operator and its symbolic operands in this graph."""
 
-    structure: Structure
+    structure: InputLayout
     values: tuple[Value, ...]
 
     def read(self):
-        return join(self.structure, self.values)
+        return bind_inputs(self.structure, self.values)
 
 
 def operand(operator, backend):
     """Identify an operator relative to its input or intermediate SSA values."""
-    return Operand(*split(operator, backend=backend))
+    return Operand(*separate_inputs(operator, backend=backend))
 
 
 def require_query(tree):
@@ -267,29 +267,29 @@ def answer_call(query, backend):
         if isinstance(value, Value):
             index = len(inputs)
             inputs.append(value)
-            value = Slot(index, value.shape, value.dtype, value.repeats)
+            value = InputSlot(index, value.shape, value.dtype, value.repeats)
         arguments.append((f.name, value))
     return Answer(type(query), subject, method, tuple(arguments)), tuple(inputs)
 
 
 def make_query(goal, values, *, selected=True):
     """Instantiate an answer goal on its arguments, using its selected method if known."""
-    operator = join(goal.operator.structure, values)
-    args = {k: values[v.index] if isinstance(v, Slot) else v for k, v in goal.arguments}
+    operator = bind_inputs(goal.operator.structure, values)
+    args = {k: values[v.index] if isinstance(v, InputSlot) else v for k, v in goal.arguments}
     method = goal.method
     if selected and goal.selected is not None:
         settings = goal.selected.settings
         method = None
         if settings is not None:
             bound = dict(zip(goal.selected.params, values, strict=True))
-            method = join(settings.structure, tuple(bound[v] for v in settings.values))
+            method = bind_inputs(settings.structure, tuple(bound[v] for v in settings.values))
     elif method is not None:
         start = len(goal.operator.values)
-        method = join(method.structure, values[start : start + len(method.values)])
+        method = bind_inputs(method.structure, values[start : start + len(method.values)])
     return goal.query(operator=operator, method=method, **args)
 
 
-def uses_approx(goal):
+def uses_auto_method(goal):
     """Whether this goal asks the planner to choose a method."""
     if not isinstance(goal, Answer):
         return False
@@ -310,7 +310,7 @@ def concrete_method(candidate):
 def with_selected_methods(graph, choice):
     """Give checks and derivatives the chosen root methods, keeping the original goal keys."""
     roots = tuple(
-        (replace(goal, selected=choice[goal]) if uses_approx(goal) else goal, args)
+        (replace(goal, selected=choice[goal]) if uses_auto_method(goal) else goal, args)
         for goal, args in graph.roots
     )
     return replace(graph, roots=roots)

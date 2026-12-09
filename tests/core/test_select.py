@@ -146,7 +146,7 @@ def test_empty_selection_has_an_empty_diagonal():
     plan = stx.plan(query, limits=stx.Limits(form=0))
     answer = plan(query, return_result=True)
     assert answer.ok and answer.value.shape == (0,)
-    assert all(step.op != "map" for step in plan.program.body)
+    assert all(step.op != "map" for step in plan._program.body)
 
 
 @pytest.mark.parametrize("adjoint_first", [False, True])

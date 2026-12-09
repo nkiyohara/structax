@@ -112,7 +112,7 @@ def operations(body):
 
 def no_factor_derivatives(plan):
     reverse = plan.reverse.scalar_program
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
     def check_regions(body):
         for instruction in body:
@@ -285,7 +285,7 @@ def test_joint_factorization(kind, determinant, nested):
     def factors(p):
         return [
             op
-            for op in operations(p.program.body)
+            for op in operations(p._program.body)
             if kernels.declaration(op).kind == "factorization"
         ]
 

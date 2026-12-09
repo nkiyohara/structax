@@ -25,7 +25,6 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from . import kernels
-from .answers import Diagnostics, Result, Status
 from .api import compute, factor
 from .backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from .checks import backward_error_metrics, column_norm, tolerance
@@ -59,7 +58,7 @@ from .operators import (
     select,
     sqrt,
 )
-from .operators.positive import PositiveScalar, positive
+from .operators.positive_scalar import PositiveScalar, positive
 from .properties import assume, positive_definite, positive_semidefinite
 from .queries import (
     Apply,
@@ -80,6 +79,7 @@ from .queries import (
     trace,
     working_precision,
 )
+from .result import Diagnostics, Result, Status
 from .rules import Rules, default_rules, infer, shapes
 
 __all__ = ["Gaussian", "StudentT"]
@@ -392,7 +392,7 @@ def _key(key, like):
 def _noise_whitener(weight):
     """Return a whitening map R such that Rᴴ R is the observation precision."""
     saved = isinstance(weight, Factored)
-    gram = shapes.gram_factor(weight.form if saved else weight)
+    gram = shapes.gram_factor(weight.factorization if saved else weight)
     if gram is not None:
         return gram.H, weight.status if saved else None
     if not isinstance(weight, Diagonal):
@@ -1121,7 +1121,9 @@ class Gaussian(Structured):
         # A saved square root gives a whitened update, without ever inverting K.
         root_parts = (
             shapes.root.parts(
-                self.operator.form if isinstance(self.operator, Factored) else self.operator
+                self.operator.factorization
+                if isinstance(self.operator, Factored)
+                else self.operator
             )
             if self._form == "covariance"
             else None
@@ -1453,14 +1455,14 @@ class Gaussian(Structured):
 
     def _root_operator(self):
         saved = self.factor()
-        parts = shapes.root.parts(saved.operator.form)
+        parts = shapes.root.parts(saved.operator.factorization)
         if parts is not None:
             return parts[0], saved.operator.status
         answer = self._compute(root(self.operator))
         return dense(answer.value), answer.status
 
     def _geometry_axes(self):
-        operator = self.operator.original if isinstance(self.operator, Factored) else self.operator
+        operator = self.operator.operator if isinstance(self.operator, Factored) else self.operator
         if not isinstance(operator, Kronecker):
             return ()
         axes = []
@@ -1489,7 +1491,7 @@ class Gaussian(Structured):
         return tuple(_replace(self, operator=axis) for axis in axes)
 
     def _geometry_diagonal(self, like, *, scalar_dtype=None):
-        operator = self.operator.original if isinstance(self.operator, Factored) else self.operator
+        operator = self.operator.operator if isinstance(self.operator, Factored) else self.operator
         scalar = _scaled_identity(operator)
         if scalar is None:
             if not isinstance(operator, Diagonal):
@@ -1518,7 +1520,7 @@ class Gaussian(Structured):
         if isinstance(operator, Banded):
             operator = factor(operator, serve=sample, rules=self._rules, limits=self.limits)
         if isinstance(operator, Factored):
-            parts = shapes.root.parts(operator.form)
+            parts = shapes.root.parts(operator.factorization)
             if parts is not None:
                 basis = parts[0]
                 saved = _result(kernels.real(like), status=_worst(operator.status))
@@ -1561,7 +1563,7 @@ class Gaussian(Structured):
         def isotropic_axes(model, axes):
             operator = model.operator
             if isinstance(operator, Factored):
-                operator = operator.original
+                operator = operator.operator
             scale = _scaled_identity(operator)
             return tuple(
                 _replace(

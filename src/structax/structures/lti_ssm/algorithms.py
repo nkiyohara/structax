@@ -5,7 +5,6 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
-from ...answers import Diagnostics, Result, Status
 from ...backends import canonical_dtype
 from ...errors import Unsupported
 from ...ir import ask
@@ -28,6 +27,7 @@ from ...queries import (
     diagonal,
     working_precision,
 )
+from ...result import Diagnostics, Result, Status
 from .operators import (
     _CONJUGATED,
     _core_solve,

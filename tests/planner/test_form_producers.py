@@ -31,7 +31,7 @@ def chain(count, offset=0):
 
 
 def candidates(plan):
-    return sum(map(len, plan.graph.candidates.values()))
+    return sum(map(len, plan._graph.candidates.values()))
 
 
 @pytest.mark.parametrize("count", [2, 5, 8])
@@ -63,7 +63,7 @@ def test_planning_grows_at_most_cubically_in_the_number_of_factors():
 
 
 def scatters(plan):
-    return sum(step.op == "scatter_add" for step in plan.program.body)
+    return sum(step.op == "scatter_add" for step in plan._program.body)
 
 
 def test_one_producer_serves_every_consumer():
@@ -133,7 +133,7 @@ def test_dense_forms_are_unchanged():
     b = jnp.ones(5)
     queries = stx.solve(K, b), stx.logdet(K)
     plan = stx.plan(queries)
-    assert sum(step.op == "cholesky" for step in plan.program.body) == 1
+    assert sum(step.op == "cholesky" for step in plan._program.body) == 1
     entrywise = stx.hadamard(K, K)  # solved only by forming it
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(entrywise, b), limits=stx.Limits(form=24))

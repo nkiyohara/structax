@@ -3,11 +3,10 @@
 from math import pi
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import register_kinds
 from ..errors import Unsupported
 from ..functions.spectral import matrix_array
-from ..ir import ask, check, guard, measure
+from ..ir import ask, guard, measure, require
 from ..kernels.declare import RegionArgument, kernel
 from ..methods import tolerance
 from ..operators import (
@@ -17,19 +16,19 @@ from ..operators import (
     Diagonal,
     Identity,
     Inverse,
+    MappedDirectSum,
     Operator,
     Product,
     ReflectiveTridiagonal,
-    Stack,
     cosine,
     diag,
 )
+from ..planner.internal_queries import ShiftedSolveBatch
 from ..properties import hermitian, symmetric, unitary
 from ..queries import (
     Apply,
     DetPoly,
     LeastSquares,
-    ShiftedBatch,
     ShiftedSolve,
     apply,
     det_poly,
@@ -39,6 +38,7 @@ from ..queries import (
     solve,
     working_precision,
 )
+from ..result import Status
 from . import shapes, spectral
 from .closure import as_original
 from .core import Pullback, derivative, fact, factorization, properties_of, reduction, tangent
@@ -140,7 +140,7 @@ def _constant_poly(a, degree):
 def _finish_poly(result, degree):
     if int(result.shape[0]) < degree + 1:
         result = kernels.pad(result, after=degree + 1 - int(result.shape[0]))
-    return guard(result, check(kernels.all(kernels.isfinite(result))))
+    return guard(result, require(kernels.all(kernels.isfinite(result))))
 
 
 def _elementary(a, nodes, degree):
@@ -245,17 +245,19 @@ def det_poly_direct_sum(a: BlockDiagonal, degree: int):
         if part.shape[0] != part.shape[1]:
             raise Unsupported("the determinant product needs square direct-sum blocks")
         result = _convolve(result, ask(det_poly(part, degree)))
-    return guard(result, check(kernels.all(kernels.isfinite(result))))
+    return guard(result, require(kernels.all(kernels.isfinite(result))))
 
 
 @reduction(DetPoly, proof="Structax.SpectralExtra.det_poly_blocks")
-def det_poly_stack(a: Stack, degree: int):
+def det_poly_stack(a: MappedDirectSum, degree: int):
     """Multiply the determinant polynomials of a stack of identically shaped blocks."""
-    parts = kernels.map(lambda *xs: ask(det_poly(a.block(xs), degree)), a.arrays(), count=a.count)
+    parts = kernels.map(
+        lambda *xs: ask(det_poly(a.bind_block(xs), degree)), a.arrays(), count=a.num_blocks
+    )
     result = _constant_poly(a, degree)
-    for i in range(a.count):
+    for i in range(a.num_blocks):
         result = _convolve(result, parts[i])
-    return guard(result, check(kernels.all(kernels.isfinite(result))))
+    return guard(result, require(kernels.all(kernels.isfinite(result))))
 
 
 def _shifted_regions(action, b, *, max_iterations, **options):
@@ -280,7 +282,7 @@ def shifted_lanczos(action, b, *, shifts, limits, tolerances, absolute, max_iter
 
 
 @reduction(
-    ShiftedBatch,
+    ShiftedSolveBatch,
     when=hermitian,
     proof="Structax.SpectralExtra.shifted_projection",
     reference=_JEGERLEHNER,
@@ -312,7 +314,7 @@ def shared_shifted_lanczos(a: Operator, vector: Array, shifts, methods):
 def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     """Verify each shifted residual against its own operator and tolerance."""
     x, steps, positive = ask(
-        ShiftedBatch(operator=a, vector=vector, shifts=shifts, methods=methods)
+        ShiftedSolveBatch(operator=a, vector=vector, shifts=shifts, methods=methods)
     )
     value, method = x[:, index], methods[index]
     b = as_original(vector, value.dtype)
@@ -323,7 +325,7 @@ def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     )
     measure("iterations", steps[index])
     return guard(
-        value, check(acceptable, Status.NOT_CONVERGED), check(positive[index], Status.VIOLATED)
+        value, require(acceptable, Status.NOT_CONVERGED), require(positive[index], Status.VIOLATED)
     )
 
 

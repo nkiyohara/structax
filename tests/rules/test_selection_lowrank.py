@@ -150,7 +150,7 @@ def test_thin_lowrank_spectral_queries(backend, complex_values):
         assert "thin_lowrank_svd" in plan.explain()
         assert all(
             tuple(map(int, ins.outputs[0].shape)) != (13, 11)
-            for ins in plan.program.body
+            for ins in plan._program.body
             if ins.outputs
         )
 
@@ -202,7 +202,7 @@ def test_qr_root(backend, complex_values):
     assert plan.exact and plan.methods == (stx.QRCholesky,)
     root = arr(result.value)
     np.testing.assert_allclose(root @ root.conj().T, np.diag(d) + u @ u.conj().T, atol=2e-14)
-    assert not any(ins.op == "cholesky" for ins in plan.program.body)
+    assert not any(ins.op == "cholesky" for ins in plan._program.body)
     with pytest.raises(stx.PlanningError):
         stx.plan(query, limits=stx.Limits(form=63))
 

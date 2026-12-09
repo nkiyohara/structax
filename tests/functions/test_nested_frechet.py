@@ -202,7 +202,7 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
     check_body(forward.body)
     check_body(reverse.body)
     assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_nested_function_domain_failure_masks_derivatives():

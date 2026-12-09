@@ -42,7 +42,7 @@ _REFERENCE = "Golub & Van Loan, Matrix Computations, 4th ed., Johns Hopkins 2013
 
 
 def _lower(factor):
-    form = factor.form if isinstance(factor, Factored) else factor
+    form = factor.factorization if isinstance(factor, Factored) else factor
     if isinstance(form, Product) and len(form.factors) == 2:
         left, right = form.factors
         if not same(left.H, right):
@@ -57,7 +57,7 @@ def _lower(factor):
 
 
 def _qr_parts(factor):
-    form = factor.form if isinstance(factor, Factored) else factor
+    form = factor.factorization if isinstance(factor, Factored) else factor
     if not isinstance(form, Product) or len(form.factors) != 2:
         return None
     q, r = form.factors
@@ -206,7 +206,7 @@ def update_cholesky(
             tuple(updated[d, : lower.shape[0] - d] for d in range(width + 1)),
             tuple(-d for d in range(width + 1)),
         )
-    original = factor.original if isinstance(factor, Factored) else lower @ lower.H
+    original = factor.operator if isinstance(factor, Factored) else lower @ lower.H
     basis = dense(u)
     original = original + basis @ diag(weights) @ basis.H
     return _finish(factor, original, root @ root.H, code)
@@ -282,7 +282,7 @@ def update_qr(
         )
     else:
         core = triangular(new_r, lower=False)
-    original = factor.original if isinstance(factor, Factored) else factor
+    original = factor.operator if isinstance(factor, Factored) else factor
     original = original + dense(u) @ dense(v).H
     return _finish(factor, original, orthonormal(new_q) @ core, code)
 
@@ -376,7 +376,7 @@ def _qr_sum(a):
 def updated_cholesky(a: Sum):
     """A saved root plus a Hermitian low-rank term has an updated root when every pivot holds."""
     result = _update(*_sum_parts(a))
-    return _map_shared(result.form, lambda value: guard(value, result.status))
+    return _map_shared(result.factorization, lambda value: guard(value, result.status))
 
 
 @factorization(
@@ -388,7 +388,7 @@ def updated_cholesky(a: Sum):
 def updated_qr(a: Sum):
     """A saved thin QR plus a low-rank term has a thin QR obtained by Givens rotations."""
     result = _update(*_sum_parts(a))
-    return _map_shared(result.form, lambda value: guard(value, result.status))
+    return _map_shared(result.factorization, lambda value: guard(value, result.status))
 
 
 @reduction(

@@ -148,7 +148,7 @@ def test_direct_general_eigenpairs_through_schur():
     with use_backend("numpy"):
         query = eigenpairs(stx.dense(matrix))
         plan = stx.plan(query)
-        assert any(instruction.op == "schur" for instruction in plan.program.body)
+        assert any(instruction.op == "schur" for instruction in plan._program.body)
         values, vectors = plan(query, return_result=True).unwrap()
     np.testing.assert_allclose(np.sort_complex(values), np.sort_complex(np.linalg.eigvals(matrix)))
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)

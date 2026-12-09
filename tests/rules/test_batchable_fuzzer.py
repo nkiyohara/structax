@@ -328,10 +328,10 @@ def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
     independent = tuple(stx.plan(q) for q in queries)
 
     def count(p):
-        return sum("conjugate_gradient" in i.op for i in p.program.body)
+        return sum("conjugate_gradient" in i.op for i in p._program.body)
 
     assert count(plan) == 1 < sum(count(p) for p in independent)
-    assert "batched_conjugate_gradient" in {i.op for i in plan.program.body}
+    assert "batched_conjugate_gradient" in {i.op for i in plan._program.body}
     results = plan(queries, return_result=True)
     for result, single, query in zip(results, independent, queries, strict=True):
         _compare(result, single(query, return_result=True))
@@ -458,9 +458,9 @@ def _specialization(name, array):
         block = stx.diag(array([3.0, 4.0]))
         op = block_bidiagonal((block, block), (block,))
     elif name == "apply_component":
-        from structax.operators.expressions import Component
+        from structax.operators.expressions import RealPart
 
-        op = Component(stx.exp(dense))
+        op = RealPart(stx.exp(dense))
     else:
         raise AssertionError(name)
     return op, kind, method, rules, stx.Limits(form=limit)

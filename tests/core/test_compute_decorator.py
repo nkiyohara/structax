@@ -10,9 +10,10 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.answers import values
-from structax.api.plan import _compile
+from structax.api import clear_plan_caches
+from structax.api.plans import _compile_rule_plan
 from structax.fields import Structured, static
+from structax.result import values
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -61,12 +62,12 @@ def test_cache_under_jit_and_grad():
 
     diagonal = jnp.array([2.0, 4.0, 5.0])
     K, y = stx.diag(diagonal), jnp.ones_like(diagonal)
-    _compile.cache_clear()
+    clear_plan_caches()
     np.testing.assert_allclose(solve(K, y), y / diagonal)
     np.testing.assert_allclose(solve(K, 2 * y), 2 * y / diagonal)
     grad = jax.grad(lambda d: solve(stx.diag(d), y).sum())(diagonal)
     np.testing.assert_allclose(grad, -y / diagonal**2)
-    assert _compile.cache_info().misses == 1
+    assert _compile_rule_plan.cache_info().misses == 1
 
 
 def test_shapes_and_operator_structures_have_independent_plans():
@@ -97,10 +98,10 @@ def test_shapes_and_operator_structures_have_independent_plans():
         for other in ops[1:]:
             with pytest.raises(ValueError, match="structure"):
                 plans[0](gp_terms.queries(other, np.ones(other.shape[0])))
-        before = _compile.cache_info()
+        before = _compile_rule_plan.cache_info()
         with pytest.raises(ValueError):
             gp_terms(ops[0], np.ones(3))
-        assert _compile.cache_info() == before
+        assert _compile_rule_plan.cache_info() == before
         np.testing.assert_allclose(plans[0](gp_terms.queries(ops[0], y))[0], y / d)
 
 

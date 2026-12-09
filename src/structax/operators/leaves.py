@@ -12,11 +12,11 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
 from ..backends import canonical_dtype, working_dtype
 from ..fields import static
 from ..kernels.array import check, guard
 from ..properties import Property, unitary
+from ..result import Status
 from .base import Leaf, Operator
 from .helpers import (
     Array,

@@ -5,8 +5,7 @@ one is not an equality between expressions, so it is not a rule: it lives here, 
 planner side. With a resource context, candidates are ranked by estimated setup
 and repeated inverse work, optionally priced by the target profile. Each trial must
 meet the method's structural requirement and have an exact `inv(M) @ r` plan within
-the limits; when none does, the iteration runs without one. Existing callers that
-omit the resource context retain the legacy ordering. `explain` names the chosen
+the limits; when none does, the iteration runs without one. `explain` names the chosen
 factory and the reasons earlier candidates were skipped.
 """
 
@@ -18,12 +17,11 @@ from math import log2
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
 from ..backends import backend_of
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..limits import Limits
 from ..methods import Nystrom, PivotedCholesky
@@ -46,7 +44,8 @@ from ..preconditioning import (
 )
 from ..properties import Property, assume, positive_definite, positive_semidefinite
 from ..queries import apply, diagonal, working_precision
-from .structure import split
+from ..result import Status
+from .structure import separate_inputs
 
 Factory = Callable[[Operator], Operator | None]
 """A function from a coefficient to an approximation of it, or `None` when it does not
@@ -107,8 +106,8 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     hermitian = kernels.max(kernels.abs(gram - adjoint)) <= tolerance(n, gram.dtype) * scale_gram
     projected_psd = hermitian & kernels.all(kernels.isfinite(chol))
     consistent = kernels.where(kernels.all(kernels.isfinite(gram)), projected_psd, True)
-    violated = check(consistent, Status.VIOLATED)
-    resolved = check(kernels.all(kernels.isfinite(correction)))
+    violated = require(consistent, Status.VIOLATED)
+    resolved = require(kernels.all(kernels.isfinite(correction)))
     basis = dense(vectors)
     eye = identity(n, dtype=omega.dtype)
     inverse = eye + basis @ diag(guard(correction, violated, resolved)) @ basis.H
@@ -133,7 +132,7 @@ def pivoted_cholesky(
     factor, remainder, consistent = kernels.pivoted_cholesky(
         lambda unit: (ask(apply(a, unit)), ask(apply(adjoint, unit))), entries, rank=rank
     )
-    violated = check(consistent, Status.VIOLATED)
+    violated = require(consistent, Status.VIOLATED)
     scale = kernels.max(kernels.abs(entries))
     eps = float(np.finfo(scale.dtype).eps)
     shift = (
@@ -146,7 +145,7 @@ def pivoted_cholesky(
     vectors, singular, _ = kernels.svd(factor)
     update = singular * singular
     values = shift + update
-    resolved = check(
+    resolved = require(
         (shift > 0) & kernels.isfinite(remainder) & kernels.all(kernels.isfinite(values))
     )
     eye, basis = identity(n, dtype=entries.dtype), dense(vectors)
@@ -207,7 +206,7 @@ def _ordered_terms(a):
 
     def key(pair):
         weight, term = pair
-        structure, _ = split(term, backend="numpy")
+        structure, _ = separate_inputs(term, backend="numpy")
         # Equal structures remain a group: a prefix must never arbitrarily pick
         # one of several indistinguishable operands.
         return _structural_order(structure.tree)

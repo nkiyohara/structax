@@ -67,12 +67,12 @@ def test_joint_woodbury_has_one_core_factorization(backend, middle):
     operator, dense, rhs = lowrank(backend, middle)
     queries = stx.diagonal(stx.inv(operator)), stx.solve(operator, rhs), stx.logdet(operator)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
-    factors = [ins for ins in plan.program.body if ins.op in ("cholesky", "lu")]
-    core = [ins for ins in factors if ins.inputs[0] not in plan.program.inputs]
+    factors = [ins for ins in plan._program.body if ins.op in ("cholesky", "lu")]
+    core = [ins for ins in factors if ins.inputs[0] not in plan._program.inputs]
     assert len(core) == 1
     assert len(factors) == 1 + int(middle)
     assert "[shared]" in plan.explain()
-    assert column_loops(plan.program) == 0
+    assert column_loops(plan._program) == 0
     answers = plan(queries, return_result=True)
     expected = (
         np.diag(np.linalg.inv(dense)),
@@ -93,7 +93,7 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
     b, c = backend(rng.normal(size=5)), backend(rng.normal(size=5))
     queries = stx.solve(operator, b), stx.solve(getattr(operator, orientation), c)
     plan = stx.plan(queries)
-    assert counts(plan.program)["cholesky"] + counts(plan.program)["lu"] == 1
+    assert counts(plan._program)["cholesky"] + counts(plan._program)["lu"] == 1
     assert "[shared]" in plan.explain()
     result = plan(queries, return_result=True)
     np.testing.assert_allclose(
@@ -113,7 +113,7 @@ def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
     from importlib import import_module
 
-    api = import_module("structax.api.plan")
+    api = import_module("structax.api.plans")
 
     def numerical_execution(*args, **kwargs):
         pytest.fail("reporting executed a numerical program")
@@ -150,7 +150,7 @@ def test_column_loop_limit_and_inspection(backend):
     operator = stx.linear(lambda x, s: s * x, (8, 8), np.dtype("float32"), inputs=(scale,))
     query = stx.diagonal(operator)
     plan = stx.plan(query)
-    assert column_loops(plan.program) == 1
+    assert column_loops(plan._program) == 1
     assert "O(n^2)" in plan.explain()
     with stx.inspect() as report:
         answer = plan(query)
@@ -182,7 +182,7 @@ def test_structured_query_coverage_has_no_column_loops(backend, structure):
         rhs = backend(np.ones(operator.shape[0]))
     queries = stx.solve(operator, rhs), stx.diagonal(operator)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
-    assert column_loops(plan.program) == 0
+    assert column_loops(plan._program) == 0
     plan(queries)
 
 
@@ -199,9 +199,9 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
             path: (candidate, {key: value for key, value in saved.items() if key != "product"})
             for path, (candidate, saved) in group.items()
         }
-        for group in plan.assembled.held
+        for group in plan._assembled.held
     )
-    uncached = Reverse(replace(plan.assembled, held=without_products), plan.backend)
+    uncached = Reverse(replace(plan._assembled, held=without_products), plan.backend)
     cached = counts(plan.reverse.scalar_program)
     repeated = counts(uncached.scalar_program)
     assert cached["matmul"] < repeated["matmul"]
@@ -298,7 +298,7 @@ def test_derivative_column_loops_obey_limits_before_execution(mode):
     operator = exp(stx.dense(np.diag([1.0, 2.0, 3.0]), stx.hermitian))
     query = stx.apply(operator, np.ones(3))
     plan = stx.plan(query)
-    assert column_loops(plan.program) == 0
+    assert column_loops(plan._program) == 0
     assert "derivative column loop" in plan.explain(derivative=mode)
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0"):
         stx.cost(query, derivative=mode, limits=stx.Limits(column_loops=0))
@@ -308,7 +308,7 @@ def test_duplicate_factorization_warning_uses_assembled_ir(backend):
     a = stx.dense(backend(np.diag([1.0, 2.0, 4.0])), stx.positive_definite)
     queries = stx.solve(a, backend(np.ones(3))), stx.eigvals(a)
     plan = stx.plan(queries)
-    assert counts(plan.program)["cholesky"] == counts(plan.program)["eigh"] == 1
+    assert counts(plan._program)["cholesky"] == counts(plan._program)["eigh"] == 1
     assert "duplicate factorization of the same core" in plan.explain()
     with stx.inspect() as inspection:
         plan(queries)
@@ -319,7 +319,7 @@ def test_duplicate_factorization_warning_uses_assembled_ir(backend):
 def test_column_limit_can_select_an_alternative_policy():
     query = stx.diagonal(stx.inv(stx.toeplitz(np.exp(-np.arange(8.0)), stx.positive_definite)))
     plan = stx.plan(query, limits=stx.Limits(form=64, column_loops=0))
-    assert column_loops(plan.program) == 0
+    assert column_loops(plan._program) == 0
     answer = plan(query)
     expected = np.linalg.inv(np.exp(-np.abs(np.arange(8)[:, None] - np.arange(8))))
     np.testing.assert_allclose(answer, np.diag(expected), rtol=1e-6)
@@ -345,8 +345,8 @@ def test_structured_kronecker_entry_maps_are_not_column_fallbacks():
     a = stx.kron(stx.dense(np.arange(9.0).reshape(3, 3)), stx.diag(np.array([1.0, 2.0])))
     query = stx.diagonal(a, offset=2)
     plan = stx.plan(query, limits=stx.Limits(column_loops=0))
-    assert counts(plan.program)["map"] == 1
-    assert column_loops(plan.program) == 0
+    assert counts(plan._program)["map"] == 1
+    assert column_loops(plan._program) == 0
     np.testing.assert_allclose(
         plan(query), np.diag(np.kron(np.arange(9.0).reshape(3, 3), np.diag([1.0, 2.0])), 2)
     )
@@ -392,7 +392,7 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
     rhs = backend(np.ones(8))
     queries = stx.diagonal(stx.inv(a)), stx.solve(a, rhs), stx.logdet(a)
     plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
-    ops = counts(plan.program)
+    ops = counts(plan._program)
     assert ops["lu"] == 0
     # One Gram square-root decomposition and one core decomposition.
     assert ops["eigh"] == (1 if promised else 2)

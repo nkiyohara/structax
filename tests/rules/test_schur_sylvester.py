@@ -102,7 +102,9 @@ def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
     arrays = tuple(map(array, (a, b, c, w1, w2)))
     plan = stx.plan(query(*arrays), rules=rules, limits=stx.Limits(form=max(m, n) ** 2))
     assert method in plan.explain()
-    assert sum(i.op == "schur" for i in plan.program.body) == (2 if rules is BARTELS_STEWART else 1)
+    assert sum(i.op == "schur" for i in plan._program.body) == (
+        2 if rules is BARTELS_STEWART else 1
+    )
     answer = compile(lambda *args: plan(query(*args), return_result=True))(*arrays)
     assert np.all(np.asarray(answer.status) == stx.Status.OK)
     assert np.isfinite(np.asarray(answer.diagnostics.backward_error)).all()
@@ -168,7 +170,7 @@ def test_mixed_precision_rhs_uses_original_equation_for_correction(backend):
 
     args = tuple(map(array, (a, b, c)))
     plan = stx.plan(query(*args), rules=RULES, limits=stx.Limits(form=m**2))
-    assert sum(i.op == "sylvester_triangular" for i in plan.program.body) == 2
+    assert sum(i.op == "sylvester_triangular" for i in plan._program.body) == 2
     answer = compile(lambda *xs: plan(query(*xs), return_result=True))(*args)
     assert int(answer.status) == stx.Status.OK
     solution = np.asarray(answer.value).reshape(m, n)
@@ -184,8 +186,8 @@ def test_cost_and_shared_axis_factors():
     queries = tuple(stx.solve(coefficient, np.full(m * n, i, np.float32)) for i in (1, 2))
     limits = stx.Limits(form=m**2)
     plan = stx.plan(queries, rules=BARTELS_STEWART, limits=limits)
-    assert sum(i.op == "schur" for i in plan.program.body) == 2
-    assert sum(i.op == "sylvester_triangular" for i in plan.program.body) == 2
+    assert sum(i.op == "schur" for i in plan._program.body) == 2
+    assert sum(i.op == "sylvester_triangular" for i in plan._program.body) == 2
     work = stx.cost(queries, names={a: "m", b: "n"}, rules=BARTELS_STEWART, limits=limits)
     flops = sum(work.queries.values(), work.factor + work.checks).flops
     for powers, _ in flops.terms:
@@ -272,7 +274,7 @@ def test_stein_schur(backend, dtype, adjoint):
     args = tuple(map(array, (f, q)))
     plan = stx.plan(query(*args), limits=stx.Limits(form=9))
     assert "solve_stein_schur" in plan.explain()
-    assert sum(i.op == "schur" for i in plan.program.body) == 1
+    assert sum(i.op == "schur" for i in plan._program.body) == 1
     answer = compile(lambda *args: plan(query(*args), return_result=True))(*args)
     np.testing.assert_array_equal(answer.status, stx.Status.OK)
     effective = f.conj().T if adjoint else f

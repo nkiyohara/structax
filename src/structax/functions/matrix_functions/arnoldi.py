@@ -1,13 +1,13 @@
 """Arnoldi function actions and held-subspace Fréchet derivatives."""
 
 from ... import kernels
-from ...answers import Status
 from ...backends import working_dtype
 from ...checks import tolerance as roundoff
-from ...ir import ask, check, guard, hold, measure
+from ...ir import ask, guard, hold, measure, require
 from ...methods import ArnoldiFunction, tolerance
 from ...operators import Applied
 from ...queries import Apply, apply, working_precision
+from ...result import Status
 from ...rules.core import Pullback, derivative, reduction, tangent
 from ...rules.derivatives import operator_variation
 from ...rules.forwarding import as_original
@@ -151,8 +151,8 @@ def apply_function_arnoldi(a: Applied, vector: Array, method: ArnoldiFunction):
     measure("residual_norm", per_rhs(residuals))
     return guard(
         values[0][:, 0] if vector.ndim == 1 else kernels.concatenate(tuple(values), axis=1),
-        check(per_rhs(passes), Status.NOT_CONVERGED, per_column=vector.ndim == 2),
-        check(per_rhs(checks), per_column=vector.ndim == 2),
+        require(per_rhs(passes), Status.NOT_CONVERGED, per_column=vector.ndim == 2),
+        require(per_rhs(checks), per_column=vector.ndim == 2),
     )
 
 

@@ -225,7 +225,7 @@ def test_block_cost_and_memory_limit():
     op = stx.semiseparable_triangular(d, u, v, a, chunk_size=4)
     query = stx.solve(op, b)
     plan = stx.plan(query, limits=stx.Limits(form=0), check=False)
-    body = tuple(instructions(plan.program.body))
+    body = tuple(instructions(plan._program.body))
     (solve,) = (ins for ins in body if ins.op == "_semiseparable_block_solve")
     assert solve.inputs[0].shape == (5, 4, 4)
     assert int(solve.work.flops) == 5 * 4**2 * (2 + 2)

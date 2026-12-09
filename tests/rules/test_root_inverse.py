@@ -31,7 +31,7 @@ def test_one_cholesky_serves_the_solve_and_the_sample():
     lines = [line for line in text.splitlines() if "cholesky" in line]
     # One factorization, shown in full once and referred to as shared once.
     assert len(lines) == 2 and "[shared by" in lines[0] and lines[1].endswith("[shared]"), text
-    program = stx.plan(queries(p)).program
+    program = stx.plan(queries(p))._program
     assert sum(ins.op == "cholesky" for ins in program.body) == 1
     sample_steps = text.split("\nsample(inv(K))\n")[1]
     assert "sample_from_root  (inv(K))" in sample_steps
@@ -96,7 +96,7 @@ def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matri
     plan = stx.plan(sample, limits=stx.Limits(form=0))
     (forward,) = (step.inputs[0] for step in plan.forward.program.body if step.op == "directional")
     reverse = plan.reverse.scalar_program
-    varied = reverse.inputs[-len(plan.program.inputs) :]
+    varied = reverse.inputs[-len(plan._program.inputs) :]
     for body, matrix in ((forward.body, forward.params[0]), (reverse.body, varied[0])):
         (factor,) = (step for step in body if step.op == "cholesky")
         assert factor.inputs == (matrix,)
@@ -122,7 +122,7 @@ def check_structured_inverse_sample(precision, matrix):
     z = jax.random.normal(key, (matrix.shape[0], 3), matrix.dtype)
     expected = np.linalg.solve(np.linalg.cholesky(matrix).conj().T, z)
     np.testing.assert_allclose(sample.value, expected, rtol=1e-12, atol=1e-12)
-    return plan.program
+    return plan._program
 
 
 def test_banded_inverse_sample_reuses_the_banded_cholesky():

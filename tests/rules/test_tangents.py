@@ -88,7 +88,7 @@ def test_gauss_newton_cg_quadratic_has_transposed_tangents_for_point_parameters_
     )
     reverse = plan.reverse.scalar_program
     assert "conjugate_gradient" in set(_operations(reverse.body))
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_logdet_tangent_of_a_complex_inverse():
@@ -342,7 +342,7 @@ def test_repeated_spectral_values_give_an_unresolved_tangent(query):
     assert np.isfinite(primal).all()
     assert np.isnan(tangent).all()
     plan = stx.plan(ask(values))
-    answer, *held = run(plan.program, (values,), plan.backend)
+    answer, *held = run(plan._program, (values,), plan.backend)
     inputs = (values, *(r.value for r in held), answer.value, delta)
     (record,) = run(plan.forward.program, inputs, plan.backend)
     assert record.status == stx.Status.UNRESOLVED

@@ -7,71 +7,87 @@ from string import ascii_letters
 
 from ..operators import (
     Applied,
-    Component,
     Diagonal,
+    ImagPart,
     Inverse,
     Kronecker,
     Operator,
     Orthonormal,
     Product,
+    RealPart,
     Sum,
 )
-from ..operators.base import tensor_view
-from .hypergraph import OpenHypergraph, axis_positions, diag
-from .space import Axis, Signature, Space
+from ..operators.base import as_tensor_network
+from ..properties import hermitian
+from .network import TensorNetwork
+from .space import Axis, Signature, TensorSpace, normalize_axis_positions
 from .topology import Partition
 
 
 def tensor_signature(op):
     """Preserve tensor coordinates across ordinary operator arithmetic."""
-    if isinstance(op, OpenHypergraph):
+    if isinstance(op, TensorNetwork):
         return op.signature
-    if isinstance(op, (Applied, Component, Inverse)):
+    if isinstance(op, (Applied, RealPart, ImagPart, Inverse)):
         sig = tensor_signature(op.operand)
         return sig.T if isinstance(op, Inverse) else sig
     if isinstance(op, Sum):
         signatures = [tensor_signature(term) for term in op.terms]
-        return next((s for s in signatures if len(s.cod) != 1 or len(s.dom) != 1), signatures[0])
+        return next(
+            (s for s in signatures if len(s.outputs) != 1 or len(s.inputs) != 1), signatures[0]
+        )
     if isinstance(op, Product):
-        return Signature(tensor_signature(op.factors[-1]).dom, tensor_signature(op.factors[0]).cod)
+        return Signature(
+            inputs=tensor_signature(op.factors[-1]).inputs,
+            outputs=tensor_signature(op.factors[0]).outputs,
+        )
     m, n = op.shape
-    return Signature(Space((Axis(n),)), Space((Axis(m),)))
+    return Signature(inputs=TensorSpace((Axis(n),)), outputs=TensorSpace((Axis(m),)))
 
 
-@tensor_view.register(Operator)
-def _graph(x):
-    if isinstance(x, OpenHypergraph):
+@as_tensor_network.register(object)
+def _array_as_network(x):
+    import numpy as np
+
+    return TensorNetwork.from_array(x if hasattr(x, "shape") else np.asarray(x))
+
+
+@as_tensor_network.register(Operator)
+def _operator_as_network(x):
+    if isinstance(x, TensorNetwork):
         return x
     if isinstance(x, Diagonal):
         if x.properties:
-            return OpenHypergraph.atom(x)
-        g = diag(x.values)
+            return TensorNetwork.from_array(x)
+        g = TensorNetwork.from_diagonal(x.values)
         return g.H if x.orientation in ("adjoint", "conjugate") else g
     if isinstance(x, Orthonormal) and x.orientation != "plain":
         # Keep Q and its views on the same stored generator for isometry cancellation.
         if x.orientation == "adjoint":
-            return OpenHypergraph.atom(x.H).H
+            return TensorNetwork.from_array(x.H).H
         if x.orientation == "transpose":
-            return OpenHypergraph.atom(x.T).T
-        return OpenHypergraph.atom(replace(x, orientation="plain")).H.T
-    return OpenHypergraph.atom(x, tensor_signature(x) if isinstance(x, Operator) else None)
+            return TensorNetwork.from_array(x.T).T
+        return TensorNetwork.from_array(replace(x, orientation="plain")).H.T
+    return TensorNetwork.from_array(x, tensor_signature(x) if isinstance(x, Operator) else None)
 
 
-def as_operator(x, *, out_axes, in_axes) -> OpenHypergraph:
+def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:
     """View x with the specified codomain and domain positions, sharing its storage."""
-    graph = _graph(x)
+    graph = as_tensor_network(x)
     rank = len(graph.signature.axes)
-    return graph.repartition(axis_positions(out_axes, rank), axis_positions(in_axes, rank))
+    return graph._recut(
+        normalize_axis_positions(out_axes, rank), normalize_axis_positions(in_axes, rank)
+    )
 
 
-def sum(operand, axis=None) -> OpenHypergraph:
+def sum(operand, axis=None) -> TensorNetwork:
     """Sum the specified boundary positions in codomain-first order."""
-    return _graph(operand).sum(axis)
+    return as_tensor_network(operand).sum(axis)
 
 
-def mean(operand, axis=None) -> OpenHypergraph:
+def mean(operand, axis=None) -> TensorNetwork:
     """Average over the specified free axes, or over all axes by default."""
-    return _graph(operand).mean(axis)
+    return as_tensor_network(operand).mean(axis)
 
 
 def _labels(term, *, rank=None, batch=()):
@@ -97,7 +113,7 @@ def _cut(output, batch, out_axes, in_axes):
             items = tuple(axes)
         except TypeError:
             items = (axes,)
-        return axis_positions(
+        return normalize_axis_positions(
             (output.index(a) if isinstance(a, str) else a for a in items), len(output)
         )
 
@@ -147,8 +163,8 @@ def _unify_types(factors, wires, joins):
     for a, b in joins:
         types.join(a, b)
     for f in factors:
-        if "hermitian" in f.properties:
-            for a, b in zip(f.cod_ports, f.dom_ports, strict=True):
+        if hermitian in f.properties:
+            for a, b in zip(f.output_ports, f.input_ports, strict=True):
                 types.join(a, b)
     axes = {}
     for i, w in enumerate(wires):
@@ -167,13 +183,13 @@ def _unify_types(factors, wires, joins):
     wires = [replace(w, axis=axes[types.root(i)]) for i, w in enumerate(wires)]
     typed = []
     for f in factors:
-        cod = Space(tuple(wires[i].axis for i in f.cod_ports))
-        dom = Space(tuple(wires[i].axis for i in f.dom_ports))
-        typed.append(replace(f, signature=Signature(dom, cod)))
+        outputs = TensorSpace(tuple(wires[i].axis for i in f.output_ports))
+        inputs = TensorSpace(tuple(wires[i].axis for i in f.input_ports))
+        typed.append(replace(f, signature=Signature(inputs=inputs, outputs=outputs)))
     return typed, wires
 
 
-def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph:
+def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     """Build a canonical contraction, splicing graph operands at their open ports.
 
     Explicit outputs may separate rows and columns with `|` (e.g. `ia,jb->ij|ab`).
@@ -193,10 +209,10 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
         if isinstance(operand, Kronecker) and len(term.replace("...", "")) > 2:
-            g = reduce(OpenHypergraph.tensor, map(_graph, operand.factors))
+            g = reduce(TensorNetwork.tensor_product, map(as_tensor_network, operand.factors))
         else:
-            g = _graph(operand)
-        ports = g.cod_ports + g.dom_ports
+            g = as_tensor_network(operand)
+        ports = g.output_ports + g.input_ports
         labels = _labels(term, rank=len(ports))
         offset = len(wires)
         local_sizes = {}
@@ -207,7 +223,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph
             occurrences[label].append(offset + w)
         wires.extend(g.wires)
         factors.extend(f.rewire(range(offset, len(wires))) for f in g._generators)
-        scalar *= g.scalar
+        scalar *= g.coefficient
 
     rows, cols = _output(rhs if arrow else None, occurrences, out_axes, in_axes)
     ports, joins = {}, []
@@ -227,7 +243,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph
         ports[label] = first
 
     factors, wires = _unify_types(factors, wires, joins)
-    return OpenHypergraph(
+    return TensorNetwork(
         tuple(factors),
         tuple(wires),
         tuple(ports[k] for k in rows),

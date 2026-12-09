@@ -238,7 +238,7 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     plan = stx.plan(queries, rules=RULES, limits=LIMITS)
     assert "cholesky_semiseparable" in plan.explain()
     assert "diagonal_inv_semiseparable" in plan.explain()
-    assert sum(i.op == "_semiseparable_factor_scan" for i in plan.program.body) == 1
+    assert sum(i.op == "_semiseparable_factor_scan" for i in plan._program.body) == 1
     if case in ("diagonal", "tridiagonal", "full_banded"):
         assert "fuse_semiseparable_bands" in plan.explain()
     solve, determinant, selected, sample, inverse_sample, trace, diagonal = plan(

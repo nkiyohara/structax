@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.rules.rewrites import eliminate_block
+from structax.rules.identities import eliminate_block
 
 jax.config.update("jax_enable_x64", True)
 

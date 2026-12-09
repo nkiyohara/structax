@@ -398,7 +398,7 @@ def test_mixed_precision_correction():
     rhs = jnp.arange(16, dtype=jnp.float64).reshape(8, 2)
     op = tensor_operator(axes)
     plan = stx.plan(stx.solve(op, rhs), limits=stx.Limits(form=4))
-    assert sum(i.op == "kron_multi_triangular" for i in plan.program.body) == 2
+    assert sum(i.op == "kron_multi_triangular" for i in plan._program.body) == 2
     result = plan(stx.solve(op, rhs))
     matrix = tensor_matrix([np.asarray(a, dtype=np.float64) for a in axes])
     np.testing.assert_allclose(result, np.linalg.solve(matrix, np.asarray(rhs)), atol=2e-11)

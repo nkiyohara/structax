@@ -35,7 +35,7 @@ from .assemble import Fragments, components
 from .extract import select
 from .goals import make_query, operand
 from .search import search
-from .structure import join, split
+from .structure import bind_inputs, separate_inputs
 
 
 def differentiable(value):
@@ -84,7 +84,7 @@ class Held:
         parameters = signature(rule.body).parameters
         extra = {}
         if "original" in parameters:
-            # Structure-specific differentials need the defining storage even
+            # InputLayout-specific differentials need the defining storage even
             # when another root has retained a whole-operator factorization.
             extra["original"] = query
         if "rules" in parameters:
@@ -130,7 +130,7 @@ class Held:
         if isinstance(operator, Applied) and shape is None:
             base = operator.operand
             fixed = self._fixed(base, held, shapes.eigen, preserve=True)
-            source = fixed.form if isinstance(fixed, Factored) else fixed
+            source = fixed.factorization if isinstance(fixed, Factored) else fixed
             if shapes.eigen.parts(source) is None:
                 fixed = self._fixed(base, held, shapes.schur, preserve=True)
             return replace(operator, operand=fixed)
@@ -168,7 +168,7 @@ class Held:
                     break
         if saved is not None:
             structure, positions = saved
-            form = join(structure, tuple(held[i] for i in positions))
+            form = bind_inputs(structure, tuple(held[i] for i in positions))
             if orientation is not None:
                 form = orientation(form)
             if (shape is None or preserve) and any(
@@ -240,10 +240,10 @@ class Held:
             saved = tuple(
                 (
                     source,
-                    join(structure, tuple(held[i] for i in positions)),
+                    bind_inputs(structure, tuple(held[i] for i in positions)),
                 )
                 for form, (structure, positions) in auxiliary.items()
-                for original in (join(form.operators.structure, form.operators.values),)
+                for original in (bind_inputs(form.operators.structure, form.operators.values),)
                 for source in (original, self._fixed_parts(original, held))
             )
 
@@ -267,7 +267,7 @@ class Held:
                             coefficient,
                             coefficient,
                             kernels.constant(value=0, dtype="int32"),
-                            saved_forms=saved,
+                            cached_factorizations=saved,
                             properties=coefficient.properties,
                         )
                     )
@@ -279,7 +279,7 @@ class Held:
                     a,
                     a,
                     kernels.constant(value=0, dtype="int32"),
-                    saved_forms=saved,
+                    cached_factorizations=saved,
                     properties=a.properties,
                 )
         return a
@@ -313,7 +313,7 @@ def varied_query(goal, args):
     def clear(node):
         # The operator varies through its original data; its cached factors are held.
         while isinstance(node, Factored):
-            node = node.original
+            node = node.operator
         if isinstance(node, Operator) and node.properties:
             node = copy_structure(node)
             object.__setattr__(node, "properties", frozenset())
@@ -331,7 +331,9 @@ def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=N
     bound = {} if bound is None else bound
     graph, choice, calls = parent, {}, ()
     if holes:
-        structure, leaves = split(tuple(q for q, *_ in holes), backend=parent.structure.backend)
+        structure, leaves = separate_inputs(
+            tuple(q for q, *_ in holes), backend=parent.structure.backend
+        )
         moving, _ = variation(trace.body, varied)
         slots = tuple(i for i, v in enumerate(leaves) if v in moving)
         graph = search(

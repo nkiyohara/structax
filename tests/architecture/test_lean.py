@@ -19,7 +19,7 @@ from structax.rules.closure_apply import (
     apply_product,
     apply_product_column,
 )
-from structax.rules.rewrites import (
+from structax.rules.identities import (
     eliminate_block,
     factor_out_kronecker,
     factor_out_product,
@@ -358,7 +358,7 @@ def test_the_library_declares_krylov_and_separable_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 529
+    assert len(lean().theorems(LEAN)) == 532
 
 
 MATHLIB_PROOFS = {
@@ -378,7 +378,7 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 797
+    assert len(rules) == 804
     assert not [rule.name for rule in rules if rule.proof is None]
     declared = lean().theorems(LEAN)
     assert not [
@@ -858,7 +858,7 @@ def test_lean_checks_every_rule_reference(lean_library, tmp_path):
 @pytest.mark.slow
 def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
     names = sorted(lean().theorems(LEAN))
-    assert len(names) == 529
+    assert len(names) == 532
     assert WAVES_TWO_TO_FOUR <= set(names)
     source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
     generated = lean().Proof((), (), source)

@@ -16,22 +16,22 @@ from structax.operators import Diagonal, Product, Sum, direct_sum
 from structax.planner.assemble import assemble
 from structax.planner.extract import choice_score, extract, select, total
 from structax.planner.fusion import ColumnAgreement
-from structax.planner.goals import Answer, Candidate, CandidateCost, Form, Graph, operand
+from structax.planner.goals import Answer, Candidate, CandidateCost, Form, GoalGraph, operand
+from structax.planner.internal_queries import JointQuery
 from structax.planner.search import search
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import Apply, Diag, Trace
 from structax.rules import (
     Rules,
     ask,
-    check,
     closure,
     factorization,
     guard,
     reduction,
+    require,
     shapes,
     structured,
 )
-from structax.rules.core import Joint
 
 
 @reduction(Trace)
@@ -45,7 +45,7 @@ def trace_negated_diagonal(a: Diagonal):
 
 
 def _graph(queries, rules, **limits):
-    return search(split(queries)[0], Rules(rules), stx.Limits(**limits), check=True)
+    return search(separate_inputs(queries)[0], Rules(rules), stx.Limits(**limits), check=True)
 
 
 def _numeric_flops(graph, choice):
@@ -197,7 +197,7 @@ def test_an_answer_costs_per_use_and_its_form_only_once():
 def test_checks_are_executed_but_do_not_choose_the_value_algorithm():
     @reduction(Trace)
     def trace_finite_diagonal(a: Diagonal):
-        finite = check(kernels.all(kernels.isfinite(a.values)))
+        finite = require(kernels.all(kernels.isfinite(a.values)))
         return guard(kernels.sum(a.values), finite)
 
     query = stx.trace(stx.diag(np.arange(7.0)))
@@ -282,13 +282,14 @@ def test_a_form_of_each_slice_is_paid_per_block():
     expected = (left @ (right @ rhs[..., None])).reshape(-1)
     np.testing.assert_allclose(answer.value, expected)
     assert answer.ok
-    assert apply_in_sequence in [step.rule for step in both.choice.values()]
-    assert both.program.work == direct.program.work
-    assert formed.program.work.flops - direct.program.work.flops == count * rows**2
-    (chosen_form,) = [g for g in formed.choice if isinstance(g, Form)]
+    assert apply_in_sequence in [step.rule for step in both._choice.values()]
+    assert both._program.work == direct._program.work
+    assert formed._program.work.flops - direct._program.work.flops == count * rows**2
+    (chosen_form,) = [g for g in formed._choice if isinstance(g, Form)]
     assert deepest_repeats(chosen_form.operators.values) == (count,)
     assert (
-        _policy_cost(formed.graph, formed.choice)[1] - _policy_cost(direct.graph, direct.choice)[1]
+        _policy_cost(formed._graph, formed._choice)[1]
+        - _policy_cost(direct._graph, direct._choice)[1]
         == count * rows**2
     )
 
@@ -304,7 +305,7 @@ def _random_graph(seed, with_joint):
             Form(subject, shapes.dense) if index in (0, 2, 4) else Answer(Trace, subject, None, ())
         )
         if with_joint and index == 3:
-            goal = Answer(Joint, subject, None, (), variant=0)
+            goal = Answer(JointQuery, subject, None, (), variant=0)
         candidates = []
         for _ in range(rng.randint(1, 3)):
             forms, holes = [], []
@@ -337,7 +338,7 @@ def _random_graph(seed, with_joint):
         groups[goal] = tuple(candidates)
     first, second = tuple(groups)[-2:]
     roots = tuple((goal, ()) for goal in (first, second, first))
-    return Graph(
+    return GoalGraph(
         (), roots, groups, {}, True, None, Rules(()), stx.Limits(), False, {}, np.dtype("float64")
     )
 
@@ -348,7 +349,7 @@ def _policy_cost(graph, policy):
 
     def visit(goal, calls):
         choice = policy[goal]
-        if isinstance(goal, Form) or goal.query is Joint:
+        if isinstance(goal, Form) or goal.query is JointQuery:
             if goal in charged:
                 return True
             charged.add(goal)
@@ -426,11 +427,11 @@ def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads(
     for plan in plans:
 
         def score(policy):
-            first, flops, memory, size = _policy_cost(plan.graph, policy)
+            first, flops, memory, size = _policy_cost(plan._graph, policy)
             return first, float(flops), float(memory), size
 
-        optimum = min(map(score, _reachable_policies(plan.graph)))
-        assert score(plan.choice) == optimum
+        optimum = min(map(score, _reachable_policies(plan._graph)))
+        assert score(plan._choice) == optimum
 
 
 @pytest.mark.parametrize(
@@ -440,7 +441,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
     operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     roots = [Answer(Trace, operator, None, (), variant=i) for i in range(4)]
     proposals = [(0, 1), (1, 2), (1, 2, 3)]
-    joint = [Answer(Joint, operator, None, (), variant=i) for i in range(len(proposals))]
+    joint = [Answer(JointQuery, operator, None, (), variant=i) for i in range(len(proposals))]
 
     def candidate(goal, action_calls, seconds, needs=()):
         return Candidate(
@@ -461,7 +462,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
         candidates[g] = [candidate(g, calls, seconds)]
         for i in indices:
             candidates[roots[i]].append(candidate(roots[i], 0, 0, ((g, (), (), True, 1),)))
-    graph = Graph(
+    graph = GoalGraph(
         (),
         tuple((g, ()) for g in roots),
         candidates,
@@ -476,7 +477,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
     )
     chosen = select(graph)
     expected = joint[-1] if profile is None else joint[0]
-    assert [g for g in chosen if g.query is Joint] == [expected]
+    assert [g for g in chosen if g.query is JointQuery] == [expected]
     score = choice_score(graph, chosen)
     assert score[0] == (20 if profile is None else 7)
     assert score == min(_policy_cost(graph, p) for p in _reachable_policies(graph))
@@ -485,7 +486,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
 def test_compatible_packed_actions_match_exhaustive_selection():
     operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     x, y, first, second = (Answer(Trace, operator, None, (), variant=i) for i in range(4))
-    joint = Answer(Joint, operator, None, ())
+    joint = Answer(JointQuery, operator, None, ())
 
     def candidate(goal, cost, *uses, index=0, agreement=None):
         holes = tuple((child, (), (), True, n) for child, n in uses)
@@ -519,7 +520,7 @@ def test_compatible_packed_actions_match_exhaustive_selection():
         independent = (((("action", (x,)),),),)
         agreement = ColumnAgreement(packed, independent, groups)
         groups[joint] = [candidate(joint, 0, (x, 1), (y, 1), agreement=agreement)]
-        graph = Graph(
+        graph = GoalGraph(
             (),
             ((first, ()), (second, ())),
             groups,
@@ -566,12 +567,12 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
     questions = tuple(stx.solve(matrix, b, method=method) for b in (diagonal, np.ones(n)))
     independent = stx.plan(questions, rules=stx.rules.default_rules.without("shared_krylov"))
     batched = stx.plan(questions)
-    assert any(step.op == "batched_conjugate_gradient" for step in batched.program.body)
-    cap = int(getattr(independent.program.work, resource))
-    assert getattr(batched.program.work, resource) > cap
+    assert any(step.op == "batched_conjugate_gradient" for step in batched._program.body)
+    cap = int(getattr(independent._program.work, resource))
+    assert getattr(batched._program.work, resource) > cap
     limited = stx.plan(questions, limits=stx.Limits(**{resource: cap}))
-    assert getattr(limited.program.work, resource) <= cap
-    assert all(step.op != "batched_conjugate_gradient" for step in limited.program.body)
+    assert getattr(limited._program.work, resource) <= cap
+    assert all(step.op != "batched_conjugate_gradient" for step in limited._program.body)
     for answer, expected in zip(
         limited(questions, return_result=True), (np.ones(n), 1 / diagonal), strict=True
     ):

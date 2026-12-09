@@ -4,6 +4,7 @@ from ..functions import rules as function_rules
 from ..functions.probing import rules as probing_rules
 from ..preconditioning import rules as preconditioning_rules
 from ..rules import core_rules
+from ..rules.network_rewrites import rules as network_rewrites
 from ..structures import boundary, semiseparable, tiled
 from ..structures.block_banded import rules as block_banded_rules
 from ..structures.displacement import rules as displacement_rules
@@ -17,6 +18,7 @@ from ..structures.toeplitz import rules as toeplitz_rules
 # Assemble structure-specific extensions above the rules and structure layers.
 
 default_rules = core_rules.extend(
+    *network_rewrites,
     *semiseparable.rules,
     *block_banded_rules,
     *tensor_train_rules,

@@ -151,7 +151,7 @@ def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backen
     explanation = plan.explain()
     assert "skipped leading_terms: CG requires positive_definite" in explanation
     assert "preconditioner: Diagonal (jacobi)" in explanation
-    iteration = next(step for step in plan.program.body if step.op == "conjugate_gradient")
+    iteration = next(step for step in plan._program.body if step.op == "conjugate_gradient")
     action, _, precondition = iteration.inputs
     assert {"gather", "scatter_add"} <= {step.op for step in action.body}
     assert "div" in {step.op for step in precondition.body}

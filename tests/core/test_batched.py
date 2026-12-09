@@ -43,7 +43,7 @@ def test_batched_queries_and_block_verification():
     close(results[2].value, jnp.diagonal(matrices, axis1=1, axis2=2).ravel())
     assert results[3].value.shape == (6, 2)
     close(results[3].value, plan(queries(matrices))[3])
-    assert stx.positive_definite in a.block().properties
+    assert stx.positive_definite in a.bind_block().properties
     assert any(prop == stx.positive_definite for _, prop in plan.verified)
     for block in range(3):
         invalid = matrices.at[block].set(jnp.diag(jnp.array([1.0, -1.0])))

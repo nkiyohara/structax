@@ -11,17 +11,16 @@ from ..operators import (
     Identity,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Orthonormal,
     Permutation,
     PositiveScalar,
     Product,
     Sine,
-    Stack,
     Sum,
     Toeplitz,
 )
-from ..operators.expressions import ProductExpression
 from ..properties import (
     full_column_rank,
     full_row_rank,
@@ -97,7 +96,7 @@ def gram_is_positive_semidefinite(a: Product) -> tuple[Operator, ...]:
     where=lambda a: congruent_product(a) is not None,
     proof="Structax.Algebra.hermitian_congruence",
 )
-def hermitian_congruence(a: ProductExpression) -> tuple[Operator, ...]:
+def hermitian_congruence(a: Product) -> tuple[Operator, ...]:
     """X A Xᴴ is Hermitian when A is."""
     _, middle = congruent_product(a)
     return (middle,)
@@ -109,7 +108,7 @@ def hermitian_congruence(a: ProductExpression) -> tuple[Operator, ...]:
     where=lambda a: congruent_product(a) is not None,
     proof="Structax.Algebra.posSemidef_congruence",
 )
-def positive_semidefinite_congruence(a: ProductExpression) -> tuple[Operator, ...]:
+def positive_semidefinite_congruence(a: Product) -> tuple[Operator, ...]:
     """X D Xᴴ is positive semidefinite when D is. For real X, X D Xᵀ is the same operator."""
     _, middle = congruent_product(a)
     return (middle,)
@@ -191,7 +190,7 @@ factored_as_original = tuple(
         name=f"factored_{p.name}",
         proof="Structax.Algebra.factored_properties",
         statement=f"A factored operator is {p.name.replace('_', ' ')} when its original is.",
-        body=lambda a: (a.original,),
+        body=lambda a: (a.operator,),
         implies=(p,),
         when=p,
         where=lambda a: isinstance(a, Factored),
@@ -231,8 +230,8 @@ def implicit_toeplitz_hermitian(a: Toeplitz) -> tuple[Operator, ...]:
     return ()
 
 
-def _stack_block(a: Stack) -> tuple[Operator, ...]:
-    return (a.block(),)
+def _stack_block(a: MappedDirectSum) -> tuple[Operator, ...]:
+    return (a.bind_block(),)
 
 
 stack_facts = tuple(

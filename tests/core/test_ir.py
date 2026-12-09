@@ -4,7 +4,7 @@ import pytest
 
 from structax import Status, Unsupported, kernels
 from structax.backends import backend_of, use_backend
-from structax.ir import Builder, Output, Value, check, guard, run
+from structax.ir import Builder, Output, Value, guard, require, run
 from structax.ir.program import Region
 from structax.ir.trace import variation
 
@@ -18,7 +18,7 @@ def test_equal_instructions_are_shared_and_dead_instructions_are_pruned():
         assert first is x + 2.0
         unused = first * x
         assert unused not in (first, x)
-        status = check(kernels.all(first > 0))
+        status = require(kernels.all(first > 0))
         out = guard(first, status)
         assert status in (out + x).guards
         program = builder.finish((Output(out, status),))
@@ -36,7 +36,7 @@ def test_map_returns_one_status_for_all_columns_of_its_slices(rows):
     x = Value((rows, 3), np.dtype("float64"))
 
     def checked(row):
-        return guard(row, check(row > 0, per_column=True))
+        return guard(row, require(row > 0, per_column=True))
 
     with Builder((x,)) as builder:
         out = kernels.map(checked, x, count=rows)

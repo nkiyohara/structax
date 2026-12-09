@@ -82,13 +82,13 @@ def test_dense_values_and_plan(backend, complex_values, kind):
         answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13, rtol=2e-13)
-    ops = [ins.op for ins in plan.program.body]
+    ops = [ins.op for ins in plan._program.body]
     assert ops.count("lu") == 1
     assert "cholesky" not in ops
     assert ops.count("solve_triangular") == (0 if kind.startswith("inverse") else 2)
     # No coefficient-sized multiplication can form either Gram matrix.
     assert not any(
-        ins.op == "matmul" and tuple(ins.outputs[0].shape) == (4, 4) for ins in plan.program.body
+        ins.op == "matmul" and tuple(ins.outputs[0].shape) == (4, 4) for ins in plan._program.body
     )
     rule = "cancel_inverse_product" if kind.startswith("inverse") else "cancel_inverse_root_factor"
     assert rule in plan.explain()
@@ -106,7 +106,7 @@ def test_triangular_root_uses_one_substitution(kind, canonical):
         answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13)
-    assert sum(ins.op == "solve_triangular" for ins in plan.program.body) == 1
+    assert sum(ins.op == "solve_triangular" for ins in plan._program.body) == 1
     assert "cancel_inverse_root_factor" in plan.explain()
 
 
@@ -180,7 +180,7 @@ def test_surrounding_factors_and_multiple_pairs():
     np.testing.assert_allclose(
         answer.value, np.arange(1.0, 5)[:, None] * np.arange(2.0, 6)[:, None] * b
     )
-    assert not any(ins.op == "solve_triangular" for ins in plan.program.body)
+    assert not any(ins.op == "solve_triangular" for ins in plan._program.body)
 
 
 def test_inferred_promise_and_general_operator():
@@ -214,7 +214,7 @@ def test_factored_equality_matches_without_array_comparisons():
 def test_lowrank_expansions_do_not_increase(k, monkeypatch):
     from support.lowrank import operator, problem
 
-    from structax.api.plan import _compile
+    from structax.api import clear_plan_caches
 
     counts = []
     expand = _Search.expand
@@ -230,7 +230,7 @@ def test_lowrank_expansions_do_not_increase(k, monkeypatch):
         queries = stx.solve(a, rhs), stx.logdet(a)
         for limits in (stx.Limits(), stx.Limits(form=k * k)):
             for rules in (default_rules, RULES):
-                _compile.cache_clear()
+                clear_plan_caches()
                 counts.append(0)
                 plan = stx.plan(queries, rules=rules, limits=limits)
                 solution, determinant = plan(queries, return_result=True)
@@ -270,13 +270,13 @@ def test_retained_factored_root_cancels_in_plan():
     with stx.use_backend("numpy"):
         coefficient = stx.dense(a @ a.T, stx.positive_definite)
         retained = stx.factor(coefficient)
-        root = retained.form.factors[0]
+        root = retained.factorization.factors[0]
         query = stx.apply(stx.inv(retained) @ root, b)
         plan = stx.plan(query, rules=RULES)
         answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
-    assert sum(ins.op == "solve_triangular" for ins in plan.program.body) == 1
+    assert sum(ins.op == "solve_triangular" for ins in plan._program.body) == 1
 
 
 @pytest.mark.parametrize("status", [stx.Status.OK, stx.Status.VIOLATED, stx.Status.UNRESOLVED])

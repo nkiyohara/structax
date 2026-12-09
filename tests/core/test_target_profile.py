@@ -32,10 +32,10 @@ def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
     assert "objective  high latency: estimated" in targeted.explain()
     assert "objective  " not in portable.explain()
     assert stx.plan(query, limits=replace(limits, target=replace(profile))) is targeted
-    assert targeted.program.work.flops > portable.program.work.flops
+    assert targeted._program.work.flops > portable._program.work.flops
 
-    capped = stx.plan(query, limits=replace(limits, flops=int(portable.program.work.flops)))
-    assert capped.program.work.flops <= portable.program.work.flops
+    capped = stx.plan(query, limits=replace(limits, flops=int(portable._program.work.flops)))
+    assert capped._program.work.flops <= portable._program.work.flops
     assert "woodbury" in capped.explain(brief=True)
     expected = np.linalg.solve(np.diag(diagonal) + update @ update.T, rhs)
     for plan in (portable, targeted, capped):
@@ -153,9 +153,9 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
     a, b, c, d = (stx.dense(jnp.asarray(m), stx.positive_definite) for m in matrices)
     query = stx.logdet(stx.kron(a, b) + stx.kron(c, d))
     uncapped = stx.plan(query, limits=stx.Limits(form=256))
-    cap = int(uncapped.program.work.memory)
+    cap = int(uncapped._program.work.memory)
     capped = stx.plan(query, limits=stx.Limits(form=256, memory=cap))
-    assert capped.program.work.memory <= cap
+    assert capped._program.work.memory <= cap
     first, second, third, fourth = matrices
     expected = np.linalg.slogdet(np.kron(first, second) + np.kron(third, fourth))[1]
     for plan in (uncapped, capped):

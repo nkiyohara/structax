@@ -100,8 +100,8 @@ def plan_summary(plan) -> dict:
         "library_version": _library_version(),
         "queries": _encode(plan.structure.tree),
         "limits": limits,
-        "check": plan.assembled.graph.check,
-        "program": sha256(_json(_program_signature(plan.program)).encode("ascii")).hexdigest(),
+        "check": plan._assembled.graph.check,
+        "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
             for rule in plan.rules_used
@@ -129,12 +129,6 @@ def save_plan_metadata(plan, path) -> None:
 
 
 _PLAN_VERSION = 1
-
-
-def _plan_cls():
-    from ..api.plan import RulePlan
-
-    return RulePlan
 
 
 def _plan_rules(rules):
@@ -402,12 +396,12 @@ def save_plan(plan, path):
     compiled instructions, selected candidates and derivative metadata; loading
     neither explores candidates nor repeats planner search.
     """
-    Plan = _plan_cls()
+    from ..api.plans import Plan
 
-    if not isinstance(plan, Plan):
+    if not isinstance(plan, Plan) or not hasattr(plan, "_assembled"):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
-    root = codec.encode((plan.structure, plan.assembled, plan.limits))
+    root = codec.encode((plan.structure, plan._assembled, plan.limits))
     payload = {"root": root, "objects": codec.objects}
     document = {
         "schema": "structax.plan",
@@ -423,10 +417,9 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
+    from ..api.plans import restore_rule_plan
     from ..planner.assemble import Assembled, check_limits
-    from ..planner.structure import Structure
-
-    Plan = _plan_cls()
+    from ..planner.structure import InputLayout
 
     rules = _plan_rules(rules)
     try:
@@ -446,14 +439,14 @@ def load_plan(path, *, rules=None):
         codec = _PlanCodec(rules)
         codec.objects = payload["objects"]
         structure, assembled, limits = codec.decode(payload["root"])
-        if not isinstance(structure, Structure) or not isinstance(assembled, Assembled):
+        if not isinstance(structure, InputLayout) or not isinstance(assembled, Assembled):
             raise ValueError("Invalid executable plan")
         if structure != assembled.graph.structure or structure.backend != document["backend"]:
             raise ValueError("Inconsistent plan structure/backend")
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
         check_limits(assembled.graph, assembled.program)
-        return Plan(structure, assembled, rules, limits)
+        return restore_rule_plan(structure, assembled, rules, limits)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 

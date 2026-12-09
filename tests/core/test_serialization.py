@@ -11,7 +11,7 @@ import pytest
 import structax as stx
 from structax.backends import use_backend
 from structax.operators import Linear
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.serialization import load_operator, plan_summary, save_operator, save_plan_metadata
 from structax.structures.block_banded import BandedQ
 from structax.structures.tensor_train import TensorTrain
@@ -73,12 +73,12 @@ def test_operator_tree_preserves_structure_and_arrays(tmp_path, target):
     path = tmp_path / "operator.npz"
     with use_backend("numpy"):
         original = _operator_tree()
-        expected_structure, expected = split(original)
+        expected_structure, expected = separate_inputs(original)
         save_operator(original, path)
     precision = jax.enable_x64() if target == "jax" else nullcontext()
     with precision, use_backend(target):
         restored = load_operator(path, backend=target)
-        actual_structure, actual = split(restored, backend="numpy")
+        actual_structure, actual = separate_inputs(restored, backend="numpy")
         assert actual_structure == expected_structure
         assert restored.shape == original.shape
         for old, new in zip(expected, actual, strict=True):
@@ -119,11 +119,13 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
     with use_backend("numpy"):
         operator = stx.banded(bands, (-2, 0, 1))
         factor = stx.factor(operator, rules=rules, limits=limits)
-        assert factor.ok and isinstance(factor.form.factors[0], BandedQ)
+        assert factor.ok and isinstance(factor.factorization.factors[0], BandedQ)
         save_operator(factor, path)
         restored = load_operator(path, backend="numpy")
         assert restored.status == factor.status
-        np.testing.assert_array_equal(restored.form.matvec(rhs), factor.form.matvec(rhs))
+        np.testing.assert_array_equal(
+            restored.factorization.matvec(rhs), factor.factorization.matvec(rhs)
+        )
         np.testing.assert_allclose(restored.matvec(rhs), operator.matvec(rhs))
         answer = stx.compute(
             stx.solve(restored, rhs),
@@ -173,7 +175,7 @@ def test_unsafe_or_unknown_checkpoints_are_refused(tmp_path, bad):
         manifest["operator"]["record"][0] = "subprocess.Popen"
         message = "Unknown checkpoint record"
     elif bad == "missing_field":
-        del manifest["operator"]["record"][1]["saved_forms"]
+        del manifest["operator"]["record"][1]["cached_factorizations"]
         message = "Invalid fields for checkpoint record 'Factored'"
     elif bad == "extra_field":
         manifest["operator"]["record"][1]["unknown"] = 0
@@ -269,7 +271,7 @@ def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     rhs = torch.tensor([2j, 4], dtype=torch.complex128)
     query = stx.solve(operator, rhs)
     plan = stx.plan(query)
-    _, arrays = split(query)
+    _, arrays = separate_inputs(query)
     result = plan(query, return_result=True)
     torch.save(
         {
@@ -332,7 +334,6 @@ def test_cross_lane_serialization_and_numpy_execution(tmp_path):
 
 def test_every_public_operator_kind_has_a_checkpoint_policy():
     from structax.operators.base import Entrywise, Leaf
-    from structax.operators.expressions import ProductExpression
     from structax.serialization.operators import _record_types
 
     def concrete_kinds(base):
@@ -345,7 +346,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
                 yield kind
             yield from concrete_kinds(kind)
 
-    for abstract in (Leaf, Entrywise, ProductExpression):
+    for abstract in (Leaf, Entrywise):
         assert abstract.__dict__["serializable"] is False
     assert Linear.__dict__["serializable"] is False
     assert TiledKernel.__dict__["serializable"] is False
@@ -404,7 +405,7 @@ def test_plan_disk_cache_roundtrip_without_search(tmp_path, monkeypatch):
         first = stx.plan(query, cache=tmp_path)
         expected = first(query, return_result=True)
         monkeypatch.setattr(
-            import_module("structax.api.plan"),
+            import_module("structax.api.plans"),
             "search",
             lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should load from cache")),
         )
@@ -460,10 +461,10 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
             with use_backend("numpy"):
                 save_operator(op, path)
                 expected = stx.to_dense(op)
-                structure, arrays = split(op)
+                structure, arrays = separate_inputs(op)
             with use_backend(target):
                 restored = load_operator(path, backend=target)
-                restored_structure, restored_arrays = split(restored, backend="numpy")
+                restored_structure, restored_arrays = separate_inputs(restored, backend="numpy")
                 assert restored_structure == structure
                 for actual, original in zip(restored_arrays, arrays, strict=True):
                     np.testing.assert_array_equal(np.asarray(actual), original, strict=True)
@@ -486,12 +487,12 @@ def test_builtin_function_identity_roundtrip(tmp_path, fn):
 
 
 def test_checkpoint_preserves_failed_typed_zero_and_loads_older_graph(tmp_path):
-    from structax.algebra import OpenHypergraph
+    from structax.algebra import TensorNetwork
 
     path = tmp_path / "tensor.npz"
     with use_backend("numpy"):
         d = stx.diag(np.ones(2, dtype=np.complex64))
-        zero = 0 * OpenHypergraph.atom(stx.Factored(d, d, np.int32(stx.Status.NOT_CONVERGED)))
+        zero = 0 * TensorNetwork.from_array(stx.Factored(d, d, np.int32(stx.Status.NOT_CONVERGED)))
         save_operator(zero, path)
         result = stx.compute(load_operator(path, backend="numpy"), return_result=True)
         assert result.status == stx.Status.NOT_CONVERGED

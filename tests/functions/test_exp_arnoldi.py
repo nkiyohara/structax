@@ -55,7 +55,7 @@ def test_nilpotent_low_rank(backend):
         result = plan(q, return_result=True)
         assert np.all(_host(result.status) == stx.Status.OK)
         np.testing.assert_allclose(_host(result.value), expected, atol=9e-16, rtol=0)
-        assert all(out.shape != (7, 7) for ins in plan.program.body for out in ins.outputs)
+        assert all(out.shape != (7, 7) for ins in plan._program.body for out in ins.outputs)
 
 
 _CASES = ("apply", "entries", "diagonal", "trace", "quad")

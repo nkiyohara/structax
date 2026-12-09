@@ -945,7 +945,7 @@ def test_declared_region_works_under_an_independent_kernel_name(monkeypatch):
     np.testing.assert_array_equal(transform_rows(data, lambda v: v + v), 2 * data)
     x = ir.Value(data.shape, data.dtype)
     with ir.Builder((x,)) as builder:
-        result = transform_rows(x, lambda v: ir.guard(v + v, ir.check(v[0] >= 0)))
+        result = transform_rows(x, lambda v: ir.guard(v + v, ir.require(v[0] >= 0)))
         assert result.dtype == data.dtype
         program = builder.finish(result)
     (instruction,) = [ins for ins in program.body if ins.op == "transform_rows"]
@@ -980,7 +980,7 @@ def test_compiled_regions_preserve_mapped_and_per_rhs_statuses():
     b = ir.Value((2, 2), a.dtype)
 
     def checked(v):
-        return ir.guard(k.matmul(a, v), ir.check(k.lt(v[0], 0.9)))
+        return ir.guard(k.matmul(a, v), ir.require(k.lt(v[0], 0.9)))
 
     with ir.Builder((a, b)) as builder:
         guarded, plain = k.map(lambda v: (checked(v), k.matmul(a, v)), k.transpose(b), count=2)
@@ -1664,7 +1664,7 @@ def test_directional_traces_numeric_tangents_and_preserves_the_primal_status():
     with ir.Builder((vector, direction)) as builder:
 
         def checked(v):
-            return ir.guard(v * v, ir.check(k.sum(v) > 0, Status.VIOLATED)), k.sum(v)
+            return ir.guard(v * v, ir.require(k.sum(v) > 0, Status.VIOLATED)), k.sum(v)
 
         square, total = k.directional(checked, (vector,), (direction,))
         program = builder.finish((square, total))
@@ -1691,7 +1691,7 @@ def test_directional_guards_each_column_from_its_own_primal_region():
     direction = ir.Value(matrix.shape, matrix.dtype)
 
     def guarded(x):
-        return ir.guard(x * x, ir.check(k.all(x >= 0, axis=0), Status.VIOLATED, per_column=True))
+        return ir.guard(x * x, ir.require(k.all(x >= 0, axis=0), Status.VIOLATED, per_column=True))
 
     with ir.Builder((matrix, direction)) as builder:
         tangent = k.directional(guarded, (matrix,), (direction,))

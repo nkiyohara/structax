@@ -61,7 +61,7 @@ def test_expected_quad_dense_reference(backend, form, complex_, affine):
     np.testing.assert_allclose(actual, expected, rtol=3e-12, atol=3e-12)
     assert len(report.calls) == 1
     factorizations = [
-        ins.op for ins in report.calls[0].plan.program.body if ins.op in ("cholesky", "lu", "eigh")
+        ins.op for ins in report.calls[0].plan._program.body if ins.op in ("cholesky", "lu", "eigh")
     ]
     assert len(factorizations) == (0 if form == "covariance" else 1)
     if form == "canonical":

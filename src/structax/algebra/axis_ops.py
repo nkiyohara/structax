@@ -11,11 +11,12 @@ from .. import kernels
 from ..backends import backend_of, canonical_dtype, use_backend
 from ..fields import array_leaves
 from ..operators import Selection, banded, block_diag, identity
+from ..operators.base import as_tensor_network
 from ..operators.builders import permutation_from_bijection
 from ..properties import assume, hermitian, isometry, symmetric, unitary
-from .hypergraph import OpenHypergraph, axis_positions, spider
-from .numpy_ops import dimensions, expand_dims, graph, positions
-from .space import Axis, Signature, Space
+from .network import TensorNetwork
+from .numpy_ops import as_dimension_tuple, distinct_axis_positions, expand_dims
+from .space import Axis, Signature, TensorSpace, normalize_axis_positions
 
 
 def _apply_axis(g, axis, make, *args):
@@ -28,21 +29,23 @@ def _apply_axis(g, axis, make, *args):
         op = op.astype(g.dtype)
     axes = g.signature.axes
     other = tuple(i for i in range(len(axes)) if i != axis)
-    rhs = g.repartition((axis,), other)
+    rhs = g._recut((axis,), other)
     output = axes[axis] if op.shape[0] == axes[axis].size else Axis(op.shape[0])
-    local = OpenHypergraph.atom(op, Signature(rhs.cod, Space((output,))))
+    local = TensorNetwork.from_array(
+        op, Signature(inputs=rhs.outputs, outputs=TensorSpace((output,)))
+    )
     applied = local.compose(rhs)
     order = tuple(0 if i == axis else 1 + other.index(i) for i in range(len(axes)))
-    return applied.repartition(order[: len(g.cod)], order[len(g.cod) :])
+    return applied._recut(order[: len(g.outputs)], order[len(g.outputs) :])
 
 
 def _vector_map(a, axis, make, dtype=None):
     if isinstance(a, Integral):
         n = Axis(a).size
-        positions(axis, 1)
+        distinct_axis_positions(axis, 1)
         return make(n, dtype)
-    g = graph(a)
-    (i,) = positions(axis, len(g.signature.axes))
+    g = as_tensor_network(a)
+    (i,) = distinct_axis_positions(axis, len(g.signature.axes))
     if dtype is not None and canonical_dtype(dtype) != g.dtype:
         g = g.astype(dtype)
     return _apply_axis(g, i, make, g.dtype)
@@ -62,9 +65,9 @@ def flip(n_or_a, axis=None):
     """Reverse a vector space or any subset of the free tensor axes."""
     if isinstance(n_or_a, Integral):
         n = Axis(n_or_a).size
-        return _flip(n) if positions(axis, 1) else identity(n)
-    g = graph(n_or_a)
-    for i in positions(axis, len(g.signature.axes)):
+        return _flip(n) if distinct_axis_positions(axis, 1) else identity(n)
+    g = as_tensor_network(n_or_a)
+    for i in distinct_axis_positions(axis, len(g.signature.axes)):
         g = _apply_axis(g, i, _flip)
     return g
 
@@ -79,21 +82,21 @@ def _roll(n, shift, *, like=None):
 def roll(n_or_a, shift, axis=None):
     """Cyclic shift, flattening in C order when a tensor has no specified axis."""
     vector = isinstance(n_or_a, Integral)
-    g = None if vector else graph(n_or_a)
-    shifts = dimensions(shift)
+    g = None if vector else as_tensor_network(n_or_a)
+    shifts = as_dimension_tuple(shift)
     if axis is None:
         if vector:
             return _roll(Axis(n_or_a).size, sum(shifts))
-        shape = (g.cod * g.dom).shape
+        shape = (g.outputs * g.inputs).shape
         flat = _apply_axis(g.reshape((-1,)), 0, _roll, sum(shifts))
         restored = flat.reshape(shape)
-        return restored.repartition(range(len(g.cod)), range(len(g.cod), len(shape)))
-    axes, shifts = np.broadcast_arrays(dimensions(axis), shifts)
+        return restored._recut(range(len(g.outputs)), range(len(g.outputs), len(shape)))
+    axes, shifts = np.broadcast_arrays(as_dimension_tuple(axis), shifts)
     if vector:
-        axis_positions(axes, 1)
+        normalize_axis_positions(axes, 1)
         return _roll(Axis(n_or_a).size, sum(map(index, shifts)))
     for i, k in zip(axes, shifts, strict=True):
-        (i,) = positions(i, len(g.signature.axes))
+        (i,) = distinct_axis_positions(i, len(g.signature.axes))
         g = _apply_axis(g, i, _roll, index(k))
     return g
 
@@ -113,8 +116,8 @@ def _pad(n, width, *, like=None):
 def pad(n_or_a, pad_width, axis=None):
     """Zero-pad selected axes. A vector-space padding map is a selection adjoint."""
     vector = isinstance(n_or_a, Integral)
-    g = None if vector else graph(n_or_a)
-    axes = positions(axis, 1 if vector else len(g.signature.axes))
+    g = None if vector else as_tensor_network(n_or_a)
+    axes = distinct_axis_positions(axis, 1 if vector else len(g.signature.axes))
     widths = np.broadcast_to(pad_width, (len(axes), 2))
     if vector:
         return _pad(Axis(n_or_a).size, widths[0]) if axes else identity(n_or_a)
@@ -125,7 +128,7 @@ def pad(n_or_a, pad_width, axis=None):
 
 def concatenate(operators, axis=0):
     """Join tensor slices as a block column on the selected axis."""
-    graphs = tuple(map(graph, operators))
+    graphs = tuple(map(as_tensor_network, operators))
     if not graphs:
         raise ValueError("concatenate requires at least one operand")
     if axis is None:
@@ -133,7 +136,7 @@ def concatenate(operators, axis=0):
         axis = 0
     first = graphs[0]
     rank = len(first.signature.axes)
-    (i,) = positions(axis, rank)
+    (i,) = distinct_axis_positions(axis, rank)
     rest = tuple(j for j in range(rank) if j != i)
     if any(len(g.signature.axes) != rank for g in graphs):
         raise ValueError("concatenate operands must have equal rank")
@@ -144,16 +147,20 @@ def concatenate(operators, axis=0):
         return first
     # Place each tensor state in its own block, then supply every block a unit
     # coefficient. The sum axis leads the C-order flattening within each block.
-    column = block_diag(*(g.repartition((i, *rest), ()) for g in graphs))
+    column = block_diag(*(g._recut((i, *rest), ()) for g in graphs))
     joined = Axis(sum(g.signature.axes[i].size for g in graphs))
     batch = Axis(len(graphs))
-    sig = Signature(Space((batch,)), Space((joined, *(axes[j] for j in rest))))
+    sig = Signature(
+        inputs=TensorSpace((batch,)), outputs=TensorSpace((joined, *(axes[j] for j in rest)))
+    )
     coefficients = kernels.ones(
         (batch.size,), dtype=column.dtype or "real", like=next(iter(array_leaves(column)), None)
     )
-    result = OpenHypergraph.atom(column, sig).compose(spider(batch, inputs=0, weight=coefficients))
+    result = TensorNetwork.from_array(column, sig).compose(
+        TensorNetwork.from_wire(batch, inputs=0, weight=coefficients)
+    )
     order = tuple(0 if j == i else rest.index(j) + 1 for j in range(rank))
-    return result.repartition(order[: len(first.cod)], order[len(first.cod) :])
+    return result._recut(order[: len(first.outputs)], order[len(first.outputs) :])
 
 
 def stack(operators, axis=0):
@@ -195,7 +202,7 @@ def diff(n_or_a, order=1, *, axis=-1, dtype=None):
 @singledispatch
 def cumsum(n_or_a, *, axis=-1, dtype=None):
     """Inclusive prefix sum along a free axis, or the rank-one triangular map on n entries."""
-    g = graph(n_or_a)
+    g = as_tensor_network(n_or_a)
     if axis is None:
         g, axis = g.reshape((-1,)), 0
     if dtype is None:

@@ -35,10 +35,13 @@ from ..errors import Unsupported
 from ..ir.trace import current
 from ..methods import Approx, Method
 from ..operators import Operator
+from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
-from ..queries import Joint, Query
+from ..queries import Query
 
-RuleKind = Literal["rewrite", "factorization", "reduction", "fact", "derivative", "tangent"]
+RuleKind = Literal[
+    "network_rewrite", "rewrite", "factorization", "reduction", "fact", "derivative", "tangent"
+]
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
 Choices = Callable[[Operator], Iterable[tuple[tuple[str, Operator], Any]]]
@@ -188,6 +191,17 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     return declare
 
 
+def network_rewrite(*, statement: str, proof: str):
+    """Declare an equality between typed network representations."""
+
+    def declare(body):
+        return Rule(
+            kind="network_rewrite", name=body.__name__, statement=statement, body=body, proof=proof
+        )
+
+    return declare
+
+
 def rewrite(
     *,
     when: Properties = (),
@@ -324,7 +338,7 @@ def fusion(
     """
     return _declare(
         "reduction",
-        query=Joint,
+        query=JointQuery,
         groups=groups,
         producers=producers,
         when=when,
@@ -528,6 +542,10 @@ class Rules:
     def facts_for(self, operator_type):
         """Facts matching an operator's MRO, in declaration order."""
         return self._typed("fact", (operator_type,))
+
+    @property
+    def network_rewrites(self):
+        return self.of_kind("network_rewrite")
 
     @cached_property
     def fusion_rules(self):

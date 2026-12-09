@@ -42,7 +42,7 @@ class Axis:
 
 
 @dataclass(frozen=True)
-class Space:
+class TensorSpace:
     """An ordered tensor product. The empty product is the scalar space."""
 
     axes: tuple[Axis, ...] = ()
@@ -50,7 +50,7 @@ class Space:
     def __post_init__(self):
         axes = tuple(self.axes)
         if not all(isinstance(a, Axis) for a in axes):
-            raise TypeError("Space requires typed axes")
+            raise TypeError("TensorSpace requires typed axes")
         object.__setattr__(self, "axes", axes)
 
     @property
@@ -66,10 +66,10 @@ class Space:
 
     def __getitem__(self, item):
         axes = self.axes[item]
-        return Space(axes) if isinstance(item, slice) else axes
+        return TensorSpace(axes) if isinstance(item, slice) else axes
 
     def __mul__(self, other):
-        return Space(self.axes + other.axes)
+        return TensorSpace(self.axes + other.axes)
 
     def dual(self):
         """The coordinate dual uses the same ordered axis labels."""
@@ -78,27 +78,34 @@ class Space:
     T = property(dual)
     H = T
 
-    def split_cut(self, rows, cols):
+    def split(self, out_axes, in_axes):
         """Type an unfolding of this tensor, with positions in codomain-first order."""
-        rows, cols = tuple(rows), tuple(cols)
-        if sorted(rows + cols) != list(range(len(self))):
-            raise ValueError("rows and cols must partition the axis positions")
-        return Signature(Space(tuple(self[i] for i in cols)), Space(tuple(self[i] for i in rows)))
+        out_axes, in_axes = tuple(out_axes), tuple(in_axes)
+        if sorted(out_axes + in_axes) != list(range(len(self))):
+            raise ValueError("out_axes and in_axes must partition the axis positions")
+        return Signature(
+            inputs=TensorSpace(tuple(self[i] for i in in_axes)),
+            outputs=TensorSpace(tuple(self[i] for i in out_axes)),
+        )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Signature:
-    """Type of a linear map from dom to cod."""
+    """Type of a linear map from inputs to outputs."""
 
-    dom: Space = Space()
-    cod: Space = Space()
+    outputs: TensorSpace = TensorSpace()
+    inputs: TensorSpace = TensorSpace()
+
+    @property
+    def shape(self):
+        return self.outputs.size, self.inputs.size
 
     @property
     def axes(self):
-        return self.cod.axes + self.dom.axes
+        return self.outputs.axes + self.inputs.axes
 
     def transpose(self):
-        return Signature(self.cod.dual(), self.dom.dual())
+        return Signature(inputs=self.outputs.dual(), outputs=self.inputs.dual())
 
     T = property(transpose)
     H = T
@@ -143,3 +150,16 @@ def reshape_axes(axes, shape):
     if result is None:
         raise ValueError(f"reshape {old} -> {shape} crosses factor boundaries or changes size")
     return result
+
+
+def normalize_axis_positions(axes, rank):
+    if axes is None:
+        return tuple(range(rank))
+    try:
+        items = (index(axes),)
+    except TypeError:
+        items = axes
+    try:
+        return tuple(range(rank)[index(i)] for i in items)
+    except (TypeError, IndexError) as e:
+        raise ValueError(f"expected axis positions within rank {rank}, got {axes!r}") from e

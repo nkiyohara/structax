@@ -8,7 +8,7 @@ from dataclasses import replace
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check
+from ..ir import ask, require
 from ..methods import SLQ, Hutchinson, Lanczos
 from ..methods import tolerance as method_tolerance
 from ..operators import (
@@ -59,7 +59,7 @@ def pseudoinverse_rank_checks(a):
         # The triangular solve has already checked its pivots.
         return ()
     _, sigma, _ = spectral.singular_parts(a)
-    return (check(kernels.all(spectral.resolved_singular_values(a, sigma))),)
+    return (require(kernels.all(spectral.resolved_singular_values(a, sigma))),)
 
 
 def require_apply(a):
@@ -157,7 +157,7 @@ def _shared_transform(fixed, varied):
 
 def _hermitian_toeplitz_form(a):
     while isinstance(a, Factored):
-        a = a.form
+        a = a.factorization
     return isinstance(a, ToeplitzLevinson)
 
 
@@ -226,7 +226,7 @@ def eigenvalue_separation(values):
     else:
         ordered = kernels.sort(values)
         distinct = kernels.gt(ordered[1:] - ordered[:-1], gap)
-    return check(kernels.all(distinct))
+    return require(kernels.all(distinct))
 
 
 def singular_value_separation(ordered, inactive, dimension):
@@ -237,7 +237,7 @@ def singular_value_separation(ordered, inactive, dimension):
     apart = kernels.gt(ordered[:-1] - ordered[1:], gap)
     distinct = kernels.all(kernels.where(inactive[:-1] & inactive[1:], True, apart))
     positive = kernels.all(kernels.where(inactive, True, kernels.gt(ordered, gap)))
-    return check(distinct & positive)
+    return require(distinct & positive)
 
 
 def ritz_directions(query, held):
@@ -258,7 +258,7 @@ def ritz_directions(query, held):
         valid = valid & kernels.all(positive)
         singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))
         left = ask(apply(query.operator, right)) / singular[None, :]
-    return left, right, check(valid)
+    return left, right, require(valid)
 
 
 def truncation(sigma, rtol, dimension):
@@ -269,7 +269,7 @@ def truncation(sigma, rtol, dimension):
     scale = kernels.max(sigma) if int(sigma.shape[0]) else 0
     threshold = rtol * scale
     gap = tolerance(dimension, sigma.dtype) * scale
-    separated = check(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
+    separated = require(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
     return keep, reciprocal, separated
 
 
@@ -306,7 +306,7 @@ def divided_differences(function, values, f, lam, f_lam):
 
 def inverse_endpoints(a):
     """First and last inverse columns, reusing saved Levinson generators."""
-    form = a.form if isinstance(a, Factored) else a
+    form = a.factorization if isinstance(a, Factored) else a
     if isinstance(form, ToeplitzLevinson):
         last = form.last / form.variances[-1]
         if form.orientation in ("transpose", "conjugate"):

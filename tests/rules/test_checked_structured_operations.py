@@ -325,7 +325,7 @@ def test_updated_root_has_quadratic_extraction_cost(backend):
         assert "updated_cholesky" in plan.explain()
         assert not any(
             ins.op == "matmul" and all(v.shape == (n, n) for v in ins.inputs)
-            for ins in plan.program.body
+            for ins in plan._program.body
         )
         costs.append(work(plan)[0])
     assert costs[1] < 4.5 * costs[0]

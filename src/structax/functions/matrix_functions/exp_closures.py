@@ -7,7 +7,7 @@ import numpy as np
 
 from ... import kernels
 from ...checks import tolerance
-from ...ir import ask, check, guard, verify
+from ...ir import ask, guard, require, verify_promise
 from ...kernels.semisep_mimo import semisep_matrix_exponential as matrix_exponential
 from ...operators import (
     Applied,
@@ -24,6 +24,7 @@ from ...operators import (
     exp,
     identity,
 )
+from ...planner.internal_queries import ResidualAction
 from ...properties import hermitian, invertible
 from ...queries import (
     Apply,
@@ -32,7 +33,6 @@ from ...queries import (
     LogAbsDet,
     Quad,
     Query,
-    ResidualAction,
     Trace,
     apply,
     matrix,
@@ -120,7 +120,7 @@ def _form(a, sign, *, differentiate=False):
         if a.orientation in ("adjoint", "conjugate"):
             values = kernels.conj(values)
         result = kernels.exp(sign * kernels.astype(values, dtype=working_precision(a)))
-        return diag(guard(result, check(kernels.all(kernels.isfinite(result)))))
+        return diag(guard(result, require(kernels.all(kernels.isfinite(result)))))
     if isinstance(a, Dense) or differentiate:
         entries = ask(matrix(a))
         entries = kernels.astype(entries, dtype=working_precision(a))
@@ -131,9 +131,9 @@ def _form(a, sign, *, differentiate=False):
                 kernels.abs(entries - entries.conj().T)
                 <= tolerance(a.shape[0], entries.dtype) * scale
             )
-            entries = guard(entries, verify(hermitian, a, kernels.all(matches)))
+            entries = guard(entries, verify_promise(hermitian, a, kernels.all(matches)))
         value = _dense_exponential(sign * entries)
-        return dense(guard(value, check(kernels.all(kernels.isfinite(value)))))
+        return dense(guard(value, require(kernels.all(kernels.isfinite(value)))))
     return exp(a if sign == 1 else -a)
 
 

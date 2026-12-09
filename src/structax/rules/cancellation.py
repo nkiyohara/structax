@@ -6,7 +6,7 @@ from operator import matmul
 
 from .. import kernels
 from ..fields import Structured, array_leaves, map_leaves
-from ..ir import Value, ask, guard, verify
+from ..ir import Value, ask, guard, verify_promise
 from ..operators import (
     Dense,
     Diagonal,
@@ -132,7 +132,7 @@ def _nonsingular(a):
 
 
 def _certificate(a, holds):
-    status = verify(invertible, a, holds)
+    status = verify_promise(invertible, a, holds)
     # A status can itself depend on guarded inputs (for example, safe indices).
     # Include those numeric statuses explicitly: checking a sanitized value must
     # never erase the failure that required sanitizing it.
@@ -184,7 +184,7 @@ def cancel_inverse_product_query(query: Query, *, choice):
 def _form(a):
     # Factored is an explicit retained equality, not a user promise that two
     # unrelated arrays agree. The planner normally substitutes this form first.
-    return a.form if isinstance(a, Factored) else a
+    return a.factorization if isinstance(a, Factored) else a
 
 
 def _root_pairs(a):

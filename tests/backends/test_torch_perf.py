@@ -9,7 +9,7 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.structures.lti_ssm import lti_ssm
 from structax.structures.semiseparable import semiseparable
 
@@ -388,8 +388,8 @@ def test_compiled_plans_match_eager_and_jax(kind):
     )
     plan = stx.plan(q, limits=limits, rules=rules)
     if kind in ("semiseparable", "lti"):
-        assert any(ins.op == "_semiseparable_associative_scan" for ins in plan.program.body)
-    _, arrays = split(q)
+        assert any(ins.op == "_semiseparable_associative_scan" for ins in plan._program.body)
+    _, arrays = separate_inputs(q)
     expected, _ = plan.call(*arrays)
     actual, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
     torch.testing.assert_close(actual, expected)
@@ -500,7 +500,7 @@ def test_compiled_multi_rhs_cg_plan_gradient():
         method=stx.CG(rtol=1e-12, max_iterations=8, preconditioner=None),
     )
     plan = stx.plan(query)
-    _, arrays = split(query)
+    _, arrays = separate_inputs(query)
     (((result, status, _),), _) = torch.compile(plan.call, backend="aot_eager", fullgraph=True)(
         *arrays
     )

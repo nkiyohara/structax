@@ -32,7 +32,7 @@ def _dense_products(queries, identify):
 
 @stx.rules.fusion(_dense_products, proof="Matrix.mul_apply")
 def batched_dense_products(a, queries):
-    """Stack right-hand sides to compute several products in one matrix multiply."""
+    """MappedDirectSum right-hand sides to compute several products in one matrix multiply."""
     rhs = kernels.concatenate(tuple(q.vector[:, None] for q in queries), axis=1)
     products = a.matvec(rhs)
     return tuple(products[:, i] for i in range(len(queries)))
@@ -55,21 +55,21 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
     serial = stx.plan(questions, limits=limits)
 
     def count(plan):
-        return sum(ins.op == "matmul" for ins in plan.program.body)
+        return sum(ins.op == "matmul" for ins in plan._program.body)
 
     assert count(joint) == 1 and count(serial) == 2
     assert batched_dense_products in joint.rules_used
     assert "[shared by" in joint.explain()
     # The selected batch runs once and is charged once across the two roots.
-    assert joint.program.work.flops == serial.program.work.flops
-    assert int(joint.program.work.flops - joint.cost().checks.flops) == 2 * matrix.size
+    assert joint._program.work.flops == serial._program.work.flops
+    assert int(joint._program.work.flops - joint.cost().checks.flops) == 2 * matrix.size
     rows = [int(work.flops) for work in joint.cost().queries.values()]
     assert sorted(rows) == [0, 2 * matrix.size]
     # Packing both columns requires more storage than the independent actions.
-    memory_cap = int(serial.program.work.memory)
-    assert int(joint.program.work.memory) > memory_cap
+    memory_cap = int(serial._program.work.memory)
+    assert int(joint._program.work.memory) > memory_cap
     capped = stx.plan(questions, rules=rules, limits=stx.Limits(target=target, memory=memory_cap))
-    assert count(capped) == 2 and int(capped.program.work.memory) <= memory_cap
+    assert count(capped) == 2 and int(capped._program.work.memory) <= memory_cap
     for answer, vector in zip(joint(questions, return_result=True), (x, y), strict=True):
         assert answer.ok
         np.testing.assert_allclose(answer.value, matrix @ vector)
@@ -95,8 +95,8 @@ def test_adding_an_independent_producer_preserves_the_available_joint_plan():
     extended = stx.plan(
         qs, rules=registered.extend(replace(apply_leaf, name="also_apply")), limits=limits
     )
-    assert sum(ins.op == "matmul" for ins in extended.program.body) == 1
-    assert extended.program.work == original.program.work
+    assert sum(ins.op == "matmul" for ins in extended._program.body) == 1
+    assert extended._program.work == original._program.work
     assert batched_dense_products in extended.rules_used
 
 
@@ -231,7 +231,7 @@ def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives()
     b = jnp.array([1.0, -0.5, 2.0])
     plan = stx.plan(questions(b), rules=rules)
     assert renamed in plan.rules_used
-    recurrences = [i.op for i in plan.program.body if "conjugate_gradient" in i.op]
+    recurrences = [i.op for i in plan._program.body if "conjugate_gradient" in i.op]
     assert recurrences == ["batched_conjugate_gradient"]
 
     def objective(b):
@@ -264,7 +264,7 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
     def checked_quadratic(a, vector, method, key):
         value = quad_from_apply.body(a, vector, method, key)
         stx.rules.measure("error_indicator", kernels.abs(vector[0]))
-        return stx.rules.guard(value, stx.rules.check(vector[0] >= 0, per_column=True))
+        return stx.rules.guard(value, stx.rules.require(vector[0] >= 0, per_column=True))
 
     rules = stx.rules.default_rules.without(quad_from_apply.name).extend(
         checked_quadratic, half_quadratic
@@ -278,7 +278,7 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
     )
     plan = stx.plan(questions, rules=rules)
     assert {checked_quadratic, half_quadratic} <= set(plan.rules_used)
-    assert [i.op for i in plan.program.body if "conjugate_gradient" in i.op] == [
+    assert [i.op for i in plan._program.body if "conjugate_gradient" in i.op] == [
         "batched_conjugate_gradient"
     ]
     quad, energy = plan(questions, return_result=True)
@@ -298,7 +298,7 @@ def test_replacing_the_cg_implementation_keeps_its_own_guard():
 
     def checked_solve(a, vector, method):
         value = conjugate_gradients.body(a, vector, method)
-        return stx.rules.guard(value, stx.rules.check(vector[0] >= 0, per_column=True))
+        return stx.rules.guard(value, stx.rules.require(vector[0] >= 0, per_column=True))
 
     custom_cg = replace(conjugate_gradients, body=checked_solve)
     rules = stx.rules.default_rules.without(conjugate_gradients.name).extend(custom_cg)
@@ -376,7 +376,7 @@ def test_joint_randomized_svd_preserves_the_estimator_derivative_policy():
 def _contract_trace(a):
     left, right = a.factors
     total = kernels.sum(left.matrix * right.matrix.T)
-    return stx.rules.guard(total, stx.rules.check(kernels.isfinite(total)))
+    return stx.rules.guard(total, stx.rules.require(kernels.isfinite(total)))
 
 
 @stx.rules.reduction(Trace)
@@ -443,7 +443,7 @@ def test_overlapping_trace_fusions_are_selected_for_the_whole_plan(reverse, chea
         assert all(rule in chosen for rule in options)
         assert independent not in chosen
         assert "trace_by_multiplication" not in plan.explain()
-    assert not any(ins.op == "matmul" for ins in plan.program.body)
+    assert not any(ins.op == "matmul" for ins in plan._program.body)
     answers = plan(queries, return_result=True)
     assert all(answer.ok for answer in answers)
     t, u = (np.trace(f @ g) for f, g in factors)
@@ -474,7 +474,9 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
     @stx.rules.fusion(paired, when=stx.positive_definite)
     def sample_pair(a, queries):
         lower = kernels.cholesky(a.matrix)
-        valid = stx.rules.verify(stx.positive_definite, a, kernels.all(kernels.isfinite(lower)))
+        valid = stx.rules.verify_promise(
+            stx.positive_definite, a, kernels.all(kernels.isfinite(lower))
+        )
         lower = stx.rules.guard(lower, valid)
         for query in queries:
             yield lower @ kernels.normal(query.key, shape=(a.shape[0],), dtype=a.dtype)

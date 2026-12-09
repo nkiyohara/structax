@@ -7,13 +7,12 @@ import pytest
 import structax as stx
 from structax.algebra import (
     Axis,
-    OpenHypergraph,
     Signature,
-    Space,
+    TensorNetwork,
+    TensorSpace,
     as_operator,
     einsum,
     evaluate_dense,
-    spider,
 )
 from structax.algebra import (
     sum as tensor_sum,
@@ -81,9 +80,9 @@ def test_dense_reference(backend):
             graphs = build(inputs_native)
             results = evaluate(graphs)
         for (eq, _), g in zip(CASES, graphs, strict=True):
-            assert isinstance(g, OpenHypergraph)
+            assert isinstance(g, TensorNetwork)
             if "|" in eq:
-                assert len(g.dom_ports) == len(eq.partition("|")[2])
+                assert len(g.input_ports) == len(eq.partition("|")[2])
     for (equation, _), args, actual in zip(CASES, inputs, results, strict=True):
         oracle = equation.replace("|", "")
         for pos in np.ndindex(batch):
@@ -94,11 +93,11 @@ def test_dense_reference(backend):
 def test_cuts_and_views_share_storage():
     x = np.arange(24).reshape(2, 3, 4)
     tensor = einsum("abc->abc", x)
-    assert tensor.cod.shape == x.shape and tensor.dom.shape == ()
-    assert einsum("abc->c", x).cod.shape == (4,)
+    assert tensor.outputs.shape == x.shape and tensor.inputs.shape == ()
+    assert einsum("abc->c", x).outputs.shape == (4,)
     assert einsum("abc->", x).signature == Signature()
     mat = einsum("abc->ac", x)
-    assert mat.cod.shape == (2,) and mat.dom.shape == (4,)
+    assert mat.outputs.shape == (2,) and mat.inputs.shape == (4,)
     ref = einsum("abc->ca|b", x)
     for g in (
         as_operator(x, out_axes=(2, 0), in_axes=(1,)),
@@ -106,9 +105,9 @@ def test_cuts_and_views_share_storage():
         einsum("abc->abc", x, out_axes="ca", in_axes="b"),
         einsum("abc", x, out_axes=(2, 0)),
         einsum("abc->cab", x, in_axes=(-1,)),
-        einsum("...c->c...", x, out_axes=("c",), in_axes="...").repartition((0, 1), (2,)),
+        einsum("...c->c...", x, out_axes=("c",), in_axes="...")._recut((0, 1), (2,)),
     ):
-        assert g.factors[0].value is x and g.structural_key == ref.structural_key
+        assert g.nodes[0].value is x and g.structural_key == ref.structural_key
         np.testing.assert_array_equal(evaluate_dense(g), x.transpose(2, 0, 1))
     np.testing.assert_array_equal(evaluate_dense(tensor_sum(x, (0, -1))), x.sum((0, 2)))
     with stx.use_backend("numpy"):
@@ -121,19 +120,19 @@ def test_batch_sum_has_the_same_compound_bond():
     b, i, j, r = (Axis(n, s) for n, s in ((2, "b"), (3, "i"), (4, "j"), (5, "r")))
     rng = np.random.default_rng(27)
     u, v = rng.normal(size=(2, 3, 5)), rng.normal(size=(2, 4, 5))
-    U = OpenHypergraph.atom(u, Signature(cod=Space((b, i, r))))
-    V = OpenHypergraph.atom(v, Signature(cod=Space((b, j, r))))
+    U = TensorNetwork.from_array(u, Signature(outputs=TensorSpace((b, i, r))))
+    V = TensorNetwork.from_array(v, Signature(outputs=TensorSpace((b, j, r))))
     direct = einsum("bir,bjr->ij", U, V)
-    U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).batch_diagonal() for g in (U, V))
+    U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).expose_as_input() for g in (U, V))
     batched = U @ V.T
-    assert batched.cod_ports[0] == batched.dom_ports[0]
+    assert batched.output_ports[0] == batched.input_ports[0]
     for axis in (0, 2):
         np.testing.assert_allclose(
             evaluate_dense(tensor_sum(batched, axis)), evaluate_dense(batched).sum(axis)
         )
     assert direct.structural_key == tensor_sum(batched, (0, 2)).structural_key
     (bond,) = direct.connected_components().bonds
-    assert bond.space == Space((b, r)) and len(bond.wires) == 2
+    assert bond.space == TensorSpace((b, r)) and len(bond.wires) == 2
     np.testing.assert_allclose(evaluate_dense(direct), np.einsum("bir,bjr->ij", u, v))
 
 
@@ -144,7 +143,7 @@ def test_fusing_across_graph_boundaries():
     chained = einsum("pi,qj,ijc->pqc", a, b, t)
     direct = einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
     assert chained.structural_key == direct.structural_key
-    assert {id(f.value) for f in chained.factors} == set(map(id, (core, u, v, a, b)))
+    assert {id(f.value) for f in chained.nodes} == set(map(id, (core, u, v, a, b)))
     np.testing.assert_allclose(
         evaluate_dense(chained), np.einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
     )
@@ -156,10 +155,10 @@ def test_operator_lowering_and_isometry_cancellation():
         d = np.array([3j, 4])
         a = np.arange(6).reshape(2, 3)
         Q = einsum("ij->ij", q)
-        eye = spider(Axis(2))
+        eye = TensorNetwork.from_wire(Axis(2))
         for adjoint in (Q.H, q.H):
             assert einsum("ij,jk->ik", adjoint, Q).structural_key == eye.structural_key
-        assert len(einsum("ij,jk->ik", q.T, Q).factors) == 2
+        assert len(einsum("ij,jk->ik", q.T, Q).nodes) == 2
         # The Q^H in the second contraction reaches Q inside the first contraction.
         qa = einsum("ij,jk->ik", q, a)
         cancelled = einsum("ji,ik->jk", Q.H, qa)
@@ -167,7 +166,7 @@ def test_operator_lowering_and_isometry_cancellation():
         for subscript in ("ii,ij->ij", "ik,kj->ij"):
             for op, weight in ((stx.diag(d), d), (stx.diag(d).H, d.conj()), (stx.identity(2), 1)):
                 g = einsum(subscript, op, a)
-                assert len(g.factors) == 1 and g.factors[0].value is a
+                assert len(g.nodes) == 1 and g.nodes[0].value is a
                 if isinstance(weight, np.ndarray):
                     (wire,) = (w for w in g.wires if w.weight is not None)
                     assert wire.weight is d
@@ -188,23 +187,23 @@ def test_operator_expressions_remain_lazy():
         ):
             g = as_operator(op, out_axes=(1,), in_axes=(0,))
             contracted = einsum("ij,j->i", g, d)
-            assert any(f.value is op for f in contracted.factors)
+            assert any(f.value is op for f in contracted.nodes)
         np.testing.assert_allclose(evaluate_dense(einsum("ij,j->i", a + a, d)), 2 * d**2)
 
 
 def test_typed_graph_with_raw_array_and_broadcast():
     i = Axis(3, "i", (1, 2))
     x = np.arange(3)
-    typed = OpenHypergraph.atom(x, Signature(cod=Space((i,))))
+    typed = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((i,))))
     g = einsum("i,i->i", typed, x)
-    assert g.cod == typed.cod
+    assert g.outputs == typed.outputs
     np.testing.assert_array_equal(evaluate_dense(g), x * x)
-    other = OpenHypergraph.atom(x, Signature(cod=Space((Axis(3, "other"),))))
+    other = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((Axis(3, "other"),))))
     with pytest.raises(ValueError, match="typed axes"):
         einsum("i,i->i", typed, other)
     singleton = einsum("ik->ik", x[None])
     broadcast = einsum("...k,...k->...", singleton, np.ones((0, 3)))
-    assert broadcast.cod.shape == (0,) and evaluate_dense(broadcast).shape == (0,)
+    assert broadcast.outputs.shape == (0,) and evaluate_dense(broadcast).shape == (0,)
 
 
 def test_scaled_bound():

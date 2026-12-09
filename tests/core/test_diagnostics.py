@@ -14,10 +14,10 @@ from scipy.linalg import circulant, toeplitz
 
 import structax as stx
 from structax import checks
-from structax.answers import Diagnostics, Result, Status, ok, status
 from structax.backends import register_kinds, use_backend
 from structax.fields import Structured, static
 from structax.queries import cond, rcond
+from structax.result import Diagnostics, Result, Status, ok, status
 from structax.serialization.plans import (
     load_or_save_plan,
     load_plan,
@@ -256,7 +256,7 @@ def test_condition_queries(backend, kind):
     np.testing.assert_allclose(host(result.value), expected, rtol=0.15)
     np.testing.assert_allclose(host(reciprocal.value), 1 / host(result.value), rtol=1e-12)
     # A solve shares factors for every estimator probe, including adjoint probes.
-    factors = [ins.op for ins in plan.program.body if ins.op in ("lu", "cholesky")]
+    factors = [ins.op for ins in plan._program.body if ins.op in ("lu", "cholesky")]
     assert len(factors) <= 1
     if kind in ("diagonal", "identity", "kronecker", "banded", "lowrank"):
         assert "form_dense" not in {rule.name for rule in plan.rules_used}
@@ -275,7 +275,7 @@ def test_condition_saved_factors_and_jit():
     saved = stx.factor(a)
     query = cond(saved, method=stx.HagerHigham())
     plan = stx.plan(query, rules=RULES)
-    assert not any(ins.op in ("lu", "cholesky") for ins in plan.program.body)
+    assert not any(ins.op in ("lu", "cholesky") for ins in plan._program.body)
     result = jax.jit(lambda op: plan(cond(op, method=stx.HagerHigham()), return_result=True))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
@@ -409,10 +409,10 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
 
     from importlib import import_module
 
-    monkeypatch.setattr(import_module("structax.api.plan"), "search", forbidden)
+    monkeypatch.setattr(import_module("structax.api.plans"), "search", forbidden)
     loaded = load_plan(path)
     assert loaded.structure == plan.structure
-    assert loaded.graph.check is False
+    assert loaded._graph.check is False
     assert loaded.explain() == plan.explain()
     got = loaded(query, return_result=True)
     expected_values = jax.tree.leaves(expected, is_leaf=lambda x: isinstance(x, Result))

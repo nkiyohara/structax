@@ -8,8 +8,8 @@ import pytest
 import structax as stx
 from structax import kernels as k
 from structax.operators import PositiveScalar, Sum, positive, same
-from structax.operators.positive import checked_positive
-from structax.planner.structure import join, split
+from structax.operators.positive_scalar import checked_positive
+from structax.planner.structure import bind_inputs, separate_inputs
 from structax.rules.core import infer
 
 jax.config.update("jax_enable_x64", True)
@@ -126,13 +126,13 @@ def test_weight_normal_form_and_structure(backend):
         assert isinstance(scaled.weights[0], PositiveScalar)
     assert same(p * a, positive(value) * a)
     assert not same(p * a, value * a)
-    promised, values = split(p * a)
-    untagged, _ = split(value * a)
-    changed, _ = split(positive(convert(7.0)) * a)
+    promised, values = separate_inputs(p * a)
+    untagged, _ = separate_inputs(value * a)
+    changed, _ = separate_inputs(positive(convert(7.0)) * a)
     assert promised != untagged
     assert len({promised, untagged}) == 2
     assert promised == changed and hash(promised) == hash(changed)
-    restored = join(promised, values)
+    restored = bind_inputs(promised, values)
     assert isinstance(restored.weights[0], PositiveScalar)
     assert restored.weights[0].value is value
     np.testing.assert_allclose(array(restored.matvec(convert(B))), 2 * B)
@@ -154,12 +154,12 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
     if kind in ("root", "qr"):
         expected = np.linalg.cholesky(reference)
         assert "qr_lowrank_root" in plan.explain()
-        assert not any(ins.op == "cholesky" for ins in plan.program.body)
+        assert not any(ins.op == "cholesky" for ins in plan._program.body)
         # The square output is unavoidable, but no updated 5 x 5 Gram matrix is formed.
-        qr_index = next(i for i, ins in enumerate(plan.program.body) if ins.op == "qr")
+        qr_index = next(i for i, ins in enumerate(plan._program.body) if ins.op == "qr")
         assert not any(
             ins.op == "matmul" and ins.outputs[0].shape == (5, 5)
-            for ins in plan.program.body[:qr_index]
+            for ins in plan._program.body[:qr_index]
         )
     elif kind == "solve":
         expected = np.linalg.solve(reference, B)

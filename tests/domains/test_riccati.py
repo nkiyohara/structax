@@ -132,7 +132,7 @@ def test_tangent_plan_is_one_matrix_equation():
             stx.solve(equation_operator(closed, discrete), jnp.ones(4)), limits=stx.Limits(form=0)
         )
         assert rule in plan.explain()
-        assert all(getattr(v, "shape", ()) != (4, 4) for v in plan.program.inputs)
+        assert all(getattr(v, "shape", ()) != (4, 4) for v in plan._program.inputs)
 
 
 @pytest.mark.parametrize("solver", [care, dare])

@@ -3,14 +3,14 @@
 from typing import Any
 
 from ... import kernels as k
+from ...algebra import TensorNetwork
 from ...backends import canonical_dtype, working_dtype
-from ...ir import ask, guard, hold, verify
+from ...ir import ask, guard, hold, verify_promise
 from ...operators import (
     Array,
     Banded,
     Dense,
     Diagonal,
-    Hadamard,
     Identity,
     Inverse,
     Operator,
@@ -238,7 +238,7 @@ def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...
 def cholesky_semiseparable(a: Semiseparable) -> Operator:
     """Compute L Lᴴ by carrying the rank-sized Gram matrix of the eliminated columns."""
     root, u, columns, transitions, valid = cholesky_generators(a)
-    status = verify(positive_definite, a, valid)
+    status = verify_promise(positive_definite, a, valid)
     lower = SemiseparableTriangular(
         guard(root, status), u, guard(columns, status), transitions, chunk_size=a.chunk_size
     )
@@ -281,7 +281,7 @@ def logdet_semiseparable_triangular(a: SemiseparableTriangular) -> Array:
     pivots = _cast(_diagonal(a), working_dtype(a.dtype))
     values = k.real(pivots)
     valid = k.all((values > 0) & k.isfinite(values) & k.eq(k.imag(pivots), 0))
-    return guard(k.sum(k.log(values)), verify(positive_definite, a, valid))
+    return guard(k.sum(k.log(values)), verify_promise(positive_definite, a, valid))
 
 
 @reduction(
@@ -431,11 +431,11 @@ def _qr_request(a):
 )
 def factor_semiseparable_general(a: Semiseparable) -> Operator:
     """Retain orthogonal factors of the banded generator-state equations."""
-    from ...ir import check
+    from ...ir import require
     from .algorithms import general_qr
 
     upper, cosine, sine, valid, stride = general_qr(a, working_dtype(a.dtype))
-    status = check(valid)
+    status = require(valid)
     return SemiseparableQR(
         a, guard(upper, status), guard(cosine, status), guard(sine, status), stride
     )
@@ -484,11 +484,11 @@ def solve_semiseparable_qr(a: Inverse, vector: Array) -> Array:
 @reduction(SLogDet, proof="Structax.SemiseparableMIMO.orthogonal_determinant")
 def slogdet_semiseparable_qr(a: SemiseparableQR) -> tuple[Array, Array]:
     """Unit-determinant rotations leave only the upper-band pivots."""
-    from ...ir import check
+    from ...ir import require
 
     pivots = _oriented_entries(a, a.upper[:, 0])
     absolute = k.abs(pivots)
-    status = check(k.all(k.isfinite(pivots) & k.ne(pivots, 0)))
+    status = require(k.all(k.isfinite(pivots) & k.ne(pivots, 0)))
     return guard(k.prod(pivots / absolute), status), guard(k.sum(k.log(absolute)), status)
 
 
@@ -692,12 +692,12 @@ def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
 )
 def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
     """Multiply determinant phases and sum log magnitudes of the diagonal blocks."""
-    from ...ir import check
+    from ...ir import require
     from ...kernels.semisep_mimo import mimo_block_slogdet
 
     d = _oriented_entries(a, block_diagonal(a, working_dtype(a.dtype), _planned_matrix))
     sign, log, valid = mimo_block_slogdet(d)
-    return guard(k.prod(sign), check(valid)), guard(k.sum(log), check(valid))
+    return guard(k.prod(sign), require(valid)), guard(k.sum(log), require(valid))
 
 
 @reduction(
@@ -728,7 +728,7 @@ def diagonal_block_semiseparable(query: Diag) -> Array:
 )
 def diagonal_inv_block_semiseparable(query: Diag) -> Array:
     """Only inverses of diagonal blocks contribute to the main inverse diagonal."""
-    from ...ir import check
+    from ...ir import require
     from ...kernels.semisep_mimo import mimo_block_solve
 
     a = query.operator.operand
@@ -741,7 +741,7 @@ def diagonal_inv_block_semiseparable(query: Diag) -> Array:
     values = _oriented_entries(
         a, k.reshape(k.map(lambda x: k.diagonal(x), solved, count=n), shape=(a.shape[0],))
     )
-    return guard(values, check(valid))
+    return guard(values, require(valid))
 
 
 rules += (
@@ -790,7 +790,7 @@ def logdet_block_semiseparable(a: BlockSemiseparable) -> Array:
         return 2 * k.sum(k.log(pivots)), valid
 
     values, valid = k.map(block_log, d, count=d.shape[0])
-    return guard(k.sum(values), verify(positive_definite, a, k.all(valid)))
+    return guard(k.sum(values), verify_promise(positive_definite, a, k.all(valid)))
 
 
 rules += (logdet_block_semiseparable,)
@@ -847,13 +847,18 @@ def _hadamard_sides(left, right, n, dtype):
 
 
 def _semiseparable_hadamard(a):
-    return isinstance(a.left, Semiseparable) and isinstance(a.right, Semiseparable)
+    return isinstance(a.entrywise_operands[0], Semiseparable) and isinstance(
+        a.entrywise_operands[1], Semiseparable
+    )
 
 
-@rewrite(where=_semiseparable_hadamard, proof="Structax.SemiseparableMIMO.hadamard_generators")
-def hadamard_semiseparable(a: Hadamard):
+@rewrite(
+    where=lambda a: bool(a.entrywise_operands) and (_semiseparable_hadamard(a)),
+    proof="Structax.SemiseparableMIMO.hadamard_generators",
+)
+def hadamard_semiseparable(a: TensorNetwork):
     """Kronecker generator spaces multiply corresponding matrix entries."""
-    left, right = a.left, a.right
+    left, right = a.entrywise_operands
     sides = [x._sides()[::-1] if _transposed(x) else x._sides() for x in (left, right)]
     lower, upper = (_hadamard_sides(x, y, a.shape[0], a.dtype) for x, y in zip(*sides, strict=True))
     yield Semiseparable(
@@ -879,13 +884,13 @@ def _selected_semiseparable(a):
 @rewrite(where=_selected_semiseparable, proof="Structax.SemiseparableMIMO.subsequence_contraction")
 def select_semiseparable(a: Product):
     """Contract transition intervals between strictly ascending selected coordinates."""
-    from ...answers import Status
-    from ...ir import check
+    from ...ir import require
+    from ...result import Status
     from .algorithms import contract_subsequence
 
     selection, source, _ = a.factors
     indices = selection.checked_indices()
-    valid = check(k.all(indices[1:] > indices[:-1]), otherwise=Status.VIOLATED)
+    valid = require(k.all(indices[1:] > indices[:-1]), otherwise=Status.VIOLATED)
     sides = source._sides()[::-1] if _transposed(source) else source._sides()
     contracted = []
     for reverse, (u, v, t) in enumerate(sides):
@@ -923,7 +928,7 @@ def logdet_semiseparable(a: Semiseparable) -> Array:
         array = getattr(a, name)
         if array is not None:
             hold(name, array)
-    return guard(2 * k.sum(k.log(root)), verify(positive_definite, a, valid))
+    return guard(2 * k.sum(k.log(root)), verify_promise(positive_definite, a, valid))
 
 
 @derivative(

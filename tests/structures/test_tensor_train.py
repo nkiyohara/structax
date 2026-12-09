@@ -79,7 +79,7 @@ def test_apply_in_every_orientation(shapes, dtype):
         rhs = random_array(rng, (a.shape[1], 3), dtype)
         queries = stx.apply(a, rhs[:, 0]), stx.apply(a, rhs)
         plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
-        assert not plan.forms
+        assert not plan._forms
         for query, result in zip(queries, plan(queries, return_result=True), strict=True):
             expected = matrix @ query.vector
             assert result.ok
@@ -135,7 +135,7 @@ def test_trace_and_diagonal_in_every_orientation(dtype):
         )
         for query, expected, rule in cases:
             plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
-            assert not plan.forms and plan.exact
+            assert not plan._forms and plan.exact
             assert rule in {r.name for r in plan.rules_used}
             answer = plan(query, return_result=True)
             assert answer.ok
@@ -216,8 +216,8 @@ def test_large_train_stays_matrix_free():
     )
     for query, value, rule in cases:
         plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=1000))
-        assert not plan.forms
-        assert plan.program.work.memory < prod(a.shape)
+        assert not plan._forms
+        assert plan._program.work.memory < prod(a.shape)
         assert rule in {r.name for r in plan.rules_used}
         answer = plan(query, return_result=True)
         assert answer.ok
