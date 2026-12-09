@@ -39,7 +39,7 @@ from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
 from ..rules import default_rules
-from ..structures.block_banded import BlockBanded
+from ..structures.block_bands import BlockBanded
 from ..structures.sparse_direct import StaticSparse, static_sparse
 
 

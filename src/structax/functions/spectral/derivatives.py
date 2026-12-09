@@ -1,4 +1,4 @@
-"""First-order variations of eigenpairs and singular triplets."""
+"""Tangents and pullbacks of eigenpairs and singular triplets."""
 
 from ... import checks, kernels
 from ...errors import Unsupported
@@ -7,8 +7,13 @@ from ...queries import solve
 from ...rules.core import Pullback, derivative, tangent
 from ...rules.derivatives import operator_variation
 from ._common import _action, _adjoint, _at_pivot, _nonzero, _phase_pivot
-from .eigenpairs import Eigenpairs
-from .singular_triplets import SingularTriplets, diagonal_metric_triplets, metric_singular_triplets
+from .queries import Eigenpairs, SingularTriplets
+from .svd import diagonal_metric_triplets, metric_singular_triplets
+
+_KATO = "T. Kato, Perturbation Theory for Linear Operators"
+
+
+_SVD_DERIVATIVE = "G. W. Stewart, SVD Perturbation Theory, in SVD and Signal Processing II (1991)"
 
 
 def _off_diagonal_gap(values, size):
@@ -108,46 +113,10 @@ def _require_hermitian(values):
         raise Unsupported("eigenpair differentiation needs a full Hermitian spectrum")
 
 
-_KATO = "T. Kato, Perturbation Theory for Linear Operators"
-_SVD_DERIVATIVE = "G. W. Stewart, SVD Perturbation Theory, in SVD and Signal Processing II (1991)"
-
-
-@tangent(
-    Eigenpairs,
-    where=_full_exact,
-    proof="Structax.Derivatives.eigenpairs",
-    reference=_KATO,
-)
-def eigenpairs_tangent(query: Eigenpairs, value, d):
-    """Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed."""
-    values, vectors = value
-    _require_hermitian(values)
-    projected = d(lambda q: _adjoint(vectors) @ _action(q.operator, vectors))
-    return _eigenpair_change(projected, values, vectors)
-
-
 def _pair(cotangents, changes):
     return sum(
         kernels.sum((bar.conj() * dx).real) for bar, dx in zip(cotangents, changes, strict=True)
     )
-
-
-@derivative(
-    Eigenpairs,
-    where=_full_exact,
-    proof="Structax.Derivatives.eigenpairs",
-    reference=_KATO,
-)
-def eigenpairs_pullback(query: Eigenpairs, value, cotangent):
-    """Transpose the Hermitian eigenpair variation in the real inner product."""
-    values, vectors = value
-    _require_hermitian(values)
-
-    def scalar(operator):
-        projected = _adjoint(vectors) @ _action(operator, vectors)
-        return _pair(cotangent, _eigenpair_change(projected, values, vectors))
-
-    return Pullback({}, scalar)
 
 
 def _metric_change(a, fixed, held):
@@ -178,6 +147,38 @@ def _metric_change(a, fixed, held):
 def _wanted_triplets(parts, k):
     u, s, v = parts
     return u[:, :k], s[:k], v[:, :k]
+
+
+@tangent(
+    Eigenpairs,
+    where=_full_exact,
+    proof="Structax.Derivatives.eigenpairs",
+    reference=_KATO,
+)
+def eigenpairs_tangent(query: Eigenpairs, value, d):
+    """Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed."""
+    values, vectors = value
+    _require_hermitian(values)
+    projected = d(lambda q: _adjoint(vectors) @ _action(q.operator, vectors))
+    return _eigenpair_change(projected, values, vectors)
+
+
+@derivative(
+    Eigenpairs,
+    where=_full_exact,
+    proof="Structax.Derivatives.eigenpairs",
+    reference=_KATO,
+)
+def eigenpairs_pullback(query: Eigenpairs, value, cotangent):
+    """Transpose the Hermitian eigenpair variation in the real inner product."""
+    values, vectors = value
+    _require_hermitian(values)
+
+    def scalar(operator):
+        projected = _adjoint(vectors) @ _action(operator, vectors)
+        return _pair(cotangent, _eigenpair_change(projected, values, vectors))
+
+    return Pullback({}, scalar)
 
 
 @tangent(

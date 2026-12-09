@@ -9,7 +9,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import tensor_train, tensor_train_add, tensor_train_matmul
 from structax.ir import Builder, Value
-from structax.structures.tensor_train import TensorTrain
+from structax.structures.tensor_trains import TensorTrain
 
 RULES = stx.rules.default_rules
 
@@ -484,7 +484,7 @@ def test_tensor_train_apply_and_trace():
     left = np.array([[2.0, 1.0], [0.0, 3.0]])
     right = np.array([[4.0, -1.0], [2.0, 5.0]])
     operator = tensor_train((left[None, :, :, None], right[None, :, :, None]))
-    assert type(operator).__module__ == "structax.structures.tensor_train"
+    assert type(operator).__module__ == "structax.structures.tensor_trains"
     matrix = np.kron(left, right)
     rhs = np.arange(4, dtype=np.float64)
     answers = stx.compute(

@@ -13,10 +13,10 @@ from structax.structures.semiseparable import (
     Semiseparable,
     SemiseparableTriangular,
     causal_ssm,
-    rules,
     semiseparable,
     semiseparable_triangular,
 )
+from structax.structures.semiseparable.rules import rules
 
 LIMITS = stx.Limits(form=0)
 

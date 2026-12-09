@@ -10,7 +10,7 @@ import pytest
 import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import separate_inputs
-from structax.structures.lti_ssm import lti_ssm
+from structax.structures.lti_state_space import lti_ssm
 from structax.structures.semiseparable import semiseparable
 
 torch = pytest.importorskip("torch")

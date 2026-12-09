@@ -10,7 +10,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import use_backend
 from structax.operators import Diagonal, Sum, bounded, operators_in
-from structax.structures.lti_ssm import LTIStateSpace, bilinear_step, lti_ssm, zoh_step
+from structax.structures.lti_state_space import LTIStateSpace, bilinear_step, lti_ssm, zoh_step
 from structax.structures.semiseparable import causal_ssm
 
 RULES = stx.rules.default_rules

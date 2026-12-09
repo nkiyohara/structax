@@ -1,7 +1,7 @@
 import numpy as np
 
 import structax as stx
-from structax.structures.hierarchical import rules as hierarchical_rules
+from structax.structures.hierarchical.rules import rules as hierarchical_rules
 
 
 def random_array(rng, shape, dtype):

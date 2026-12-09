@@ -14,7 +14,7 @@ from structax.properties import implied
 from structax.queries import LogAbsDet, SLogDet, logabsdet
 from structax.rules import closure, factorizations, infer, shapes
 from structax.rules.structured import combine_terms, stack_form
-from structax.structures.block_banded import BlockBidiagonal
+from structax.structures.block_bands import BlockBidiagonal
 from structax.structures.displacement import GKOFactor
 from structax.structures.hierarchical import HSSULV, HODLRFactor
 from structax.structures.sparse_direct import SparseTriangular
@@ -1256,7 +1256,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 def test_bound_availability_for_every_operator_kind():
     from structax.api.network_plan import _NetworkOutputSlot
     from structax.functions.compatible import _KernelShift
-    from structax.functions.spectral import _MetricMap, _Pencil
+    from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
     from structax.operators import (
         Applied,
@@ -1269,7 +1269,7 @@ def test_bound_availability_for_every_operator_kind():
         ToeplitzLevinson,
         bounded,
     )
-    from structax.structures.block_banded import BandedQ
+    from structax.structures.block_bands import BandedQ
     from structax.structures.semiseparable import SemiseparableQR
     from structax.structures.sparse_direct import SparseQR
     from structax.structures.sparse_direct.factor import _SparsePermutation

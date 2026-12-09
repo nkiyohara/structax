@@ -26,7 +26,7 @@ from ..operators import (
     Triangular,
     Zero,
 )
-from ..operators.capabilities import stored_frobenius_parts
+from ..operators.capabilities import stored_frobenius_parts, supports
 from ..operators.helpers import weight_value
 from ..queries import (
     Norm,
@@ -64,8 +64,7 @@ _STORED_NORM_TYPES = (Dense, Diagonal, Triangular, Banded, Toeplitz, Circulant)
 def _stored_norm_candidate(a):
     # Computing the parts can run kernels (e.g. to coalesce sparse entries).
     # Only the rule body reads entries.
-    dispatch = stored_frobenius_parts.dispatch
-    return isinstance(a, _STORED_NORM_TYPES) or dispatch(type(a)) is not dispatch(object)
+    return isinstance(a, _STORED_NORM_TYPES) or supports(a, stored_frobenius_parts)
 
 
 @reduction(
@@ -85,7 +84,7 @@ def norm_stored(a: Operator, ord: str | int) -> Any:
         return _length(a.entries())
     if isinstance(a, Banded):
         return _lengths(tuple(_length(band) for band in a.bands))
-    if (parts := stored_frobenius_parts(a)) is not None:
+    if supports(a, stored_frobenius_parts) and (parts := stored_frobenius_parts(a)) is not None:
         if not parts:
             return k.constant(value=0, dtype=Norm(operator=a).result(frozenset())[1])
         return _length(parts[0]) if len(parts) == 1 else _lengths(tuple(_length(p) for p in parts))

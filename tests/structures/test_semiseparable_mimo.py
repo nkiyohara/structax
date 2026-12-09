@@ -10,7 +10,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import by_name, canonical_dtype, use_backend
 from structax.backends.semisep_mimo import register_semisep_mimo
-from structax.structures.lti_ssm import lti_ssm, zoh_step
+from structax.structures.lti_state_space import lti_ssm, zoh_step
 from structax.structures.semiseparable import BlockSemiseparable, causal_ssm, semiseparable
 
 LIMITS = stx.Limits(form=0)

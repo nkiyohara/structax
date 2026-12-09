@@ -4,6 +4,7 @@ from ...backends import (
     register_kinds,
 )
 from ...methods import CyclicReduction
+from . import rules as rules
 from .operators import (
     BandedQ,
     BlockBanded,
@@ -34,7 +35,6 @@ from .rules import (
     multiply_aligned_block_diagonal,
     multiply_block_banded,
     projected_inverse_qr,
-    rules,
     slogdet_banded_q,
     slogdet_block_bidiagonal,
     slogdet_structured_block_bidiagonal,
@@ -77,7 +77,6 @@ __all__ = [
     "multiply_aligned_block_diagonal",
     "multiply_block_banded",
     "projected_inverse_qr",
-    "rules",
     "slogdet_banded_q",
     "slogdet_block_bidiagonal",
     "slogdet_structured_block_bidiagonal",

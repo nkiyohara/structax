@@ -15,7 +15,7 @@ from structax.kernels.banded_spectral import (
     block_cyclic_solve,
 )
 from structax.kernels.declare import describe
-from structax.structures.block_banded import block_banded, block_tridiagonal, inverse_blocks
+from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.rules.default_rules
 

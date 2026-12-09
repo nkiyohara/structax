@@ -15,10 +15,11 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.distributions import Gaussian, StudentT, _replace
+from structax.distributions import Gaussian, StudentT
+from structax.distributions._common import _replace
 from structax.fields import copy_structure
 from structax.ir.program import Region
-from structax.structures.block_banded import CyclicReduction, block_tridiagonal
+from structax.structures.block_bands import CyclicReduction, block_tridiagonal
 
 
 def _instructions(program):
@@ -394,15 +395,15 @@ def _bound_cases(large, small):
     from structax.structures import semiseparable as semi
     from structax.structures import sparse_direct as sparse
     from structax.structures import tensor_ops, tiled, toeplitz
-    from structax.structures.block_banded.operators import BandedQ, BlockBanded, BlockBidiagonal
+    from structax.structures.block_bands.operators import BandedQ, BlockBanded, BlockBidiagonal
     from structax.structures.boundary import BoundaryConvolution
     from structax.structures.displacement import GKOFactor, cauchy_like
     from structax.structures.hierarchical.operators import _SymmetricNode
-    from structax.structures.lti_ssm import lti_ssm
+    from structax.structures.lti_state_space import lti_ssm
     from structax.structures.sketch import SparseSketch
     from structax.structures.sparse_direct.factor import _SparsePermutation
     from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
-    from structax.structures.tensor_train import TensorTrain
+    from structax.structures.tensor_trains import TensorTrain
     from structax.structures.wavelet import Wavelet
 
     x = np.array([large], np.float32)

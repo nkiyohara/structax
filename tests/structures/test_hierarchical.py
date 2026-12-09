@@ -17,8 +17,8 @@ from structax import kernels
 from structax.backends import by_name, canonical_dtype
 from structax.backends.hierarchical import register_hierarchical
 from structax.structures import hierarchical
-from structax.structures.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss, rules
-from structax.structures.hierarchical import rules as hierarchical_rules
+from structax.structures.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss
+from structax.structures.hierarchical.rules import rules as hierarchical_rules
 
 ORIENTATIONS = (
     (lambda a: a, lambda a: a),
@@ -702,16 +702,16 @@ def test_public_exports():
         "hodlr_compress",
         "hss",
         "hss_compress",
-        "rules",
     }
     assert set(hierarchical.__all__) == exports
     for name in exports:
         value = getattr(hierarchical, name)
-        assert value is getattr(rule_module if name == "rules" else operators, name)
+        assert value is getattr(operators, name)
+    assert hierarchical.rules is rule_module
     assert all(
         cls.__module__ == PACKAGE + ".operators" for cls in (HODLR, HSS, HODLRFactor, HSSULV)
     )
-    assert rules == rule_module.rules
+    assert hierarchical_rules is rule_module.rules
 
 
 @pytest.mark.slow

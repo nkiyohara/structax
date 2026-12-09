@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 797 default rules, each one fact of numerical linear algebra,
+Structax has 804 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 782 cite one of the
-529 theorems in the Structax library under `lean/`, and 15 cite
+row of this page. Each rule cites a Lean 4 theorem: 789 cite one of the
+532 theorems in the Structax library under `lean/`, and 15 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
@@ -13,10 +13,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 |---|---|---|
 | `rewrite` | 30 | Offers an equal expression to choose from |
 | `factorization` | 111 | Computes an equal operator of a named form |
-| `reduction` | 408 | Answers a query from smaller queries |
-| `fact` | 82 | Infers a property |
-| `derivative` | 84 | Gives the cotangent of a query |
-| `tangent` | 82 | Gives the tangent of a query |
+| `reduction` | 404 | Answers a query from smaller queries |
+| `fact` | 84 | Infers a property |
+| `derivative` | 83 | Gives the cotangent of a query |
+| `tangent` | 81 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -43,6 +43,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Functions` | 12 |
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
+| `Structax.Hypergraph` | 2 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
@@ -72,7 +73,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.SpectralExtra` | 15 |
 | `Structax.Structured` | 26 |
 | `Structax.SymplecticAngles` | 15 |
-| `Structax.TensorOps` | 7 |
+| `Structax.TensorOps` | 8 |
 | `Structax.TensorTrain` | 5 |
 | `Structax.Tiled` | 5 |
 | `Structax.Updates` | 8 |
@@ -224,33 +225,53 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `diagonal_inverse_graph` | reduction | Approximate the inverse diagonal by probing the coefficient's graph. | `Structax.Preconditioning.probe_inverse` |
 | `inverse_graph_tangent` | tangent | Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves. | `Structax.Preconditioning.probe_inverse_pullback` |
 
-## `structax.functions.spectral`
+## `structax.functions.spectral.definite_pencils`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `hermitian_pencil` | fact | Both members of a Hermitian pencil are Hermitian. | `Structax.SpectralExtra.pencil` |
+| `positive_pencil_metric` | fact | A definite pencil has a positive definite metric. | `Structax.SpectralExtra.pencil` |
+| `generalized_eigenpairs` | reduction | Use a congruence pencil and back-transform to metric-orthonormal eigenvectors. | `Structax.SpectralExtra.pencil` |
+| `generalized_lobpcg_eigenpairs` | reduction | Find the extreme generalized Ritz pairs using actions of both pencil members. | `Structax.SpectralExtra.pencil` |
+
+## `structax.functions.spectral.derivatives`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `eigenpairs_pullback` | derivative | Transpose the Hermitian eigenpair variation in the real inner product. | `Structax.Derivatives.eigenpairs` |
 | `metric_triplets_pullback` | derivative | Pair all three cotangents with the two-sided metric variation. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_pullback` | derivative | Transpose the thin SVD variation in the real inner product. | `Structax.Derivatives.singular_triplets` |
-| `hermitian_pencil` | fact | Both members of a Hermitian pencil are Hermitian. | `Structax.SpectralExtra.pencil` |
-| `positive_pencil_metric` | fact | A definite pencil has a positive definite metric. | `Structax.SpectralExtra.pencil` |
-| `positive_singular_metrics` | fact | Both inner products must be positive definite. | `Structax.PolarSVD.metric_equivalence` |
-| `arnoldi_eigenpairs` | reduction | Find extreme Ritz pairs by Arnoldi or thick-restarted Krylov–Schur. | `Structax.Spectral.arnoldi_eigenpairs` |
-| `diagonal_metric_triplets` | reduction | Whiten the diagonal entries and normalize the coordinate vectors in each metric. | `Structax.PolarSVD.metric_equivalence` |
-| `exact_singular_triplets` | reduction | Read the thin SVD and verify both singular-vector equations on the operator. | `Structax.Dense.svd` |
-| `general_eigenpairs` | reduction | Back-substitute Schur eigenvectors and check them on the original operator. | `Structax.Spectral.eigenpairs_schur` |
-| `generalized_eigenpairs` | reduction | Use a congruence pencil and back-transform to metric-orthonormal eigenvectors. | `Structax.SpectralExtra.pencil` |
-| `generalized_lobpcg_eigenpairs` | reduction | Find the extreme generalized Ritz pairs using actions of both pencil members. | `Structax.SpectralExtra.pencil` |
-| `hermitian_eigenpairs` | reduction | Read an orthonormal eigenbasis, and check Hermiticity and the eigenpair equations. | `Structax.Dense.eigh` |
-| `lanczos_eigenpairs` | reduction | Read the extreme Ritz pairs from the Hermitian Lanczos iteration. | `Structax.Spectral.lanczos_eigenpairs` |
-| `lobpcg_eigenpairs` | reduction | Read the extreme Ritz pairs from a preconditioned Hermitian block iteration. | `Structax.Spectral.lobpcg_eigenpairs` |
-| `metric_singular_triplets` | reduction | Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves. | `Structax.PolarSVD.metric_equivalence` |
-| `project_arnoldi` | reduction | Verify the Arnoldi relation on the unrestarted, reorthogonalized basis. | `Structax.SpectralExtra.projection` |
-| `project_lanczos` | reduction | Verify the Lanczos relation and tridiagonal structure on the active basis. | `Structax.SpectralExtra.projection` |
-| `randomized_metric_triplets` | reduction | Sketch the transformed operator and verify the triplets in the original metrics. | `Structax.PolarSVD.metric_equivalence` |
-| `randomized_singular_triplets` | reduction | Read the thin triplets of the same keyed projection used by randomized svdvals. | `Structax.Dense.svd` |
 | `eigenpairs_tangent` | tangent | Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed. | `Structax.Derivatives.eigenpairs` |
 | `metric_triplets_tangent` | tangent | Differentiate the paired singular equations and metric normalizations together. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_tangent` | tangent | Differentiate the two singular-vector equations with both bases held fixed. | `Structax.Derivatives.singular_triplets` |
+
+## `structax.functions.spectral.eigen`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `arnoldi_eigenpairs` | reduction | Find extreme Ritz pairs by Arnoldi or thick-restarted Krylov–Schur. | `Structax.Spectral.arnoldi_eigenpairs` |
+| `general_eigenpairs` | reduction | Back-substitute Schur eigenvectors and check them on the original operator. | `Structax.Spectral.eigenpairs_schur` |
+| `hermitian_eigenpairs` | reduction | Read an orthonormal eigenbasis, and check Hermiticity and the eigenpair equations. | `Structax.Dense.eigh` |
+| `lanczos_eigenpairs` | reduction | Read the extreme Ritz pairs from the Hermitian Lanczos iteration. | `Structax.Spectral.lanczos_eigenpairs` |
+| `lobpcg_eigenpairs` | reduction | Read the extreme Ritz pairs from a preconditioned Hermitian block iteration. | `Structax.Spectral.lobpcg_eigenpairs` |
+
+## `structax.functions.spectral.krylov`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `project_arnoldi` | reduction | Verify the Arnoldi relation on the unrestarted, reorthogonalized basis. | `Structax.SpectralExtra.projection` |
+| `project_lanczos` | reduction | Verify the Lanczos relation and tridiagonal structure on the active basis. | `Structax.SpectralExtra.projection` |
+
+## `structax.functions.spectral.svd`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `positive_singular_metrics` | fact | Both inner products must be positive definite. | `Structax.PolarSVD.metric_equivalence` |
+| `diagonal_metric_triplets` | reduction | Whiten the diagonal entries and normalize the coordinate vectors in each metric. | `Structax.PolarSVD.metric_equivalence` |
+| `exact_singular_triplets` | reduction | Read the thin SVD and verify both singular-vector equations on the operator. | `Structax.Dense.svd` |
+| `metric_singular_triplets` | reduction | Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves. | `Structax.PolarSVD.metric_equivalence` |
+| `randomized_metric_triplets` | reduction | Sketch the transformed operator and verify the triplets in the original metrics. | `Structax.PolarSVD.metric_equivalence` |
+| `randomized_singular_triplets` | reduction | Read the thin triplets of the same keyed projection used by randomized svdvals. | `Structax.Dense.svd` |
 
 ## `structax.functions.subspaces`
 
@@ -524,6 +545,19 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `unitary_stack` | fact | A stack of blocks is unitary when its blocks are. | `Structax.Structured.stack_property` |
 | `unitary_through_products` | fact | A ⊗ B and A ⊕ B are unitary when A and B are. | `Structax.Algebra.unitary_through_products` |
 
+## `structax.rules.identities`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `eliminate_block` | rewrite | [[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], and the same with the roles of A and D exchanged. | `Structax.Updates.block_ldu` |
+| `factor_out_kronecker` | rewrite | A ⊗ B + A ⊗ C = A ⊗ (B + C), on any axis, for any two terms that agree on the other axes. | `Structax.Algebra.kron_add` |
+| `factor_out_product` | rewrite | A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a leading or trailing factor. | `Structax.Algebra.mul_add` |
+| `invert_unit_block` | rewrite | [[I, 0], [C, I]]⁻¹ = [[I, 0], [−C, I]], and likewise for the upper form. | `Structax.Updates.inv_unit_block` |
+| `multiply_kronecker` | rewrite | (A ⊗ B)(C ⊗ D) = (A C) ⊗ (B D), for neighbouring factors over the same axes. | `Structax.Algebra.kron_mul_kron` |
+| `partition_block` | rewrite | Partition the first block row and column from a larger square block grid. | `Structax.Updates.partition_block` |
+| `sum_of_inverses` | rewrite | Move both inverses outside a two-term sum, leaving a sum of their operands. | `Structax.Algebra.sum_of_inverses` |
+| `woodbury` | rewrite | For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹. | `Structax.Updates.woodbury` |
+
 ## `structax.rules.kron_block`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -574,7 +608,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `qr_lowrank_root` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
 | `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
 | `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
-| `diagonal_rowwise_kron_gram` | reduction | Row norms or weighted feature variances, including a Kronecker basis change. | `Structax.PushThrough.khatri_rao_diagonal` |
 | `diagonal_shifted_thin_inverse` | reduction | Contract the squared thin eigenvectors; preserve offset diagonal semantics. | `Structax.PushThrough.shifted_inverse_diagonal` |
 | `logdet_shifted_thin` | reduction | The complement contributes (n-r) log sigma without constructing a basis. | `Structax.PushThrough.shifted_logdet` |
 | `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
@@ -625,6 +658,22 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_hutchinson` | reduction | tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over the probes. | `Structax.Estimators.trace_hutchinson` |
 | `trace_hutchpp` | reduction | tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the range of A S, with S a third of the probes; the first term is exact and the second is Hutchinson's estimate from another third. | `Structax.Estimators.control_variate` |
 | `trace_xtrace` | reduction | Estimate tr A from exchangeable leave-one-out range projectors. | `Structax.Estimators.projected_trace` |
+
+## `structax.rules.network_rewrites`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `circulant_diagonalization` | network_rewrite | The Fourier basis diagonalizes a circulant matrix. | `Structax.Structured.circulant` |
+| `diagonal_wire_fusion` | network_rewrite | A wire connecting matching boundaries represents a diagonal map. | `Structax.Hypergraph.weighted_spider_fuse` |
+| `inverse_product_cancellation` | network_rewrite | Cancel inverse factors while retaining their validity checks. | `Structax.InverseCancellation.cancel_inverse_product` |
+| `kronecker_factorization` | network_rewrite | Independent tensor components form a Kronecker product. | `Structax.Hypergraph.monoidal_interchange` |
+| `query_lowering` | network_rewrite | Reuse a factorization across solves and determinant queries. | `Structax.Closure.inv_diagonal` |
+| `shared_basis_congruence` | network_rewrite | Combine maps expressed in a common isometric basis. | `Structax.Algebra.hermitian_congruence` |
+| `sylvester_schur` | network_rewrite | Reduce a Kronecker sum in the Schur bases of its factors. | `Structax.Schur.solve_sylvester_schur` |
+| `tucker_action` | network_rewrite | Apply a tensor product in the smaller coordinates of the Tucker core. | `Structax.TensorOps.tucker_mode_product` |
+| `wire_gram` | network_rewrite | Contract a star and its adjoint in rank coordinates. | `Structax.TensorOps.cp_gram` |
+| `wire_variance` | network_rewrite | Compute a weighted Gram diagonal from the squared star factors. | `Structax.PushThrough.khatri_rao_diagonal` |
+| `woodbury_inverse` | network_rewrite | Solve a low-rank update through its smaller capacitance matrix. | `Structax.Updates.woodbury` |
 
 ## `structax.rules.norms`
 
@@ -714,19 +763,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `shared_probes` | reduction | Share the probe block and its image, retaining each query’s diagnostics. | `Structax.RandNLA.shared_probe_linearity` |
 | `trace_log_slq` | reduction | Estimate tr(log A) with the same quadrature as logdet(A). | `Structax.Spectral.logdet_slq` |
 | `trace_log_slq_tangent` | tangent | Forward variation of the same fixed-key log quadrature. | `Structax.Derivatives.log_gauss_quadrature` |
-
-## `structax.rules.rewrites`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `eliminate_block` | rewrite | [[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], and the same with the roles of A and D exchanged. | `Structax.Updates.block_ldu` |
-| `factor_out_kronecker` | rewrite | A ⊗ B + A ⊗ C = A ⊗ (B + C), on any axis, for any two terms that agree on the other axes. | `Structax.Algebra.kron_add` |
-| `factor_out_product` | rewrite | A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a leading or trailing factor. | `Structax.Algebra.mul_add` |
-| `invert_unit_block` | rewrite | [[I, 0], [C, I]]⁻¹ = [[I, 0], [−C, I]], and likewise for the upper form. | `Structax.Updates.inv_unit_block` |
-| `multiply_kronecker` | rewrite | (A ⊗ B)(C ⊗ D) = (A C) ⊗ (B D), for neighbouring factors over the same axes. | `Structax.Algebra.kron_mul_kron` |
-| `partition_block` | rewrite | Partition the first block row and column from a larger square block grid. | `Structax.Updates.partition_block` |
-| `sum_of_inverses` | rewrite | Move both inverses outside a two-term sum, leaving a sum of their operands. | `Structax.Algebra.sum_of_inverses` |
-| `woodbury` | rewrite | For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹. | `Structax.Updates.woodbury` |
 
 ## `structax.rules.sampling`
 
@@ -907,7 +943,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `axis_permutation_unitary` | fact | Reindexing tensor coordinates is an orthogonal bijection. | `Structax.AxisPerm.orthogonal` |
+| `boundary_permutation_unitary` | fact | A bijection of the boundary axes preserves the inner product. | `Structax.AxisPerm.orthogonal` |
 | `shared_unitary_basis` | fact | A product of conjugates and any scalar shifts share the unitary basis. | `Structax.AlgebraExtra.unitary_shift` |
 | `unitary_adjoint_pair` | fact | A unitary and its adjoint are inverse factors. | `Structax.AlgebraExtra.unitary_cancel` |
 | `cancel_unitary` | factorization | A unitary times its adjoint is the identity. | `Structax.AlgebraExtra.unitary_cancel` |
@@ -915,9 +951,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `factor_transform_algebra` | factorization | Compose fixed unitary spectral diagonals, including identity shifts. | `Structax.AlgebraExtra.unitary_shift` |
 | `apply_product_with_unitary_pair` | reduction | An adjacent unitary pair in a product acts as identity. | `Structax.AlgebraExtra.unitary_cancel` |
 | `apply_unitary_cancellation` | reduction | U Uᴴ and Uᴴ U both act as identity for square unitary U. | `Structax.AlgebraExtra.unitary_cancel` |
-| `axis_permutation_slogdet` | reduction | The determinant is the exact permutation sign, with zero log magnitude. | `Structax.AxisPerm.determinant` |
 
-## `structax.structures.block_banded.rules`
+## `structax.structures.block_bands.rules`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1011,7 +1046,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_inverse_hss_ulv` | reduction | Sum the selected diagonal of the shared general HSS factor. | `Structax.HierarchicalSelected.general_inverse_trace` |
 | `trace_inverse_root` | reduction | Sum the selected inverse diagonal using the same root factor. | `Structax.HierarchicalSelected.inverse_trace` |
 
-## `structax.structures.lti_ssm.rules`
+## `structax.structures.lti_state_space.rules`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1129,21 +1164,17 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `cp_norm_pullback` | derivative | Differentiate the rank-space sum for the squared Frobenius norm. | `Structax.SelectionLowRank.frobenius_differential` |
 | `tucker_singular_values_pullback` | derivative | Pair the cotangent with the variation projected onto the held singular directions. | `Structax.Derivatives.svals` |
-| `apply_cp_normal` | reduction | Apply a CP normal operator through the row-side rank-by-rank Gram matrix. | `Structax.TensorOps.cp_gram` |
-| `apply_tucker_normal` | reduction | Cancel the adjacent isometric basis pair in a Tucker normal action. | `Structax.TensorOps.tucker_isometric_gram` |
-| `cp_frobenius_norm` | reduction | Compute the CP Frobenius norm from the Hadamard product of the mode Grams. | `Structax.TensorOps.cp_gram` |
-| `trace_cp_normal` | reduction | The trace of a CP normal operator is the Frobenius norm squared. | `Structax.TensorOps.cp_gram` |
-| `trace_partial_trace` | reduction | Tracing the retained coordinates completes the trace of the original operator. | `Structax.TensorOps.partialTrace_adjoint` |
+| `apply_spider_map` | reduction | Apply a permutation or a single-spider map directly to batched inputs. | `Structax.TensorOps.cp_unfold` |
+| `apply_tucker_normal` | reduction | Apply the reduced core and its adjoint after cancellation of isometric bases. | `Structax.TensorOps.tucker_isometric_gram` |
+| `trace_partial_trace` | reduction | Tracing the retained coordinates completes the original trace. | `Structax.TensorOps.partialTrace_adjoint` |
 | `tucker_frobenius_norm` | reduction | Isometric Tucker factors preserve the Frobenius norm of the unfolded core. | `Structax.TensorOps.tucker_isometric_frobenius` |
 | `tucker_singular_values` | reduction | Read the singular values from the unfolded core and pad to the ambient size. | `Structax.TensorOps.tucker_isometric_restriction` |
-| `contract_partial_trace` | rewrite | Expose the contracted dense, diagonal, or tensor-train form to other queries. | `Structax.TensorOps.partialTrace_eq_sum` |
-| `unfold_tucker_core` | rewrite | Expose the permuted core as stored entries, including for an identity basis. | `Structax.TensorOps.tucker_mode_product` |
-| `cp_norm_tangent` | tangent | Differentiate the CP Frobenius norm without projecting ambient columns. | `Structax.SelectionLowRank.frobenius_differential` |
+| `contract_partial_trace` | rewrite | Contract subsystem indices directly in the stored matrix or train cores. | `Structax.TensorOps.partialTrace_eq_sum` |
+| `unfold_tucker_modes` | rewrite | Apply the row and column bases to the stored core in its requested unfolding. | `Structax.TensorOps.tucker_mode_product` |
 | `tucker_singular_values_tangent` | tangent | Project the tangent onto the held singular directions and pad structural zeros. | `Structax.Derivatives.svals` |
 
-## `structax.structures.tensor_train`
+## `structax.structures.tensor_trains`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1158,6 +1189,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `hermitian_selected_kernel` | fact | A principal restriction preserves Hermitian symmetry. | `Structax.Algebra.hermitian_congruence` |
+| `positive_semidefinite_selected_kernel` | fact | A principal restriction preserves positive semidefiniteness. | `Structax.Algebra.posSemidef_congruence` |
 | `diagonal_fourier_sandwich` | reduction | Read a Fourier sandwich at the paired row and column displacements. | `Structax.Tiled.diagonal_fourier_sandwich` |
 | `diagonal_tiled_kernel` | reduction | Read k(xᵢ, yⱼ) at the paired indices of the requested diagonal. | `Structax.Tiled.diagonal_kernel` |
 | `logdet_periodic_convolution` | reduction | Read the determinant from the spectrum with a rounding-level Hermitian check. | `Structax.Sparse.spectral_determinant` |

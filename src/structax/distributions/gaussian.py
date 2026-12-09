@@ -2,16 +2,40 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import reduce
 from math import log, pi
-from typing import Any, Literal
+from numbers import Real
+from operator import matmul
+from typing import Any, Literal, Self
+
+import numpy as np
 
 from .. import kernels
 from ..api import compute, factor
+from ..backends import canonical_dtype, register_kinds
+from ..checks import tolerance
 from ..fields import Structured, array_leaves, static
 from ..limits import Limits
-from ..methods import Method
-from ..operators import Factored, Inverse, Operator, Zero, dense, inv, operators_in, pinv
-from ..properties import assume, positive_semidefinite
+from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
+from ..operators import (
+    Dense,
+    Diagonal,
+    Factored,
+    Inverse,
+    NullSpace,
+    Operator,
+    Product,
+    dense,
+    diag,
+    identity,
+    inv,
+    operators_in,
+    pinv,
+    power,
+    sqrt,
+)
+from ..operators.positive_scalars import PositiveScalar
+from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import (
     Apply,
     Diag,
@@ -23,36 +47,62 @@ from ..queries import (
     logdet,
     matrix,
     quad,
+    root,
     sample,
     solve,
+    trace,
     working_precision,
 )
 from ..result import Result, Status
-from ..rules import Rules, default_rules
-from ._checks import (
-    _STOCHASTIC,
+from ..rules import Rules, default_rules, infer
+from . import conditioning, geometry
+from ._common import (
+    _EMPTY_DIAGNOSTICS,
+    _align_outputs,
     _array,
-    _checked_stored,
     _columns,
     _density_result,
+    _hermitian_storage,
     _key,
     _method_kinds,
     _positive_operator,
     _replace,
+    _residual_result,
     _result,
-    _selection,
     _shift_columns,
+    _stop_gradient,
     _validate_method,
     _vector,
     _worst,
 )
-from ._transforms import _sample, _sample_result, _transform
-from .conditioning import GaussianConditioning
-from .geometry import GaussianGeometry
+
+_STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
+
+
+def _checked_stored(operator, evaluate, *, semidefinite=False):
+    """Validate stored parameters even when subsequent queries only read some entries."""
+    if isinstance(operator, Diagonal):
+        values, status = geometry._checked_entries(operator.values, semidefinite=semidefinite)
+        return replace(operator, values=values), status
+    if not isinstance(operator, Dense) or not operator.shape[0]:
+        return operator, None
+    operator, status, eye = _hermitian_storage(operator)
+    values = operator.matrix
+    # Cholesky reads just one triangle. Check storage before asking the planner
+    # to verify definiteness at the model's working precision.
+    safe = _stop_gradient(values)
+    if semidefinite:
+        # Applying the PSD square root tests its domain, including zero modes.
+        zero = kernels.zeros((values.shape[0],), dtype=values.dtype, like=values)
+        query = apply(sqrt(dense(safe, positive_semidefinite)), zero)
+    else:
+        query = root(dense(safe, positive_definite))
+    status = kernels.maximum(status, evaluate(query).status)
+    return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
+class Gaussian(Structured):
     """A Gaussian with positive definite covariance or an explicit affine support.
 
     `from_covariance` and `from_precision` promise positive definiteness.
@@ -355,6 +405,75 @@ class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
         answer = _result(kernels.real(answer.value), answer, *parts, status=status)
         return answer if return_result else answer.value
 
+    def expected_quad(
+        self,
+        quadratic,
+        *,
+        linear=None,
+        offset=None,
+        key=None,
+        method=None,
+        return_result: bool = False,
+    ) -> Any:
+        """E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.
+
+        The expectation is (A μ − b)ᴴ Q (A μ − b) + tr(Q A Σ Aᴴ). Multiple mean
+        columns return one expectation per column. Complex values use conjugate
+        inner products.
+
+        Args:
+            quadratic: The m × m operator Q.
+            linear: The m × n operator A. Defaults to the identity.
+            offset: The vector b, of length m. Defaults to zero.
+            key: A random key, for a stochastic trace `method`.
+            method: A `stx.Method` for the trace term, such as `stx.Hutchinson()`.
+                By default the trace is exact.
+
+        Returns:
+            The expectation, or its checked `Result` with `return_result=True`.
+        """
+        if not isinstance(quadratic, Operator):
+            raise TypeError("quadratic must be an operator")
+        n = self.operator.shape[0]
+        linear = identity(n, dtype=self.operator.dtype) if linear is None else linear
+        if not isinstance(linear, Operator):
+            raise TypeError("linear must be an operator")
+        m = linear.shape[0]
+        if linear.shape[1] != n or quadratic.shape != (m, m):
+            raise ValueError("quadratic and linear shapes must match the Gaussian event size")
+        parameter = self._parameter_result()
+        location = linear @ self._covariance if self._form == "canonical" else linear
+        spread = quadratic @ linear @ self._covariance @ linear.H
+        if self._support is not None:
+            image = linear @ self._support
+            spread = image.H @ quadratic @ image
+        queries = (
+            apply(location, parameter.value),
+            apply(quadratic @ location, parameter.value),
+            trace(spread, key=key, method=method),
+        )
+        offset_result = None
+        if offset is not None:
+            offset = _vector(offset, m)
+            offset_result = offset if isinstance(offset, Result) else _result(offset)
+            queries += (apply(quadratic, offset_result.value),)
+        if self._form == "canonical":
+            # A root solve retains its original-coefficient residual diagnostics;
+            # its factorization is shared with the projected actions and trace.
+            queries += (self._mean_query(parameter),)
+        answers = self._compute(queries)
+        projected, weighted, spread = answers[:3]
+        centered, image = projected.value, weighted.value
+        parts = (*answers, parameter)
+        if offset_result is not None:
+            centered, shift = _align_outputs(centered, offset_result.value)
+            image, weighted_shift = _align_outputs(image, answers[3].value)
+            centered, image = centered - shift, image - weighted_shift
+            parts += (offset_result,)
+        value = kernels.sum(kernels.conj(centered) * image, axis=0) + spread.value
+        answer = _result(value, *parts)
+        return answer if return_result else answer.value
+
     def _density_queries(self, x, parameter, batch):
         determinant = logdet(self.operator)
         if self._form == "canonical":
@@ -409,8 +528,8 @@ class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
         return_result: bool = False,
     ) -> Any:
         """Draw (n,), (n, count), (n, D), or (n, D, count), respectively."""
-        mean, draw, parts = _sample(self, key, count, method)
-        answer = _sample_result(self, mean, draw, parts, count)
+        mean, draw, parts = self._sample(key, count, method)
+        answer = self._sample_result(mean, draw, parts, count)
         return answer if return_result else answer.value
 
     def _checked_prior(self):
@@ -420,15 +539,191 @@ class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
                 return _replace(self, operator=operator), status
         return self, None
 
-    def _pushforward_mean(self, operator, offset):
-        mean = self.mean(return_result=True)
-        mapped = self._compute(apply(operator, mean.value))
-        value = (
-            mapped.value
-            if offset is None
-            else mapped.value + _shift_columns(_vector(offset, operator.shape[0]), mapped.value)
+    def _check_zero_image(self, observation, basis, image):
+        observed_bound, basis_bound = observation.norm_bound(), basis.norm_bound()
+        dtype = image.value.dtype
+        values = image.value
+        parts = (image,)
+        if observed_bound is not None and basis_bound is not None:
+            reference = basis_bound * kernels.ones((1, basis.shape[1]), dtype=dtype, like=values)
+        elif isinstance(basis, Product) and isinstance(basis.factors[-1], NullSpace):
+            # For a solved root the coefficient may not give a norm bound.
+            # The unprojected design still gives a scale for this contraction.
+            root = reduce(matmul, basis.factors[:-1])
+            unprojected = self._compute(matrix(observation @ root))
+            parts += (unprojected,)
+            values, reference = values.reshape(-1), unprojected.value.reshape(-1)
+            observed_bound = 1
+        else:
+            # With no norm bound the zero-rank promise requires a resolved zero.
+            reference = values
+            observed_bound = 0
+        check = _residual_result(
+            values,
+            reference,
+            None,
+            observed_bound,
+            tolerance(max(1, *image.value.shape), canonical_dtype(image.value)),
+            origin="zero-rank image",
+            outside=Status.VIOLATED,
+            whole=True,
         )
-        return _result(value, mean, mapped)
+        return (*parts, check)
+
+    def _noise(self, rows, like, noise, noise_precision):
+        if (noise is None) == (noise_precision is None):
+            raise ValueError("pass exactly one of noise and noise_precision")
+        value = noise if noise is not None else noise_precision
+        if isinstance(value, Operator):
+            if value.shape != (rows, rows):
+                raise ValueError(f"noise must have shape ({rows}, {rows}), got {value.shape}")
+            value, status = _checked_stored(value, self._compute, semidefinite=noise is None)
+            if noise is not None:
+                return inv(_positive_operator(value)), status
+            if status is None and positive_semidefinite not in infer(value, self._rules):
+                raise ValueError("noise_precision must have declared positive semidefiniteness")
+            if isinstance(value, Factored):
+                status = value.status
+            return assume(value, positive_semidefinite), status
+        strict = noise is not None or isinstance(value, PositiveScalar)
+        if isinstance(value, PositiveScalar):
+            value = value.value
+        if isinstance(value, Real) and not hasattr(value, "dtype"):
+            if not (np.isfinite(value) and (value > 0 if strict else value >= 0)):
+                if strict:
+                    raise ValueError("noise must be positive and finite")
+                raise ValueError("noise_precision must be nonnegative and finite")
+        if getattr(value, "shape", ()) != ():
+            raise ValueError("noise must be an operator or a scalar")
+        value = value * kernels.ones((), dtype=working_precision(self.operator, like), like=like)
+        value, status = geometry._checked_entries(value, semidefinite=not strict)
+        weight = 1 / value if noise is not None else value
+        promise = positive_definite if strict else positive_semidefinite
+        return diag(weight * kernels.ones((rows,), dtype=value.dtype, like=like), promise), status
+
+    def to_precision_dense(self) -> Self:
+        """Materialize a fixed precision state, subject to this model's form limit.
+
+        Call once before a scan; condition_step retains its exact PyTree structure.
+        """
+        parameter = self._parameter_result()
+        precision = self._compute(matrix(self._precision))
+        linear = (
+            parameter
+            if self._form == "canonical"
+            else self._compute(apply(self._precision, parameter.value))
+        )
+        linear = _result(linear.value, parameter, linear, status=kernels.max(precision.status))
+        return _replace(
+            self,
+            operator=dense(precision.value, positive_definite),
+            _parameter=Result(linear.value, kernels.max(linear.status), _EMPTY_DIAGNOSTICS),
+            _form="canonical",
+        )
+
+    def _lanczos_method(self, policy):
+        if isinstance(policy, LanczosFunction):
+            return policy
+        return LanczosFunction(
+            steps=policy.max_iterations or min(30, self.operator.shape[0]), rtol=policy.rtol
+        )
+
+    def _sample(self, key, count, method):
+        parameter = self._parameter_result()
+        key = _key(key, parameter.value)
+        channels = parameter.value.shape[1] if parameter.value.ndim == 2 else None
+        draws = count if channels is None else channels * (1 if count is None else count)
+        if self._support is not None:
+            if method is not None:
+                raise ValueError("affine-support sampling uses the covariance factor directly")
+            if count is not None and count < 0:
+                raise ValueError("count must be nonnegative")
+            width = self._support.shape[1]
+            shape = (width,) if draws is None else (width, draws)
+            noise = kernels.normal(
+                key, shape=shape, dtype=working_precision(self.operator, parameter.value)
+            )
+            draw = self._compute(apply(self._support, noise))
+            return parameter.value, draw, (parameter,)
+        covariance = self._covariance
+        # A complex mean on a real covariance still denotes a circular complex law.
+        extra_complex = self._complex() and working_precision(covariance).kind != "c"
+        if extra_complex:
+            key, second = kernels.split_key(key, count=2)
+        policy = method or self._method(Sample)
+        if isinstance(policy, (Lanczos, LanczosFunction)):
+            if count is not None and count < 0:
+                raise ValueError("count must be nonnegative")
+            action_method = self._lanczos_method(policy)
+            shape = (self.operator.shape[0],) if draws is None else (self.operator.shape[0], draws)
+            noise = kernels.normal(
+                key, shape=shape, dtype=working_precision(self.operator, parameter.value)
+            )
+            transform = power(self.operator, 0.5 if self._form == "covariance" else -0.5)
+            draw = self._compute(apply(transform, noise, method=action_method))
+            mean = self.mean(return_result=True)
+            return mean.value, draw, (mean, parameter)
+        query = sample(covariance, key, count=draws, method=method)
+        if self._form == "canonical":
+            mean, draw = self._compute((self._mean_query(parameter), query))
+            parts = (mean, parameter)
+        else:
+            mean, draw, parts = parameter, self._compute(query), (parameter,)
+        if extra_complex:
+            imaginary = self._compute(sample(covariance, second, count=draws, method=method))
+            draw = _result((draw.value + 1j * imaginary.value) / 2**0.5, draw, imaginary)
+        return mean.value, draw, parts
+
+    def _sample_result(self, mean, draw, parts, count, status=None):
+        batch = (mean.shape[1],) if mean.ndim == 2 else ()
+        if count is not None:
+            batch += (count,)
+        value = kernels.reshape(draw.value, shape=(self.operator.shape[0], *batch))
+        shifted = mean if count is None else mean[..., None]
+        # Collapse per-column status before restoring the output layout.
+        collapsed = tuple(replace(part, status=_worst(part.status)) for part in (draw, *parts))
+        answer = _result(draw.value, *collapsed, status=status)
+        final = _result(shifted + value, status=kernels.max(answer.status))
+        return Result(final.value, final.status, answer.diagnostics)
+
+    def condition(
+        self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
+    ) -> Self:
+        """Condition on a linear observation y = H x + ε.
+
+        With noise, the prior must be positive definite and the posterior is too.
+        With neither `noise` nor `noise_precision`, the observation is exact: the
+        posterior lies on the affine support H x = y. That path forms the
+        rectangular observation design within the model's limits and checks
+        consistency for each observation column.
+
+        Args:
+            observation: The m × n operator H.
+            y: The observation, of length m.
+            noise: The covariance of ε, a positive definite operator or a positive
+                scalar. Exclusive with `noise_precision`. With neither, the
+                observation is exact.
+            noise_precision: The precision of ε, a nonnegative scalar or positive
+                semidefinite operator. A zero eigenvalue ignores that direction of y.
+            rank: For exact conditioning, the rank of H on the prior support.
+                Defaults to the smaller dimension; supply the exact rank for
+                redundant observations.
+
+        Returns:
+            The posterior `Gaussian`.
+
+        Raises:
+            ValueError: If shapes disagree, or `rank` is given with noise.
+        """
+        return conditioning.condition(
+            self, observation, y, noise=noise, noise_precision=noise_precision, rank=rank
+        )
+
+    def condition_step(self, observation: Operator, y, *, noise=None, noise_precision=None) -> Self:
+        """Update a state produced by to_precision_dense, preserving array shapes."""
+        return conditioning.condition_step(
+            self, observation, y, noise=noise, noise_precision=noise_precision
+        )
 
     def pushforward(
         self, operator: Operator, offset=None, *, rank: int | None = None
@@ -439,34 +734,11 @@ class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
         the prior rank and the output dimension. Pass `rank` for a map that
         reduces this further or to request an affine-support output.
         """
-        location = self._pushforward_mean(operator, offset)
-        if self._support is not None or rank is not None or operator.shape[0] > operator.shape[1]:
-            basis, parts = self._geometry_root(location.value)
-            rank = min(operator.shape[0], self.rank) if rank is None else rank
-            if rank > self.rank:
-                raise ValueError("image rank cannot exceed the prior rank")
-            image = operator @ basis
-            pinv(image, rank=rank)  # Validate rank even on the zero-column path.
-            if rank == 0:
-                if self.rank and image.shape[0]:
-                    parts += self._check_zero_image(operator, basis, self._compute(matrix(image)))
-                image = Zero((operator.shape[0], 0), image.dtype)
-            else:
-                parts += (self._validate_support(image, rank, location.value),)
-            return self._with_support(image, _result(location.value, location, *parts), rank)
-        return _replace(
-            self,
-            operator=_positive_operator(operator @ self._covariance @ operator.H),
-            _parameter=location,
-            _form="covariance",
-        )
+        return conditioning.pushforward(self, operator, offset, rank=rank)
 
     def marginal(self, indices, *, rank: int | None = None) -> "Gaussian":
         """Select coordinates in the supplied order."""
-        return self.pushforward(
-            _selection(indices, self.operator.shape[0], self._parameter_result().value),
-            rank=rank,
-        )
+        return conditioning.marginal(self, indices, rank=rank)
 
     def predict(
         self,
@@ -478,35 +750,54 @@ class Gaussian(GaussianConditioning, GaussianGeometry, Structured):
         rank: int | None = None,
     ) -> "Gaussian":
         """The observation law, optionally including independent additive noise."""
-        if noise is None and noise_precision is None:
-            return self.pushforward(observation, offset, rank=rank)
-        if rank is None:
-            location = self._pushforward_mean(observation, offset)
-            covariance = observation @ self._covariance @ observation.H
-        else:
-            prediction = self.pushforward(observation, offset, rank=rank)
-            location, covariance = prediction._parameter, prediction.operator
-        weight, status = self._noise(observation.shape[0], location.value, noise, noise_precision)
-        return _replace(
+        return conditioning.predict(
             self,
-            operator=_positive_operator(covariance + inv(weight)),
-            _parameter=_result(location.value, location, status=status),
-            _form="covariance",
-            _support=None,
-            _rank=None,
+            observation,
+            noise=noise,
+            noise_precision=noise_precision,
+            offset=offset,
+            rank=rank,
         )
 
     def cross_covariance(self, left: Operator, right: Operator | None = None) -> Operator:
         """Return left Σ rightᴴ, or left Σ when right is omitted."""
-        covariance = left @ self.covariance
-        return covariance if right is None else covariance @ right.H
+        return conditioning.cross_covariance(self, left, right)
+
+    def multiply(self, other: Self, *, key=None, return_result: bool = False) -> tuple[Self, Any]:
+        """Fuse two densities and return their log normalization constant."""
+        return conditioning.multiply(self, other, key=key, return_result=return_result)
 
     def whiten(self, x, *, event_axis=None, return_result: bool = False) -> Any:
         """Map observations to unit covariance coordinates."""
-        answer = _transform(self, x, event_axis, False)
-        return answer if return_result else answer.value
+        return geometry.whiten(self, x, event_axis=event_axis, return_result=return_result)
 
     def unwhiten(self, z, *, event_axis=None, return_result: bool = False) -> Any:
         """Map unit covariance coordinates to observations."""
-        answer = _transform(self, z, event_axis, True)
-        return answer if return_result else answer.value
+        return geometry.unwhiten(self, z, event_axis=event_axis, return_result=return_result)
+
+    def kl_divergence(self, other: Self, *, key=None, return_result: bool = False) -> Any:
+        """KL(self || other), per channel for multi-output means."""
+        return geometry.kl_divergence(self, other, key=key, return_result=return_result)
+
+    def wasserstein2_squared(self, other: Self, *, return_result: bool = False) -> Any:
+        """The squared 2-Wasserstein (Bures–Wasserstein) distance to another Gaussian.
+
+        For real laws N(μ₁, Σ₁) and N(μ₂, Σ₂) this is
+        ‖μ₁ − μ₂‖² + tr Σ₁ + tr Σ₂ − 2 tr (Σ₁^½ Σ₂ Σ₁^½)^½. The covariance term is
+        computed as the squared residual of square-root factors aligned by
+        orthogonal Procrustes, which avoids the nested square root.
+
+        Args:
+            other: A real, positive definite `Gaussian` with the same event size.
+
+        Returns:
+            One distance per mean column, or its checked `Result` with `return_result=True`.
+
+        Raises:
+            ValueError: If either law is complex or has an affine support, or the
+                event sizes differ.
+        """
+        return geometry.wasserstein2_squared(self, other, return_result=return_result)
+
+
+register_kinds(Gaussian)

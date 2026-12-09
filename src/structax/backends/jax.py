@@ -589,17 +589,17 @@ class JAX(Backend):
         check(status)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayoutCache, get_pytree_cache, set_pytree_cache
+        from ..fields import PyTreeLayout, attach_pytree_layout, pytree_layout_of
 
         if kind in _registered:
             return
 
         def flatten(node):
-            layout = get_pytree_cache(node, "jax")
+            layout = pytree_layout_of(node, "jax")
 
             def encode(name, path, value):
                 static_leaf = is_structure(value) and (
-                    layout is None or (name, path) in layout.literal_indices
+                    layout is None or (name, path) in layout.literals
                 )
                 return _Literal(value) if static_leaf else value
 
@@ -618,9 +618,9 @@ class JAX(Backend):
                     indices = None
                 else:
                     # A dynamic slot can now contain a PyTree itself (including None).
-                    tree = layout.tree_spec
+                    tree = layout.tree
                     leaves = tree.flatten_up_to(values)
-                    indices = layout.sharing_indices
+                    indices = layout.sharing
                 leaves, indices = shared_leaves(leaves, indices)
                 children = tuple(
                     (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
@@ -650,7 +650,7 @@ class JAX(Backend):
             for name, child in zip(data, children, strict=True):
                 value = _map_field(lambda path, v: decode(name, path, v), child)
                 object.__setattr__(node, name, value)
-            set_pytree_cache(node, "jax", PyTreeLayoutCache(tree, frozenset(literals), indices))
+            attach_pytree_layout(node, "jax", PyTreeLayout(frozenset(literals), tree, indices))
             return node
 
         jax.tree_util.register_pytree_with_keys(kind, flatten, unflatten)

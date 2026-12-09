@@ -36,7 +36,7 @@ from .operators import (
     identity,
     inv,
 )
-from .operators.capabilities import slice_principal, supports_principal_slice
+from .operators.capabilities import principal_slice, supports
 from .properties import (
     assume,
     hermitian,
@@ -534,7 +534,7 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
     Algebra: Structax.RandNLA.block_jacobi_inverse_diagonal.
     """
     from .operators import BlockDiagonal
-    from .structures.block_banded.operators import BlockBanded
+    from .structures.block_bands.operators import BlockBanded
 
     if a.shape[0] != a.shape[1]:
         raise ValueError("block Jacobi needs a square operator")
@@ -564,8 +564,8 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
         parts = []
         for start in range(0, n, block_size):
             stop = min(n, start + block_size)
-            if supports_principal_slice(a) and _builder() is not None:
-                part = slice_principal(a, start, stop, kernels.constant(value=0, dtype="index"))
+            if supports(a, principal_slice) and _builder() is not None:
+                part = principal_slice(a, start, stop, kernels.constant(value=0, dtype="index"))
             else:
                 units = kernels.transpose(
                     kernels.one_hot(indices[start:stop], n=n, dtype=working_precision(a))

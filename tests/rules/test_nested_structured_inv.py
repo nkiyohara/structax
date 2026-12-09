@@ -10,9 +10,9 @@ import structax as stx
 from structax import kernels
 from structax.ir import Region
 from structax.ir.trace import variation
-from structax.structures.block_banded import BlockBidiagonal, block_banded
+from structax.structures.block_bands import BlockBidiagonal, block_banded
 from structax.structures.hierarchical import hodlr
-from structax.structures.lti_ssm import lti_ssm
+from structax.structures.lti_state_space import lti_ssm
 from structax.structures.semiseparable import semiseparable, semiseparable_triangular
 
 KINDS = (

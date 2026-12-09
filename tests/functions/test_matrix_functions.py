@@ -476,7 +476,7 @@ def test_direct_exports_and_rule_identity():
     assert eigenpairs is spectral.eigenpairs is functions.eigenpairs is stx.eigenpairs
     assert singular_triplets is functions.singular_triplets is stx.singular_triplets
     assert cos.__module__ == f"{PACKAGE}.matrix_functions.scalar"
-    assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral"
+    assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral.queries"
     assert mf.LanczosFunction.__module__ == "structax.methods"
     assert set(mf.rules) <= set(functions.rules)
     assert set(spectral.rules) <= set(functions.rules)

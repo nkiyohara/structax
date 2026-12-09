@@ -33,9 +33,9 @@ from .operators import Operator, block_diag, dense, inv
 from .properties import positive_definite
 from .queries import logdet, matrix, sample, solve
 from .result import Diagnostics, Result, Status
-from .structures.block_banded import block_tridiagonal, inverse_blocks
-from .structures.lti_ssm import van_loan_step
-from .structures.lti_ssm.algorithms import time_scan
+from .structures.block_bands import block_tridiagonal, inverse_blocks
+from .structures.lti_state_space import van_loan_step
+from .structures.lti_state_space.algorithms import time_scan
 
 __all__ = ["LinearGaussianSSM", "SmoothingState", "FilteringState", "BridgeState"]
 

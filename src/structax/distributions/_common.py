@@ -12,15 +12,13 @@ from ..backends import backend_of, canonical_dtype, working_dtype
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
-from ..operators import Dense, Diagonal, dense, select, sqrt
-from ..properties import assume, positive_definite, positive_semidefinite
-from ..queries import Apply, Diag, LogDet, Quad, Sample, Trace, apply, root
+from ..operators import select
+from ..properties import assume, positive_definite
+from ..queries import Apply, Diag, LogDet, Quad, Sample, Trace
 from ..result import Diagnostics, Result, Status
 from ..rules import default_rules, infer
 
 _EMPTY_DIAGNOSTICS = Diagnostics()
-
-_STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
 
 
 def _method_kinds(method):
@@ -169,7 +167,7 @@ def _stop_gradient(x):
     return x
 
 
-def _check_status(finite, holds, *, failure=Status.VIOLATED):
+def _promise_status(finite, holds, *, failure=Status.VIOLATED):
     return kernels.where(
         finite, kernels.where(holds, int(Status.OK), int(failure)), int(Status.UNRESOLVED)
     )
@@ -183,40 +181,8 @@ def _hermitian_storage(operator):
     safe = kernels.where(finite, values, eye)
     rounding = tolerance(values.shape[0], canonical_dtype(values)) * kernels.max(kernels.abs(safe))
     symmetric = kernels.all(kernels.abs(safe - _adjoint(safe)) <= rounding)
-    status = _check_status(finite, symmetric)
+    status = _promise_status(finite, symmetric)
     return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status, eye
-
-
-def _checked_entries(values, *, semidefinite=False):
-    """Check scalar or diagonal entries and substitute a safe value on failure."""
-    real = kernels.real(values)
-    sign = real >= 0 if semidefinite else real > 0
-    status = _check_status(
-        kernels.all(kernels.isfinite(values)), kernels.all(sign & (kernels.imag(values) == 0))
-    )
-    return kernels.where(status == Status.OK, values, 1), status
-
-
-def _checked_stored(operator, evaluate, *, semidefinite=False):
-    """Validate stored parameters even when subsequent queries only read some entries."""
-    if isinstance(operator, Diagonal):
-        values, status = _checked_entries(operator.values, semidefinite=semidefinite)
-        return replace(operator, values=values), status
-    if not isinstance(operator, Dense) or not operator.shape[0]:
-        return operator, None
-    operator, status, eye = _hermitian_storage(operator)
-    values = operator.matrix
-    # Cholesky reads just one triangle. Check storage before asking the planner
-    # to verify definiteness at the model's working precision.
-    safe = _stop_gradient(values)
-    if semidefinite:
-        # Applying the PSD square root tests its domain, including zero modes.
-        zero = kernels.zeros((values.shape[0],), dtype=values.dtype, like=values)
-        query = apply(sqrt(dense(safe, positive_semidefinite)), zero)
-    else:
-        query = root(dense(safe, positive_definite))
-    status = kernels.maximum(status, evaluate(query).status)
-    return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status
 
 
 def _residual_result(
@@ -239,7 +205,7 @@ def _residual_result(
         rhs = rhs_norm
     if whole:
         error, residual, rhs = map(_worst, (error, residual, rhs))
-    status = _check_status(kernels.isfinite(error), error <= rtol, failure=outside)
+    status = _promise_status(kernels.isfinite(error), error <= rtol, failure=outside)
     diagnostics = Diagnostics(error, residual_norm=residual, rhs_norm=rhs, origin=origin)
     return Result(kernels.where(status == Status.OK, error, float("nan")), status, diagnostics)
 

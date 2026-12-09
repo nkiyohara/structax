@@ -28,7 +28,7 @@ from ...operators import (
 from ...operators.capabilities import (
     is_directly_solvable,
     is_structured_block_bidiagonal,
-    slice_principal,
+    principal_slice,
     stored_frobenius_parts,
 )
 from ...operators.helpers import array_input, promote_dtypes, static_size
@@ -122,7 +122,7 @@ class BlockBanded(Leaf):
         return _band_action(self._bands(), rows, columns, p, q, x, dtype)
 
 
-@slice_principal.register
+@principal_slice.register
 def _slice_block_banded(op: BlockBanded, start: int, stop: int, valid):
     p, q = map(int, op.bands[0].shape[1:])
     if p != q or start % p or stop % p:

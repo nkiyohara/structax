@@ -1,5 +1,6 @@
 """Semiseparable operators, constructors, and planning rules."""
 
+from . import rules as rules
 from .algorithms import (
     _chunked as _chunked,
 )
@@ -35,7 +36,6 @@ from .rules import (
     logabsdet_semiseparable_triangular,
     logdet_semiseparable_triangular,
     mirrored_semiseparable_is_hermitian,
-    rules,
     shifted_semiseparable_form,
     slogdet_semiseparable_triangular,
     solve_semiseparable_triangular,
@@ -76,5 +76,4 @@ __all__ = [
     "sum_semiseparable_diagonal",
     "shifted_semiseparable_form",
     "through_shifted_semiseparable",
-    "rules",
 ]

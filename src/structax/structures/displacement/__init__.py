@@ -1,12 +1,12 @@
 """Displacement generators for Cauchy-like and Toeplitz matrices."""
 
+from . import rules as rules
 from .algorithms import toeplitz_to_cauchy_like
 from .operators import CauchyLike, GKOFactor, cauchy_like, loewner
 from .rules import (
     diagonal_cauchy_like,
     gko_lu,
     heinig_toeplitz,
-    rules,
     slogdet_fourier,
     slogdet_gko,
     solve_gko,
@@ -28,5 +28,4 @@ __all__ = [
     "gko_lu",
     "solve_gko",
     "slogdet_gko",
-    "rules",
 ]

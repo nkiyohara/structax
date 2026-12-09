@@ -8,7 +8,7 @@ import pytest
 import structax as stx
 from structax import kernels as k
 from structax.operators import PositiveScalar, Sum, positive, same
-from structax.operators.positive_scalar import checked_positive
+from structax.operators.positive_scalars import checked_positive
 from structax.planner.structure import bind_inputs, separate_inputs
 from structax.rules.core import infer
 

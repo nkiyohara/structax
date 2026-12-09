@@ -11,15 +11,8 @@ from ..properties import Property, hermitian
 from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
 from ..rules import shapes
 from ..rules.core import properties_of, reduction
-from .spectral import (
-    Eigenpairs,
-    _finite,
-    _Pencil,
-    _phase,
-    _positive_metric,
-    eigenpairs,
-    matrix_array,
-)
+from .spectral._common import _finite, _phase, _positive_metric, matrix_array
+from .spectral.queries import Eigenpairs, _Pencil, eigenpairs
 
 _QZ = "Moler & Stewart, SIAM J. Numer. Anal. 10 (1973), doi:10.1137/0710024"
 _PROOF = "Structax.CompatibleQZ.pencil"

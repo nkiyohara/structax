@@ -20,8 +20,8 @@ from structax.structures.displacement import (
     loewner,
     toeplitz_to_cauchy_like,
 )
-from structax.structures.displacement import rules as displacement_rules
-from structax.structures.lti_ssm import LTIStateSpace, lti_ssm
+from structax.structures.displacement.rules import rules as displacement_rules
+from structax.structures.lti_state_space import LTIStateSpace, lti_ssm
 
 LIMITS = stx.Limits(form=0)
 
@@ -421,7 +421,7 @@ def test_torch_cpu_schur_and_gko():
 
 ROOT = Path(__file__).resolve().parents[2] / "src" / "structax" / "structures"
 
-FAMILIES = ("displacement", "lti_ssm")
+FAMILIES = ("displacement", "lti_state_space")
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -430,7 +430,7 @@ def test_direct_structure_imports(family):
     assert Path(package.__file__).parent == ROOT / family
     for name in package.__all__:
         assert getattr(package, name) is not None
-    assert all(rule.body.__module__.endswith(f".{family}.rules") for rule in package.rules)
+    assert all(rule.body.__module__.endswith(f".{family}.rules") for rule in package.rules.rules)
 
 
 def _example(kind):

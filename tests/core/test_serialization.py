@@ -13,8 +13,8 @@ from structax.backends import use_backend
 from structax.operators import Linear
 from structax.planner.structure import separate_inputs
 from structax.serialization import load_operator, plan_summary, save_operator, save_plan_metadata
-from structax.structures.block_banded import BandedQ
-from structax.structures.tensor_train import TensorTrain
+from structax.structures.block_bands import BandedQ
+from structax.structures.tensor_trains import TensorTrain
 from structax.structures.tiled import TiledKernel
 
 

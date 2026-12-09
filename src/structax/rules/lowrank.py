@@ -27,7 +27,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..operators.positive_scalar import checked_positive
+from ..operators.positive_scalars import checked_positive
 from ..properties import (
     full_column_rank,
     invertible,

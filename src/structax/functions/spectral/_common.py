@@ -2,24 +2,18 @@
 
 from functools import reduce
 from operator import and_
-from typing import Literal
 
 from ... import checks, kernels
 from ...ir import ask
 from ...operators import Dense, Identity, Orthonormal, Triangular
 from ...properties import Property
 from ...queries import apply
-from ...rules import shapes
 from ...rules.closure import as_original
 
-_positive_metric = Property("positive_metric")
-End = Literal["largest", "smallest"]
 _GOLUB = "Golub & Van Loan, Matrix Computations, 4th ed."
+
+
 _KRYLOV_SCHUR = "G. W. Stewart, SIAM J. Matrix Anal. Appl. 23 (2001), pp. 601–614"
-
-
-def _form(shape):
-    return lambda a: (shapes.Request(a, shape),)
 
 
 def _adjoint(a):
@@ -40,11 +34,6 @@ def _nonzero(x):
 
 def _finite(*arrays):
     return reduce(and_, (kernels.all(kernels.isfinite(array)) for array in arrays))
-
-
-def _normalize(x):
-    exponent, length = checks.scaled_length(x)
-    return kernels.ldexp(x, -exponent) / _nonzero(length)
 
 
 def matrix_array(a, dtype):
@@ -114,3 +103,6 @@ def _algebraic_order(values, count, which):
     if count is None:
         return order
     return (kernels.flip(order) if which == "largest" else order)[:count]
+
+
+_positive_metric = Property("positive_metric")

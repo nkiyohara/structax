@@ -1,5 +1,6 @@
 """Exact binary hierarchical matrices and their structured direct factors."""
 
+from . import rules as rules
 from .operators import (
     HODLR,
     HSS,
@@ -11,7 +12,6 @@ from .operators import (
     hss,
     hss_compress,
 )
-from .rules import rules
 
 __all__ = [
     "HODLR",
@@ -20,7 +20,6 @@ __all__ = [
     "HSSULV",
     "hodlr",
     "hss",
-    "rules",
     "HSSRoot",
     "hodlr_compress",
     "hss_compress",

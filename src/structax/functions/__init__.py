@@ -1,7 +1,6 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
 from ..methods import Arnoldi, LanczosFunction, TaylorExp
-from ..operators import polar
 from . import compatible, matrix_functions, pencils, spectral, subspaces
 from .compatible import compatible_solve
 from .matrix_functions import (
@@ -36,7 +35,6 @@ spectral.rules += subspaces.rules
 rules = (*spectral.rules, *matrix_functions.rules, *compatible.rules, *pencils.rules)
 
 __all__ = [
-    "polar",
     "singular_value_function",
     "Arnoldi",
     "ChebyshevPolynomial",

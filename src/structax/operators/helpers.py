@@ -27,7 +27,7 @@ from ..properties import (
     positive_semidefinite,
 )
 from ..result import Status
-from .positive_scalar import PositiveScalar, checked_positive
+from .positive_scalars import PositiveScalar, checked_positive
 
 Array = Any
 

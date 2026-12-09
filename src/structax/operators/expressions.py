@@ -40,7 +40,7 @@ from .helpers import (
     weight_dtype,
 )
 from .leaves import Dense, Diagonal, Fourier, Identity, Permutation, Selection, Sine, Zero
-from .positive_scalar import PositiveScalar, checked_positive
+from .positive_scalars import PositiveScalar, checked_positive
 
 
 def _binary_parts(value):

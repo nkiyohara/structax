@@ -14,7 +14,7 @@ import structax as stx
 from structax.fields import array_leaves
 from structax.operators import BlockDiagonal, Sum
 from structax.rules import infer
-from structax.structures.tensor_train import TensorTrain
+from structax.structures.tensor_trains import TensorTrain
 
 MATRIX_FREE = stx.Limits(form=0, column_loops=0)
 TENSOR_RULES = stx.default_rules

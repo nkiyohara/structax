@@ -68,7 +68,7 @@ from ..rules import (
 from ..rules.derivatives import svdvals_pullback
 from ..rules.differentials import singular_value_separation
 from ..rules.tangents import svdvals_tangent
-from .tensor_train import TensorTrain
+from .tensor_trains import TensorTrain
 
 _TRACE_PROPERTIES = frozenset((hermitian, positive_semidefinite, positive_definite))
 

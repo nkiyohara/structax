@@ -252,7 +252,7 @@ def jacobi(a: Operator, *, source_properties: frozenset[Property] = frozenset())
 def block_jacobi(a, *, source_properties=frozenset()):
     """Stored diagonal blocks, with inherited positive-definite promises."""
     from ..operators import Block, BlockDiagonal
-    from ..structures.block_banded.operators import BlockBanded
+    from ..structures.block_bands.operators import BlockBanded
 
     if not isinstance(a, (Block, BlockDiagonal, BlockBanded)):
         return None
@@ -362,7 +362,7 @@ def estimated_work(a, factory, iterations, limits):
         setup, step, storage, instructions = _inverse_work(candidate)
     elif factory is block_jacobi:
         from ..operators import Block, BlockDiagonal
-        from ..structures.block_banded.operators import BlockBanded
+        from ..structures.block_bands.operators import BlockBanded
 
         if isinstance(a, BlockBanded):
             width = int(a.bands[0].shape[1])

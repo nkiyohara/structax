@@ -9,16 +9,16 @@ from typing import Any, Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import backend_of, canonical_dtype
+from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import Structured, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator, inv
-from ..operators.positive_scalar import positive
+from ..operators.positive_scalars import positive
 from ..queries import Query, apply, quad, working_precision
 from ..result import Result, Status
 from ..rules import Rules, default_rules
-from ._checks import (
+from ._common import (
     _array,
     _density_result,
     _key,
@@ -29,7 +29,6 @@ from ._checks import (
     _validate_method,
     _vector,
 )
-from ._transforms import _sample, _sample_result
 from .gaussian import Gaussian
 
 
@@ -224,7 +223,7 @@ class StudentT(Structured):
         like = gaussian._parameter_result().value
         key = _key(key, like)
         normal, mixing = kernels.split_key(key, count=2)
-        loc, draw, parts = _sample(gaussian, normal, count, None)
+        loc, draw, parts = gaussian._sample(normal, count, None)
         df, status = self._degrees()
         df = kernels.astype(df, dtype=canonical_dtype(draw.value))
         shape = draw.value.shape[1:]
@@ -244,7 +243,7 @@ class StudentT(Structured):
 
             chi_square = 2 * random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
         scaled = _result(draw.value / kernels.sqrt(chi_square / df), draw, status=status)
-        answer = _sample_result(gaussian, loc, scaled, parts, count, status)
+        answer = gaussian._sample_result(loc, scaled, parts, count, status)
         return answer if return_result else answer.value
 
     def marginal(self, indices) -> "StudentT":
@@ -298,3 +297,6 @@ class StudentT(Structured):
         return replace(
             self, df=updated_df, loc=updated_loc, operator=multiplier * schur, form="scale"
         )
+
+
+register_kinds(StudentT)

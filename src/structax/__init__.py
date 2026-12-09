@@ -250,7 +250,7 @@ from .serialization import (
     save_operator,
     save_plan,
 )
-from .structures.block_banded import (
+from .structures.block_bands import (
     block_banded,
     block_bidiagonal,
     block_tridiagonal,
@@ -260,7 +260,7 @@ from .structures.block_banded import (
 )
 from .structures.displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
 from .structures.hierarchical import hodlr, hodlr_compress, hss, hss_compress
-from .structures.lti_ssm import bilinear_step, lti_ssm, van_loan_step, zoh_step
+from .structures.lti_state_space import bilinear_step, lti_ssm, van_loan_step, zoh_step
 from .structures.semiseparable import (
     block_causal_ssm,
     causal_ssm,
@@ -281,7 +281,7 @@ from .structures.sparse_direct import (
     static_sparse,
 )
 from .structures.tensor_ops import cp_unfold, partial_trace, tucker_unfold
-from .structures.tensor_train import (
+from .structures.tensor_trains import (
     tensor_train,
     tensor_train_add,
     tensor_train_matmul,

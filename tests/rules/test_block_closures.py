@@ -10,7 +10,7 @@ import structax as stx
 from structax import kernels as k
 from structax.backends import backend_of, use_backend
 from structax.ir import Builder
-from structax.structures.block_banded.rules import (
+from structax.structures.block_bands.rules import (
     combine_block_banded_terms,
     combine_block_diagonal_terms,
     combine_stack_diagonal,
@@ -19,7 +19,10 @@ from structax.structures.block_banded.rules import (
 )
 from structax.structures.hierarchical.rules import sum_hodlr_diagonal, sum_hss_diagonal
 from structax.structures.semiseparable.rules import sum_semiseparable_diagonal
-from structax.structures.tensor_train import combine_tensor_train_terms, multiply_tensor_train_terms
+from structax.structures.tensor_trains import (
+    combine_tensor_train_terms,
+    multiply_tensor_train_terms,
+)
 
 LIMITS = stx.Limits(form=0)
 

@@ -2,7 +2,7 @@
 
 Integration: install ``register_toeplitz(backend, dtype_of)`` from
 ``structax.backends.toeplitz`` when initializing each backend, then extend the
-planner's rule collection with ``default_rules.extend(*rules)``. Builders and
+planner's rule collection with ``default_rules.extend(*rules.rules)``. Builders and
 ``CirculantEmbedding`` may be re-exported by the public API. The independent Lean
 module is ``Structax.BlockToeplitz``.
 
@@ -12,6 +12,7 @@ existing dense fallback subject to Limits; no implicit approximate solve is used
 """
 
 from ...methods import CirculantEmbedding
+from . import rules as rules
 from .algorithms import bccb_preconditioner
 from .operators import (
     BCCB,
@@ -23,7 +24,6 @@ from .operators import (
     block_toeplitz,
     bttb,
 )
-from .rules import rules
 
 __all__ = [
     "BCCB",
@@ -36,5 +36,4 @@ __all__ = [
     "block_circulant",
     "block_toeplitz",
     "bccb_preconditioner",
-    "rules",
 ]

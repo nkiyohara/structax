@@ -134,7 +134,7 @@ from .leaves import (
     Triangular,
     Zero,
 )
-from .positive_scalar import PositiveScalar, positive
+from .positive_scalars import PositiveScalar, positive
 
 __all__ = [
     "polar",

@@ -1,4 +1,4 @@
-"""Definite pencil factorizations and generalized LOBPCG."""
+"""Eigenpair rules for Hermitian-definite pencils."""
 
 from ... import checks, kernels
 from ...ir import ask, guard, measure, require, verify_promise
@@ -14,7 +14,6 @@ from ...rules.core import fact, reduction
 from ...rules.named import apply_preconditioner, ritz_count, start_vector
 from ._common import (
     _GOLUB,
-    End,
     _accurate,
     _action,
     _adjoint,
@@ -25,7 +24,7 @@ from ._common import (
     _positive_metric,
     _rounding,
 )
-from .eigenpairs import Eigenpairs, _Pencil
+from .queries import Eigenpairs, End, _Pencil
 
 
 @fact(hermitian, when=hermitian, proof="Structax.SpectralExtra.pencil")

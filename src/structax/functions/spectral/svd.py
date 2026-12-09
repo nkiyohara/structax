@@ -1,26 +1,12 @@
-"""Exact, metric, and randomized thin singular triplets."""
-
-from dataclasses import dataclass
-from typing import ClassVar
+"""Exact and randomized singular triplets with optional metrics."""
 
 from ... import kernels
-from ...backends import working_dtype
 from ...errors import Unsupported
-from ...fields import static
 from ...ir import ask, guard, hold, require, verify_promise
-from ...methods import Method, RandomizedSVD
-from ...operators import Array, Dense, Diagonal, Fourier, Identity, Operator, identity, inv
-from ...properties import Property, hermitian, positive_definite
-from ...queries import (
-    Query,
-    complex_dtype,
-    diagonal,
-    matrix,
-    real_dtype,
-    solve,
-    spectral_count,
-    working_precision,
-)
+from ...methods import RandomizedSVD
+from ...operators import Array, Dense, Diagonal, Fourier, Identity, Operator, inv
+from ...properties import hermitian, positive_definite
+from ...queries import complex_dtype, diagonal, matrix, real_dtype, solve, working_precision
 from ...result import Status
 from ...rules import shapes
 from ...rules.core import fact, reduction
@@ -41,91 +27,9 @@ from ._common import (
     _rounding,
     matrix_array,
 )
+from .queries import SingularTriplets, _MetricMap, singular_triplets
 
 _HALKO = "N. Halko, P.-G. Martinsson and J. A. Tropp, SIAM Rev. 53 (2011), Algs. 4.4 and 5.1"
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class _MetricMap(Operator):
-    """Bind both inner products to the coefficient for planning and differentiation."""
-
-    coefficient: Operator
-    left: Operator
-    right: Operator
-    bounded = False
-    serializable: ClassVar[bool] = False
-
-    @property
-    def shape(self):
-        return self.coefficient.shape
-
-    @property
-    def dtype(self):
-        return working_dtype(self.coefficient.dtype, self.left.dtype, self.right.dtype)
-
-
-@dataclass(frozen=True, repr=False, kw_only=True)
-class SingularTriplets(Query):
-    """Thin left singular vectors, singular values and right singular vectors."""
-
-    __module__ = __package__
-
-    k: int | None = static(default=None)
-
-    def result(self, properties: frozenset[Property]):
-        m, n = self.operator.shape
-        count = min((m, n), key=int) if self.k is None else self.k
-        dtype = working_precision(self.operator)
-        return ((m, count), dtype), ((count,), real_dtype(self.operator)), ((n, count), dtype)
-
-
-def singular_triplets(
-    a: Operator,
-    *,
-    k: int | None = None,
-    left_metric: Operator | None = None,
-    right_metric: Operator | None = None,
-    method: Method | None = None,
-    key: Array | None = None,
-) -> SingularTriplets:
-    """The singular triplets (U, s, V) of a, in decreasing singular-value order.
-
-    With metrics M on the output space and N on the input space, the bases satisfy
-    Uᴴ M U = Vᴴ N V = I, A V = U diag(s) and Aᴴ M U = N V diag(s). An omitted
-    metric is the identity. With ordinary inner products the full thin SVD
-    reconstructs A = U diag(s) Vᴴ.
-
-    Exact triplets have first derivatives at separated, positive singular values
-    with a locally fixed column phase. Metric derivatives include variations of
-    both inner products. `stx.RandomizedSVD` triplets have no derivative rules.
-
-    Args:
-        a: An m × n operator.
-        k: Keyword-only. The number of largest triplets. Defaults to all
-            min(m, n) of them.
-        left_metric: An m × m metric M, which must carry or imply the
-            `stx.positive_definite` promise.
-        right_metric: An n × n metric N, which must carry or imply the
-            `stx.positive_definite` promise.
-        method: An iterative method for a few triplets, such as
-            `stx.RandomizedSVD()`.
-        key: A random key for the iterative method's start.
-
-    Returns:
-        A lazy query whose value is ``(U, s, V)`` with shapes ``(m, k)``, ``(k,)``
-        and ``(n, k)``.
-    """
-    if left_metric is not None or right_metric is not None:
-        metrics = []
-        for metric, size in zip((left_metric, right_metric), a.shape, strict=True):
-            if metric is None:
-                metric = identity(size, dtype=a.dtype)
-            if metric.shape != (size, size):
-                raise ValueError(f"expected a square metric of shape {(size, size)}")
-            metrics.append(metric)
-        a = _MetricMap(a, *metrics)
-    k = spectral_count(k, min(a.shape, key=int), method)
-    return SingularTriplets(operator=a, k=k, method=method, key=key)
 
 
 @fact(_positive_metric, when=positive_definite, proof="Structax.PolarSVD.metric_equivalence")

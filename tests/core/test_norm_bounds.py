@@ -8,7 +8,7 @@ import pytest
 import structax as stx
 from structax.structures.displacement import cauchy_like
 from structax.structures.tensor_ops import cp_unfold
-from structax.structures.tensor_train import TensorTrain
+from structax.structures.tensor_trains import TensorTrain
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])

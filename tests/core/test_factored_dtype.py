@@ -14,7 +14,7 @@ import pytest
 import structax as stx
 from structax.distributions import Gaussian, StudentT
 from structax.operators.helpers import weight_dtype
-from structax.operators.positive_scalar import checked_positive
+from structax.operators.positive_scalars import checked_positive
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))

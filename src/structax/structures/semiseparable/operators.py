@@ -18,7 +18,7 @@ from ...operators.capabilities import (
     has_specialized_apply,
     is_directly_solvable,
     is_scalar_triangular,
-    slice_principal,
+    principal_slice,
 )
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, invertible
@@ -98,7 +98,7 @@ def _specialized_semiseparable_apply(op: Semiseparable) -> bool:
     )
 
 
-@slice_principal.register
+@principal_slice.register
 def _slice_semiseparable(op: Semiseparable, start: int, stop: int, valid):
     def sliced(x, lo=start, hi=stop):
         return transition_map(lambda a: guard(a[lo:hi], valid), x)

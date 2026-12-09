@@ -9,7 +9,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import jax_parallel, use_backend
 from structax.implicit import find_root, minimize
-from structax.structures.block_banded import BlockBidiagonal
+from structax.structures.block_bands import BlockBidiagonal
 
 NO_FORM = stx.Limits(form=0)
 

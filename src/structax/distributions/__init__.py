@@ -13,11 +13,7 @@ queries. `StudentT` does the same for a scale or inverse-scale operator. Pass
     log_p = posterior.log_prob(x)
 """
 
-from ..backends import register_kinds
-from ._checks import _replace as _replace
 from .gaussian import Gaussian
 from .student_t import StudentT
 
 __all__ = ["Gaussian", "StudentT"]
-
-register_kinds(Gaussian, StudentT)

@@ -7,7 +7,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.rules import default_rules
-from structax.structures.tensor_train import TensorTrain
+from structax.structures.tensor_trains import TensorTrain
 
 jax.config.update("jax_enable_x64", True)
 

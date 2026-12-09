@@ -368,6 +368,7 @@ def test_structure_capabilities_live_outside_operator():
         "inverse_diagonal_guards",
         "supports_principal_slice",
         "slice_principal",
+        "principal_slice",
         "has_stored_frobenius_parts",
         "stored_frobenius_parts",
     }
@@ -418,7 +419,9 @@ def test_rules_have_no_runtime_structure_imports(module):
     }
 
 
-@pytest.mark.parametrize("family", ["block_banded", "displacement", "lti_ssm", "hierarchical"])
+@pytest.mark.parametrize(
+    "family", ["block_bands", "displacement", "lti_state_space", "hierarchical"]
+)
 def test_structure_family_import_order(family):
     modules, edges, _ = _runtime_graph_and_private_imports()
     package = f"structax.structures.{family}"
@@ -437,6 +440,7 @@ def test_structure_packages_use_public_dependencies():
     modules, edges, private = _runtime_graph_and_private_imports()
     members = {name for name in modules if name.startswith("structax.structures.")}
     graph = {name: edges[name] & members for name in members}
+    assert "structax.structures.tensor_trains" in graph["structax.structures.tensor_ops"]
     assert set(TopologicalSorter(graph).static_order()) == members
     assert not {entry for entry in private if entry[0] in members}
 
@@ -471,10 +475,29 @@ def test_functions_dependency_dag():
     assert not [cycle for cycle in cycles if members.intersection(cycle)]
 
 
+def test_spectral_modules_follow_their_dependency_order():
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    package = "structax.functions.spectral"
+    dependencies = {
+        "_common": set(),
+        "queries": set(),
+        "krylov": {"_common", "queries"},
+        "svd": {"_common", "queries"},
+        "definite_pencils": {"_common", "queries"},
+        "eigen": {"_common", "queries", "krylov"},
+        "derivatives": {"_common", "queries", "svd"},
+    }
+    members = {name for name in modules if name.startswith(package + ".")}
+    assert members == {f"{package}.{name}" for name in dependencies}
+    assert edges[package] & members == members
+    for name, imports in dependencies.items():
+        assert edges[f"{package}.{name}"] & members == {f"{package}.{dep}" for dep in imports}
+
+
 def test_shared_scans_do_not_import_semiseparable():
     modules, edges, _ = _runtime_graph_and_private_imports()
     sources = {"structax.backends.scans", "structax.kernels.scans"}
-    sources.update(name for name in modules if name.startswith("structax.structures.block_banded"))
+    sources.update(name for name in modules if name.startswith("structax.structures.block_bands"))
     assert not {
         (source, target)
         for source in sources
@@ -548,7 +571,8 @@ def test_lti_displacement_dependencies_have_one_direction():
     members = {
         name
         for name in modules
-        if _owner(name) in ("structax.structures.lti_ssm", "structax.structures.displacement")
+        if _owner(name)
+        in ("structax.structures.lti_state_space", "structax.structures.displacement")
     }
     cross = {
         (_owner(source), _owner(target))
@@ -556,7 +580,7 @@ def test_lti_displacement_dependencies_have_one_direction():
         for target in edges[source] & members
         if _owner(source) != _owner(target)
     }
-    assert cross == {("structax.structures.lti_ssm", "structax.structures.displacement")}
+    assert cross == {("structax.structures.lti_state_space", "structax.structures.displacement")}
 
 
 def test_semiseparable_family_dependencies_are_explicit():

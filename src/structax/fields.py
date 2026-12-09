@@ -5,7 +5,7 @@ from copy import copy
 from dataclasses import dataclass, field, fields
 from functools import cache, cached_property
 from struct import pack
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -87,33 +87,34 @@ class Structured:
 
 
 @dataclass(frozen=True, slots=True)
-class PyTreeLayoutCache:
-    """The layout used to reconstruct one backend's logical PyTree slots.
+class PyTreeLayout:
+    """How a backend reconstructed a node's dynamic fields.
 
-    Literal indices identify static values among dynamic fields. Sharing indices
-    map unpacked leaf positions to the distinct children supplied to unflatten.
+    JAX identifies literals by field name and path. Torch uses leaf positions.
+    The tree definition preserves the original slots when a transform puts a
+    container in a leaf. Sharing maps repeated leaves to the same child.
     """
 
-    tree_spec: Any
-    literal_indices: frozenset[Any]
-    sharing_indices: tuple[int, ...] | None
+    literals: frozenset[Any]
+    tree: Any = None
+    sharing: Any = None
 
 
-def get_pytree_cache(node: Structured, backend: str) -> PyTreeLayoutCache | None:
-    """Read the layout recorded when this backend reconstructed the node."""
-    cache = node.__dict__.get("_pytree_cache")
-    return None if cache is None else cache.get(backend)
+def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayout | None:
+    """The layout this backend last stored on the node, if any."""
+    return getattr(node, "_pytree_layouts", {}).get(backend)
 
 
-def set_pytree_cache(node: Structured, backend: str, entry: PyTreeLayoutCache) -> None:
-    """Record a layout on the reconstructed instance."""
-    node.__dict__.setdefault("_pytree_cache", {})[backend] = entry
+def attach_pytree_layout(node: Any, backend: Literal["jax", "torch"], layout: PyTreeLayout) -> None:
+    """Replace the layout mapping so shallow copies keep their own layout history."""
+    layouts = getattr(node, "_pytree_layouts", {})
+    object.__setattr__(node, "_pytree_layouts", {**layouts, backend: layout})
 
 
 def copy_structure(node):
     """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
     result = copy(node)
-    result.__dict__.pop("_pytree_cache", None)
+    result.__dict__.pop("_pytree_layouts", None)
     return result
 
 

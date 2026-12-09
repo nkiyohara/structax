@@ -17,7 +17,7 @@ from structax.ir import Region, ask
 from structax.operators import Dense
 from structax.queries import Trace
 from structax.rules import Rules, closure, reduction
-from structax.structures.block_banded import (
+from structax.structures.block_bands import (
     BandedQ,
     BlockBanded,
     BlockBidiagonal,
@@ -27,8 +27,8 @@ from structax.structures.block_banded import (
     block_tridiagonal,
     bordered_block_banded,
     periodic_block_tridiagonal,
-    rules,
 )
+from structax.structures.block_bands.rules import rules
 
 RULES = stx.rules.default_rules.extend(
     *(rule for rule in rules if rule not in stx.rules.default_rules)
@@ -648,7 +648,7 @@ def test_pytorch_cpu_block_routes():
     )
 
 
-PACKAGE = "structax.structures.block_banded"
+PACKAGE = "structax.structures.block_bands"
 
 RULE_NAMES = (
     "selected_inverse_entries",

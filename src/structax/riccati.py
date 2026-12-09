@@ -37,7 +37,7 @@ from .queries import apply, matrix, working_precision
 from .queries import solve as linear_solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.lti_ssm.algorithms import time_scan
+from .structures.lti_state_space.algorithms import time_scan
 
 
 def _checked_solve(a, b, limits, rules):

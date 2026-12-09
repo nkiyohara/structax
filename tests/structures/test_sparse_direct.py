@@ -750,7 +750,7 @@ MODULES = (
     "sparse_direct.selected_inverse",
     "sparse_direct.updates",
     "tiled",
-    "tensor_train",
+    "tensor_trains",
 )
 
 
