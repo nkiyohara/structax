@@ -98,7 +98,8 @@ class QuadraticForm(Query):
     vector: Array
 
     def output_spec(self, properties: frozenset[Property]):
-        return self.vector.shape[1:], action_dtype(self.operator, self.vector)
+        _, columns = action_shape(self.operator, self.vector)
+        return columns, action_dtype(self.operator, self.vector)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)

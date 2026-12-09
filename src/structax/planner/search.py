@@ -22,7 +22,7 @@ from ..backends import by_name
 from ..egraph.operator_egraph import saturate_operators
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
-from ..ir import Builder, Output, Region, Value, guard
+from ..ir import Builder, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
 from ..kernels import Poly, Work, astype
@@ -38,9 +38,13 @@ from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
     Contract,
+    DenseEntries,
     LeastSquares,
     Norm,
+    QuadraticForm,
     Query,
+    action_shape,
+    dense_entries,
     diagonal,
     promoted_working_dtype,
     working_precision,
@@ -132,6 +136,14 @@ def search(
                     ("requested working precision requires jax_enable_x64",),
                     ("enable jax_enable_x64 before planning",),
                 )
+    # An explicitly requested tensor supplies space for its own entries, including
+    # a contraction requested as a root of a separately planned derivative.
+    output_allowance = 0
+    for q in query_leaves(structure.tree):
+        rows, cols = map(int, q.operator.shape)
+        output_allowance = max(output_allowance, rows, cols)
+        if isinstance(q, (Contract, DenseEntries)) and isinstance(q.operator, TensorNetwork):
+            output_allowance = max(output_allowance, rows * cols)
     engine = _Search(
         rules,
         limits,
@@ -140,12 +152,7 @@ def search(
         {inputs[i] for i in varied or ()},
         default_dtype,
         verify_residuals=verify_residuals,
-    )
-    engine.dense_entry_limit = limits.dense_entry_limit(
-        inputs,
-        dimension=max(
-            (int(n) for q in query_leaves(structure.tree) for n in q.operator.shape), default=0
-        ),
+        dense_entry_limit=limits.dense_entry_limit(inputs, dimension=output_allowance),
     )
     queries = tuple(query_leaves(bind_inputs(structure, inputs)))
     roots = tuple(answer_call(q, structure.backend) for q in queries)
@@ -267,7 +274,16 @@ def _joint_answers(builder, rule, queries, answers):
 
 class _Search:
     def __init__(
-        self, rules, limits, inputs, backend, varied, default_dtype, *, verify_residuals: bool
+        self,
+        rules,
+        limits,
+        inputs,
+        backend,
+        varied,
+        default_dtype,
+        *,
+        verify_residuals: bool,
+        dense_entry_limit: int,
     ):
         self.backend = backend
         self.rules = rules
@@ -280,7 +296,7 @@ class _Search:
         self.slices = {}
         self.mapped_values = {}
         self.schemas = {}
-        self.dense_entry_limit = limits.dense_entry_limit(inputs)
+        self.dense_entry_limit = dense_entry_limit
         self.candidates = {}
         self.refusals = {}
         self.active = set()
@@ -309,6 +325,8 @@ class _Search:
             properties=self.properties,
             default_dtype=self.default_dtype,
             verify_residuals=self.verify_residuals,
+            limits=self.limits,
+            dense_entry_limit=self.dense_entry_limit,
         )
 
     def fuse(self, graph):
@@ -1020,9 +1038,12 @@ class _Search:
             ):
                 continue
             dtype = self.context.descriptions(query)[0][1]
+            columns = (
+                action_shape(query.operator, query.vector)[1] if not lsq else query.vector.shape[1:]
+            )
             for adjoint in (False, True) if lsq and query.rtol is None else (False,):
                 coeff = a.H if adjoint else a
-                rhs = Value((coeff.shape[1], *query.vector.shape[1:]), dtype)
+                rhs = Value((coeff.shape[1], *columns), dtype)
                 goal, _ = answer_call(ResidualAction(operator=coeff, vector=rhs), self.backend)
                 if not self.expand(goal):
                     if not self.complete:
@@ -1051,11 +1072,13 @@ class _Search:
         params = list(goal.operator.values)
         if goal.method is not None:
             params.extend(goal.method.values)
-        params.extend(
-            Value(v.shape, v.dtype, repeats=v.repeats)
-            for _, v in goal.arguments
-            if isinstance(v, InputSlot)
-        )
+        for _, argument in goal.arguments:
+            if isinstance(argument, InputSlot):
+                params.append(Value(argument.shape, argument.dtype, repeats=argument.repeats))
+            elif isinstance(argument, InputLayout):
+                params.extend(
+                    Value(s.shape, s.dtype, repeats=s.repeats) for s in input_slots(argument)
+                )
         params = tuple(params)
         query = make_query(goal, params)
 
@@ -1087,6 +1110,38 @@ class _Search:
 
     def _answer_with_method(self, goal, params, query, *, original=False):
         query, statuses = split_guards(query)
+        # Rules and equivalent matrix operators consume flat matrix coordinates.
+        # Keep the tensor layout at the public boundary of this goal.
+        layout, layout_holes = (), ()
+        flat_shape = None
+        if isinstance(query, (Apply, QuadraticForm)) and (
+            isinstance(query.vector, Operator) or isinstance(query.operator, TensorNetwork)
+        ):
+            net, rhs = query.operator, query.vector
+            with self.builder(params) as boundary:
+                if isinstance(rhs, Operator):
+                    statuses += tuple(
+                        code for op in operators.operators_in(rhs) for code in op._stored_statuses
+                    )
+                    rhs = ask(
+                        Contract(rhs) if isinstance(rhs, TensorNetwork) else dense_entries(rhs)
+                    )
+                if (
+                    isinstance(net, TensorNetwork)
+                    and len(net.inputs) > 1
+                    and rhs.shape[: len(net.inputs)] == net.inputs.shape
+                ):
+                    _, columns = action_shape(net, rhs)
+                    # A single flat column (n, 1) can itself name the tensor domain.
+                    flat = (net.inputs.size, *columns)
+                    if flat == net.inputs.shape:
+                        flat, columns = (net.inputs.size,), ()
+                    rhs = kernels.reshape(rhs, shape=flat)
+                    flat_shape = (
+                        (net.outputs.size, *columns) if isinstance(query, Apply) else columns
+                    )
+            query = replace(query, vector=rhs)
+            layout, layout_holes = tuple(boundary.body), tuple(boundary.holes)
         settings = (
             operand(query.method, self.backend)
             if query.method is not None and uses_auto_method(goal)
@@ -1107,11 +1162,25 @@ class _Search:
             subject = current if isinstance(current, domain) else current.operator
             if not self._matches(rule, subject):
                 return
-            args = goal, rule, subject, current, rewrites, params, prefix, holes, factory
+            args = (
+                goal,
+                rule,
+                subject,
+                current,
+                rewrites,
+                params,
+                (*layout, *prefix),
+                (*layout_holes, *holes),
+                factory,
+            )
             if rule.choices is None:
                 if self._promises(goal, rule, current.operator):
                     yield from self._trials(
-                        *args, settings=settings, from_saved_form=from_saved_form, statuses=statuses
+                        *args,
+                        settings=settings,
+                        from_saved_form=from_saved_form,
+                        statuses=statuses,
+                        flat_shape=flat_shape,
                     )
                 return
             refusals = self.refusals[goal]
@@ -1126,6 +1195,7 @@ class _Search:
                         settings=settings,
                         from_saved_form=from_saved_form,
                         statuses=statuses,
+                        flat_shape=flat_shape,
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
 
@@ -1333,6 +1403,7 @@ class _Search:
         settings=None,
         from_saved_form=False,
         statuses=(),
+        flat_shape=None,
     ):
         operator = query.operator if query is not None else subject
         source = None
@@ -1392,11 +1463,15 @@ class _Search:
                                 for v, (_, dtype) in zip(parts, expected, strict=True)
                             )
                             result = parts if isinstance(result, tuple) else parts[0]
+                        source_shape = (
+                            operator.tensor_shape
+                            if isinstance(query, Contract) and rewrites
+                            else flat_shape
+                        )
                         if (
-                            isinstance(query, Contract)
-                            and rewrites
+                            source_shape is not None
                             and len(parts) == 1
-                            and parts[0].shape == operator.tensor_shape
+                            and parts[0].shape == source_shape
                             and parts[0].shape != expected[0][0]
                         ):
                             result = kernels.reshape(parts[0], shape=expected[0][0])

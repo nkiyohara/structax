@@ -17,6 +17,7 @@ from .. import kernels
 from ..backends import backend_of, working_dtype
 from ..fields import array_leaves, literal_key
 from ..kernels.declare import active_builder
+from ..limits import Limits
 from ..operators import Operator
 from ..properties import Property
 from ..queries import Query
@@ -39,17 +40,27 @@ class Builder:
 
     `properties` maps an operator to its inferred properties, defaulting to its
     declared ones when the builder is used on its own. `verify_residuals` enables optional
-    independent residual checks in rule bodies.
+    independent residual checks in rule bodies. Search supplies its effective
+    dense-entry allowance so contractions can price intermediate formations.
     """
 
     def __init__(
-        self, inputs=(), *, properties=None, default_dtype=None, verify_residuals: bool = True
+        self,
+        inputs=(),
+        *,
+        properties=None,
+        default_dtype=None,
+        verify_residuals: bool = True,
+        limits: Limits = Limits(),
+        dense_entry_limit: int | None = None,
     ):
         self.inputs = tuple(inputs)
         self.repeats = deepest_repeats(self.inputs)
         self.default_dtype = backend_of().default_dtype if default_dtype is None else default_dtype
         self.properties = properties if properties is not None else lambda a: a.properties
         self.verify_residuals = verify_residuals
+        self.limits = limits
+        self.dense_entry_limit = dense_entry_limit
         self.body = []
         self.holes = []
         self.verified = []
@@ -181,6 +192,8 @@ class Builder:
             properties=self.properties,
             default_dtype=self.default_dtype,
             verify_residuals=self.verify_residuals,
+            limits=self.limits,
+            dense_entry_limit=self.dense_entry_limit,
         )
         child._outer = self
         with child:

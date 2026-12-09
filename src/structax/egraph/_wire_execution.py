@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import reduce
 from math import prod
 from operator import mul
-from string import ascii_letters
 
 from .. import checks
 from .. import kernels as k
@@ -15,18 +14,8 @@ from ..algebra.topology import permutation_sign
 from ..backends import canonical_dtype
 from ..operators.helpers import promote_dtypes
 from ._linear_map import ExecutableLinearMap, _dense, _inexact, _stack, _status
-
-
-def _einsum(values, labels, output):
-    # Renumber at each step, so total network size does not exhaust einsum labels.
-    wires = dict.fromkeys(w for p in labels for w in p)
-    symbols = dict(zip(wires, ascii_letters))
-
-    def fmt(p):
-        return "".join(symbols[w] for w in p)
-
-    equation = ",".join(fmt(p) for p in labels) + "->" + fmt(output)
-    return k.einsum(*values, subscripts=equation)
+from .contraction import compile_contraction
+from .contraction import wire_einsum as _einsum
 
 
 def _wire(binding, weights):
@@ -36,7 +25,7 @@ def _wire(binding, weights):
 
 
 def _network(node, tree, parts, bindings, like):
-    """Reconstruct the planner's leaf order and surviving wires at every binary step."""
+    """Lower a selected legacy e-class representation."""
     sources = [p.like for p in parts] + [bindings[w[0]] for w in node.wire_weights if w is not None]
     if sources:
         dtype = promote_dtypes(*(canonical_dtype(s) for s in sources))
@@ -45,92 +34,17 @@ def _network(node, tree, parts, bindings, like):
             if canonical_dtype(sources[0]) == dtype
             else k.ones((), like=sources[0], dtype=dtype)
         )
-    ports = list(node.ports)
-    used = set(sum(node.ports, ()))
-    if tree.action:
-        used.update(node.input_ports)
-    constants = []
-    for i, weight in enumerate(node.wire_weights):
-        if weight is not None or i not in used:
-            ports.append((i,))
-            constants.append(
-                _wire(weight, bindings)
-                if weight is not None
-                else k.ones((node.wire_axes[i].size,), dtype=canonical_dtype(like), like=like)
-            )
-    if tree.action:
-        ports.append(node.input_ports)
-    if not ports:
-        ports.append(())
-        constants.append(k.ones((), dtype=canonical_dtype(like), like=like))
-    outputs = node.output_ports if tree.action else node.output_ports + node.input_ports
-    unique = tuple(dict.fromkeys(outputs))
-
-    def lower(t):
-        inside = frozenset(t.factors)
-        outside = set(outputs).union(*(p for i, p in enumerate(ports) if i not in inside))
-        boundary = tuple(sorted(outside.intersection(w for i in inside for w in ports[i])))
-        if t.left is None:
-            (i,) = t.factors
-            p = ports[i]
-
-            def project(a):
-                return a if p == boundary else _einsum((a,), (p,), boundary)
-
-            if tree.action and i == len(ports) - 1:
-                return lambda x: project(x.reshape(node.signature.inputs.shape)), boundary
-            if i < len(parts):
-                a = parts[i].tensor
-                if node.conjugated[i]:
-                    a = a.conj()
-            else:
-                a = constants[i - len(parts)]
-            value = project(a)
-            return lambda x: value, boundary
-        if t.kernel == "factor action":
-            i = t.acting_factor
-            other, labels = lower(t.right if i in t.left.factors else t.left)
-            part = parts[i]
-            cut = len(part.sig.outputs)
-            rows, cols = ports[i][:cut], ports[i][cut:]
-            extra = tuple(w for w in labels if w not in cols)
-            after = rows + extra
-            extra_shape = tuple(node.wire_axes[w].size for w in extra)
-
-            def apply_factor(x):
-                b = _einsum((other(x),), (labels,), cols + extra)
-                b = b.reshape((part.sig.inputs.size, prod(extra_shape)))
-                a = part.action(b.conj()).conj() if node.conjugated[i] else part.action(b)
-                return _einsum(
-                    (a.reshape(part.sig.outputs.shape + extra_shape),), (after,), boundary
-                )
-
-            return apply_factor, boundary
-        left, lp = lower(t.left)
-        right, rp = lower(t.right)
-        return lambda x: _einsum((left(x), right(x)), (lp, rp), boundary), boundary
-
-    run, labels = lower(tree)
-
-    def evaluate(x):
-        value = run(x)
-        if labels != unique:
-            value = _einsum((value,), (labels,), unique)
-        # Diagonal embedding only at an explicitly repeated output port.
-        current = list(unique)
-        for pos, w in enumerate(outputs):
-            if w in outputs[:pos]:
-                size = node.wire_axes[w].size
-                grid = k.arange(value, n=size)
-                shape = [1] * (len(current) + 1)
-                shape[current.index(w)] = shape[pos] = size
-                mask = k.eq(grid[:, None], grid).reshape(tuple(shape))
-                value = k.expand_dims(value, axis=pos) * mask
-                current.insert(pos, w)
-        if node.coefficient == 0:
-            return k.zeros(value.shape, like=value, dtype=value.dtype)
-        return value if node.coefficient == 1 else value * node.coefficient
-
+    evaluate = compile_contraction(
+        node,
+        tree,
+        lambda i: parts[i].tensor,
+        lambda i, x, _: parts[i].action(x),
+        tuple(p.sig for p in parts),
+        lambda w: _wire(node.wire_weights[w], bindings),
+        like,
+        canonical_dtype(like),
+        contract=_einsum,
+    )
     if not tree.action:
         return _dense(node.signature, evaluate(None))
 

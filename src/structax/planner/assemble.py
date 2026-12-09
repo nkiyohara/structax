@@ -3,20 +3,30 @@
 from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
+from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.trace import current
-from ..operators import MappedDirectSum, coefficient, operators_in
-from ..queries import Apply, LeastSquares, Norm, promoted_working_dtype
+from ..operators import MappedDirectSum, Operator, coefficient, operators_in
+from ..queries import (
+    Apply,
+    Contract,
+    LeastSquares,
+    Norm,
+    QuadraticForm,
+    action_shape,
+    dense_entries,
+    promoted_working_dtype,
+)
 from ..result import Status
 from ..rules import infer, shapes
 from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
 from .internal_queries import JointQuery
-from .structure import bind_inputs, input_slots, separate_inputs
+from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
 
 
 @dataclass(frozen=True)
@@ -481,6 +491,15 @@ class Fragments:
 
         ax = action(a, result.value)
         b = query.vector
+        if isinstance(b, Operator):
+            root, _ = self.graph.roots[index]
+            # The RHS subgoal is keyed by the root fragment's formal inputs.
+            formal = make_query(root, self.choice[root].params, selected=False).vector
+            entries = Contract if isinstance(b, TensorNetwork) else dense_entries
+            backend = self.graph.structure.backend
+            goal, _ = answer_call(entries(formal), backend)
+            _, args = answer_call(entries(b), backend)
+            b = self.instantiate(self.choice[goal], args).value
         if least_squares and query.rtol is not None:
             form = Form(operand(a, self.graph.structure.backend), shapes.isometric)
             left, magnitudes, _ = singular_parts(self.forms.get(form, a))
@@ -685,9 +704,16 @@ class Fragments:
             diagnostics = tuple((n, resolve(v)) for n, v in result.diagnostics)
             if forwarded:
                 diagnostics = tuple((forwarded | dict(diagnostics)).items())
-            columns = next(
-                (s.shape[1:] for name, s in candidate.goal.arguments if name == "vector"), ()
-            )
+            columns = ()
+            for name, rhs in candidate.goal.arguments:
+                if name == "vector":
+                    if candidate.goal.query in (Apply, QuadraticForm):
+                        if isinstance(rhs, InputLayout):
+                            rhs = rhs.tree
+                        _, columns = action_shape(candidate.goal.operator.structure.tree, rhs)
+                    else:
+                        columns = rhs.shape[1:]
+                    break
             if candidate.goal.query is JointQuery:
                 # The projection of each answer will collect its component guards.
                 output = Output(value, resolve(result.status))

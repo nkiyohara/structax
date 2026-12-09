@@ -6,13 +6,20 @@ from dataclasses import dataclass, replace
 from functools import cache
 from itertools import combinations
 from math import ceil, log2, prod
+from string import ascii_letters
 
 import numpy as np
 
-from ..algebra import TensorNetwork
-from ..errors import PlanningError
+from .. import kernels as k
+from ..algebra import Axis, TensorNetwork
+from ..errors import PlanningError, Unsupported
+from ..fields import array_leaves
+from ..ir import ask, guard
+from ..ir.trace import current
 from ..kernels.cost import Work
 from ..limits import Limits
+from ..operators import Dense, Operator, operators_in
+from ..queries import action_dtype, apply, dense_entries, entry_dtype
 from .graph import EGraph, _network_node, add_leaf
 
 
@@ -172,11 +179,50 @@ def _dominates(a, b):
         and a.traffic <= b.traffic
         and a.depth <= b.depth
         and a.memory <= b.memory
+        and a.peak <= b.peak
+        and a.formed <= b.formed
     )
 
 
+def contraction_node(network, columns=None):
+    """The original incidence, with a free RHS column index for a matrix action."""
+    node = _network_node(network, tuple(range(len(network._generators))), id)
+    if columns is None:
+        return node
+    wire = len(node.wire_axes)
+    return replace(
+        node,
+        wire_axes=(*node.wire_axes, Axis(columns)),
+        wire_weights=(*node.wire_weights, None),
+        output_ports=(*node.output_ports, wire),
+        input_ports=(*node.input_ports, wire),
+    )
+
+
+def contraction_ports(node, action):
+    """The ordered operands, including implicit unit weights and any action input."""
+    ports = node.ports
+    used = set().union(*ports)
+    if action:
+        used.update(node.input_ports)
+    wires = tuple(i for i, w in enumerate(node.wire_weights) if w is not None or i not in used)
+    ports += tuple((i,) for i in wires)
+    if action:
+        ports += (node.input_ports,)
+    outputs = node.output_ports if action else node.output_ports + node.input_ports
+    return ports or ((),), wires, outputs
+
+
 def contraction_paths(
-    network, limits=Limits(), target=None, *, action=False, dense_entry_limit=None, operands=()
+    network,
+    limits=Limits(),
+    target=None,
+    *,
+    action=False,
+    dense_entry_limit=None,
+    operands=(),
+    columns=None,
+    ssa=False,
 ):
     """Pareto frontier for joint extraction. Memory counts stored intermediate entries.
 
@@ -185,15 +231,23 @@ def contraction_paths(
     ports: the intermediate carrying that input can be a vector at form=0.
 
     A bare NetworkNode describes incidence only and assumes stored dense
-    factors. An TensorNetwork supplies the actual storage and compact actions.
+    factors. A TensorNetwork supplies the actual storage and compact actions.
     Joint extraction supplies the selected representation for each child class.
     Up to ten tensor operands (including wire weights), use exact subset DP.
     Larger contractions choose the cheapest feasible step, breaking ties by size.
+    SSA clients delegate matrix formation to child goals and enforce their work
+    limits on the assembled program.
     """
     if isinstance(network, TensorNetwork):
         g = EGraph()
         atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network._generators]
-        operands = tuple((a.signature, _leaf_value(a)) for a in atoms)
+        values = [_leaf_value(a) for a in atoms]
+        if ssa:
+            for i, (a, v) in enumerate(zip(atoms, values, strict=True)):
+                if not v.dense:
+                    n = a.signature.outputs.size * a.signature.inputs.size
+                    values[i] = replace(v, formation=_step(0, n, 0, form=n))
+        operands = tuple((a.signature, v) for a, v in zip(atoms, values, strict=True))
         if dense_entry_limit is None and limits.max_dense_entries is None:
             dense_entry_limit = max(
                 [
@@ -203,26 +257,20 @@ def contraction_paths(
                     *(w.axis.size for w in network.wires if w.weight is not None),
                 ]
             )
-        network = _network_node(network, tuple(range(len(network._generators))), id)
+        network = contraction_node(network, columns)
     h = network
     axes = h.wire_axes
 
     def size(wires):
         return prod(axes[w].size for w in wires)
 
-    ports = list(h.ports)
-    stored = [size(p) for p in ports]
-    used = set(sum(h.ports, ()))
+    ports, wires, outputs = contraction_ports(h, action)
+    stored = [size(p) for p in h.ports]
+    stored.extend(axes[w].size if h.wire_weights[w] is not None else 0 for w in wires)
     if action:
-        used.update(h.input_ports)
-    for i, w in enumerate(h.wire_weights):
-        if w is not None or i not in used:
-            ports.append((i,))
-            stored.append(axes[i].size if w is not None else 0)
-    if action:
-        ports.append(h.input_ports)
-        stored.append(h.signature.inputs.size)
-    outputs = h.output_ports if action else h.output_ports + h.input_ports
+        stored.append(size(h.input_ports))
+    if not stored:
+        stored.append(0)
     output_size = size(outputs)
     if dense_entry_limit is None:
         dense_entry_limit = (
@@ -231,8 +279,6 @@ def contraction_paths(
             else max(*stored, h.signature.outputs.size, h.signature.inputs.size)
         )
     vector_limit = max(h.signature.outputs.size, h.signature.inputs.size)
-    if not ports:
-        ports, stored = [()], [0]
     count = len(ports)
     full = (1 << count) - 1
     memberships = [sum(1 << i for i, p in enumerate(ports) if w in p) for w in range(len(axes))]
@@ -251,15 +297,20 @@ def contraction_paths(
 
     def formed(mask, n):
         if n <= 1 or (
-            action and mask & (1 << (count - 1)) and (n <= vector_limit or len(boundary(mask)) <= 1)
+            action
+            and mask & (1 << (count - 1))
+            and (
+                n <= vector_limit * (columns if columns is not None else 1)
+                or len(boundary(mask)) <= (2 if columns is not None else 1)
+            )
         ):
             return 0
         return n
 
     def feasible(t):
-        return (
-            t.formed <= dense_entry_limit
-            and (limits.max_flops is None or t.flops <= limits.max_flops)
+        return t.formed <= dense_entry_limit and (
+            ssa
+            or (limits.max_flops is None or t.flops <= limits.max_flops)
             and (
                 limits.max_memory_entries is None
                 or max(t.memory, t.peak) <= limits.max_memory_entries
@@ -329,11 +380,14 @@ def contraction_paths(
         reduce = set(p) != boundary(mask)
         synthetic = i >= len(h.ports) and stored[i] == 0
         alloc = n if reduce or synthetic else 0
+        unary_flops = size(set(p)) if reduce else 0
+        if ssa:
+            unary_flops = max(0, unary_flops - n)
         t = ContractionTree(
             (i,),
             None,
             None,
-            size(set(p)) if reduce else 0,
+            unary_flops,
             alloc,
             int(reduce or synthetic),
             stored[i] + alloc if alloc else 0,
@@ -434,3 +488,243 @@ def optimize_contraction(network, limits=Limits(), target=None, *, action=False)
             ("Raise formation or work limits, or request a matrix-free action.",),
         )
     return paths[0]
+
+
+def wire_einsum(values, labels, output):
+    """Record one contraction with locally numbered incidence labels."""
+    if len(values) == 1 and labels[0] == output:
+        return values[0]
+    wires = dict.fromkeys(w for p in labels for w in p)
+    if len(wires) > len(ascii_letters):
+        # Axes occurring in the same operands with the same multiplicity can
+        # be one Cartesian index. This also works for repeated (diagonal) legs.
+        groups = {}
+        for w in wires:
+            incidence = tuple(p.count(w) for p in (*labels, output))
+            groups.setdefault(incidence, []).append(w)
+
+        def axes_for(p, operand):
+            order, packed = [], []
+            for group, (incidence, members) in enumerate(groups.items()):
+                positions = [[i for i, wire in enumerate(p) if wire == w] for w in members]
+                for occurrence in range(incidence[operand]):
+                    order.extend(index[occurrence] for index in positions)
+                    packed.append(group)
+            return order, tuple(packed)
+
+        sizes = {w: n for p, a in zip(labels, values, strict=True) for w, n in zip(p, a.shape)}
+        group_sizes = tuple(prod(sizes[w] for w in members) for members in groups.values())
+        operands, subscripts = [], []
+        for i, (p, a) in enumerate(zip(labels, values, strict=True)):
+            axes, packed = axes_for(p, i)
+            a = k.moveaxis(a, source=tuple(axes), destination=tuple(range(len(p))))
+            operands.append(a.reshape(tuple(group_sizes[g] for g in packed)))
+            subscripts.append(packed)
+        axes, packed = axes_for(output, -1)
+        value = wire_einsum(operands, subscripts, packed)
+        value = value.reshape(tuple(sizes[output[i]] for i in axes))
+        return k.moveaxis(value, source=tuple(range(len(axes))), destination=tuple(axes))
+    symbols = dict(zip(wires, ascii_letters))
+
+    def fmt(p):
+        return "".join(symbols[w] for w in p)
+
+    equation = ",".join(fmt(p) for p in labels) + "->" + fmt(output)
+    return k.einsum(*values, subscripts=equation)
+
+
+def wire_output(value, labels, outputs, axes, *, contract=wire_einsum):
+    """Order the free indices and embed explicitly repeated ports."""
+    unique = tuple(dict.fromkeys(outputs))
+    value = contract((value,), (labels,), unique)
+    current = list(unique)
+    for pos, w in enumerate(outputs):
+        if w in outputs[:pos]:
+            size = axes[w].size
+            grid = k.arange(value, n=size)
+            shape = [1] * (len(current) + 1)
+            shape[current.index(w)] = shape[pos] = size
+            mask = k.eq(grid[:, None], grid).reshape(tuple(shape))
+            zero = k.constant(value=0, dtype=value.dtype)
+            value = k.where(mask, k.expand_dims(value, axis=pos), zero)
+            current.insert(pos, w)
+    return value
+
+
+def compile_contraction(
+    node, tree, tensor_at, apply_at, signatures, wire_at, like, dtype, *, contract=wire_einsum
+):
+    """Translate the tree to kernels, using the caller's storage and action providers."""
+    ports, wires, outputs = contraction_ports(node, tree.action)
+    output_labels = tuple(dict.fromkeys(outputs))
+    unit = not node.ports and not wires and not tree.action
+    input_shape = tuple(node.wire_axes[w].size for w in node.input_ports)
+
+    def lower(t):
+        inside = frozenset(t.factors)
+        outside = set(outputs).union(*(p for i, p in enumerate(ports) if i not in inside))
+        boundary = (
+            output_labels
+            if t is tree
+            else tuple(sorted(outside.intersection(w for i in inside for w in ports[i])))
+        )
+        if t.left is None:
+            (i,) = t.factors
+            p = ports[i]
+            if len(p) == len(boundary) and set(p) == set(boundary):
+                boundary = p
+
+            def project(a):
+                return contract((a,), (p,), boundary)
+
+            if tree.action and i == len(ports) - 1:
+                return lambda x: project(x.reshape(input_shape)), boundary
+            if i < len(node.ports):
+                a = tensor_at(i)
+                if node.conjugated[i]:
+                    a = a.conj()
+            elif unit:
+                a = k.ones((), dtype=dtype, like=like)
+            else:
+                w = wires[i - len(node.ports)]
+                a = (
+                    wire_at(w)
+                    if node.wire_weights[w] is not None
+                    else k.ones((node.wire_axes[w].size,), dtype=dtype, like=like)
+                )
+            value = project(a)
+            return lambda x: value, boundary
+        if t.kernel == "factor action":
+            i = t.acting_factor
+            other, labels = lower(t.right if i in t.left.factors else t.left)
+            sig = signatures[i]
+            cut = len(sig.outputs)
+            rows, cols = ports[i][:cut], ports[i][cut:]
+            extra = tuple(w for w in labels if w not in cols)
+            extra_shape = tuple(node.wire_axes[w].size for w in extra)
+
+            def apply_factor(x):
+                b = contract((other(x),), (labels,), cols + extra)
+                b = b.reshape((sig.inputs.size, prod(extra_shape)))
+                a = (
+                    apply_at(i, b.conj(), extra).conj()
+                    if node.conjugated[i]
+                    else apply_at(i, b, extra)
+                )
+                return contract(
+                    (a.reshape(sig.outputs.shape + extra_shape),), (rows + extra,), boundary
+                )
+
+            return apply_factor, boundary
+        left, lp = lower(t.left)
+        right, rp = lower(t.right)
+        return lambda x: contract((left(x), right(x)), (lp, rp), boundary), boundary
+
+    run, labels = lower(tree)
+
+    def evaluate(x):
+        value = wire_output(run(x), labels, outputs, node.wire_axes, contract=contract)
+        if node.coefficient == 0:
+            return k.zeros(value.shape, like=value, dtype=value.dtype)
+        if node.coefficient == 1:
+            return value
+        scale = (
+            k.constant(value=node.coefficient, dtype=dtype) if like is None else node.coefficient
+        )
+        return value * scale
+
+    return evaluate
+
+
+def _action_columns(vector):
+    return vector.shape[1] if vector is not None and vector.ndim == 2 else None
+
+
+def _zero_contraction(network, vector):
+    return (
+        network.coefficient == 0
+        or any(w.axis.size == 0 for w in network.wires)
+        or _action_columns(vector) == 0
+    )
+
+
+def _formation_limit(network, builder):
+    if builder.dense_entry_limit is not None:
+        return builder.dense_entry_limit
+    return builder.limits.dense_entry_limit(array_leaves(network), dimension=max(network.shape))
+
+
+def wire_contraction_paths(network, vector=None):
+    """Feasible formation policies for a GoalGraph contraction."""
+    if _zero_contraction(network, vector):
+        return (None,)
+    builder = current()
+    return contraction_paths(
+        network,
+        builder.limits,
+        action=vector is not None,
+        columns=_action_columns(vector),
+        dense_entry_limit=_formation_limit(network, builder),
+        ssa=True,
+    )
+
+
+def emit_contraction(network, tree, *, vector=None):
+    """Record a contraction policy using ordinary SSA kernels and child queries."""
+    builder = current()
+    shape = network.tensor_shape if vector is None else (network.outputs.size, *vector.shape[1:])
+    dtype = builder.dtype(entry_dtype(network) if vector is None else action_dtype(network, vector))
+    statuses = tuple(
+        dict.fromkeys(code for op in operators_in(network) for code in op._stored_statuses)
+    )
+    if _zero_contraction(network, vector):
+        limit = _formation_limit(network, builder)
+        if vector is None and (entries := prod(shape)) > max(limit, 1):
+            raise Unsupported(f"forming the tensor needs {entries} entries; the limit is {limit}")
+        result = k.zeros(shape, dtype=dtype)
+        if vector is not None:
+            statuses += vector.guards
+        return guard(result, *statuses) if statuses else result
+    if tree is None:
+        limit = _formation_limit(network, builder)
+        raise Unsupported(f"no feasible contraction path with a tensor formation limit of {limit}")
+
+    factors = network._generators
+    columns = _action_columns(vector)
+    node = contraction_node(network, columns)
+
+    def cast(value):
+        return value if value.dtype == dtype else k.astype(value, dtype=dtype)
+
+    def tensor_at(i):
+        f = factors[i]
+        a = f.value
+        if isinstance(a, Dense):
+            a = a.oriented(a.matrix)
+        elif isinstance(a, Operator):
+            a = ask(dense_entries(a))
+        return cast(a).reshape(f.signature.outputs.shape + f.signature.inputs.shape)
+
+    def apply_at(i, x, extra):
+        aligned = columns is not None and extra == node.input_ports[-1:]
+        return cast(ask(apply(factors[i].value, x), columns=aligned))
+
+    result = compile_contraction(
+        node,
+        tree,
+        tensor_at,
+        apply_at,
+        tuple(f.signature for f in factors),
+        lambda w: cast(network.wires[w].entries()),
+        None,
+        dtype,
+    )(None if vector is None else cast(vector))
+    if result.shape != shape:
+        result = result.reshape(shape)
+    return guard(result, *statuses) if statuses else result
+
+
+def lower_contraction(network, vector=None):
+    """Plan and lower a tensor value or a flat vector/matrix action."""
+    paths = wire_contraction_paths(network, vector)
+    return emit_contraction(network, paths[0] if paths else None, vector=vector)

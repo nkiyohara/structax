@@ -14,7 +14,7 @@ from ..limits import Limits
 from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Contract, Query
+from ..queries import Apply, Contract, QuadraticForm, Query
 from ..rules import Rule, Rules
 from ..rules.core import RewriteStep as RewriteStep
 from ..rules.shapes import Shape
@@ -254,6 +254,18 @@ def answer_call(query, backend):
             index = len(inputs)
             inputs.append(value)
             value = InputSlot(index, value.shape, value.dtype, value.repeats)
+        elif (
+            f.name == "vector"
+            and isinstance(query, (Apply, QuadraticForm))
+            and isinstance(value, Operator)
+        ):
+            layout, leaves = separate_inputs(value, backend=backend)
+            slots = tuple(
+                InputSlot(len(inputs) + i, v.shape, v.dtype, v.repeats)
+                for i, v in enumerate(leaves)
+            )
+            value = InputLayout(bind_inputs(layout, slots), backend)
+            inputs.extend(leaves)
         arguments.append((f.name, value))
     return Answer(type(query), subject, method, tuple(arguments)), tuple(inputs)
 
@@ -261,7 +273,13 @@ def answer_call(query, backend):
 def make_query(goal, values, *, selected=True):
     """Instantiate an answer goal on its arguments, using its selected method if known."""
     operator = bind_inputs(goal.operator.structure, values)
-    args = {k: values[v.index] if isinstance(v, InputSlot) else v for k, v in goal.arguments}
+    args = {}
+    for name, value in goal.arguments:
+        if isinstance(value, InputSlot):
+            value = values[value.index]
+        elif isinstance(value, InputLayout):
+            value = bind_inputs(value, values)
+        args[name] = value
     method = goal.method
     if selected and goal.selected is not None:
         settings = goal.selected.settings
