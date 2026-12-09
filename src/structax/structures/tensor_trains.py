@@ -16,7 +16,7 @@ from ..operators import Array, Leaf, Product, Sum
 from ..operators.expressions import column_norm_product
 from ..operators.helpers import array_input, promote_dtypes, static_size
 from ..properties import Property, assume
-from ..queries import Apply, Diag, Query, Trace
+from ..queries import Apply, DiagonalEntries, Query, Trace
 from ..rules import shapes
 from ..rules.core import factorization, properties_of, reduction
 
@@ -178,7 +178,12 @@ def trace_tensor_train(a: TensorTrain) -> Array:
     return a._conjugate(kernels.reshape(result, shape=()))
 
 
-@reduction(Diag, where=_square_modes, proof="Structax.TensorTrain.diagonal", reference=_REFERENCE)
+@reduction(
+    DiagonalEntries,
+    where=_square_modes,
+    proof="Structax.TensorTrain.diagonal",
+    reference=_REFERENCE,
+)
 def diagonal_tensor_train(a: TensorTrain, offset: int) -> Array:
     """Contract the bonds of the mode diagonals, retaining every physical index."""
     if offset:
@@ -289,7 +294,7 @@ def _tt_closure_requests(a):
 
 
 @reduction(
-    (Apply, Diag, Trace),
+    (Apply, DiagonalEntries, Trace),
     batchable=True,
     forms=_tt_closure_requests,
     where=lambda q: bool(_tt_closure_requests(q.operator)),

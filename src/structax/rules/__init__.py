@@ -15,7 +15,7 @@
     shifted_spectral        cosine diagonalization, determinant polynomials and shifted solves
     unitary_algebra         cancellation and algebra in a shared unitary basis
     kronecker_exponential   Kronecker-sum exponentials and their derivatives
-    periodic_circulant      periodic restrictions and Fourier block decompositions
+    periodic_circulant      periodic restrictions and DFT block decompositions
     lowrank_complement      low-rank inverse complements and their derivatives
     polar_wy                polar factors and compact rank-one update products
     schur_values            scalar Schur-block algebra and spectral ordering
@@ -36,13 +36,11 @@ and graph probing in `structax.functions.probing`. The core, shapes and forwardi
 modules supply declaration and matching helpers to the rule collections above.
 
 `default_rules` holds all of them. To add your own, write a rule with the decorators
-here and pass `rules=stx.rules.default_rules.extend(my_rule)`. The API assembles this
+here and pass `rules=stx.default_rules.extend(my_rule)`. The API assembles this
 collection from `core_rules` and the structure modules. This module resolves it lazily
 and imports the IR helpers directly. A rule body computes with
 `structax.kernels` and uses `ask`, `check`, `verify` and `guard` from `structax.ir`.
 """
-
-from importlib import import_module as _import_module
 
 from ..ir import ask, guard, measure, norm_witness, require, verify_promise
 from . import (
@@ -51,7 +49,6 @@ from . import (
     closure,
     condition,
     derivatives,
-    factor_updates,
     factorizations,
     facts,
     identities,
@@ -68,20 +65,20 @@ from . import (
     randnla,
     sampling,
     schur,
-    selection,
-    shapes,
     shifted_spectral,
     soundness,
     spectral,
     structured,
-    symplectic,
     tangents,
     unitary_algebra,
 )
+from . import factor_updates as factor_updates
+from . import selection as selection
+from . import shapes as shapes
+from . import symplectic as symplectic
 from .core import (
     Pullback,
     Rule,
-    Rules,
     derivative,
     fact,
     factorization,
@@ -93,6 +90,7 @@ from .core import (
     rewrite,
     tangent,
 )
+from .core import Rules as Rules
 
 core_rules = Rules(
     identities.rules
@@ -128,32 +126,23 @@ core_rules = Rules(
 )
 
 __all__ = [
-    "Pullback",
     "Rule",
-    "Rules",
-    "ask",
-    "require",
+    "Pullback",
     "core_rules",
-    "default_rules",
-    "derivative",
     "fact",
     "factorization",
-    "fusion",
-    "guard",
-    "infer",
-    "measure",
-    "norm_witness",
-    "properties_of",
-    "network_rewrite",
     "reduction",
     "rewrite",
-    "shapes",
+    "network_rewrite",
+    "fusion",
+    "derivative",
     "tangent",
+    "infer",
+    "properties_of",
+    "ask",
+    "require",
     "verify_promise",
+    "guard",
+    "measure",
+    "norm_witness",
 ]
-
-
-def __getattr__(name: str):
-    if name == "default_rules":
-        return _import_module("structax.api.registry").default_rules
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

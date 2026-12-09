@@ -18,7 +18,7 @@ from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction
 from structax.rules.named import conjugate_gradients, logdet_slq, shared_krylov
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 KRYLOV_KERNELS = {
     "conjugate_gradient",
@@ -119,7 +119,7 @@ def test_joint_cg_and_slq(preconditioner):
     if preconditioner == "pivoted":
         preconditioner = PivotedCholesky(3, shift=1.4)
     elif preconditioner == "nystrom":
-        preconditioner = stx.Nystrom(3, shift=1.4, key=jax.random.key(9))
+        preconditioner = stx.preconditioning.Nystrom(3, shift=1.4, key=jax.random.key(9))
     cg = stx.CG(rtol=1e-12, max_iterations=n + 2, preconditioner=preconditioner)
     solve = stx.solve(a, rhs, method=cg)
     logdet = stx.logdet(a, method=stx.SLQ(80, steps=n, solve=cg), key=key)
@@ -136,9 +136,9 @@ def test_joint_cg_and_slq(preconditioner):
         assert ("precondition", (n, 1)) in shapes
         assert sum(step.op == "svd" for step in plan._program.body) == 1
 
-    x, estimate = plan(questions, return_result=True)
+    x, estimate = plan.results(questions)
     assert x.ok and estimate.ok
-    independent = separate[1](logdet, return_result=True)
+    independent = separate[1].results(logdet)
     np.testing.assert_allclose(estimate.value, independent.value, atol=2e-12)
     np.testing.assert_allclose(
         estimate.diagnostics.standard_error, independent.diagnostics.standard_error
@@ -157,16 +157,14 @@ def test_a_memory_limit_can_stream_probes_instead_of_storing_the_joint_basis():
         stx.solve(a, np.arange(n, dtype=float), method=stx.CG(max_iterations=n)),
         stx.logdet(a, method=stx.SLQ(12, steps=5), key=jax.random.key(0)),
     )
-    streaming = stx.plan(queries, rules=stx.rules.default_rules.without(shared_krylov.name))
+    streaming = stx.plan(queries, rules=stx.default_rules.without(shared_krylov.name))
     limit = int(streaming._program.work.memory)
     joint = stx.plan(queries)
-    capped = stx.plan(queries, limits=stx.Limits(memory=limit))
+    capped = stx.plan(queries, limits=stx.Limits(max_memory_entries=limit))
 
     assert shared_krylov in joint.rules_used and int(joint._program.work.memory) > limit
     assert shared_krylov not in capped.rules_used and int(capped._program.work.memory) <= limit
-    for packed, streamed in zip(
-        joint(queries, return_result=True), capped(queries, return_result=True), strict=True
-    ):
+    for packed, streamed in zip(joint.results(queries), capped.results(queries), strict=True):
         assert packed.ok and streamed.ok
         np.testing.assert_allclose(packed.value, streamed.value, rtol=1e-12)
 
@@ -176,7 +174,7 @@ def test_fixed_key_slq_is_independent_of_a_neighboring_solve_and_its_preconditio
     # matrix (the identity here) would return log(3) for every probe.
     a = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
     q = stx.logdet(a, method=stx.SLQ(1, steps=2), key=jax.random.key(0))
-    single = stx.compute(q, return_result=True)
+    single = stx.results(q)
     assert single.ok
     assert not np.isclose(single.value, np.log(3.0))
     for preconditioner in (
@@ -191,7 +189,7 @@ def test_fixed_key_slq_is_independent_of_a_neighboring_solve_and_its_preconditio
         plan = stx.plan((solve, q))
         recurrences = [step.op for step in plan._program.body if step.op in KRYLOV_KERNELS]
         assert recurrences == ["cg_lanczos"]
-        solved, estimate = plan((solve, q), return_result=True)
+        solved, estimate = plan.results((solve, q))
         assert solved.ok and estimate.ok
         np.testing.assert_allclose(solved.value, [1 / 3, 1 / 3])
         np.testing.assert_allclose(estimate.value, single.value, atol=2e-12)
@@ -201,9 +199,7 @@ def test_a_failed_preconditioner_leaves_an_independent_slq_estimate_usable():
     a = stx.diag(jnp.array([2.0, 3.0]), stx.positive_definite)
     m = stx.dense(jnp.array([[-1.0, 0.0], [0.0, 1.0]]), stx.positive_definite)
     q = stx.logdet(a, method=stx.SLQ(1, steps=2), key=jax.random.key(0))
-    failed, estimate = stx.compute(
-        (stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=m)), q), return_result=True
-    )
+    failed, estimate = stx.results((stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=m)), q))
     assert failed.status == stx.Status.VIOLATED
     assert estimate.ok
     np.testing.assert_array_equal(estimate.value, stx.compute(q))
@@ -216,7 +212,7 @@ def test_joint_solves_hold_each_column_to_its_own_budget():
     queries = stx.solve(a, solved, method=cg), stx.solve(a, failed, method=cg)
     plan = stx.plan(queries, limits=NO_FORM)
     assert_shared(plan, [stx.plan(q, limits=NO_FORM) for q in queries])
-    first, second = plan(queries, return_result=True)
+    first, second = plan.results(queries)
     assert first.ok
     np.testing.assert_array_equal(first.value, solved / 2)
     assert second.status == stx.Status.NOT_CONVERGED and np.isnan(second.value).all()
@@ -231,7 +227,7 @@ def test_probe_steps_can_outlast_a_failed_solve():
     )
     plan = stx.plan(queries, limits=NO_FORM)
     assert "shared_krylov" in plan.explain()
-    x, estimate = plan(queries, return_result=True)
+    x, estimate = plan.results(queries)
     np.testing.assert_array_equal(x.status, stx.Status.NOT_CONVERGED)
     np.testing.assert_array_equal(x.diagnostics.iterations, 1)
     assert estimate.ok
@@ -256,8 +252,8 @@ def test_incompatible_queries_plan_independently(incompatible):
     )
     plan = stx.plan(queries, limits=NO_FORM)
     assert ("shared_krylov" in plan.explain()) == (incompatible == "preconditioner")
-    for question, result in zip(queries, plan(queries, return_result=True), strict=True):
-        independent = stx.compute(question, limits=NO_FORM, return_result=True)
+    for question, result in zip(queries, plan.results(queries), strict=True):
+        independent = stx.results(question, limits=NO_FORM)
         assert result.ok and independent.ok
         np.testing.assert_allclose(result.value, independent.value, atol=1e-12)
 
@@ -273,7 +269,11 @@ def test_joint_plan_jit_grad_and_jvp(quadratic, derivative_solver):
 
     def questions(parameter):
         a = stx.dense(jnp.diag(jnp.arange(2.0, 6) + parameter), stx.positive_definite)
-        solve = stx.quad(stx.inv(a), rhs, method=cg) if quadratic else stx.solve(a, rhs, method=cg)
+        solve = (
+            stx.quadratic_form(stx.inv(a), rhs, method=cg)
+            if quadratic
+            else stx.solve(a, rhs, method=cg)
+        )
         return solve, stx.logdet(a, method=slq, key=key)
 
     plan = stx.plan(questions(0.0), limits=NO_FORM)
@@ -323,7 +323,7 @@ def test_pivoted_cholesky_cg_and_lobpcg_with_no_matrix_formation(storage):
         plan = stx.plan(query, limits=NO_FORM)
         assert "Harbrecht, Peters and Schneider" in plan.explain()
         assert sum(step.op == "pivoted_cholesky" for step in plan._program.body) == 1
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, atol=1e-8)
 
@@ -342,7 +342,7 @@ def test_pivoted_cholesky_detects_violated_promises(matrix):
     query = stx.solve(a, np.ones(3), method=cg)
     plan = stx.plan(query, limits=NO_FORM)
     for rhs in (np.ones(3), np.zeros(3)):
-        answer = plan(replace(query, vector=rhs), return_result=True)
+        answer = plan.results(replace(query, vector=rhs))
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 
@@ -359,7 +359,7 @@ def test_pivoted_cholesky_and_fixed_key_slq_on_torch_cpu():
     )
     plan = stx.plan(queries, limits=NO_FORM)
     assert "shared_krylov" in plan.explain()
-    solve, estimate = plan(queries, return_result=True)
+    solve, estimate = plan.results(queries)
     assert solve.ok and estimate.ok
     torch.testing.assert_close(solve.value, rhs / entries)
     torch.testing.assert_close(estimate.value, entries.log().sum())
@@ -399,8 +399,8 @@ def test_a_guard_on_an_action_direction_keeps_each_querys_status(quadrature, col
     queries = first, second
     plan = stx.plan(queries, rules=rules)
     assert "shared_krylov" not in plan.explain()
-    combined = plan(queries, return_result=True)
-    separate = [stx.compute(query, rules=rules, return_result=True) for query in queries]
+    combined = plan.results(queries)
+    separate = [stx.results(query, rules=rules) for query in queries]
     for expected, observed in zip(separate, combined, strict=True):
         np.testing.assert_array_equal(observed.status, expected.status)
         np.testing.assert_allclose(observed.value, expected.value, equal_nan=True)
@@ -418,8 +418,8 @@ def test_shared_lanczos_reorthogonalizes_on_an_ill_conditioned_positive_matrix()
     estimate = stx.logdet(a, method=stx.SLQ(4, steps=n), key=key)
     joint = stx.plan((stx.solve(a, jnp.ones(n), method=cg), estimate), limits=NO_FORM)
     assert "shared_krylov" in joint.explain()
-    _, draw = joint((stx.solve(a, jnp.ones(n), method=cg), estimate), return_result=True)
-    standalone = stx.compute(estimate, limits=NO_FORM, return_result=True)
+    _, draw = joint.results((stx.solve(a, jnp.ones(n), method=cg), estimate))
+    standalone = stx.results(estimate, limits=NO_FORM)
     assert draw.ok and standalone.ok
     starts = kernels.rademacher(key, shape=(n, 4), dtype=np.float64)
     samples = np.log(spectrum) @ np.abs(basis.T @ starts) ** 2
@@ -475,10 +475,9 @@ def test_a_shared_coefficient_guard_keeps_the_single_action_batch():
     qs = questions([1.0, 2.0])
     plan = stx.plan(qs, rules=rules)
     assert_shared(plan, [stx.plan(q, rules=rules) for q in qs])
-    assert all(answer.ok for answer in plan(qs, return_result=True))
+    assert all(answer.ok for answer in plan.results(qs))
     assert all(
-        answer.status == stx.Status.VIOLATED
-        for answer in plan(questions([-1.0, 2.0]), return_result=True)
+        answer.status == stx.Status.VIOLATED for answer in plan.results(questions([-1.0, 2.0]))
     )
 
 
@@ -513,9 +512,9 @@ def test_an_inadmissible_batch_leaves_unrelated_rule_choices_alone():
         stx.logdet(a, method=stx.SLQ(1, steps=1), key=jax.random.key(3)),
         *(stx.trace(stx.diag(jnp.ones(i + 3))) for i in range(10)),
     )
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(budget=300))
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(search_budget=300))
     assert "shared_krylov" not in plan.explain()
-    x, estimate, *traces = plan(queries, return_result=True)
+    x, estimate, *traces = plan.results(queries)
     assert x.ok and not estimate.ok
     np.testing.assert_array_equal([trace.value for trace in traces], np.arange(3, 13))
 
@@ -538,8 +537,8 @@ def test_a_scalar_specific_action_check_is_preserved(coefficient_only):
     )
     plan = stx.plan(qs, rules=rules)
     assert "shared_krylov" not in plan.explain()
-    for query, answer in zip(qs, plan(qs, return_result=True), strict=True):
-        assert answer.status == stx.compute(query, rules=rules, return_result=True).status
+    for query, answer in zip(qs, plan.results(qs), strict=True):
+        assert answer.status == stx.results(query, rules=rules).status
 
 
 def test_different_coefficient_checks_on_scalar_and_matrix_actions_do_not_share():
@@ -563,7 +562,7 @@ def test_different_coefficient_checks_on_scalar_and_matrix_actions_do_not_share(
     )
     plan = stx.plan(qs, rules=rules)
     assert "shared_krylov" not in plan.explain()
-    assert all(answer.status == stx.Status.VIOLATED for answer in plan(qs, return_result=True))
+    assert all(answer.status == stx.Status.VIOLATED for answer in plan.results(qs))
 
 
 @pytest.mark.parametrize("one_per_shape", [True, False])
@@ -586,8 +585,8 @@ def test_a_shared_choice_label_does_not_identify_independent_action_rules(one_pe
     )
     plan = stx.plan(qs, rules=rules)
     assert ("shared_krylov" not in plan.explain()) == one_per_shape
-    for q, answer in zip(qs, plan(qs, return_result=True), strict=True):
-        assert stx.compute(q, rules=rules, return_result=True).status == answer.status
+    for q, answer in zip(qs, plan.results(qs), strict=True):
+        assert stx.results(q, rules=rules).status == answer.status
 
 
 def test_shared_actions_use_a_common_producer_even_when_an_incompatible_block_is_cheaper():
@@ -611,7 +610,7 @@ def test_shared_actions_use_a_common_producer_even_when_an_incompatible_block_is
     plan = stx.plan(queries, rules=rules)
     assert shared_krylov in plan.rules_used and checked_entries in plan.rules_used
     assert block_only not in plan.rules_used
-    assert all(result.status == stx.Status.VIOLATED for result in plan(queries, return_result=True))
+    assert all(result.status == stx.Status.VIOLATED for result in plan.results(queries))
 
 
 @pytest.mark.parametrize("coefficient_check", [False, True])
@@ -645,7 +644,7 @@ def test_a_nested_iteration_packs_only_column_independent_actions(coefficient_ch
     rules = Rules((checked_action, conjugate_gradients, mapped_solve))
     plan = stx.plan(queries, rules=rules)
     assert (mapped_solve in plan.rules_used) == coefficient_check
-    first, second = plan(queries, return_result=True)
+    first, second = plan.results(queries)
     assert first.ok
     assert second.status == (stx.Status.OK if coefficient_check else stx.Status.VIOLATED)
 
@@ -660,9 +659,9 @@ def test_shifted_solves_share_the_krylov_space():
     queries = stx.shifted_solves(
         operator, rhs, shifts, method=stx.CG(preconditioner=None, max_iterations=4, rtol=1e-12)
     )
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert "shared_shifted_lanczos" in plan.explain()
-    for result, shift in zip(plan(queries, return_result=True), shifts, strict=True):
+    for result, shift in zip(plan.results(queries), shifts, strict=True):
         np.testing.assert_allclose(result.unwrap(), np.asarray(rhs) / (diagonal + shift))
 
 

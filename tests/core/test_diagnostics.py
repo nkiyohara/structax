@@ -15,10 +15,11 @@ from support.arrays import to_host_array
 
 import structax as stx
 from structax import checks
+from structax.api import worst_status
 from structax.backends import register_kinds, use_backend
 from structax.fields import Structured, static
 from structax.queries import cond, rcond
-from structax.result import Diagnostics, Result, Status, ok, status
+from structax.result import Diagnostics, Result, Status
 from structax.serialization.plans import (
     load_or_save_plan,
     load_plan,
@@ -28,7 +29,7 @@ from structax.serialization.plans import (
 
 
 def test_diagonal_properties_suggestions_and_display():
-    report = stx.diagnose_structure(np.diag([2.0, 3.0, 5.0]))
+    report = stx.suggest_structure(np.diag([2.0, 3.0, 5.0]))
     assert report.shape == (3, 3) and report.dtype == np.dtype("float64")
     assert report.symmetric and report.hermitian and report.positive_definite
     assert report.is_diagonal and report.is_triangular == "lower"
@@ -43,20 +44,20 @@ def test_diagonal_properties_suggestions_and_display():
 
 def test_tridiagonal_toeplitz_and_banded_spd():
     matrix = toeplitz([3.0, -1.0, 0.0, 0.0, 0.0])
-    report = stx.diagnose_structure(matrix)
+    report = stx.suggest_structure(matrix)
     assert report.is_toeplitz and not report.is_circulant
     assert report.positive_definite and report.is_triangular is None
     assert (report.lower_bandwidth, report.upper_bandwidth) == (1, 1)
     assert "stx.toeplitz(..., stx.positive_definite)" in report.suggestions
     assert "stx.banded(..., ..., stx.positive_definite)" in report.suggestions
     matrix[2, 2] = 4
-    banded = stx.diagnose_structure(matrix)
+    banded = stx.suggest_structure(matrix)
     assert banded.positive_definite and not banded.is_toeplitz
 
 
 @pytest.mark.parametrize("column", [[1.0, 2.0, 3.0], [1j, 2.0, 3 - 1j]])
 def test_circulant_real_and_complex(column):
-    report = stx.diagnose_structure(circulant(column))
+    report = stx.suggest_structure(circulant(column))
     assert report.is_circulant and report.is_toeplitz
     assert report.suggestions[0] == "stx.circulant(...)"
 
@@ -64,16 +65,16 @@ def test_circulant_real_and_complex(column):
 def test_triangular_sparse_and_general_dense():
     lower = np.tril(np.arange(1.0, 17.0).reshape(4, 4))
     for matrix, side in ((lower, "lower"), (lower.T, "upper")):
-        report = stx.diagnose_structure(matrix)
+        report = stx.suggest_structure(matrix)
         assert report.is_triangular == side and report.positive_definite is None
         assert f"stx.triangular(..., lower={side == 'lower'})" in report.suggestions
     sparse = np.zeros((10, 10))
     sparse[2, 8], sparse[9, 1] = 2, -3
-    report = stx.diagnose_structure(sparse)
+    report = stx.suggest_structure(sparse)
     assert report.density == 0.02
-    assert any("stx.static_sparse(" in snippet for snippet in report.suggestions)
+    assert any("stx.sparsity.static_sparse(" in snippet for snippet in report.suggestions)
     assert (report.lower_bandwidth, report.upper_bandwidth) == (8, 6)
-    general = stx.diagnose_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
+    general = stx.suggest_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
     assert not general.symmetric and not general.hermitian and not general.unitary
     assert general.positive_definite is None and not general.is_toeplitz
     assert general.suggestions == ("stx.dense(...)",)
@@ -81,11 +82,11 @@ def test_triangular_sparse_and_general_dense():
 
 def test_unitary_and_complex_hermitian_indefinite():
     matrix = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
-    report = stx.diagnose_structure(matrix)
+    report = stx.suggest_structure(matrix)
     assert report.unitary and report.symmetric and not report.hermitian
     assert report.positive_definite is None
     assert "stx.dense(..., stx.unitary)" in report.suggestions
-    report = stx.diagnose_structure(np.array([[1, 2j], [-2j, -1]]))
+    report = stx.suggest_structure(np.array([[1, 2j], [-2j, -1]]))
     assert report.hermitian and not report.symmetric
     assert report.positive_definite is False
     assert "stx.dense(..., stx.hermitian)" in report.suggestions
@@ -93,40 +94,40 @@ def test_unitary_and_complex_hermitian_indefinite():
 
 def test_tolerance_scale_empty_and_large_matrices():
     matrix = np.array([[2.0, 1e-10], [0, 3.0]])
-    assert stx.diagnose_structure(matrix).is_diagonal
-    assert not stx.diagnose_structure(matrix, rtol=0).is_diagonal
-    assert stx.diagnose_structure(matrix * 1e-100).is_diagonal
-    empty = stx.diagnose_structure(np.zeros((0, 3)))
+    assert stx.suggest_structure(matrix).is_diagonal
+    assert not stx.suggest_structure(matrix, rtol=0).is_diagonal
+    assert stx.suggest_structure(matrix * 1e-100).is_diagonal
+    empty = stx.suggest_structure(np.zeros((0, 3)))
     assert empty.density == 0 and empty.positive_definite is None
-    assert stx.diagnose_structure(np.eye(513)).positive_definite is None
+    assert stx.suggest_structure(np.eye(513)).positive_definite is None
 
 
 def test_jax_and_torch_arrays_are_concrete_and_not_modified():
     array = jnp.diag(jnp.array([2.0, 3.0]))
-    assert stx.diagnose_structure(array).positive_definite
+    assert stx.suggest_structure(array).positive_definite
     torch = pytest.importorskip("torch")
     array = torch.tensor([[2.0, 1j], [-1j, 3.0]], requires_grad=True)
     before = array.detach().clone()
-    assert stx.diagnose_structure(array.conj()).positive_definite
+    assert stx.suggest_structure(array.conj()).positive_definite
     torch.testing.assert_close(array, before)
 
 
 def test_invalid_inputs_and_tracers_fail_clearly():
     with pytest.raises(TypeError, match="concrete array"):
-        jax.jit(lambda x: stx.diagnose_structure(x).density)(jnp.eye(2))
+        jax.jit(lambda x: stx.suggest_structure(x).density)(jnp.eye(2))
     for matrix in (np.ones(3), np.ones((2, 2, 2))):
         with pytest.raises(ValueError, match="two-dimensional"):
-            stx.diagnose_structure(matrix)
+            stx.suggest_structure(matrix)
     with pytest.raises(TypeError, match="numeric"):
-        stx.diagnose_structure(np.array([["x"]]))
+        stx.suggest_structure(np.array([["x"]]))
     with pytest.raises(ValueError, match="finite entries"):
-        stx.diagnose_structure(np.array([[np.nan]]))
+        stx.suggest_structure(np.array([[np.nan]]))
     for tolerance in (-1, np.nan, np.inf, True):
         with pytest.raises(ValueError, match="rtol"):
-            stx.diagnose_structure(np.eye(2), rtol=tolerance)
+            stx.suggest_structure(np.eye(2), rtol=tolerance)
 
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
 
 def test_diagnostics_defaults_and_static_origin():
@@ -144,7 +145,7 @@ def test_implicit_uses_unified_diagnostics():
     from structax import implicit
 
     assert not hasattr(implicit, "_RootDiagnostics")
-    result = implicit.find_root(lambda x: x - 2, jnp.array([0.0]), return_result=True)
+    result = implicit.find_root.results(lambda x: x - 2, jnp.array([0.0]))
     assert type(result.diagnostics) is Diagnostics
     assert float(result.diagnostics.residual_norm) < 1e-10
 
@@ -233,7 +234,7 @@ def test_condition_queries(backend, kind):
     a, dense = operator_case(kind, array)
     query = (cond(a, method=stx.HagerHigham()), rcond(a, method=stx.HagerHigham()))
     plan = stx.plan(query, rules=RULES)
-    result, reciprocal = plan(query, return_result=True)
+    result, reciprocal = plan.results(query)
     assert result.ok and reciprocal.ok
     expected = np.linalg.cond(dense, 1)
     np.testing.assert_allclose(to_host_array(result.value), expected, rtol=0.15)
@@ -261,7 +262,7 @@ def test_condition_saved_factors_and_jit():
     query = cond(saved, method=stx.HagerHigham())
     plan = stx.plan(query, rules=RULES)
     assert not any(ins.op in ("lu", "cholesky") for ins in plan._program.body)
-    result = jax.jit(lambda op: plan(cond(op, method=stx.HagerHigham()), return_result=True))(saved)
+    result = jax.jit(lambda op: plan.results(cond(op, method=stx.HagerHigham())))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
 
@@ -269,7 +270,7 @@ def test_condition_saved_factors_and_jit():
 def test_condition_validation_and_singular_reciprocal(backend):
     array = backend.array
     a = stx.diag(array(np.array([0.0, 2.0])))
-    result = stx.compute(rcond(a), rules=RULES, return_result=True)
+    result = stx.results(rcond(a), rules=RULES)
     assert result.ok and float(result.value) == 0
     with pytest.raises(ValueError, match="ord="):
         cond(a, ord=3)
@@ -309,7 +310,7 @@ def test_unwrap_checkify_jit_and_export():
     with pytest.raises(checkify.JaxRuntimeError, match="query/guard"):
         err.throw()
     with pytest.raises(RuntimeError, match="concrete status"):
-        jax.jit(lambda code: Result(7.0, code, Diagnostics()).unwrap(mode="raise"))(jnp.int32(0))
+        jax.jit(lambda code: Result(7.0, code, Diagnostics()).unwrap(mode="host"))(jnp.int32(0))
     # Export a functionalized check, which has no host callback effect.
     from jax import export
 
@@ -350,11 +351,11 @@ def test_status_tree(backend):
             Result(0, array(np.array([], dtype=np.int32)), Diagnostics()),
         ],
     }
-    assert int(status(tree)) == 3
-    assert ok(tree) is False
-    assert status({}) == Status.OK and ok({}) is True
+    assert int(worst_status(tree)) == 3
+    assert worst_status(tree) != Status.OK
+    assert worst_status({}) == Status.OK
     good = [Result(1, array(np.array([0, 0])), Diagnostics())]
-    assert ok(good) is True
+    assert worst_status(good) == Status.OK
 
 
 def test_status_jit():
@@ -366,7 +367,8 @@ def test_status_jit():
                 "b": (Result(2.0, jnp.int32(1), Diagnostics()),),
             }
         )
-        return status(tree), ok(tree)
+        code = worst_status(tree)
+        return code, code == int(Status.OK)
 
     code, success = function(jnp.array([0, 3], dtype=jnp.int32))
     assert int(code) == 3 and not bool(success)
@@ -384,8 +386,8 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
         if kind == "logdet"
         else {"x": solve, "d": [logdet, solve]}
     )
-    plan = stx.plan(query, check=False)
-    expected = plan(query, return_result=True)
+    plan = stx.plan(query, verify_residuals=False)
+    expected = plan.results(query)
     path = tmp_path / "plan.json"
     save_plan(plan, path)
 
@@ -397,9 +399,9 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
     monkeypatch.setattr(import_module("structax.api.plans"), "search", forbidden)
     loaded = load_plan(path)
     assert loaded.structure == plan.structure
-    assert loaded._graph.check is False
+    assert loaded._graph.verify_residuals is False
     assert loaded.explain() == plan.explain()
-    got = loaded(query, return_result=True)
+    got = loaded.results(query)
     expected_values = jax.tree.leaves(expected, is_leaf=lambda x: isinstance(x, Result))
     actual_values = jax.tree.leaves(got, is_leaf=lambda x: isinstance(x, Result))
     for x, y in zip(expected_values, actual_values, strict=True):
@@ -424,7 +426,7 @@ def test_plan_rejects_tampering_and_mismatches(tmp_path):
                 load_plan(path)
         save_plan(plan, path)
         with pytest.raises(ValueError, match="fingerprint"):
-            load_plan(path, rules=stx.rules.default_rules.without("cond_diagonal"))
+            load_plan(path, rules=stx.default_rules.without("cond_diagonal"))
 
 
 def test_rule_fingerprint_ignores_runtime_constant_references():
@@ -435,7 +437,7 @@ def test_rule_fingerprint_ignores_runtime_constant_references():
     def body():
         return ("a retained code constant", 3.141592653589793)
 
-    rule = replace(next(iter(stx.rules.default_rules)), body=body)
+    rule = replace(next(iter(stx.default_rules)), body=body)
     before = _rules_fingerprint((rule,))
     retained = body()
     assert _rules_fingerprint((rule,)) == before
@@ -499,7 +501,8 @@ def test_status_torch_compile():
     @torch.compile(backend="eager", fullgraph=True)
     def function(code):
         tree = {"answer": [Result(torch.ones(2), code, Diagnostics())]}
-        return status(tree), ok(tree)
+        code = worst_status(tree)
+        return code, code == int(Status.OK)
 
     code, success = function(torch.tensor([0, 3]))
     assert int(code) == 3 and not bool(success)
@@ -515,7 +518,7 @@ def test_condition_complex_scale_and_determinism(backend):
         operator = stx.dense(array(matrix * scale))
         query = cond(operator, method=stx.HagerHigham())
         plan = stx.plan(query, rules=RULES)
-        first, second = plan(query, return_result=True), plan(query, return_result=True)
+        first, second = plan.results(query), plan.results(query)
         assert first.ok
         np.testing.assert_array_equal(to_host_array(first.value), to_host_array(second.value))
         results.append(float(first.value))
@@ -525,11 +528,10 @@ def test_condition_complex_scale_and_determinism(backend):
 def test_lowrank_condition_respects_formation_limit():
     with use_backend("numpy"):
         operator, matrix = operator_case("lowrank", np.asarray)
-        result = stx.compute(
+        result = stx.results(
             cond(operator, method=stx.HagerHigham()),
             rules=RULES,
-            limits=stx.Limits(form=1),
-            return_result=True,
+            limits=stx.Limits(max_dense_entries=1),
         )
         assert result.ok
         assert float(result.value) == pytest.approx(np.linalg.cond(matrix, 1), rel=0.15)
@@ -538,9 +540,7 @@ def test_lowrank_condition_respects_formation_limit():
 def test_general_singular_condition_retains_solve_failure():
     with use_backend("numpy"):
         operator = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
-        result = stx.compute(
-            rcond(operator, method=stx.HagerHigham()), rules=RULES, return_result=True
-        )
+        result = stx.results(rcond(operator, method=stx.HagerHigham()), rules=RULES)
         assert result.status == Status.UNRESOLVED
         assert np.isnan(result.value)
 
@@ -560,7 +560,7 @@ def test_status_custom_pytree():
 
     @jax.jit
     def function(code):
-        return status(Container(Result(jnp.ones(2), code, Diagnostics())))
+        return worst_status(Container(Result(jnp.ones(2), code, Diagnostics())))
 
     assert int(function(jnp.int32(2))) == 2
 
@@ -569,7 +569,7 @@ def test_status_custom_pytree():
 def test_nonfinite_reciprocal_is_not_success(backend, invalid):
     array = backend.array
     query = rcond(stx.diag(array(np.array([invalid, 2.0]))))
-    result = stx.compute(query, rules=RULES, return_result=True)
+    result = stx.results(query, rules=RULES)
     assert not result.ok
     assert np.isnan(to_host_array(result.value))
 
@@ -577,7 +577,7 @@ def test_nonfinite_reciprocal_is_not_success(backend, invalid):
 def test_condition_integer_magnitudes(backend):
     array = backend.array
     operator = stx.diag(array(np.array([-(2**63), 2], dtype=np.int64)))
-    result = stx.compute(cond(operator), rules=RULES, return_result=True)
+    result = stx.results(cond(operator), rules=RULES)
     assert result.ok
     assert float(result.value) == pytest.approx(2**62)
 
@@ -585,7 +585,7 @@ def test_condition_integer_magnitudes(backend):
 def test_unsigned_singular_reciprocal():
     with use_backend("numpy"):
         operator = stx.diag(np.array([0, 2, 8], dtype=np.uint32))
-        result = stx.compute(rcond(operator), rules=RULES, return_result=True)
+        result = stx.results(rcond(operator), rules=RULES)
         assert result.ok and result.value == 0
 
 
@@ -593,7 +593,7 @@ def test_solve_exposes_residual_norm_and_rhs_norm_diagnostics():
     a = np.array([[5.0, 1.0], [1.0, 4.0]])
     b = np.array([3.0, -2.0])
     with use_backend("numpy"):
-        res = stx.compute(stx.solve(stx.dense(a, stx.positive_definite), b), return_result=True)
+        res = stx.results(stx.solve(stx.dense(a, stx.positive_definite), b))
     assert res.ok
     assert np.isfinite(res.diagnostics.backward_error)
     assert np.isfinite(res.diagnostics.residual_norm)

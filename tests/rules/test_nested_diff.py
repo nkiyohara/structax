@@ -79,7 +79,7 @@ def test_nested_inverse_failure_reaches_both_directions():
     def query(b):
         return stx.apply(stx.dense(jnp.eye(2) * 2) @ stx.inv(stx.dense(b)), x)
 
-    result = stx.compute(query(matrix), return_result=True)
+    result = stx.results(query(matrix))
     assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
 
@@ -100,12 +100,12 @@ def test_nested_normal_function_chain(kind):
     x = jnp.array([1.0, -0.5])
 
     def query(a, b, x):
-        chain = stx.exp(stx.exp(stx.dense(a, stx.hermitian)))
+        chain = stx.expm(stx.expm(stx.dense(a, stx.hermitian)))
         operand = stx.dense(b)
         if kind == "apply":
             return chain @ x
         if kind == "matrix":
-            return stx.matrix(chain)
+            return stx.dense_entries(chain)
         if kind == "sum":
             return stx.apply(chain + operand, x)
         if kind == "product":
@@ -137,9 +137,9 @@ def test_nested_normal_function_chain(kind):
 
 def test_nested_normal_function_preserves_domain_status():
     matrix = stx.dense(jnp.array([[0.3, 1.0], [0.1, 0.5]]), stx.hermitian)
-    operator = stx.exp(stx.exp(matrix))
+    operator = stx.expm(stx.expm(matrix))
     query = stx.trace(operator @ stx.dense(jnp.ones((2, 2))))
-    answer = stx.compute(query, return_result=True)
+    answer = stx.results(query)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
 

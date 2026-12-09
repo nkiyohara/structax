@@ -35,14 +35,13 @@ def test_anderson_accelerates_contraction(arrays, complex_state):
         return matrix @ x + p
 
     def solve(p, history_size=5):
-        return fixed_point(
+        return fixed_point.results(
             function,
             initial,
             p,
             history_size=history_size,
             max_iterations=30,
             atol=1e-10,
-            return_result=True,
         )
 
     if xp is jnp:
@@ -84,7 +83,7 @@ def test_tree_nonlinear_fixed_point(arrays):
         return jax.tree.map(lambda v: 0.7 * xp.tanh(v) + p, x)
 
     def solve(p):
-        return fixed_point(function, initial, p, atol=1e-12, max_iterations=40, return_result=True)
+        return fixed_point.results(function, initial, p, atol=1e-12, max_iterations=40)
 
     if xp is jnp:
         answer = jax.jit(solve)(target)
@@ -129,9 +128,7 @@ def test_fixed_point_failure_derivatives(arrays, nonfinite):
     p = array(1.0)
 
     def solve(p):
-        return fixed_point(
-            lambda x, p: x + p, initial, p, history_size=0, max_iterations=3, return_result=True
-        )
+        return fixed_point.results(lambda x, p: x + p, initial, p, history_size=0, max_iterations=3)
 
     if nonfinite:
         p = array(float("inf"))
@@ -155,7 +152,7 @@ def test_fixed_point_failure_derivatives(arrays, nonfinite):
 def test_fixed_point_batch(arrays):
     xp, array = arrays
     p = array([[1.0], [2.0], [3.0]])
-    result = fixed_point(
+    result = fixed_point.results(
         lambda x, p: 0.8 * x + p,
         array(np.zeros((3, 1))),
         p,
@@ -163,7 +160,6 @@ def test_fixed_point_batch(arrays):
         in_axes=0,
         damping=0.8,
         atol=1e-11,
-        return_result=True,
     )
     assert result.ok and result.status.shape == (3,)
     np.testing.assert_allclose(to_host_array(result.value), 5 * to_host_array(p), atol=1e-10)
@@ -180,7 +176,7 @@ def test_fixed_point_matrix_free_derivatives(arrays):
             p,
             derivative_method=stx.GMRES(preconditioner=None),
             derivative_rtol=1e-12,
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
 
     if xp is jnp:
@@ -216,13 +212,12 @@ def test_anderson_single_precision_collinear_history(backend, complex_state):
     else:
         dtype = jnp.complex64 if complex_state else jnp.float32
         initial = jnp.zeros(3, dtype=dtype)
-    result = fixed_point(
+    result = fixed_point.results(
         lambda x: 0.9 * x + 1,
         initial,
         atol=1e-5,
         max_iterations=30,
         regularization=1e-20,
-        return_result=True,
     )
     assert result.ok
     np.testing.assert_allclose(to_host_array(result.value), 10.0, atol=1e-4)
@@ -236,12 +231,11 @@ def test_anderson_scaled_histories(backend, scale):
         initial = torch.zeros(2, dtype=torch.float64)
     else:
         initial = jnp.zeros(2, dtype=jnp.float64)
-    result = fixed_point(
+    result = fixed_point.results(
         lambda x: 0.9 * x + scale,
         initial,
         atol=scale * 1e-10,
         max_iterations=30,
-        return_result=True,
     )
     assert result.ok
     np.testing.assert_allclose(to_host_array(result.value) / scale, 10.0, atol=1e-9)
@@ -280,14 +274,13 @@ def test_residual_jacobian_callback(backend):
         initial, p = jnp.zeros((2, 1)), jnp.array([[1.0], [2.0]])
 
     def solve(p):
-        return fixed_point(
+        return fixed_point.results(
             lambda x, p: 0.25 * x + p,
             initial,
             p,
             residual_jacobian=lambda x, p: stx.identity(2) * 0.75,
             derivative_method="direct",
-            limits=stx.Limits(form=0),
-            return_result=True,
+            limits=stx.Limits(max_dense_entries=0),
         )
 
     with stx.use_backend(backend):

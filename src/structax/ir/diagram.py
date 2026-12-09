@@ -1,0 +1,212 @@
+"""Computation graphs for SSA programs, with optional Graphviz image export."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from html import escape
+from itertools import count
+from pathlib import Path
+from typing import Literal
+
+from ..errors import Unsupported
+from .pretty import _Printer, _unique, _values, program_view, value_labels
+from .program import Program, Region
+
+_Format = Literal["mermaid", "dot"]
+_Checks = Literal["fold", "show"]
+_MERMAID_LIMIT = 200
+
+
+@dataclass(frozen=True)
+class Diagram:
+    """An immutable graph with reusable Mermaid and Graphviz representations."""
+
+    format: _Format
+    _mermaid: str
+    _dot: str
+    _node_count: int
+
+    @property
+    def source(self) -> str:
+        return self.to_mermaid() if self.format == "mermaid" else self.to_dot()
+
+    def __str__(self) -> str:
+        return self.source
+
+    def to_mermaid(self) -> str:
+        if self._node_count > _MERMAID_LIMIT:
+            raise ValueError(f'This graph has {self._node_count} nodes. Use format="dot".')
+        return self._mermaid
+
+    def to_dot(self) -> str:
+        return self._dot
+
+    def _graphviz(self, fmt: str) -> bytes:
+        if not shutil.which("dot"):
+            raise Unsupported("Install Graphviz (dot), or use .to_mermaid() or .to_dot().")
+        process = subprocess.run(["dot", f"-T{fmt}"], input=self._dot.encode(), capture_output=True)
+        if process.returncode:
+            raise RuntimeError(f"Graphviz failed: {process.stderr.decode(errors='replace')}")
+        return process.stdout
+
+    def to_svg(self) -> str:
+        return self._graphviz("svg").decode()
+
+    def to_png(self) -> bytes:
+        return self._graphviz("png")
+
+    def to_pdf(self) -> bytes:
+        return self._graphviz("pdf")
+
+    def save(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        format: Literal["mermaid", "dot", "svg", "png", "pdf"] | None = None,
+    ) -> Path:
+        dest = Path(path)
+        suffix = dest.suffix.lower().lstrip(".")
+        fmt = {"mmd": "mermaid", "gv": "dot"}.get(suffix, suffix) if format is None else format
+        if fmt not in {"mermaid", "dot", "svg", "png", "pdf"}:
+            raise ValueError(f"Unknown diagram format {fmt!r}")
+        data = getattr(self, f"to_{fmt}")()
+        if isinstance(data, str):
+            dest.write_text(data, encoding="utf-8")
+        else:
+            dest.write_bytes(data)
+        return dest
+
+    def _repr_svg_(self) -> str | None:
+        return self.to_svg() if shutil.which("dot") else None
+
+    def _repr_html_(self) -> str:
+        if svg := self._repr_svg_():
+            return svg[svg.index("<svg") :]
+        if self._node_count > _MERMAID_LIMIT:
+            return f"<pre>{escape(self._dot)}</pre>"
+        return f'<pre class="mermaid">{escape(self._mermaid)}</pre>'
+
+
+def render_diagram(
+    program: Program,
+    *,
+    format: _Format = "mermaid",
+    checks: _Checks = "fold",
+    input_names: Sequence[str] | None = None,
+    output_names: Sequence[str] | None = None,
+) -> Diagram:
+    """Draw dependencies between inputs, instructions, region results and outputs."""
+    if format not in ("mermaid", "dot"):
+        raise ValueError('format must be "mermaid" or "dot"')
+    if checks not in ("fold", "show"):
+        raise ValueError('checks must be "fold" or "show"')
+    view = program_view(program, checks == "show")
+    printer = _Printer(program.inputs, body=program.body)
+    mermaid = ["flowchart LR"]
+    dot = ["digraph program {", "  rankdir=LR;", "  node [shape=box];"]
+    edges = []
+    nodes = {}
+    ids, regions = count(), count()
+    indent = "  "
+    total = float(program.work.flops)
+
+    def node(label, sources=(), hot=False):
+        name = f"v{next(ids)}"
+        safe = escape(label).replace("\n", "<br/>")
+        mermaid.append(f'{indent}{name}["{safe}"]' + (":::hot" if hot else ""))
+        style = ', style=filled, fillcolor="#ffdfac"' if hot else ""
+        dot.append(f"{indent}{name} [label={json.dumps(label, ensure_ascii=False)}{style}];")
+        edges.extend((src, name) for src in _unique(sources))
+        return name
+
+    def input_node(value, label, scope):
+        printer.variables[value] = label
+        nodes[value] = node(printer.typed(value, scope))
+
+    def body(scope):
+        nonlocal indent
+        for ins in scope.body:
+            if ins.outputs[0] in scope.aliases:
+                nodes[ins.outputs[0]] = nodes[scope.aliases[ins.outputs[0]]]
+                continue
+            if scope.visible.isdisjoint(ins.outputs):
+                continue
+            sources = []
+            for arg in ins.inputs:
+                if isinstance(arg, Region):
+                    index = next(regions)
+                    title = f"{ins.op} region {index}"
+                    mermaid.append(f'{indent}subgraph region{index}["{title}"]')
+                    dot.append(f'{indent}subgraph cluster_{index} {{ label="{title}";')
+                    indent += "  "
+                    nested = scope.regions[id(arg)]
+                    enclosing = nodes.copy()
+                    for i, value in enumerate(arg.params):
+                        input_node(value, f"p{i}", nested)
+                        if value in enclosing:
+                            edges.append((enclosing[value], nodes[value]))
+                    body(nested)
+                    sources.extend(nodes[v] for v in arg.results)
+                    if scope.verbose:
+                        sources.append(nodes[arg.status])
+                    nodes.clear()
+                    nodes.update(enclosing)
+                    indent = indent[:-2]
+                    mermaid.append(f"{indent}end")
+                    dot.append(f"{indent}}}")
+                else:
+                    sources.append(nodes[arg])
+            labels = [ins.op]
+            if ins.op == "constant":
+                labels.append(printer.static(dict(ins.static)["value"]))
+            flops = float(ins.work.flops)
+            native_ad = ins.op in {"backend_vjp", "backend_jvp"}
+            if native_ad:
+                labels.append("backend-dependent FLOPs")
+            elif flops:
+                labels.append(f"{printer.polynomial(ins.work.flops)} FLOPs")
+            labels.extend(
+                f"! {s}" for s in _unique(s for v in ins.outputs for s in scope.notes.get(v, ()))
+            )
+            name = node(
+                "\n".join(labels),
+                sources,
+                hot=not native_ad and flops > 0 and flops >= 0.25 * total,
+            )
+            nodes.update((v, name) for v in ins.outputs)
+
+    labels = value_labels(input_names, len(program.inputs), "input")
+    for v, name in zip(program.inputs, labels, strict=True):
+        input_node(v, name, view)
+    body(view)
+    labels = value_labels(output_names, len(program.results), "output")
+    for output, name in zip(program.results, labels, strict=True):
+        args = output.leaves() if view.verbose else _values(output.value)
+        node(name, (nodes[v] for v in args))
+    mermaid.extend(f"  {a} --> {b}" for a, b in edges)
+    dot.extend(f"  {a} -> {b};" for a, b in edges)
+    mermaid.append("  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px")
+    dot.append("}")
+    diagram = Diagram(format, "\n".join(mermaid), "\n".join(dot), next(ids))
+    if format == "mermaid":
+        diagram.to_mermaid()
+    return diagram
+
+
+def format_diagram(
+    program: Program,
+    *,
+    format: _Format = "mermaid",
+    checks: _Checks = "fold",
+    input_names: Sequence[str] | None = None,
+    output_names: Sequence[str] | None = None,
+) -> str:
+    """Return the Mermaid or DOT source of a program's computation graph."""
+    return render_diagram(
+        program, format=format, checks=checks, input_names=input_names, output_names=output_names
+    ).source

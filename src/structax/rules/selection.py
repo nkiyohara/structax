@@ -18,7 +18,7 @@ from ..operators import (
     Toeplitz,
     dense,
     diag,
-    product,
+    multi_dot,
     same,
 )
 from ..operators.capabilities import principal_slice, supports
@@ -67,7 +67,9 @@ def select_distributes(a: Product):
         if isinstance(part, Sum):
             yield Sum(
                 part.weights,
-                tuple(product(*a.factors[:i], term, *a.factors[i + 1 :]) for term in part.terms),
+                tuple(
+                    multi_dot((*a.factors[:i], term, *a.factors[i + 1 :])) for term in part.terms
+                ),
             )
             return
 
@@ -184,7 +186,7 @@ def _slice_stored(a):
             continue
         parts[i : i + 2] = [dense(values)]
         i = max(0, i - 1)
-    result = product(*parts)
+    result = multi_dot(parts)
     return replace(result, properties=result.properties | a.properties)
 
 
@@ -278,7 +280,7 @@ def apply_sliced_kronecker(a: Product, vector: Any):
     left, grid, right = _selected_core(a)
     rows = left.checked_indices() if left is not None else k.arange(n=grid.shape[0])
     cols = right.checked_indices() if right is not None else k.arange(n=grid.shape[1])
-    dtype = apply(a, vector).result(frozenset())[1]
+    dtype = apply(a, vector).output_spec(frozenset())[1]
     if not int(rows.shape[0]) or not int(cols.shape[0]):
         value = k.zeros((rows.shape[0], *vector.shape[1:]), dtype=dtype, like=vector)
     else:
@@ -338,7 +340,7 @@ def entries_selected(a: Product, rows: Any, cols: Any):
         cols = k.gather(parts.pop().checked_indices(), cols)
     if not parts:
         return guard(k.astype(k.eq(rows, cols), dtype=a.dtype or "real"), *statuses)
-    return guard(ask(entries(product(*parts), rows, cols)), *statuses)
+    return guard(ask(entries(multi_dot(parts), rows, cols)), *statuses)
 
 
 rules = (

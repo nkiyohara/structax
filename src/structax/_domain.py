@@ -1,11 +1,78 @@
-"""Shared numerical checks and array operations for domain solvers."""
+"""Execution policy for domain functions and bound domain methods."""
+
+from functools import update_wrapper
+from inspect import Parameter, signature
+from typing import Literal
 
 import numpy as np
 from array_api_compat import array_namespace, is_jax_array, is_torch_array
 
 from .backends import canonical_dtype
 from .operators import dense, identity, kron, kron_sum
-from .result import Status
+from .result import Status, values
+
+
+class DomainFunction:
+    """Expose a checked computation as both a value call and a results call."""
+
+    def __init__(self, function, *, instance=None):
+        self._classmethod = isinstance(function, classmethod)
+        function = function.__func__ if self._classmethod else function
+        update_wrapper(self, function)
+        self._instance = instance
+        self._unbound_method = False
+        sig = signature(function)
+        self._takes_errors = "errors" in sig.parameters
+        if instance is None and not self._takes_errors:
+            parameters = list(sig.parameters.values())
+            insertion = len(parameters)
+            if parameters and parameters[-1].kind == Parameter.VAR_KEYWORD:
+                insertion -= 1
+            parameters.insert(
+                insertion,
+                Parameter(
+                    "errors",
+                    Parameter.KEYWORD_ONLY,
+                    default="nan",
+                    annotation=Literal["nan", "raise"],
+                ),
+            )
+            sig = sig.replace(parameters=parameters)
+        self.__signature__ = sig
+
+    @property
+    def results(self):
+        """The original status-bearing function, bound to the same receiver."""
+        return self.__wrapped__
+
+    def __set_name__(self, owner, name):
+        if not self._classmethod:
+            self._unbound_method = True
+            self.__signature__ = signature(self.results)
+
+    def __get__(self, instance, owner=None):
+        if self._classmethod:
+            return type(self)(self.results.__get__(owner, owner))
+        if instance is None:
+            return self
+        return type(self)(self.results.__get__(instance, owner), instance=instance)
+
+    def __call__(self, /, *args, **kwargs):
+        receiver = self._instance
+        if self._unbound_method:
+            receiver = args[0] if args else kwargs.get("self")
+        if receiver is not None:
+            errors = receiver.errors
+        else:
+            errors = (
+                kwargs.get("errors", "nan") if self._takes_errors else kwargs.pop("errors", "nan")
+            )
+        return values(self.results(*args, **kwargs), errors=errors)
+
+
+def domain_function(function):
+    """Decorate a function that returns a status-bearing answer."""
+    return DomainFunction(function)
 
 
 def adjoint(x):

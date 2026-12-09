@@ -18,20 +18,23 @@ from typing import Any, Literal
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
+from ._domain import domain_function
 from .api import compute
+from .api import results as execute_results
+from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
 from .fields import Structured, array_leaves, map_leaves, static
 from .limits import Limits
 from .methods import CG, Method
-from .operators import Circulant, Dense, Operator, block, dense, diag, low_rank, select
+from .operators import Circulant, Dense, Operator, block, dense, diag, low_rank, selection
 from .properties import assume, positive_definite
 from .queries import apply, solve
 from .result import Diagnostics, Result, Status
-from .rules import Rules, default_rules
+from .rules import Rules
 from .structures.tiled import tiled_kernel
 
-__all__ = ["ScalingSolution", "matrix_scaling"]
+__all__ = ["matrix_scaling", "ScalingSolution"]
 
 Array = Any
 
@@ -253,7 +256,7 @@ def _operator_action(kernel, weights, transpose, evaluate):
     xp = array_namespace(weights)
     peak = xp.max(weights)
     normalized = xp.exp(weights - peak) / len(weights)
-    action = evaluate(apply(kernel.T if transpose else kernel, normalized), return_result=True)
+    action = evaluate(apply(kernel.T if transpose else kernel, normalized))
     image = action.value
     return (
         xp.log(xp.where(image > 0, image, float("nan"))) + log(len(weights))
@@ -285,7 +288,7 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
 
     def errors(f, g):
         plan = _balanced_operator(kernel, logs, f, g)
-        row, col = evaluate((apply(plan, one_c), apply(plan.T, one_r)), return_result=True)
+        row, col = evaluate((apply(plan, one_c), apply(plan.T, one_r)))
         ar, ac = row.value, col.value
         return (
             xp.where(xp.all(ar > 0), xp.max(xp.abs(ar - rows)) / xp.max(rows), float("nan")),
@@ -361,7 +364,7 @@ def _anchored_jacobian(plan, row, col):
     if len(col) == 1:
         coefficient = diag(row)
     else:
-        cross = plan @ select(slice(1, None), len(col)).T
+        cross = plan @ selection(slice(1, None), len(col)).T
         coefficient = block([[diag(row), cross], [cross.T, diag(col[1:])]])
     return assume(coefficient, positive_definite)
 
@@ -417,6 +420,7 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     return point[: len(f)], xp.concat((anchor, point[len(f) :]))
 
 
+@domain_function
 def matrix_scaling(
     row_sums: Array,
     col_sums: Array,
@@ -431,7 +435,6 @@ def matrix_scaling(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     tile_size: int = 64,
-    return_result: bool = False,
 ) -> ScalingSolution | Result[ScalingSolution]:
     """Balance a positive real kernel to positive row and column sums of equal mass.
 
@@ -465,7 +468,7 @@ def matrix_scaling(
         tile_size: The block size for a callable `log_kernel`.
 
     Returns:
-        A `ScalingSolution`, or its checked `Result` with `return_result=True`.
+        A `ScalingSolution`, or its checked `Result` with `.results(...)`.
 
     Raises:
         ValueError: If neither or both of `kernel` and `log_kernel` are given, or
@@ -548,9 +551,9 @@ def matrix_scaling(
         rtol = tolerance(max(shape), dtype)
     if limits is None:
         # Direct sensitivities can form the anchored marginal Jacobian.
-        limits = Limits(form=(sum(shape) - 1) ** 2) if method is None else Limits()
+        limits = Limits(max_dense_entries=(sum(shape) - 1) ** 2) if method is None else Limits()
     rules = default_rules if rules is None else rules
-    evaluate = partial(compute, limits=limits, rules=rules)
+    evaluate = partial(execute_results, limits=limits, rules=rules)
 
     # Do not trace the iteration history, including in eager forward AD. Restore
     # parameter dependence below through the two converged marginal equations.
@@ -583,7 +586,7 @@ def matrix_scaling(
             def check_column(j, state):
                 positive, status = state
                 basis = xp.astype(indices == j, dtype)
-                column = evaluate(apply(primal[0], basis), return_result=True)
+                column = evaluate(apply(primal[0], basis))
                 positive = positive & (
                     ~column.ok | xp.all(xp.isfinite(column.value) & (column.value > 0))
                 )
@@ -623,4 +626,4 @@ def matrix_scaling(
     diagnostics = Diagnostics(
         iterations=count, residual_norm=xp.maximum(er, ec), origin="matrix_scaling"
     )
-    return Result(solution, status, diagnostics) if return_result else solution
+    return Result(solution, status, diagnostics)

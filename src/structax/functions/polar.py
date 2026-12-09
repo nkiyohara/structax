@@ -5,8 +5,19 @@ from functools import partial
 import numpy as np
 
 from .. import kernels
-from ..operators import MatrixFunction, Operator, SingularValueMap, exp, log, power, sqrt
-from .matrix_functions import cos, cosh, scalar_function, sin, sinh, tanh
+from ..operators import MatrixFunction, Operator, SingularValueMap
+from .matrix_functions import (
+    coshm,
+    cosm,
+    expm,
+    fractional_matrix_power,
+    logm,
+    matrix_function,
+    sinhm,
+    sinm,
+    sqrtm,
+    tanhm,
+)
 from .matrix_functions.scalar import _map_nodes
 
 
@@ -20,29 +31,30 @@ def singular_value_function(a: Operator, fn) -> Operator:
 
     Args:
         a: Any operator, square or rectangular.
-        fn: The scalar map f, real on real arguments. Pass a `stx.scalar_function`
-            descriptor, a built-in matrix function such as `stx.sqrt` or `stx.tanh`,
-            `stx.power` with a bound exponent such as ``partial(stx.power, p=2)``,
+        fn: The scalar map f, real on real arguments. Pass a `stx.matrix_function`
+            descriptor, a built-in matrix function such as `stx.sqrtm` or `stx.tanhm`,
+            `stx.fractional_matrix_power` with exponent
+            bound as ``partial(stx.fractional_matrix_power, p=2)``,
             or an elementwise callback written with Structax kernels.
 
     Returns:
         A lazy operator of the shape of `a`.
 
     Raises:
-        TypeError: If `fn` is not callable, or is `stx.power` without an exponent.
+        TypeError: If `fn` is not callable, or is `stx.fractional_matrix_power` without an exponent.
     """
-    if fn in (sqrt, exp, log, kernels.sqrt, kernels.exp, kernels.log, np.sqrt, np.exp, np.log):
-        fn = MatrixFunction(fn.__name__)
+    if fn in (sqrtm, expm, logm, kernels.sqrt, kernels.exp, kernels.log, np.sqrt, np.exp, np.log):
+        fn = MatrixFunction(fn.__name__.removesuffix("m"))
     elif isinstance(fn, np.ufunc) and fn in (np.cos, np.cosh, np.sin, np.sinh, np.tanh):
-        fn = {np.cos: cos, np.cosh: cosh, np.sin: sin, np.sinh: sinh, np.tanh: tanh}[fn]
-    elif isinstance(fn, partial) and fn.func is power and not fn.args:
+        fn = {np.cos: cosm, np.cosh: coshm, np.sin: sinm, np.sinh: sinhm, np.tanh: tanhm}[fn]
+    elif isinstance(fn, partial) and fn.func is fractional_matrix_power and not fn.args:
         fn = MatrixFunction("power", fn.keywords.get("p"))
-    elif fn is power:
+    elif fn is fractional_matrix_power:
         raise TypeError("bind the power exponent with functools.partial(power, p=...)")
     elif not isinstance(fn, MatrixFunction):
         if not callable(fn):
             raise TypeError("expected a scalar function")
-        fn = scalar_function(getattr(fn, "__name__", "scalar"), fn)
+        fn = matrix_function(getattr(fn, "__name__", "scalar"), fn)
     return SingularValueMap(a, function=fn)
 
 

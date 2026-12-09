@@ -33,7 +33,7 @@ from typing import Any, Literal, get_origin, get_type_hints
 
 from ..errors import Unsupported
 from ..ir.trace import current
-from ..methods import Approx, Method
+from ..methods import Auto, Method
 from ..operators import Operator
 from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
@@ -288,7 +288,7 @@ def reduction(
     A reduction with a `method` is used only when the user names that method on the
     query, and receives it as `method`; with `method=Method` it serves any method, or
     none, and passes it on to the queries it asks.
-    An optional `offer(query)` proposes a setting of this method for an Approx query.
+    An optional `offer(query)` proposes a setting of this method for an Auto query.
     It reads only structure and returns None outside its domain. A forwarding reduction
     may return its subquery to offer that query's methods.
     With `batchable=True`, applying the rule to a matrix returns the independent
@@ -579,8 +579,8 @@ class Rules:
         return Rules(tuple(rule for rule in self.rules if rule.name not in names))
 
     def approximate_methods(self, query: Query) -> tuple[Method, ...]:
-        """Methods offered by installed reductions for an Approx query, in declaration order."""
-        if not isinstance(query.method, Approx):
+        """Methods offered by installed reductions for an Auto query, in declaration order."""
+        if not isinstance(query.method, Auto):
             return ()
 
         def visit(q, forwarding):

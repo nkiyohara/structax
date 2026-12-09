@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax import default_rules
 from structax.fields import LiteralFields, dataclass_fields
 from structax.kernels import Poly, Work
 from structax.operators import Dense, Operator, Sum
@@ -17,7 +18,7 @@ from structax.planner.goals import Answer, Form, Operand
 from structax.planner.internal_queries import JointQuery
 from structax.planner.structure import InputLayout
 from structax.queries import Apply, LogDet, Query
-from structax.rules import Rules, default_rules
+from structax.rules import Rules
 from structax.rules.core import Rule, _subject, fact, infer
 from structax.rules.shapes import dense, separated, solvable
 from structax.structures.hierarchical import hss

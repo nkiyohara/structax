@@ -48,10 +48,10 @@ from ..planner.structure import (
 from ..properties import hermitian, implied
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LogAbsDet,
-    Matrix,
     Query,
     Sample,
     SLogDet,
@@ -60,7 +60,7 @@ from ..queries import (
 )
 from ..rules import Rules
 from ..rules.schur_values import magnitude_order
-from .calibrate import calibrate_target
+from .calibrate import calibrate_hardware
 from .plans import _compile_rule_plan, _plan_cache, _ProgramPlan
 from .recording import _promises_html
 
@@ -123,20 +123,20 @@ def _map_roots(tree, visit):
 def _answer(query, result):
     """Present typed tensor results in the coordinates of the calling API."""
     v = result.value
-    if isinstance(query, (Apply, Matrix, Sample, Diag)):
-        v = v.reshape(query.result(frozenset())[0])
+    if isinstance(query, (Apply, DenseEntries, Sample, DiagonalEntries)):
+        v = v.reshape(query.output_spec(frozenset())[0])
     elif isinstance(query, SLogDet):
         v = (v[0], kernels.real(v[1]))
     elif isinstance(query, LogAbsDet):
         v = kernels.real(v[1])
-    elif isinstance(query, Eigvals):
+    elif isinstance(query, Eigenvalues):
         v = v.reshape((-1,))
         if hermitian in implied(query.operator.properties):
             v = kernels.sort(kernels.real(v))
             if query.k:
                 v = v[-query.k :] if query.which == "largest" else v[: query.k]
         else:
-            v = kernels.astype(v, dtype=query.result(frozenset())[1])
+            v = kernels.astype(v, dtype=query.output_spec(frozenset())[1])
             v = kernels.gather(v, magnitude_order(v, query.which))
             if query.k:
                 v = v[: query.k]
@@ -163,7 +163,7 @@ class _NetworkPlan(_ProgramPlan):
     _extracted: ExtractedPlan
     rules: Rules
     limits: Limits
-    check: bool
+    verify_residuals: bool
     _fallback_description: str
     _fallback_steps: tuple
     _fallback_rules: tuple
@@ -239,17 +239,51 @@ class _NetworkPlan(_ProgramPlan):
     def backend(self):
         return by_name(self.structure.backend)
 
+    def _derivative_program(self, derivative):
+        from ..ir import Instruction, Output, Region, Value
+
+        if derivative not in ("reverse", "forward"):
+            raise ValueError('derivative must be "reverse", "forward", or None')
+        primal = self._program
+        outputs = tuple(
+            v
+            for r in primal.results
+            for v in (r.value if isinstance(r.value, tuple) else (r.value,))
+        )
+
+        def differentiable(v):
+            return v.dtype != "key" and v.dtype.kind in "fc"
+
+        inputs = tuple(v for v in primal.inputs if differentiable(v))
+        outputs = tuple(v for v in outputs if differentiable(v))
+        seeds, images = (outputs, inputs) if derivative == "reverse" else (inputs, outputs)
+        seeds = tuple(Value(v.shape, v.dtype) for v in seeds)
+        images = tuple(Value(v.shape, v.dtype) for v in images)
+        if not primal.results:
+            return Program(primal.inputs, (), ())
+        region = Region(primal.inputs, (), primal.body, outputs, primal.results[0].status)
+        status = Value((), primal.results[0].status.dtype)
+        op = Instruction(
+            "backend_vjp" if derivative == "reverse" else "backend_jvp",
+            (region, *primal.inputs, *seeds),
+            (),
+            (*images, status),
+            # Native AD is opaque. Only the enclosed primal has a known cost.
+            primal.work,
+        )
+        return Program((*primal.inputs, *seeds), (op,), tuple(Output(v, status) for v in images))
+
     def explain(self, *, brief=False, derivative=None):
         if derivative is not None:
-            raise Unsupported("Relational plans use native backend differentiation")
+            raise Unsupported("Network plans use native backend differentiation")
         description = self._extracted.explain().rsplit("\n", 1)[0]
         if self._fallback_description:
             description += "\n" + self._fallback_description
         return description if brief else f"{description}\n{self.cost()}"
 
-    def cost(self, *, paths=None, derivative=None):
+    def cost(self, *, derivative=None):
         if derivative is not None:
-            raise Unsupported("Derivative costs are unavailable for relational plans")
+            raise Unsupported("Derivative costs are unavailable for network plans")
         return self._instruction_cost
 
     @cached_property
@@ -330,11 +364,13 @@ def named_sizes(queries, names):
 
 
 @_plan_cache
-def _compile_network_plan(structure, rules, limits, check, default_dtype):
-    return _network_candidates(structure, rules, limits, check, default_dtype, count=1)[0]
+def _compile_network_plan(structure, rules, limits, verify_residuals, default_dtype):
+    return _network_candidates(structure, rules, limits, verify_residuals, default_dtype, count=1)[
+        0
+    ]
 
 
-def _network_candidates(structure, rules, limits, check, default_dtype, *, count):
+def _network_candidates(structure, rules, limits, verify_residuals, default_dtype, *, count):
     # Operator wrappers can be rebuilt independently at each occurrence by separate_inputs().
     # Intern their slot-based structures so both query roots share the same generator.
     storage_ids = {}
@@ -373,9 +409,9 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
             dtype = entry_dtype(query)
         elif isinstance(query, (LogAbsDet, SLogDet)):
             # Both roots use the signed determinant's packed (phase, magnitude) tensor.
-            dtype = SLogDet(operator=query.operator).result(frozenset())[0][1]
+            dtype = SLogDet(operator=query.operator).output_spec(frozenset())[0][1]
         else:
-            dtype = query.result(implied(query.operator.properties))[1]
+            dtype = query.output_spec(implied(query.operator.properties))[1]
         output_dtypes[len(roots)] = resolve_dtype(dtype, (), default_dtype)
         index = len(roots)
         roots.append(root)
@@ -413,10 +449,10 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
 
     _map_roots(structure.tree, lower)
     if not roots:
-        return (_compile_rule_plan(structure, rules, limits, check, default_dtype),)
+        return (_compile_rule_plan(structure, rules, limits, verify_residuals, default_dtype),)
     saturate(graph, rules.network_rewrites)
     # Only explicitly requested tensor outputs enlarge the implicit form bound.
-    if limits.form is None and contractions:
+    if limits.max_dense_entries is None and contractions:
         requested = [graph[roots[i]].signature for native, i in output_bindings if native]
         allowance = max(
             [
@@ -425,7 +461,7 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
                 *(max(opshape) for _, opshape in contractions.values()),
             ]
         )
-        extraction_limits = replace(limits, form=allowance)
+        extraction_limits = replace(limits, max_dense_entries=allowance)
     else:
         extraction_limits = limits
     stage = None
@@ -438,8 +474,10 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
         template = InputLayout(map_leaves(tuple(fallback), compact), structure.backend)
         # Only its query outputs survive fusion. Standalone rule programs retain
         # additional factors for differentiation, which do not count here.
-        stage_limits = replace(limits, flops=None, memory=None, column_loops=None)
-        stage = _compile_rule_plan(template, rules, stage_limits, check, default_dtype)
+        stage_limits = replace(
+            limits, max_flops=None, max_memory_entries=None, max_column_loops=None
+        )
+        stage = _compile_rule_plan(template, rules, stage_limits, verify_residuals, default_dtype)
 
     def finalize(builder, records, stage):
         rule_outputs = []
@@ -483,7 +521,7 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
             slots=bound,
             default_dtype=default_dtype,
             working_dtype=limits.working_dtype,
-            verify_residuals=check,
+            verify_residuals=verify_residuals,
             finalize=lambda builder, records: finalize(builder, records, stage),
         )
         checked = program.verified_properties
@@ -500,7 +538,7 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
             program,
             rules,
             limits,
-            check,
+            verify_residuals,
             stage.explain(brief=True) if stage else "",
             stage.rewrite_steps if stage else (),
             stage.rules_used if stage else (),
@@ -513,11 +551,20 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
 
     # Formation constrains representation selection. FLOP and storage budgets
     # apply to the complete SSA including casts, checks and the rule stage.
-    if limits.flops is None and limits.memory is None and limits.column_loops is None:
+    if (
+        limits.max_flops is None
+        and limits.max_memory_entries is None
+        and limits.max_column_loops is None
+    ):
         return tuple(
             compile_policy(p)
             for p in ranked_extractions(
-                graph, roots, extraction_limits, limits.target, check=check, count=count
+                graph,
+                roots,
+                extraction_limits,
+                limits.cost_model,
+                verify_residuals=verify_residuals,
+                count=count,
             )
         )
 
@@ -537,43 +584,47 @@ def _network_candidates(structure, rules, limits, check, default_dtype, *, count
     return ranked_extractions(
         graph,
         roots,
-        replace(extraction_limits, flops=None, memory=None),
-        limits.target,
-        check=check,
+        replace(extraction_limits, max_flops=None, max_memory_entries=None),
+        limits.cost_model,
+        verify_residuals=verify_residuals,
         count=count,
         compile_feasible=feasible,
     )
 
 
-def tune_network_plan(structure, arrays, rules, limits, check, *, tune_candidates, tune_repeats):
+def tune_network_plan(
+    structure, arrays, rules, limits, verify_residuals, *, tune_candidates, tune_repeats
+):
     count = validate_count("tune_candidates", tune_candidates)
     repeats = validate_count("tune_repeats", tune_repeats)
     require_concrete(arrays)
     start = perf_counter()
     backend = by_name(structure.backend)
-    base = _compile_network_plan.__wrapped__(structure, rules, limits, check, backend.default_dtype)
+    base = _compile_network_plan.__wrapped__(
+        structure, rules, limits, verify_residuals, backend.default_dtype
+    )
     if not isinstance(base, _NetworkPlan):
         return tune_plan(
             structure,
             arrays,
             rules,
             limits,
-            check,
+            verify_residuals,
             tune_candidates=count,
             tune_repeats=repeats,
             make_runner=_compile_rule_plan.__wrapped__,
-            calibrate_target=calibrate_target,
+            calibrate_hardware=calibrate_hardware,
         )
     slots = input_slots(structure)
     numeric = next((s for s in slots if getattr(s.dtype, "kind", None) in ("f", "c")), None)
     dtype = numeric.dtype if numeric else backend.default_dtype
     device = array_device(arrays[numeric.index]) if numeric else None
-    target = limits.target or calibrate_target(
+    target = limits.cost_model or calibrate_hardware(
         backend=backend.name, device=device, dtype=dtype, size=64, repeats=repeats
     )
-    limits = replace(limits, target=target)
+    limits = replace(limits, cost_model=target)
     candidates = _network_candidates(
-        structure, rules, limits, check, backend.default_dtype, count=count
+        structure, rules, limits, verify_residuals, backend.default_dtype, count=count
     )
     inputs = strong_arrays(arrays, backend, structure)
     timings = []

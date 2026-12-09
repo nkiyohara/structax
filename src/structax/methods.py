@@ -89,11 +89,14 @@ class Method(Structured):
         namespace = vars(modules[__package__])
         public = kind.__name__ in namespace.get("__all__", ())
         prefix = "stx." if public and namespace.get(kind.__name__) is kind else ""
+        if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
+            prefix = f"stx.{domain}."
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
 
 
 @dataclass(frozen=True, kw_only=True)
 class _LowRankPreconditioner(Method):
+    _public_namespace = "preconditioning"
     rank: int = static(kw_only=False)
     shift: float | None = static(default=None)
 
@@ -155,7 +158,7 @@ class _Iteration(Method):
 
 
 @dataclass(frozen=True)
-class Approx(_Iteration):
+class Auto(_Iteration):
     """Allow the planner to choose an exact rule or a suitable approximate method.
 
     If a log determinant uses SLQ, its derivative estimates Jacobi's trace on
@@ -691,7 +694,7 @@ class ArnoldiFunction(_Iteration):
 
     Builds an unrestarted, twice-orthogonalized Krylov basis Q for each
     right-hand side and returns Q f(Qᴴ A Q) Qᴴ b. Use it with a matrix function
-    of a non-Hermitian operator, as in ``stx.apply(stx.exp(A), b,
+    of a non-Hermitian operator, as in ``stx.apply(stx.expm(A), b,
     method=stx.ArnoldiFunction())``; `stx.LanczosFunction` is the Hermitian
     counterpart.
 
@@ -752,6 +755,7 @@ class TaylorExp(_Iteration):
 class CyclicReduction(_Iteration):
     """Solve a block tridiagonal system in logarithmically many stages."""
 
+    _public_namespace = "structures"
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
 
@@ -785,6 +789,7 @@ class GraphProbing(Method):
     to separate vertices within two steps, and solve= for the probe solves.
     """
 
+    _public_namespace = "sparsity"
     rows: tuple[int, ...] = static()
     cols: tuple[int, ...] = static()
     distance: int = static(default=2)
@@ -803,4 +808,7 @@ class GraphProbing(Method):
         if len(self.rows) <= 12:
             return super().describe()
         solve = f", solve={self.solve.describe()}" if self.solve is not None else ""
-        return f"stx.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+        return f"stx.sparsity.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+
+
+__all__ = []

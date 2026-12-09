@@ -57,7 +57,7 @@ def _factored(node, parts, strategy, like):
         result.status = status
         return result
     if form == "wire_variance":
-        values = _wire_variance(parts, strategy == "spider row norms")
+        values = _wire_variance(parts, strategy == "wire row norms")
         dtype = promote_dtypes(*(canonical_dtype(p.like) for p in parts))
         return _dense(sig, k.astype(values, dtype=dtype))
     if form == "checked_identity":

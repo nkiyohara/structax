@@ -29,31 +29,31 @@ def test_unwrap_containers_and_explicit_materialization():
     Pair = namedtuple("Pair", "first second")
     a = stx.identity(8)
     np.testing.assert_array_equal(stx.to_dense(a), np.eye(8))
-    result = stx.compute(stx.trace(a), return_result=True)
+    result = stx.results(stx.trace(a))
     tree = {"x": Pair(result, [result])}
-    values = stx.unwrap(tree)
+    values = stx.values(tree, errors="raise")
     assert isinstance(values["x"], Pair)
     assert values["x"].first == 8
     assert values["x"].second[0] == 8
-    assert stx.unwrap(([], {})) == ([], {})
-    assert stx.unwrap([result, 2]) == [8, 2]
-    with pytest.raises(stx.PlanningError, match="form="):
+    assert stx.values(([], {}), errors="raise") == ([], {})
+    assert stx.values([result, 2], errors="raise") == [8, 2]
+    with pytest.raises(stx.PlanningError, match="max_dense_entries="):
         stx.to_dense(stx.identity(10_000))
     with pytest.raises(stx.PlanningError):
-        stx.to_dense(a, limits=stx.Limits(form=0))
-    assert stx.to_dense(stx.fourier(16)).shape == (16, 16)
+        stx.to_dense(a, limits=stx.Limits(max_dense_entries=0))
+    assert stx.to_dense(stx.dft(16)).shape == (16, 16)
     assert stx.to_dense(stx.toeplitz(jnp.arange(10.0))).shape == (10, 10)
 
 
 def test_unwrap_jit_status_check():
     @jax.jit
     def f(x):
-        return stx.unwrap([stx.compute(stx.trace(stx.diag(x)), return_result=True)])[0]
+        return stx.values([stx.results(stx.trace(stx.diag(x)))], errors="raise")[0]
 
     assert f(jnp.ones(3)) == 3
     with stx.use_backend("numpy"):
         assert (
-            stx.unwrap(stx.compute(stx.trace(stx.diag(np.ones(3))), return_result=True)).dtype
+            stx.values(stx.results(stx.trace(stx.diag(np.ones(3)))), errors="raise").dtype
             == np.float64
         )
 
@@ -79,7 +79,7 @@ def test_minres_backends(backend, complex, preconditioned):
         )
         method = stx.MINRES(rtol=1e-10, max_iterations=50, preconditioner=pre)
         query = stx.solve(stx.dense(convert(a), stx.hermitian), convert(b), method=method)
-        result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert result.ok
         np.testing.assert_allclose(result.value, np.linalg.solve(a, b), rtol=1e-8, atol=1e-9)
         assert np.all(np.asarray(result.diagnostics.iterations) > 0)
@@ -88,18 +88,15 @@ def test_minres_backends(backend, complex, preconditioned):
 def test_minres_columns_and_violated_preconditioner():
     a = stx.diag(jnp.array([-1.0, 2.0, 4.0]), stx.hermitian)
     b = jnp.array([[0.0, 1.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
-    result = stx.compute(
+    result = stx.results(
         stx.solve(a, b, method=stx.MINRES(max_iterations=1, rtol=1e-12, preconditioner=None)),
-        return_result=True,
     )
     np.testing.assert_array_equal(result.status, [0, 0, 1])
     np.testing.assert_array_equal(result.diagnostics.iterations, [0, 1, 1])
     assert np.isnan(result.value[:, 2]).all()
     for diagonal in [jnp.array([-1.0, -1.0, -1.0]), jnp.array([np.nan, 1.0, 1.0])]:
         pre = stx.diag(diagonal, stx.positive_definite)
-        result = stx.compute(
-            stx.solve(a, b[:, 2], method=stx.MINRES(preconditioner=pre)), return_result=True
-        )
+        result = stx.results(stx.solve(a, b[:, 2], method=stx.MINRES(preconditioner=pre)))
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
 
@@ -142,10 +139,10 @@ def test_minres_jax_transformations(preconditioned):
 def test_approx_hermitian_solve_uses_minres():
     a = jnp.asarray(matrix(20))
     op = stx.linear(lambda b, a: a @ b, a.shape, a.dtype, stx.hermitian, inputs=(a,))
-    query = stx.solve(op, jnp.ones(20), method=stx.Approx(preconditioner=None))
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    query = stx.solve(op, jnp.ones(20), method=stx.Auto(preconditioner=None))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "solve_minres" in plan.explain()
-    assert plan(query, return_result=True).ok
+    assert plan.results(query).ok
 
 
 @pytest.mark.slow
@@ -168,7 +165,7 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
         op = stx.dense(a, stx.hermitian)
         return query(stx.inv(op) if inverse else op, method=setting, key=key)
 
-    plan = stx.plan(make(a), limits=stx.Limits(form=0))
+    plan = stx.plan(make(a), limits=stx.Limits(max_dense_entries=0))
 
     def f(a):
         return plan(make(a))
@@ -201,9 +198,7 @@ def test_exchangeable_low_rank_and_empty(factory, query, n, rank, probes):
     u = rng.normal(size=(n, rank)) + 1j * rng.normal(size=(n, rank))
     v = rng.normal(size=(rank, n)) + 1j * rng.normal(size=(rank, n))
     a = jnp.asarray(u @ v)
-    result = stx.compute(
-        query(stx.dense(a), method=factory(probes), key=jax.random.key(13)), return_result=True
-    )
+    result = stx.results(query(stx.dense(a), method=factory(probes), key=jax.random.key(13)))
     expected = np.trace(a) if query is stx.trace else np.diag(a)
     assert result.ok
     np.testing.assert_allclose(result.value, expected, atol=1e-10)
@@ -212,14 +207,13 @@ def test_exchangeable_low_rank_and_empty(factory, query, n, rank, probes):
 
 def test_xdiag_inverse_cg_without_forming():
     d = jnp.arange(1.0, 21.0)
-    result = stx.compute(
+    result = stx.results(
         stx.diagonal(
             stx.inv(stx.diag(d, stx.positive_definite)),
             method=stx.XDiag(20, solve=stx.CG(preconditioner=None)),
             key=jax.random.key(7),
         ),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert result.ok
 
@@ -286,7 +280,7 @@ def test_torch_minres_autograd_and_compile():
         compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
         outputs, _ = compiled(*arrays)
         torch.testing.assert_close(outputs[0][0], expected.detach())
-    assert stx.unwrap(stx.compute(stx.trace(stx.dense(a.detach())), return_result=True)).shape == ()
+    assert stx.values(stx.results(stx.trace(stx.dense(a.detach()))), errors="raise").shape == ()
 
 
 @pytest.mark.parametrize(
@@ -302,7 +296,7 @@ def test_torch_sketch_gradient(factory, query, inverse):
         op = stx.dense(a, stx.hermitian)
         return stx.compute(
             query(stx.inv(op) if inverse else op, method=method, key=torch.tensor(4)),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
 
     value = f(a)
@@ -344,9 +338,8 @@ def test_exchangeable_backend_low_rank(backend, factory, query):
     a = a @ a.conj().T
     convert = np.asarray if backend == "numpy" else pytest.importorskip("torch").as_tensor
     with stx.use_backend(backend):
-        result = stx.compute(
+        result = stx.results(
             query(stx.dense(convert(a)), method=factory(8), key=convert(np.array(7))),
-            return_result=True,
         )
         expected = np.trace(a) if query is stx.trace else np.diag(a)
         assert result.ok
@@ -357,7 +350,7 @@ def test_unwrap_jit_failed_status_raises():
     @jax.jit
     def f(values):
         query = stx.solve(stx.diag(values), jnp.ones(2))
-        return stx.unwrap({"solution": stx.compute(query, return_result=True)})["solution"]
+        return stx.values({"solution": stx.results(query)}, errors="raise")["solution"]
 
     with pytest.raises(Exception, match="UNRESOLVED"):
         f(jnp.zeros(2)).block_until_ready()
@@ -367,10 +360,10 @@ def test_approx_block_indefinite_solve_with_auto_preconditioner():
     h = stx.diag(jnp.arange(1.0, 11.0), stx.positive_definite)
     j = stx.dense(jnp.ones((1, 10)))
     a = stx.assume(stx.block([[h, j.H], [j, None]]), stx.hermitian)
-    query = stx.solve(a, jnp.ones(11), method=stx.Approx())
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    query = stx.solve(a, jnp.ones(11), method=stx.Auto())
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.methods == (stx.MINRES,)
-    assert plan(query, return_result=True).ok
+    assert plan.results(query).ok
 
 
 def test_minres_checks_the_rescaled_solution_without_independent_checks():
@@ -380,7 +373,7 @@ def test_minres_checks_the_rescaled_solution_without_independent_checks():
             np.array([1e300]),
             method=stx.MINRES(preconditioner=None),
         )
-        result = stx.compute(query, check=False, return_result=True)
+        result = stx.results(query, verify_residuals=False)
         assert result.status == stx.Status.NOT_CONVERGED
         assert np.isnan(result.value).all()
 
@@ -409,10 +402,9 @@ def test_minres_uses_one_operator_action_per_iteration():
 
     a = stx.linear(apply_matrix, matrix.shape, matrix.dtype, stx.hermitian)
     with stx.use_backend("numpy"):
-        result = stx.compute(
+        result = stx.results(
             stx.solve(a, rhs, method=stx.MINRES(preconditioner=None, rtol=1e-12)),
-            check=False,
-            return_result=True,
+            verify_residuals=False,
         )
     assert result.ok
     iterations = int(result.diagnostics.iterations)

@@ -9,10 +9,11 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
+from structax import default_rules
 from structax.ir import Builder, Value
 from structax.operators import Factored, Inverse, Product, same
 from structax.planner.search import _Search
-from structax.rules import cancellation, default_rules
+from structax.rules import cancellation
 from structax.rules.core import infer
 
 RULES = default_rules
@@ -73,7 +74,7 @@ def test_dense_values_and_plan(backend, complex_values, kind):
         operator = stx.dense(convert(backend, a), stx.invertible)
         query = stx.apply(expression(operator, kind), convert(backend, b))
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13, rtol=2e-13)
     ops = [ins.op for ins in plan._program.body]
@@ -97,7 +98,7 @@ def test_triangular_root_uses_one_substitution(kind, canonical):
         inverse = stx.inv if canonical else Inverse
         query = stx.apply(expression(operator, kind, inverse), b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan._program.body) == 1
@@ -117,7 +118,7 @@ def test_singular_factors_never_succeed(backend, complex_values, kind, promised,
     with stx.use_backend(backend):
         operator = stx.dense(convert(backend, a), *((stx.invertible,) if promised else ()))
         query = stx.apply(expression(operator, kind), convert(backend, b))
-        result = stx.compute(query, rules=RULES, check=check, return_result=True)
+        result = stx.results(query, rules=RULES, verify_residuals=check)
     assert np.all(np.isin(result.status, [stx.Status.UNRESOLVED, stx.Status.VIOLATED]))
     assert not result.ok
 
@@ -169,7 +170,7 @@ def test_surrounding_factors_and_multiple_pairs():
         product = left @ stx.inv(operator) @ operator @ operator @ stx.inv(operator) @ right
         query = stx.apply(product, b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value, np.arange(1.0, 5)[:, None] * np.arange(2.0, 6)[:, None] * b
@@ -183,7 +184,7 @@ def test_inferred_promise_and_general_operator():
         operator = stx.assume(stx.dense(a @ a.T) + stx.identity(4), stx.positive_definite)
         query = stx.apply(stx.inv(operator) @ operator, b)
         plan = stx.plan(query, rules=RULES)
-        result = plan(query, return_result=True)
+        result = plan.results(query)
     assert result.ok
     np.testing.assert_allclose(result.value, b, atol=2e-13)
     assert "cancel_inverse_product_query" in plan.explain()
@@ -222,12 +223,12 @@ def test_lowrank_expansions_do_not_increase(k, monkeypatch):
     with stx.use_backend("numpy"):
         a = operator(diagonal, factors)
         queries = stx.solve(a, rhs), stx.logdet(a)
-        for limits in (stx.Limits(), stx.Limits(form=k * k)):
+        for limits in (stx.Limits(), stx.Limits(max_dense_entries=k * k)):
             for rules in (default_rules, RULES):
                 clear_plan_caches()
                 counts.append(0)
                 plan = stx.plan(queries, rules=rules, limits=limits)
-                solution, determinant = plan(queries, return_result=True)
+                solution, determinant = plan.results(queries)
                 assert solution.ok and determinant.ok
             assert counts[-1] == counts[-2] > 0
 
@@ -267,7 +268,7 @@ def test_retained_factored_root_cancels_in_plan():
         root = retained.factorization.factors[0]
         query = stx.apply(stx.inv(retained) @ root, b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan._program.body) == 1
@@ -281,7 +282,7 @@ def test_factored_status_survives_queries(status):
         coefficient = stx.dense(a @ a.T, stx.positive_definite)
         retained = Factored(coefficient, root @ root.H, np.asarray(status, dtype=np.int32))
         query = stx.apply(stx.inv(retained) @ root, b)
-        answer = stx.compute(query, rules=RULES, return_result=True)
+        answer = stx.results(query, rules=RULES)
     np.testing.assert_array_equal(answer.status, status)
     if status == stx.Status.OK:
         np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
@@ -299,7 +300,7 @@ def test_runtime_certificates_keep_leaf_checks(kind):
         else:
             operator = stx.permutation(np.array([0, 0]))
         query = stx.apply(Product((Inverse(operator), operator)), np.ones(2))
-        result = stx.compute(query, rules=RULES, check=False, return_result=True)
+        result = stx.results(query, rules=RULES, verify_residuals=False)
     assert not result.ok
 
 
@@ -311,7 +312,7 @@ def test_triangular_certificate_ignores_unused_storage(unit):
             np.fill_diagonal(a, np.nan)
         operator = stx.assume(stx.triangular(a, lower=True, unit=unit), stx.invertible)
         query = stx.apply(stx.inv(operator) @ operator, np.ones(2))
-        result = stx.compute(query, rules=RULES, check=False, return_result=True)
+        result = stx.results(query, rules=RULES, verify_residuals=False)
     assert result.ok
     np.testing.assert_allclose(result.value, np.ones(2))
 

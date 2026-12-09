@@ -29,7 +29,18 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import Property, implied
-from ..queries import Apply, Diag, LeastSquares
+from ..queries import (
+    Apply,
+    ConditionNumber,
+    DenseEntries,
+    DetPolynomial,
+    DiagonalEntries,
+    Eigenvalues,
+    LeastSquares,
+    QuadraticForm,
+    SingularValues,
+    SqrtFactor,
+)
 from ..rules import infer
 from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
@@ -38,7 +49,14 @@ from .internal_queries import JointQuery
 from .structure import InputSlot
 
 _QUERY_NAMES = {
-    Diag: "diagonal",
+    QuadraticForm: "quadratic_form",
+    DenseEntries: "dense_entries",
+    SqrtFactor: "sqrt_factor",
+    SingularValues: "svdvals",
+    Eigenvalues: "eigvals",
+    ConditionNumber: "cond",
+    DetPolynomial: "det_polynomial",
+    DiagonalEntries: "diagonal",
     LeastSquares: "lstsq",
     SelectedInverseEntries: "selected_inverse_entries",
 }
@@ -612,12 +630,12 @@ def explain(
             entries.append(entry)
         if entries:
             lines.append(f"{label}  " + ", ".join(entries))
-    if graph.limits.target is not None:
+    if graph.limits.cost_model is not None:
         from .extract import choice_score
 
         seconds, *_ = choice_score(graph, choice)
         lines.append(
-            f"objective  {graph.limits.target.name}: estimated {float(seconds):.6g} s"
+            f"objective  {graph.limits.cost_model.name}: estimated {float(seconds):.6g} s"
             " for numerical work before assembly"
         )
     lines.append(str(cost(assembled, None, labels=names)))

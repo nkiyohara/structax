@@ -53,7 +53,7 @@ def test_nested_square_root_derivatives_at_a_scaled_identity():
     seed = jnp.array([0.5, -1.0])
 
     def value(a):
-        root = stx.sqrt(stx.dense(a, stx.positive_definite))
+        root = stx.sqrtm(stx.dense(a, stx.positive_definite))
         return stx.compute(stx.apply(root @ stx.dense(factor), vector))
 
     _, tangent = jax.jvp(value, (matrix,), (direction,))
@@ -115,7 +115,7 @@ def test_complex_quad_pullbacks_agree_with_real_directional_differences():
 
         def loss(a, b):
             operator = stx.dense(a)
-            q = stx.quad(stx.inv(operator) if inverse else operator, b)
+            q = stx.quadratic_form(stx.inv(operator) if inverse else operator, b)
             return jnp.real(jnp.conj(weight) * stx.compute(q))
 
         def reference(a, b):
@@ -143,7 +143,7 @@ def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
     root, _ = planned._graph.roots[0]
     trips = [int(times) for _, _, _, _, times in planned._choice[root].holes]
     assert trips == [4, 2]  # One iteration per column, plus a final action per column.
-    answer = planned(query, return_result=True)
+    answer = planned.results(query)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     np.testing.assert_allclose(answer.value[:, 0], [0.5, 0.0, 0.0])
     assert np.isnan(answer.value[:, 1]).all()
@@ -183,14 +183,14 @@ def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_i
                 method=stx.CG(rtol=1e-12, preconditioner=None),
             )
         else:
-            queries = (stx.quad(stx.inv(a), rhs), stx.logdet(a))
+            queries = (stx.quadratic_form(stx.inv(a), rhs), stx.logdet(a))
     elif name == "low-rank logdet":
         update = np.arange(examples.A.shape[0], dtype=float)[:, None] / 5
         queries = stx.logdet(examples.A + stx.low_rank(update))
     else:
         h = stx.dense(jnp.array([[3 + 0j, 1j], [-1j, 2 + 0j]]), stx.positive_definite)
         if name == "complex Hermitian":
-            queries = (stx.quad(stx.inv(h), jnp.ones(2)), stx.logdet(h))
+            queries = (stx.quadratic_form(stx.inv(h), jnp.ones(2)), stx.logdet(h))
         else:
             queries = (stx.diagonal(stx.inv(h)), stx.trace(stx.inv(h)))
 
@@ -322,7 +322,7 @@ def test_hadamard_pullbacks_use_linear_form_producers(quantity):
     weight = jnp.array([-0.6, 0.8])
 
     def structured(x, y):
-        operator = stx.assume(stx.hadamard(stx.dense(x), stx.dense(y)), stx.positive_definite)
+        operator = stx.assume(stx.multiply(stx.dense(x), stx.dense(y)), stx.positive_definite)
         if quantity == "logdet":
             return stx.compute(stx.logdet(operator))
         query = stx.solve(operator, rhs) if quantity == "solve" else stx.apply(operator, rhs)
@@ -358,7 +358,9 @@ def test_pullback_checks_a_dense_form_reached_through_a_rewrite():
     rules = stx.rules.Rules((store_sum, trace_from_lower, stx.rules.derivatives.trace_pullback))
     a, b = stx.dense(np.eye(2)), stx.dense(np.diag([2.0, 3.0]))
     query = stx.trace(stx.assume(a + b, stx.positive_definite))
-    graph = search(separate_inputs(query)[0], rules, stx.Limits(), check=False, varied=(0,))
+    graph = search(
+        separate_inputs(query)[0], rules, stx.Limits(), verify_residuals=False, varied=(0,)
+    )
     root, _ = graph.roots[0]
     assert not graph.candidates[root]
     assert any(r.rule is trace_from_lower and "cholesky" in r.reason for r in graph.refusals[root])

@@ -8,28 +8,28 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..ir import ask, guard
 from ..operators import (
+    DCT,
+    DFT,
+    DST,
     Circulant,
-    Cosine,
     Factored,
-    Fourier,
     Identity,
     Inverse,
     Kronecker,
     Product,
     ReflectiveTridiagonal,
-    Sine,
     Sum,
     Toeplitz,
-    cosine,
+    dct,
+    dft,
     diag,
-    fourier,
+    dst,
     identity,
     kron,
     same,
-    sine,
 )
 from ..properties import Property, unitary
-from ..queries import Apply, Diag, apply
+from ..queries import Apply, DiagonalEntries, apply
 from . import shapes
 from .core import (
     fact,
@@ -214,12 +214,12 @@ def transform_basis(a):
     if isinstance(a, Identity):
         return identity(a.n)
     if isinstance(a, Circulant):
-        return fourier(a.shape[0]).H
+        return dft(a.shape[0]).H
     if isinstance(a, ReflectiveTridiagonal):
-        return cosine(a.n).H
+        return dct(a.n).H
     if isinstance(a, Toeplitz):
         if a.row is None and a.dtype.kind != "c" and a.column.shape[0] <= 2:
-            return sine(a.n)
+            return dst(a.n)
         return None
     if callable(getattr(a, "unitary_basis", None)):
         return a.unitary_basis()
@@ -229,19 +229,19 @@ def transform_basis(a):
     if isinstance(a, Product) and (parts := _sandwich(a)) is not None:
         basis = parts[0]
         axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
-        if not all(isinstance(p, (Fourier, Cosine, Sine, Identity)) for p in axes):
+        if not all(isinstance(p, (DFT, DCT, DST, Identity)) for p in axes):
             return None
         # Working dtypes do not change a transform's basis or mode ordering.
         canonical = []
         for p in axes:
-            if isinstance(p, Fourier):
-                q = fourier(p.n)
+            if isinstance(p, DFT):
+                q = dft(p.n)
                 canonical.append(q.H if p.orientation in ("conjugate", "adjoint") else q)
-            elif isinstance(p, Cosine):
-                q = cosine(p.n)
+            elif isinstance(p, DCT):
+                q = dct(p.n)
                 canonical.append(q.H if p.orientation in ("transpose", "adjoint") else q)
             else:
-                canonical.append(sine(p.n) if isinstance(p, Sine) else identity(p.n))
+                canonical.append(dst(p.n) if isinstance(p, DST) else identity(p.n))
         return kron(*canonical)
     if isinstance(a, (Sum, Product)):
         parts = a.terms if isinstance(a, Sum) else a.factors
@@ -260,7 +260,7 @@ def transform_diagonal(a):
         )
         return guard(transform_diagonal(source), a.status)
     if isinstance(a, Inverse):
-        return ask(Diag(operator=Inverse(diag(transform_diagonal(a.operand)))))
+        return ask(DiagonalEntries(operator=Inverse(diag(transform_diagonal(a.operand)))))
     if isinstance(a, Identity):
         return kernels.ones((a.n,), dtype=a.dtype or "real")
     if isinstance(a, Circulant):
@@ -278,11 +278,11 @@ def transform_diagonal(a):
         return reduce(kernels.kron, (transform_diagonal(p) for p in a.factors))
     if isinstance(a, Product):
         if (parts := _sandwich(a)) is not None:
-            return ask(Diag(operator=parts[1]))
+            return ask(DiagonalEntries(operator=parts[1]))
         return reduce(lambda x, y: x * y, (transform_diagonal(p) for p in a.factors))
     if isinstance(a, Sum):
         return sum(w * transform_diagonal(p) for w, p in zip(a.weights, a.terms, strict=True))
-    return ask(Diag(operator=a))
+    return ask(DiagonalEntries(operator=a))
 
 
 @factorization(

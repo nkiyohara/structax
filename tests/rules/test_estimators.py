@@ -40,18 +40,16 @@ decaying = spd(n, decay=0.7)
 
 
 def test_hutchinson_trace_within_its_standard_error():
-    t = stx.compute(
+    t = stx.results(
         stx.trace(action(symmetric), method=stx.Hutchinson(200), key=jax.random.key(0)),
-        return_result=True,
     )
     assert np.isfinite(t.diagnostics.standard_error) and t.diagnostics.standard_error > 0
     assert within(t, np.trace(symmetric))
 
 
 def test_hutchinson_diagonal_within_its_standard_error():
-    d = stx.compute(
+    d = stx.results(
         stx.diagonal(action(symmetric), method=stx.Hutchinson(400), key=jax.random.key(1)),
-        return_result=True,
     )
     assert d.diagnostics.standard_error.shape == (n,)
     assert within(d, np.diag(symmetric))
@@ -59,21 +57,16 @@ def test_hutchinson_diagonal_within_its_standard_error():
 
 def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
     key = jax.random.key(2)
-    plain = stx.compute(
-        stx.trace(action(decaying), method=stx.Hutchinson(30), key=key), return_result=True
-    )
-    better = stx.compute(
-        stx.trace(action(decaying), method=stx.HutchPP(30), key=key), return_result=True
-    )
+    plain = stx.results(stx.trace(action(decaying), method=stx.Hutchinson(30), key=key))
+    better = stx.results(stx.trace(action(decaying), method=stx.HutchPP(30), key=key))
     assert within(better, np.trace(decaying))
     assert better.diagnostics.standard_error < plain.diagnostics.standard_error
 
 
 def test_slq_log_determinant_within_its_standard_error():
     a = action(symmetric, stx.positive_definite)
-    estimate = stx.compute(
+    estimate = stx.results(
         stx.logdet(a, method=stx.SLQ(probes=100, steps=n), key=jax.random.key(3)),
-        return_result=True,
     )
     assert within(estimate, np.linalg.slogdet(symmetric)[1])
 
@@ -114,9 +107,8 @@ def test_explain_names_the_estimator_and_its_source():
 
 def test_sample_has_the_requested_covariance():
     a = spd(3)
-    z = stx.compute(
-        stx.sample(stx.dense(a, stx.positive_definite), jax.random.key(6), count=40000),
-        return_result=True,
+    z = stx.results(
+        stx.sample(stx.dense(a, stx.positive_definite), jax.random.key(6), num_samples=40000),
     )
     assert z.ok and z.value.shape == (3, 40000)
     assert np.allclose(np.cov(z.value), a, rtol=0.05, atol=0.05 * np.abs(a).max())
@@ -125,7 +117,9 @@ def test_sample_has_the_requested_covariance():
 def test_sample_of_a_kronecker_product_never_forms_it():
     a, b = spd(3), spd(3)
     K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
-    z = stx.compute(stx.sample(K, jax.random.key(7), count=40000), limits=stx.Limits(form=9))
+    z = stx.compute(
+        stx.sample(K, jax.random.key(7), num_samples=40000), limits=stx.Limits(max_dense_entries=9)
+    )
     expected = np.kron(a, b)
     assert np.allclose(np.cov(z), expected, atol=0.05 * np.abs(expected).max())
 
@@ -176,15 +170,13 @@ def test_torch_sample_and_estimate_from_an_integer_key():
     key = torch.tensor(12)
     first = stx.compute(stx.sample(A, key))
     assert torch.equal(first, stx.compute(stx.sample(A, key)))
-    t = stx.compute(stx.trace(A, method=stx.Hutchinson(400), key=key), return_result=True)
+    t = stx.results(stx.trace(A, method=stx.Hutchinson(400), key=key))
     assert within(t, float(torch.trace(a)))
 
 
 def test_graph_probing_uses_public_operator_product():
     matrix = np.array([[4.0, -1.0, 0.0], [-1.0, 3.0, -1.0], [0.0, -1.0, 2.0]])
     rows, columns = np.nonzero(matrix)
-    method = stx.GraphProbing(rows, columns)
-    answer = stx.compute(
-        stx.diagonal(stx.dense(jnp.asarray(matrix)), method=method), return_result=True
-    )
+    method = stx.sparsity.GraphProbing(rows, columns)
+    answer = stx.results(stx.diagonal(stx.dense(jnp.asarray(matrix)), method=method))
     np.testing.assert_array_equal(answer.unwrap(), np.diag(matrix))

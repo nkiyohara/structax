@@ -4,9 +4,9 @@ from ... import kernels
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
 from ...methods import RandomizedSVD
-from ...operators import Array, Dense, Diagonal, Fourier, Identity, Operator, inv
+from ...operators import DFT, Array, Dense, Diagonal, Identity, Operator, inv
 from ...properties import hermitian, positive_definite
-from ...queries import complex_dtype, diagonal, matrix, real_dtype, solve, working_precision
+from ...queries import complex_dtype, dense_entries, diagonal, real_dtype, solve, working_precision
 from ...result import Status
 from ...rules import shapes
 from ...rules.core import fact, reduction
@@ -133,7 +133,7 @@ def metric_singular_triplets(a: _MetricMap, forms, k):
     """Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves."""
     c, d = (shapes.root.parts(form)[0].H for form in forms)
     # Request the coefficient through its dense form, charging its materialization.
-    ca = _action(c, ask(matrix(a.coefficient)))
+    ca = _action(c, ask(dense_entries(a.coefficient)))
     transformed = _adjoint(ask(solve(d.H, _adjoint(ca))))
     u, values, vh = kernels.svd(transformed)
     return _metric_result(a, ask(solve(c, u)), values, ask(solve(d, _adjoint(vh))), k)
@@ -176,8 +176,8 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
         if int(values.shape[0]) < requested:
             raise Unsupported("thin triplets need a complete basis for the zero singular values")
         dtype = working_precision(a)
-        if dtype == real_dtype(a) and isinstance(right, Fourier):
-            # The phase-shifted left columns and the right Fourier columns
+        if dtype == real_dtype(a) and isinstance(right, DFT):
+            # The phase-shifted left columns and the right DFT columns
             # are conjugate pairs, including for nonsymmetric real circulants.
             left, right = (
                 _real_fourier_columns(matrix_array(b, complex_dtype(a))) for b in (left, right)

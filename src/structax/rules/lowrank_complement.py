@@ -15,10 +15,10 @@ from ..operators import (
     Zero,
     identity,
     inv,
-    product,
+    multi_dot,
 )
 from ..planner.internal_queries import ResidualAction
-from ..queries import Apply, Diag, apply, norm, solve
+from ..queries import Apply, DiagonalEntries, apply, norm, solve
 from . import derivatives, shapes, tangents
 from .core import (
     Pullback,
@@ -117,9 +117,12 @@ def lowrank_complement_pullback(query: Apply, value, cotangent):
 
 
 @tangent(
-    Diag, specializes=tangents.diagonal_tangent, where=is_lowrank_complement, proof=_COMPLEMENT
+    DiagonalEntries,
+    specializes=tangents.diagonal_tangent,
+    where=is_lowrank_complement,
+    proof=_COMPLEMENT,
 )
-def lowrank_complement_diagonal_tangent(query: Diag, value, d):
+def lowrank_complement_diagonal_tangent(query: DiagonalEntries, value, d):
     """The identity contributes zero to the diagonal tangent."""
     inverse = replace(query, operator=_inner_inverse(query.operator))
     return -tangents.diagonal_tangent.body(
@@ -128,9 +131,12 @@ def lowrank_complement_diagonal_tangent(query: Diag, value, d):
 
 
 @derivative(
-    Diag, specializes=derivatives.diagonal_pullback, where=is_lowrank_complement, proof=_COMPLEMENT
+    DiagonalEntries,
+    specializes=derivatives.diagonal_pullback,
+    where=is_lowrank_complement,
+    proof=_COMPLEMENT,
 )
-def lowrank_complement_diagonal_pullback(query: Diag, value, cotangent):
+def lowrank_complement_diagonal_pullback(query: DiagonalEntries, value, cotangent):
     """Send the negated diagonal cotangent to the inverse."""
     inverse = replace(query, operator=_inner_inverse(query.operator))
     rule = derivatives.diagonal_pullback.body(inverse, value, -cotangent)
@@ -151,11 +157,11 @@ def apply_push_through(a: Product, vector, *, choice):
     """
     i, stop, base, basis, middle, right, weight = choice
     if stop < len(a.factors):
-        vector = ask(apply(product(*a.factors[stop:]), vector), columns=True)
+        vector = ask(apply(multi_dot(a.factors[stop:]), vector), columns=True)
     small = shapes.lowrank_core(base, basis, middle @ right, weight, a.dtype)
     coordinates = ask(solve(small, vector), columns=True)
     value = ask(apply(inv(base) @ basis, coordinates), columns=True)
-    if current().check:
+    if current().verify_residuals:
         coefficient = a.factors[i].operand
         rhs = ask(apply(basis, vector), columns=True)
         restored = ask(ResidualAction(operator=coefficient, vector=value), columns=True)
@@ -180,7 +186,7 @@ def apply_push_through(a: Product, vector, *, choice):
         value = guard(
             value, require(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
         )
-    return ask(apply(product(*a.factors[:i]), value), columns=True) if i else value
+    return ask(apply(multi_dot(a.factors[:i]), value), columns=True) if i else value
 
 
 rules = (

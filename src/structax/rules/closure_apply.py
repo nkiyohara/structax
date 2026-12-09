@@ -29,7 +29,7 @@ from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import weight_value
 from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
-from ..queries import Apply, Quad, apply, diagonal, solve, working_precision
+from ..queries import Apply, QuadraticForm, apply, diagonal, solve, working_precision
 from . import core, shapes
 from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
@@ -51,7 +51,7 @@ def original_action(a: Operator, vector: Array) -> Array:
 
         aligned = x.shape[1:] == vector.shape[1:]
         value = ask(apply(part, x), columns=aligned)
-        if isinstance(part, Inverse) and current().check:
+        if isinstance(part, Inverse) and current().verify_residuals:
             inner = part.operand
             restored = image(inner, value)
             error = backward_error(restored, value, x, inner.norm_bound())
@@ -84,7 +84,7 @@ def apply_leaf(a: Leaf, vector: Array) -> Array:
 @reduction(Apply, batchable=True, proof="Structax.Closure.add_mulVec")
 def apply_sum(a: Sum, vector: Array) -> Array:
     """(Σ wₜ Aₜ) x = Σ wₜ (Aₜ x)."""
-    dtype = apply(a, vector).result(frozenset())[1]
+    dtype = apply(a, vector).output_spec(frozenset())[1]
     return reduce(
         add,
         (
@@ -326,7 +326,7 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
 
 
 @reduction(
-    Quad,
+    QuadraticForm,
     batchable=True,
     method=Method,
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),

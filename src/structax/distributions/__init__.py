@@ -3,8 +3,8 @@
 `Gaussian` holds a mean and a covariance or precision operator, or an explicit
 affine support, and answers densities, draws, conditioning, marginals,
 pushforwards, KL divergences and squared 2-Wasserstein distances through planned
-queries. `StudentT` does the same for a scale or inverse-scale operator. Pass
-`return_result=True` to a computation to retain its status and diagnostics.
+queries. `StudentT` does the same for a scale or inverse-scale operator. Call a method’s
+`.results(...)` to retain its status and diagnostics.
 
     import structax.distributions as dist
 

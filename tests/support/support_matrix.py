@@ -200,7 +200,7 @@ def _value(result, backend, dtype):
 
 def _transform_problem(backend, dtype, case):
     query, matrix, rhs = _problem(backend, dtype, case)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
 
     def request(scale, vector):
         queries, _, _ = _problem(backend, dtype, case, scale=scale, rhs=vector)
@@ -226,7 +226,7 @@ def _exported_solve(dtype):
     plan = stx.plan(query(*inputs))
 
     def run(d, b):
-        return plan(query(d, b), return_result=True)
+        return plan.results(query(d, b))
 
     def arrays(d, b):
         result = run(d, b)

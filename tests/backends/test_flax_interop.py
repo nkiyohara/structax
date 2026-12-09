@@ -48,7 +48,7 @@ def quadratic(module, x, scale):
 
 
 def test_public_api_and_core_import_without_flax():
-    assert sxf.__all__ == ["Space", "linear", "space"]
+    assert sxf.__all__ == ["ModuleCoordinates", "module_coordinates", "linear"]
     subprocess.run(
         [
             sys.executable,
@@ -63,8 +63,8 @@ def test_public_api_and_core_import_without_flax():
 
 def test_space_round_trips_selected_state_and_complete_model():
     original = model()
-    coords = sxf.space(original)
-    assert isinstance(coords, sxf.Space) and coords.size == 2
+    coords = sxf.module_coordinates(original)
+    assert isinstance(coords, sxf.ModuleCoordinates) and coords.size == 2
     np.testing.assert_array_equal(coords.vector, original.weight[...])
     with pytest.raises(FrozenInstanceError):
         coords.vector = jnp.zeros(2)
@@ -88,11 +88,11 @@ def test_space_round_trips_selected_state_and_complete_model():
 
 
 def test_space_is_a_dynamic_pytree_under_jit_grad_and_vmap():
-    coords = sxf.space(model())
+    coords = sxf.module_coordinates(model())
     np.testing.assert_array_equal(
         jax.jit(lambda p: p.ravel(p.unravel(p.vector)))(coords), coords.vector
     )
-    assert isinstance(jax.jit(lambda p: p)(coords), sxf.Space)
+    assert isinstance(jax.jit(lambda p: p)(coords), sxf.ModuleCoordinates)
     x = jnp.array([0.8, 1.1])
 
     def loss(p):
@@ -122,12 +122,12 @@ def test_custom_filters_and_empty_spaces():
         nnx.Any(nnx.Param, nnx.BatchStat),
         lambda path, _: path == ("offset",),
     ):
-        coords = sxf.space(original, filter_spec)
+        coords = sxf.module_coordinates(original, filter_spec)
         _, selected, _ = nnx.split(original, filter_spec, ...)
         np.testing.assert_array_equal(coords.ravel(selected), coords.vector)
         np.testing.assert_array_equal(coords.ravel(coords.unravel(coords.vector)), coords.vector)
         assert coords.size == (4 if isinstance(filter_spec, nnx.Any) else 2)
-    coords = sxf.space(original, False)
+    coords = sxf.module_coordinates(original, False)
     assert coords.size == 0
     assert not coords.state(coords.vector)
     np.testing.assert_array_equal(coords.unravel(coords.vector)(jnp.ones(2)), original(jnp.ones(2)))
@@ -141,7 +141,7 @@ def test_nested_modules_and_shared_parameters_keep_graph_structure():
             self.right = self.left
 
     original = Shared()
-    coords = sxf.space(original)
+    coords = sxf.module_coordinates(original)
     assert coords.size == 9
     rebuilt = coords.unravel(coords.vector + 1)
     assert rebuilt.left is rebuilt.right
@@ -156,7 +156,7 @@ def test_numpy_parameters_mixed_dtypes_and_zero_sized_leaves():
             self.second = nnx.Param(jnp.array([3.0], dtype=jnp.float16))
             self.empty = nnx.Param(jnp.zeros((0, 2), dtype=jnp.float32))
 
-    coords = sxf.space(Parameters())
+    coords = sxf.module_coordinates(Parameters())
     assert coords.size == 3 and coords.vector.dtype == jnp.float32
     rebuilt = coords.unravel(coords.vector + 1)
     assert rebuilt.first[...].dtype == jnp.float32
@@ -170,25 +170,22 @@ def test_numpy_parameters_mixed_dtypes_and_zero_sized_leaves():
 
 @pytest.mark.parametrize("derivative,function", [("jacobian", residual), ("hessian", quadratic)])
 def test_differentials_match_dense_jax_and_reuse_plans(derivative, function):
-    coords = sxf.space(model())
+    coords = sxf.module_coordinates(model())
     x, scale, direction = jnp.array([0.8, 1.1]), jnp.array(1.3), jnp.array([0.3, -0.5])
     operator = getattr(coords, derivative)(function, x, scale)
     dense = (jax.jacfwd if derivative == "jacobian" else jax.hessian)(
         lambda v: function(coords.unravel(v), x, scale)
     )(coords.vector)
-    result, adjoint = stx.compute(
+    result, adjoint = stx.results(
         (operator @ direction, operator.H @ direction),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     np.testing.assert_allclose(result.unwrap(), dense @ direction, atol=1e-6)
     np.testing.assert_allclose(adjoint.unwrap(), dense.T @ direction, atol=1e-6)
     changed = Model(coords.vector + 0.1, model().offset[...] + 0.2, model().gain[...] * 2)
-    next_operator = getattr(sxf.space(changed), derivative)(function, x + 1, scale + 1)
+    next_operator = getattr(sxf.module_coordinates(changed), derivative)(function, x + 1, scale + 1)
     assert stx.plan(operator @ direction) is stx.plan(next_operator @ direction)
-    assert not np.allclose(
-        stx.compute(next_operator @ direction, return_result=True).unwrap(), result.value
-    )
+    assert not np.allclose(stx.compute(next_operator @ direction, errors="raise"), result.value)
 
 
 @pytest.mark.parametrize("derivative,function", [("jacobian", residual), ("hessian", quadratic)])
@@ -198,8 +195,8 @@ def test_differentials_thread_frozen_state_and_arguments_through_transforms(deri
     values = original.weight[...], original.offset[...], original.gain[...], x, scale
 
     def product(w, b, g, x, s):
-        operator = getattr(sxf.space(Model(w, b, g)), derivative)(function, x, s)
-        return stx.compute(operator @ direction, limits=stx.Limits(form=0))
+        operator = getattr(sxf.module_coordinates(Model(w, b, g)), derivative)(function, x, s)
+        return stx.compute(operator @ direction, limits=stx.Limits(max_dense_entries=0))
 
     def expected(w, b, g, x, s):
         if derivative == "jacobian":
@@ -237,14 +234,14 @@ def test_raw_arrays_and_frozen_integer_state_remain_dynamic():
         return m.scale * m.weight[...][m.indices[...]]
 
     def query(indices, scale):
-        coords = sxf.space(Indexed(indices, scale))
+        coords = sxf.module_coordinates(Indexed(indices, scale))
         return coords.jacobian(evaluate) @ jnp.array([1.0, 2.0])
 
     first = query(jnp.array([1, 0]), jnp.array(2.0))
     second = query(jnp.array([0, 1]), jnp.array(3.0))
     assert stx.plan(first) is stx.plan(second)
-    np.testing.assert_array_equal(stx.compute(first, return_result=True).unwrap(), [4, 2])
-    np.testing.assert_array_equal(stx.compute(second, return_result=True).unwrap(), [3, 6])
+    np.testing.assert_array_equal(stx.compute(first, errors="raise"), [4, 2])
+    np.testing.assert_array_equal(stx.compute(second, errors="raise"), [3, 6])
     np.testing.assert_array_equal(
         jax.jit(lambda i, s: stx.compute(query(i, s)))(jnp.array([0, 1]), jnp.array(4.0)),
         [4, 8],
@@ -256,7 +253,7 @@ def test_raw_arrays_and_frozen_integer_state_remain_dynamic():
 
 def test_damped_gauss_newton_cg_without_forming_a_matrix():
     with jax.enable_x64(True):
-        coords = sxf.space(model())
+        coords = sxf.module_coordinates(model())
         x, scale, rhs = jnp.array([0.8, 1.1]), jnp.array(1.3), jnp.array([1.0, -0.5])
 
         def solve(p, b):
@@ -264,10 +261,9 @@ def test_damped_gauss_newton_cg_without_forming_a_matrix():
             operator = stx.assume(
                 jacobian.H @ jacobian + 0.5 * stx.identity(p.size), stx.positive_definite
             )
-            return stx.compute(
+            return stx.results(
                 stx.solve(operator, b, method=stx.CG(rtol=1e-12, preconditioner=None)),
-                limits=stx.Limits(form=0),
-                return_result=True,
+                limits=stx.Limits(max_dense_entries=0),
             )
 
         dense = jax.jacfwd(lambda v: residual(coords.unravel(v), x, scale))(coords.vector)
@@ -282,7 +278,7 @@ def test_damped_gauss_newton_cg_without_forming_a_matrix():
         )
 
 
-class Matrix(nnx.Module):
+class DenseEntries(nnx.Module):
     def __init__(self, weight):
         self.weight = nnx.Param(weight)
 
@@ -294,11 +290,11 @@ class Matrix(nnx.Module):
 def test_adapters_inside_nnx_jit_and_value_and_grad(adapter):
     weight = jnp.array([[2.0, 1.0], [-1.0, 3.0]])
     x = jnp.array([0.5, 1.5])
-    module = Matrix(weight)
+    module = DenseEntries(weight)
 
     def loss(m, x):
         if adapter == "space":
-            coords = sxf.space(m)
+            coords = sxf.module_coordinates(m)
             output = coords.unravel(coords.vector)(x)
         else:
             output = stx.compute(sxf.linear(m, x) @ x)
@@ -309,7 +305,7 @@ def test_adapters_inside_nnx_jit_and_value_and_grad(adapter):
     compiled_gradient = nnx.jit(differentiate)
     reference = jax.value_and_grad(lambda w: jnp.sum((w @ x) ** 2) / 2)
     for current in (weight, 2 * weight):
-        nnx.update(module, nnx.state(Matrix(current), nnx.Param))
+        nnx.update(module, nnx.state(DenseEntries(current), nnx.Param))
         expected_value, expected_gradient = reference(current)
         np.testing.assert_allclose(evaluate(module, x), expected_value, atol=1e-6)
         for transform in (differentiate, compiled_gradient):
@@ -327,11 +323,9 @@ def test_linear_forward_transpose_adjoint_gradients_and_plan_reuse(complex_value
         x = jnp.array([1.0, 2, -1], dtype=matrix.dtype)
         y = jnp.array([2.0, -1], dtype=matrix.dtype)
         scale = jnp.array(1.5)
-        module = Matrix(matrix)
+        module = DenseEntries(matrix)
         operator = sxf.linear(module, x, scale)
-        applied, transposed, adjoint = stx.compute(
-            (operator @ x, operator.T @ y, operator.H @ y), return_result=True
-        )
+        applied, transposed, adjoint = stx.results((operator @ x, operator.T @ y, operator.H @ y))
         np.testing.assert_allclose(applied.unwrap(), scale * matrix @ x)
         np.testing.assert_allclose(transposed.unwrap(), scale * matrix.T @ y)
         np.testing.assert_allclose(adjoint.unwrap(), scale * matrix.conj().T @ y)
@@ -339,14 +333,12 @@ def test_linear_forward_transpose_adjoint_gradients_and_plan_reuse(complex_value
         changed = sxf.linear(module, x, scale + 1)
         assert stx.plan(operator @ x) is stx.plan(changed @ x)
         np.testing.assert_allclose(
-            stx.compute(changed @ x, return_result=True).unwrap(), (scale + 1) * 2 * matrix @ x
+            stx.compute(changed @ x, errors="raise"), (scale + 1) * 2 * matrix @ x
         )
-        np.testing.assert_allclose(
-            stx.compute(operator @ x, return_result=True).unwrap(), scale * matrix @ x
-        )
+        np.testing.assert_allclose(stx.compute(operator @ x, errors="raise"), scale * matrix @ x)
 
         def apply(a, v, s):
-            return stx.compute(sxf.linear(Matrix(a), x, s) @ v)
+            return stx.compute(sxf.linear(DenseEntries(a), x, s) @ v)
 
         np.testing.assert_allclose(jax.jit(apply)(matrix, x, scale), scale * matrix @ x)
         actual = jax.jit(
@@ -358,9 +350,9 @@ def test_linear_forward_transpose_adjoint_gradients_and_plan_reuse(complex_value
         for a, b in zip(actual, expected, strict=True):
             np.testing.assert_allclose(a, b)
         np.testing.assert_allclose(
-            jax.jit(jax.grad(lambda a: stx.compute(sxf.linear(Matrix(a), x).H @ y).real.sum()))(
-                matrix
-            ),
+            jax.jit(
+                jax.grad(lambda a: stx.compute(sxf.linear(DenseEntries(a), x).H @ y).real.sum())
+            )(matrix),
             jax.grad(lambda a: (a.conj().T @ y).real.sum())(matrix),
         )
         np.testing.assert_allclose(
@@ -375,10 +367,10 @@ def test_nnx_linear_and_real_maps_act_on_complex_vectors():
     vector = jnp.array([1 + 2j, 3 - 1j])
     output = jnp.array([2 - 1j, 1j, -2 + 1j])
     np.testing.assert_allclose(
-        stx.compute(operator @ vector, return_result=True).unwrap(), module.kernel[...].T @ vector
+        stx.compute(operator @ vector, errors="raise"), module.kernel[...].T @ vector
     )
     np.testing.assert_allclose(
-        stx.compute(operator.H @ output, return_result=True).unwrap(), module.kernel[...] @ output
+        stx.compute(operator.H @ output, errors="raise"), module.kernel[...] @ output
     )
 
 
@@ -395,12 +387,8 @@ def test_linear_pytree_inputs_and_outputs_with_dynamic_nonparam_state():
     x = {"x": jnp.array([1.0, 2.0]), "y": jnp.array([3.0])}
     vector = jnp.array([1.0, 2.0, 3.0])
     operator = sxf.linear(TreeLinear(jnp.array(4.0)), x, jnp.array(2.0))
-    np.testing.assert_array_equal(
-        stx.compute(operator @ vector, return_result=True).unwrap(), [4, 12, 12]
-    )
-    np.testing.assert_array_equal(
-        stx.compute(operator.H @ jnp.ones(3), return_result=True).unwrap(), [4, 6, 4]
-    )
+    np.testing.assert_array_equal(stx.compute(operator @ vector, errors="raise"), [4, 12, 12])
+    np.testing.assert_array_equal(stx.compute(operator.H @ jnp.ones(3), errors="raise"), [4, 6, 4])
     np.testing.assert_array_equal(
         jax.jit(jax.grad(lambda g: stx.compute(sxf.linear(TreeLinear(g), x, 2) @ vector).sum()))(
             jnp.array(4.0)
@@ -416,13 +404,12 @@ def test_linear_iterative_solves_and_parameter_gradients(method):
         rhs = jnp.array([1.0, 2.0])
 
         def solve(a, b):
-            operator = sxf.linear(Matrix(a), b)
+            operator = sxf.linear(DenseEntries(a), b)
             if method is stx.CG:
                 operator = stx.assume(operator, stx.positive_definite)
-            return stx.compute(
+            return stx.results(
                 stx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None)),
-                limits=stx.Limits(form=0),
-                return_result=True,
+                limits=stx.Limits(max_dense_entries=0),
             )
 
         answer = jax.jit(solve)(matrix, rhs)
@@ -435,10 +422,10 @@ def test_linear_iterative_solves_and_parameter_gradients(method):
 
 
 def test_space_errors_are_clear():
-    coords = sxf.space(model())
+    coords = sxf.module_coordinates(model())
     for invalid in ({"params": jnp.ones(2)}, nnx.state(model()), object()):
-        with pytest.raises(TypeError, match="structax.interop.jax.space"):
-            sxf.space(invalid)
+        with pytest.raises(TypeError, match="structax.interop.jax.pytree_coordinates"):
+            sxf.module_coordinates(invalid)
     with pytest.raises(TypeError, match="Module or selected State"):
         coords.ravel({"weight": jnp.ones(2)})
     for invalid in (jnp.ones(3), jnp.ones((1, 2))):
@@ -447,18 +434,18 @@ def test_space_errors_are_clear():
         with pytest.raises(ValueError, match="parameter vector of shape"):
             coords.unravel(invalid)
     with pytest.raises(ValueError, match="module structure"):
-        coords.ravel(Matrix(jnp.ones((2, 2))))
-    for invalid in (nnx.State({}), nnx.state(Matrix(jnp.ones(3)), nnx.Param)):
+        coords.ravel(DenseEntries(jnp.ones((2, 2))))
+    for invalid in (nnx.State({}), nnx.state(DenseEntries(jnp.ones(3)), nnx.Param)):
         with pytest.raises(ValueError, match="structure, shapes and dtypes"):
             coords.ravel(invalid)
     other_dtype = jnp.float32 if coords.vector.dtype == jnp.float64 else jnp.float64
     with jax.enable_x64(True), pytest.raises(ValueError, match="shapes and dtypes"):
-        coords.ravel(nnx.state(Matrix(jnp.ones(2, dtype=other_dtype)), nnx.Param))
+        coords.ravel(nnx.state(DenseEntries(jnp.ones(2, dtype=other_dtype)), nnx.Param))
     for invalid in (jnp.array([1, 2]), jnp.array([True, False]), "text"):
         with pytest.raises(TypeError, match="inexact array parameters"):
-            sxf.space(Matrix(invalid))
+            sxf.module_coordinates(DenseEntries(invalid))
         with pytest.raises(TypeError, match="inexact array parameters"):
-            coords.ravel(nnx.state(Matrix(invalid), nnx.Param))
+            coords.ravel(nnx.state(DenseEntries(invalid), nnx.Param))
 
 
 @pytest.mark.parametrize("kind", ["empty", "integer", "mixed", "scalar"])
@@ -482,4 +469,4 @@ def test_linear_rejects_invalid_modules_and_inputs():
         sxf.linear(lambda x: x, jnp.ones(2))
     for invalid in ({}, jnp.ones(2, dtype=jnp.int32), 1.0, {"x": "text"}):
         with pytest.raises(TypeError, match="inexact array"):
-            sxf.linear(Matrix(jnp.eye(2)), invalid)
+            sxf.linear(DenseEntries(jnp.eye(2)), invalid)

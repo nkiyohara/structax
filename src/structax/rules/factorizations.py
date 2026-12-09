@@ -35,8 +35,8 @@ from ..operators import (
     identity,
     inv,
     kron,
+    multi_dot,
     orthonormal,
-    product,
     same,
     triangular,
 )
@@ -49,7 +49,7 @@ from ..properties import (
     positive_semidefinite,
     unitary,
 )
-from ..queries import Root, apply, entry_dtype, working_precision
+from ..queries import SqrtFactor, apply, entry_dtype, working_precision
 from . import core, shapes
 from .core import factorization, reduction
 
@@ -62,7 +62,7 @@ working_dense = shapes.Shape(
 
 def _stored(a: Operator) -> Any:
     """A request for `a` as a stored matrix. A `Dense` meets it as it is; anything else
-    is formed, within `Limits.form`."""
+    is formed, within `Limits.max_dense_entries`."""
     dtype = a.dtype
     shape = (
         working_dense
@@ -73,7 +73,7 @@ def _stored(a: Operator) -> Any:
 
 
 @reduction(
-    Root,
+    SqrtFactor,
     where=lambda a: isinstance(shapes.gram_factor(a), Dense),
     proof="Structax.SelectionLowRank.root_read",
 )
@@ -519,8 +519,8 @@ def _diagonal_forms(a):
         return
     for cut in range(1, len(parts)):
         if parts[cut].shape[0] == a.shape[0]:
-            left = product(*parts[:cut])
-            right = product(*parts[cut:])
+            left = multi_dot(parts[:cut])
+            right = multi_dot(parts[cut:])
             yield shapes.Request(left, shapes.diagonal), shapes.Request(right, shapes.diagonal)
 
 
@@ -558,7 +558,7 @@ def multiply_entrywise(a: TensorNetwork, stored: Any) -> Operator:
 def form_matrix(a: Operator) -> Operator:
     """Any operator with an action equals the stored matrix of that action.
 
-    This is the only rule that forms a matrix. It applies within `Limits.form`, so by
+    This is the only rule that forms a matrix. It applies within `Limits.max_dense_entries`, so by
     default only to operators no larger than an array you already supplied: the small
     matrix of a low-rank update, or one factor of a Kronecker product. It is formed through
     its shorter side, so nothing larger than the matrix itself is allocated.

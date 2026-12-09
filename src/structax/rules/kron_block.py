@@ -31,16 +31,16 @@ from ..operators.builders import permutation_from_bijection
 from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LogDet,
     Query,
     Sample,
     SLogDet,
     Trace,
     apply,
+    dense_entries,
     diagonal,
-    matrix,
     sample,
     slogdet,
     trace,
@@ -163,7 +163,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
 
 def _blockwise_query(query):
     a = query.operator
-    if isinstance(query, Diag):
+    if isinstance(query, DiagonalEntries):
         return query.offset == 0 and isinstance(a, Inverse) and _grid(a.operand) is not None
     return isinstance(query, (SLogDet, Sample)) and _grid(a) is not None
 
@@ -183,7 +183,10 @@ def query_kron_blocks(query: Query, forms: Any):
     if isinstance(query, SLogDet):
         return ask(slogdet(blocks))
     if isinstance(query, Sample):
-        return ask(apply(basis, ask(sample(blocks, query.key, count=query.count))), columns=True)
+        return ask(
+            apply(basis, ask(sample(blocks, query.key, num_samples=query.num_samples))),
+            columns=True,
+        )
     return ask(apply(basis, ask(diagonal(inv(blocks)))))
 
 
@@ -394,7 +397,7 @@ def logdet_kron_multi(a: Sum, forms: Any):
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     where=lambda a: kron_axes(a) is not None and hermitian not in properties_of(a),
     forms=_multi_forms,
     proof="Structax.KronMulti.spectrum",
@@ -407,7 +410,7 @@ def eigvals_kron_multi(a: Sum, forms: Any, k: int | None, which: str):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: kron_axes(a.operand) is not None,
     forms=_multi_forms,
     proof="Structax.KronMulti.inverse_diagonal",
@@ -473,7 +476,7 @@ def _inverse_sum_blocks(a, forms, requests):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=_inverse_sum,
     forms=_inverse_sum_forms,
     proof="Structax.KronMulti.unitary_block_diagonal",
@@ -484,7 +487,7 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
         raise Unsupported("the unitary block contraction requires the main diagonal")
     axis, basis, blocks, sizes = _inverse_sum_blocks(a, forms, requests)
     entries = kernels.reshape(ask(diagonal(inv(blocks))), shape=(basis.shape[0], -1))
-    q = ask(matrix(basis))
+    q = ask(dense_entries(basis))
     values = (kernels.real(q * kernels.conj(q))) @ entries
     values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
     return kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))

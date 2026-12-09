@@ -43,7 +43,7 @@ REFUSALS = (stx.PlanningError, stx.Unsupported, stx.SearchBudgetExceeded)
 def answer_or_refusal(query, **options):
     """The answer, or None for a refusal that states a reason. Any other exception fails."""
     try:
-        return stx.compute(query, **options, return_result=True)
+        return stx.results(query, **options)
     except REFUSALS as refusal:
         assert str(refusal).strip(), "a refusal must say why"
         return None
@@ -64,7 +64,7 @@ def test_every_answer_is_right_or_refused(seed):
 )
 def test_new_structures_against_dense(seed):
     sample = structured_sample(seed)
-    _compare_answers(sample, stx.Limits(form=sample.dense.size), require_ok=True)
+    _compare_answers(sample, stx.Limits(max_dense_entries=sample.dense.size), require_ok=True)
 
 
 def _compare_answers(sample, limits, *, require_ok=False):
@@ -72,7 +72,7 @@ def _compare_answers(sample, limits, *, require_ok=False):
         try:
             query = ask(sample.operator)
             if require_ok:
-                answer = stx.compute(query, limits=limits, return_result=True)
+                answer = stx.results(query, limits=limits)
             else:
                 answer = answer_or_refusal(query, limits=limits)
         except Exception as error:
@@ -116,7 +116,7 @@ def test_the_same_structure_gives_the_same_plan(seed):
         except REFUSALS:
             continue
         structure, _ = separate_inputs(ask(rebuilt.operator))
-        graph = search(structure, first.rules, first.limits, check=True)
+        graph = search(structure, first.rules, first.limits, verify_residuals=True)
         assert report.explain(assemble(graph, extract(graph))) == first.explain(), name
 
 
@@ -186,7 +186,7 @@ def test_forward_and_reverse_mode_are_transposes(seed):
     directions = tuple(map(draw, points))
     where = f"{name} of {sample.describe()}"
     try:
-        answer = stx.compute(query, return_result=True)
+        answer = stx.results(query)
     except REFUSALS as err:
         assert str(err).strip(), where
         return
@@ -258,7 +258,7 @@ def _sampled_compositions(sample, limits):
             if draw is None or not draw.ok:
                 break
         else:
-            draw = stx.compute(stx.sample(covariance, key), limits=limits, return_result=True)
+            draw = stx.results(stx.sample(covariance, key), limits=limits)
             assert draw.ok, (sample.describe(), covariance, draw.status)
             yield kind
 
@@ -289,10 +289,10 @@ def _plan_counts(stratum, cases):
 
 def _case(stratum, seed):
     if stratum == "structural":
-        return random_sample(seed, complex_=seed % 4 == 3), stx.Limits(form=0)
+        return random_sample(seed, complex_=seed % 4 == 3), stx.Limits(max_dense_entries=0)
     sample = deep_sample(seed, complex_=(seed // 2) % 3 == 0)
     entries = max((a.size for a in array_leaves(sample.operator)), default=0)
-    return sample, stx.Limits(form=entries)
+    return sample, stx.Limits(max_dense_entries=entries)
 
 
 @pytest.mark.slow
@@ -334,10 +334,10 @@ def test_a_broken_requirement_is_never_ok(seed):
         query = ask(sample.operator)
         where = (
             f"{corruption}\n{sample.describe()}\nq = sample.queries[{name!r}][0](K)\n"
-            "stx.compute(q, limits=stx.Limits(form=0))"
+            "stx.compute(q, limits=stx.Limits(max_dense_entries=0))"
         )
-        plan = stx.plan(query, limits=stx.Limits(form=0))
-        answer = plan(query, return_result=True)
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+        answer = plan.results(query)
         value = np.asarray(answer.value)
         assert np.all(np.asarray(answer.status) != stx.Status.OK), where
         assert value.dtype == plan._program.results[0].value.dtype, where

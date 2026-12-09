@@ -2,8 +2,8 @@
 
 SciPy callbacks execute eagerly on host NumPy arrays. Use ``stx.use_backend("numpy")``
 when computing with imported operators, for example
-``stx.compute(a @ x, limits=stx.Limits(form=0))``. These callbacks are not JAX-traceable
-or differentiable; explicit converters can copy their outputs to another backend.
+``stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0))``. These callbacks are neither
+JAX-traceable nor differentiable; explicit converters can copy their outputs to another backend.
 """
 
 from collections.abc import Callable
@@ -15,7 +15,8 @@ from scipy.sparse.linalg import LinearOperator
 
 from .. import kernels
 from ..api import factor, plan
-from ..backends import canonical_dtype, use_backend
+from ..api.registry import default_rules
+from ..backends import canonical_dtype, register_kinds, use_backend
 from ..limits import Limits
 from ..operators import (
     Banded,
@@ -38,7 +39,6 @@ from ..operators.helpers import promote_dtypes
 from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
-from ..rules import default_rules
 from ..structures.block_bands import BlockBanded
 from ..structures.sparse_direct import StaticSparse, static_sparse
 
@@ -71,7 +71,7 @@ def from_scipy(
     if asarray is None:
         from jax.numpy import asarray
 
-    # An explicitly supplied JAX converter needs the same precision check, but
+    # An explicitly supplied JAX converter needs the same precision verify_residuals, but
     # NumPy and Torch conversion must never require importing JAX.
     if getattr(asarray, "__module__", "").startswith("jax"):
         import jax
@@ -113,6 +113,9 @@ class _ScipyLinear(Linear):
         return kernels.conj(result) if conjugated else result
 
 
+register_kinds(_ScipyLinear)
+
+
 def from_scipy_linear_operator(
     op: LinearOperator, *properties: Property, asarray: Callable | None = None
 ) -> Linear:
@@ -140,7 +143,7 @@ def from_scipy_linear_operator(
 
 
 def to_scipy_linear_operator(
-    operator: Operator, *, limits: Limits | None = None, check: bool = True, rules=None
+    operator: Operator, *, limits: Limits | None = None, verify_residuals: bool = True, rules=None
 ) -> LinearOperator:
     """Snapshot any plannable Structax operator as a host SciPy LinearOperator.
 
@@ -148,7 +151,7 @@ def to_scipy_linear_operator(
     vector plans and one-column matrix plans are prepared immediately; each new
     matrix width or input dtype gets a cached plan on first use. Factorizations
     required by inverse actions are saved once and reused. No dense conversion is
-    requested: the planner respects ``limits`` (including ``Limits(form=0)``).
+    requested: the planner respects ``limits`` (including ``Limits(max_dense_entries=0)``).
     Callbacks closed over by black-box operators must accept NumPy inputs.
 
     Non-OK results raise ``RuntimeError`` through ``Result.unwrap()``. SciPy solvers
@@ -170,7 +173,9 @@ def to_scipy_linear_operator(
             key = (adjoint, shape, np.dtype(dtype))
             if key not in plans:
                 query = apply(operators[adjoint], np.zeros(shape, dtype=dtype))
-                plans[key] = plan(query, limits=limits, check=check, rules=rules)
+                plans[key] = plan(
+                    query, limits=limits, verify_residuals=verify_residuals, rules=rules
+                )
             return plans[key]
 
         for adjoint, op in enumerate(operators):
@@ -181,9 +186,7 @@ def to_scipy_linear_operator(
         with use_backend("numpy"):
             x = _concrete(x)
             query = apply(operators[adjoint], x)
-            return _concrete(
-                prepared(adjoint, x.shape, x.dtype)(query, return_result=True).unwrap()
-            )
+            return _concrete(prepared(adjoint, x.shape, x.dtype).results(query).unwrap())
 
     return LinearOperator(
         operator.shape,
@@ -217,7 +220,7 @@ def _save_inverse_factors(operator, limits, rules):
             if isinstance(updated, Inverse) and not isinstance(updated.operand, Factored):
                 saved = factor(
                     updated.operand,
-                    serve=(solve, lambda a, x: solve(a.H, x)),
+                    for_queries=(solve, lambda a, x: solve(a.H, x)),
                     limits=limits,
                     rules=rules,
                 )

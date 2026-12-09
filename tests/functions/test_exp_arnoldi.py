@@ -10,9 +10,10 @@ import scipy.linalg as la
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.rules import default_rules, infer
+from structax import default_rules
+from structax.rules import infer
 
-LIMITS = stx.Limits(form=0, column_loops=0)
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
 
 
 @contextmanager
@@ -27,7 +28,7 @@ def _backend(name):
 
 
 def _compute(query):
-    return stx.compute(query, limits=LIMITS, return_result=True)
+    return stx.results(query, limits=LIMITS)
 
 
 def _low_rank_data():
@@ -45,10 +46,10 @@ def test_nilpotent_low_rank(backend):
     a = u @ v.conj().T
     expected = b + a @ b + a @ (a @ b) / 2
     with _backend(backend) as array:
-        q = stx.apply(stx.exp(stx.low_rank(array(u), array(v))), array(b))
+        q = stx.apply(stx.expm(stx.low_rank(array(u), array(v))), array(b))
         plan = stx.plan(q, limits=LIMITS)
         assert "exponential_low_rank" in {r.name for r in plan.rules_used}
-        result = plan(q, return_result=True)
+        result = plan.results(q)
         assert np.all(to_host_array(result.status) == stx.Status.OK)
         np.testing.assert_allclose(to_host_array(result.value), expected, atol=9e-16, rtol=0)
         assert all(out.shape != (7, 7) for ins in plan._program.body for out in ins.outputs)
@@ -66,7 +67,7 @@ def _query(kind, a, b):
         return stx.diagonal(a, 1)
     if kind == "trace":
         return stx.trace(a)
-    return stx.quad(a, b)
+    return stx.quadratic_form(a, b)
 
 
 def _contract(kind, a, b):
@@ -108,9 +109,9 @@ def test_closure_differentials(kind, inverse):
 
     def fn(x, b):
         op = (
-            stx.inv(stx.exp(stx.dense(x)))
+            stx.inv(stx.expm(stx.dense(x)))
             if inverse
-            else stx.exp(stx.block_diag(stx.dense(x), stx.diag(x[:1, 0])))
+            else stx.expm(stx.block_diag(stx.dense(x), stx.diag(x[:1, 0])))
         )
         return _compute(_query(kind, op, b)).value
 
@@ -125,21 +126,21 @@ def test_trace_identity_complex_derivatives_and_status():
     a = np.array([[0.1 + 1j, 3], [0, 0.2 - 0.3j]])
     e = np.array([[1j, 2], [-1j, 0.4 + 0.1j]])
     _check_jax(
-        lambda x: _compute(stx.logabsdet(stx.exp(stx.dense(x)))).value,
+        lambda x: _compute(stx.logabsdet(stx.expm(stx.dense(x)))).value,
         lambda x: np.trace(x).real,
         (a,),
         (e,),
     )
-    op = stx.exp(stx.dense(a))
+    op = stx.expm(stx.dense(a))
     properties = infer(op, default_rules)
     assert stx.invertible in properties and stx.positive_definite not in properties
     with _backend("numpy") as array:
-        q = stx.solve(stx.exp(stx.dense(array(a))), array(np.ones(2)))
+        q = stx.solve(stx.expm(stx.dense(array(a))), array(np.ones(2)))
         result = _compute(q)
         assert result.status == stx.Status.OK
         assert result.diagnostics.backward_error < 1e-12
         bad = np.array([[complex(0.1, np.nan)]])
-        assert _compute(stx.logabsdet(stx.exp(stx.dense(bad)))).status != stx.Status.OK
+        assert _compute(stx.logabsdet(stx.expm(stx.dense(bad)))).status != stx.Status.OK
 
 
 def test_low_rank_differentials():
@@ -147,7 +148,7 @@ def test_low_rank_differentials():
     rng = np.random.default_rng(71)
     directions = tuple((rng.normal(size=x.shape) + 1j * rng.normal(size=x.shape)) / 7 for x in args)
     _check_jax(
-        lambda u, v, b: _compute(stx.apply(stx.exp(stx.low_rank(u, v)), b)).value,
+        lambda u, v, b: _compute(stx.apply(stx.expm(stx.low_rank(u, v)), b)).value,
         lambda u, v, b: la.expm(u @ v.conj().T) @ b,
         args,
         directions,
@@ -155,17 +156,17 @@ def test_low_rank_differentials():
 
 
 _FUNCTIONS = (
-    (stx.exp, la.expm),
-    (stx.log, la.logm),
-    (stx.sqrt, la.sqrtm),
-    (lambda a: stx.power(a, 0.3), lambda a: la.fractional_matrix_power(a, 0.3)),
-    (stx.sin, la.sinm),
-    (stx.cos, la.cosm),
-    (stx.sinh, la.sinhm),
-    (stx.cosh, la.coshm),
-    (stx.tanh, la.tanhm),
+    (stx.expm, la.expm),
+    (stx.logm, la.logm),
+    (stx.sqrtm, la.sqrtm),
+    (lambda a: stx.fractional_matrix_power(a, 0.3), lambda a: la.fractional_matrix_power(a, 0.3)),
+    (stx.sinm, la.sinm),
+    (stx.cosm, la.cosm),
+    (stx.sinhm, la.sinhm),
+    (stx.coshm, la.coshm),
+    (stx.tanhm, la.tanhm),
     (
-        stx.scalar_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x),
+        stx.matrix_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x),
         lambda a: np.linalg.matrix_power(a, 3),
     ),
 )
@@ -196,7 +197,7 @@ def test_arnoldi_jordan_and_breakdown(backend):
         def action(m):
             return _compute(
                 stx.apply(
-                    stx.exp(stx.dense(array(a))),
+                    stx.expm(stx.dense(array(a))),
                     array(b),
                     method=stx.ArnoldiFunction(m, rtol=1e-12),
                 )
@@ -214,7 +215,7 @@ def test_arnoldi_full_derivatives():
     b = np.array([[1.0, 0.3j], [0.5, 0.7]])
     _check_jax(
         lambda x, b: (
-            _compute(stx.apply(stx.sin(stx.dense(x)), b, method=stx.ArnoldiFunction(2))).value
+            _compute(stx.apply(stx.sinm(stx.dense(x)), b, method=stx.ArnoldiFunction(2))).value
         ),
         lambda x, b: la.sinm(x) @ b,
         (a, b),
@@ -229,7 +230,7 @@ def test_arnoldi_held_invariant_subspace():
     db = np.array([0.2, -0.1, 0.7])
 
     def action(x, rhs):
-        return _compute(stx.apply(stx.exp(stx.dense(x)), rhs, method=stx.ArnoldiFunction(2))).value
+        return _compute(stx.apply(stx.expm(stx.dense(x)), rhs, method=stx.ArnoldiFunction(2))).value
 
     def held(x, rhs):
         return np.r_[la.expm(x[:2, :2]) @ rhs[:2], 0.0]
@@ -259,7 +260,7 @@ def test_torch_frechet(method):
 
         def run(x, y, z):
             opt = stx.ArnoldiFunction(2) if method == "arnoldi" else None
-            return _compute(stx.apply(stx.exp(stx.low_rank(x, y)), z, method=opt)).value
+            return _compute(stx.apply(stx.expm(stx.low_rank(x, y)), z, method=opt)).value
 
         with torch.autograd.forward_ad.dual_level():
             duals = tuple(
@@ -278,7 +279,7 @@ def test_torch_frechet(method):
 
 
 def test_arnoldi_padding_respects_scalar_domain():
-    function = stx.scalar_function(
+    function = stx.matrix_function(
         "resolvent",
         lambda z: 1 / (2 - z),
         derivative=lambda z: 1 / ((2 - z) * (2 - z)),
@@ -298,15 +299,15 @@ def test_dense_off_block_frechet_and_rectangular_summands():
     b = jnp.array([0.4, 0.6])
 
     def fn(x):
-        return _compute(stx.solve(stx.exp(stx.dense(x)), b)).value
+        return _compute(stx.solve(stx.expm(stx.dense(x)), b)).value
 
     _, change = jax.jvp(fn, (jnp.array(a),), (jnp.array(e),))
     np.testing.assert_allclose(change, la.expm_frechet(-a, -e, compute_expm=False) @ b)
     with _backend("numpy"):
         left, right = np.array([[0.2, 0.1]]), np.array([[0.3], [0.4]])
         op = stx.block_diag(stx.dense(left), stx.dense(right))
-        q = stx.apply(stx.exp(op), np.ones(3))
-        p = stx.plan(q, limits=stx.Limits(form=9))
+        q = stx.apply(stx.expm(op), np.ones(3))
+        p = stx.plan(q, limits=stx.Limits(max_dense_entries=9))
         assert "exponential_blocks" not in {r.name for r in p.rules_used}
         np.testing.assert_allclose(p(q), la.expm(la.block_diag(left, right)) @ np.ones(3))
 
@@ -316,25 +317,25 @@ def test_matrix_free_projection_and_core_memory():
     with _backend("numpy"):
         a = stx.banded((np.ones(n - 1),), (1,))
         b = np.eye(n)[:, 3]
-        q = stx.apply(stx.exp(a), b, method=stx.ArnoldiFunction(4))
+        q = stx.apply(stx.expm(a), b, method=stx.ArnoldiFunction(4))
         result = _compute(q)
         assert result.ok
         np.testing.assert_allclose(result.value, la.expm(np.diag(np.ones(n - 1), 1)) @ b)
         u, v, b = _low_rank_data()
-        q = stx.apply(stx.exp(stx.low_rank(u, v)), b)
+        q = stx.apply(stx.expm(stx.low_rank(u, v)), b)
         with pytest.raises(stx.PlanningError):
-            stx.plan(q, limits=stx.Limits(form=0, memory=2))
+            stx.plan(q, limits=stx.Limits(max_dense_entries=0, max_memory_entries=2))
 
 
 def test_original_solve_promise_and_incoming_status():
     with _backend("numpy"):
         a = stx.dense(np.array([[1.0, 3.0], [0.0, 2.0]]), stx.hermitian)
-        assert _compute(stx.solve(stx.exp(a), np.ones(2))).status == stx.Status.VIOLATED
+        assert _compute(stx.solve(stx.expm(a), np.ones(2))).status == stx.Status.VIOLATED
         from structax.operators import Factored
 
         original = stx.dense(np.eye(2))
         stale = Factored(original, original, np.array(int(stx.Status.VIOLATED), dtype=np.int32))
-        assert _compute(stx.logabsdet(stx.exp(stale))).status == stx.Status.VIOLATED
+        assert _compute(stx.logabsdet(stx.expm(stale))).status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -346,8 +347,8 @@ def test_shifted_hermitian_exponential_backward_error(backend, shift):
             stx.kron(a, stx.diag(array(np.array([0.4, 0.6])))), shape=(2, 2), axes=1
         )
         b = array(np.array([1.0, 2.0]))
-        result = stx.compute(
-            stx.solve(stx.exp(traced), b), limits=stx.Limits(form=16), return_result=True
+        result = stx.results(
+            stx.solve(stx.expm(traced), b), limits=stx.Limits(max_dense_entries=16)
         )
         x = np.asarray(result.unwrap())
         small = np.array([[np.cosh(0.2), np.sinh(0.2)], [np.sinh(0.2), np.cosh(0.2)]])

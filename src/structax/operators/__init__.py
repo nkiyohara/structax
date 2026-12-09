@@ -44,49 +44,47 @@ Kronecker products together, are not part of the normal form. They are rules.
 Building an expression never touches array values, apart from arithmetic on scalar weights.
 """
 
-from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
+from .base import Entrywise, Leaf, Orientation, bounded, same
+from .base import Operator as Operator
+from .builders import banded as banded
+from .builders import block as block
+from .builders import block_diag as block_diag
+from .builders import circulant as circulant
 from .builders import (
-    banded,
-    block,
-    block_diag,
-    circulant,
     coefficient,
-    cosine,
-    dense,
-    diag,
-    direct_sum,
-    exp,
-    fourier,
-    hadamard,
-    hankel,
-    identity,
-    identity_like,
-    inv,
     inverse_operand,
-    kron,
-    kron_sum,
-    linear,
-    log,
-    low_rank,
-    null_space,
-    orth_complement,
-    orthonormal,
-    permutation,
-    pinv,
-    polar,
-    power,
-    product,
-    reflective_tridiagonal,
-    select,
-    sine,
-    sparse,
-    sqrt,
-    symplectic_form,
-    toeplitz,
-    triangular,
-    tridiagonal_toeplitz,
 )
-from .differential import hessian, jacobian
+from .builders import dct as dct
+from .builders import dense as dense
+from .builders import dft as dft
+from .builders import diag as diag
+from .builders import direct_sum as direct_sum
+from .builders import dst as dst
+from .builders import hankel as hankel
+from .builders import identity as identity
+from .builders import identity_like as identity_like
+from .builders import inv as inv
+from .builders import kron as kron
+from .builders import kron_sum as kron_sum
+from .builders import linear as linear
+from .builders import low_rank as low_rank
+from .builders import multi_dot as multi_dot
+from .builders import multiply as multiply
+from .builders import null_space as null_space
+from .builders import orth_complement as orth_complement
+from .builders import orthonormal as orthonormal
+from .builders import permutation as permutation
+from .builders import pinv as pinv
+from .builders import polar as polar
+from .builders import reflective_tridiagonal as reflective_tridiagonal
+from .builders import selection as selection
+from .builders import sparse as sparse
+from .builders import symplectic_form as symplectic_form
+from .builders import toeplitz as toeplitz
+from .builders import triangular as triangular
+from .builders import tridiagonal_toeplitz as tridiagonal_toeplitz
+from .differential import hessian as hessian
+from .differential import jacobian as jacobian
 from .expressions import (
     Applied,
     Block,
@@ -113,20 +111,20 @@ from .expressions import (
 )
 from .helpers import Array, DType
 from .leaves import (
+    DCT,
+    DFT,
+    DST,
     Banded,
     BandedLU,
     Circulant,
-    Cosine,
     Dense,
     Diagonal,
-    Fourier,
     Identity,
     Linear,
     Orthonormal,
     Permutation,
     ReflectiveTridiagonal,
     Selection,
-    Sine,
     Sparse,
     SymplecticForm,
     Toeplitz,
@@ -134,22 +132,19 @@ from .leaves import (
     Triangular,
     Zero,
 )
-from .positive_scalars import PositiveScalar, positive
+from .positive_scalars import PositiveScalar
+from .positive_scalars import positive_scalar as positive_scalar
 
 __all__ = [
-    "polar",
-    "symplectic_form",
     "SymplecticForm",
     "SingularValueMap",
     "PositiveScalar",
-    "positive",
     "RealPart",
     "ImagPart",
     "real_part",
     "imag_part",
     "Array",
     "DType",
-    "Operator",
     "Orientation",
     "Leaf",
     "Entrywise",
@@ -168,9 +163,9 @@ __all__ = [
     "Banded",
     "ToeplitzLevinson",
     "BandedLU",
-    "Fourier",
-    "Sine",
-    "Cosine",
+    "DFT",
+    "DST",
+    "DCT",
     "ReflectiveTridiagonal",
     "Sum",
     "Product",
@@ -188,46 +183,9 @@ __all__ = [
     "Factored",
     "FixedExpression",
     "FunctionVariation",
-    "dense",
-    "diag",
-    "identity",
-    "identity_like",
-    "triangular",
-    "tridiagonal_toeplitz",
-    "orthonormal",
-    "permutation",
-    "select",
-    "sparse",
-    "linear",
-    "product",
-    "kron",
-    "kron_sum",
-    "block",
-    "block_diag",
-    "hadamard",
-    "hankel",
-    "circulant",
-    "toeplitz",
-    "banded",
-    "fourier",
-    "sine",
-    "cosine",
-    "reflective_tridiagonal",
-    "direct_sum",
-    "sqrt",
-    "exp",
-    "log",
-    "power",
-    "inv",
-    "pinv",
-    "null_space",
-    "orth_complement",
     "operators_in",
     "inverse_operand",
     "coefficient",
-    "jacobian",
-    "hessian",
-    "low_rank",
     "bounded",
     "same",
 ]

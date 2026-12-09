@@ -8,7 +8,7 @@ import numpy as np
 
 
 @dataclass(frozen=True, repr=False)
-class StructureReport:
+class StructureSuggestion:
     """Observed structure at one set of values; suggestions are not promises."""
 
     shape: tuple[int, int]
@@ -28,7 +28,7 @@ class StructureReport:
 
     def __repr__(self) -> str:
         return (
-            f"StructureReport(shape={self.shape}, dtype={self.dtype}, "
+            f"StructureSuggestion(shape={self.shape}, dtype={self.dtype}, "
             f"density={self.density:.1%}, "
             f"bandwidth=({self.lower_bandwidth}, {self.upper_bandwidth}))"
         )
@@ -49,7 +49,7 @@ class StructureReport:
         )
 
 
-def diagnose_structure(matrix: Any, *, rtol: float = 1e-8) -> StructureReport:
+def suggest_structure(matrix: Any, /, *, rtol: float = 1e-8) -> StructureSuggestion:
     """Inspect numerical entries of one concrete 2D array to suggest builders and promises.
 
     This human-only helper is never called by the planner. It copies NumPy, JAX or
@@ -65,13 +65,13 @@ def diagnose_structure(matrix: Any, *, rtol: float = 1e-8) -> StructureReport:
             matrix = matrix.detach().cpu().resolve_conj().resolve_neg().numpy()
         array = np.asarray(matrix)
     except (TypeError, RuntimeError) as error:
-        raise TypeError("diagnose_structure needs a concrete array, outside JAX tracing") from error
+        raise TypeError("suggest_structure needs a concrete array, outside JAX tracing") from error
     if array.ndim != 2:
-        raise ValueError("diagnose_structure expects a two-dimensional array")
+        raise ValueError("suggest_structure expects a two-dimensional array")
     if array.dtype.kind not in "biufc":
-        raise TypeError("diagnose_structure expects numeric entries")
+        raise TypeError("suggest_structure expects numeric entries")
     if not np.all(np.isfinite(array)):
-        raise ValueError("diagnose_structure expects finite entries")
+        raise ValueError("suggest_structure expects finite entries")
     values = array.astype(np.complex128 if array.dtype.kind == "c" else np.float64)
     magnitude = np.abs(values)
     scale = float(magnitude.max(initial=0))
@@ -127,9 +127,9 @@ def diagnose_structure(matrix: Any, *, rtol: float = 1e-8) -> StructureReport:
     if triangular and square:
         suggestions.append(f"stx.triangular(..., lower={triangular == 'lower'})")
     if density < 0.25:
-        suggestions.append(f"stx.static_sparse(..., ..., ..., {array.shape}{promise})")
+        suggestions.append(f"stx.sparsity.static_sparse(..., ..., ..., {array.shape}{promise})")
     suggestions.append(f"stx.dense(...{promise})")
-    return StructureReport(
+    return StructureSuggestion(
         array.shape,
         array.dtype,
         symmetric,
@@ -147,4 +147,4 @@ def diagnose_structure(matrix: Any, *, rtol: float = 1e-8) -> StructureReport:
     )
 
 
-__all__ = ["StructureReport", "diagnose_structure"]
+__all__ = ["StructureSuggestion", "suggest_structure"]

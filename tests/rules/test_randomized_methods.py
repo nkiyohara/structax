@@ -8,7 +8,7 @@ import structax as stx
 from structax.errors import Unsupported
 from structax.methods import Nystrom, RandomizedSVD
 
-no_form = stx.Limits(form=0)
+no_form = stx.Limits(max_dense_entries=0)
 
 
 def linear(matrix, *properties):
@@ -42,12 +42,11 @@ def test_nystrom_cg_converges_in_fewer_iterations(operator):
     first = query(jax.random.key(3))
     plan = stx.plan(first, limits=no_form)
     assert "Nystrom, Frangella, Tropp and Udell" in plan.explain()
-    answer = plan(first, return_result=True)
-    repeated = plan(query(jax.random.key(3)), return_result=True)
-    unpreconditioned = stx.compute(
+    answer = plan.results(first)
+    repeated = plan.results(query(jax.random.key(3)))
+    unpreconditioned = stx.results(
         stx.solve(a, rhs, method=stx.CG(rtol=rtol, preconditioner=None)),
         limits=no_form,
-        return_result=True,
     )
 
     assert answer.ok and unpreconditioned.ok
@@ -82,7 +81,7 @@ def test_nystrom_does_not_bypass_cg_residual_check():
     a = linear(matrix, stx.positive_definite)
     preconditioner = Nystrom(18, shift=0.1, key=jax.random.key(3))
     method = stx.CG(rtol=1e-10, max_iterations=1, preconditioner=preconditioner)
-    answer = stx.compute(stx.solve(a, rhs, method=method), limits=no_form, return_result=True)
+    answer = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert answer.status == stx.Status.NOT_CONVERGED
     assert np.isnan(answer.value).all()
 
@@ -91,7 +90,7 @@ def test_nystrom_reports_a_false_promise_seen_in_the_sketch():
     a = linear(-np.eye(10), stx.positive_definite)
     preconditioner = Nystrom(3, key=jax.random.key(2))
     query = stx.solve(a, np.ones(10), method=stx.CG(preconditioner=preconditioner))
-    answer = stx.compute(query, limits=no_form, return_result=True)
+    answer = stx.results(query, limits=no_form)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value).all()
 
@@ -110,7 +109,7 @@ def test_nystrom_cg_uses_structured_actions(storage):
         a = stx.sparse(matrix[rows, cols], rows, cols, matrix.shape, stx.positive_definite)
     rhs = np.linspace(-1, 1, len(matrix))
     method = stx.CG(rtol=1e-9, preconditioner=Nystrom(8, key=jax.random.key(2)))
-    answer = stx.compute(stx.solve(a, rhs, method=method), limits=no_form, return_result=True)
+    answer = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert answer.ok
     assert np.linalg.norm(matrix @ answer.value - rhs) <= method.rtol * np.linalg.norm(rhs)
 
@@ -125,7 +124,7 @@ def test_nystrom_lobpcg_on_semidefinite_operator():
     query = stx.eigvals(a, k=2, method=method, key=key)
     plan = stx.plan(query, limits=no_form)
     assert "positive_semidefinite" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, entries[:2], rtol=1e-8)
 
@@ -145,7 +144,7 @@ def test_nystrom_validates_shift(shift):
 @pytest.mark.parametrize(
     "preconditioner,message",
     [
-        (Nystrom(2), "pass key=.* to stx.Nystrom"),
+        (Nystrom(2), "pass key=.* to stx.preconditioning.Nystrom"),
         (Nystrom(4, key=jax.random.key(0)), "rank must be smaller than.*4"),
     ],
 )
@@ -204,7 +203,7 @@ def test_randomized_svd_on_rectangular_operators(storage, shape, complex_):
     plan = stx.plan(first, limits=no_form)
     assert plan.methods == (RandomizedSVD,)
     assert "P.-G. Martinsson" in plan.explain()
-    answer = plan(first, return_result=True)
+    answer = plan.results(first)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.svdvals(matrix)[:4], rtol=1e-5)
     np.testing.assert_array_equal(answer.value, plan(query(jax.random.key(91))))
@@ -214,11 +213,11 @@ def test_randomized_svd_approx_jit_and_vmap():
     matrix = jnp.asarray(rectangular(True, (40, 60)))
 
     def spectrum(matrix, key):
-        query = stx.svdvals(linear(matrix), k=4, method=stx.Approx(), key=key)
+        query = stx.svdvals(linear(matrix), k=4, method=stx.Auto(), key=key)
         return stx.compute(query, limits=no_form)
 
     key = jax.random.key(7)
-    query = stx.svdvals(linear(matrix), k=4, method=stx.Approx(), key=key)
+    query = stx.svdvals(linear(matrix), k=4, method=stx.Auto(), key=key)
     assert stx.plan(query, limits=no_form).methods == (RandomizedSVD,)
     expected = np.linalg.svdvals(matrix)[:4]
     np.testing.assert_allclose(jax.jit(spectrum)(matrix, key), expected, rtol=1e-6)
@@ -231,7 +230,7 @@ def test_randomized_svd_without_power_iterations_or_oversampling():
     a = linear(np.diag(values))
     method = RandomizedSVD(oversampling=0, power_iterations=0)
     query = stx.svdvals(a, k=2, method=method, key=jax.random.key(0))
-    answer = stx.compute(query, limits=no_form, return_result=True)
+    answer = stx.results(query, limits=no_form)
     assert answer.ok
     np.testing.assert_allclose(answer.value, values[:2], rtol=1e-13)
 
@@ -240,7 +239,7 @@ def test_randomized_svd_limits_oversampling_and_checks_k():
     matrix = np.arange(30.0).reshape(5, 6)
     a = linear(matrix)
     query = stx.svdvals(a, k=2, method=RandomizedSVD(), key=jax.random.key(0))
-    answer = stx.compute(query, limits=no_form, return_result=True)
+    answer = stx.results(query, limits=no_form)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.svdvals(matrix)[:2], rtol=1e-12)
 
@@ -249,7 +248,7 @@ def test_randomized_svd_limits_oversampling_and_checks_k():
         stx.plan(query, limits=no_form)
 
 
-@pytest.mark.parametrize("method", [RandomizedSVD(), stx.Approx()])
+@pytest.mark.parametrize("method", [RandomizedSVD(), stx.Auto()])
 def test_randomized_svd_requires_key(method):
     a = linear(np.eye(20))
     query = stx.svdvals(a, k=4, method=method)
@@ -260,7 +259,7 @@ def test_randomized_svd_requires_key(method):
 def test_randomized_svd_reports_an_unresolved_sketch():
     a = stx.diag(jnp.array([1.0, jnp.nan, 3.0]))
     query = stx.svdvals(a, k=1, method=RandomizedSVD(), key=jax.random.key(0))
-    answer = stx.compute(query, limits=no_form, return_result=True)
+    answer = stx.results(query, limits=no_form)
     assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value).all()
 
@@ -278,9 +277,9 @@ def test_randomized_svd_does_not_use_the_exact_spectrum_derivative():
         return stx.compute(query, limits=no_form)[0]
 
     entries = jnp.array([3.0, 2.0, 1.0])
-    with pytest.raises(Unsupported, match="no derivative rule for SVDvals"):
+    with pytest.raises(Unsupported, match="no derivative rule for SingularValues"):
         jax.grad(estimate)(entries)
-    with pytest.raises(Unsupported, match="no tangent rule for SVDvals"):
+    with pytest.raises(Unsupported, match="no tangent rule for SingularValues"):
         jax.jvp(estimate, (entries,), (jnp.ones_like(entries),))
 
 
@@ -289,7 +288,7 @@ def test_nystrom_cg_torch():
     matrix, rhs = map(torch.as_tensor, spd())
     a = linear(matrix, stx.positive_definite)
     method = stx.CG(rtol=1e-10, preconditioner=Nystrom(18, key=torch.tensor(3)))
-    result = stx.compute(stx.solve(a, rhs, method=method), limits=no_form, return_result=True)
+    result = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert result.ok
     assert torch.linalg.norm(matrix @ result.value - rhs) <= method.rtol * torch.linalg.norm(rhs)
 
@@ -301,7 +300,7 @@ def test_randomized_svd_torch(complex_):
 
     def compute(key):
         query = stx.svdvals(linear(matrix), k=4, method=RandomizedSVD(), key=key)
-        return stx.compute(query, limits=no_form, return_result=True)
+        return stx.results(query, limits=no_form)
 
     answer = compute(torch.tensor(7))
     assert answer.ok

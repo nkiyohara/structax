@@ -37,7 +37,7 @@ from structax.egraph import (
 )
 from structax.errors import PlanningError, SearchBudgetExceeded
 from structax.kernels.cost import Work
-from structax.limits import Limits, TargetProfile
+from structax.limits import HardwareProfile, Limits
 
 
 def space(*sizes):
@@ -150,7 +150,9 @@ def test_fourier_basis_fusion_and_inverse():
         assert forms(g, i, "fourier_diagonalization")[0].parts[0] == form.parts[0]
     assert g[form.parts[1]].facts.diagonal_axes == {0}
     assert forms(g, inv, "basis_congruence")[0].parts[0] == form.parts[0]
-    assert extract(g, inv, Limits(form=0)).strategies[g.find(inv)] == "basis_congruence"
+    assert (
+        extract(g, inv, Limits(max_dense_entries=0)).strategies[g.find(inv)] == "basis_congruence"
+    )
 
 
 def test_shared_rectangular_basis_on_lifted_contractions():
@@ -204,7 +206,7 @@ def test_compound_bond_woodbury_and_determinant_share_capacitance():
     solve = g.add(QueryNode("solve", (op, rhs)))
     ld = g.add(QueryNode("slogdet", (op,)))
     assert saturate(g, stx.default_rules.network_rewrites).reason == "fixed_point"
-    plan = extract(g, (solve, ld), Limits(form=n * 6))
+    plan = extract(g, (solve, ld), Limits(max_dense_entries=n * 6))
     cores = [
         (j, v)
         for j, v in plan.chosen.items()
@@ -274,7 +276,7 @@ def test_multi_axis_schur_and_shifted_product():
     y = leaf(g, Signature(outputs=sig.outputs), "rhs")
     solve = g.add(QueryNode("solve", (total, y)))
     saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, solve, Limits(form=25))
+    plan = extract(g, solve, Limits(max_dense_entries=25))
     assert "sylvester_schur" in plan.strategies.values()
     (f,) = forms(g, total, "sylvester_schur")
     assert [g[i].signature.outputs.size for i in f.parts[1:]] == [3, 4, 5]
@@ -296,17 +298,17 @@ def test_bandwidth_and_rank_propagation():
 def test_exact_contraction_and_action_under_limits():
     a, b, c = matrix(30, 2), matrix(2, 40), matrix(40, 3)
     h = a @ b @ c
-    tree = optimize_contraction(h, Limits(form=90))
+    tree = optimize_contraction(h, Limits(max_dense_entries=90))
     assert tree.flops == 2 * 40 * 3 + 30 * 2 * 3
     assert tree.peak == 90 and tree.work.memory == 6 + 90
     with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(form=0))
-    action = optimize_contraction(h, Limits(form=0), action=True)
+        optimize_contraction(h, Limits(max_dense_entries=0))
+    action = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
     assert action.formed == 0 and action.action
     assert action.flops == 3 * 40 + 40 * 2 + 2 * 30
     with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(memory=4), action=True)
-    assert not contraction_paths(h, Limits(flops=1))
+        optimize_contraction(h, Limits(max_memory_entries=4), action=True)
+    assert not contraction_paths(h, Limits(max_flops=1))
 
 
 def test_matrix_free_iterative_solve_and_dense_rejection():
@@ -316,14 +318,14 @@ def test_matrix_free_iterative_solve_and_dense_rejection():
     rhs = leaf(g, Signature(outputs=space(12)), "y")
     solve, ld = g.add(QueryNode("solve", (k, rhs))), g.add(QueryNode("logdet", (k,)))
     saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, solve, Limits(form=0))
+    plan = extract(g, solve, Limits(max_dense_entries=0))
     assert plan.strategies[g.find(solve)] == "gmres"
     assert plan.contraction_trees[g.find(k)].action
     with pytest.raises(PlanningError):
-        extract(g, ld, Limits(form=0))
+        extract(g, ld, Limits(max_dense_entries=0))
     g.union(k, leaf(g, h.signature, "promise", properties=frozenset({stx.positive_definite})))
     g.rebuild()
-    assert extract(g, solve, Limits(form=0)).strategies[g.find(solve)] == "cg"
+    assert extract(g, solve, Limits(max_dense_entries=0)).strategies[g.find(solve)] == "cg"
 
 
 def test_tucker_solve_pushes_inverse_modes_into_thin_factors():
@@ -349,7 +351,7 @@ def test_tucker_solve_pushes_inverse_modes_into_thin_factors():
     y = add_network(g, h)
     q = g.add(QueryNode("solve", (k, y)))
     saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, q, Limits(form=n * r), check=False)
+    plan = extract(g, q, Limits(max_dense_entries=n * r), verify_residuals=False)
     t = plan.chosen[g.find(q)]
     assert isinstance(t, OperationNode) and t.op == "tucker"
     assert [g[j].signature for j in t.parts[1:]] == [
@@ -373,20 +375,20 @@ def test_joint_extraction_shares_dense_factorization_and_charges_once():
         == sum(extract(g, q).total_work.flops for q in (solve, ld)) - p.local_work[chol].flops
     )
     with pytest.raises(SearchBudgetExceeded):
-        extract(g, (solve, ld), Limits(budget=0))
+        extract(g, (solve, ld), Limits(search_budget=0))
 
 
 def test_greedy_and_target_cost():
     h = matrix(3)
     for _ in range(10):
         h = h @ matrix(3)
-    target = TargetProfile("bytes", flops_per_second=100, bytes_per_second=1, dtype="float32")
-    tree = optimize_contraction(h, Limits(form=9, target=target))
+    target = HardwareProfile("bytes", flops_per_second=100, bytes_per_second=1, dtype="float32")
+    tree = optimize_contraction(h, Limits(max_dense_entries=9, cost_model=target))
     assert tree.flops == 10 * 27 and len(tree.factors) == 11
     g = EGraph()
     k = add_network(g, h)
     goal = g.add(QueryNode("contract", (k,)))
-    plan = extract(g, goal, Limits(target=target))
+    plan = extract(g, goal, Limits(cost_model=target))
     assert plan.estimated_cost == target.estimate(
         tree.flops + 18, (tree.traffic + 18) * 4, tree.depth + 1, depth=tree.depth + 1
     )
@@ -449,21 +451,25 @@ def test_circulant_product_fuses_and_negative_example_stays_separate():
 def test_structured_pairwise_action_uses_band_storage():
     band = TensorNetwork.from_array(operators.Banded((np.ones(15), np.ones(16)), (-1, 0)))
     h = band @ band
-    t = optimize_contraction(h, Limits(form=0), action=True)
+    t = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
     assert t.flops == 2 * 2 * 16 and t.formed == 0 and t.kernel == "factor action"
     with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(form=0))
+        optimize_contraction(h, Limits(max_dense_entries=0))
     assert (
-        optimize_contraction(TensorNetwork.from_wire(Axis(16)), Limits(form=0), action=True).work
+        optimize_contraction(
+            TensorNetwork.from_wire(Axis(16)), Limits(max_dense_entries=0), action=True
+        ).work
         == Work()
     )
     with pytest.raises(PlanningError):
-        optimize_contraction(TensorNetwork.from_diagonal(np.ones(16)), Limits(form=255))
+        optimize_contraction(
+            TensorNetwork.from_diagonal(np.ones(16)), Limits(max_dense_entries=255)
+        )
 
 
 def test_target_and_joint_memory_budget_keep_nondominated_trees():
     h = matrix(2, 3) @ matrix(3, 5) @ matrix(5, 3)
-    target = TargetProfile("bandwidth", flops_per_second=100, bytes_per_second=1)
+    target = HardwareProfile("bandwidth", flops_per_second=100, bytes_per_second=1)
     arithmetic = optimize_contraction(h)
     traffic = optimize_contraction(h, target=target)
     assert (arithmetic.flops, arithmetic.memory) == (60, 16)
@@ -474,7 +480,7 @@ def test_target_and_joint_memory_budget_keep_nondominated_trees():
         g.add(QueryNode("contract", (i,))),
         g.add(QueryNode("trace", (leaf(g, square(2), "z"),))),
     )
-    plan = extract(g, roots, Limits(memory=23))
+    plan = extract(g, roots, Limits(max_memory_entries=23))
     assert plan.contraction_trees[g.find(i)].flops == 63 and plan.total_work.memory == 23
 
 

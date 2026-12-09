@@ -1,4 +1,4 @@
-"""Cosine bases, shifted Krylov families and determinant polynomials."""
+"""DCT bases, shifted Krylov families and determinant polynomials."""
 
 from math import pi
 
@@ -10,9 +10,9 @@ from ..ir import ask, guard, measure, require
 from ..kernels.declare import RegionArgument, kernel
 from ..methods import tolerance
 from ..operators import (
+    DCT,
     Array,
     BlockDiagonal,
-    Cosine,
     Diagonal,
     Identity,
     Inverse,
@@ -20,18 +20,18 @@ from ..operators import (
     Operator,
     Product,
     ReflectiveTridiagonal,
-    cosine,
+    dct,
     diag,
 )
 from ..planner.internal_queries import ShiftedSolveBatch
 from ..properties import hermitian, symmetric, unitary
 from ..queries import (
     Apply,
-    DetPoly,
+    DetPolynomial,
     LeastSquares,
     ShiftedSolve,
     apply,
-    det_poly,
+    det_polynomial,
     diagonal,
     eigvals,
     shifted_operator,
@@ -50,7 +50,7 @@ _JEGERLEHNER = "B. Jegerlehner, Krylov space solvers for shifted linear systems,
 
 
 @fact(unitary, proof="Structax.SpectralExtra.cosine_isometry")
-def cosine_isometry(a: Cosine):
+def cosine_isometry(a: DCT):
     """The normalized cosine transform preserves the inner product."""
     return ()
 
@@ -66,7 +66,7 @@ def reflective_is_hermitian(a: ReflectiveTridiagonal):
 )
 def diagonalize_reflective(a: ReflectiveTridiagonal) -> Operator:
     """The cosine eigenvalues are c + 2b − 4b sin²(kπ/(2n))."""
-    basis = cosine(a.n)
+    basis = dct(a.n)
     return basis.H @ diag(_reflective_values(a)) @ basis
 
 
@@ -85,7 +85,7 @@ def _reflective_values(a):
 )
 def diagonalize_reflectives(operators: tuple[Operator, ...]) -> tuple[Operator, ...]:
     """Reflective stencils of one order and scalar identities share the cosine basis."""
-    return _family_forms(operators, cosine(operators[0].shape[0]).H, _reflective_values)
+    return _family_forms(operators, dct(operators[0].shape[0]).H, _reflective_values)
 
 
 @reduction(
@@ -153,7 +153,7 @@ def _elementary(a, nodes, degree):
     return _finish_poly(result, degree)
 
 
-@reduction(DetPoly, proof="Structax.SpectralExtra.det_poly_constant")
+@reduction(DetPolynomial, proof="Structax.SpectralExtra.det_poly_constant")
 def det_poly_constant(a: Operator, degree: int):
     """The constant term is one, and the empty determinant is one."""
     if degree and int(a.shape[0]):
@@ -164,7 +164,7 @@ def det_poly_constant(a: Operator, degree: int):
 
 
 @reduction(
-    DetPoly,
+    DetPolynomial,
     where=lambda a: shapes.gram_factor(a) is not None,
     proof="Structax.SpectralExtra.det_poly_gram",
 )
@@ -178,7 +178,7 @@ def det_poly_thin_gram(a: Product, degree: int):
 
 
 @reduction(
-    DetPoly,
+    DetPolynomial,
     when=hermitian,
     proof="Structax.SpectralExtra.det_poly_spectrum",
 )
@@ -187,14 +187,14 @@ def det_poly_hermitian(a: Operator, degree: int):
     return _elementary(a, ask(eigvals(a)), degree)
 
 
-@reduction(DetPoly, proof="Structax.SpectralExtra.det_poly_spectrum")
+@reduction(DetPolynomial, proof="Structax.SpectralExtra.det_poly_spectrum")
 def det_poly_diagonal(a: Diagonal | Identity, degree: int):
     """Multiply the linear factors of a diagonal determinant polynomial."""
     return _elementary(a, ask(diagonal(a)), degree)
 
 
 @reduction(
-    DetPoly,
+    DetPolynomial,
     forms=lambda a: (shapes.Request(a, shapes.schur),),
     proof="Structax.SpectralExtra.det_poly_similarity",
     reference="Golub & Van Loan, Matrix Computations, 4th ed., §7.5",
@@ -237,22 +237,22 @@ def _convolve(a, b):
     return kernels.concatenate(tuple(x[None] for x in visible))
 
 
-@reduction(DetPoly, proof="Structax.SpectralExtra.det_poly_blocks")
+@reduction(DetPolynomial, proof="Structax.SpectralExtra.det_poly_blocks")
 def det_poly_direct_sum(a: BlockDiagonal, degree: int):
     """Multiply the determinant polynomials of the square blocks, truncating the product."""
     result = _constant_poly(a, degree)
     for part in a.blocks:
         if part.shape[0] != part.shape[1]:
             raise Unsupported("the determinant product needs square direct-sum blocks")
-        result = _convolve(result, ask(det_poly(part, degree)))
+        result = _convolve(result, ask(det_polynomial(part, degree)))
     return guard(result, require(kernels.all(kernels.isfinite(result))))
 
 
-@reduction(DetPoly, proof="Structax.SpectralExtra.det_poly_blocks")
+@reduction(DetPolynomial, proof="Structax.SpectralExtra.det_poly_blocks")
 def det_poly_stack(a: MappedDirectSum, degree: int):
     """Multiply the determinant polynomials of a stack of identically shaped blocks."""
     parts = kernels.map(
-        lambda *xs: ask(det_poly(a.bind_block(xs), degree)), a.arrays(), count=a.num_blocks
+        lambda *xs: ask(det_polynomial(a.bind_block(xs), degree)), a.arrays(), count=a.num_blocks
     )
     result = _constant_poly(a, degree)
     for i in range(a.num_blocks):

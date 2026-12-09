@@ -34,7 +34,7 @@ from ..operators import (
     same,
     triangular,
 )
-from ..queries import LeastSquares, Matrix, apply, solve
+from ..queries import DenseEntries, LeastSquares, apply, solve
 from . import shapes
 from .core import factorization, reduction
 
@@ -103,12 +103,12 @@ def _budget(limits, *, flops, memory, formed=0, inputs=()):
         return
     if not isinstance(limits, Limits):
         raise TypeError("limits must be a Limits instance")
-    if limits.flops is not None and flops > limits.flops:
-        raise Unsupported("The factor update exceeds Limits.flops")
-    if limits.memory is not None and memory > limits.memory:
-        raise Unsupported("The factor update exceeds Limits.memory")
-    if formed > limits.form_limit(inputs):
-        raise Unsupported("The factor update exceeds Limits.form")
+    if limits.max_flops is not None and flops > limits.max_flops:
+        raise Unsupported("The factor update exceeds Limits.max_flops")
+    if limits.max_memory_entries is not None and memory > limits.max_memory_entries:
+        raise Unsupported("The factor update exceeds Limits.max_memory_entries")
+    if formed > limits.dense_entry_limit(inputs):
+        raise Unsupported("The factor update exceeds Limits.max_dense_entries")
 
 
 def _working(value, limits):
@@ -244,7 +244,7 @@ def update_qr(
 
     A banded R retains its envelope, or the explicitly enlarged ``bandwidth``.
     The orthonormal Q remains dense, so this path costs O(m n k), including the
-    rotations of Q. The temporary n-by-n R is subject to Limits.form; fill
+    rotations of Q. The temporary n-by-n R is subject to Limits.max_dense_entries; fill
     outside the requested envelope fails with VIOLATED instead of being dropped.
     """
     parts = _qr_parts(factor)
@@ -406,7 +406,7 @@ def banded_qr_lstsq(a: Product, vector: Any, rtol: float | None, rank: int | Non
     return ask(solve(r, projected), columns=True)
 
 
-@reduction(Matrix, proof="Matrix.ext_iff")
+@reduction(DenseEntries, proof="Matrix.ext_iff")
 def matrix_triangular(a: Triangular):
     """Read a stored triangle, including its orientation and unit diagonal."""
     return a.entries()

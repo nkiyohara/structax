@@ -30,7 +30,7 @@ class Wire(Structured):
 
     def __post_init__(self):
         if self.weight is not None and tuple(self.weight.shape) != (self.axis.size,):
-            raise ValueError("a spider weight needs one entry per axis coordinate")
+            raise ValueError("a wire weight needs one entry per axis coordinate")
         if self.weight is None and self.conjugated:
             raise ValueError("only a weighted wire can carry conjugation")
 

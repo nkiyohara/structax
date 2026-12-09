@@ -100,7 +100,7 @@ class SparseCholeskyUpdate(Query):
     pattern: tuple | None = static(default=None)
     update_shape: tuple[int, int] | None = static(default=None)
 
-    def result(self, properties):
+    def output_spec(self, properties):
         _, lower = _cholesky_storage(self.operator)
         vector = _update_vector(self.vector, self.pattern, None)
         shape = lower.values.shape

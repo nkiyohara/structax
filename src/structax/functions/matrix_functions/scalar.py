@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from ... import kernels
 from ...checks import tolerance as roundoff
-from ...operators import Dense, MatrixFunction
+from ...operators import Dense, MatrixFunction, Operator
 
 _DOMAINS = ("complex", "positive", "nonnegative", "nonzero", "unit_disk")
 
@@ -55,7 +55,7 @@ class _ScalarFunction(MatrixFunction):
         return kernels.ones(values.shape, dtype=values.dtype, like=values) * float("nan")
 
 
-def scalar_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
+def matrix_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
     """Define a scalar function whose call on an operator constructs f(A).
 
     Write callbacks with Structax kernels. They act elementwise and should commute
@@ -116,7 +116,7 @@ def _tanh_coefficient(center, order):
     return coefficients[-1]
 
 
-sin = scalar_function(
+sinm = matrix_function(
     "sin",
     _sin,
     derivative=kernels.cos,
@@ -126,7 +126,7 @@ sin = scalar_function(
 )
 
 
-cos = scalar_function(
+cosm = matrix_function(
     "cos",
     kernels.cos,
     derivative=lambda x: -_sin(x),
@@ -136,7 +136,7 @@ cos = scalar_function(
 )
 
 
-sinh = scalar_function(
+sinhm = matrix_function(
     "sinh",
     _sinh,
     derivative=_cosh,
@@ -144,7 +144,7 @@ sinh = scalar_function(
 )
 
 
-cosh = scalar_function(
+coshm = matrix_function(
     "cosh",
     _cosh,
     derivative=_sinh,
@@ -152,7 +152,7 @@ cosh = scalar_function(
 )
 
 
-tanh = scalar_function(
+tanhm = matrix_function(
     "tanh",
     _tanh,
     derivative=lambda x: 1 - _tanh(x) * _tanh(x),
@@ -161,8 +161,8 @@ tanh = scalar_function(
 )
 
 
-inv_sqrt = scalar_function(
-    "inv_sqrt",
+inv_sqrtm = matrix_function(
+    "inv_sqrtm",
     lambda x: 1 / kernels.sqrt(x),
     derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
     domain="positive",
@@ -170,7 +170,7 @@ inv_sqrt = scalar_function(
 
 
 BUILTIN_SCALAR_FUNCTIONS = MappingProxyType(
-    {f.name: f for f in (sin, cos, sinh, cosh, tanh, inv_sqrt)}
+    {f.name: f for f in (sinm, cosm, sinhm, coshm, tanhm, inv_sqrtm)}
 )
 
 
@@ -223,3 +223,43 @@ def _map_nodes(a, nodes, *, schur=False):
     else:
         mapped = a.function.scalar(safe)
     return safe, mapped, kernels.where(finite, allowed, True), finite & kernels.isfinite(mapped)
+
+
+def sqrtm(a: Operator) -> Operator:
+    """The principal square root of a square operator with nonnegative real eigenvalues.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    return MatrixFunction("sqrt")(a)
+
+
+def expm(a: Operator) -> Operator:
+    """The exponential of a square operator.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    return MatrixFunction("exp")(a)
+
+
+def logm(a: Operator) -> Operator:
+    """The principal logarithm of a square operator with positive real eigenvalues.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    return MatrixFunction("log")(a)
+
+
+def fractional_matrix_power(a: Operator, p: float) -> Operator:
+    """`aᵖ` for a square operator.
+
+    Any integer `p` is allowed, excluding zero eigenvalues when `p < 0`. A
+    non-integer `p` needs nonnegative real eigenvalues, and positive real eigenvalues
+    when `p < 0`.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    return MatrixFunction("power", p)(a)

@@ -3,20 +3,20 @@
 from ...backends import (
     register_kinds,
 )
-from ...methods import CyclicReduction
+from ...methods import CyclicReduction as CyclicReduction
 from . import rules as rules
 from .operators import (
     BandedQ,
     BlockBanded,
     BlockBidiagonal,
     InverseBlocks,
-    block_banded,
-    block_bidiagonal,
-    block_tridiagonal,
-    bordered_block_banded,
-    inverse_blocks,
-    periodic_block_tridiagonal,
 )
+from .operators import block_banded as block_banded
+from .operators import block_bidiagonal as block_bidiagonal
+from .operators import block_tridiagonal as block_tridiagonal
+from .operators import bordered_block_banded as bordered_block_banded
+from .operators import inverse_blocks as inverse_blocks
+from .operators import periodic_block_tridiagonal as periodic_block_tridiagonal
 from .rules import (
     apply_structured_block_bidiagonal,
     banded_qr,
@@ -52,14 +52,7 @@ __all__ = [
     "BandedQ",
     "BlockBanded",
     "BlockBidiagonal",
-    "CyclicReduction",
     "InverseBlocks",
-    "inverse_blocks",
-    "block_banded",
-    "block_bidiagonal",
-    "block_tridiagonal",
-    "bordered_block_banded",
-    "periodic_block_tridiagonal",
     "apply_structured_block_bidiagonal",
     "banded_qr",
     "block_closure_form",

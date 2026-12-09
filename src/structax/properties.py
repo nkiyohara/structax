@@ -90,3 +90,6 @@ def implied(properties: Iterable[Property]) -> frozenset[Property]:
                 found.add(consequence)
                 pending.append(consequence)
     return frozenset(found)
+
+
+__all__ = []

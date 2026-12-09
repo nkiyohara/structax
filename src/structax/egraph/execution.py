@@ -80,7 +80,7 @@ def _permutation_query(op, kind, offset):
     return _dense(Signature(outputs=TensorSpace((Axis(d.shape[0]),))), d)
 
 
-def _query(node, parts, strategy, check):
+def _query(node, parts, strategy, verify_residuals):
     op = parts[0]
     sig = op.sig
     kind = node.kind
@@ -112,7 +112,7 @@ def _query(node, parts, strategy, check):
         v.per_column = True
         v.status, v.iterations = status, iterations
         forward = op.action if kind == "solve" else op.forward
-        if check and forward is not None:
+        if verify_residuals and forward is not None:
             bound = op.norm_bound() if kind == "solve" and op.norm_bound else None
             _verify(v, forward(x), b, bound)
             v.equation = (
@@ -215,10 +215,10 @@ def _result(v, dtype=None):
 
 
 def _storage_dtype(node, inputs, bindings, default, strategy):
-    """Scalar field of an unpromoted, directly constructed relational expression."""
+    """Scalar field of an unpromoted, directly constructed network expression."""
     if isinstance(node, LeafNode):
         key = node.key
-        if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
+        if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("wire",):
             key = key[2][0]
         if node.kind in ("key", "status", "axis_order"):
             return None
@@ -279,7 +279,7 @@ def _storage_keys(plan):
             "fourier_adjoint",
         ):
             key = node.key
-            if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
+            if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("wire",):
                 key = key[2][0]
             yield key, node.kind not in ("key", "status")
 
@@ -321,7 +321,7 @@ def _emit_network(plan, bindings, default_dtype, working, verify_residuals):
             case NetworkNode():
                 if strategy == "boundary permutation":
                     v = _permutation(node, like)
-                elif strategy == "spider action":
+                elif strategy == "wire action":
                     v = _wire_map(node, args, bindings, like)
                 else:
                     v = _network(node, plan.contraction_trees[i], args, bindings, like)
@@ -382,7 +382,7 @@ def compile_network_program(
             )
     slots = input_slots(layout) if slots is None else slots
     inputs = tuple(Value(slot.shape, slot.dtype, repeats=slot.repeats) for slot in slots)
-    with Builder(inputs, default_dtype=default_dtype, check=verify_residuals) as builder:
+    with Builder(inputs, default_dtype=default_dtype, verify_residuals=verify_residuals) as builder:
         records = _emit_network(
             extracted_plan,
             bind_inputs(layout, inputs),
@@ -395,7 +395,7 @@ def compile_network_program(
         return builder.finish(records)
 
 
-def _bind_program(plan, bindings, check):
+def _bind_program(plan, bindings, verify_residuals):
     layout, arrays = separate_storage({key: bindings[key] for key, _ in _storage_keys(plan)})
     backend = by_name(layout.backend)
     # Retain one shape specialization per backend and residual policy. Key the
@@ -410,7 +410,7 @@ def _bind_program(plan, bindings, check):
         tuple(plan.contraction_trees.items()),
         tuple(plan._output_dtypes.items()),
     )
-    key = backend.name, check
+    key = backend.name, verify_residuals
     previous = plan._compiled_layouts.get(key)
     if previous is None or previous[0] != signature:
         program = compile_network_program(
@@ -418,7 +418,7 @@ def _bind_program(plan, bindings, check):
             layout,
             default_dtype=backend.default_dtype,
             working_dtype=plan._working_dtype,
-            verify_residuals=check,
+            verify_residuals=verify_residuals,
         )
         plan._compiled_layouts[key] = signature, program
     else:
@@ -430,8 +430,10 @@ def execute(
     plan: ExtractedPlan, bindings: Mapping | None = None, *, verify_residuals: bool | None = None
 ) -> tuple[Result, ...]:
     """Run the selected SSA program, specializing on the first binding of its input layout."""
-    check = plan._check if verify_residuals is None else verify_residuals
-    program, arrays, backend = _bind_program(plan, {} if bindings is None else bindings, check)
+    verify_residuals = plan._verify_residuals if verify_residuals is None else verify_residuals
+    program, arrays, backend = _bind_program(
+        plan, {} if bindings is None else bindings, verify_residuals
+    )
     return tuple(
         Result(r.value, r.status, Diagnostics(**dict(r.diagnostics)))
         for r in run(program, arrays, backend)
@@ -447,7 +449,7 @@ def make_runner(graph, roots, limits=Limits(), *, verify_residuals=True):
     from ..rules.network_rewrites import rules
 
     saturate(graph, rules)
-    plan = extract(graph, roots, limits, check=verify_residuals)
+    plan = extract(graph, roots, limits, verify_residuals=verify_residuals)
     storage = dict(graph.storage)
 
     if all(key in storage for key, _ in _storage_keys(plan)):

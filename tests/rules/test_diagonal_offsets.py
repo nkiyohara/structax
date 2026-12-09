@@ -9,9 +9,9 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.operators import Zero
-from structax.queries import Diag
+from structax.queries import DiagonalEntries
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 
 def matrix(shape, seed=0):
@@ -65,7 +65,7 @@ def cases():
     indices = np.array([3, 1, 4, 0, 2], dtype=np.uint16)
     yield "permutation", stx.permutation(indices), eye.real[indices]
     indices = np.array([5, 1, 3, 3], dtype=np.uint16)
-    select = stx.select(indices, 6)
+    select = stx.selection(indices, 6)
     picks = np.eye(6, dtype=np.float32)[indices]
     yield "selection", select, picks
 
@@ -79,7 +79,7 @@ def cases():
     other = matrix(wide.shape, 3)
     a, b = stx.dense(wide), stx.dense(other)
     yield "sum", a - (0.5 + 0.25j) * b, wide - (0.5 + 0.25j) * other
-    yield "hadamard", stx.hadamard(a, b), wide * other
+    yield "multiply", stx.multiply(a, b), wide * other
     yield (
         "block diagonal square",
         stx.block_diag(stx.dense(square), stx.identity(2)),
@@ -118,7 +118,7 @@ def test_structured_offsets(operator, dense):
         offsets = (-expected.shape[0], -3, -1, 0, 1, 2, expected.shape[1])
         queries = tuple(stx.diagonal(a, offset) for offset in offsets)
         with jax.enable_x64(False):
-            answers = stx.compute(queries, limits=NO_FORM, return_result=True)
+            answers = stx.results(queries, limits=NO_FORM)
         for offset, answer in zip(offsets, answers, strict=True):
             assert answer.ok, offset
             reference = np.diagonal(expected, offset)
@@ -129,16 +129,16 @@ def test_structured_offsets(operator, dense):
 def test_offset_validation_and_empty_dtype():
     matrix = np.arange(12, dtype=np.int16).reshape(3, 4)
     a = stx.dense(matrix)
-    assert Diag(operator=a, offset=np.int64(-2)).offset == -2
+    assert DiagonalEntries(operator=a, offset=np.int64(-2)).offset == -2
     assert type(stx.diagonal(a, offset=np.int16(1)).offset) is int
     with pytest.raises(TypeError, match="integer"):
-        Diag(operator=a, offset=1.0)
+        DiagonalEntries(operator=a, offset=1.0)
     with pytest.raises(TypeError, match="integer"):
         stx.diagonal(a, offset="1")
     assert repr(stx.diagonal(a, offset=0)) == repr(stx.diagonal(a))
     assert "offset=-2" in repr(stx.diagonal(a, -2))
     for offset in (-(10**100), 10**100, 2):
-        answer = stx.compute(stx.diagonal(a, offset), return_result=True)
+        answer = stx.results(stx.diagonal(a, offset))
         assert answer.ok
         reference = (
             np.empty((0,), dtype=matrix.dtype) if abs(offset) > 4 else np.diagonal(matrix, offset)
@@ -152,7 +152,7 @@ def test_offset_fallback_streams_columns():
     query = stx.diagonal(op, 2)
     plan = stx.plan(query, limits=NO_FORM)
     assert "diagonal_by_columns" in plan.explain()
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     assert result.ok
     np.testing.assert_array_equal(result.value, np.diagonal(a, 2))
 
@@ -164,12 +164,11 @@ def test_offset_sparse_and_selection_wide_unsigned_indices():
     rows = np.array([0, 1, 1, 2, 3], dtype=np.int32)
     cols = np.array([offset, offset + 1, offset + 1, 0, offset + 2], dtype=np.uint32)
     a = stx.sparse(np.arange(1, 6, dtype=np.float32), rows, cols, (4, offset + 3))
-    s = stx.select(cols, offset + 3)
+    s = stx.selection(cols, offset + 3)
     for operator, expected in ((a, [1, 5, 0]), (s, [1, 1, 0])):
-        values = stx.compute(
+        values = stx.results(
             (stx.diagonal(operator, offset), stx.diagonal(operator.H, -offset)),
             limits=NO_FORM,
-            return_result=True,
         )
         for answer in values:
             assert answer.ok
@@ -180,22 +179,18 @@ def test_offset_kronecker_on_a_large_grid():
     small = stx.dense(np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32))
     a = stx.kron(stx.identity(65536), stx.identity(65536), small)
     k = a.shape[1] - 3
-    answers = stx.compute(
-        (stx.diagonal(a, k), stx.diagonal(a.H, -k)), limits=NO_FORM, return_result=True
-    )
+    answers = stx.results((stx.diagonal(a, k), stx.diagonal(a.H, -k)), limits=NO_FORM)
     for answer in answers:
         assert answer.ok
         np.testing.assert_array_equal(answer.value, np.zeros(3, dtype=np.float32), strict=True)
 
 
 def test_nonempty_offsets_check_sparse_and_selection_coordinates():
-    select = stx.select(np.array([1, 4, 0]), 4)
+    select = stx.selection(np.array([1, 4, 0]), 4)
     data = np.array([1.0, 2.0], dtype=np.float32)
     sparse = stx.sparse(data, np.array([0, 3]), np.array([1, 2]), (3, 4))
     for a in (select, sparse):
-        nonempty, empty = stx.compute(
-            (stx.diagonal(a, 1), stx.diagonal(a, 4)), limits=NO_FORM, return_result=True
-        )
+        nonempty, empty = stx.results((stx.diagonal(a, 1), stx.diagonal(a, 4)), limits=NO_FORM)
         assert nonempty.status == stx.Status.VIOLATED
         assert np.isnan(nonempty.value).all()
         assert empty.ok and empty.value.shape == (0,)
@@ -208,9 +203,7 @@ def test_hutchinson_uses_the_paired_probe_columns():
     z = kernels.rademacher(key, shape=(a.shape[1], method.probes), dtype=a.dtype)
     images = a @ z
     offsets = (-3, 0, 2, 100)
-    answers = stx.compute(
-        tuple(stx.diagonal(op, k, method=method, key=key) for k in offsets), return_result=True
-    )
+    answers = stx.results(tuple(stx.diagonal(op, k, method=method, key=key) for k in offsets))
     for k, answer in zip(offsets, answers, strict=True):
         assert answer.ok
         expected = np.diagonal(a, k)
@@ -227,7 +220,7 @@ def test_hutchinson_uses_the_paired_probe_columns():
         repeated = stx.compute(stx.diagonal(op, k, method=method, key=key))
         np.testing.assert_array_equal(answer.value, repeated)
 
-    original = stx.compute(stx.diagonal(op, method=method, key=key), return_result=True)
+    original = stx.results(stx.diagonal(op, method=method, key=key))
     np.testing.assert_array_equal(answers[1].value, original.value)
     np.testing.assert_array_equal(
         answers[1].diagnostics.standard_error, original.diagnostics.standard_error

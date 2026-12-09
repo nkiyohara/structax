@@ -91,7 +91,7 @@ class CompatibleSolve(Query):
 
     vector: Array
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return self.vector.shape, working_precision(self.operator, self.vector)
 
 
@@ -244,7 +244,7 @@ def _verify_solution(a, vector, x, method):
     )
     if method is None:
         cutoff, failure = rounding, Status.UNRESOLVED
-        if current().check:
+        if current().verify_residuals:
             accurate = checks.backward_error(_act(a.coefficient, x), x, vector, bound) <= cutoff
             statuses.append(require(accurate, failure, per_column=True))
     else:

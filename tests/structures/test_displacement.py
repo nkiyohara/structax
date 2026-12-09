@@ -10,9 +10,9 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
+from structax import default_rules
 from structax.backends import use_backend
 from structax.operators import ToeplitzLevinson
-from structax.rules import default_rules
 from structax.structures.displacement import (
     CauchyLike,
     GKOFactor,
@@ -21,9 +21,9 @@ from structax.structures.displacement import (
     toeplitz_to_cauchy_like,
 )
 from structax.structures.displacement.rules import rules as displacement_rules
-from structax.structures.lti_state_space import LTIStateSpace, lti_ssm
+from structax.structures.lti_state_space import LTIStateSpace, lti_state_space
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 RULES = default_rules.extend(
     *(rule for rule in displacement_rules if rule not in default_rules.rules)
@@ -33,7 +33,7 @@ SCHUR_RULES = RULES.without("levinson", "diagonalize_tridiagonal_toeplitz")
 
 
 def _compute(queries, *, rules=RULES):
-    return stx.compute(queries, limits=LIMITS, rules=rules, return_result=True)
+    return stx.results(queries, limits=LIMITS, rules=rules)
 
 
 def _toeplitz_matrix(column, row=None, *, n=None, xp=np):
@@ -76,7 +76,7 @@ def test_generalized_schur_solve_and_logdet(n, complex_entries):
     assert [r.name for r in plan.rules_used].count("superfast_toeplitz") == 1
     assert sum(i.op == "_generalized_schur" for i in plan._program.body) == 1
     assert {p.name for _, p in plan.verified} >= {"positive_definite", "hermitian"}
-    solved, determinant = plan(queries, return_result=True)
+    solved, determinant = plan.results(queries)
     matrix = _toeplitz_matrix(column, n=n)
     _assert_solve(solved, matrix, rhs)
     assert determinant.ok
@@ -184,7 +184,7 @@ def test_cauchy_queries_guard_coincident_nodes_on_the_same_plan():
     rhs = np.ones(2)
 
     def queries(lam):
-        a = stx.cauchy_like(omega, lam, u, u)
+        a = stx.structures.cauchy_like(omega, lam, u, u)
         return a @ rhs, stx.diagonal(a), stx.trace(a)
 
     with use_backend("numpy"), np.errstate(divide="raise", invalid="raise"):
@@ -192,11 +192,11 @@ def test_cauchy_queries_guard_coincident_nodes_on_the_same_plan():
         disjoint = queries(np.array([3.0, 2.0]))
         plan = stx.plan(coincident, limits=LIMITS)
         assert stx.plan(disjoint, limits=LIMITS) is plan
-        for result in plan(coincident, return_result=True):
+        for result in plan.results(coincident):
             assert result.status == stx.Status.UNRESOLVED
             assert np.isnan(result.value).all()
         for result, expected in zip(
-            plan(disjoint, return_result=True),
+            plan.results(disjoint),
             ([-5 / 6, -3 / 2], [-1 / 3, -1], -4 / 3),
             strict=True,
         ):
@@ -217,7 +217,7 @@ def test_heinig_transform_is_exact(n, complex_entries):
     matrix = _toeplitz_matrix(column, row, n=n)
     indices = np.arange(n)
     phase = np.exp(-1j * np.pi * indices / n)
-    fourier = stx.fourier(n)
+    fourier = stx.dft(n)
     for operator, target in ((t, matrix), (t.T, matrix.T), (t.H, matrix.conj().T)):
         c = toeplitz_to_cauchy_like(operator)
         assert c.u.shape == c.v.shape == (n, 2)
@@ -233,7 +233,7 @@ def test_heinig_transform_is_exact(n, complex_entries):
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 5])
 def test_fourier_determinant_phase(n):
-    transform = stx.fourier(n)
+    transform = stx.dft(n)
     index = np.arange(n)
     matrix = np.exp((-2j * np.pi / n) * index[:, None] * index[None, :]) / np.sqrt(n)
     determinant = _compute(stx.slogdet(transform.H))
@@ -259,7 +259,7 @@ def test_gko_partial_pivoting_and_saved_factor_orientations():
     # Repeated nodes on either side are permitted if the two sides are disjoint.
     args = _matrix_generators(matrix, np.array([3.0, 3, 4]), np.array([0.0, 0, 1]))
     a = cauchy_like(*args)
-    saved = stx.factor(a, serve=(stx.solve, stx.slogdet), rules=RULES, limits=LIMITS)
+    saved = stx.factor(a, for_queries=(stx.solve, stx.slogdet), rules=RULES, limits=LIMITS)
     factor = saved.factorization
     assert isinstance(factor, GKOFactor)
     assert factor.permutation[0] == 1
@@ -268,7 +268,7 @@ def test_gko_partial_pivoting_and_saved_factor_orientations():
         queries = stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)
         plan = stx.plan(queries, limits=LIMITS, rules=RULES)
         assert "gko_lu" not in {r.name for r in plan.rules_used}
-        solved, determinant, magnitude = plan(queries, return_result=True)
+        solved, determinant, magnitude = plan.results(queries)
         _assert_solve(solved, target, rhs)
         assert determinant.ok and magnitude.ok
         np.testing.assert_allclose(determinant.value, np.linalg.slogdet(target), atol=2e-13)
@@ -289,7 +289,7 @@ def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries):
     queries = stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a)
     plan = stx.plan(queries, limits=LIMITS, rules=RULES)
     assert "gko_lu" in {r.name for r in plan.rules_used}
-    solved, determinant, magnitude = plan(queries, return_result=True)
+    solved, determinant, magnitude = plan.results(queries)
     _assert_solve(solved, matrix, rhs)
     assert determinant.ok and magnitude.ok
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-13)
@@ -374,7 +374,7 @@ def test_torch_cpu_schur_and_gko():
     column = torch.tensor([3.0, 0.2, -0.3, 0.1, 0.05], dtype=torch.float64)
     a = stx.toeplitz(column, stx.positive_definite)
     rhs = torch.arange(1.0, 6, dtype=column.dtype)
-    saved = stx.factor(a, serve=(stx.solve, stx.logdet), rules=SCHUR_RULES, limits=LIMITS)
+    saved = stx.factor(a, for_queries=(stx.solve, stx.logdet), rules=SCHUR_RULES, limits=LIMITS)
     assert isinstance(saved.factorization, ToeplitzLevinson)
     solved, determinant = _compute((stx.solve(a, rhs), stx.logdet(a)), rules=SCHUR_RULES)
     matrix = torch.from_numpy(_toeplitz_matrix(column.numpy()))
@@ -429,7 +429,7 @@ def _example(kind):
     lam = np.array([0.2 + 0.1j, -0.3, 0.4])
     b, c, d, size = np.array([0.5, 0.2, -0.1]), np.array([0.3, -0.4j, 0.6]), 1.2, 5
     output = {"c_tilde": c * (1 - lam**size)} if kind == "lti_resolvent" else {"c": c}
-    operator = lti_ssm(stx.diag(lam), b, length=size, d=d, **output)
+    operator = lti_state_space(stx.diag(lam), b, length=size, d=d, **output)
     column = np.array([np.sum(c * lam**power * b) for power in range(size)])
     column[0] += d
     row, col = np.indices((size, size))
@@ -452,10 +452,10 @@ def test_direct_builders_solve_and_logdet_against_numpy(kind, orientation):
         rhs = np.arange(1.0, 2 * len(matrix) + 1).reshape(len(matrix), 2) + 0.1j
         np.testing.assert_allclose(operator.matvec(rhs), matrix @ rhs, rtol=2e-12, atol=2e-12)
         queries = stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)
-        rules = stx.rules.default_rules
+        rules = stx.default_rules
         if kind == "lti_scan":
             rules = rules.without("query_lti_toeplitz")
-        plan = stx.plan(queries, limits=stx.Limits(form=0), rules=rules)
+        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0), rules=rules)
         names = {rule.name for rule in plan.rules_used}
         expected_rule = {
             "cauchy": "gko_lu",
@@ -464,7 +464,7 @@ def test_direct_builders_solve_and_logdet_against_numpy(kind, orientation):
             "lti_resolvent": "lti_diagonal_to_toeplitz",
         }[kind]
         assert expected_rule in names
-        solved, determinant, magnitude = plan(queries, return_result=True)
+        solved, determinant, magnitude = plan.results(queries)
         assert np.all(solved.ok) and determinant.ok and magnitude.ok
         np.testing.assert_allclose(solved.value, np.linalg.solve(matrix, rhs), rtol=2e-12)
         np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-12)

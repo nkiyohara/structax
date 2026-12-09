@@ -9,15 +9,17 @@ from typing import Any, Literal
 import numpy as np
 
 from .. import kernels
+from .._domain import domain_function
+from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import Structured, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator, inv
-from ..operators.positive_scalars import positive
-from ..queries import Query, apply, quad, working_precision
+from ..operators.positive_scalars import positive_scalar
+from ..queries import Query, apply, quadratic_form, working_precision
 from ..result import Result, Status
-from ..rules import Rules, default_rules
+from ..rules import Rules
 from ._common import (
     _array,
     _density_result,
@@ -57,13 +59,17 @@ class StudentT(Structured):
     promised positive definite. Densities and draws use the input backend.
     """
 
+    # A model encapsulates its checked parameters across transformations.
+    _result_tree_leaf = True
+
     df: Any
     loc: Any
     operator: Operator
     form: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
     limits: Limits = static(kw_only=True, default=Limits())
     rules: Rules | None = static(kw_only=True, default=None, repr=False)
-    check: bool = static(kw_only=True, default=True)
+    errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
+    verify_residuals: bool = static(kw_only=True, default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int | None = static(kw_only=True, default=None)
 
@@ -105,7 +111,8 @@ class StudentT(Structured):
         *,
         loc=None,
         limits: Limits = Limits(),
-        check=True,
+        errors="nan",
+        verify_residuals=True,
         working_dtype=None,
         method=None,
         event_axis=None,
@@ -119,7 +126,8 @@ class StudentT(Structured):
             loc,
             scale,
             limits=limits,
-            check=check,
+            errors=errors,
+            verify_residuals=verify_residuals,
             method=method,
             event_axis=event_axis,
             rules=rules,
@@ -133,7 +141,8 @@ class StudentT(Structured):
         *,
         loc=None,
         limits: Limits = Limits(),
-        check=True,
+        errors="nan",
+        verify_residuals=True,
         working_dtype=None,
         method=None,
         event_axis=None,
@@ -148,7 +157,8 @@ class StudentT(Structured):
             inverse_scale,
             form="inverse_scale",
             limits=limits,
-            check=check,
+            errors=errors,
+            verify_residuals=verify_residuals,
             method=method,
             event_axis=event_axis,
             rules=rules,
@@ -162,7 +172,8 @@ class StudentT(Structured):
             form,
             self.limits,
             rules=self.rules,
-            check=self.check,
+            errors=self.errors,
+            verify_residuals=self.verify_residuals,
             method=self.method,
             event_axis=self.event_axis,
         )
@@ -172,22 +183,24 @@ class StudentT(Structured):
         status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
         return kernels.where(valid, self.df, minimum + 1), status
 
-    def factor(self, *, serve=None, rules: Rules | None = None, limits=None) -> "StudentT":
+    def factor(self, *, for_queries=None, rules: Rules | None = None, limits=None) -> "StudentT":
         """Retain factors of the supplied operator for later queries."""
-        saved = self._gaussian().factor(serve=serve, rules=rules, limits=limits)
+        saved = self._gaussian().factor(for_queries=for_queries, rules=rules, limits=limits)
         return replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
 
-    def mean(self, *, return_result: bool = False) -> Any:
+    @domain_function
+    def mean(self) -> Any:
         """Return the mean, which exists when `df > 1`."""
-        answer = self._gaussian().mean(return_result=True)
+        answer = self._gaussian().mean.results()
         _, status = self._degrees(1)
         value = kernels.astype(answer.value, dtype=working_precision(self.operator, answer.value))
         answer = _result(value, answer, status=status)
-        return answer if return_result else answer.value
+        return answer
 
-    def variance(self, *, key=None, return_result: bool = False) -> Any:
+    @domain_function
+    def variance(self, *, key=None) -> Any:
         """Return the marginal variances, which exist when `df > 2`."""
-        answer = self._gaussian().variance(key=key, return_result=True)
+        answer = self._gaussian().variance.results(key=key)
         df, status = self._degrees(2)
         scale = df / (df - 2)
         result = _result(scale * answer.value, answer, status=status)
@@ -199,13 +212,14 @@ class StudentT(Structured):
                 standard_error=error if _unmeasured(error) else scale * error,
             ),
         )
-        return answer if return_result else answer.value
+        return answer
 
-    def log_prob_queries(self, x, *, event_axis=None, key=None) -> tuple[Query, ...]:
+    def log_prob_terms(self, x, *, event_axis=None, key=None) -> tuple[Query, ...]:
         """Build the centered quadratic and log determinant queries."""
-        return self._gaussian().log_prob_queries(x, event_axis=event_axis, key=key)
+        return self._gaussian().log_prob_terms(x, event_axis=event_axis, key=key)
 
-    def log_prob(self, x, *, event_axis=None, key=None, return_result: bool = False) -> Any:
+    @domain_function
+    def log_prob(self, x, *, event_axis=None, key=None) -> Any:
         """Return the multivariate Student-t log density of each event."""
         quadratic, magnitude, parts, batch = self._gaussian()._density_terms(x, event_axis, key=key)
         df, status = self._degrees()
@@ -215,15 +229,16 @@ class StudentT(Structured):
         value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
         value = value - ((df + n) / 2) * _special("log1p", quadratic / df)
         answer = _density_result(value, parts, batch, 0.5, status=status)
-        return answer if return_result else answer.value
+        return answer
 
-    def sample(self, key, *, count: int | None = None, return_result: bool = False) -> Any:
+    @domain_function
+    def sample(self, key, *, num_samples: int | None = None) -> Any:
         """Draw independent normal/gamma mixtures on the selected backend."""
         gaussian = self._gaussian()
         like = gaussian._parameter_result().value
         key = _key(key, like)
         normal, mixing = kernels.split_key(key, count=2)
-        loc, draw, parts = gaussian._sample(normal, count, None)
+        loc, draw, parts = gaussian._sample(normal, num_samples, None)
         df, status = self._degrees()
         df = kernels.astype(df, dtype=canonical_dtype(draw.value))
         shape = draw.value.shape[1:]
@@ -243,15 +258,15 @@ class StudentT(Structured):
 
             chi_square = 2 * random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
         scaled = _result(draw.value / kernels.sqrt(chi_square / df), draw, status=status)
-        answer = gaussian._sample_result(loc, scaled, parts, count, status)
-        return answer if return_result else answer.value
+        answer = gaussian._sample_result(loc, scaled, parts, num_samples, status)
+        return answer
 
     def marginal(self, indices) -> "StudentT":
         """Exact coordinate marginal, with unchanged degrees of freedom."""
         selected = self._gaussian().marginal(indices)
         return replace(self, operator=selected.operator, loc=selected._parameter, form="scale")
 
-    def condition_on(self, indices, values) -> "StudentT":
+    def condition_on_coordinates(self, indices, values) -> "StudentT":
         """The conditional law of the other coordinates given ``x[indices] = values``.
 
         The result is again Student-t, with ν + |B| degrees of freedom for |B|
@@ -284,13 +299,13 @@ class StudentT(Structured):
         loc_a, loc_b = gaussian._compute((apply(A, location.value), apply(B, location.value)))
         residual = _vector(values, len(observed)) - loc_b.value
         correction, delta = gaussian._compute(
-            (apply(ab @ inv(bb), residual), quad(inv(bb), residual))
+            (apply(ab @ inv(bb), residual), quadratic_form(inv(bb), residual))
         )
         df, status = self._degrees()
         updated_loc = _result(
             loc_a.value + correction.value, location, loc_a, loc_b, correction, delta, status=status
         )
-        multiplier = positive((df + kernels.real(delta.value)) / (df + len(observed)))
+        multiplier = positive_scalar((df + kernels.real(delta.value)) / (df + len(observed)))
         schur = _positive_operator(aa - ab @ inv(bb) @ ab.H)
         # Keep invalid df in the resulting law so all subsequent queries inherit it.
         updated_df = kernels.where(status == Status.OK, df + len(observed), self.df)

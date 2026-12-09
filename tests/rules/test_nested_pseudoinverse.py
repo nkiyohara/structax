@@ -73,8 +73,8 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
             "solve": lambda: stx.solve(operator, b),
             "trace": lambda: stx.trace(operator),
             "diagonal": lambda: stx.diagonal(operator, 1),
-            "quad": lambda: stx.quad(operator, b),
-            "matrix": lambda: stx.matrix(operator),
+            "quad": lambda: stx.quadratic_form(operator, b),
+            "matrix": lambda: stx.dense_entries(operator),
         }[kind]()
         return stx.compute(query)
 
@@ -137,7 +137,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
 def test_nested_rank_jump_masks_both_directions(constructor):
     def evaluate(x):
         operator = constructor(stx.diag(x), rank=1) + stx.identity(2)
-        return stx.compute(operator @ jnp.ones(2), return_result=True)
+        return stx.results(operator @ jnp.ones(2))
 
     good = jnp.array([2.0, 0.0])
     bad = jnp.array([2.0, 0.1])
@@ -188,18 +188,18 @@ def test_mixed_nested_spectral_operators(kind):
     def evaluate(x, y):
         operator = stx.dense(x @ y)
         if kind == "function_pinv":
-            query = stx.exp(stx.pinv(operator, rank=2)) @ b
+            query = stx.expm(stx.pinv(operator, rank=2)) @ b
         elif kind == "pinv_function":
-            query = stx.pinv(stx.exp(operator)) @ b
+            query = stx.pinv(stx.expm(operator)) @ b
         elif kind == "null_pinv":
             query = stx.null_space(stx.pinv(operator, rank=2), rank=2) @ b
         elif kind == "pinv_null":
             query = stx.pinv(stx.null_space(operator, rank=2), rank=1) @ b
         else:
-            query = stx.lstsq(stx.exp(operator), b)
+            query = stx.lstsq(stx.expm(operator), b)
         # Matrix functions have no independent residual action for LeastSquares.
         # Its explicit unchecked mode retains the factor and derivative guards.
-        return stx.compute(query, check=kind != "lstsq_function")
+        return stx.compute(query, verify_residuals=kind != "lstsq_function")
 
     actual = jax.jit(lambda x, y: jax.jvp(evaluate, (x, y), (dl, dr))[1])(left, right)
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=2e-11)

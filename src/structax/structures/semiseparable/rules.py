@@ -26,14 +26,14 @@ from ...operators.capabilities import is_directly_solvable
 from ...properties import hermitian, positive_definite
 from ...queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     LogAbsDet,
     LogDet,
     Query,
     SLogDet,
     Trace,
+    dense_entries,
     logabsdet,
-    matrix,
     slogdet,
 )
 from ...rules import shapes
@@ -253,7 +253,7 @@ def cholesky_semiseparable(a: Semiseparable) -> Operator:
     ),
     proof="Structax.Semiseparable.diagonal",
 )
-def diagonal_semiseparable(query: Diag) -> Array:
+def diagonal_semiseparable(query: DiagonalEntries) -> Array:
     """The main diagonal is stored directly."""
     return _cast(_diagonal(query.operator), query.operator.dtype)
 
@@ -291,9 +291,9 @@ def logdet_semiseparable_triangular(a: SemiseparableTriangular) -> Array:
     proof="Structax.Semiseparable.inverse_diagonal",
     reference=_CELERITE,
 )
-def diagonal_inv_semiseparable(query: Diag) -> Array:
+def diagonal_inv_semiseparable(query: DiagonalEntries) -> Array:
     """Accumulate the squared norms of columns of L⁻¹ with a backward state Gramian."""
-    return inverse_diagonal(query.operator.factors[1].operand, query.result(frozenset())[1])
+    return inverse_diagonal(query.operator.factors[1].operand, query.output_spec(frozenset())[1])
 
 
 @rewrite(choices=_fusion_choices, proof="Structax.Semiseparable.add_banded")
@@ -513,7 +513,7 @@ def slogdet_semiseparable_general(a: Semiseparable, forms: Any) -> tuple[Array, 
     forms=_qr_request,
     proof="Structax.SemiseparableMIMO.inverse_diagonal",
 )
-def diagonal_inv_semiseparable_general(query: Diag, forms: Any) -> Array:
+def diagonal_inv_semiseparable_general(query: DiagonalEntries, forms: Any) -> Array:
     """Stream coordinate solves through one shared orthogonal factorization."""
     a = query.operator.operand
     dtype, n = working_dtype(a.dtype), a.shape[0]
@@ -666,7 +666,7 @@ def _planned_action(op, x):
 
 
 def _planned_matrix(op):
-    return ask(matrix(op))
+    return ask(dense_entries(op))
 
 
 @reduction(Apply, batchable=True, proof="Structax.SemiseparableMIMO.affine_prefix")
@@ -710,7 +710,7 @@ def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
     ),
     proof="Structax.SemiseparableMIMO.block_diagonal",
 )
-def diagonal_block_semiseparable(query: Diag) -> Array:
+def diagonal_block_semiseparable(query: DiagonalEntries) -> Array:
     """Flatten the scalar diagonals of the diagonal blocks in time order."""
     a = query.operator
     d = _oriented_entries(a, block_diagonal(a, a.dtype, _planned_matrix))
@@ -727,7 +727,7 @@ def diagonal_block_semiseparable(query: Diag) -> Array:
     ),
     proof="Structax.SemiseparableMIMO.block_inverse_diagonal",
 )
-def diagonal_inv_block_semiseparable(query: Diag) -> Array:
+def diagonal_inv_block_semiseparable(query: DiagonalEntries) -> Array:
     """Only inverses of diagonal blocks contribute to the main inverse diagonal."""
     from ...ir import require
     from ...kernels.semisep_mimo import mimo_block_solve

@@ -10,11 +10,11 @@ from structax.properties import implied
 from structax.structures.sketch import SparseSketch
 from structax.structures.wavelet import Wavelet
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 
 def _compute(query):
-    answer = stx.compute(query, limits=NO_FORM, return_result=True)
+    answer = stx.results(query, limits=NO_FORM)
     assert answer.ok.all()
     return answer.value
 
@@ -61,7 +61,7 @@ def _sketch_matrix(operator):
     buckets = to_host_array(operator.buckets)
     signs = to_host_array(operator.signs)
     matrix = np.zeros((rows, cols))
-    matrix[buckets, np.arange(cols)[:, None]] = signs / np.sqrt(operator.sparsity)
+    matrix[buckets, np.arange(cols)[:, None]] = signs / np.sqrt(operator.num_nonzeros_per_column)
     return matrix
 
 
@@ -96,8 +96,8 @@ def test_wavelet_diagonal_sandwich(backend):
     b = backend.array(x)
     for query, transform in (
         (stx.solve(a, b), np.reciprocal),
-        (stx.apply(stx.sqrt(a), b), np.sqrt),
-        (stx.apply(stx.exp(a), b), np.exp),
+        (stx.apply(stx.sqrtm(a), b), np.sqrt),
+        (stx.apply(stx.expm(a), b), np.exp),
     ):
         expected = basis @ (transform(eigenvalues) * (basis.T @ x))
         np.testing.assert_allclose(to_host_array(_compute(query)), expected, atol=4e-14)
@@ -105,7 +105,7 @@ def test_wavelet_diagonal_sandwich(backend):
     key = backend.key(15)
     draws = kernels.normal(key, shape=(16, 3), dtype=np.float64)
     expected = basis @ (np.sqrt(eigenvalues)[:, None] * to_host_array(draws))
-    np.testing.assert_allclose(to_host_array(_compute(stx.sample(a, key, count=3))), expected)
+    np.testing.assert_allclose(to_host_array(_compute(stx.sample(a, key, num_samples=3))), expected)
 
 
 def test_separable_wavelet(backend):
@@ -141,9 +141,13 @@ def test_wavelet_levels_and_dtype(backend):
 @pytest.mark.parametrize("sparsity", [1, 2, 4])
 def test_sparse_sketch_columns_actions_and_adjoint(backend, sparsity):
     key = backend.key(9)
-    s = stx.sparse_sketch((7, 19), key=key, sparsity=sparsity, dtype=np.float64)
-    replay = stx.sparse_sketch((7, 19), key=key, sparsity=sparsity)
-    other = stx.sparse_sketch((7, 19), key=backend.key(10), sparsity=sparsity)
+    s = stx.randomized.sparse_sketch(
+        (7, 19), key=key, num_nonzeros_per_column=sparsity, dtype=np.float64
+    )
+    replay = stx.randomized.sparse_sketch((7, 19), key=key, num_nonzeros_per_column=sparsity)
+    other = stx.randomized.sparse_sketch(
+        (7, 19), key=backend.key(10), num_nonzeros_per_column=sparsity
+    )
     assert isinstance(s, SparseSketch)
     matrix = _sketch_matrix(s)
     np.testing.assert_array_equal(matrix, _sketch_matrix(replay))
@@ -166,7 +170,9 @@ def test_sparse_sketch_norm_preservation(sparsity):
         x = np.random.default_rng(18).normal(size=512)
         squared_norms = []
         for seed in range(32):
-            s = stx.sparse_sketch((128, len(x)), key=seed, sparsity=sparsity)
+            s = stx.randomized.sparse_sketch(
+                (128, len(x)), key=seed, num_nonzeros_per_column=sparsity
+            )
             sx = s.matvec(x)
             squared_norms.append(np.vdot(sx, sx) / np.vdot(x, x))
         np.testing.assert_allclose(np.mean(squared_norms), 1, atol=0.06)
@@ -174,19 +180,21 @@ def test_sparse_sketch_norm_preservation(sparsity):
 
 
 def test_sparse_sketch_key_and_empty_columns(backend):
-    s = stx.sparse_sketch((4, 0), key=backend.key(3), sparsity=4)
+    s = stx.randomized.sparse_sketch((4, 0), key=backend.key(3), num_nonzeros_per_column=4)
     np.testing.assert_array_equal(to_host_array(_apply(s, backend.array(np.empty(0)))), np.zeros(4))
     assert _apply(s.H, backend.array(np.zeros(4))).shape == (0,)
     for rows, cols, sparsity in [(0, 2, 1), (4, -1, 1), (4, 2, 0), (4, 2, 5)]:
         with pytest.raises(ValueError):
-            stx.sparse_sketch((rows, cols), key=backend.key(3), sparsity=sparsity)
+            stx.randomized.sparse_sketch(
+                (rows, cols), key=backend.key(3), num_nonzeros_per_column=sparsity
+            )
     with pytest.raises(TypeError, match="key|seed"):
-        stx.sparse_sketch((4, 2), key=None)
+        stx.randomized.sparse_sketch((4, 2), key=None)
 
 
 def test_sparse_sketch_composite_queries(backend):
     rng = np.random.default_rng(12)
-    s = stx.sparse_sketch((7, 13), key=backend.key(6), sparsity=2)
+    s = stx.randomized.sparse_sketch((7, 13), key=backend.key(6), num_nonzeros_per_column=2)
     matrix = _sketch_matrix(s)
     a = rng.normal(size=(13, 13))
     operator = stx.dense(backend.array(a))
@@ -199,7 +207,7 @@ def test_sparse_sketch_composite_queries(backend):
     rows, cols = np.array([0, 2, 1, 2]), np.array([1, 2, 3, 2])
     for query, reference in (
         (stx.trace(composite), np.trace(expected)),
-        (stx.quad(composite, backend.array(x)), x @ expected @ x),
+        (stx.quadratic_form(composite, backend.array(x)), x @ expected @ x),
         (stx.entries(composite, backend.array(rows), backend.array(cols)), expected[rows, cols]),
         (stx.entries(s.H, backend.array(rows), backend.array(cols)), matrix.T[rows, cols]),
     ):
@@ -209,14 +217,14 @@ def test_sparse_sketch_composite_queries(backend):
 def test_sparse_sketch_randomized_svd(backend):
     rng = np.random.default_rng(23)
     a = rng.normal(size=(13, 3)) @ rng.normal(size=(3, 11))
-    s = stx.sparse_sketch((7, 13), key=backend.key(17), sparsity=4)
+    s = stx.randomized.sparse_sketch((7, 13), key=backend.key(17), num_nonzeros_per_column=4)
     matrix = _sketch_matrix(s)
     compressed = s @ stx.dense(backend.array(a))
     key = backend.key(18)
     expected = np.linalg.svd(matrix @ a, compute_uv=False)[:3]
     q = stx.svdvals(compressed, k=3, method=stx.RandomizedSVD(oversampling=2), key=key)
     np.testing.assert_allclose(to_host_array(_compute(q)), expected, rtol=2e-13)
-    approx = stx.randomized_svd_operator(compressed, 3, key=key, oversampling=2)
+    approx = stx.randomized.randomized_svd_operator(compressed, 3, key=key, oversampling=2)
     x = rng.normal(size=11)
     np.testing.assert_allclose(to_host_array(_apply(approx, backend.array(x))), matrix @ a @ x)
 
@@ -228,7 +236,9 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
         matrix = _wavelet_matrix(16, "db2", 2)
     else:
         sparsity = {"countsketch": 1, "osnap2": 2, "osnap4": 4}[kind]
-        operator = stx.sparse_sketch((7, 16), key=backend.key(8), sparsity=sparsity)
+        operator = stx.randomized.sparse_sketch(
+            (7, 16), key=backend.key(8), num_nonzeros_per_column=sparsity
+        )
         matrix = _sketch_matrix(operator)
 
     def action(op, x):
@@ -265,7 +275,7 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
 
 
 def test_sparse_sketch_composite_derivatives(backend):
-    s = stx.sparse_sketch((7, 12), key=backend.key(4), sparsity=4)
+    s = stx.randomized.sparse_sketch((7, 12), key=backend.key(4), num_nonzeros_per_column=4)
     matrix = _sketch_matrix(s)
     rng = np.random.default_rng(14)
     x, y = rng.normal(size=(2, 7))
@@ -301,10 +311,10 @@ def test_sparse_sketch_composite_derivatives(backend):
 def test_haar_pair_and_transform_determinants(backend):
     pair = stx.wavelet(n=2, levels=1)
     np.testing.assert_allclose(to_host_array(stx.to_dense(pair)), _wavelet_matrix(2, "haar", 1))
-    for op in (pair, stx.wavelet(4), stx.cosine(5)):
+    for op in (pair, stx.wavelet(4), stx.dct(5)):
         phase, magnitude = stx.compute(
-            stx.slogdet(op), limits=stx.Limits(form=25), return_result=True
-        ).unwrap()
+            stx.slogdet(op), limits=stx.Limits(max_dense_entries=25), errors="raise"
+        )
         sign, _ = np.linalg.slogdet(to_host_array(stx.to_dense(op)))
         np.testing.assert_allclose(to_host_array(phase), sign)
         np.testing.assert_allclose(to_host_array(magnitude), 0, atol=1e-6)
@@ -313,7 +323,5 @@ def test_haar_pair_and_transform_determinants(backend):
 def test_batched_axis_permutation(backend):
     values = np.arange(8.0).reshape(2, 4)
     op = stx.axis_permutation((2, 2), (1, 0))
-    result = stx.compute(
-        stx.batch(lambda x: stx.apply(op, x), backend.array(values)), return_result=True
-    )
+    result = stx.results(stx.batch(lambda x: stx.apply(op, x), backend.array(values)))
     np.testing.assert_array_equal(to_host_array(result.unwrap()), values[:, [0, 2, 1, 3]])

@@ -102,12 +102,12 @@ def tune_plan(
     arrays,
     rules,
     limits,
-    check,
+    verify_residuals,
     *,
     tune_candidates,
     tune_repeats,
     make_runner,
-    calibrate_target,
+    calibrate_hardware,
 ):
     """Measure feasible plans, using API-supplied compilation and calibration."""
     tune_candidates = validate_count("tune_candidates", tune_candidates)
@@ -115,7 +115,9 @@ def tune_plan(
     require_concrete(arrays)
     start = perf_counter()
     # Prove there is a feasible static plan before doing any calibration work.
-    base = make_runner(structure, rules, limits, check, by_name(structure.backend).default_dtype)
+    base = make_runner(
+        structure, rules, limits, verify_residuals, by_name(structure.backend).default_dtype
+    )
     numeric = next(
         (a for a in arrays if canonical_dtype(a) != "key" and canonical_dtype(a).kind in "fc"),
         None,
@@ -123,15 +125,15 @@ def tune_plan(
     device = array_device(numeric) if numeric is not None else None
     dtype = canonical_dtype(numeric) if numeric is not None else base.backend.default_dtype
     target = (
-        limits.target
-        if limits.target is not None
-        else calibrate_target(
+        limits.cost_model
+        if limits.cost_model is not None
+        else calibrate_hardware(
             backend=structure.backend, device=device, dtype=dtype, size=64, repeats=tune_repeats
         )
     )
-    if limits.target is None:
-        limits = replace(limits, target=target)
-        base = make_runner(structure, rules, limits, check, base.backend.default_dtype)
+    if limits.cost_model is None:
+        limits = replace(limits, cost_model=target)
+        base = make_runner(structure, rules, limits, verify_residuals, base.backend.default_dtype)
     inputs = strong_arrays(arrays, base.backend, structure)
     timings, best, best_time = [], None, float("inf")
     policies = feasible_candidates(base._assembled.graph)

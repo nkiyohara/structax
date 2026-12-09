@@ -28,11 +28,11 @@ from ...operators import (
 from ...properties import assume, positive_definite
 from ...queries import (
     Apply,
-    Diag,
+    DenseEntries,
+    DiagonalEntries,
     LeastSquares,
     LogAbsDet,
     LogDet,
-    Matrix,
     Query,
     SLogDet,
     Trace,
@@ -203,7 +203,7 @@ def slogdet_structured_block_bidiagonal(a: BlockBidiagonal) -> tuple[Array, Arra
 def logdet_structured_block_bidiagonal(a: BlockBidiagonal) -> Array:
     """Positive definite block triangles have positive definite diagonal blocks."""
     diagonal, _, _ = a._operators()
-    dtype = logdet(a).result(properties_of(a))[1]
+    dtype = logdet(a).output_spec(properties_of(a))[1]
     return sum(
         as_original(ask(logdet(assume(part, positive_definite))), dtype) for part in diagonal
     )
@@ -254,7 +254,7 @@ def _inverse_factor_request(a):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _is_block_tridiagonal_inverse(a),
     forms=_inverse_factor_request,
     proof="Structax.BlockBanded.selected_inverse",
@@ -269,7 +269,9 @@ def diagonal_inv_block_tridiagonal(a: Inverse, forms: Any, offset: int) -> Array
         isinstance(part, BlockBidiagonal) for part in form.factors[-2:]
     ):
         raise Unsupported("the block selected inverse needs block bidiagonal factors")
-    return as_original(_selected_diagonal(form), Diag(operator=a).result(properties_of(a))[1])
+    return as_original(
+        _selected_diagonal(form), DiagonalEntries(operator=a).output_spec(properties_of(a))[1]
+    )
 
 
 @reduction(
@@ -323,7 +325,7 @@ def logdet_block_cyclic(a: BlockBanded) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: (
         isinstance(a.operand, BlockBanded)
         and a.operand.blocks[0] == a.operand.blocks[1] > 0
@@ -418,7 +420,7 @@ def _selected_inverse_slice(a):
 
 
 @reduction(
-    Matrix,
+    DenseEntries,
     where=_selected_inverse_slice,
     proof="Structax.BandedSpectral.block_cyclic_selected",
     reference=_SELECTED,
@@ -570,7 +572,7 @@ def solvable_banded_qr(a: Banded | BlockBanded, forms: Any) -> Operator:
 )
 def slogdet_banded_q(a: BandedQ) -> tuple[Array, Array]:
     """Each plane rotation has determinant one."""
-    (_, phase), (_, magnitude) = slogdet(a).result(frozenset())
+    (_, phase), (_, magnitude) = slogdet(a).output_spec(frozenset())
     valid = require(k.all(k.isfinite(a.rotations)))
     return (
         guard(k.ones((), dtype=phase, like=a.rotations), valid),
@@ -604,7 +606,7 @@ def projected_inverse_qr(a: Sum) -> Operator:
     return algorithms.projected_inverse_qr(a)
 
 
-@reduction(Diag, proof="Structax.BlockBanded.bidiagonal_diagonal")
+@reduction(DiagonalEntries, proof="Structax.BlockBanded.bidiagonal_diagonal")
 def diagonal_block_bidiagonal(a: BlockBidiagonal, offset: int) -> Array:
     """The main diagonal of a block triangle concatenates its block diagonals."""
     if offset:
@@ -625,7 +627,7 @@ def trace_block_bidiagonal(a: BlockBidiagonal) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: isinstance(a.operand, BlockBidiagonal),
     proof="Structax.BlockBanded.bidiagonal_inverse_diagonal",
 )

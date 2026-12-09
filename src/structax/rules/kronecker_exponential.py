@@ -8,17 +8,9 @@ from ..functions.matrix_functions import matrix_function_pullback, matrix_functi
 from ..functions.matrix_functions import rules as matrix_function_rules
 from ..ir import guard, hold, require
 from ..kernels.kron_multi import kron_axis_exponential
-from ..operators import (
-    Applied,
-    Inverse,
-    Kronecker,
-    Sum,
-    dense,
-    exp,
-    kron,
-)
+from ..operators import Applied, Inverse, Kronecker, MatrixFunction, Sum, dense, kron
 from ..planner.internal_queries import ResidualAction
-from ..queries import Apply, Diag, Query, Trace, apply, working_precision
+from ..queries import Apply, DiagonalEntries, Query, Trace, apply, working_precision
 from . import shapes
 from .core import (
     Pullback,
@@ -59,7 +51,7 @@ def _axis_exp(axis, weight, form, name):
     )
 
     basis, core = _triangular_schur.parts(form)
-    f = exp(_weighted_axis(axis, weight))
+    f = MatrixFunction("exp")(_weighted_axis(axis, weight))
     t, reverse = _upper_core(core)
     t = weight * t
     labels = cluster_labels(f.function, kernels.diagonal(t))
@@ -137,7 +129,7 @@ def _exponential_query(query):
     a = query.operator
     if isinstance(a, Inverse):
         return isinstance(query, Apply) and _independent_exponential(a.operand)
-    return isinstance(query, (Diag, Trace)) and _independent_exponential(a)
+    return isinstance(query, (DiagonalEntries, Trace)) and _independent_exponential(a)
 
 
 @reduction(
@@ -218,7 +210,7 @@ def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
 def _entry_variation(query, operator, held):
     _, linear = _exponential_linearization(query.operator, held)
     row, column, length = (
-        query.span() if isinstance(query, Diag) else (0, 0, query.operator.shape[0])
+        query.span() if isinstance(query, DiagonalEntries) else (0, 0, query.operator.shape[0])
     )
 
     def entry(i):
@@ -231,14 +223,14 @@ def _entry_variation(query, operator, held):
 
 def _entry_tangent(query, value, d, *, held):
     """Contract the tensor exponential product rule with the requested entries."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return kernels.zeros(value.shape, dtype=value.dtype, like=value)
     return d(lambda q: as_original(_entry_variation(query, q.operator, held), value.dtype))
 
 
 def _entry_pullback(query, value, cotangent, *, held):
     """Transpose the tensor exponential product rule for a trace or diagonal."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
 
     def scalar(operator):
@@ -249,7 +241,7 @@ def _entry_pullback(query, value, cotangent, *, held):
 
 
 def _entry_differentials():
-    for query, name in ((Trace, "trace"), (Diag, "diagonal")):
+    for query, name in ((Trace, "trace"), (DiagonalEntries, "diagonal")):
         for suffix, decorator, body in (
             ("tangent", tangent, _entry_tangent),
             ("pullback", derivative, _entry_pullback),

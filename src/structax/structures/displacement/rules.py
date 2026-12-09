@@ -4,8 +4,8 @@ from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...ir import ask, guard, require, verify_promise
 from ...operators import (
+    DFT,
     Array,
-    Fourier,
     Inverse,
     Operator,
     Toeplitz,
@@ -13,7 +13,7 @@ from ...operators import (
     diag,
 )
 from ...properties import assume, hermitian, positive_definite
-from ...queries import Apply, Diag, SLogDet, Trace, diagonal, slogdet, working_precision
+from ...queries import Apply, DiagonalEntries, SLogDet, Trace, diagonal, slogdet, working_precision
 from ...rules import shapes
 from ...rules.core import factorization, reduction, rewrite
 from .algorithms import (
@@ -33,7 +33,7 @@ _DISPLACEMENT = "T. Kailath, S.-Y. Kung and M. Morf, J. Math. Anal. Appl. 68 (19
 _GKO = "I. Gohberg, T. Kailath and V. Olshevsky, Math. Comp. 64 (1995), 1557–1576"
 
 
-@reduction(Diag, proof="Structax.Displacement.cauchy_diagonal", reference=_DISPLACEMENT)
+@reduction(DiagonalEntries, proof="Structax.Displacement.cauchy_diagonal", reference=_DISPLACEMENT)
 def diagonal_cauchy_like(a: CauchyLike, offset: int) -> Array:
     """Evaluate the displacement formula at the requested pairs of nodes."""
     i, j, count = diagonal(a, offset).span()
@@ -58,20 +58,20 @@ def trace_cauchy_like(a: CauchyLike) -> Array:
     reference=_GKO,
 )
 def heinig_toeplitz(a: Toeplitz):
-    """Express a Toeplitz matrix using the Fourier transform of its displacement."""
+    """Express a Toeplitz matrix using the DFT transform of its displacement."""
     cauchy, phase = _toeplitz_cauchy_form(a)
     yield assume(_heinig_product(a, cauchy, phase), *a.properties)
 
 
 @reduction(SLogDet, proof="Structax.Displacement.fourier_det")
-def slogdet_fourier(a: Fourier) -> tuple[Array, Array]:
-    """The unitary Fourier determinant is the phase of its Vandermonde product."""
+def slogdet_fourier(a: DFT) -> tuple[Array, Array]:
+    """The unitary DFT determinant is the phase of its Vandermonde product."""
     n = int(a.n)
     phase = (-1j) ** ((n * (n - 1) // 2 + (n - 1) ** 2) % 4) if n else 1
     if a.orientation in _CONJUGATED:
         phase = phase.conjugate()
     phase_type = working_precision(a)
-    _, (_, magnitude_type) = slogdet(a).result(frozenset())
+    _, (_, magnitude_type) = slogdet(a).output_spec(frozenset())
     return k.constant(value=phase, dtype=phase_type), k.constant(value=0, dtype=magnitude_type)
 
 

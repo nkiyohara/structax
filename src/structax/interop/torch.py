@@ -276,7 +276,7 @@ _cached_differential = lru_cache(maxsize=128)(_differential_action)
 
 
 @dataclass(frozen=True)
-class Space:
+class ModuleCoordinates:
     """The selected parameters of a PyTorch module in flat coordinates."""
 
     vector: Tensor
@@ -340,12 +340,12 @@ class Space:
         return self._differential(hessian, f, args)
 
 
-def space(
+def module_coordinates(
     model: nn.Module,
     filter_spec: Callable[[nn.Parameter], bool] | None = None,
     *,
     resource_copies: _ResourceCopies = (),
-) -> Space:
+) -> ModuleCoordinates:
     """Give the selected parameters flat coordinates. The filter defaults to `p.requires_grad`.
 
     Jacobians and Hessians use the module configuration captured here.
@@ -370,7 +370,7 @@ def space(
         example = next(iter(frozen.values()), None)
         dtype = example.dtype if _inexact(example) else torch.get_default_dtype()
         vector = torch.empty(0, dtype=dtype, device=getattr(example, "device", None))
-    return Space._create(
+    return ModuleCoordinates._create(
         vector,
         _ModuleSnapshot.of(model, state.values(), resource_copies),
         tuple(parameters),
@@ -498,4 +498,4 @@ def from_torch_sparse(
     return sparse(values, rows, cols, tensor.shape, *properties)
 
 
-__all__ = ["Space", "from_torch_sparse", "linear", "space"]
+__all__ = ["ModuleCoordinates", "module_coordinates", "linear", "from_torch_sparse"]

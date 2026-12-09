@@ -40,14 +40,13 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             diagonal = torch.diag(0.3 * x**2) if backend == "torch" else jnp.diag(0.3 * x**2)
             return stx.dense(matrix + diagonal)
 
-        return find_root(
+        return find_root.results(
             lambda x, p: matrix @ x + 0.1 * x**3 - p,
             initial,
             p,
             jacobian=jacobian,
-            limits=stx.Limits(form=4),
+            limits=stx.Limits(max_dense_entries=4),
             atol=1e-12,
-            return_result=True,
         )
 
     if backend == "jax":
@@ -60,7 +59,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
         value.block_until_ready()
         jax.effects_barrier()
         forward_count = len(factorizations)
-        with stx.inspect() as report:
+        with stx.record_plans() as report:
             first = pullback(jnp.ones(2))[0]
             second = pullback(jnp.array([2.0, -1.0]))[0]
         jax.block_until_ready((first, second))
@@ -84,7 +83,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             answer = solve(rhs)
             iterations = answer.diagnostics.iterations
             forward_count = len(factorizations)
-            with stx.inspect() as report:
+            with stx.record_plans() as report:
                 first = torch.autograd.grad(
                     answer.value, rhs, torch.ones_like(rhs), retain_graph=True
                 )[0]
@@ -172,14 +171,13 @@ def test_derivative_failure_preserves_primal_status(backend):
     p, unused = array([1.0, 2.0, 4.0]), array(3.0)
 
     def solve(p, unused):
-        return find_root(
+        return find_root.results(
             lambda x, p, unused: diagonal * x - p,
             array([1.0, 1.0, 1.0]),
             p,
             unused,
             derivative_method=stx.GMRES(max_iterations=1, restart=1, preconditioner=None),
             derivative_rtol=1e-14,
-            return_result=True,
         )
 
     if backend == "jax":
@@ -234,7 +232,7 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
             p,
             linear_method=forward_method,
             derivative_method="direct",
-            limits=stx.Limits(form=4),
+            limits=stx.Limits(max_dense_entries=4),
             atol=1e-12,
         )
 

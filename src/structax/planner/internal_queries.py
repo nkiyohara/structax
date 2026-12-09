@@ -14,7 +14,7 @@ class ShiftedSolveBatch(Query):
     shifts: tuple[float, ...] = static()
     methods: tuple[CG, ...] = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         n, count = self.operator.shape[0], len(self.shifts)
         return (
             ((n, count), working_precision(self.operator, self.vector)),

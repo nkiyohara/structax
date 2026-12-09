@@ -34,12 +34,12 @@ from .forwarding import as_original
     forms=lambda a: (shapes.Request(a, shapes.root),),
     proof="Structax.SamplingLsq.sample_from_root",
 )
-def sample_from_root(a: Operator, forms: Any, key: Array, count: int | None) -> Array:
+def sample_from_root(a: Operator, forms: Any, key: Array, num_samples: int | None) -> Array:
     """S z is a draw from N(0, A) when A = S Sᴴ and z is standard normal."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     (root,) = shapes.root.parts(forms[0])
-    shape = (root.shape[1],) if count is None else (root.shape[1], count)
+    shape = (root.shape[1],) if num_samples is None else (root.shape[1], num_samples)
     dtype = working_precision(a)
     draws = kernels.normal(key, shape=shape, dtype=dtype)
     return as_original(ask(apply(root, draws)), dtype)
@@ -50,13 +50,15 @@ def sample_from_root(a: Operator, forms: Any, key: Array, count: int | None) -> 
     forms=lambda a: (shapes.Request(a, shapes.congruence),),
     proof="Structax.Separable.root_congruence",
 )
-def sample_diagonal_congruence(a: Operator, forms: Any, key: Array, count: int | None) -> Array:
+def sample_diagonal_congruence(
+    a: Operator, forms: Any, key: Array, num_samples: int | None
+) -> Array:
     """X √D z samples X D Xᴴ when D is positive diagonal and z is standard normal."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     basis, middle = shapes.congruence.parts(forms[0])
     root = basis @ _diagonal_root(_diagonal_values(middle), a)
-    shape = (root.shape[1],) if count is None else (root.shape[1], count)
+    shape = (root.shape[1],) if num_samples is None else (root.shape[1], num_samples)
     dtype = working_precision(a)
     draw_dtype = working_precision(a, root)
     draws = kernels.normal(key, shape=shape, dtype=draw_dtype)
@@ -76,10 +78,10 @@ def _subsample(middle, key, count, dtype):
     child = working_precision(middle)
     if field in ("c", "complex") and getattr(child, "kind", child) in ("f", "real"):
         real_key, imag_key = kernels.split_key(key, count=2)
-        real = ask(sample(middle, real_key, count=count))
-        imag = ask(sample(middle, imag_key, count=count))
+        real = ask(sample(middle, real_key, num_samples=count))
+        imag = ask(sample(middle, imag_key, num_samples=count))
         return as_original(real + 1j * imag, dtype) / sqrt(2)
-    return as_original(ask(sample(middle, key, count=count)), dtype)
+    return as_original(ask(sample(middle, key, num_samples=count)), dtype)
 
 
 @reduction(
@@ -87,15 +89,15 @@ def _subsample(middle, key, count, dtype):
     where=lambda a: shapes.congruent_product(a) is not None,
     proof="Structax.Closure.sample_congruent",
 )
-def sample_congruent(a: Product, key: Array, count: int | None) -> Array:
+def sample_congruent(a: Product, key: Array, num_samples: int | None) -> Array:
     """X y is a draw from N(0, X M Xᴴ) when y is a draw from N(0, M). X may be
     rectangular, as for a low-rank U Uᴴ, so nothing of side n × n is formed."""
     basis, middle = shapes.congruent_product(a)
-    return ask(apply(basis, _subsample(middle, key, count, working_precision(a))))
+    return ask(apply(basis, _subsample(middle, key, num_samples, working_precision(a))))
 
 
 @reduction(Sample, where=positive_weights, proof="Structax.Closure.sample_sum")
-def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
+def sample_sum(a: Sum, key: Array, num_samples: int | None) -> Array:
     """Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from
     N(0, Aᵢ) and the weights are positive. Each term draws from its own key, split from
     `key` in the order of the terms."""
@@ -107,7 +109,7 @@ def sample_sum(a: Sum, key: Array, count: int | None) -> Array:
         add,
         (
             kernels.sqrt(kernels.real(weight_value(weight, dtype)))
-            * _subsample(term, subkey, count, dtype)
+            * _subsample(term, subkey, num_samples, dtype)
             for weight, term, subkey in zip(a.weights, a.terms, keys, strict=True)
         ),
     )

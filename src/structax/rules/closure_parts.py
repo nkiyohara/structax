@@ -21,7 +21,7 @@ Array = Any
 def determinant_of_part(part, operator):
     """Read a part determinant in the enclosing operator's result dtypes."""
     phase, magnitude = ask(slogdet(part))
-    (_, phase_type), (_, real_type) = slogdet(operator).result(frozenset())
+    (_, phase_type), (_, real_type) = slogdet(operator).output_spec(frozenset())
     return kernels.astype(phase, dtype=phase_type), kernels.astype(magnitude, dtype=real_type)
 
 

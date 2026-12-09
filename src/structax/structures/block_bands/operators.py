@@ -23,7 +23,7 @@ from ...operators import (
     dense,
     diag,
     identity,
-    select,
+    selection,
 )
 from ...operators.capabilities import (
     is_directly_solvable,
@@ -470,7 +470,7 @@ def periodic_block_tridiagonal(
             diagonal, k.add(lower, corner_lower), *properties, upper=k.add(upper, corner_upper)
         )
     first = k.arange(core.bands[0], n=width)
-    endpoints = select(k.concatenate((first, first + (count - 1) * width)), core.shape[0]).H
+    endpoints = selection(k.concatenate((first, first + (count - 1) * width)), core.shape[0]).H
     corners = block_banded((corner_lower[None], corner_upper[None]), (-1, 1))
     return assume(core + endpoints @ corners @ endpoints.H, *properties)
 
@@ -508,7 +508,7 @@ class InverseBlocks(Query):
 
     offset: int = static(default=0)
 
-    def result(self, properties):
+    def output_spec(self, properties):
         a = self.operator
         width = a.bands[0].shape[1]
         return (a.blocks[0] - abs(self.offset), width, width), working_precision(a)

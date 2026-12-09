@@ -10,7 +10,8 @@ import jax
 import jax.numpy as jnp
 from array_api_compat import array_namespace, is_torch_array
 
-from ..api import compute, factor
+from ..api import factor
+from ..api import results as execute_results
 from ..api.registry import default_rules
 from ..backends import backend_of, by_name, canonical_dtype, register_kinds
 from ..curvature import bfgs_inverse
@@ -90,7 +91,7 @@ def _save_linear(operator, method, limits, rules):
     # returned point once, in the primal, and retain it for every derivative solve.
     # Iterative methods retain the operator without forcing a dense factorization.
     saved = (
-        factor(operator, serve=linear_solve, limits=limits, rules=rules)
+        factor(operator, for_queries=linear_solve, limits=limits, rules=rules)
         if method is None
         else operator
     )
@@ -128,10 +129,10 @@ def _default_limits(n, coefficient, method, limits):
                 (
                     "supply a structured jacobian= or hessian=",
                     "select linear_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
-                    "set limits=stx.Limits(form=n*n) to allow a larger dense solve",
+                    "set limits=stx.Limits(max_dense_entries=n*n) to allow a larger dense solve",
                 ),
             )
-        return Limits(form=n * n)
+        return Limits(max_dense_entries=n * n)
     return Limits() if limits is None else limits
 
 
@@ -345,11 +346,10 @@ def _torch_root(
             return coefficient(x, *restore(params))
 
     def solve(operator, rhs, selected=method):
-        return compute(
+        return execute_results(
             linear_solve(operator, rhs, method=selected),
             limits=limits,
             rules=rules,
-            return_result=True,
         )
 
     def primal(initial, params):
@@ -514,11 +514,10 @@ def _vector_root(
         jacobian = _operator_at(_root_jacobian, residual_value, args)
 
     def solve(operator, rhs, selected=method):
-        return compute(
+        return execute_results(
             linear_solve(operator, rhs, method=selected),
             limits=limits,
             rules=rules,
-            return_result=True,
         )
 
     def primal(initial, params):
@@ -627,11 +626,10 @@ def _quasi_newton(
         point, steps, changes, iterations, _ = state
         x, g, norm, value = point
         approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
-        direction = compute(
+        direction = execute_results(
             apply(approximation, -g),
             rules=rules,
-            limits=replace(limits, form=0),
-            return_result=True,
+            limits=replace(limits, max_dense_entries=0),
         )
         delta = xp.astype(direction.value, initial.dtype)
         slope = g @ delta
@@ -698,14 +696,13 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
         # Prefer algebraic sign counts and checked sparse LDL. Dense eigh can
         # also supply a congruence, so exclude it here: rounded eigenvalues need
         # the scale-relative resolution check below, even in inertia queries.
-        counts = compute(
+        counts = execute_results(
             inertia(operator),
             limits=limits,
             rules=rules.without("inertia_spectral", "eigh"),
-            return_result=True,
         )
     except PlanningError:
-        spectrum = compute(eigvals(operator), limits=limits, rules=rules, return_result=True)
+        spectrum = execute_results(eigvals(operator), limits=limits, rules=rules)
         xp = array_namespace(spectrum.value)
         values = xp.real(spectrum.value)
         # A tiny computed eigenvalue of a rank-deficient KKT matrix is not a
@@ -846,11 +843,10 @@ def _vector_minimize(
 
     def residual(z, params, operator, target):
         x, multiplier = z[:n], z[n:]
-        primal, dual = compute(
+        primal, dual = execute_results(
             (apply(operator, x), apply(operator.H, multiplier)),
             limits=limits,
             rules=rules,
-            return_result=True,
         )
         value = xp.concat((gradient(x, *params) + dual.value, primal.value - target))
         return Result(value, xp.maximum(primal.status, dual.status), Diagnostics())

@@ -16,9 +16,9 @@ from structax.fields import array_leaves
 from structax.functions import probing
 from structax.operators import Circulant
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 
 @pytest.fixture(params=["jax", "torch"])
@@ -67,14 +67,13 @@ def test_preconditioned_toeplitz_converges_faster(backend):
         (partial(stx.GMRES, max_iterations=n + 2, restart=n), pc.strang_preconditioner(a)),
     )
     for method, pre in cases:
-        base = stx.compute(
+        base = stx.results(
             stx.solve(a, b, method=method(rtol=1e-9, preconditioner=None)),
             limits=NO_FORM,
-            return_result=True,
         )
         query = stx.solve(a, b, method=method(rtol=1e-9, preconditioner=pre))
         plan = stx.plan(query, limits=NO_FORM)
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
         assert base.ok and answer.ok
         assert int(answer.diagnostics.iterations) < int(base.diagnostics.iterations)
         np.testing.assert_allclose(answer.value, reference, rtol=1e-8, atol=1e-8)
@@ -98,7 +97,7 @@ def test_block_schur_solves_saddle_point_system(backend):
     )
     for pre in preconditioners:
         method = stx.GMRES(rtol=1e-10, max_iterations=4, preconditioner=pre)
-        answer = stx.compute(stx.solve(a, b, method=method), limits=NO_FORM, return_result=True)
+        answer = stx.results(stx.solve(a, b, method=method), limits=NO_FORM)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference, atol=1e-10)
     pre = pc.block_schur_preconditioner(stx.block(((a11, a12), (a12.H, a11))))
@@ -125,7 +124,9 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
     b = array(rng.normal(size=n))
 
     def adaptive(seed):
-        return pc.adaptive_nystrom(a, max_rank=rank, block_size=2, key=key(seed), rtol=0.025)
+        return pc.adaptive_nystrom_preconditioner(
+            a, max_rank=rank, block_size=2, key=key(seed), rtol=0.025
+        )
 
     preconditioner = adaptive(2)
     preconditioner_again = adaptive(2)
@@ -140,23 +141,23 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
     correction = inverse.terms[1].factors[1].values
     assert np.count_nonzero(np.asarray(correction)) < rank
 
-    for pre in (preconditioner, stx.Nystrom(rank, key=key(2), shift=0.5)):
+    for pre in (preconditioner, stx.preconditioning.Nystrom(rank, key=key(2), shift=0.5)):
         method = stx.CG(rtol=1e-10, max_iterations=25, preconditioner=pre)
         query = stx.solve(a, b, method=method)
         plan = stx.plan(query, limits=NO_FORM)
-        first = plan(query, return_result=True)
+        first = plan.results(query)
         repeated = plan(query)
         assert first.ok and np.array_equal(first.value, repeated)
         np.testing.assert_allclose(first.value, np.linalg.solve(matrix, b), atol=1e-8)
 
         method = stx.LOBPCG(rtol=1e-8, max_iterations=30, preconditioner=pre)
         query = stx.eigvals(a, k=2, which="largest", method=method, key=key(3))
-        answer = stx.compute(query, limits=NO_FORM, return_result=True)
+        answer = stx.results(query, limits=NO_FORM)
         assert answer.ok
         np.testing.assert_allclose(answer.value, [91, 31], atol=1e-7)
 
     with pytest.raises(ValueError, match="max_rank"):
-        pc.adaptive_nystrom(a, max_rank=n, key=key(9))
+        pc.adaptive_nystrom_preconditioner(a, max_rank=n, key=key(9))
 
 
 def _laplacian(n):
@@ -193,7 +194,7 @@ def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule
     else:
         shifts = array(0.5 * np.linalg.eigvalsh(left))
         method = pc.ADI(shifts=(shifts, -1.15), rtol=5e-8)
-    limits = NO_FORM if storage == "banded" else stx.Limits(form=n * n)
+    limits = NO_FORM if storage == "banded" else stx.Limits(max_dense_entries=n * n)
     query = stx.solve(_sylvester(a, b, w1, w2), rhs, method=method)
     plan = stx.plan(query, rules=RULES, limits=limits)
     assert "solve_adi" in plan.explain()
@@ -205,7 +206,7 @@ def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule
         step.op not in ("schur", "hessenberg", "sylvester_triangular")
         for step in plan._program.body
     )
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     rhs = np.asarray(rhs)
     value = np.asarray(answer.value)
@@ -221,9 +222,7 @@ def test_adi_reports_a_missed_tolerance_and_validates_schedules():
     matrix = _sylvester(a, b, 1, 1)
     method = pc.ADI(bounds=((0.5, 3.5), (0.3, 3.7)), max_iterations=1, rtol=1e-12)
     rhs = jnp.stack((jnp.zeros(12), jnp.arange(1.0, 13.0)), axis=1)
-    answer = stx.compute(
-        stx.solve(matrix, rhs, method=method), rules=RULES, limits=NO_FORM, return_result=True
-    )
+    answer = stx.results(stx.solve(matrix, rhs, method=method), rules=RULES, limits=NO_FORM)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     assert np.isnan(answer.value[:, 1]).all()
     assert np.all(answer.value[:, 0] == 0)
@@ -239,7 +238,7 @@ def test_preconditioning_methods_are_pytrees():
     shifts = jnp.array([1.0, 2.0])
     adi = pc.ADI(shifts=(shifts, -1.0))
     np.testing.assert_array_equal(jax.jit(lambda method: method.shifts[0])(adi), shifts)
-    graph = stx.GraphProbing([0, 1], [0, 1])
+    graph = stx.sparsity.GraphProbing([0, 1], [0, 1])
     assert jax.tree.leaves(graph) == []
 
 
@@ -292,7 +291,7 @@ def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(back
     )
     for method in cases:
         query = stx.solve(_sylvester(a, b, 1, 1), rhs, method=method)
-        answer = stx.compute(query, rules=RULES, limits=NO_FORM, return_result=True)
+        answer = stx.results(query, rules=RULES, limits=NO_FORM)
         assert answer.ok
         assert np.asarray(answer.value).dtype == np.float64
         np.testing.assert_allclose(
@@ -321,14 +320,14 @@ def test_graph_probing_exact_and_inverse_estimate(backend):
     a = stx.assume(_banded_matrix(matrix, array), stx.positive_definite)
     expected = np.diag(matrix)
     for distance in (1, 2):
-        method = stx.GraphProbing(rows, cols, distance=distance)
+        method = stx.sparsity.GraphProbing(rows, cols, distance=distance)
         query = stx.diagonal(a, method=method)
         plan = stx.plan(query, rules=RULES, limits=NO_FORM)
         assert "Exact diagonal under the supplied sparsity promise" in plan.explain()
-        assert method.describe().startswith("stx.GraphProbing(")
+        assert method.describe().startswith("stx.sparsity.GraphProbing(")
         assert method.describe() in plan.explain()
         assert sum(rule.name == "diagonal_graph" for rule in plan.rules_used) == 1
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
         assert answer.ok
         np.testing.assert_array_equal(answer.value, expected)
 
@@ -336,11 +335,11 @@ def test_graph_probing_exact_and_inverse_estimate(backend):
     colors = np.asarray(probing.color_graph(rows, cols, n, distance=2))
     same_color = colors[:, None] == colors
     expected = np.sum(np.where(same_color, exact_inverse, 0), axis=1)
-    method = stx.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
+    method = stx.sparsity.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
     query = stx.diagonal(stx.inv(a), method=method)
     plan = stx.plan(query, rules=RULES, limits=NO_FORM)
     assert "Approximate the inverse diagonal" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected, atol=1e-12)
     assert not np.allclose(answer.value, np.diag(exact_inverse), atol=1e-4)
@@ -352,7 +351,7 @@ def test_graph_probing_differentiates_the_colored_estimate():
     rows, cols = np.nonzero(_laplacian(n))
     colors = np.asarray(probing.color_graph(rows, cols, n, distance=2))
     same_color = jnp.asarray(colors[:, None] == colors)
-    method = stx.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
+    method = stx.sparsity.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
     seed = jnp.arange(1.0, n + 1)
 
     def observed(x):
@@ -396,8 +395,8 @@ def test_probe_sparse_recovers_hessian_in_three_products(backend):
     assert probes == [(n,)] * 3
     np.testing.assert_array_equal(probing.probe_sparse(hessian, rows, cols), matrix[rows, cols])
 
-    query = stx.diagonal(hessian, method=stx.GraphProbing(rows, cols, distance=1))
-    answer = stx.compute(query, rules=RULES, limits=NO_FORM, return_result=True)
+    query = stx.diagonal(hessian, method=stx.sparsity.GraphProbing(rows, cols, distance=1))
+    answer = stx.results(query, rules=RULES, limits=NO_FORM)
     assert answer.ok
     np.testing.assert_array_equal(answer.value, np.diag(matrix))
 
@@ -420,7 +419,11 @@ def test_adi_shift_scan_has_constant_ir_size():
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "precond", [stx.Nystrom(rank=4, key=jax.random.key(0)), stx.PivotedCholesky(rank=4)]
+    "precond",
+    [
+        stx.preconditioning.Nystrom(rank=4, key=jax.random.key(0)),
+        stx.preconditioning.PivotedCholesky(rank=4),
+    ],
 )
 def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond):
     rng = np.random.default_rng(7)
@@ -430,7 +433,7 @@ def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond):
     with jax.enable_x64(), use_backend("jax"):
         op = stx.low_rank(jnp.asarray(u)) + 0.5 * stx.identity(12)
         q = stx.solve(op, jnp.asarray(b), method=stx.GMRES(preconditioner=precond, rtol=1e-10))
-        res = stx.compute(q, limits=stx.Limits(form=48), return_result=True)
+        res = stx.results(q, limits=stx.Limits(max_dense_entries=48))
     assert res.ok
     np.testing.assert_allclose(res.value, np.linalg.solve(mat, b), rtol=1e-9, atol=1e-9)
 
@@ -446,8 +449,8 @@ def test_block_schur_preconditioner_solves_original_system():
     matrix = np.block(
         [[np.diag(diagonal), np.diag(coupling)], [np.diag(coupling), np.zeros((2, 2))]]
     )
-    answer = stx.compute(
-        stx.solve(operator, rhs, method=method), limits=stx.Limits(form=0), return_result=True
+    answer = stx.results(
+        stx.solve(operator, rhs, method=method), limits=stx.Limits(max_dense_entries=0)
     )
     np.testing.assert_allclose(answer.unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
 
@@ -463,7 +466,13 @@ def test_adi_solves_weighted_poisson_on_both_backends_smoke(
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("precond", [stx.Nystrom(rank=4, key=jax.random.key(0)), stx.PivotedCholesky(rank=4)])
+        (
+            "precond",
+            [
+                stx.preconditioning.Nystrom(rank=4, key=jax.random.key(0)),
+                stx.preconditioning.PivotedCholesky(rank=4),
+            ],
+        )
     )
 )
 def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end_smoke(precond):

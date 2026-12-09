@@ -12,8 +12,8 @@ from ..operators import (
     Sum,
     SymplecticForm,
     identity,
+    multi_dot,
     operators_in,
-    product,
 )
 from ..operators.expressions import is_real
 from ..properties import hermitian, invertible, skew_hermitian, symplectic, unitary
@@ -104,9 +104,9 @@ def _hamiltonian_factor(a):
     if isinstance(a.operand, Product) and len(a.operand.factors) > 1:
         factors = a.operand.factors
         if isinstance(factors[0], SymplecticForm):
-            return product(*factors[1:])
+            return multi_dot(factors[1:])
         if isinstance(factors[-1], SymplecticForm):
-            return product(*factors[:-1])
+            return multi_dot(factors[:-1])
     return None
 
 
@@ -128,7 +128,7 @@ def apply_symplectic_form(a: SymplecticForm, vector):
 
 
 def _verify_dense(a):
-    dtype = logabsdet(a).result(frozenset())[1]
+    dtype = logabsdet(a).output_spec(frozenset())[1]
     entries = kernels.astype(a.oriented(a.matrix), dtype=dtype)
     m = int(a.shape[0]) // 2
     if not m:
@@ -201,14 +201,14 @@ def solve_symplectic(a: Inverse, vector):
 )
 def logabsdet_symplectic(a: Operator):
     """The log absolute determinant of a real symplectic matrix is zero."""
-    magnitude = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    magnitude = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return guard(magnitude, *_certificates(a))
 
 
 @reduction(SLogDet, when=symplectic, where=_real_even_square, proof=_PROOF + "symplectic_det_one")
 def slogdet_symplectic(a: Operator):
     """A real symplectic matrix has determinant +1."""
-    phase_dtype, magnitude_dtype = (dtype for _, dtype in slogdet(a).result(frozenset()))
+    phase_dtype, magnitude_dtype = (dtype for _, dtype in slogdet(a).output_spec(frozenset()))
     statuses = tuple(_certificates(a))
     return (
         guard(kernels.constant(value=1, dtype=phase_dtype), *statuses),

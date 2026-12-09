@@ -9,7 +9,7 @@ from support.arrays import assert_close
 import structax as stx
 from structax.ir import Region
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 KINDS = (
     "diagonal",
     "dense",
@@ -52,15 +52,15 @@ def _build(kind, data, lo, hi):
             transition = stx.diag(a[0])
             if kind == "lti_dplr":
                 transition -= stx.dense(left[0]) @ stx.dense(right[0]).H
-        return stx.lti_ssm(transition, b[0], c[0], length=hi - lo, d=d[0])
+        return stx.state_space.lti_state_space(transition, b[0], c[0], length=hi - lo, d=d[0])
     a, b, c, d, left, right = (x[lo:hi] for x in (a, b, c, d, left, right))
     if kind == "dplr":
-        a = stx.diagonal_low_rank(a, left, right)
+        a = stx.state_space.diagonal_low_rank_transitions(a, left, right)
     elif kind == "householder":
-        a = stx.householder_transitions(left, right[:, 0, :], a)
+        a = stx.state_space.householder_transitions(left, right[:, 0, :], a)
     elif kind == "wy":
-        a = stx.compact_wy_transitions(left, right[:, :2, :], a)
-    return stx.causal_ssm(a, b, c, d)
+        a = stx.state_space.compact_wy_transitions(left, right[:, :2, :], a)
+    return stx.state_space.causal_state_space(a, b, c, d)
 
 
 def _response(kind, data, split=False):
@@ -68,12 +68,16 @@ def _response(kind, data, split=False):
     n = data[0].shape[0]
     p = data[1].shape[-1] if "mimo" in kind else 1
     if split:
-        first = stx.state_response(_build(kind, data, 0, 2), u[: 2 * p], initial_state=h)
+        first = stx.state_space.state_response(
+            _build(kind, data, 0, 2), u[: 2 * p], initial_state=h
+        )
         y1, mid = stx.compute(first, limits=LIMITS)
-        second = stx.state_response(_build(kind, data, 2, n), u[2 * p :], initial_state=mid)
+        second = stx.state_space.state_response(
+            _build(kind, data, 2, n), u[2 * p :], initial_state=mid
+        )
         y2, end = stx.compute(second, limits=LIMITS)
         return stx.kernels.concatenate((y1, y2, end))
-    query = stx.state_response(_build(kind, data, 0, n), u, initial_state=h)
+    query = stx.state_space.state_response(_build(kind, data, 0, n), u, initial_state=h)
     y, end = stx.compute(query, limits=LIMITS)
     return stx.kernels.concatenate((y, end))
 
@@ -203,7 +207,9 @@ def _instructions(body):
 
 def test_joint_response_has_one_scan_and_is_inspectable():
     data = tuple(map(jnp.asarray, _data("dplr")))
-    query = stx.state_response(_build("dplr", data, 0, 5), data[4], initial_state=data[5])
+    query = stx.state_space.state_response(
+        _build("dplr", data, 0, 5), data[4], initial_state=data[5]
+    )
     plan = stx.plan(query, limits=LIMITS)
     assert sum(ins.op == "_semiseparable_scan" for ins in _instructions(plan._program.body)) == 1
     assert stx.explain(query, limits=LIMITS)
@@ -222,7 +228,7 @@ def test_empty_and_singleton(kind, columns):
         u, h = data[4][: n * p], data[5]
         if columns == 1:
             u, h = u[:, 0], h[:, 0]
-        query = stx.state_response(op, u, initial_state=h)
+        query = stx.state_space.state_response(op, u, initial_state=h)
         y, terminal = stx.compute(query, limits=LIMITS)
         assert y.shape == u.shape
         if not n:
@@ -234,15 +240,15 @@ def test_empty_and_singleton(kind, columns):
 def test_boundary_requires_complete_transitions():
     a = jnp.full((2, 2), 0.5)
     b = jnp.ones((3, 2))
-    op = stx.causal_ssm(a, b, b)
+    op = stx.state_space.causal_state_space(a, b, b)
     with pytest.raises(ValueError, match="all T transitions"):
-        stx.state_response(op, jnp.zeros(3), initial_state=jnp.ones(2))
+        stx.state_space.state_response(op, jnp.zeros(3), initial_state=jnp.ones(2))
     with pytest.raises(ValueError, match="initial_state"):
-        stx.state_response(op, jnp.ones(3), initial_state=jnp.ones(3))
+        stx.state_space.state_response(op, jnp.ones(3), initial_state=jnp.ones(3))
     with pytest.raises(ValueError, match="orientation"):
-        stx.state_response(op.H, jnp.ones(3))
+        stx.state_space.state_response(op.H, jnp.ones(3))
     with pytest.raises(TypeError, match="recurrence"):
-        stx.state_response(stx.identity(3), jnp.ones(3))
+        stx.state_space.state_response(stx.identity(3), jnp.ones(3))
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -309,19 +315,17 @@ def test_zero_default_boundary_and_block_final_transition():
     b = jnp.ones((3, 2, 1))
     c = jnp.ones((3, 1, 2))
     # T-1 transitions suffice for ordinary application with zero initial state.
-    op = stx.block_causal_ssm(jnp.full((2, 2), 0.5), b, c)
+    op = stx.state_space.block_causal_state_space(jnp.full((2, 2), 0.5), b, c)
     with pytest.raises(ValueError, match="all T transitions"):
-        stx.state_response(op, jnp.ones(3))
+        stx.state_space.state_response(op, jnp.ones(3))
     assert_close(
-        stx.compute(
-            stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS, return_result=True
-        ).unwrap(),
+        stx.compute(stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS, errors="raise"),
         [2, 5, 8.5],
         rtol=8e-15,
         atol=8e-15,
     )
-    scalar = stx.causal_ssm(None, b[:, :, 0], c[:, 0, :])
-    y, h = stx.compute(stx.state_response(scalar, jnp.ones(3)), limits=LIMITS)
+    scalar = stx.state_space.causal_state_space(None, b[:, :, 0], c[:, 0, :])
+    y, h = stx.compute(stx.state_space.state_response(scalar, jnp.ones(3)), limits=LIMITS)
     assert_close(y, [2, 4, 6], rtol=8e-15, atol=8e-15)
     assert_close(h, [3, 3], rtol=8e-15, atol=8e-15)
 
@@ -332,16 +336,22 @@ def test_explicit_channel_preserves_state_timing(stationary):
         a, b, c, d, u, h, *_ = _data("dense")
         if stationary:
             transition = stx.dense(a[0])
-            scalar = stx.lti_ssm(transition, b[0], c[0], length=len(b), d=d[0])
-            block = stx.lti_ssm(transition, b[0, :, None], c[0, None, :], length=len(b), d=d[0])
+            scalar = stx.state_space.lti_state_space(transition, b[0], c[0], length=len(b), d=d[0])
+            block = stx.state_space.lti_state_space(
+                transition, b[0, :, None], c[0, None, :], length=len(b), d=d[0]
+            )
         else:
-            scalar = stx.causal_ssm(a, b, c, d)
-            block = stx.causal_ssm(a, b[:, :, None], c[:, None, :], d[:, None, None])
+            scalar = stx.state_space.causal_state_space(a, b, c, d)
+            block = stx.state_space.causal_state_space(
+                a, b[:, :, None], c[:, None, :], d[:, None, None]
+            )
 
         def response(op):
             return stx.compute(
-                stx.state_response(op, u, initial_state=h), limits=LIMITS, return_result=True
-            ).unwrap()
+                stx.state_space.state_response(op, u, initial_state=h),
+                limits=LIMITS,
+                errors="raise",
+            )
 
         for x, y in zip(response(scalar), response(block), strict=True):
             assert_close(x, y, rtol=8e-15, atol=8e-15)
@@ -363,7 +373,7 @@ def test_stationary_actions_preserve_implicit_operators():
 
         transition, direct = make(a), make(d)
         b, c = np.eye(3, 2), np.eye(2, 3)
-        op = stx.lti_ssm(transition, b, c, length=4, d=direct)
+        op = stx.state_space.lti_state_space(transition, b, c, length=4, d=direct)
         assert op.transitions is transition and op.d is direct and not calls
         x = np.arange(8.0)
         h = np.ones(3)
@@ -371,17 +381,17 @@ def test_stationary_actions_preserve_implicit_operators():
         for u in x.reshape(4, 2):
             h = a @ h + b @ u
             rows.append(c @ h + d @ u)
-        query = stx.state_response(op, x, initial_state=np.ones(3))
+        query = stx.state_space.state_response(op, x, initial_state=np.ones(3))
         y, terminal = stx.compute(
-            query, limits=stx.Limits(form=0, column_loops=0), return_result=True
-        ).unwrap()
+            query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0), errors="raise"
+        )
         assert_close(y, np.concatenate(rows), rtol=8e-15, atol=8e-15)
         assert_close(terminal, h, rtol=8e-15, atol=8e-15)
 
 
 def test_stationary_diagonal_feedthrough_solve():
     with stx.use_backend("numpy"):
-        a = stx.lti_ssm(
+        a = stx.state_space.lti_state_space(
             stx.diag(np.array([0.3, -0.25])),
             np.eye(2),
             np.eye(2),
@@ -391,7 +401,7 @@ def test_stationary_diagonal_feedthrough_solve():
         diag = np.diag([3.0, 2.0])
         matrix = np.block([[diag, np.zeros((2, 2))], [np.diag([0.3, -0.25]), diag]])
         rhs = np.arange(4.0)
-        result = stx.compute(
-            stx.solve(a, rhs), limits=stx.Limits(form=0, column_loops=0), return_result=True
+        result = stx.results(
+            stx.solve(a, rhs), limits=stx.Limits(max_dense_entries=0, max_column_loops=0)
         )
         assert_close(result.unwrap(), np.linalg.solve(matrix, rhs), rtol=8e-15, atol=8e-15)

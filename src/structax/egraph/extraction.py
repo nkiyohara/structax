@@ -66,7 +66,7 @@ class ExtractedPlan:
     estimated_cost: object
     _numerical_work: dict[int, Work] = field(default_factory=dict, repr=False)
     _check_work: Work = field(default_factory=Work, repr=False)
-    _check: bool = True
+    _verify_residuals: bool = True
     _working_dtype: str | None = None
     _output_dtypes: dict = field(default_factory=dict)
     _compiled_layouts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -121,14 +121,16 @@ class _Search:
     limits: Limits
     target: object
     form: int
-    check: bool
+    verify_residuals: bool
     paths: dict = field(default_factory=dict)
 
     def feasible(self, c):
         return (
             c.form <= self.form
-            and (self.limits.memory is None or c.memory <= self.limits.memory)
-            and (self.limits.flops is None or c.flops <= self.limits.flops)
+            and (
+                self.limits.max_memory_entries is None or c.memory <= self.limits.max_memory_entries
+            )
+            and (self.limits.max_flops is None or c.flops <= self.limits.max_flops)
         )
 
     def score(self, c):
@@ -192,7 +194,7 @@ class _Search:
                         form=max(m * n, row_entries, col_entries) if not exposed else m * n,
                     )
                     yield choose(
-                        "spider action",
+                        "wire action",
                         RepresentationCost(step, star_incidence=True, formation=formation),
                     )
                     if len(node.ports) > 2 or (exposed and len(node.ports) > 1):
@@ -206,7 +208,7 @@ class _Search:
                             self.limits,
                             self.target,
                             action=action,
-                            form_limit=self.form,
+                            dense_entry_limit=self.form,
                             operands=operands,
                         )
                     for t in self.paths[key]:
@@ -288,7 +290,7 @@ class _Search:
                     and layout.star_incidence.column_labels is None
                 ):
                     yield choose(
-                        "spider row norms", _dense(m, n), _step(rank * mode_sum, m, rank * mode_sum)
+                        "wire row norms", _dense(m, n), _step(rank * mode_sum, m, rank * mode_sum)
                     )
                 else:
                     yield choose(f, _dense(m, n), work)
@@ -460,7 +462,7 @@ class _Search:
             step = cost + cost + _step(substitution, n, n)
             yield choose(f, RepresentationCost(step, step, _step(len(args) * n, 2, n)))
         elif f == "inverse_diagonal" and args[0].solve is not None:
-            if self.limits.column_loops is None or m <= self.limits.column_loops:
+            if self.limits.max_column_loops is None or m <= self.limits.max_column_loops:
                 yield choose(f, _dense(m, 1), args[0].solve.repeat(m) + _step(0, m, m))
         elif f in (
             "slogdet_lemma",
@@ -483,7 +485,7 @@ class _Search:
                 apply += value.apply.repeat(width)
                 width *= sig.outputs.size
             verification = _Cost()
-            if self.check and all(v.equation for v in args[1:]):
+            if self.verify_residuals and all(v.equation for v in args[1:]):
                 # Reconstruct the two mode products and compare their coordinates.
                 verification = apply.repeat(2) + _step(12 * m * n, 3 * m * n, 4 * m * n)
             yield choose(f, RepresentationCost(apply), checks=verification)
@@ -504,7 +506,7 @@ class _Search:
             columns = sigs[1].inputs.size
             forward = op.apply if k == "solve" else op.forward
             verification = _Cost()
-            if self.check and forward is not None:
+            if self.verify_residuals and forward is not None:
                 # Forward evaluation and scaled norms of image, solution, RHS and residual.
                 verification = (forward + _step(16 * n, 4 * n, 6 * n)).repeat(columns)
                 if k == "solve" and op.bound is not None:
@@ -583,11 +585,13 @@ class _Search:
             yield choose(label, result, prep + _step(n**3, n * n, n * n, form=n * n))
 
 
-def extract(egraph, roots, limits=Limits(), target=None, *, check=True):
-    return ranked_extractions(egraph, roots, limits, target, check=check)[0]
+def extract(egraph, roots, limits=Limits(), target=None, *, verify_residuals=True):
+    return ranked_extractions(egraph, roots, limits, target, verify_residuals=verify_residuals)[0]
 
 
-def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile_feasible=None):
+def ranked_extractions(
+    egraph, roots, limits, target, *, verify_residuals, count=1, compile_feasible=None
+):
     """Enumerate acyclic assignments with a single representation per reachable class.
 
     The numeric search includes contraction frontiers. A bounded search that
@@ -646,8 +650,12 @@ def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile
         for i in requested_roots
         if any(isinstance(n, QueryNode) and n.kind == "contract" for n in egraph[i].nodes)
     ]
-    form = limits.form if limits.form is not None else max([dimension, *stored, *requested])
-    search = _Search(egraph, limits, target, form, check)
+    form = (
+        limits.max_dense_entries
+        if limits.max_dense_entries is not None
+        else max([dimension, *stored, *requested])
+    )
+    search = _Search(egraph, limits, target, form, verify_residuals)
     best = []
     visited = 0
     # The agenda holds (pending postorder visits, immutable assignment, setup cost).
@@ -661,7 +669,7 @@ def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile
             pending = pending[:-1]
         if not pending:
             score = search.score(cost)
-            plan = _selected(egraph, roots, limits, check, score, cost, chosen)
+            plan = _selected(egraph, roots, limits, verify_residuals, score, cost, chosen)
             if compile_feasible is not None:
                 plan = compile_feasible(plan)
                 if plan is None:
@@ -685,12 +693,12 @@ def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile
         args = tuple(chosen[j].value for j in children(node))
         for choice in search.options(i, node, args):
             visited += 1
-            if visited > limits.budget:
+            if visited > limits.search_budget:
                 raise SearchBudgetExceeded(
                     "joint extraction",
                     "DAG assignments",
                     ("search budget exhausted",),
-                    ("Raise Limits.budget.",),
+                    ("Raise Limits.search_budget.",),
                 )
             if i in roots:
                 entries = egraph[i].signature.outputs.size * egraph[i].signature.inputs.size
@@ -711,7 +719,7 @@ def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile
     return tuple(plan for _, plan in best)
 
 
-def _selected(egraph, roots, limits, check, score, total, choices):
+def _selected(egraph, roots, limits, verify_residuals, score, total, choices):
     uses = Counter(roots)
     for c in choices.values():
         uses.update(children(c.node))
@@ -735,7 +743,7 @@ def _selected(egraph, roots, limits, check, score, total, choices):
         score,
         {i: c.setup.work for i, c in choices.items()},
         sum((c.checks.work for c in choices.values()), Work()),
-        check,
+        verify_residuals,
         limits.working_dtype,
         methods=tuple(dict.fromkeys(c.method for c in choices.values() if c.method)),
         required_properties=frozenset(requirements),

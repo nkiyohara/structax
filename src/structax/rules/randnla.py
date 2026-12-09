@@ -27,7 +27,7 @@ from ..operators import (
     orthonormal,
 )
 from ..properties import assume, positive_definite, positive_semidefinite
-from ..queries import Diag, LogAbsDet, LogDet, SLogDet, Trace, apply, working_precision
+from ..queries import DiagonalEntries, LogAbsDet, LogDet, SLogDet, Trace, apply, working_precision
 from ..result import Status
 from .core import Pullback, derivative, fusion, properties_of, reduction, tangent
 from .derivatives import slq_variation, trace_pullback
@@ -224,7 +224,7 @@ def _groups(queries, identify):
     groups = {}
     for q in queries:
         if (isinstance(q, Trace) and isinstance(q.method, (Hutchinson, XTrace))) or (
-            isinstance(q, Diag) and isinstance(q.method, (Hutchinson, XDiag))
+            isinstance(q, DiagonalEntries) and isinstance(q.method, (Hutchinson, XDiag))
         ):
             family = "sign" if isinstance(q.method, Hutchinson) else "exchangeable"
             tag = (
@@ -268,7 +268,7 @@ def shared_probes(a: Operator, queries):
     else:
         if len({q.method.probes for q in queries}) != 1:
             raise Unsupported("shared exchangeable estimators need matching probe counts")
-        if any(isinstance(q, Diag) and q.offset for q in queries):
+        if any(isinstance(q, DiagonalEntries) and q.offset for q in queries):
             raise Unsupported("XDiag needs the main diagonal")
         if a.shape[0] != a.shape[1]:
             raise Unsupported("exchangeable sharing needs a square operator")
@@ -278,7 +278,7 @@ def shared_probes(a: Operator, queries):
         projected = operator_product(a, queries[0].method)(basis)
         adjoint = operator_product(a.H, queries[0].method)(basis)
         for q in queries:
-            diagonal = isinstance(q, Diag)
+            diagonal = isinstance(q, DiagonalEntries)
             yield _mean(
                 exchangeable_samples(
                     probes,

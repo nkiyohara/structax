@@ -60,17 +60,17 @@ from ..operators import (
 from ..properties import hermitian, invertible, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LeastSquares,
     LogAbsDet,
     LogDet,
-    Matrix,
-    Quad,
+    QuadraticForm,
     Query,
     Sample,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
     entry_dtype,
 )
@@ -209,7 +209,7 @@ def _normal_chain(form, functions, *, original=None):
     if parts is None or unitary not in properties_of(parts[0]):
         raise Unsupported("nested matrix-function differentiation needs the saved eigenbasis")
     basis, middle = parts
-    values = ask(Diag(operator=middle))
+    values = ask(DiagonalEntries(operator=middle))
     if (
         isinstance(original, Dense)
         and int(original.shape[0])
@@ -226,7 +226,7 @@ def _normal_chain(form, functions, *, original=None):
         values = guard(values, status, require(kernels.all(finite)))
     stages = []
     for fn in functions:
-        mapped = ask(Diag(operator=fn(diag(values))))
+        mapped = ask(DiagonalEntries(operator=fn(diag(values))))
         stages.append((fn, values, mapped))
         values = mapped
     return basis, values, stages
@@ -261,7 +261,7 @@ def normal_function_chain(query: Query, forms: Any) -> Array:
         _, values, _ = _normal_chain(forms[0], functions[:-1], original=base)
         result = ask(Trace(operator=functions[-1](diag(values))))
         status = require(kernels.isfinite(result))
-    return as_original(guard(result, status), query.result(frozenset())[1])
+    return as_original(guard(result, status), query.output_spec(frozenset())[1])
 
 
 def _single_function_index(a):
@@ -289,10 +289,11 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
 
         diagonal = kernels.map(diagonal_entry, columns, count=values.shape[0], column_loop=True)
     else:
-        diagonal = ask(Diag(operator=basis.H @ rest @ basis))
+        diagonal = ask(DiagonalEntries(operator=basis.H @ rest @ basis))
     result = kernels.sum(values * diagonal)
     return as_original(
-        guard(result, require(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
+        guard(result, require(kernels.isfinite(result))),
+        Trace(operator=a).output_spec(frozenset())[1],
     )
 
 
@@ -350,7 +351,7 @@ def projected_variation(
 def trace_variation(query, varied):
     """Contract a composed variation one diagonal entry at a time."""
     n = varied.shape[0]
-    dtype = query.result(frozenset())[1]
+    dtype = query.output_spec(frozenset())[1]
     if not int(n):
         return kernels.zeros((), dtype=dtype)
     fixed = query.operator
@@ -376,7 +377,7 @@ def trace_variation(query, varied):
 def diagonal_variation(query, varied):
     """Read the requested entries of a composed variation without forming a matrix."""
     row, col, length = query.span()
-    dtype = query.result(frozenset())[1]
+    dtype = query.output_spec(frozenset())[1]
 
     def entry(i):
         column = kernels.one_hot(i + col, n=varied.shape[1], dtype=dtype)
@@ -492,7 +493,7 @@ def fixed_solve_operator(a):
         or invertible in properties_of(first)
     ):
         return a
-    values = ask(Diag(operator=first))
+    values = ask(DiagonalEntries(operator=first))
     valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     pivot = Factored(first, first, valid, properties=frozenset({invertible}))
     return replace(a, rows=((pivot, upper), (lower, last)))
@@ -532,8 +533,8 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     return Pullback({"vector": adjoint}, scalar)
 
 
-@derivative(Quad, proof="Structax.Derivatives.quad")
-def quad_pullback(query: Quad, value: Array, cotangent: Array, *, held) -> Pullback:
+@derivative(QuadraticForm, proof="Structax.Derivatives.quad")
+def quad_pullback(query: QuadraticForm, value: Array, cotangent: Array, *, held) -> Pullback:
     """For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the
     scalar is Re(conj(q̄) bᴴ A b). For A = K⁻¹ the scalar is −Re(conj(q̄) zᴴ K x).
     A Hermitian A has z = x and a real q, so the quadratic form of a Gaussian needs
@@ -573,8 +574,8 @@ def matrix_subquery(query):
     return None
 
 
-@derivative(Matrix, via=matrix_subquery, proof="Matrix.ext_iff")
-def matrix_pullback(query: Matrix, value: Array, cotangent: Array, *, delegate) -> Pullback:
+@derivative(DenseEntries, via=matrix_subquery, proof="Matrix.ext_iff")
+def matrix_pullback(query: DenseEntries, value: Array, cotangent: Array, *, delegate) -> Pullback:
     """Pair the incoming matrix cotangent with dA in the Frobenius inner product."""
     a = query.operator
     if isinstance(a, Dense):
@@ -585,8 +586,8 @@ def matrix_pullback(query: Matrix, value: Array, cotangent: Array, *, delegate) 
     return Pullback({}, lambda op: back.scalar(matrix_orientation(a, op)))
 
 
-@derivative(Diag, proof="Structax.Derivatives.diag")
-def diagonal_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
+@derivative(DiagonalEntries, proof="Structax.Derivatives.diag")
+def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
     """Pair each cotangent with its entry of dA at the query's offset. For a square
     main diagonal, use Re tr(diag(d̄)ᴴ dA), which reaches the factors of a low-rank term without
     forming its diagonal: ten times fewer flops for U Uᴴ with U of 24 × 2. For A = K⁻¹ it is
@@ -670,7 +671,7 @@ def _pair_variation(query, cotangent):
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is not None:
         probes, right = fixed
-        if isinstance(query, Diag) and query.offset:
+        if isinstance(query, DiagonalEntries) and query.offset:
             row, col, length = query.span()
             weights = kernels.pad(
                 cotangent[:, None] * probes[col : col + length],
@@ -678,7 +679,9 @@ def _pair_variation(query, cotangent):
                 after=query.operator.shape[0] - row - length,
             )
         else:
-            weights = (cotangent[:, None] if isinstance(query, Diag) else cotangent) * probes
+            weights = (
+                cotangent[:, None] if isinstance(query, DiagonalEntries) else cotangent
+            ) * probes
         left = ask(Apply(operator=query.operator.H, vector=weights, method=query.method.solve))
 
         def inverse_scalar(operator):
@@ -706,7 +709,7 @@ def sketch_pairs(query, held, cotangent):
     probes = sign_probes(query.operator, query.key, count)
     projectors = held["leave_one_out"]
     average = kernels.sum(projectors / count, axis=0)
-    diagonal = isinstance(query, Diag)
+    diagonal = isinstance(query, DiagonalEntries)
     pairs = (
         [(basis @ average, kernels.conj(cotangent)[:, None] * basis)]
         if diagonal
@@ -752,13 +755,15 @@ def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held)
 
 
 @derivative(
-    Diag,
+    DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_pullback,
     proof="Structax.Derivatives.diag",
     reference=XTRACE_REFERENCE,
 )
-def sketch_diagonal_pullback(query: Diag, value: Array, cotangent: Array, *, held) -> Pullback:
+def sketch_diagonal_pullback(
+    query: DiagonalEntries, value: Array, cotangent: Array, *, held
+) -> Pullback:
     """Pair the cotangent with diag dA estimated on the held leave-one-out sketches."""
     return sketch_pullback(query, cotangent, held)
 
@@ -1068,9 +1073,11 @@ def _truncated_pullback(query, cotangent):
 
 
 @derivative(
-    SVDvals, where=differentials.spectral_value_derivative, proof="Structax.Derivatives.svals"
+    SingularValues,
+    where=differentials.spectral_value_derivative,
+    proof="Structax.Derivatives.svals",
 )
-def svdvals_pullback(query: SVDvals, value: Array, cotangent: Array, *, held) -> Pullback:
+def svdvals_pullback(query: SingularValues, value: Array, cotangent: Array, *, held) -> Pullback:
     """dσᵢ = Re(uᵢᴴ dA vᵢ), so the scalar is Re tr(V diag(σ̄) Uᴴ A) with U and V held
     fixed. Within a cluster of equal singular values the individual derivatives are not
     defined, and the answer is `UNRESOLVED`."""
@@ -1092,18 +1099,18 @@ def svdvals_pullback(query: SVDvals, value: Array, cotangent: Array, *, held) ->
     )
 
     def scalar(operator):
-        projected = ask(Diag(operator=left.H @ operator @ right))
+        projected = ask(DiagonalEntries(operator=left.H @ operator @ right))
         return guard(_pair(weights, projected), status)
 
     return Pullback({}, scalar)
 
 
 @derivative(
-    Eigvals,
+    Eigenvalues,
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",
 )
-def eigvals_pullback(query: Eigvals, value: Array, cotangent: Array, *, held) -> Pullback:
+def eigvals_pullback(query: Eigenvalues, value: Array, cotangent: Array, *, held) -> Pullback:
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹, so the scalar is Re tr(X diag(conj(λ̄)) X⁻¹ A)
     with X held fixed. Equal eigenvalues make the answer `UNRESOLVED`."""
     if held:

@@ -52,7 +52,7 @@ def _differential_action(f, unravel, restore):
     return evaluate
 
 
-class Space(eqx.Module):
+class ModuleCoordinates(eqx.Module):
     """The selected array parameters of an Equinox model in flat coordinates."""
 
     vector: jax.Array
@@ -101,14 +101,14 @@ class Space(eqx.Module):
         return self._differential(hessian, f, args)
 
 
-def space(model: Any, filter_spec: Any = eqx.is_inexact_array) -> Space:
+def module_coordinates(model: Any, filter_spec: Any = eqx.is_inexact_array) -> ModuleCoordinates:
     """Select parameters with an Equinox filter and give them flat coordinates."""
     parameters, frozen = eqx.partition(model, filter_spec)
     if any(not eqx.is_inexact_array(x) for x in jax.tree.leaves(parameters)):
         raise TypeError("Select only inexact array parameters with filter_spec")
     mask = jax.tree.map(lambda _, parameter: parameter is not None, model, parameters)
     vector, unravel = ravel_pytree(parameters)
-    return Space._create(vector, frozen, mask, unravel)
+    return ModuleCoordinates._create(vector, frozen, mask, unravel)
 
 
 @dataclass(frozen=True)
@@ -153,4 +153,4 @@ def linear(module: eqx.Module, in_example: Any) -> Operator:
     return _linear(action, (codomain.size, domain.size), dtype, inputs=arrays)
 
 
-__all__ = ["Space", "linear", "space"]
+__all__ = ["ModuleCoordinates", "module_coordinates", "linear"]

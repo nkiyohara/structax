@@ -102,35 +102,41 @@ class PositiveScalar(Structured):
 
     def __mul__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self, like=other) * checked_positive(other, like=self))
+            return positive_scalar(
+                checked_positive(self, like=other) * checked_positive(other, like=self)
+            )
         if isinstance(other, Structured):
             return NotImplemented
         value = checked_positive(self, like=other) * other
-        return positive(value) if positive_literal(other) else value
+        return positive_scalar(value) if positive_literal(other) else value
 
     __rmul__ = __mul__
 
     def __truediv__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self, like=other) / checked_positive(other, like=self))
+            return positive_scalar(
+                checked_positive(self, like=other) / checked_positive(other, like=self)
+            )
         if isinstance(other, Structured):
             return NotImplemented
         value = checked_positive(self, like=other) / other
-        return positive(value) if positive_literal(other) else value
+        return positive_scalar(value) if positive_literal(other) else value
 
     def __rtruediv__(self, other):
         if isinstance(other, Structured):
             return NotImplemented
         value = other / checked_positive(self, like=other)
-        return positive(value) if positive_literal(other) else value
+        return positive_scalar(value) if positive_literal(other) else value
 
     def __add__(self, other):
         if isinstance(other, PositiveScalar):
-            return positive(checked_positive(self, like=other) + checked_positive(other, like=self))
+            return positive_scalar(
+                checked_positive(self, like=other) + checked_positive(other, like=self)
+            )
         if isinstance(other, Structured):
             return NotImplemented
         value = checked_positive(self, like=other) + other
-        return positive(value) if positive_literal(other) else value
+        return positive_scalar(value) if positive_literal(other) else value
 
     __radd__ = __add__
 
@@ -155,13 +161,13 @@ class PositiveScalar(Structured):
             return NotImplemented
         value = checked_positive(self, dtype=working_dtype(self.dtype))
         if positive_literal(value):
-            return positive(value**exponent)
+            return positive_scalar(value**exponent)
         powered = k.power(value, exponent=exponent)
         # In particular, NaN**0 must not erase a violated input promise.
-        return positive(k.where(k.isfinite(value), powered, float("nan")))
+        return positive_scalar(k.where(k.isfinite(value), powered, float("nan")))
 
 
-def positive(value: Any) -> PositiveScalar:
+def positive_scalar(value: Any) -> PositiveScalar:
     """Promise that a scalar is real, finite and strictly positive."""
     return value if isinstance(value, PositiveScalar) else PositiveScalar(value)
 

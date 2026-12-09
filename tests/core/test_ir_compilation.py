@@ -53,9 +53,7 @@ def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
             "program(x0: f64[n], x1: f64[n, k], x2: f64[n]) {  # n=2000, k=50"
         )
         assert "= x0[:, None]" in compact
-        compiled = jax.jit(lambda *arrays: plan(_woodbury(*arrays), return_result=True)).lower(
-            *args
-        )
+        compiled = jax.jit(lambda *arrays: plan.results(_woodbury(*arrays))).lower(*args)
         hlo = compiled.compiler_ir("hlo").as_hlo_text()
         # A [n,k] @ [k,k] dot has a [n,k] result. This plan only needs
         # matrix-vector products and the [k,n] @ [n,k] Gram matrix.

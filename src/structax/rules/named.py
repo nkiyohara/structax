@@ -52,14 +52,14 @@ from ..operators import Identity, Operator, Product, Sum, coefficient
 from ..properties import hermitian, positive_definite
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LeastSquares,
     LogAbsDet,
     LogDet,
     Query,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
     apply,
     solve,
@@ -412,7 +412,7 @@ def _ritz_values(result, k):
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     method=Lanczos,
     offer=lambda q: (
@@ -438,7 +438,7 @@ def lanczos_eigenvalues(a: Operator, k: int, which: str, method: Lanczos, key: A
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     method=Lanczos,
     reference="C. Lanczos, J. Res. NBS 45 (1950)",
     proof="Structax.Spectral.eigvals_gram",
@@ -460,7 +460,7 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     method=RandomizedSVD,
     offer=lambda q: RandomizedSVD() if _partial_spectrum(q) else None,
     proof="Structax.Dense.svd",
@@ -490,7 +490,7 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     method=LOBPCG,
     offer=lambda q: (
@@ -587,7 +587,7 @@ def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     method=Hutchinson,
     offer=lambda q: Hutchinson(q.method.probes, solve=q.method),
     reference="C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007)",
@@ -599,9 +599,9 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
     Pair the rows with the columns of the requested diagonal and average across probes.
     The identity follows from E[z̄[j] z[l]] being 1 for j = l and 0 otherwise.
     """
-    query = Diag(operator=a, offset=offset, method=method, key=key)
+    query = DiagonalEntries(operator=a, offset=offset, method=method, key=key)
     if offset:
-        (length,), dtype = query.result(frozenset())
+        (length,), dtype = query.output_spec(frozenset())
         if not int(length):
             values = kernels.zeros((length,), dtype=dtype)
             measure("standard_error", kernels.abs(values))
@@ -695,7 +695,10 @@ def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
 
 
 @reduction(
-    Diag, method=XDiag, proof="Structax.Estimators.control_variate", reference=XTRACE_REFERENCE
+    DiagonalEntries,
+    method=XDiag,
+    proof="Structax.Estimators.control_variate",
+    reference=XTRACE_REFERENCE,
 )
 def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array:
     """Estimate diag A from exchangeable leave-one-out range projectors."""

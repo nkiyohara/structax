@@ -21,7 +21,7 @@ from .structure import bind_inputs, separate_inputs
 def automatic_preconditioner(engine, a, method, builder, *, expand):
     """Choose and bind the first admissible exact inverse, using the search context."""
     # Exact solve probes cannot recursively request another named iteration.
-    limits = replace(engine.limits, form=engine.form_limit)
+    limits = replace(engine.limits, max_dense_entries=engine.dense_entry_limit)
     restricted = engine.rules.without("diagonal_by_columns")
     factory = engine.builder(builder.inputs)
     chosen = None
@@ -32,11 +32,13 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
         needed = tuple(q for q, *_ in factory.holes)
         structure, leaves = separate_inputs((*needed, solve(matrix, rhs)), backend=engine.backend)
         rules = restricted if needed else engine.rules
-        graph = expand(structure, rules, limits, check=False, default_dtype=engine.default_dtype)
+        graph = expand(
+            structure, rules, limits, verify_residuals=False, default_dtype=engine.default_dtype
+        )
         choice = select(graph)
         if choice is None:
             return False
-        if limits.memory is not None or limits.flops is not None:
+        if limits.max_memory_entries is not None or limits.max_flops is not None:
             try:
                 choice = assemble_feasible(graph, choice).choice
             except SearchBudgetExceeded:
@@ -93,7 +95,7 @@ def failed_trial(graph, structure, limits, *, expand, default_dtype=None, compil
         structure,
         graph.rules,
         limits,
-        check=graph.check,
+        verify_residuals=graph.verify_residuals,
         default_dtype=graph.default_dtype if default_dtype is None else default_dtype,
     )
     try:

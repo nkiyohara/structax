@@ -12,16 +12,16 @@ from structax.kernels.scans import semiseparable_associative_scan, semiseparable
 from structax.structures.semiseparable import (
     Semiseparable,
     SemiseparableTriangular,
-    causal_ssm,
+    causal_state_space,
     semiseparable,
     semiseparable_triangular,
 )
 from structax.structures.semiseparable.rules import rules
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
-RULES = stx.rules.default_rules.extend(
-    *(rule for rule in rules if rule.name not in {r.name for r in stx.rules.default_rules})
+RULES = stx.default_rules.extend(
+    *(rule for rule in rules if rule.name not in {r.name for r in stx.default_rules})
 )
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
@@ -92,7 +92,7 @@ def close(actual, expected):
 
 
 def compute(q):
-    return stx.compute(q, rules=RULES, limits=LIMITS, return_result=True)
+    return stx.results(q, rules=RULES, limits=LIMITS)
 
 
 @pytest.mark.slow
@@ -157,7 +157,7 @@ def test_causal_ssm_with_full_transitions_and_direct_term():
     d, c, b, a = entries(np.complex128, transition="full")
     direct = d + 0.5j
     # A[0] is unused when the state starts at zero.
-    op = causal_ssm(np.concatenate((np.zeros_like(a[:1]), a)), b, c, direct, chunk_size=3)
+    op = causal_state_space(np.concatenate((np.zeros_like(a[:1]), a)), b, c, direct, chunk_size=3)
     ref = np.diag(direct + np.sum(c * b, axis=1)) + strict_triangle(c, b, a, lower=True)
     rhs = np.arange(len(d), dtype=d.dtype)
     for orient, orient_dense in ORIENTATIONS:
@@ -182,7 +182,7 @@ def test_triangular_solve_and_determinants(dtype):
             op, matrix = orient(t), orient_dense(reference)
             queries = stx.solve(op, rhs), stx.slogdet(op), stx.logabsdet(op)
             plan = stx.plan(queries, rules=RULES, limits=LIMITS)
-            solve, signed, magnitude = plan(queries, return_result=True)
+            solve, signed, magnitude = plan.results(queries)
             assert "solve_semiseparable_triangular" in plan.explain()
             assert solve.ok and signed.ok and magnitude.ok
             close(solve.value, np.linalg.solve(matrix, rhs))
@@ -220,8 +220,8 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
         stx.solve(op, rhs),
         stx.logdet(op),
         stx.diagonal(inverse),
-        stx.sample(op, key, count=4),
-        stx.sample(inverse, key, count=4),
+        stx.sample(op, key, num_samples=4),
+        stx.sample(inverse, key, num_samples=4),
         stx.trace(op),
         stx.diagonal(op),
     )
@@ -231,9 +231,7 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     assert sum(i.op == "_semiseparable_factor_scan" for i in plan._program.body) == 1
     if case in ("diagonal", "tridiagonal", "full_banded"):
         assert "fuse_semiseparable_bands" in plan.explain()
-    solve, determinant, selected, sample, inverse_sample, trace, diagonal = plan(
-        queries, return_result=True
-    )
+    solve, determinant, selected, sample, inverse_sample, trace, diagonal = plan.results(queries)
     assert all(answer.ok for answer in (solve, determinant, selected, sample, inverse_sample))
     lower = np.linalg.cholesky(reference)
     draws = jax.random.normal(key, (len(d), 4), dtype=op.dtype)
@@ -342,7 +340,7 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
                     stx.apply(op, rhs),
                     stx.solve(op, rhs),
                     stx.logdet(op),
-                    stx.quad(inverse, rhs),
+                    stx.quadratic_form(inverse, rhs),
                     stx.diagonal(inverse),
                 )
             )
@@ -382,8 +380,8 @@ def test_torch_cpu(root_shapes):
         stx.solve(op, rhs),
         stx.logdet(op),
         stx.diagonal(stx.inv(op)),
-        stx.sample(op, torch.tensor(9), count=3),
-        stx.sample(stx.inv(op), torch.tensor(9), count=3),
+        stx.sample(op, torch.tensor(9), num_samples=3),
+        stx.sample(stx.inv(op), torch.tensor(9), num_samples=3),
     )
     action, solve, determinant, selected, sample, inverse_sample = compute(queries)
     assert all(
@@ -405,14 +403,14 @@ def test_public_exports_and_scan_aliases():
         assert getattr(package, name) is not None
     assert Semiseparable.__module__ == f"{PACKAGE}.operators"
     assert SemiseparableTriangular.__module__ == f"{PACKAGE}.operators"
-    assert stx.semiseparable is semiseparable
-    assert stx.semiseparable_triangular is semiseparable_triangular
-    assert stx.causal_ssm is causal_ssm
+    assert stx.state_space.semiseparable is semiseparable
+    assert stx.state_space.semiseparable_triangular is semiseparable_triangular
+    assert stx.state_space.causal_state_space is causal_state_space
     assert package.semiseparable_scan is semiseparable_scan
     assert package.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 46
     assert len({rule.name for rule in rules}) == 46
-    assert all(rule in stx.rules.default_rules for rule in rules)
+    assert all(rule in stx.default_rules for rule in rules)
 
 
 @pytest.mark.slow
@@ -444,7 +442,7 @@ def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
         (stx.diagonal(inverse), np.diag(np.linalg.inv(matrix))),
     )
     for query, expected in cases:
-        result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert result.ok
         np.testing.assert_allclose(result.value, expected, rtol=1e-12, atol=1e-12)
 

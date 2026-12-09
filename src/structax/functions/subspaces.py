@@ -44,7 +44,7 @@ class _Frames(Operator):
 class PrincipalAngles(Query):
     """Ascending angles in radians between the column spaces of two frames."""
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return self.operator.shape[1:], real_dtype(self.operator)
 
 

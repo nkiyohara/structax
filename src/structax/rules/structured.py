@@ -1,7 +1,7 @@
 """Circulant, Toeplitz and banded matrices, the transforms that diagonalize them, and
 stacks of small operators.
 
-A circulant is diagonal in the Fourier basis, and a symmetric tridiagonal Toeplitz
+A circulant is diagonal in the DFT basis, and a symmetric tridiagonal Toeplitz
 matrix in the sine basis, so both are `eigen` forms with a unitary basis: everything
 the closure rules know about such forms applies, including the separation of the axes
 of a Kronecker sum. A banded matrix keeps its band through Cholesky and through LU, and
@@ -38,23 +38,23 @@ from ..operators import (
     Sum,
     Toeplitz,
     ToeplitzLevinson,
+    dft,
     diag,
     direct_sum,
-    fourier,
+    dst,
     identity,
     inv,
     same,
-    sine,
 )
 from ..operators.capabilities import inverse_diagonal_guards, is_scalar_triangular
 from ..properties import assume, hermitian, positive_definite, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LogAbsDet,
     LogDet,
-    Quad,
+    QuadraticForm,
     Query,
     SLogDet,
     Trace,
@@ -105,8 +105,8 @@ def _family(kind: type) -> Any:
     reference="P. J. Davis, Circulant Matrices, 1979",
 )
 def diagonalize_circulant(a: Circulant) -> Operator:
-    """C = Fᴴ diag(√n · F c) F, with F the unitary Fourier transform."""
-    return _in_basis(fourier(a.shape[0]).H, _circulant_values(a))
+    """C = Fᴴ diag(√n · F c) F, with F the unitary DFT transform."""
+    return _in_basis(dft(a.shape[0]).H, _circulant_values(a))
 
 
 def _circulant_values(a):
@@ -146,8 +146,8 @@ def _family_forms(pair, basis, spectrum):
 )
 def diagonalize_circulants(pair: tuple[Operator, ...]) -> tuple[Operator, ...]:
     """Circulants of one order, and multiples of the identity, are diagonalized by the
-    same Fourier transform."""
-    return _family_forms(pair, fourier(pair[0].shape[0]).H, _circulant_values)
+    same DFT transform."""
+    return _family_forms(pair, dft(pair[0].shape[0]).H, _circulant_values)
 
 
 @factorization(
@@ -158,7 +158,7 @@ def diagonalize_circulants(pair: tuple[Operator, ...]) -> tuple[Operator, ...]:
 )
 def diagonalize_tridiagonal_toeplitz(a: Toeplitz) -> Operator:
     """tridiag(b, a, b) = S diag(a + 2b cos(kπ/(n+1))) S, with S the sine transform."""
-    return _in_basis(sine(a.n), _sine_values(a))
+    return _in_basis(dst(a.n), _sine_values(a))
 
 
 def _sine_values(a):
@@ -178,7 +178,7 @@ def diagonalize_tridiagonal_toeplitzes(
 ) -> tuple[Operator, ...]:
     """Real symmetric tridiagonal Toeplitz matrices of one order, and multiples of the
     identity, are diagonalized by the same sine transform."""
-    return _family_forms(pair, sine(pair[0].shape[0]), _sine_values)
+    return _family_forms(pair, dst(pair[0].shape[0]), _sine_values)
 
 
 # Banded matrices.
@@ -335,7 +335,7 @@ def _inverse_of_banded_root(a: Product) -> bool:
     proof="Structax.Structured.selected_inversion",
     reference="A. M. Erisman and W. F. Tinney, Communications of the ACM 18 (1975)",
 )
-def selected_inversion(query: Diag) -> Array:
+def selected_inversion(query: DiagonalEntries) -> Array:
     """diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse
     within the band alone, in O(n w²)."""
     a = query.operator
@@ -347,7 +347,7 @@ def selected_inversion(query: Diag) -> Array:
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
-@reduction(Diag, proof="Matrix.of_apply")
+@reduction(DiagonalEntries, proof="Matrix.of_apply")
 def diagonal_structured(a: Circulant | Toeplitz | Banded, offset: int) -> Array:
     """Read the stored band or repeat the entry of a constant diagonal."""
     if offset:
@@ -497,13 +497,13 @@ def _block_query(query):
         return False
     if isinstance(query, Apply):
         return True
-    if isinstance(query, Eigvals) and query.k is not None:
+    if isinstance(query, Eigenvalues) and query.k is not None:
         return False
-    if isinstance(query, Diag) and query.offset:
+    if isinstance(query, DiagonalEntries) and query.offset:
         return False
     block = query.operator.bind_block()
     return block.shape[0] == block.shape[1] and isinstance(
-        query, (Diag, Trace, Quad, LogDet, LogAbsDet, SLogDet, Eigvals)
+        query, (DiagonalEntries, Trace, QuadraticForm, LogDet, LogAbsDet, SLogDet, Eigenvalues)
     )
 
 
@@ -517,7 +517,7 @@ def blockwise(query: Query) -> Any:
     if isinstance(query, Apply):
         return a.apply_parts(query.vector, lambda part, x: ask(apply(part, x), columns=True))
     arrays = a.arrays()
-    if isinstance(query, Quad):
+    if isinstance(query, QuadraticForm):
         rhs = kernels.reshape(
             query.vector, shape=(a.num_blocks, a.bind_block().shape[1], *query.vector.shape[1:])
         )
@@ -539,11 +539,11 @@ def blockwise(query: Query) -> Any:
     if isinstance(query, SLogDet):
         phases, magnitudes = values
         return kernels.prod(phases), kernels.sum(magnitudes)
-    if isinstance(query, (Diag, Eigvals)):
+    if isinstance(query, (DiagonalEntries, Eigenvalues)):
         flat = kernels.reshape(values, shape=(a.shape[0],))
-        if isinstance(query, Eigvals) and hermitian in properties_of(a):
+        if isinstance(query, Eigenvalues) and hermitian in properties_of(a):
             return kernels.sort(kernels.real(flat))
-        if isinstance(query, Eigvals):
+        if isinstance(query, Eigenvalues):
             return kernels.gather(flat, magnitude_order(flat, "largest"))
         return flat
     return kernels.sum(values, axis=0)
@@ -557,10 +557,10 @@ def blockwise(query: Query) -> Any:
     ),
     proof="Matrix.blockDiagonal_apply",
 )
-def diagonal_stack(query: Diag) -> Array:
+def diagonal_stack(query: DiagonalEntries) -> Array:
     """Read diagonals inside the stacked blocks, with zeros between them."""
     a = query.operator
-    (length,), dtype = query.result(frozenset())
+    (length,), dtype = query.output_spec(frozenset())
     if not int(length):
         return kernels.zeros((length,), dtype=dtype)
     m, n = a.bind_block().shape
@@ -736,14 +736,18 @@ def contract_selection(a: Product) -> Operator:
     if len(middle) == 1 and isinstance(middle[0], Diagonal):
         weights = middle[0].oriented(middle[0].values)
     elif middle and not all(isinstance(part, Identity) for part in middle):
-        ones = kernels.ones(indices.shape, dtype=diagonal(a).result(frozenset())[1], like=indices)
+        ones = kernels.ones(
+            indices.shape, dtype=diagonal(a).output_spec(frozenset())[1], like=indices
+        )
         weights = ask(apply(reduce(matmul, middle), ones))
     else:
         count = indices.shape[0]
         dtype = np.int64 if int(count) > np.iinfo(np.int32).max else np.int32
         ones = kernels.ones((count,), dtype=dtype, like=indices)
         counts = kernels.scatter_add(ones, indices, n=selection.n)
-        return diag(kernels.astype(counts, dtype=diagonal(a).result(frozenset())[1]), *a.properties)
+        return diag(
+            kernels.astype(counts, dtype=diagonal(a).output_spec(frozenset())[1]), *a.properties
+        )
     return diag(kernels.scatter_add(weights, indices, n=selection.n), *a.properties)
 
 
@@ -790,7 +794,7 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     ),
     proof="Structax.Closure.diagonal_inverse_triangular",
 )
-def diagonal_inverse_triangular(query: Diag) -> Array:
+def diagonal_inverse_triangular(query: DiagonalEntries) -> Array:
     """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
     from .closure import _checked_reciprocal
 
@@ -811,7 +815,7 @@ def diagonal_inverse_triangular(query: Diag) -> Array:
     ),
     proof="Structax.Structured.diagonal_inv_circulant",
 )
-def diagonal_inv_circulant(query: Diag) -> Array:
+def diagonal_inv_circulant(query: DiagonalEntries) -> Array:
     """Every inverse circulant diagonal entry is the mean reciprocal spectrum."""
     from .closure import _checked_reciprocal, as_original
 
@@ -820,7 +824,7 @@ def diagonal_inv_circulant(query: Diag) -> Array:
     values = _checked_reciprocal(a, spectrum)
     value = kernels.sum(values) / int(a.shape[0])
     return as_original(
-        kernels.broadcast_to(value, shape=(a.shape[0],)), query.result(frozenset())[1]
+        kernels.broadcast_to(value, shape=(a.shape[0],)), query.output_spec(frozenset())[1]
     )
 
 

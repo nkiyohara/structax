@@ -1,4 +1,4 @@
-"""Lower public linear maps and queries into one typed relational DAG."""
+"""Lower public linear maps and queries into one typed network DAG."""
 
 from ..algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace
 from ..algebra.einsum_ops import tensor_signature
@@ -17,13 +17,13 @@ from ..operators import (
 )
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LogAbsDet,
     LogDet,
-    Matrix,
     Norm,
-    Quad,
+    QuadraticForm,
     Sample,
     SLogDet,
     Trace,
@@ -170,8 +170,8 @@ def _query_node(graph, query):
         return graph.add(QueryNode(QueryKind.CONTRACT, (lower_operator(graph, query),)))
     op = query.operator
     if query.method is not None:
-        raise Unsupported(f"Relational lowering for method {query.method} is unavailable")
-    if type(query) in (Apply, Quad):
+        raise Unsupported(f"Network lowering for method {query.method} is unavailable")
+    if type(query) in (Apply, QuadraticForm):
         solve = isinstance(op, Inverse)
         a = lower_operator(graph, op.operand if solve else op)
         if solve and graph[a].signature.inputs != graph[a].signature.outputs:
@@ -193,7 +193,7 @@ def _query_node(graph, query):
             )
             rhs = reshape(graph, graph.add(LeafNode(flat, LeafKind.DENSE, graph.bind(b))), sig)
         action = graph.add(QueryNode(QueryKind.SOLVE if solve else QueryKind.APPLY, (a, rhs)))
-        if isinstance(query, Quad):
+        if isinstance(query, QuadraticForm):
             return graph.add(
                 OperationNode(Signature(inputs=sig.inputs), Op.QUADRATIC_FORM, (rhs, action))
             )
@@ -207,25 +207,25 @@ def _query_node(graph, query):
         return graph.add(QueryNode(QueryKind.FROBENIUS_NORM, (lower_operator(graph, op),)))
     a = lower_operator(graph, op)
     if (
-        isinstance(query, (SLogDet, LogAbsDet, LogDet, Trace, Diag, Eigvals, Sample))
+        isinstance(query, (SLogDet, LogAbsDet, LogDet, Trace, DiagonalEntries, Eigenvalues, Sample))
         and graph[a].signature.outputs != graph[a].signature.inputs
     ):
         a = reshape(graph, a, matrix_signature(op))
     if isinstance(query, Sample):
         key = graph.add(LeafNode(Signature(), LeafKind.KEY, graph.bind(query.key)))
-        return graph.add(QueryNode(QueryKind.SAMPLE, (a, key), parameter=query.count))
+        return graph.add(QueryNode(QueryKind.SAMPLE, (a, key), parameter=query.num_samples))
     kinds = {
-        Matrix: "contract",
+        DenseEntries: "contract",
         Trace: "trace",
-        Diag: "diagonal",
-        Eigvals: "eigenvalues",
+        DiagonalEntries: "diagonal",
+        Eigenvalues: "eigenvalues",
         LogDet: "logdet",
         SLogDet: "slogdet",
         LogAbsDet: "slogdet",
     }
     if type(query) not in kinds:
-        raise Unsupported(f"Relational lowering for {type(query).__name__} is unavailable")
-    if isinstance(query, Diag) and (query.offset or op.shape[0] != op.shape[1]):
+        raise Unsupported(f"Network lowering for {type(query).__name__} is unavailable")
+    if isinstance(query, DiagonalEntries) and (query.offset or op.shape[0] != op.shape[1]):
         # An offset indexes the flattened matrix coordinates.
         return graph.add(
             QueryNode(

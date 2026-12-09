@@ -9,7 +9,7 @@ from ...fields import literal_one
 from ...ir import ask
 from ...operators import Array, Diagonal, Identity, Inverse, Operator, Product, Sum, inv, same
 from ...properties import hermitian, positive_definite, symmetric
-from ...queries import Apply, Diag, Query, SLogDet, Trace, diagonal
+from ...queries import Apply, DiagonalEntries, Query, SLogDet, Trace, diagonal
 from ...rules import shapes
 from ...rules.core import factorization, properties_of, reduction
 from ...rules.forwarding import forward_query
@@ -30,11 +30,11 @@ _ULV = "S. Chandrasekaran, M. Gu and T. Pals, SIAM J. Matrix Anal. Appl. 28 (200
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda q: isinstance(q.operator, (HODLR, HSS)) and q.offset == 0,
     proof="Structax.Hierarchical.diagonal",
 )
-def diagonal_hierarchical(q: Diag) -> Array:
+def diagonal_hierarchical(q: DiagonalEntries) -> Array:
     """The main diagonal lies entirely in the stored diagonal blocks."""
     a = q.operator
     blocks = a.diagonal_blocks if isinstance(a, HODLR) else a.diagonals
@@ -124,12 +124,12 @@ def _selected_root(a):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda q: q.offset == 0 and _selected_root(q.operator) is not None,
     proof="Structax.HierarchicalSelected.inverse_diagonal",
     reference=_ULV,
 )
-def diagonal_inverse_root(q: Diag) -> Array:
+def diagonal_inverse_root(q: DiagonalEntries) -> Array:
     "Select the inverse leaf blocks by the factor's tree recursion."
     root = _selected_root(q.operator)
     values = selected_hodlr(root.tree) if isinstance(root, HODLRFactor) else selected_hss(root)
@@ -175,7 +175,7 @@ def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda q: (
         q.offset == 0
         and isinstance(q.operator, Inverse)
@@ -184,7 +184,7 @@ def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     ),
     proof="Structax.HierarchicalSelected.general_inverse_diagonal",
 )
-def diagonal_inverse_hss_ulv(q: Diag) -> Array:
+def diagonal_inverse_hss_ulv(q: DiagonalEntries) -> Array:
     "Propagate inverse interface corrections down a general HSS tree."
     return selected_general_hss(q.operator.operand)
 

@@ -16,7 +16,7 @@ from ..operators.builders import permutation_from_bijection
 from ..properties import assume, hermitian, isometry, symmetric, unitary
 from .network import TensorNetwork
 from .numpy_ops import as_dimension_tuple, distinct_axis_positions, expand_dims
-from .space import Axis, Signature, TensorSpace, normalize_axis_positions
+from .space import Axis, Signature, TensorSpace
 
 
 def _apply_axis(g, axis, make, *args):
@@ -40,10 +40,6 @@ def _apply_axis(g, axis, make, *args):
 
 
 def _vector_map(a, axis, make, dtype=None):
-    if isinstance(a, Integral):
-        n = Axis(a).size
-        distinct_axis_positions(axis, 1)
-        return make(n, dtype)
     g = as_tensor_network(a)
     (i,) = distinct_axis_positions(axis, len(g.signature.axes))
     if dtype is not None and canonical_dtype(dtype) != g.dtype:
@@ -61,12 +57,20 @@ def _flip(n, *, like=None):
     )
 
 
-def flip(n_or_a, axis=None):
-    """Reverse a vector space or any subset of the free tensor axes."""
-    if isinstance(n_or_a, Integral):
-        n = Axis(n_or_a).size
-        return _flip(n) if distinct_axis_positions(axis, 1) else identity(n)
-    g = as_tensor_network(n_or_a)
+def reversal(n):
+    """Permutation that reverses n coordinates."""
+    return _flip(Axis(n).size)
+
+
+def _array_network(a, builder):
+    if isinstance(a, Integral):
+        raise TypeError(f"use stx.{builder} for a size-based operator")
+    return as_tensor_network(a)
+
+
+def flip(a, axis=None):
+    """Reverse the selected tensor axes."""
+    g = _array_network(a, "reversal")
     for i in distinct_axis_positions(axis, len(g.signature.axes)):
         g = _apply_axis(g, i, _flip)
     return g
@@ -79,22 +83,21 @@ def _roll(n, shift, *, like=None):
     return assume(permutation_from_bijection(indices), unitary)
 
 
-def roll(n_or_a, shift, axis=None):
+def cyclic_shift(n, shift):
+    """Permutation that cyclically shifts n coordinates."""
+    return _roll(Axis(n).size, index(shift))
+
+
+def roll(a, shift, axis=None):
     """Cyclic shift, flattening in C order when a tensor has no specified axis."""
-    vector = isinstance(n_or_a, Integral)
-    g = None if vector else as_tensor_network(n_or_a)
+    g = _array_network(a, "cyclic_shift")
     shifts = as_dimension_tuple(shift)
     if axis is None:
-        if vector:
-            return _roll(Axis(n_or_a).size, sum(shifts))
         shape = (g.outputs * g.inputs).shape
         flat = _apply_axis(g.reshape((-1,)), 0, _roll, sum(shifts))
         restored = flat.reshape(shape)
         return restored._recut(range(len(g.outputs)), range(len(g.outputs), len(shape)))
     axes, shifts = np.broadcast_arrays(as_dimension_tuple(axis), shifts)
-    if vector:
-        normalize_axis_positions(axes, 1)
-        return _roll(Axis(n_or_a).size, sum(map(index, shifts)))
     for i, k in zip(axes, shifts, strict=True):
         (i,) = distinct_axis_positions(i, len(g.signature.axes))
         g = _apply_axis(g, i, _roll, index(k))
@@ -113,14 +116,16 @@ def _pad(n, width, *, like=None):
     return assume(_interval(left, left + n, left + n + right, like).H, isometry)
 
 
-def pad(n_or_a, pad_width, axis=None):
+def zero_padding(n, pad_width):
+    """Embed n coordinates between zero-padded margins."""
+    return _pad(Axis(n).size, np.broadcast_to(pad_width, (2,)))
+
+
+def pad(a, pad_width, axis=None):
     """Zero-pad selected axes. A vector-space padding map is a selection adjoint."""
-    vector = isinstance(n_or_a, Integral)
-    g = None if vector else as_tensor_network(n_or_a)
-    axes = distinct_axis_positions(axis, 1 if vector else len(g.signature.axes))
+    g = _array_network(a, "zero_padding")
+    axes = distinct_axis_positions(axis, len(g.signature.axes))
     widths = np.broadcast_to(pad_width, (len(axes), 2))
-    if vector:
-        return _pad(Axis(n_or_a).size, widths[0]) if axes else identity(n_or_a)
     for i, width in zip(axes, widths, strict=True):
         g = _apply_axis(g, i, _pad, width)
     return g
@@ -169,6 +174,8 @@ def stack(operators, axis=0):
 
 
 def _difference(n, dtype, order, *, like=None):
+    if order < 0:
+        raise ValueError("difference order must be nonnegative")
     if dtype is not None and dtype not in ("real", "complex"):
         dtype = canonical_dtype(dtype)
     if order == 0:
@@ -191,22 +198,36 @@ def _difference(n, dtype, order, *, like=None):
     return _interval(0, n - order, n, like) @ banded(bands, range(order + 1))
 
 
-def diff(n_or_a, order=1, *, axis=-1, dtype=None):
-    """Forward linear differences on numeric arrays. Boolean XOR differences are unsupported."""
-    order = index(order)
-    if order < 0:
-        raise ValueError("difference order must be nonnegative")
-    return _vector_map(n_or_a, axis, partial(_difference, order=order), dtype)
+def finite_difference(n, order=1, *, dtype=None):
+    """Forward finite-difference stencil on n coordinates."""
+    return _difference(Axis(n).size, dtype, index(order))
+
+
+def diff(a, n=1, axis=-1, *, dtype=None):
+    """Forward linear differences along a tensor axis."""
+    return _vector_map(
+        _array_network(a, "finite_difference"), axis, partial(_difference, order=index(n)), dtype
+    )
 
 
 @singledispatch
-def cumsum(n_or_a, *, axis=-1, dtype=None):
-    """Inclusive prefix sum along a free axis, or the rank-one triangular map on n entries."""
-    g = as_tensor_network(n_or_a)
+def prefix_sum_kernel(n, *, dtype, like=None):
+    """Construct a prefix-sum map using the registered triangular structure."""
+    raise TypeError("prefix sum size must be an integer")
+
+
+def prefix_sum(n, *, dtype=None):
+    """Inclusive prefix-sum operator on n coordinates."""
+    return prefix_sum_kernel(Axis(n).size, dtype=dtype)
+
+
+def cumsum(a, axis=-1, *, dtype=None):
+    """Inclusive prefix sums along a tensor axis."""
+    g = _array_network(a, "prefix_sum")
     if axis is None:
         g, axis = g.reshape((-1,)), 0
     if dtype is None:
         dtype = g.accumulation_dtype()
     return _vector_map(
-        g, axis, lambda n, dt, like: cumsum.dispatch(Integral)(n, dtype=dt, like=like), dtype
+        g, axis, lambda n, dt, like: prefix_sum_kernel(int(n), dtype=dt, like=like), dtype
     )

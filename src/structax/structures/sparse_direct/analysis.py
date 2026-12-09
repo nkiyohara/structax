@@ -22,7 +22,7 @@ from ...operators.capabilities import (
 from ...operators.helpers import array_input, static_size
 from ...properties import Property, assume
 from ...queries import (
-    Diag,
+    DiagonalEntries,
     action_dtype,
     diagonal,
     working_precision,
@@ -247,7 +247,7 @@ def _has_scalar_triangular_solve(op: SparseTriangular) -> bool:
     return True
 
 
-@reduction(Diag, proof="Structax.Sparse.diagonal")
+@reduction(DiagonalEntries, proof="Structax.Sparse.diagonal")
 def diagonal_static_sparse(a: StaticSparse | SparseTriangular, offset: int) -> Array:
     """Gather the stored diagonal and fill absent entries with zeros."""
     row, _, length = diagonal(a, offset).span()
@@ -557,10 +557,10 @@ def analyze_sparse_qr(a: StaticSparse, *, limits=None) -> SparseQRAnalysis:
     """
     rows, cols = _pattern(a)
     result = _analyze_qr(a.shape, rows, cols, a.ordering, a.max_nnz)
-    if limits is not None and limits.memory is not None:
+    if limits is not None and limits.max_memory_entries is not None:
         required = result.workspace + result.index_entries + 1
-        if required > limits.memory:
+        if required > limits.max_memory_entries:
             raise Unsupported(
-                f"sparse QR workspace needs {required} entries, memory={limits.memory}"
+                f"sparse QR workspace needs {required} entries, memory={limits.max_memory_entries}"
             )
     return result

@@ -15,7 +15,7 @@ from support.cases import representative_cases
 from support.matrices import random_spd
 
 import structax as stx
-from structax.operators import banded, circulant, direct_sum, fourier, sine, toeplitz
+from structax.operators import banded, circulant, dft, direct_sum, dst, toeplitz
 
 rng = np.random.default_rng(1)
 
@@ -37,11 +37,11 @@ def test_mapped_banded_solves_keep_the_shared_pivot_check():
         upper = banded((np.array([pivot, 2.0, 4.0]), np.array([0.5, 0.5])), (0, 1))
         return stx.diagonal(stx.inv(upper))
 
-    plan = stx.plan(query(1.0), limits=stx.Limits(form=0))
-    good = plan(query(1.0), return_result=True)
+    plan = stx.plan(query(1.0), limits=stx.Limits(max_dense_entries=0))
+    good = plan.results(query(1.0))
     assert good.ok
     np.testing.assert_allclose(good.value, [1.0, 0.5, 0.25])
-    unresolved = plan(query(1e-30), return_result=True)
+    unresolved = plan.results(query(1e-30))
     assert unresolved.status == stx.Status.UNRESOLVED
     assert np.isnan(unresolved.value).all()
 
@@ -142,9 +142,7 @@ DEFINITE = [
 def test_solve_and_determinant_match_the_dense_reference(name):
     operator, reference = operators().cases[name]()
     y = rng.standard_normal(reference.shape[0])
-    x, determinant = stx.compute(
-        (stx.solve(operator, y), stx.slogdet(operator)), return_result=True
-    )
+    x, determinant = stx.results((stx.solve(operator, y), stx.slogdet(operator)))
     assert x.ok and np.allclose(x.value, np.linalg.solve(reference, y))
     assert determinant.ok
     assert np.allclose(determinant.value[1], np.linalg.slogdet(reference)[1])
@@ -153,9 +151,7 @@ def test_solve_and_determinant_match_the_dense_reference(name):
 @pytest.mark.parametrize("name", DEFINITE)
 def test_log_determinant_and_inverse_diagonal(name):
     operator, reference = operators().cases[name]()
-    logdet, variances = stx.compute(
-        (stx.logdet(operator), stx.diagonal(stx.inv(operator))), return_result=True
-    )
+    logdet, variances = stx.results((stx.logdet(operator), stx.diagonal(stx.inv(operator))))
     assert logdet.ok and np.allclose(logdet.value, np.linalg.slogdet(reference)[1])
     assert variances.ok and np.allclose(variances.value, np.diag(np.linalg.inv(reference)))
 
@@ -172,10 +168,10 @@ def test_a_general_toeplitz_matrix_says_what_would_work():
     from structax.structures.displacement.rules import rules as displacement_rules
 
     matrix = toeplitz(general_column, row=general_column[::-1])
-    without_displacement = stx.rules.default_rules.without(*(r.name for r in displacement_rules))
-    with pytest.raises(stx.PlanningError, match=r"Limits\(form="):
+    without_displacement = stx.default_rules.without(*(r.name for r in displacement_rules))
+    with pytest.raises(stx.PlanningError, match=r"Limits\(max_dense_entries="):
         stx.plan(stx.solve(matrix, np.ones(n)), rules=without_displacement)
-    answer = stx.compute(stx.solve(matrix, np.ones(n)), return_result=True)
+    answer = stx.results(stx.solve(matrix, np.ones(n)))
     assert answer.ok
 
 
@@ -187,11 +183,11 @@ def test_eigenvalues_of_a_tridiagonal_toeplitz_matrix():
 
 
 def test_transforms_are_unitary_leaves():
-    F, S = fourier(n), sine(n)
+    F, S = dft(n), dst(n)
     x = rng.standard_normal(n)
     assert np.allclose(np.asarray(F.matvec(x)), np.fft.fft(x, norm="ortho"))
     assert np.allclose(np.asarray(S.matvec(S.matvec(x))), x)
-    assert stx.unitary in stx.rules.infer(F, stx.rules.default_rules)
+    assert stx.unitary in stx.rules.infer(F, stx.default_rules)
 
 
 def test_cost_of_a_circulant_solve_is_n_log_n():

@@ -4,9 +4,9 @@ import inspect
 import numpy as np
 
 import structax as stx
+from structax import default_rules
 from structax.backends import by_name, use_backend
 from structax.ir.trace import Builder
-from structax.rules import default_rules
 
 
 def assert_predicates_preserve_backend_tables():
@@ -16,7 +16,7 @@ def assert_predicates_preserve_backend_tables():
     with use_backend("numpy"):
         diagonal = stx.diag(np.array([2.0, 3.0, 4.0]))
         toeplitz = stx.toeplitz(np.array([3.0, 0.2, 0.1]), stx.positive_definite)
-        cauchy = stx.cauchy_like(
+        cauchy = stx.structures.cauchy_like(
             np.arange(3, dtype=float),
             np.arange(3, dtype=float) + 4,
             np.ones((3, 1)),

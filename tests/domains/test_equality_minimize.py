@@ -62,26 +62,25 @@ def test_kkt_primal_dual_derivatives(backend, representation):
         if representation == "operator":
             a = stx.dense(a)
         elif representation == "static_sparse":
-            a = stx.static_sparse(a.reshape(-1), (0, 0, 0), (0, 1, 2), (1, 3))
-        return minimize(
+            a = stx.sparsity.static_sparse(a.reshape(-1), (0, 0, 0), (0, 1, 2), (1, 3))
+        return minimize.results(
             lambda x, d, c: (d * x**2 / 2 - c * x).sum(),
             d * 0,
             d,
             c,
             constraints=(a, b),
             hessian=lambda x, d, c: stx.diag(d, stx.positive_definite),
-            limits=stx.Limits(form=0 if representation == "static_sparse" else 16),
+            limits=stx.Limits(max_dense_entries=0 if representation == "static_sparse" else 16),
             atol=1e-12,
-            return_result=True,
         )
 
     with stx.use_backend(backend):
         inputs = tuple(map(convert, parameters))
-        with stx.inspect() as report:
+        with stx.record_plans() as report:
             answer = jax.jit(solve)(*inputs) if backend == "jax" else solve(*inputs)
         assert answer.ok
         if representation == "static_sparse":
-            assert not report.has_form_matrix
+            assert not report.formed_dense_matrix
         np.testing.assert_allclose(
             extract(concat(answer.value)), _reference(*parameters), atol=1e-11
         )
@@ -118,16 +117,15 @@ def test_default_hessian_kkt_solvers(method):
     d, c, a, b = map(jnp.asarray, _data())
 
     def solve(c):
-        return minimize(
+        return minimize.results(
             lambda x, d, c: (d * x**2 / 2 - c * x).sum(),
             jnp.zeros(3),
             d,
             c,
             constraints=(a, b),
             linear_method=method,
-            limits=stx.Limits(form=16),
+            limits=stx.Limits(max_dense_entries=16),
             atol=1e-12,
-            return_result=True,
         )
 
     answer = jax.jit(solve)(c)
@@ -173,13 +171,12 @@ def test_failed_kkt_values_derivatives(backend, kind):
     }[kind]
 
     def solve(p):
-        return minimize(
+        return minimize.results(
             lambda x, p: (d * x**2 / 2 - p * x).sum(),
             d * 0,
             p,
             constraints=(a, b),
             max_iterations=0,
-            return_result=True,
         )
 
     with stx.use_backend(backend):
@@ -196,11 +193,10 @@ def test_failed_kkt_values_derivatives(backend, kind):
 
 def test_constrained_minimum_with_singular_objective_hessian():
     answer = jax.jit(
-        lambda: minimize(
+        lambda: minimize.results(
             lambda x: x[1] ** 2,
             jnp.zeros(2),
             constraints=(jnp.array([[1.0, 0.0]]), jnp.array([2.0])),
-            return_result=True,
         )
     )()
     assert answer.ok
@@ -215,7 +211,10 @@ def test_constraints_validation():
         minimize(f, jnp.ones(3), constraints=(jnp.ones((2, 4)), jnp.ones(2)))
     with pytest.raises(stx.PlanningError):
         minimize(
-            f, jnp.zeros(3), constraints=(jnp.ones((1, 3)), jnp.zeros(1)), limits=stx.Limits(form=0)
+            f,
+            jnp.zeros(3),
+            constraints=(jnp.ones((1, 3)), jnp.zeros(1)),
+            limits=stx.Limits(max_dense_entries=0),
         )
 
 
@@ -230,15 +229,16 @@ def test_redundant_constraints_at_stationary_initial_point(backend, sparse):
         x, a = jnp.zeros(2), jnp.ones((2, 2))
     with stx.use_backend(backend):
         operator = (
-            stx.static_sparse(a.reshape(-1), (0, 0, 1, 1), (0, 1, 0, 1), (2, 2)) if sparse else a
+            stx.sparsity.static_sparse(a.reshape(-1), (0, 0, 1, 1), (0, 1, 0, 1), (2, 2))
+            if sparse
+            else a
         )
-        answer = minimize(
+        answer = minimize.results(
             lambda x: (x**2).sum(),
             x,
             constraints=(operator, x),
             hessian=lambda x: stx.diag(x * 0 + 2),
-            limits=stx.Limits(form=0 if sparse else 16),
-            return_result=True,
+            limits=stx.Limits(max_dense_entries=0 if sparse else 16),
         )
         assert answer.status == stx.Status.UNRESOLVED
         assert all(
@@ -253,13 +253,12 @@ def test_nonlinear_constrained_solution_uses_exact_hessian():
     c = d * target + target**3 + a.T @ multiplier
 
     def solve(c):
-        return minimize(
+        return minimize.results(
             lambda x, c: (d * x**2 / 2 + x**4 / 4 - c * x).sum(),
             jnp.zeros(3),
             c,
             constraints=(a, b),
             atol=1e-12,
-            return_result=True,
         )
 
     result = jax.jit(solve)(c)
@@ -278,12 +277,11 @@ def test_nonlinear_constrained_solution_uses_exact_hessian():
 
 def test_constraint_operator_can_contain_an_inverse():
     a = stx.inv(stx.dense(jnp.array([[2.0, 0.1], [0.1, 1.0]]), stx.positive_definite))
-    result = minimize(
+    result = minimize.results(
         lambda x: (x**2).sum(),
         jnp.zeros(2),
         constraints=(a, jnp.array([1.0, 2.0])),
-        limits=stx.Limits(form=16),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=16),
     )
     assert result.ok
     np.testing.assert_allclose(result.value[0], [2.2, 2.1], atol=1e-12)
@@ -291,11 +289,10 @@ def test_constraint_operator_can_contain_an_inverse():
 
 def test_constraint_identity_without_declared_dtype():
     target = jnp.array([1.0, 2.0])
-    answer = minimize(
+    answer = minimize.results(
         lambda x: (x * x).sum(),
         jnp.zeros(2),
         constraints=(stx.identity(2), target),
-        return_result=True,
     )
     assert answer.ok
     np.testing.assert_allclose(answer.value[0], target, atol=1e-12)
@@ -315,11 +312,10 @@ def test_constraint_coordinates_restore_tree_and_dual(backend):
         target.requires_grad_()
 
     def solve(target):
-        return minimize(
+        return minimize.results(
             lambda x: x["a"] ** 2 + x["b"].sum() ** 2,
             initial,
             constraints=(array([[1.0, 1.0]]), target),
-            return_result=True,
         )
 
     with stx.use_backend(backend):

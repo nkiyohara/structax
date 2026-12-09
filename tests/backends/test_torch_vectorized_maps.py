@@ -29,7 +29,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     query = stx.solve(stx.direct_sum(stx.dense, matrices), rhs.flatten())
     plan = stx.plan(query)
     assert any(ins.op == "map" for ins in plan._program.body)
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     dense = torch.linalg.solve(matrices, rhs)
     assert answer.status == stx.Status.OK
     torch.testing.assert_close(answer.value.reshape_as(rhs), dense)
@@ -165,7 +165,7 @@ def test_compiled_direct_solve(name):
         operator = stx.kron(stx.diag(d), stx.triangular(a))
         b, exact = b.repeat(3), torch.kron(d.diag(), a)
         queries = stx.solve(operator, b)
-    limits = stx.Limits(form=1) if name == "woodbury" else stx.Limits()
+    limits = stx.Limits(max_dense_entries=1) if name == "woodbury" else stx.Limits()
     plan, ((value, status, _),) = _compiled_answers(queries, explain=name == "stack", limits=limits)
     assert status == stx.Status.OK
     torch.testing.assert_close(value, torch.linalg.solve(exact, b))
@@ -207,7 +207,7 @@ def test_compiled_sparse_spmv():
 def test_compiled_sampling_uses_new_keys_without_recompiling():
     _, _, d, _ = _problem()
     seed = torch.tensor(17)
-    query = stx.sample(stx.diag(d, stx.positive_definite), seed, count=2)
+    query = stx.sample(stx.diag(d, stx.positive_definite), seed, num_samples=2)
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)
     graphs = []
@@ -277,7 +277,7 @@ def test_compiled_status_and_nan_on_failure(name):
         query = stx.solve(stx.dense(-d.diag(), stx.positive_definite), b)
         expected = stx.Status.VIOLATED
     elif name == "selection":
-        query = stx.select(torch.tensor([1, -1]), 3) @ b
+        query = stx.selection(torch.tensor([1, -1]), 3) @ b
         expected = stx.Status.VIOLATED
     else:
         method = stx.GMRES(max_iterations=0, preconditioner=None)
@@ -303,7 +303,7 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
 
     compiled = torch.compile(plan.call, backend="aot_eager", fullgraph=True)
     (((value, status, _),), _) = compiled(*arrays)
-    eager = plan(query, return_result=True)
+    eager = plan.results(query)
     matrix = entries.diag() if name == "diagonal" else entries
     expected = torch.autograd.grad(torch.linalg.solve(matrix, b).square().sum(), (entries, b))
     assert status == eager.status == stx.Status.OK

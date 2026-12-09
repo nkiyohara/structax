@@ -39,7 +39,7 @@ from .helpers import (
     transposed_properties,
     weight_dtype,
 )
-from .leaves import Dense, Diagonal, Fourier, Identity, Permutation, Selection, Sine, Zero
+from .leaves import DFT, DST, Dense, Diagonal, Identity, Permutation, Selection, Zero
 from .positive_scalars import PositiveScalar, checked_positive
 
 
@@ -777,7 +777,7 @@ class Factored(Operator):
 _part_fields = {Sum: "terms", Product: "factors", Kronecker: "factors", BlockDiagonal: "blocks"}
 
 
-_typeless_leaves = (Identity, Selection, Permutation, Fourier, Sine)
+_typeless_leaves = (Identity, Selection, Permutation, DFT, DST)
 
 
 def _promote_identities(operator, field_name):

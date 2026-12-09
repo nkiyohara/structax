@@ -142,7 +142,7 @@ class _ColumnProof:
                         "plan",
                         "matching independent columns",
                         (f"search budget {self.budget} exhausted before proving compatibility",),
-                        ("increase Limits.budget",),
+                        ("increase Limits.search_budget",),
                     )
             yield option
 
@@ -303,9 +303,12 @@ def bind_projections(graph, roots, projections):
         if not options and not children:
             bound[site] = goal, ()
             return bound[site]
-        if len(graph.candidates) >= graph.limits.budget:
+        if len(graph.candidates) >= graph.limits.search_budget:
             raise SearchBudgetExceeded(
-                "plan", "fusion", ("fusion goal budget exhausted",), ("increase Limits.budget",)
+                "plan",
+                "fusion",
+                ("fusion goal budget exhausted",),
+                ("increase Limits.search_budget",),
             )
 
         variant = replace(goal, variant=len(bound))

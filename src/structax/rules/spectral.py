@@ -32,7 +32,17 @@ from ..operators import (
     orthonormal,
 )
 from ..properties import Property, unitary
-from ..queries import Apply, Eigvals, LeastSquares, SVDvals, apply, diagonal, lstsq, solve, svdvals
+from ..queries import (
+    Apply,
+    Eigenvalues,
+    LeastSquares,
+    SingularValues,
+    apply,
+    diagonal,
+    lstsq,
+    solve,
+    svdvals,
+)
 from . import shapes
 from .closure import as_original
 from .core import factorization, properties_of, reduction
@@ -126,7 +136,7 @@ def pseudoinverse_fit(a: Pseudoinverse, vector: Array) -> LeastSquares:
 def apply_pseudoinverse(a: Pseudoinverse, vector: Array) -> Array:
     """A⁺ b is the minimum-norm least-squares fit of A x to b."""
     value = ask(pseudoinverse_fit(a, vector), columns=True)
-    return as_original(value, apply(a, vector).result(frozenset())[1])
+    return as_original(value, apply(a, vector).output_spec(frozenset())[1])
 
 
 @factorization(
@@ -158,7 +168,7 @@ def apply_null_space(a: NullSpace, forms: Any, vector: Array) -> Array:
     mask = keep if len(vector.shape) == 1 else keep[:, None]
     kept = guard(kernels.where(mask, coordinates, 0), *statuses)
     projected = ask(apply(right, kept), columns=True)
-    return as_original(vector - projected, apply(a, vector).result(frozenset())[1])
+    return as_original(vector - projected, apply(a, vector).output_spec(frozenset())[1])
 
 
 @reduction(
@@ -189,12 +199,12 @@ def least_squares_isometric(
         valid = require(kernels.all(kernels.isfinite(reciprocal)))
         coordinates = diag(guard(reciprocal, valid, *statuses)).matvec(projected)
     value = ask(apply(right, coordinates), columns=True)
-    _, dtype = LeastSquares(operator=a, vector=vector).result(frozenset())
+    _, dtype = LeastSquares(operator=a, vector=vector).output_spec(frozenset())
     return as_original(value, dtype)
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     forms=_isometric_form,
     proof="Structax.Spectral.svdvals_from_unitary_eigen",
 )
@@ -211,7 +221,7 @@ def svdvals_from_unitary_eigen(a: Operator, forms: Any, k: int | None) -> Array:
     return values if k is None else values[:k]
 
 
-@reduction(SVDvals, forms=_isometric_form, proof="Structax.Spectral.svals_isometric")
+@reduction(SingularValues, forms=_isometric_form, proof="Structax.Spectral.svals_isometric")
 def svdvals_isometric(a: Operator, forms: Any, k: int | None) -> Array:
     """The singular values of A = U C Vᴴ are those of C: its diagonal when it is diagonal,
     and those of a small SVD when it is triangular. The thin spectrum is sorted in
@@ -322,7 +332,7 @@ def eigen_direct_sum(a: BlockDiagonal, forms: Any) -> Operator:
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     where=lambda a: shapes.gram_factor(a) is not None,
     proof="Structax.Spectral.eigvals_gram",
 )
@@ -334,7 +344,7 @@ def eigvals_gram(a: Product, k: int | None) -> Array:
     values = ask(svdvals(shapes.gram_factor(a)))
     squared = values * values
     ordered = kernels.pad(kernels.flip(squared), before=a.shape[0] - squared.shape[0])
-    return as_original(ordered, Eigvals(operator=a).result(properties_of(a))[1])
+    return as_original(ordered, Eigenvalues(operator=a).output_spec(properties_of(a))[1])
 
 
 rules = (

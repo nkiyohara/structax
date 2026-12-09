@@ -65,7 +65,7 @@ def test_the_action_adds_duplicates(orientation, columns):
     matrix = {"plain": reference, "T": reference.T, "H": reference.conj().T}[orientation]
     shape = (matrix.shape[1], 3) if columns else (matrix.shape[1],)
     x = jnp.asarray(rng.standard_normal(shape))
-    answer = stx.compute(operator @ x, limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(operator @ x, limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     np.testing.assert_allclose(answer.value, matrix @ np.asarray(x), atol=1e-12)
 
@@ -74,14 +74,14 @@ def test_complex_values_conjugate_under_the_adjoint():
     v = values + 1j * jnp.asarray(rng.standard_normal(nnz))
     B = stx.sparse(v, rows, cols, (m, n))
     y = jnp.asarray(rng.standard_normal(m))
-    answer = stx.compute(B.H @ y, limits=stx.Limits(form=0))
+    answer = stx.compute(B.H @ y, limits=stx.Limits(max_dense_entries=0))
     np.testing.assert_allclose(answer, dense(v, rows, cols, (m, n)).conj().T @ y)
 
 
 def test_no_entries():
     empty = jnp.zeros(0, dtype=jnp.int64)
     B = stx.sparse(jnp.zeros(0), empty, empty, (3, 4))
-    answer = stx.compute(B @ jnp.ones(4), limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(B @ jnp.ones(4), limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     np.testing.assert_array_equal(answer.value, np.zeros(3))
 
@@ -90,11 +90,11 @@ def test_diagonal_and_trace_in_one_pass_over_the_entries():
     v, r, c, shape = square()
     B = stx.sparse(v, r, c, shape)
     queries = stx.diagonal(B), stx.trace(B)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     text = plan.explain()
     assert "trace_from_diagonal" in text and "diagonal_sparse" in text
     assert sum(step.op == "scatter_add" for step in plan._program.body) == 1
-    diagonal, trace = plan(queries, return_result=True)
+    diagonal, trace = plan.results(queries)
     assert diagonal.ok and trace.ok
     matrix = dense(v, r, c, shape)
     np.testing.assert_allclose(diagonal.value, np.diag(matrix))
@@ -110,8 +110,8 @@ def test_rectangular_diagonal_adds_repeats_in_each_orientation(backend, shape):
     c = array([1, 1, shape[1] - 1, 0])
     a = stx.sparse(v, r, c, shape)
     matrices = (a, a.T, a.H, a.T.H)
-    answers = stx.compute(
-        tuple(map(stx.diagonal, matrices)), limits=stx.Limits(form=0), return_result=True
+    answers = stx.results(
+        tuple(map(stx.diagonal, matrices)), limits=stx.Limits(max_dense_entries=0)
     )
     expected = np.array([6 - 3j, 1 + 7j, 0])
     for answer, target in zip(answers, (expected, expected, expected.conj(), expected.conj())):
@@ -128,7 +128,7 @@ def test_sparse_diagonal_compares_wide_unsigned_and_signed_coordinates(backend):
     entries = array(np.array([3, 4], dtype=np.int32))
     for rows, cols, shape in ((small, large, (2, 2**32)), (large, small, (2**32, 2))):
         operator = stx.sparse(entries, rows, cols, shape)
-        answer = stx.compute(stx.diagonal(operator), limits=stx.Limits(form=0), return_result=True)
+        answer = stx.results(stx.diagonal(operator), limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
         np.testing.assert_array_equal(answer.value, [0, 3])
 
@@ -143,7 +143,7 @@ def test_a_coordinate_outside_the_shape_is_violated(bad):
     else:
         r = r.at[4].set(-1)
     B = stx.sparse(values, r, c, (m, n))
-    answer = stx.compute(B @ jnp.ones(n), limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(B @ jnp.ones(n), limits=stx.Limits(max_dense_entries=0))
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value).all()
 
@@ -168,7 +168,7 @@ def test_zero_dimensions_accept_empty_coordinates(shape):
     assert a.norm_bound() == 0
     for matrix in (a, a.H):
         for columns in (0, 2):
-            result = stx.compute(matrix @ jnp.ones((matrix.shape[1], columns)), return_result=True)
+            result = stx.results(matrix @ jnp.ones((matrix.shape[1], columns)))
             assert result.ok
             np.testing.assert_array_equal(result.value, np.zeros((matrix.shape[0], columns)))
 
@@ -199,7 +199,7 @@ def test_sparse_constructor_validates_each_array_and_static_dimension():
 def test_entrywise_conjugation_preserves_rectangular_coordinates():
     a = stx.sparse([2 + 1j, -1j], [1, 0], [0, 2], (2, 3))
     x = jnp.array([1 - 1j, 1j, 3j])
-    result = stx.compute(a.T.H @ x, limits=stx.Limits(form=0), return_result=True)
+    result = stx.results(a.T.H @ x, limits=stx.Limits(max_dense_entries=0))
     assert result.ok
     np.testing.assert_array_equal(result.value, [1j * x[2], (2 - 1j) * x[0]])
 
@@ -213,8 +213,8 @@ def test_jitted_sparse_plan_checks_both_coordinate_arrays_and_preserves_exact_va
     def query(r, c):
         return stx.sparse(entries, r, c, (3, 3)) @ x
 
-    plan = stx.plan(query(rows, cols), limits=stx.Limits(form=0))
-    apply = jax.jit(lambda r, c: plan(query(r, c), return_result=True))
+    plan = stx.plan(query(rows, cols), limits=stx.Limits(max_dense_entries=0))
+    apply = jax.jit(lambda r, c: plan.results(query(r, c)))
     answer = apply(rows, cols)
     assert answer.ok
     np.testing.assert_array_equal(answer.value, [0, 2**53 + 3, 4])
@@ -226,7 +226,7 @@ def test_jitted_sparse_plan_checks_both_coordinate_arrays_and_preserves_exact_va
 
 def test_one_plan_serves_new_entries_and_coordinates():
     query = stored() @ jnp.ones(n)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     r2 = jnp.asarray(rng.integers(0, m, nnz))
     c2 = jnp.asarray(rng.integers(0, n, nnz))
     v2 = jnp.asarray(rng.standard_normal(nnz))
@@ -248,7 +248,7 @@ def test_iterative_solves_without_forming(sparse_backend, method):
     v, r, c, shape = square(array=array)
     B = stx.sparse(v, r, c, shape, stx.positive_definite)
     y = array(np.random.default_rng(42).standard_normal(shape[0]))
-    x = stx.compute(stx.solve(B, y, method=method), limits=stx.Limits(form=0), return_result=True)
+    x = stx.results(stx.solve(B, y, method=method), limits=stx.Limits(max_dense_entries=0))
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.solve(dense(v, r, c, shape), y), rtol=1e-8)
 
@@ -260,7 +260,7 @@ def test_least_squares_with_lsmr(sparse_backend):
     )
     y = array(np.random.default_rng(42).standard_normal(m))
     query = stx.lstsq(A, y, method=stx.LSMR(rtol=1e-12, max_iterations=400))
-    x = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    x = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.lstsq(reference, y, rcond=None)[0], atol=1e-8)
 
@@ -271,16 +271,15 @@ def test_estimators_without_forming(sparse_backend):
     B = stx.sparse(v, r, c, shape, stx.positive_definite)
     key = make_key(3)
     matrix = dense(v, r, c, shape)
-    logdet = stx.compute(
+    logdet = stx.results(
         stx.logdet(B, method=stx.SLQ(probes=64, steps=30), key=key),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert logdet.ok
     exact_logdet = np.linalg.slogdet(matrix)[1]
     assert abs(logdet.value - exact_logdet) < 4 * logdet.diagnostics.standard_error + 1e-8
-    trace = stx.compute(
-        stx.trace(B, method=stx.HutchPP(30), key=key), limits=stx.Limits(form=0), return_result=True
+    trace = stx.results(
+        stx.trace(B, method=stx.HutchPP(30), key=key), limits=stx.Limits(max_dense_entries=0)
     )
     assert trace.ok
     assert abs(trace.value - np.trace(matrix)) < 4 * trace.diagnostics.standard_error + 1e-8
@@ -291,7 +290,7 @@ def test_lanczos_finds_the_largest_eigenvalue(sparse_backend):
     v, r, c, shape = square(size=30, entries=60, array=array)
     B = stx.sparse(v, r, c, shape, stx.hermitian)
     query = stx.eigvals(B, k=1, method=stx.Lanczos(rtol=1e-10), key=make_key(4))
-    top = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    top = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert top.ok
     largest = np.linalg.eigvalsh(dense(v, r, c, shape))[-1:]
     np.testing.assert_allclose(top.value, largest, rtol=1e-8)
@@ -304,7 +303,9 @@ def test_derivatives_in_the_values_and_the_vector(mode):
     dx = jnp.asarray(rng.standard_normal(n))
 
     def f(v, x):
-        return stx.compute(stx.sparse(v, rows, cols, (m, n)) @ x, limits=stx.Limits(form=0))
+        return stx.compute(
+            stx.sparse(v, rows, cols, (m, n)) @ x, limits=stx.Limits(max_dense_entries=0)
+        )
 
     def g(v, x):
         return jnp.zeros(m).at[rows].add(v * x[cols])
@@ -337,9 +338,7 @@ def test_torch_sparse_action_jvp_and_plan_pullback_in_values_and_vector():
     varied = torch.tensor(dense(dv, r, c, (m, n)))
     _, forward = torch.func.jvp(action, (v, x), (dv, dx))
     torch.testing.assert_close(forward, varied @ x + matrix @ dx)
-    output = stx.compute(
-        stx.sparse(v, r, c, (m, n)) @ x, limits=stx.Limits(form=0), return_result=True
-    )
+    output = stx.results(stx.sparse(v, r, c, (m, n)) @ x, limits=stx.Limits(max_dense_entries=0))
     assert output.ok
     v_bar, x_bar = torch.autograd.grad(output.value, (v, x), grad_outputs=bar)
     torch.testing.assert_close(v_bar, bar[r] * x[c])
@@ -352,8 +351,8 @@ def test_a_direct_solve_forms_through_the_limit():
     B = stx.sparse(v, r, c, shape, stx.positive_definite)
     y = jnp.ones(shape[0])
     with pytest.raises(stx.PlanningError):
-        stx.plan(stx.solve(B, y), limits=stx.Limits(form=0))
-    x = stx.compute(stx.solve(B, y), limits=stx.Limits(form=64), return_result=True)
+        stx.plan(stx.solve(B, y), limits=stx.Limits(max_dense_entries=0))
+    x = stx.results(stx.solve(B, y), limits=stx.Limits(max_dense_entries=64))
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.solve(dense(v, r, c, shape), y))
 
@@ -363,7 +362,7 @@ def test_torch():
     v = torch.tensor(np.asarray(values), requires_grad=True)
     B = stx.sparse(v, torch.tensor(np.asarray(rows)), torch.tensor(np.asarray(cols)), (m, n))
     x = torch.tensor(rng.standard_normal(n))
-    answer = stx.compute(B @ x, limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(B @ x, limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor(reference) @ x)
     answer.value.sum().backward()
@@ -382,7 +381,7 @@ def test_the_constructor_refuses_malformed_input():
 
 @pytest.mark.parametrize("dtype", [np.int32, np.float32])
 def test_forming_a_failed_matrix_preserves_its_status(dtype):
-    limits = stx.Limits(form=6)
+    limits = stx.Limits(max_dense_entries=6)
 
     def matrix(rows):
         return stx.sparse(jnp.array([7], dtype=dtype), rows, jnp.array([1]), (2, 3))
@@ -390,9 +389,7 @@ def test_forming_a_failed_matrix_preserves_its_status(dtype):
     indices = jnp.array([2])
     with pytest.raises(RuntimeError, match="VIOLATED"):
         stx.to_dense(matrix(indices), limits=limits)
-    result = jax.jit(
-        lambda r: stx.compute(stx.matrix(matrix(r)), limits=limits, return_result=True)
-    )(indices)
+    result = jax.jit(lambda r: stx.results(stx.dense_entries(matrix(r)), limits=limits))(indices)
     assert result.status == stx.Status.VIOLATED
     assert result.value.shape == (2, 3)
     assert result.value.dtype == dtype

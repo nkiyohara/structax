@@ -170,7 +170,7 @@ class TensorNetwork(Operator):
         return None
 
     def gram_factor(self):
-        """Recover a single-spider A when the network is AᴴA, up to summed-wire order."""
+        """Recover a single-wire A when the network is AᴴA, up to summed-wire order."""
         if (
             self.coefficient != 1
             or not self.nodes
@@ -610,7 +610,7 @@ class TensorNetwork(Operator):
     def from_wire(cls, axis, *, outputs=1, inputs=1, weight=None):
         """The weighted equality tensor on any number of incident ports."""
         if outputs < 0 or inputs < 0:
-            raise ValueError("spider arities must be nonnegative")
+            raise ValueError("wire arities must be nonnegative")
         return cls((), (Wire(axis, weight),), (0,) * outputs, (0,) * inputs)
 
     @classmethod

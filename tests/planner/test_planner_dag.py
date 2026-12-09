@@ -5,14 +5,14 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import kernels
+from structax import default_rules, kernels
 from structax.planner.assemble import LimitExceeded, assemble
 from structax.planner.extract import extract
 from structax.planner.preconditioners import chan, strang
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Trace
-from structax.rules import Rules, closure, default_rules, factorizations, reduction, shapes
+from structax.rules import Rules, closure, factorizations, reduction, shapes
 
 
 @pytest.fixture(autouse=True)
@@ -23,11 +23,12 @@ def numpy_backend():
 
 @pytest.mark.parametrize("resource", ["flops", "memory"])
 def test_assembly_carries_measurements_and_api_explains_limits(resource):
+    field = {"flops": "max_flops", "memory": "max_memory_entries"}[resource]
     query = stx.apply(stx.diag(np.arange(1.0, 5.0)), np.ones(4))
-    graph = search(separate_inputs(query)[0], default_rules, stx.Limits(), check=True)
+    graph = search(separate_inputs(query)[0], default_rules, stx.Limits(), verify_residuals=True)
     choice = extract(graph)
     work = assemble(graph, choice).program.work
-    limited = replace(graph, limits=stx.Limits(**{resource: 0}))
+    limited = replace(graph, limits=stx.Limits(**{field: 0}))
     with pytest.raises(LimitExceeded) as signal:
         assemble(limited, choice)
     assert signal.value.work == work
@@ -35,12 +36,10 @@ def test_assembly_carries_measurements_and_api_explains_limits(resource):
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query, limits=limited.limits)
     task = failed.value.task()
-    assert task["required_limits"][resource] == int(getattr(work, resource))
+    assert task["required_limits"][field] == int(getattr(work, resource))
     assert task["exceeded"][resource]["limit"] == 0
     assert failed.value.query == "apply(K, y)"
-    assert failed.value.options == (
-        f"limits=stx.Limits({resource}={int(getattr(work, resource))})",
-    )
+    assert failed.value.options == (f"limits=stx.Limits({field}={int(getattr(work, resource))})",)
     assert stx.plan(query, limits=stx.Limits(**task["required_limits"]))
 
 
@@ -51,7 +50,7 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
     )
     query = stx.diagonal(a)
     plan = stx.plan(query)
-    limited = replace(plan._graph, limits=stx.Limits(column_loops=0))
+    limited = replace(plan._graph, limits=stx.Limits(max_column_loops=0))
     with pytest.raises(LimitExceeded) as signal:
         assemble(limited, plan._choice)
     assert signal.value.column_loops == 1
@@ -59,7 +58,7 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0") as failed:
         stx.plan(query, limits=limited.limits)
     assert failed.value.options == (
-        "increase Limits.column_loops to 1 or supply a structured reduction",
+        "increase Limits.max_column_loops to 1 or supply a structured reduction",
     )
 
 
@@ -71,14 +70,14 @@ def test_diagnostics_only_suggest_alternatives_that_compile():
     query = stx.trace(stx.diag(np.ones(4)))
     rules = Rules((stored_trace, factorizations.form_matrix, closure.apply_leaf))
     with pytest.raises(stx.PlanningError) as viable:
-        stx.plan(query, rules=rules, limits=stx.Limits(form=0))
-    assert viable.value.options == ("limits=stx.Limits(form=16)",)
+        stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
+    assert viable.value.options == ("limits=stx.Limits(max_dense_entries=16)",)
     assert (
-        stx.compute(query, rules=rules, limits=stx.Limits(form=16), return_result=True).unwrap()
+        stx.compute(query, rules=rules, limits=stx.Limits(max_dense_entries=16), errors="raise")
         == 4
     )
     with pytest.raises(stx.PlanningError) as unavailable:
-        stx.plan(query, rules=rules.without("apply_leaf"), limits=stx.Limits(form=0))
+        stx.plan(query, rules=rules.without("apply_leaf"), limits=stx.Limits(max_dense_entries=0))
     assert unavailable.value.options == ()
 
 
@@ -94,13 +93,15 @@ def test_auto_preconditioner_trials_fall_back_and_solve(excluded, factory):
     a = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=7)
     rhs = np.arange(1.0, 8.0)
     query = stx.solve(a, rhs, method=stx.CG(preconditioner="auto", rtol=1e-12))
-    plan = stx.plan(query, rules=default_rules.without(*excluded), limits=stx.Limits(form=7))
+    plan = stx.plan(
+        query, rules=default_rules.without(*excluded), limits=stx.Limits(max_dense_entries=7)
+    )
     choices = [step.preconditioner for step in plan._choice.values() if step.preconditioner]
     assert any(choice.name == factory for choice in choices)
     if excluded:
         assert any("inverse has no exact plan" in reason for c in choices for reason in c.skipped)
     np.testing.assert_allclose(
-        plan(query, return_result=True).unwrap(), np.linalg.solve(a.matvec(np.eye(7)), rhs)
+        plan.results(query).unwrap(), np.linalg.solve(a.matvec(np.eye(7)), rhs)
     )
 
 
@@ -115,7 +116,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
     expected = np.linalg.solve(sum(a.matvec(np.eye(5)) for a in terms), rhs)
     for first, second, third in permutations(terms):
         query = stx.solve(first + second + third, rhs, method=stx.CG(rtol=1e-12))
-        plan = stx.plan(query, limits=stx.Limits(form=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         choices.append(
             tuple(
                 (c.preconditioner.name, c.preconditioner.skipped)
@@ -123,7 +124,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
                 if c.preconditioner
             )
         )
-        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, rtol=1e-10)
+        np.testing.assert_allclose(plan.results(query).unwrap(), expected, rtol=1e-10)
     assert choices[0]
     assert all(choice == choices[0] for choice in choices)
 
@@ -139,8 +140,8 @@ def test_explicit_and_planner_circulants_share_formulas(n, dtype, implicit_row):
     base = stx.toeplitz(column, row=row, n=n)
     for a in (base, base.T, base.H, base.T.H):
         for explicit, automatic in (
-            (stx.chan_preconditioner, chan),
-            (stx.strang_preconditioner, strang),
+            (stx.preconditioning.chan_preconditioner, chan),
+            (stx.preconditioning.strang_preconditioner, strang),
         ):
             left, right = explicit(a), automatic(a)
             assert left.orientation == right.orientation
@@ -152,9 +153,9 @@ def test_auto_chan_matches_explicit_factory_solve():
     a = stx.toeplitz(np.array([5.0, 1.0, 0.25]), stx.positive_definite, n=7)
     rhs = np.arange(1.0, 8.0)
     answers = []
-    for preconditioner in ("auto", stx.chan_preconditioner):
+    for preconditioner in ("auto", stx.preconditioning.chan_preconditioner):
         query = stx.solve(a, rhs, method=stx.CG(preconditioner=preconditioner, rtol=1e-12))
-        answers.append(stx.compute(query, return_result=True))
+        answers.append(stx.results(query))
     assert all(answer.ok for answer in answers)
     assert answers[0].diagnostics.iterations == answers[1].diagnostics.iterations
     np.testing.assert_allclose(answers[0].value, answers[1].value, rtol=1e-12)
@@ -163,17 +164,17 @@ def test_auto_chan_matches_explicit_factory_solve():
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
 def test_derivative_resource_failures_keep_public_diagnostics(mode):
     query = stx.logdet(stx.diag(np.arange(2.0, 7.0), stx.positive_definite))
-    unlimited = stx.plan(query, check=False)
+    unlimited = stx.plan(query, verify_residuals=False)
     needed = unlimited._derivative_program(mode).work.flops
     cap = int(unlimited._program.work.flops)
     assert needed > cap
-    limited = stx.plan(query, check=False, limits=stx.Limits(flops=cap))
+    limited = stx.plan(query, verify_residuals=False, limits=stx.Limits(max_flops=cap))
     for operation in (limited.cost, limited.explain):
         with pytest.raises(stx.PlanningError) as failed:
             operation(derivative=mode)
         assert failed.value.query == "logdet(K)"
-        assert failed.value.task()["required_limits"] == {"flops": int(needed)}
-        assert failed.value.options == (f"limits=stx.Limits(flops={int(needed)})",)
+        assert failed.value.task()["required_limits"] == {"max_flops": int(needed)}
+        assert failed.value.options == (f"limits=stx.Limits(max_flops={int(needed)})",)
 
 
 def test_auto_trial_budget_exhaustion_is_not_a_fallback(monkeypatch):

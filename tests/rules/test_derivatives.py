@@ -2,10 +2,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from scipy.linalg import expm
+from scipy.linalg import expm as scipy_expm
 
 import structax as stx
-from structax.operators import exp, log, sqrt
+from structax.functions.matrix_functions import expm, logm, sqrtm
 from structax.queries import lstsq, svdvals
 
 
@@ -98,7 +98,7 @@ def test_rectangular_diagonal_pullback(backend, storage, shape):
     point = array((1 + 0.5j) * np.arange(expected.size).reshape(expected.shape))
 
     def value(x):
-        return stx.compute(stx.diagonal(operator(x)), limits=stx.Limits(form=0))
+        return stx.compute(stx.diagonal(operator(x)), limits=stx.Limits(max_dense_entries=0))
 
     if backend == "jax":
         (actual,) = jax.vjp(value, point)[1](array(bar))
@@ -265,7 +265,7 @@ def test_matrix_function_pullback_at_a_repeated_eigenvalue():
     da = jnp.array([[1.0, 2.0, 0.4], [2.0, -0.5, 1.0], [0.4, 1.0, -2.0]])
 
     def objective(t):
-        y = stx.compute(stx.apply(sqrt(stx.dense(a + t * da, stx.positive_definite)), v))
+        y = stx.compute(stx.apply(sqrtm(stx.dense(a + t * da, stx.positive_definite)), v))
         return jnp.vdot(bar, y).real
 
     np.testing.assert_allclose(jax.grad(objective)(0.0), bar @ da @ v / 4)
@@ -283,11 +283,11 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
     def objective(t):
         q = stx.orthonormal(rotation(t, jnp))
         a = stx.assume(q @ stx.diag(values) @ q.H, stx.normal)
-        return jnp.vdot(bar, stx.compute(stx.apply(exp(a), b))).real
+        return jnp.vdot(bar, stx.compute(stx.apply(expm(a), b))).real
 
     def reference(t):
         q = rotation(t, np)
-        return np.vdot(bar, expm(q @ np.diag(values) @ q.conj().T) @ b).real
+        return np.vdot(bar, scipy_expm(q @ np.diag(values) @ q.conj().T) @ b).real
 
     np.testing.assert_allclose(jax.grad(objective)(0.0), _difference(reference), rtol=1e-8)
 
@@ -295,7 +295,7 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
 def test_matrix_function_derivative_inherits_its_violated_domain():
     def objective(t):
         values = jnp.array([-1 + 0j, 2 + 0j]) + t * jnp.array([1 + 0j, -0.2 + 0j])
-        a = log(stx.diag(values, stx.hermitian))
+        a = logm(stx.diag(values, stx.hermitian))
         return jnp.real(jnp.sum(stx.compute(stx.apply(a, jnp.ones(2)))))
 
     assert jnp.isnan(objective(0.0))
@@ -306,9 +306,9 @@ def test_matrix_function_derivative_inherits_its_violated_domain():
 def test_an_invalid_root_does_not_contaminate_an_independent_gradient(bad_first):
     def values(t, scale):
         spectrum = jnp.array([-1 + 0j, 2 + 0j]) + t
-        bad = stx.apply(log(stx.diag(spectrum, stx.hermitian)), jnp.ones(2))
+        bad = stx.apply(logm(stx.diag(spectrum, stx.hermitian)), jnp.ones(2))
         good = stx.apply(stx.diag(scale * jnp.array([2.0, -1.0])), jnp.ones(2))
-        answers = stx.compute((bad, good) if bad_first else (good, bad), return_result=True)
+        answers = stx.results((bad, good) if bad_first else (good, bad))
         result, other = answers if bad_first else answers[::-1]
         return result.value.real.sum(), other.value.sum()
 
@@ -391,7 +391,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     def varies_a_factor(query, value, bar):
         return Pullback({}, lambda a: bar * kernels.sum(kernels.cholesky(a.matrix)))
 
-    rules = stx.rules.default_rules.without("logdet_pullback").extend(varies_a_factor)
+    rules = stx.default_rules.without("logdet_pullback").extend(varies_a_factor)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor"):
         _ = stx.plan(queries(0.0), rules=rules).reverse.scalar_program
 
@@ -399,7 +399,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     def varies_a_factor_in_forward(query, value, d):
         return d(lambda q: kernels.sum(kernels.cholesky(q.operator.matrix)))
 
-    rules = stx.rules.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
+    rules = stx.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor_in_forward"):
         _ = stx.plan(queries(0.0), rules=rules).forward.program
     np.testing.assert_allclose(jax.jvp(objective, (0.0,), (1.0,))[1], jax.grad(reference)(0.0))
@@ -420,15 +420,15 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
         return factor @ factor.H
 
     @reduction(Sample, forms=lambda a: (shapes.Request(a, shapes.root),))
-    def draw(a: Diagonal, forms, key, count):
+    def draw(a: Diagonal, forms, key, num_samples):
         (factor,) = shapes.root.parts(forms[0])
-        if count is not None and not isinstance(factor, Product):
+        if num_samples is not None and not isinstance(factor, Product):
             raise stx.Unsupported("this joint test requires the permuted root for a batch")
-        shape = a.shape[:1] if count is None else (a.shape[0], count)
+        shape = a.shape[:1] if num_samples is None else (a.shape[0], num_samples)
         z = kernels.normal(key, shape=shape, dtype=a.dtype)
         return ask(stx.apply(factor, z))
 
-    rules = stx.rules.default_rules.without("sample_from_root").extend(permuted_root, draw)
+    rules = stx.default_rules.without("sample_from_root").extend(permuted_root, draw)
     keys = jax.random.split(jax.random.key(9))
     d = jnp.array([1.0, 2.0, 4.0])
 
@@ -436,7 +436,7 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
         a = stx.diag(d, stx.positive_definite)
         one = stx.sample(a, keys[0])
         if joint:
-            first, _ = stx.compute((one, stx.sample(a, keys[1], count=2)), rules=rules)
+            first, _ = stx.compute((one, stx.sample(a, keys[1], num_samples=2)), rules=rules)
             return first
         return stx.compute(one, rules=rules)
 
@@ -465,7 +465,7 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
         factor = stx.diag(kernels.sqrt(entries))
         return factor @ factor.H
 
-    rules = stx.rules.default_rules.without("root_diagonal", "sample_diagonal_congruence").extend(
+    rules = stx.default_rules.without("root_diagonal", "sample_diagonal_congruence").extend(
         iterative_root
     )
     d = stx.diag(jnp.array([1.0, 2.0, 3.0]), stx.positive_definite)
@@ -504,6 +504,6 @@ def test_forward_masks_only_the_failed_rhs_column():
 def test_nested_function_without_eigenbasis_has_derivative_program(mode):
     a = stx.dense(jnp.array([[2.0, 0.2], [0.2, 3.0]]))
     b = stx.dense(jnp.array([[1.0, 0.5], [-0.2, 1.5]]))
-    plan = stx.plan(stx.apply(a @ stx.exp(b), jnp.ones(2)))
+    plan = stx.plan(stx.apply(a @ stx.expm(b), jnp.ones(2)))
     program = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
     assert program.results

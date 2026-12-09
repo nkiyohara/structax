@@ -20,26 +20,26 @@ def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
     rhs = jnp.array(rng.normal(size=n))
     matrix = stx.diag(diagonal, stx.positive_definite) + stx.low_rank(update)
     query = stx.solve(matrix, rhs)
-    profile = stx.TargetProfile(
+    profile = stx.api.HardwareProfile(
         "high latency", flops_per_second=1e12, bytes_per_second=1e12, instruction_seconds=1e-4
     )
-    limits = stx.Limits(form=n * n, target=profile)
-    portable = stx.plan(query, limits=replace(limits, target=None))
+    limits = stx.Limits(max_dense_entries=n * n, cost_model=profile)
+    portable = stx.plan(query, limits=replace(limits, cost_model=None))
     targeted = stx.plan(query, limits=limits)
     assert "woodbury" in portable.explain(brief=True)
     assert "woodbury" not in targeted.explain(brief=True)
     assert "cholesky" in targeted.explain(brief=True)
     assert "objective  high latency: estimated" in targeted.explain()
     assert "objective  " not in portable.explain()
-    assert stx.plan(query, limits=replace(limits, target=replace(profile))) is targeted
+    assert stx.plan(query, limits=replace(limits, cost_model=replace(profile))) is targeted
     assert targeted._program.work.flops > portable._program.work.flops
 
-    capped = stx.plan(query, limits=replace(limits, flops=int(portable._program.work.flops)))
+    capped = stx.plan(query, limits=replace(limits, max_flops=int(portable._program.work.flops)))
     assert capped._program.work.flops <= portable._program.work.flops
     assert "woodbury" in capped.explain(brief=True)
     expected = np.linalg.solve(np.diag(diagonal) + update @ update.T, rhs)
     for plan in (portable, targeted, capped):
-        result = plan(query, return_result=True)
+        result = plan.results(query)
         assert result.ok
         np.testing.assert_allclose(result.value, expected, rtol=1e-5)
 
@@ -76,13 +76,13 @@ def test_logical_operand_bytes_follow_dtype():
         x = Value((7,), np.dtype(dtype))
         with Builder((x,)) as b:
             y = -x
-        profile = stx.TargetProfile("bytes", flops_per_second=10, bytes_per_second=1)
+        profile = stx.api.HardwareProfile("bytes", flops_per_second=10, bytes_per_second=1)
         _, work, _, seconds = fragment(b.body, (y,), (), (), dtype, profile)
         assert seconds == Fraction(int(work.flops), 10) + 2 * 7 * np.dtype(dtype).itemsize
 
 
 def test_static_numpy_profile_rates_and_estimates():
-    profile = stx.TargetProfile(
+    profile = stx.api.HardwareProfile(
         "numpy rates", flops_per_second=np.float32(1.5), bytes_per_second=np.int32(32)
     )
     assert type(profile.flops_per_second) is float
@@ -112,10 +112,10 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
             return Fraction(instructions, self.rate)
 
     summaries = [
-        stx.serialization.plan_summary(stx.plan(query, limits=stx.Limits(target=Target(rate))))
+        stx.serialization.plan_summary(stx.plan(query, limits=stx.Limits(cost_model=Target(rate))))
         for rate in (10, 20)
     ]
-    assert summaries[0]["limits"]["target"] != summaries[1]["limits"]["target"]
+    assert summaries[0]["limits"]["cost_model"] != summaries[1]["limits"]["cost_model"]
     assert summaries[0]["fingerprint"] != summaries[1]["fingerprint"]
 
     class PlainModel:
@@ -124,8 +124,8 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
         def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
             return instructions
 
-    plan = stx.plan(query, limits=stx.Limits(target=PlainModel()))
-    assert plan(query, return_result=True).ok
+    plan = stx.plan(query, limits=stx.Limits(cost_model=PlainModel()))
+    assert plan.results(query).ok
     with pytest.raises(stx.Unsupported, match="frozen dataclass"):
         stx.serialization.plan_summary(plan)
 
@@ -144,7 +144,7 @@ def test_profile_requires_valid_calibration(setting, value):
     rates = {"flops_per_second": 10, "bytes_per_second": 20}
     rates[setting] = value
     with pytest.raises(ValueError):
-        stx.TargetProfile("invalid", **rates)
+        stx.api.HardwareProfile("invalid", **rates)
 
 
 def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
@@ -152,17 +152,19 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
     matrices = np.eye(4) + x @ x.swapaxes(-1, -2)
     a, b, c, d = (stx.dense(jnp.asarray(m), stx.positive_definite) for m in matrices)
     query = stx.logdet(stx.kron(a, b) + stx.kron(c, d))
-    uncapped = stx.plan(query, limits=stx.Limits(form=256))
+    uncapped = stx.plan(query, limits=stx.Limits(max_dense_entries=256))
     cap = int(uncapped._program.work.memory)
-    capped = stx.plan(query, limits=stx.Limits(form=256, memory=cap))
+    capped = stx.plan(query, limits=stx.Limits(max_dense_entries=256, max_memory_entries=cap))
     assert capped._program.work.memory <= cap
     first, second, third, fourth = matrices
     expected = np.linalg.slogdet(np.kron(first, second) + np.kron(third, fourth))[1]
     for plan in (uncapped, capped):
-        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, rtol=1e-6)
+        np.testing.assert_allclose(plan.results(query).unwrap(), expected, rtol=1e-6)
 
 
-@pytest.mark.parametrize("field", ["budget", "flops", "form", "memory"])
+@pytest.mark.parametrize(
+    "field", ["search_budget", "max_flops", "max_dense_entries", "max_memory_entries"]
+)
 def test_resource_limits_are_serializable_nonnegative_integers(field):
     setting = stx.Limits(**{field: np.int64(64)})
     assert type(getattr(setting, field)) is int

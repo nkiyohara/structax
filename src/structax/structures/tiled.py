@@ -15,26 +15,26 @@ from ..checks import tolerance
 from ..fields import static
 from ..ir import ask, guard, verify_promise
 from ..operators import (
+    DFT,
     Array,
     Circulant,
     Diagonal,
     Entrywise,
-    Fourier,
     Kronecker,
     Operator,
     Product,
     Selection,
     Sparse,
+    dft,
     diag,
-    fourier,
     identity,
     kron,
     same,
-    select,
+    selection,
 )
 from ..operators.helpers import promote_dtypes, static_size
 from ..properties import Property, assume, hermitian, positive_definite, positive_semidefinite
-from ..queries import Diag, LogDet, Trace, apply, diagonal
+from ..queries import DiagonalEntries, LogDet, Trace, apply, diagonal
 from ..rules import fact
 from ..rules.core import reduction, rewrite
 from ..rules.shapes import congruent_product
@@ -284,7 +284,7 @@ def tiled_kernel(
     return assume(TiledKernel(left, right, params, kernel, width, scalar_type, bound), *properties)
 
 
-@reduction(Diag, where=_PointKernel._cartesian, proof="Structax.Tiled.diagonal_kernel")
+@reduction(DiagonalEntries, where=_PointKernel._cartesian, proof="Structax.Tiled.diagonal_kernel")
 def diagonal_tiled_kernel(a: _PointKernel, offset: int) -> Array:
     """Read k(xᵢ, yⱼ) at the paired indices of the requested diagonal."""
     row, col, count = diagonal(a, offset).span()
@@ -601,12 +601,12 @@ def _periodic_spectrum(column, spectrum, grid):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _PeriodicSpectrum(Diagonal):
-    """The Fourier eigenvalues of a periodic convolution."""
+    """The DFT eigenvalues of a periodic convolution."""
 
     serializable: ClassVar[bool] = False
 
 
-def convolve(
+def convolution(
     kernel: Array,
     input_shape: Sequence[int],
     *properties: Property,
@@ -676,13 +676,13 @@ def convolve(
         spectrum = _periodic_spectrum(column, spectrum, grid)
     spectrum = spectrum * sqrt(size)
 
-    transform = kron(*(fourier(n) for n in grid))
+    transform = kron(*(dft(n) for n in grid))
     middle = _PeriodicSpectrum(spectrum) if periodic else diag(spectrum)
     operator = transform.H @ middle @ transform
     if shape != grid:
-        operator = operator @ select(_grid_indices(kernel, shape, grid, zero), size).H
+        operator = operator @ selection(_grid_indices(kernel, shape, grid, zero), size).H
     if output != grid or origin != zero:
-        operator = select(_grid_indices(kernel, output, grid, origin), size) @ operator
+        operator = selection(_grid_indices(kernel, output, grid, origin), size) @ operator
     return assume(operator, *properties)
 
 
@@ -695,7 +695,7 @@ def _fourier_sandwich(a):
         return None
     basis, middle, dual = center
     axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
-    grid = tuple(int(axis.n) for axis in axes if isinstance(axis, Fourier))
+    grid = tuple(int(axis.n) for axis in axes if isinstance(axis, DFT))
     if (
         not isinstance(middle, Diagonal)
         or len(grid) != len(axes)
@@ -742,16 +742,16 @@ def logdet_periodic_convolution(a: Circulant | Product) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _fourier_sandwich(a) is not None,
     proof="Structax.Tiled.diagonal_fourier_sandwich",
 )
 def diagonal_fourier_sandwich(a: Product, offset: int) -> Array:
-    """Read a Fourier sandwich at the paired row and column displacements."""
+    """Read a DFT sandwich at the paired row and column displacements."""
     left, basis, middle, right, grid = _fourier_sandwich(a)
     query = diagonal(a, offset)
     row, col, count = query.span()
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     weights = middle.values
     if not int(count):
         return kernels.zeros((count,), dtype=dtype, like=weights)

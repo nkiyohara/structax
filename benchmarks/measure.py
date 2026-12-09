@@ -36,7 +36,7 @@ class Row:
     `difference` is, for an estimator, the largest error in reported standard errors,
     and otherwise the largest over outputs of max|error| / max|reference|;
     `difference_unit` says which. `unchecked_run` is the median time of the same
-    queries computed with `check=False`, run interleaved with the checked ones, and
+    queries computed with `verify_residuals=False`, run interleaved with the checked ones, and
     `check_delta` is the median paired difference, reported as unresolved when it is
     within the spread of the paired times (`check_resolution`). `torch_run` is eager PyTorch, when
     asked for. `iterations` is the step count a named iteration reported."""
@@ -153,7 +153,7 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
         )
         calls = [(built.structured, built.arrays)]
         if case.name in ("circulant_solve", "toeplitz_solve", "banded_solve"):
-            calls.append((partial(built.structured, check=False), built.arrays))
+            calls.append((partial(built.structured, verify_residuals=False), built.arrays))
         timings, outputs, times = _jax_times(calls, repeat)
         structured, values = replace(timings[0], plan=plan_seconds), outputs[0]
         if not all(np.all(np.isfinite(np.asarray(v))) for v in values):
@@ -182,10 +182,7 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
             else:
                 errors = None
                 if difference_unit == "standard_errors":
-                    errors = [
-                        a.diagnostics.standard_error
-                        for a in plan(built.queries, return_result=True)
-                    ]
+                    errors = [a.diagnostics.standard_error for a in plan.results(built.queries)]
                 difference = _difference(values, expected, errors)
         torch_run = None
         if torch and n <= 2000:
@@ -194,7 +191,7 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
             torch_run = _torch_time(built, repeat, values if deterministic else None)
         iterations = None
         if case.name in ("gauss_newton", "sparse_laplacian"):
-            (answer,) = plan(built.queries, return_result=True)
+            (answer,) = plan.results(built.queries)
             iterations = int(answer.diagnostics.iterations)
         return Row(
             case.name,

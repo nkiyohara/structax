@@ -59,7 +59,7 @@ def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query, rules=Rules((trace_by,)))
     assert "trace_by [unit columns K]: unmet Apply" in str(failed.value)
-    assert "trace_by [stored diagonal K]: unmet Diag" in str(failed.value)
+    assert "trace_by [stored diagonal K]: unmet DiagonalEntries" in str(failed.value)
 
 
 def test_distinct_reduction_choices_share_a_diagonal_subquery_with_another_root():
@@ -130,7 +130,7 @@ def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
     u2 = np.arange(5.0, 0.0, -1.0)[:, None] / 5
     matrix = stx.identity(5) + 2 * stx.low_rank(u1) - 0.1 * stx.low_rank(u2)
     query = stx.logdet(matrix)
-    plan = stx.plan(query, limits=stx.Limits(form=1))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
     root, _ = plan._graph.roots[0]
     step = plan._choice[root]
     assert step.rule is closure.logdet_lowrank_update
@@ -139,7 +139,7 @@ def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
     assert base.query is LogDet and core.query is LogDet
     assert base.operator.read().weights == (1, 2)
     assert core.operator.read().shape == (1, 1)
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     assert result.ok
     np.testing.assert_allclose(
         result.value, np.linalg.slogdet(np.eye(5) + 2 * u1 @ u1.T - 0.1 * u2 @ u2.T)[1]
@@ -153,9 +153,7 @@ def test_truncation_checks_small_kept_directions_in_the_original_residual():
 
     operator = stx.diag(np.array([1.0, 1e-9, 1e-12]))
     b = np.array([[1.0, 1.0], [1e-6, 0.0], [10.0, 10.0]])
-    answer = stx.compute(
-        lstsq(operator, b, rtol=1e-10), rules=Rules((candidate,)), return_result=True
-    )
+    answer = stx.results(lstsq(operator, b, rtol=1e-10), rules=Rules((candidate,)))
     x = operator.values[:, None] * b
     residual = (b - operator.values[:, None] * x)[:2]
     expected = np.linalg.norm(residual, axis=0) / (
@@ -171,7 +169,7 @@ def test_two_matching_pullbacks_are_reported_before_either_is_traced():
         raise AssertionError("an ambiguous rule was traced")
 
     query = stx.apply(stx.dense(np.eye(2)), np.ones(2))
-    plan = stx.plan(query, rules=stx.rules.default_rules.extend(extra))
+    plan = stx.plan(query, rules=stx.default_rules.extend(extra))
     with pytest.raises(stx.Unsupported, match="ambiguous derivative rules.*extra"):
         _ = plan.reverse.scalar_program
 
@@ -205,7 +203,7 @@ def test_named_solve_uses_the_original_composite_coefficient(build):
         return stx.identity(coefficient.shape[0])
 
     query = stx.solve(operator, rhs, method=stx.GMRES(preconditioner=factory, rtol=1e-12))
-    answer = stx.compute(query, return_result=True)
+    answer = stx.results(query)
     assert called == [type(operator)]
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, rhs))
@@ -221,14 +219,14 @@ def test_partial_separation_serves_when_full_separation_is_removed():
     query = stx.solve(matrix, rhs)
     full = stx.plan(query)
     assert "separate_axes" in full.explain()
-    plan = stx.plan(query, rules=stx.rules.default_rules.without("separate_axes"))
+    plan = stx.plan(query, rules=stx.default_rules.without("separate_axes"))
     assert "separate_one_axis" in plan.explain()
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     assert result.ok
     np.testing.assert_allclose(result.value, np.linalg.solve(matrix.matvec(np.eye(12)), rhs))
     limit = ceil(plan._program.work.flops.value)
     assert limit < full._program.work.flops.value
-    capped = stx.plan(query, limits=stx.Limits(flops=limit))
+    capped = stx.plan(query, limits=stx.Limits(max_flops=limit))
     assert "separate_one_axis" in capped.explain()
     assert capped._program.work.flops.value <= limit
 
@@ -251,7 +249,7 @@ def test_rule_receives_the_requests_of_its_chosen_alternative():
     right = np.array([[2.0, 0.0], [0.0, 3.0]])
     vector = np.array([2.0, 1.0])
     query = stx.apply(stx.dense(left) @ stx.dense(right), vector)
-    answer = stx.compute(query, rules=Rules((apply_product,)), return_result=True)
+    answer = stx.results(query, rules=Rules((apply_product,)))
     assert answer.ok
     np.testing.assert_allclose(answer.value, left @ right @ vector)
 
@@ -380,12 +378,12 @@ def test_directional_rule_runs_on_torch_and_respects_limits():
 
     query = stx.apply(stx.dense(torch.eye(2)), torch.ones(2))
     rules = Rules((directional_apply,))
-    answer = stx.compute(query, rules=rules, return_result=True)
+    answer = stx.results(query, rules=rules)
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.ones(2))
     with pytest.raises(stx.PlanningError) as limited:
-        stx.plan(query, rules=rules, limits=stx.Limits(flops=0))
-    assert limited.value.options == ("limits=stx.Limits(flops=25)",)
+        stx.plan(query, rules=rules, limits=stx.Limits(max_flops=0))
+    assert limited.value.options == ("limits=stx.Limits(max_flops=25)",)
 
 
 def test_nested_mapped_subqueries_keep_their_parameters_out_of_the_outer_captures():
@@ -422,9 +420,9 @@ def test_factor_and_its_status_use_the_operator_backend_with_or_without_a_factor
     diagonal = torch.tensor([2.0, 3.0], dtype=torch.float64)
     rhs = torch.tensor([1.0, -2.0], dtype=torch.float64)
     for operator in (stx.diag(diagonal), stx.dense(diagonal.diag(), stx.positive_definite)):
-        saved = stx.factor(operator, (stx.solve,))
+        saved = stx.factor(operator, for_queries=(stx.solve,))
         assert isinstance(saved.status, torch.Tensor)
-        result = stx.compute(stx.solve(saved, rhs), return_result=True)
+        result = stx.results(stx.solve(saved, rhs))
         assert result.ok
         torch.testing.assert_close(result.value, rhs / diagonal)
 
@@ -433,15 +431,15 @@ def test_factor_and_its_status_use_the_operator_backend_with_or_without_a_factor
 def test_factor_keeps_all_requested_forms_in_either_order(reverse, tmp_path):
     matrix = np.array([[3.0, 1.0], [1.0, 4.0]])
     operator = stx.dense(matrix, stx.positive_definite)
-    serve = (stx.logdet, stx.svdvals)
-    factor = stx.factor(operator, serve[::-1] if reverse else serve)
+    for_queries = (stx.logdet, stx.svdvals)
+    factor = stx.factor(operator, for_queries=for_queries[::-1] if reverse else for_queries)
     path = tmp_path / "factor.npz"
-    stx.save_operator(factor, path)
-    for saved in (factor, stx.load_operator(path)):
-        queries = tuple(function(saved) for function in serve)
-        plan = stx.plan(queries, limits=stx.Limits(form=0))
+    stx.serialization.save_operator(factor, path)
+    for saved in (factor, stx.serialization.load_operator(path)):
+        queries = tuple(function(saved) for function in for_queries)
+        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
         assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
-        det, values = plan(queries, return_result=True)
+        det, values = plan.results(queries)
         assert det.ok and values.ok
         np.testing.assert_allclose(det.value, np.log(11))
         np.testing.assert_allclose(values.value, np.linalg.svd(matrix, compute_uv=False))
@@ -458,9 +456,11 @@ def test_factor_snapshots_mutable_inputs_for_planned_and_immediate_actions(backe
         matrix, rhs = torch.from_numpy(matrix), torch.from_numpy(rhs)
     with use_backend(backend):
         operator = stx.dense(matrix, stx.positive_definite)
-        factor = stx.factor(operator, serve=lambda coefficient, rhs: stx.solve(coefficient, rhs))
+        factor = stx.factor(
+            operator, for_queries=lambda coefficient, rhs: stx.solve(coefficient, rhs)
+        )
         matrix[0, 0] = 8
-        applied, solved = stx.compute((factor @ rhs, stx.solve(factor, rhs)), return_result=True)
+        applied, solved = stx.results((factor @ rhs, stx.solve(factor, rhs)))
         assert applied.ok and solved.ok
         np.testing.assert_array_equal(factor.matvec(rhs), [2, 3])
         np.testing.assert_allclose(applied.value, [2, 3])
@@ -473,18 +473,18 @@ def test_factor_reuses_forms_of_operands_introduced_by_rules():
     update = np.ones((6, 1))
     operator = stx.diag(diagonal, stx.positive_definite) + stx.low_rank(update)
     rhs = np.arange(6.0)
-    limits = stx.Limits(form=1)
+    limits = stx.Limits(max_dense_entries=1)
 
     def queries(a):
         return stx.solve(a, rhs), stx.logdet(a)
 
     initial = stx.plan(queries(operator), limits=limits)
     assert "cholesky" in {step.op for step in initial._program.body}
-    factor = stx.factor(operator, (stx.solve, stx.logdet), limits=limits)
+    factor = stx.factor(operator, for_queries=(stx.solve, stx.logdet), limits=limits)
     served = queries(factor)
     plan = stx.plan(served, limits=limits)
     assert not any(step.op == "cholesky" for step in plan._program.body)
-    solved, det = plan(served, return_result=True)
+    solved, det = plan.results(served)
     assert solved.ok and det.ok
     matrix = np.diag(diagonal) + update @ update.T
     np.testing.assert_allclose(solved.value, np.linalg.solve(matrix, rhs))
@@ -494,17 +494,17 @@ def test_factor_reuses_forms_of_operands_introduced_by_rules():
 def test_factor_pytrees_preserve_shared_arrays_and_differentiate_the_original():
     matrix = jax.numpy.array([[3.0, 1.0], [1.0, 4.0]])
     rhs = jax.numpy.array([1.0, 2.0])
-    serve = (stx.logdet, stx.svdvals)
+    for_queries = (stx.logdet, stx.svdvals)
 
     def prepared(matrix):
-        return stx.factor(stx.dense(matrix, stx.positive_definite), serve)
+        return stx.factor(stx.dense(matrix, stx.positive_definite), for_queries=for_queries)
 
     @jax.jit
     def values(factor):
-        queries = tuple(f(factor) for f in serve)
-        plan = stx.plan(queries, limits=stx.Limits(form=0))
+        queries = tuple(f(factor) for f in for_queries)
+        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
         assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
-        return tuple(r.value for r in plan(queries, return_result=True))
+        return tuple(r.value for r in plan.results(queries))
 
     det, singular = values(prepared(matrix))
     np.testing.assert_allclose(det, np.log(11))
@@ -525,15 +525,15 @@ def test_torch_factor_pytree_keeps_shared_storage_when_leaves_are_transformed():
     from torch.utils._pytree import tree_flatten, tree_unflatten
 
     matrix = torch.tensor([[3.0, 1.0], [1.0, 4.0]], dtype=torch.float64)
-    serve = (stx.logdet, stx.svdvals)
-    saved = stx.factor(stx.dense(matrix, stx.positive_definite), serve)
+    for_queries = (stx.logdet, stx.svdvals)
+    saved = stx.factor(stx.dense(matrix, stx.positive_definite), for_queries=for_queries)
     arrays, tree = tree_flatten(saved)
     assert len(arrays) == len({id(v) for v in arrays})
     copied = tree_unflatten([v.clone() for v in arrays], tree)
-    queries = tuple(query(copied) for query in serve)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    queries = tuple(query(copied) for query in for_queries)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
-    det, singular = plan(queries, return_result=True)
+    det, singular = plan.results(queries)
     assert det.ok and singular.ok
     torch.testing.assert_close(det.value, torch.linalg.slogdet(matrix).logabsdet)
     torch.testing.assert_close(singular.value, torch.linalg.svdvals(matrix))
@@ -543,11 +543,13 @@ def test_repeated_queries_respect_each_saved_operator_while_sharing_the_same_arr
     from dataclasses import replace
 
     matrix = jax.numpy.array([[3.0, 1.0], [1.0, 4.0]])
-    factor = stx.factor(stx.dense(matrix, stx.positive_definite), (stx.logdet, stx.svdvals))
+    factor = stx.factor(
+        stx.dense(matrix, stx.positive_definite), for_queries=(stx.logdet, stx.svdvals)
+    )
     failed = replace(factor, status=jax.numpy.int32(stx.Status.VIOLATED))
     queries = stx.logdet(factor), stx.logdet(failed), stx.svdvals(factor), stx.logdet(factor)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
-    answers = plan(queries, return_result=True)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
+    answers = plan.results(queries)
     assert [int(r.status) for r in answers] == [
         stx.Status.OK,
         stx.Status.VIOLATED,
@@ -561,12 +563,12 @@ def test_repeated_queries_respect_each_saved_operator_while_sharing_the_same_arr
 
 def test_factor_runs_the_logdet_verification_when_no_form_is_needed():
     operator = stx.diag(jax.numpy.array([-1.0, 2.0]), stx.positive_definite)
-    factor = stx.factor(operator, serve=stx.logdet)
+    factor = stx.factor(operator, for_queries=stx.logdet)
     assert factor.factorization is factor.operator
     assert factor.verified == (("K", stx.positive_definite),)
     assert factor.status == stx.Status.VIOLATED
-    assert stx.compute(stx.logdet(operator), return_result=True).status == stx.Status.VIOLATED
-    result = stx.compute(stx.trace(factor), return_result=True)
+    assert stx.results(stx.logdet(operator)).status == stx.Status.VIOLATED
+    result = stx.results(stx.trace(factor))
     assert result.status == stx.Status.VIOLATED and np.isnan(result.value)
 
 
@@ -587,8 +589,8 @@ def test_factor_retains_both_block_cholesky_factors_and_their_status(valid):
     planned = stx.plan(query)
     assert all(step.op != "cholesky" for step in planned._program.body)
     solved, traced = (
-        planned(query, return_result=True),
-        stx.compute(stx.trace(factor), return_result=True),
+        planned.results(query),
+        stx.results(stx.trace(factor)),
     )
     expected_status = stx.Status.OK if valid else stx.Status.VIOLATED
     assert factor.status == solved.status == traced.status == expected_status
@@ -604,17 +606,17 @@ def test_factor_builds_conforming_rhs_for_rectangular_queries(shape):
     matrix = jax.numpy.ones(shape)
     operator = stx.dense(matrix)
     x, y = map(jax.numpy.ones, reversed(shape))
-    assert stx.compute(operator @ x, return_result=True).ok
-    applied = stx.factor(operator, serve=stx.apply)
+    assert stx.results(operator @ x).ok
+    applied = stx.factor(operator, for_queries=stx.apply)
     full_rank = matrix.at[0, 0].set(2.0)
-    fitted = stx.factor(stx.dense(full_rank), serve=stx.lstsq)
+    fitted = stx.factor(stx.dense(full_rank), for_queries=stx.lstsq)
     assert applied.ok and fitted.ok
     np.testing.assert_allclose(stx.compute(applied @ x), matrix @ x)
     np.testing.assert_allclose(
         stx.compute(stx.lstsq(fitted, y)), np.linalg.lstsq(full_rank, y)[0], atol=1e-14
     )
-    with pytest.raises(ValueError, match="at least one query function in serve"):
-        stx.factor(operator, serve=())
+    with pytest.raises(ValueError, match="at least one query function in for_queries"):
+        stx.factor(operator, for_queries=())
 
 
 @pytest.mark.parametrize("via_lineax", [False, True])
@@ -632,18 +634,24 @@ def test_to_dense_checks_limits_before_allocating_and_counts_the_basis(via_linea
         def materialize(limits):
             return stx.to_dense(operator, limits=limits)
 
-    assembly = stx.plan(stx.matrix(operator), limits=stx.Limits(form=36))._program.work
+    assembly = stx.plan(
+        stx.dense_entries(operator), limits=stx.Limits(max_dense_entries=36)
+    )._program.work
     memory = int(assembly.memory)
     with patch("jax.numpy.eye", wraps=jax.numpy.eye) as eye:
         for limits in (
-            stx.Limits(form=36, memory=1),
-            stx.Limits(form=36, flops=0),
-            stx.Limits(form=36, memory=memory - 1),
+            stx.Limits(max_dense_entries=36, max_memory_entries=1),
+            stx.Limits(max_dense_entries=36, max_flops=0),
+            stx.Limits(max_dense_entries=36, max_memory_entries=memory - 1),
         ):
             with pytest.raises(stx.PlanningError):
                 materialize(limits)
         eye.assert_not_called()
-        matrix = materialize(stx.Limits(form=36, memory=memory, flops=int(assembly.flops)))
+        matrix = materialize(
+            stx.Limits(
+                max_dense_entries=36, max_memory_entries=memory, max_flops=int(assembly.flops)
+            )
+        )
         eye.assert_called_once()
         assert eye.call_args.args[0] == 6
     np.testing.assert_array_equal(matrix, np.eye(6))
@@ -659,7 +667,7 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
         lambda a, d: stx.dense(a, stx.positive_definite) @ stx.diag(d), blocks, scales
     )
     query = stx.solve(operator, rhs.reshape(-1, 2))
-    answer = stx.compute(query, return_result=True)
+    answer = stx.results(query)
     expected = np.linalg.solve(blocks * scales[:, None, :], rhs).reshape(-1, 2)
     np.testing.assert_allclose(answer.value, expected)
     np.testing.assert_array_equal(answer.ok, [True, True])
@@ -669,24 +677,24 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
 
 @pytest.mark.parametrize("kind", ["lti", "semiseparable"])
 def test_stack_uses_per_block_shapes_for_validated_operators(kind):
-    from structax.structures.lti_state_space import lti_ssm
+    from structax.structures.lti_state_space import lti_state_space
 
     diagonal = jax.numpy.ones((2, 3))
     generators = jax.numpy.ones((2, 3, 1))
     if kind == "lti":
 
         def make(x):
-            return lti_ssm(stx.diag(x), x, x, length=2)
+            return lti_state_space(stx.diag(x), x, x, length=2)
 
         arrays = (diagonal,)
         with pytest.raises(ValueError, match="input and output vectors"):
             stx.direct_sum(
-                lambda x, b: lti_ssm(stx.diag(x), b, b, length=2), diagonal, diagonal[:, :2]
+                lambda x, b: lti_state_space(stx.diag(x), b, b, length=2), diagonal, diagonal[:, :2]
             )
     else:
 
         def make(x, g):
-            return stx.semiseparable(x, g, g)
+            return stx.state_space.semiseparable(x, g, g)
 
         arrays = (diagonal, generators)
         with pytest.raises(ValueError, match="matching shape"):
@@ -696,10 +704,8 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
     explicit = stx.block_diag(*(make(*parts) for parts in zip(*arrays, strict=True)))
     assert stacked.shape == explicit.shape
     rhs = jax.numpy.arange(1.0, stacked.shape[1] + 1)
-    actual = jax.jit(lambda operator, b: stx.compute(operator @ b, return_result=True))(
-        stacked, rhs
-    )
-    expected = stx.compute(explicit @ rhs, return_result=True)
+    actual = jax.jit(lambda operator, b: stx.results(operator @ b))(stacked, rhs)
+    expected = stx.results(explicit @ rhs)
     assert actual.ok and expected.ok
     np.testing.assert_allclose(actual.value, expected.value)
 
@@ -714,11 +720,11 @@ def test_separate_with_identity_avoids_forming_identity():
         matrix = x @ x.T + np.eye(n)
         t = stx.dense(matrix, stx.positive_definite)
         k = stx.kron(t, stx.identity(n)) + stx.kron(stx.identity(n), t)
-        plan = stx.plan(stx.logdet(k), limits=stx.Limits(form=0))
+        plan = stx.plan(stx.logdet(k), limits=stx.Limits(max_dense_entries=0))
         explanation = plan.explain()
         assert "separate_with_identity" in explanation
         assert "form_matrix" not in explanation
-        result = plan(stx.logdet(k), return_result=True)
+        result = plan.results(stx.logdet(k))
         assert result.ok
         eig = np.linalg.eigvalsh(matrix)
         expected = np.sum(np.log(eig[:, None] + eig[None, :]))
@@ -730,11 +736,11 @@ def test_direct_solve_checks_the_original_action_of_inverse_parts():
     cancellation = np.eye(2) - np.linalg.inv(a)
     coefficient = stx.inv(stx.dense(a)) + stx.dense(cancellation)
     query = stx.solve(coefficient, np.ones(2))
-    checked = stx.compute(query, limits=stx.Limits(form=4), return_result=True)
+    checked = stx.results(query, limits=stx.Limits(max_dense_entries=4))
     assert checked.status == stx.Status.UNRESOLVED
     assert np.isnan(checked.value).all()
     assert checked.diagnostics.backward_error > 1e-12
-    assert stx.compute(query, limits=stx.Limits(form=4), check=False, return_result=True).ok
+    assert stx.results(query, limits=stx.Limits(max_dense_entries=4), verify_residuals=False).ok
 
 
 @pytest.mark.parametrize("inverse", [False, True])
@@ -747,7 +753,7 @@ def test_matrix_derivatives_follow_the_structured_action_under_jit(inverse):
     def form(d):
         diagonal = stx.diag(d)
         operator = stx.inv(diagonal) if inverse else (stx.dense(a) @ diagonal).H
-        return stx.compute(stx.matrix(operator), limits=stx.Limits(form=6))
+        return stx.compute(stx.dense_entries(operator), limits=stx.Limits(max_dense_entries=6))
 
     def reference(d):
         return jnp.diag(1 / d) if inverse else (a * d).conj().T
@@ -774,8 +780,8 @@ def test_named_solver_checks_the_residual_even_for_a_user_reduction():
         stx.dense(np.eye(2)) + stx.inv(stx.diag(np.array([2.0, 3.0]))), stx.positive_definite
     )
     query = stx.solve(k, np.ones(2), method=stx.CG(preconditioner=None))
-    rules = stx.rules.default_rules.extend(inaccurate_solver)
-    result = stx.compute(query, rules=rules, return_result=True)
+    rules = stx.default_rules.extend(inaccurate_solver)
+    result = stx.results(query, rules=rules)
     assert "inaccurate_solver" in stx.explain(query, rules=rules)
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(result.value).all()
@@ -809,11 +815,11 @@ def test_a_matrix_function_descriptor_preserves_signed_zero_in_plans_and_jit():
     a = stx.diag(jnp.array([2.0]))
     x = jnp.ones(1)
     signbit = jax.jit(lambda k: jnp.signbit(k.function.exponent))
-    positive, negative = stx.power(a, 0.0), stx.power(a, -0.0)
+    positive, negative = stx.fractional_matrix_power(a, 0.0), stx.fractional_matrix_power(a, -0.0)
     assert not signbit(positive)
     assert signbit(negative)
     assert stx.plan(positive @ x) is not stx.plan(negative @ x)
-    assert stx.plan(negative @ x) is stx.plan(stx.power(a, -0.0) @ x)
+    assert stx.plan(negative @ x) is stx.plan(stx.fractional_matrix_power(a, -0.0) @ x)
 
 
 def test_scalar_function_descriptors_respect_the_equality_of_their_callbacks():
@@ -834,7 +840,7 @@ def test_scalar_function_descriptors_respect_the_equality_of_their_callbacks():
     x = np.ones(1)
 
     def plan(fn):
-        return stx.plan(stx.scalar_function("custom", fn)(a) @ x)
+        return stx.plan(stx.matrix_function("custom", fn)(a) @ x)
 
     identity = IdentityCallback()
     assert plan(identity) is plan(identity)
@@ -851,10 +857,11 @@ def test_joint_queries_keep_distinct_literal_arguments_and_kernel_options(first)
     with use_backend("numpy"):
         for extra in ([], [1.0]):
             queries = tuple(
-                stx.chebyshev_poly(a, x, [c, *extra], interval=(-1.0, 1.0)) for c in (first, -first)
+                stx.chebyshev_action(a, x, [c, *extra], interval=(-1.0, 1.0))
+                for c in (first, -first)
             )
             plan = stx.plan(queries)
-            for result, query in zip(plan(queries, return_result=True), queries, strict=True):
+            for result, query in zip(plan.results(queries), queries, strict=True):
                 np.testing.assert_array_equal(
                     np.signbit(result.value), np.signbit(stx.compute(query))
                 )
@@ -871,10 +878,10 @@ def test_lsmr_norm_witness_belongs_to_the_computation():
     b = rng.normal(size=5)
     query = stx.lstsq(a, b, method=stx.LSMR(rtol=1e-4, max_iterations=2))
     native = least_squares_minimal_residual
-    alternative = stx.rules.default_rules.without(native.name).extend(replace(native, name="fit"))
+    alternative = stx.default_rules.without(native.name).extend(replace(native, name="fit"))
     with use_backend("numpy"):
-        reference = stx.compute(query, return_result=True)
-        renamed = stx.compute(query, rules=alternative, return_result=True)
+        reference = stx.results(query)
+        renamed = stx.results(query, rules=alternative)
     assert reference.ok and renamed.ok
     np.testing.assert_array_equal(reference.value, renamed.value)
     assert reference.diagnostics.iterations == renamed.diagnostics.iterations == 2
@@ -888,10 +895,10 @@ def test_a_custom_lsmr_reduction_must_meet_a_least_squares_stopping_test(overflo
             stx.rules.norm_witness(vector * float(np.finfo(np.float64).max))
         return vector
 
-    rules = stx.rules.default_rules.extend(inaccurate_fit)
+    rules = stx.default_rules.extend(inaccurate_fit)
     k = stx.diag(np.array([2.0, 3.0]))
     query = stx.lstsq(k, np.ones(2), method=stx.LSMR())
-    result = stx.compute(query, rules=rules, return_result=True)
+    result = stx.results(query, rules=rules)
     assert "inaccurate_fit" in stx.explain(query, rules=rules)
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(result.value).all()
@@ -902,12 +909,12 @@ def test_stored_matrix_and_its_derivatives_need_no_identity_basis(shape):
     import jax.numpy as jnp
 
     a = jnp.arange(np.prod(shape), dtype=float).reshape(shape)
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
 
     def form(x):
-        return stx.compute(stx.matrix(stx.dense(x).T), limits=limits)
+        return stx.compute(stx.dense_entries(stx.dense(x).T), limits=limits)
 
-    p = stx.plan(stx.matrix(stx.dense(a).T), limits=limits)
+    p = stx.plan(stx.dense_entries(stx.dense(a).T), limits=limits)
     for program in (p._program, p.forward.program, p.reverse.scalar_program):
         assert all(instruction.op != "eye" for instruction in program.body)
     np.testing.assert_array_equal(jax.jvp(jax.jit(form), (a,), (a,))[1], a.T)
@@ -922,7 +929,7 @@ def test_matrix_reuses_the_spectral_action_derivatives(name):
 
     def formed(x):
         op = getattr(stx, name)(stx.dense(x))
-        return stx.compute(stx.matrix(op), limits=stx.Limits(form=9))
+        return stx.compute(stx.dense_entries(op), limits=stx.Limits(max_dense_entries=9))
 
     def reference(x):
         inverse = jnp.linalg.pinv(x)
@@ -946,7 +953,7 @@ def test_approx_uses_the_methods_offered_by_installed_reductions():
 
     a = stx.diag(np.array([1.0, 4.0]))
     rules = Rules((diagonal_trace,))
-    query = stx.trace(a, method=stx.Approx(probes=5))
+    query = stx.trace(a, method=stx.Auto(probes=5))
     plan = stx.plan(query, rules=rules)
     assert plan.methods == (stx.Hutchinson,)
     assert plan(query) == 5
@@ -1132,11 +1139,13 @@ def test_block_queries_match_dense_and_bound_search(kind):
         query = stx.trace(stx.inv(block + stx.diag(diagonal, stx.positive_definite)))
         expected = np.trace(np.linalg.inv(dense + np.diag(diagonal)))
     elif kind == "update":
-        matrix = block + stx.positive(jnp.array(0.3)) * stx.identity(36) + stx.low_rank(update)
+        matrix = (
+            block + stx.positive_scalar(jnp.array(0.3)) * stx.identity(36) + stx.low_rank(update)
+        )
         query = stx.trace(stx.inv(matrix))
         expected = np.trace(np.linalg.inv(dense + 0.3 * np.eye(36) + update @ update.T))
     else:
-        query = stx.diagonal(stx.inv(stx.positive(jnp.array(0.3)) * block))
+        query = stx.diagonal(stx.inv(stx.positive_scalar(jnp.array(0.3)) * block))
         expected = np.diag(np.linalg.inv(0.3 * dense))
     start = perf_counter()
     plan = stx.plan(query)
@@ -1146,7 +1155,7 @@ def test_block_queries_match_dense_and_bound_search(kind):
     # Bound graph growth independently of CPU load and JAX compilation time.
     assert len(plan._graph.candidates) < 1200, (elapsed, len(plan._graph.candidates))
     if kind == "scale":
-        independent = stx.plan(query, limits=stx.Limits(budget=10_001))
+        independent = stx.plan(query, limits=stx.Limits(search_budget=10_001))
         assert independent.explain() == plan.explain()
         assert independent._program.work == plan._program.work
 
@@ -1157,7 +1166,7 @@ def test_block_shift_update_logdet_gradient_with_default_budget():
     block, dense, update = block_problem()
 
     def value(shift):
-        matrix = block + stx.positive(shift) * stx.identity(36) + stx.low_rank(update)
+        matrix = block + stx.positive_scalar(shift) * stx.identity(36) + stx.low_rank(update)
         return stx.compute(stx.logdet(matrix))
 
     def reference(shift):
@@ -1202,10 +1211,10 @@ def test_kronecker_axis_factors_fit_default_limit(kind, quantity):
         query = stx.trace(stx.inv(operator))
         expected = np.trace(np.linalg.inv(matrix))
     else:
-        query = stx.sample(operator, jax.random.key(22), count=3)
+        query = stx.sample(operator, jax.random.key(22), num_samples=3)
         expected = None
     plan = stx.plan(query)
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     assert np.all(result.ok)
     if expected is not None:
         np.testing.assert_allclose(result.value, expected, rtol=2e-12, atol=2e-12)
@@ -1226,14 +1235,14 @@ def test_kronecker_axis_factors_fit_default_limit(kind, quantity):
 def test_explicit_kronecker_factor_limits_are_strict(kind, limit):
     operator, _ = kron_problem(kind)
     with pytest.raises(stx.PlanningError, match="limit"):
-        stx.plan(stx.logdet(operator), limits=stx.Limits(form=limit))
+        stx.plan(stx.logdet(operator), limits=stx.Limits(max_dense_entries=limit))
 
 
 @pytest.mark.parametrize("size", [2, 3, 6])
 def test_default_limit_does_not_form_full_toeplitz(size):
     operator = stx.toeplitz(jnp.asarray(0.4 ** np.arange(size)), stx.positive_definite)
     with pytest.raises(stx.PlanningError, match="limit"):
-        stx.plan(stx.matrix(operator))
+        stx.plan(stx.dense_entries(operator))
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ from ... import checks, kernels
 from ...errors import Unsupported
 from ...ir import ask, guard, measure, require, verify_promise
 from ...methods import LOBPCG, Arnoldi, Lanczos, tolerance
-from ...operators import Array, Fourier, Operator, Triangular
+from ...operators import DFT, Array, Operator, Triangular
 from ...properties import hermitian, normal
 from ...queries import complex_dtype, diagonal, real_dtype, working_precision
 from ...result import Status
@@ -46,9 +46,9 @@ def _hermitian_basis(a, basis):
     dtype = working_precision(a)
     if dtype != real_dtype(a) or working_precision(basis) == real_dtype(basis):
         return matrix_array(basis, dtype)
-    if not isinstance(basis, Fourier):
+    if not isinstance(basis, DFT):
         raise Unsupported("a real Hermitian spectrum needs an eigen form with a real basis")
-    # The conjugate Fourier columns of a real Hermitian circulant share an
+    # The conjugate DFT columns of a real Hermitian circulant share an
     # eigenvalue. Take their real cosine and sine combinations.
     vectors = matrix_array(basis, complex_dtype(a))
     return _real_fourier_columns(vectors)

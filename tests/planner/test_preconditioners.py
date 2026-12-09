@@ -4,11 +4,11 @@ from scipy.linalg import circulant, toeplitz
 from support.cases import representative_cases
 
 import structax as stx
+from structax import default_rules
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Circulant, Diagonal, Sum
 from structax.planner.preconditioners import chan, choose, jacobi, leading_terms, strang
-from structax.rules import default_rules
 
 
 @pytest.mark.slow
@@ -141,10 +141,10 @@ def test_rectangular_coefficients_offer_no_preconditioner():
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backend):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
-    selection = stx.select(array([0]), 2)
+    selection = stx.selection(array([0]), 2)
     matrix = stx.assume(selection.H @ selection + 0.5 * stx.identity(2), stx.positive_definite)
     query = stx.solve(matrix, array(np.ones(2)), method=stx.CG(rtol=1e-12))
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     explanation = plan.explain()
     assert "skipped leading_terms: CG requires positive_definite" in explanation
     assert "preconditioner: Diagonal (jacobi)" in explanation
@@ -152,7 +152,7 @@ def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backen
     action, _, precondition = iteration.inputs
     assert {"gather", "scatter_add"} <= {step.op for step in action.body}
     assert "div" in {step.op for step in precondition.body}
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok and int(answer.diagnostics.iterations) == 1
     np.testing.assert_allclose(answer.value, [2 / 3, 2], rtol=1e-12)
 
@@ -164,7 +164,7 @@ def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_prov
     query = stx.solve(coefficient, rhs, method=stx.CG(rtol=1e-12))
     plan = stx.plan(query)
     assert "preconditioner: Circulant (chan)" in plan.explain()
-    assert plan(query, return_result=True).ok
+    assert plan.results(query).ok
 
     coefficient = stx.toeplitz(column, stx.invertible, n=5)
     query = stx.solve(coefficient, rhs, method=stx.GMRES(rtol=1e-12))
@@ -173,7 +173,7 @@ def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_prov
     assert "skipped chan: GMRES requires invertible" in explanation
     assert "skipped jacobi: GMRES requires invertible" in explanation
     assert "no preconditioner" in explanation
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(coefficient.matvec(answer.value), rhs, rtol=1e-12)
 
@@ -189,7 +189,7 @@ def test_cg_reports_a_nonhermitian_toeplitz_through_its_chan_preconditioner(back
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert ("M", stx.hermitian) in plan.verified
     assert ("K", stx.positive_definite) in plan.relied_on
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(np.asarray(result.value)).all()
 
@@ -202,7 +202,7 @@ def test_explicit_chan_factory_runs_in_the_plan_backend(backend):
     rhs = np.random.default_rng(2).normal(size=len(column))
     a = stx.toeplitz(cast(column), stx.positive_definite)
     query = stx.solve(a, cast(rhs), method=stx.CG(preconditioner=chan, rtol=1e-12))
-    answer = stx.compute(query, return_result=True)
+    answer = stx.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(toeplitz(column), rhs), atol=1e-12)
 
@@ -219,9 +219,11 @@ def test_auto_falls_back_only_to_structured_diagonals(excluded, description):
     matrix = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=n)
     rhs = np.arange(1.0, n + 1)
     query = stx.solve(matrix, rhs, method=stx.CG(rtol=1e-12))
-    plan = stx.plan(query, rules=default_rules.without(*excluded), limits=stx.Limits(form=n))
+    plan = stx.plan(
+        query, rules=default_rules.without(*excluded), limits=stx.Limits(max_dense_entries=n)
+    )
     assert description in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(matrix.matvec(answer.value), rhs, atol=1e-12)
 
@@ -235,7 +237,7 @@ def test_explicit_factory_without_an_inverse_plan_is_refused():
 
     query = stx.solve(matrix, np.arange(1.0, n + 1), method=stx.CG(preconditioner=by_action))
     with pytest.raises(stx.PlanningError):
-        stx.plan(query, limits=stx.Limits(form=n))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=n))
 
 
 @pytest.mark.parametrize(*representative_cases(("implicit_row", [False, True]), ("n", [1, 5, 6])))

@@ -19,7 +19,7 @@ def _operators(scale, vector):
     return (
         stx.rowwise_kron(large[:, None], small[:, None]),
         cp_unfold((large[:, None], small[:, None]), row_modes=0),
-        stx.product(*diagonal),
+        stx.multi_dot(diagonal),
         stx.kron(*diagonal),
         TensorTrain(tuple(f.reshape(1, 1, 1, 1) for f in factors)),
         cauchy_like(vector * 1e-10, vector * 0, factors[0][:, None], factors[2][:, None]),
@@ -33,7 +33,7 @@ def test_finite_factor_bounds_and_checked_solve(backend):
         query = stx.solve(operator, one * magnitude)
         for check in (False, True):
             np.testing.assert_allclose(
-                stx.compute(query, check=check, return_result=True).unwrap(), [1], rtol=2e-6
+                stx.compute(query, verify_residuals=check, errors="raise"), [1], rtol=2e-6
             )
 
 
@@ -82,18 +82,18 @@ def test_inverse_coefficient_uses_original_frobenius_norm(backend):
     op = stx.inv(stx.dense(backend.array(2 * eye))) + stx.dense(backend.array(matrix - 0.5 * eye))
     rhs = backend.array(np.array([1.0, -0.75, 0.25], np.float32))
     query = stx.solve(op, rhs)
-    checked = stx.compute(query, return_result=True)
+    checked = stx.results(query)
     value = np.asarray(checked.unwrap())
     expected = checked.diagnostics.residual_norm / (
         np.linalg.norm(matrix) * np.linalg.norm(value) + np.linalg.norm(rhs)
     )
     np.testing.assert_allclose(checked.diagnostics.backward_error, expected, rtol=2e-6)
-    assert np.isnan(stx.compute(query, check=False, return_result=True).diagnostics.backward_error)
+    assert np.isnan(stx.results(query, verify_residuals=False).diagnostics.backward_error)
 
     iterative = stx.solve(op, rhs, method=stx.GMRES(rtol=0.1, preconditioner=None))
-    plan = stx.plan(iterative, limits=stx.Limits(form=0))
+    plan = stx.plan(iterative, limits=stx.Limits(max_dense_entries=0))
     assert "norm_fallback" not in {rule.name for rule in plan.rules_used}
-    result = plan(iterative, return_result=True)
+    result = plan.results(iterative)
     assert result.ok
     assert np.isfinite(np.asarray(result.diagnostics.backward_error))
 
@@ -103,12 +103,12 @@ def test_optional_norm_respects_total_work_budget():
         eye = np.eye(3, dtype=np.float32)
         op = stx.inv(stx.dense(2 * eye)) + stx.dense(0.5 * eye)
         query = stx.solve(op, np.ones(3, np.float32))
-        baseline = stx.plan(query, rules=stx.rules.default_rules.without("norm_fallback"))
+        baseline = stx.plan(query, rules=stx.default_rules.without("norm_fallback"))
         budget = int(baseline._program.work.flops)
         assert int(stx.plan(query)._program.work.flops) > budget
-        limited = stx.plan(query, limits=stx.Limits(flops=budget))
+        limited = stx.plan(query, limits=stx.Limits(max_flops=budget))
         assert int(limited._program.work.flops) <= budget
-        np.testing.assert_allclose(limited(query, return_result=True).unwrap(), [1, 1, 1])
+        np.testing.assert_allclose(limited.results(query).unwrap(), [1, 1, 1])
 
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])
@@ -155,7 +155,7 @@ def test_compiled_torch_checked_factor_bounds():
         structure, arrays = separate_inputs(queries)
 
         def checked_solutions(*values):
-            answers = plan(bind_inputs(structure, values), return_result=True)
+            answers = plan.results(bind_inputs(structure, values))
             return tuple((a.value, a.status) for a in answers)
 
         # Capture the mixed plan's tensor program before full-graph compilation.

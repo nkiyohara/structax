@@ -1,10 +1,10 @@
 """Compiled plans and their execution boundary."""
 
 import abc
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from functools import cached_property, lru_cache, partial
 from html import escape
 from math import prod
@@ -17,7 +17,7 @@ from ..backends.base import Backend
 from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
-from ..ir import Program, Region, Value, run
+from ..ir import Diagram, Program, Region, Value, run
 from ..ir.runtime import run_batch
 from ..kernels.cost import Cost
 from ..limits import Limits
@@ -45,10 +45,10 @@ from ..planner.structure import (
 )
 from ..properties import Property
 from ..queries import Query
-from ..result import Diagnostics, Result
+from ..result import Diagnostics, Result, values
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
-from ._types import _K, _Q, Results, _QueryRoot, _Tree
+from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
 
 _plan_caches = []
@@ -67,8 +67,10 @@ def clear_plan_caches():
 
 
 @_plan_cache
-def _compile_rule_plan(structure, rules, limits, check, default_dtype):
-    graph = search(structure, rules, limits, check=check, default_dtype=default_dtype)
+def _compile_rule_plan(structure, rules, limits, verify_residuals, default_dtype):
+    graph = search(
+        structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
+    )
     try:
         assembled = assemble_feasible(graph, extract(graph))
     except SearchBudgetExceeded:
@@ -95,19 +97,6 @@ def _diagnose_limits(graph):
         raise
 
 
-def _raw_value(result, template, backend):
-    # Exact arrays have no NaN sentinel. Their IR types are known before execution.
-    values = template.value if isinstance(template.value, tuple) else (template.value,)
-    if any(v.dtype.kind in "biu" for v in values):
-        if backend == "torch":
-            from torch.compiler import is_compiling
-
-            if is_compiling():
-                return result.unwrap(mode="assert")
-        return result.unwrap()
-    return result.value
-
-
 def _pack(template, leaves):
     if isinstance(template, (Query, Operator)):
         return next(leaves)
@@ -121,55 +110,60 @@ class Plan(abc.ABC):
     structure: InputLayout
     limits: Limits
 
-    @overload
-    def __call__(
-        self, queries: Query | TensorNetwork, *, return_result: Literal[True]
-    ) -> Result[Any]: ...
+    @abc.abstractmethod
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
+        """Execute the plan and project the checked answers onto values."""
 
     @overload
-    def __call__(
-        self, queries: tuple[Query, Query], *, return_result: Literal[True]
-    ) -> tuple[Result[Any], Result[Any]]: ...
+    def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
 
     @overload
-    def __call__(
-        self, queries: tuple[Query, Query, Query], *, return_result: Literal[True]
+    def results(self, queries: tuple[Query, Query], /) -> tuple[Result[Any], Result[Any]]: ...
+
+    @overload
+    def results(
+        self, queries: tuple[Query, Query, Query], /
     ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
     @overload
-    def __call__(
-        self, queries: tuple[Query, Query, Query, Query], *, return_result: Literal[True]
+    def results(
+        self, queries: tuple[Query, Query, Query, Query], /
     ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
     @overload
-    def __call__(
-        self, queries: tuple[Query, ...], *, return_result: Literal[True]
-    ) -> tuple[Result[Any], ...]: ...
+    def results(self, queries: tuple[Query, ...], /) -> tuple[Result[Any], ...]: ...
 
     @overload
-    def __call__(self, queries: list[_Q], *, return_result: Literal[True]) -> list[Result[Any]]: ...
+    def results(self, queries: list[_Q], /) -> list[Result[Any]]: ...
 
     @overload
-    def __call__(
-        self, queries: Mapping[_K, Query], *, return_result: Literal[True]
-    ) -> dict[_K, Result[Any]]: ...
+    def results(self, queries: Mapping[_K, Query], /) -> dict[_K, Result[Any]]: ...
 
     @overload
-    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: Literal[True]) -> Results: ...
-
-    @overload
-    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any: ...
+    def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
     @abc.abstractmethod
-    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any:
-        raise NotImplementedError
+    def results(self, queries, /) -> ResultTree:
+        """Execute the plan and retain statuses and diagnostics."""
+
+    @abc.abstractmethod
+    def diagram(
+        self,
+        *,
+        format: Literal["mermaid", "dot"] = "mermaid",
+        checks: Literal["fold", "show"] = "fold",
+        derivative: Literal["reverse", "forward"] | None = None,
+        input_names: Sequence[str] | None = None,
+        output_names: Sequence[str] | None = None,
+    ) -> Diagram:
+        """Render the plan's computation graph."""
 
     @abc.abstractmethod
     def explain(self, *, brief=False, derivative=None) -> str:
         raise NotImplementedError
 
     @abc.abstractmethod
-    def cost(self, *, paths=None, derivative=None) -> Cost:
+    def cost(self, *, derivative=None) -> Cost:
         raise NotImplementedError
 
     @abc.abstractmethod
@@ -230,14 +224,14 @@ class _ProgramPlan(Plan):
             static = kwargs.pop("static_argnames", ()) or ()
             if isinstance(static, str):
                 static = (static,)
-            return jax.jit(self, static_argnames=(*static, "return_result"), **kwargs)
+            return jax.jit(self, static_argnames=(*static, "errors"), **kwargs)
         if self.backend.name == "torch":
             import torch
 
             # Static query binding includes Python dataclass traversal. Compile the
             # numerical entry points on flat arrays, including the whole batch map.
             return partial(
-                self._answer_queries,
+                self._compiled_values,
                 call=torch.compile(self.call, **kwargs),
                 batch_call=torch.compile(self._batch_records, **kwargs),
             )
@@ -271,12 +265,12 @@ class _ProgramPlan(Plan):
         )
 
     def _check_batch_work(self, count, work=None):
-        if self.limits.flops is None and self.limits.memory is None:
+        if self.limits.max_flops is None and self.limits.max_memory_entries is None:
             return
         if work is None:
             work = self._program.work
         for name in ("flops", "memory"):
-            limit = getattr(self.limits, name)
+            limit = self.limits.max_flops if name == "flops" else self.limits.max_memory_entries
             measured = count * getattr(work, name)
             if limit is not None and measured > limit:
                 raise LimitExceeded(self, work=_batch_work(work, count))
@@ -308,16 +302,64 @@ class _ProgramPlan(Plan):
 
         return restore(records)
 
-    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any:
-        """Answer `queries`, which must have the structure the plan was made for."""
-        return self._answer_queries(
-            queries, return_result=return_result, call=self.call, batch_call=self._batch_records
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
+        return values(self.results(queries), errors=errors)
+
+    def results(self, queries, /) -> ResultTree:
+        return self._answer_queries(queries, call=self.call, batch_call=self._batch_records)
+
+    def _compiled_values(self, queries, /, *, errors="nan", call, batch_call):
+        return values(
+            self._answer_queries(queries, call=call, batch_call=batch_call), errors=errors
+        )
+
+    def diagram(
+        self,
+        *,
+        format: Literal["mermaid", "dot"] = "mermaid",
+        checks: Literal["fold", "show"] = "fold",
+        derivative: Literal["reverse", "forward"] | None = None,
+        input_names: Sequence[str] | None = None,
+        output_names: Sequence[str] | None = None,
+    ) -> Diagram:
+        from ..ir import render_diagram
+
+        program = self._derivative_program(derivative) if derivative is not None else None
+        if program is None:
+            program = replace(self._program, results=self._program.results[: self._root_count])
+            tree = self.structure.tree
+            if output_names is None and isinstance(tree, Mapping):
+
+                def labels(value, prefix):
+                    if isinstance(value, Mapping):
+                        return [
+                            label
+                            for key, child in value.items()
+                            for label in labels(child, f"{prefix}.{key}")
+                        ]
+                    if isinstance(value, (tuple, list)):
+                        return [
+                            label
+                            for i, child in enumerate(value)
+                            for label in labels(child, f"{prefix}[{i}]")
+                        ]
+                    return [prefix]
+
+                output_names = [
+                    label for key, value in tree.items() for label in labels(value, str(key))
+                ]
+        return render_diagram(
+            program,
+            format=format,
+            checks=checks,
+            input_names=input_names,
+            output_names=output_names,
         )
 
     def _bind_queries(self, queries):
         return separate_inputs(queries)
 
-    def _answer_queries(self, queries, *, return_result=False, call, batch_call):
+    def _answer_queries(self, queries, *, call, batch_call):
         structure, arrays = self._bind_queries(queries)
         if structure != self.structure:
             paths = separated_slots(self.structure, structure)
@@ -348,10 +390,8 @@ class _ProgramPlan(Plan):
             self._program.results[: len(records)], records, strict=True
         ):
             diagnostics = dict(zip((n for n, _ in template.diagnostics), measured, strict=True))
-            answer = Result(value, status, Diagnostics(**diagnostics))
-            answers.append(
-                answer if return_result else _raw_value(answer, template, self.backend.name)
-            )
+            answer = Result(value, status, Diagnostics(**diagnostics), _masked=True)
+            answers.append(answer)
         template = self.structure.tree if isinstance(queries, Batch) else queries
         return _pack(template, iter(answers))
 
@@ -449,7 +489,7 @@ class _RulePlan(_ProgramPlan):
     @cached_property
     def _batch_call(self):
         def validate(mode, count):
-            if self.limits.flops is not None or self.limits.memory is not None:
+            if self.limits.max_flops is not None or self.limits.max_memory_entries is not None:
                 self._check_batch_work(count, self._derivative_program(mode).work)
 
         return batch_implicit(
@@ -523,7 +563,7 @@ class _RulePlan(_ProgramPlan):
         if count := column_loops(program):
             lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
         if not brief:
-            lines.append(str(self.cost(paths=names, derivative=derivative)))
+            lines.append(str(self._cost(paths=names, derivative=derivative)))
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -549,7 +589,10 @@ class _RulePlan(_ProgramPlan):
             f"{_promises_html(verified, relied_on)}</div>"
         )
 
-    def cost(
+    def cost(self, *, derivative=None) -> Cost:
+        return self._cost(derivative=derivative)
+
+    def _cost(
         self,
         *,
         paths: Mapping[str, str] | None = None,

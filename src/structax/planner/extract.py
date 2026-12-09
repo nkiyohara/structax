@@ -48,7 +48,11 @@ def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
 def assemble_feasible(graph, choice):
     """Assemble the highest-ranked policy satisfying the finished program's work limits."""
     limits = graph.limits
-    if limits.flops is None and limits.memory is None and limits.column_loops is None:
+    if (
+        limits.max_flops is None
+        and limits.max_memory_entries is None
+        and limits.max_column_loops is None
+    ):
         return assemble(with_selected_methods(graph, choice), choice)
 
     for assembled in feasible_candidates(graph, choice):
@@ -66,7 +70,10 @@ def feasible_candidates(graph, choice=None):
     choice = extract(graph) if choice is None else choice
     # Work limits apply to the final instructions, including independent checks and
     # shared calls. Enumerate candidate policies in the same order as extraction.
-    uncapped = replace(graph, limits=replace(limits, flops=None, memory=None, column_loops=None))
+    uncapped = replace(
+        graph,
+        limits=replace(limits, max_flops=None, max_memory_entries=None, max_column_loops=None),
+    )
     pending = [((), 0, uncapped, choice)]
     partitions = 1
     first = None
@@ -77,7 +84,8 @@ def feasible_candidates(graph, choice=None):
         if first is None:
             first = assembled
         if not exceeds_work_limits(limits, assembled.program.work) and (
-            limits.column_loops is None or column_loops(assembled.program) <= limits.column_loops
+            limits.max_column_loops is None
+            or column_loops(assembled.program) <= limits.max_column_loops
         ):
             feasible = True
             yield replace(assembled, graph=with_selected_methods(graph, choice))
@@ -91,17 +99,20 @@ def feasible_candidates(graph, choice=None):
             branch = replace(region, candidates={**prefix, goal: remainder})
             prefix[goal] = (step,)
             partitions += 1
-            if partitions > limits.budget:
+            if partitions > limits.search_budget:
                 raise SearchBudgetExceeded(
                     "plan",
                     "enumerating feasible policies",
-                    (f"search budget {limits.budget} exhausted",),
-                    ("increase Limits.budget or reduce tune_candidates",),
+                    (f"search budget {limits.search_budget} exhausted",),
+                    ("increase Limits.search_budget or reduce tune_candidates",),
                 )
             if (alternate := select(branch)) is not None:
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
     if not feasible:
-        if limits.column_loops is not None and column_loops(first.program) > limits.column_loops:
+        if (
+            limits.max_column_loops is not None
+            and column_loops(first.program) > limits.max_column_loops
+        ):
             raise LimitExceeded(graph, column_loops=column_loops(first.program))
         raise LimitExceeded(graph, work=first.program.work)
 
@@ -146,7 +157,7 @@ class _Selection:
     """The goal DAG, with small integer indices for repeated bottom-up evaluations."""
 
     def __init__(self, graph):
-        self.limit = graph.limits.budget
+        self.limit = graph.limits.search_budget
         self.assignments = 0
         self.best = None
         self.score = None
@@ -178,7 +189,7 @@ class _Selection:
                     self.needs[key] = edges
                     cost = candidate.cost
                     work = cost.work
-                    primary = cost.action_calls if graph.limits.target is None else cost.seconds
+                    primary = cost.action_calls if graph.limits.cost_model is None else cost.seconds
                     score = (primary, _number(work.flops), _number(work.memory), cost.size)
                     self.cost[key] = _scale(score, passes)
                 goals[goal] = len(self.goals)
@@ -404,12 +415,12 @@ def _exhausted(limit, stage):
         "plan",
         stage,
         (f"search budget {limit} exhausted before proving optimality",),
-        ("increase Limits.budget",),
+        ("increase Limits.search_budget",),
     )
 
 
 def select(graph: GoalGraph) -> dict[Goal, Candidate] | None:
     """Find the additive optimum, returning None when no candidate policy answers all roots."""
     if not graph.complete:
-        raise _exhausted(graph.limits.budget, "expanding the goals")
+        raise _exhausted(graph.limits.search_budget, "expanding the goals")
     return _Selection(graph).run()

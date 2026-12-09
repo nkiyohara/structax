@@ -25,7 +25,7 @@ from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variati
 from ..kernels import Poly, Work, astype
 from ..limits import Limits
 from ..methods import (
-    Approx,
+    Auto,
     Method,
     Nystrom,
     PivotedCholesky,
@@ -77,7 +77,7 @@ def search(
     rules: Rules,
     limits: Limits,
     *,
-    check: bool,
+    verify_residuals: bool,
     varied=None,
     default_dtype=None,
 ) -> GoalGraph:
@@ -117,9 +117,9 @@ def search(
         structure.backend,
         {inputs[i] for i in varied or ()},
         default_dtype,
-        check=check,
+        verify_residuals=verify_residuals,
     )
-    engine.form_limit = limits.form_limit(
+    engine.dense_entry_limit = limits.dense_entry_limit(
         inputs,
         dimension=max(
             (int(n) for q in query_leaves(structure.tree) for n in q.operator.shape), default=0
@@ -131,7 +131,7 @@ def search(
     with engine.context:
         for goal, _ in roots:
             engine.expand(goal)
-        residuals = engine.residuals(roots) if check else {}
+        residuals = engine.residuals(roots) if verify_residuals else {}
     graph = GoalGraph(
         inputs,
         roots,
@@ -141,7 +141,7 @@ def search(
         structure,
         rules,
         limits,
-        check,
+        verify_residuals,
         engine.placeholders,
         default_dtype,
         frozenset(engine.saved_inputs),
@@ -149,7 +149,7 @@ def search(
     )
     if varied is None and graph.complete and len(roots) > 1:
         graph = engine.fuse(graph)
-    if check and graph.complete:
+    if verify_residuals and graph.complete:
         with engine.context:
             graph = engine.coefficient_norms(graph)
     return graph
@@ -240,19 +240,21 @@ def _joint_answers(builder, rule, queries, answers):
 
 
 class _Search:
-    def __init__(self, rules, limits, inputs, backend, varied, default_dtype, *, check: bool):
+    def __init__(
+        self, rules, limits, inputs, backend, varied, default_dtype, *, verify_residuals: bool
+    ):
         self.backend = backend
         self.rules = rules
         self.limits = limits
         self.varied = varied
-        self.check = check
+        self.verify_residuals = verify_residuals
         self.placeholders = {}
         self.saved_forms = {}
         self.saved_inputs = set()
         self.slices = {}
         self.mapped_values = {}
         self.schemas = {}
-        self.form_limit = limits.form_limit(inputs)
+        self.dense_entry_limit = limits.dense_entry_limit(inputs)
         self.candidates = {}
         self.refusals = {}
         self.active = set()
@@ -274,7 +276,10 @@ class _Search:
 
     def builder(self, inputs=()):
         return Builder(
-            inputs, properties=self.properties, default_dtype=self.default_dtype, check=self.check
+            inputs,
+            properties=self.properties,
+            default_dtype=self.default_dtype,
+            verify_residuals=self.verify_residuals,
         )
 
     def fuse(self, graph):
@@ -298,12 +303,12 @@ class _Search:
                 queries = tuple(call.query for call in eligible.values())
                 for operator, group in self._fusion_options(rule, queries, identify):
                     proposals += 1
-                    if proposals > self.limits.budget:
+                    if proposals > self.limits.search_budget:
                         raise SearchBudgetExceeded(
                             "plan",
                             rule.name,
                             ("fusion group budget exhausted",),
-                            ("increase Limits.budget",),
+                            ("increase Limits.search_budget",),
                         )
                     members = tuple(map(id, group))
                     distinct = set(members)
@@ -380,7 +385,7 @@ class _Search:
                     "plan",
                     rule.name,
                     ("fusion goal budget exhausted",),
-                    ("increase Limits.budget",),
+                    ("increase Limits.search_budget",),
                 )
             for cache, size in zip(caches, sizes, strict=True):
                 while len(cache) > size:
@@ -427,7 +432,7 @@ class _Search:
             arguments,
             (*diagnostics, output.status),
             self.default_dtype,
-            self.limits.target,
+            self.limits.cost_model,
         )
         if any(op not in self.available for op in _kernel_names(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
@@ -451,7 +456,9 @@ class _Search:
             preconditioner=factory,
         )
         producers = (site.producers(rule) for site in calls)
-        agreement = ColumnAgreement.for_group(joint, producers, self.candidates, self.limits.budget)
+        agreement = ColumnAgreement.for_group(
+            joint, producers, self.candidates, self.limits.search_budget
+        )
         if agreement is not None:
             joint = replace(joint, column_agreement=agreement)
         # Reading one result is a dependency edge. The producer owns all its work.
@@ -479,7 +486,7 @@ class _Search:
             return ()
         if goal in self.candidates:
             return self.candidates[goal]
-        if len(self.candidates) + len(self.active) >= self.limits.budget:
+        if len(self.candidates) + len(self.active) >= self.limits.search_budget:
             self.complete = False
             return ()
         self.active.add(goal)
@@ -752,7 +759,7 @@ class _Search:
             def available(preferred):
                 if preferred is None or preferred not in self.rules:
                     return False
-                if self.limits.flops is not None or self.limits.memory is not None:
+                if self.limits.max_flops is not None or self.limits.max_memory_entries is not None:
                     return False
                 for shape in _gives(preferred):
                     if shape == form:
@@ -851,9 +858,9 @@ class _Search:
                     size=1,
                     seconds=(
                         estimated_seconds(
-                            self.limits.target, 0, sum(map(operand_bytes, outputs)), 1, depth=1
+                            self.limits.cost_model, 0, sum(map(operand_bytes, outputs)), 1, depth=1
                         )
-                        if self.limits.target is not None
+                        if self.limits.cost_model is not None
                         else 0
                     ),
                 ),
@@ -882,7 +889,12 @@ class _Search:
                 choice = extract(trial)
                 limits = graph.limits
                 if any(
-                    cap is not None for cap in (limits.flops, limits.memory, limits.column_loops)
+                    cap is not None
+                    for cap in (
+                        limits.max_flops,
+                        limits.max_memory_entries,
+                        limits.max_column_loops,
+                    )
                 ):
                     assemble_feasible(trial, choice)
             except PlanningError:
@@ -924,9 +936,9 @@ class _Search:
                     if not self.complete:
                         raise SearchBudgetExceeded(
                             "plan",
-                            "residual check",
+                            "residual verification",
                             ("search budget exhausted",),
-                            ("increase Limits.budget",),
+                            ("increase Limits.search_budget",),
                         )
                     raise PlanningError(
                         "lstsq(K, b)" if lsq else "solve(K, b)",
@@ -935,7 +947,10 @@ class _Search:
                             "cannot independently apply the original coefficient "
                             "for the backward error",
                         ),
-                        ("provide a coefficient with a direct action, or pass check=False",),
+                        (
+                            "provide a coefficient with a direct action, "
+                            "or pass verify_residuals=False",
+                        ),
                     )
                 checks[index, adjoint] = goal
         return checks
@@ -962,18 +977,18 @@ class _Search:
                 )
             ):
                 # Compact solve forms can lack forward actions. Only fall back to
-                # the guarded original when the saved representations cannot serve
+                # the guarded original when the saved representations cannot for_queries
                 # this query, preserving factor reuse and cancellation otherwise.
                 yield from self._answer_with_method(goal, params, query, original=True)
             else:
                 yield from candidates
 
-        if not isinstance(query.method, Approx):
+        if not isinstance(query.method, Auto):
             yield from answers(query)
             return
 
         yield from answers(replace(query, method=None))
-        with self._structural("Approx method offers"):
+        with self._structural("Auto method offers"):
             methods = self.rules.approximate_methods(query)
         for method in methods:
             yield from answers(replace(query, method=method))
@@ -1139,7 +1154,7 @@ class _Search:
             # literal identity, whose template has no array to bind.
             arrays = tuple(Value(v.shape, v.dtype, repeats=repeats) for v in goal.operators.values)
             return bind_inputs(goal.operators.structure, arrays)
-        size, dtype = diagonal(a).result(frozenset())
+        size, dtype = diagonal(a).output_spec(frozenset())
         leaf = operators.Diagonal if goal.shape == shapes.diagonal else Dense
         if goal.shape == working_dense:
             dtype = working_precision(a)
@@ -1161,9 +1176,9 @@ class _Search:
         if shape not in (shapes.dense, working_dense) or isinstance(a, Dense):
             return False
         n = prod(map(int, a.shape))
-        if n <= self.form_limit:
+        if n <= self.dense_entry_limit:
             return False
-        why = f"forming the matrix needs {n} entries; the limit is {self.form_limit}"
+        why = f"forming the matrix needs {n} entries; the limit is {self.dense_entry_limit}"
         self.refusals[owner].append(Refusal(owner, rule, why, entries=n))
         return True
 
@@ -1333,7 +1348,7 @@ class _Search:
                     args,
                     checks,
                     self.default_dtype,
-                    self.limits.target,
+                    self.limits.cost_model,
                 )
                 unavailable = next(
                     (op for op in _kernel_names(body) if op not in self.available), None

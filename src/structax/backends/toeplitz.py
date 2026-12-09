@@ -248,7 +248,7 @@ def register_toeplitz(backend, dtype_of):
         cumulative = (
             xp.cumsum(products - shifted, dim=0) if torch else xp.cumsum(products - shifted)
         )
-        # A zero endpoint can acquire roundoff in a Fourier-based solve. Refuse an
+        # A zero endpoint can acquire roundoff in a DFT-based solve. Refuse an
         # endpoint indistinguishable from zero relative to its inverse column.
         threshold = 8 * first.shape[0] * np.finfo(dtype_of(first.dtype)).eps * k.max(k.abs(first))
         pivot = k.abs(first[0]) > threshold

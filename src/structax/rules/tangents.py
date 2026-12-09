@@ -24,16 +24,16 @@ from ..operators import Applied, Dense, Inverse, NullSpace, Product, Pseudoinver
 from ..properties import hermitian
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LeastSquares,
     LogAbsDet,
     LogDet,
-    Matrix,
-    Quad,
+    QuadraticForm,
     Sample,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
 )
 from . import differentials, spectral
@@ -107,8 +107,8 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
     return d(action)
 
 
-@tangent(Quad, proof="Structax.Derivatives.quad")
-def quad_tangent(query: Quad, value: Array, d: Differential, *, held) -> Array:
+@tangent(QuadraticForm, proof="Structax.Derivatives.quad")
+def quad_tangent(query: QuadraticForm, value: Array, d: Differential, *, held) -> Array:
     """d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. For A = K⁻¹, with x = K₀⁻¹ b and
     z = K₀⁻ᴴ b, dq = dbᴴ x − zᴴ dK x + zᴴ db."""
     a = query.operator
@@ -134,8 +134,8 @@ def quad_tangent(query: Quad, value: Array, d: Differential, *, held) -> Array:
     return d(form)
 
 
-@tangent(Matrix, via=matrix_subquery, proof="Matrix.ext_iff")
-def matrix_tangent(query: Matrix, value: Array, d: Differential, *, delegate) -> Array:
+@tangent(DenseEntries, via=matrix_subquery, proof="Matrix.ext_iff")
+def matrix_tangent(query: DenseEntries, value: Array, d: Differential, *, delegate) -> Array:
     """Take the directional derivative of every entry of the matrix."""
     a = query.operator
     if isinstance(a, Dense):
@@ -147,8 +147,8 @@ def matrix_tangent(query: Matrix, value: Array, d: Differential, *, delegate) ->
     return matrix_orientation(a, delegate(matrix_orientation(a, value), vary))
 
 
-@tangent(Diag, proof="Structax.Derivatives.diag")
-def diagonal_tangent(query: Diag, value: Array, d: Differential) -> Array:
+@tangent(DiagonalEntries, proof="Structax.Derivatives.diag")
+def diagonal_tangent(query: DiagonalEntries, value: Array, d: Differential) -> Array:
     """Take the same diagonal of dA. For A = K⁻¹, dA = −K₀⁻¹ dK K₀⁻¹ with K₀'s factors held.
     A named estimator takes the same estimate on the probes it drew."""
     if query.offset and not int(value.shape[0]):
@@ -173,7 +173,7 @@ def nested_trace_tangent(query: Trace, value: Array, d: Differential) -> Array:
 def _trace_or_diagonal_tangent(query, d):
     differentials.require_apply(query.operator)
     if query.method is None and needs_composed_variation(query.operator):
-        variation = diagonal_variation if isinstance(query, Diag) else trace_variation
+        variation = diagonal_variation if isinstance(query, DiagonalEntries) else trace_variation
         return d(lambda q: variation(query, q.operator))
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is None:
@@ -183,7 +183,7 @@ def _trace_or_diagonal_tangent(query, d):
     image = ask(Apply(operator=query.operator, vector=change, method=query.method.solve))
     samples = (
         diagonal_probe_samples(query, probes, image)
-        if isinstance(query, Diag) and query.offset
+        if isinstance(query, DiagonalEntries) and query.offset
         else kernels.conj(probes) * image
     )
     diagonal = -kernels.sum(samples / query.method.probes, axis=1)
@@ -259,13 +259,15 @@ def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -
 
 
 @tangent(
-    Diag,
+    DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_tangent,
     proof="Structax.Derivatives.diag",
     reference=XTRACE_REFERENCE,
 )
-def sketch_diagonal_tangent(query: Diag, value: Array, d: Differential, *, held) -> Array:
+def sketch_diagonal_tangent(
+    query: DiagonalEntries, value: Array, d: Differential, *, held
+) -> Array:
     """Estimate diag dA with fixed leave-one-out projectors and inverse actions."""
     a, method = query.operator, query.method
     basis = held["basis"]
@@ -436,8 +438,12 @@ def _truncated_lstsq(query, value, d):
     return guard(result[:, 0] if value.ndim == 1 else result, status)
 
 
-@tangent(SVDvals, where=differentials.spectral_value_derivative, proof="Structax.Derivatives.svals")
-def svdvals_tangent(query: SVDvals, value: Array, d: Differential, *, held) -> Array:
+@tangent(
+    SingularValues,
+    where=differentials.spectral_value_derivative,
+    proof="Structax.Derivatives.svals",
+)
+def svdvals_tangent(query: SingularValues, value: Array, d: Differential, *, held) -> Array:
     """dσᵢ = Re(uᵢᴴ dA vᵢ) with U and V held fixed. Equal singular values make the
     answer `UNRESOLVED`."""
     if held:
@@ -452,7 +458,7 @@ def svdvals_tangent(query: SVDvals, value: Array, d: Differential, *, held) -> A
     status = differentials.singular_value_separation(
         kernels.gather(sigma, order), inactive, max(query.operator.shape, key=int)
     )
-    projected = d(lambda q: ask(Diag(operator=left.H @ q.operator @ right)))
+    projected = d(lambda q: ask(DiagonalEntries(operator=left.H @ q.operator @ right)))
     changes = kernels.gather(kernels.real(projected), order[:selected])
     if selected < int(value.shape[0]):
         changes = kernels.pad(changes, after=int(value.shape[0]) - selected)
@@ -460,11 +466,11 @@ def svdvals_tangent(query: SVDvals, value: Array, d: Differential, *, held) -> A
 
 
 @tangent(
-    Eigvals,
+    Eigenvalues,
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",
 )
-def eigvals_tangent(query: Eigvals, value: Array, d: Differential, *, held) -> Array:
+def eigvals_tangent(query: Eigenvalues, value: Array, d: Differential, *, held) -> Array:
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹ with X held fixed. Equal eigenvalues make the
     answer `UNRESOLVED`."""
     if held:

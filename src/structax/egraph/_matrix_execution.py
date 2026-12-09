@@ -74,7 +74,7 @@ def _leaf(node, bindings, like):
             like,
             lambda x: k.zeros((sig.outputs.size, x.shape[1]), like=x, dtype=canonical_dtype(x)),
         )
-    if kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
+    if kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("wire",):
         value = _wire(key[2], bindings)
     else:
         value = bindings[key]

@@ -60,9 +60,7 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
         proof="<proof>",
         reference="<reference>",
     )
-    rules = Rules(
-        tuple(rule if r is factorizations.cholesky else r for r in stx.rules.default_rules)
-    )
+    rules = Rules(tuple(rule if r is factorizations.cholesky else r for r in stx.default_rules))
     plan = stx.plan(_query(), rules=rules)
     plain = plan.explain()
     html = plan._repr_html_()
@@ -87,13 +85,13 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
     assert plan.explain() == plain
     assert str(plan) == repr(plan) == f"Plan(1 query, {len(plan.rules_used)} rules, exact)"
     with pytest.raises(FrozenInstanceError):
-        plan.limits = stx.Limits(form=0)
+        plan.limits = stx.Limits(max_dense_entries=0)
 
 
 def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     filename = "<cell&\"'>"
     query = _query()
-    with stx.inspect() as report:
+    with stx.record_plans() as report:
         code = compile("stx.compute(query)\nstx.compute(query)", filename, "exec")
         exec(code, {"stx": stx, "query": query})
 
@@ -120,7 +118,7 @@ def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     assert repeat.form in duplicate and f"{filename}:1, {filename}:2" in duplicate
     assert repeat.remedy in duplicate and escape(filename) in html
     assert str(report) == plain
-    assert repr(report) == "InspectionReport(2 calls, 1 duplicate)"
+    assert repr(report) == "PlanRecording(2 calls, 1 duplicate)"
 
 
 def test_empty_plan_shows_empty_tree_legend_and_promises():
@@ -130,7 +128,7 @@ def test_empty_plan_shows_empty_tree_legend_and_promises():
     assert view.findtext("details/p") == "None"
     assert [entry.text for entry in view.findall("section/dl/dd")] == ["None", "None"]
     assert repr(plan) == "Plan(0 queries, 0 rules, exact)"
-    assert repr(stx.InspectionReport()) == "InspectionReport(0 calls)"
+    assert repr(stx.api.PlanRecording()) == "PlanRecording(0 calls)"
 
 
 def test_plan_repr_names_approximate_methods():
@@ -145,6 +143,6 @@ def test_plan_repr_names_approximate_methods():
 
 
 def test_inspection_repr_counts_one_call_without_duplicates():
-    with stx.inspect() as report:
+    with stx.record_plans() as report:
         stx.compute(_query())
-    assert repr(report) == "InspectionReport(1 call)"
+    assert repr(report) == "PlanRecording(1 call)"

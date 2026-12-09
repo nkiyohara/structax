@@ -9,7 +9,7 @@ from ...queries import Apply, Query
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
 from ...rules.forwarding import forward_query
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .scalar import inv_sqrt
+from .scalar import inv_sqrtm
 
 _POWER = "Structax.SpectralDeriv.power_kronecker"
 
@@ -22,7 +22,7 @@ def _power_product(query):
         and isinstance(a.operand, Kronecker)
         and (
             a.function.name == "sqrt"
-            or a.function is inv_sqrt
+            or a.function is inv_sqrtm
             or a.function.name == "power"
             and isinstance(a.function.exponent, Real)
         )

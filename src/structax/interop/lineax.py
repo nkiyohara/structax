@@ -26,14 +26,16 @@ import lineax as lx
 from jax.flatten_util import ravel_pytree
 
 from ..api import compute
+from ..api import results as execute_results
+from ..api.registry import default_rules
 from ..backends import by_name
 from ..kernels import resolve_dtype
 from ..limits import Limits
 from ..operators import Operator, banded, dense, diag, identity, linear
 from ..planner.structure import InputLayout, bind_inputs, separate_inputs, strong_arrays
 from ..properties import assume, hermitian, positive_semidefinite, symmetric
-from ..queries import matrix, working_precision
-from ..rules import default_rules, infer
+from ..queries import dense_entries, working_precision
+from ..rules import infer
 
 
 def _real_entries(operator):
@@ -194,7 +196,7 @@ class _PlannedOperator(lx.FunctionLinearOperator):
         return to_lineax(self.operator().T, limits=self.fn.limits)
 
     def as_matrix(self):
-        result = compute(matrix(self.operator()), limits=self.fn.limits, return_result=True)
+        result = execute_results(dense_entries(self.operator()), limits=self.fn.limits)
         return jnp.where(result.ok, result.value.astype(self.in_structure().dtype), jnp.nan)
 
 

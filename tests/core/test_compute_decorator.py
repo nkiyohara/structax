@@ -21,21 +21,23 @@ from structax.result import values
 def test_execution_and_inspection(backend, configured):
     xp = pytest.importorskip("torch") if backend == "torch" else {"jax": jnp, "numpy": np}[backend]
     diagonal, rhs = xp.asarray([2.0, 4.0]), xp.asarray([6.0, 8.0])
-    options = dict(check=False, limits=stx.Limits(form=0)) if configured else {}
+    options = (
+        dict(verify_residuals=False, limits=stx.Limits(max_dense_entries=0)) if configured else {}
+    )
 
-    def build(K, *, return_result, check, limits, rules, self):
+    def build(K, *, errors, verify_residuals, limits, rules, self):
         """Request two GP terms."""
-        return {"terms": [stx.solve(K, return_result), stx.logdet(K)]}
+        return {"terms": [stx.solve(K, errors), stx.logdet(K)]}
 
     # Every builder keyword, including the execution options, is forwarded unchanged.
     run = stx.compute(**options)(build) if configured else stx.compute(build)
     assert run.__wrapped__ is build
     assert (run.__name__, run.__doc__) == (build.__name__, build.__doc__)
     assert inspect.signature(run) == inspect.signature(build)
-    kwargs = dict(return_result=rhs, check=None, limits=None, rules=None, self=None)
+    kwargs = dict(errors=rhs, verify_residuals=None, limits=None, rules=None, self=None)
     with stx.use_backend(backend):
         K = stx.diag(diagonal, stx.positive_definite)
-        queries = run.queries(K, **kwargs)
+        queries = run.build_queries(K, **kwargs)
         assert run.plan(K, **kwargs) is stx.plan(queries, **options)
         assert run.explain(K, **kwargs) == stx.explain(queries, **options)
         assert run.cost(K, **kwargs) == stx.cost(queries, **options)
@@ -43,15 +45,15 @@ def test_execution_and_inspection(backend, configured):
         assert isinstance(raw[0], type(rhs))
         np.testing.assert_allclose(raw[0], [3.0, 2.0])
         np.testing.assert_allclose(raw[1], np.log(8))
-        checked = run.result(K, **kwargs)
+        checked = run.results(K, **kwargs)
         assert checked["terms"][0].ok
-        np.testing.assert_allclose(stx.unwrap(checked)["terms"][0], raw[0])
+        np.testing.assert_allclose(stx.values(checked, errors="raise")["terms"][0], raw[0])
 
-        @stx.compute(return_result=True)
+        @stx.compute
         def checked_solve(K, b):
             return stx.solve(K, b)
 
-        assert isinstance(checked_solve(K, rhs), stx.Result)
+        assert isinstance(checked_solve.results(K, rhs), stx.Result)
 
 
 def test_cache_under_jit_and_grad():
@@ -97,27 +99,27 @@ def test_shapes_and_operator_structures_have_independent_plans():
             np.testing.assert_allclose(ld, np.linalg.slogdet(matrix)[1])
         for other in ops[1:]:
             with pytest.raises(ValueError, match="structure"):
-                plans[0](gp_terms.queries(other, np.ones(other.shape[0])))
+                plans[0](gp_terms.build_queries(other, np.ones(other.shape[0])))
         before = _compile_rule_plan.cache_info()
         with pytest.raises(ValueError):
             gp_terms(ops[0], np.ones(3))
         assert _compile_rule_plan.cache_info() == before
-        np.testing.assert_allclose(plans[0](gp_terms.queries(ops[0], y))[0], y / d)
+        np.testing.assert_allclose(plans[0](gp_terms.build_queries(ops[0], y))[0], y / d)
 
 
-def test_relational_plan_mixes_contractions_and_regular_queries():
-    @stx.compute(check=False, limits=stx.Limits(form=4))
+def test_network_plan_mixes_contractions_and_regular_queries():
+    @stx.compute(verify_residuals=False, limits=stx.Limits(max_dense_entries=4))
     def terms(a):
         return stx.einsum("ij,ji->", a, a), stx.trace(stx.diag(a[0]))
 
     a = np.array([[1.0, 2.0], [3.0, 4.0]])
     with stx.use_backend("numpy"):
         expected = (np.trace(a @ a), a[0].sum())
-        for raw in (terms(a), terms.plan(a)(terms.queries(a))):
+        for raw in (terms(a), terms.plan(a)(terms.build_queries(a))):
             np.testing.assert_allclose(raw, expected)
-        checked = terms.result(a)
+        checked = terms.results(a)
         assert all(item.ok for item in checked)
-        np.testing.assert_allclose(stx.unwrap(checked), expected)
+        np.testing.assert_allclose(stx.values(checked, errors="raise"), expected)
 
 
 def test_failed_values_match_eager_jit_and_vmap():
@@ -132,7 +134,7 @@ def test_failed_values_match_eager_jit_and_vmap():
     mapped = jax.jit(jax.vmap(solve))(jnp.stack([d, d + 1]))
     np.testing.assert_array_equal(mapped[0], eager)
     np.testing.assert_array_equal(mapped[1], [1.0, 0.5])
-    answer = solve.result(d)
+    answer = solve.results(d)
     assert stx.Status(int(answer.status)) != stx.Status.OK
     assert isinstance(answer.diagnostics, stx.Diagnostics)
     np.testing.assert_array_equal(answer.value, eager)
@@ -196,7 +198,7 @@ def test_bound_computed_method_and_inspection():
 
     model, x = Model(jnp.array([2.0, 4.0])), jnp.ones(2)
     np.testing.assert_allclose(model.f(x), [2, 4])
-    np.testing.assert_allclose(model.f.result(x).unwrap(), [2, 4])
+    np.testing.assert_allclose(model.f.results(x).unwrap(), [2, 4])
     plan = model.f.plan(x)
     assert model.f.explain(x) == plan.explain() and model.f.cost(x) == plan.cost()
 
@@ -226,7 +228,7 @@ def test_torch_compile_contraction_and_fixed_plan():
     expected = x @ y
     for actual in (
         torch.compile(multiply, backend="eager")(x, y),
-        multiply.plan(x, y).compile(backend="eager")(multiply.queries(x, y)),
+        multiply.plan(x, y).compile(backend="eager")(multiply.build_queries(x, y)),
     ):
         torch.testing.assert_close(actual, expected)
         torch.testing.assert_close(torch.autograd.grad(actual.sum(), x)[0], y.expand_as(x))
@@ -239,9 +241,150 @@ def test_raw_exact_failure_reports_numerical_error():
 
     with stx.use_backend("numpy"):
         a = np.diag([np.nan, 1.0])
-        assert counts.result(a).status == stx.Status.UNRESOLVED
+        assert counts.results(a).status == stx.Status.UNRESOLVED
         with pytest.raises(stx.NumericalError) as err:
             counts(a)
         assert err.value.status == stx.Status.UNRESOLVED
         x = np.array([2**62 + 3, 0], dtype=np.int64)
         np.testing.assert_array_equal(stx.compute(stx.einsum("i->i", x)), x, strict=True)
+
+
+@pytest.mark.parametrize("errors", ["nan", "raise"])
+@pytest.mark.parametrize("valid", [True, False])
+def test_result_policy_agrees_across_execution_entry_points(errors, valid):
+    diagonal = np.array([2.0 if valid else 0.0, 1.0])
+    rhs = np.ones(2)
+
+    @stx.compute(errors=errors)
+    def builder():
+        return stx.solve(stx.diag(diagonal), rhs)
+
+    query = builder.build_queries()
+    with stx.use_backend("numpy"):
+        plan = builder.plan()
+        raw = [
+            builder,
+            lambda: stx.compute(query, errors=errors),
+            lambda: plan(query, errors=errors),
+        ]
+        for checked, call in zip(
+            (builder.results(), stx.results(query), plan.results(query)), raw, strict=True
+        ):
+            if errors == "raise" and not valid:
+                with pytest.raises(stx.NumericalError):
+                    call()
+                with pytest.raises(stx.NumericalError):
+                    stx.values(checked, errors=errors)
+            else:
+                np.testing.assert_equal(call(), stx.values(checked, errors=errors))
+    assert builder.errors == errors
+    for name in ("rules", "limits", "errors", "verify_residuals"):
+        with pytest.raises(AttributeError):
+            setattr(builder, name, None)
+    with pytest.raises(TypeError, match="decorate with @stx.compute"):
+        stx.results(builder)
+
+
+@pytest.mark.parametrize("errors", ["raise", "nan"])
+@pytest.mark.parametrize(
+    "family", ["gaussian", "student", "state_space", "riccati", "implicit", "scaling"]
+)
+def test_domain_functions_share_the_result_projection(errors, family):
+    # Use a one-coordinate stable system, including for the implicit solvers' AD.
+    backend = "jax" if family in ("implicit", "riccati") else "numpy"
+    xp = jnp if backend == "jax" else np
+    with stx.use_backend(backend), jax.enable_x64():
+        point, eye = xp.ones(1), xp.eye(1)
+        covariance = stx.diag(point)
+        options = {"errors": errors}
+        kwargs = {}
+        numerical_options = {}
+        if family == "gaussian":
+            gaussian = stx.distributions.Gaussian.from_covariance(covariance, **options)
+            calls = [
+                (gaussian.mean, ()),
+                (gaussian.variance, ()),
+                (gaussian.expected_quadratic_form, (covariance,)),
+                (gaussian.log_prob, (point,)),
+                (gaussian.sample, (7,)),
+                (gaussian.density_product, (gaussian,)),
+                (gaussian.whiten, (point,)),
+                (gaussian.unwhiten, (point,)),
+                (gaussian.kl_divergence, (gaussian,)),
+                (gaussian.wasserstein2_squared, (gaussian,)),
+            ]
+        elif family == "student":
+            student = stx.distributions.StudentT.from_scale(5.0, covariance, **options)
+            calls = [
+                (student.mean, ()),
+                (student.variance, ()),
+                (student.log_prob, (point,)),
+                (student.sample, (7,)),
+            ]
+        elif family == "state_space":
+            states = stx.state_space.LinearGaussianStateSpace.from_continuous(
+                -eye, eye, np.arange(2.0), eye, eye, **options
+            )
+            observations = np.ones((2, 1))
+            calls = [
+                (states.filter, (observations,)),
+                (states.smooth, (observations,)),
+                (states.log_likelihood, (observations,)),
+                (states.bridge, (point, point)),
+                (states.sample, (7,)),
+            ]
+        elif family == "riccati":
+            kwargs = options
+            calls = [
+                (stx.riccati.solve_continuous_are, (-eye, eye, eye, eye)),
+                (stx.riccati.solve_discrete_are, (0.5 * eye, eye, eye, eye)),
+                (stx.riccati.solve_lyapunov_factor, (stx.dense(-eye), eye)),
+                (stx.riccati.finite_horizon_lqr, (eye, eye, eye, eye)),
+                (stx.state_space.van_loan_step, (-eye, eye, 0.25)),
+            ]
+        elif family == "implicit":
+            kwargs = options
+            calls = [
+                (stx.implicit.find_root, (lambda x: x - 1, point)),
+                (stx.implicit.fixed_point, (lambda x: x / 2 + 0.5, point)),
+                (stx.implicit.minimize, (lambda x: ((x - 1) ** 2).sum(), point)),
+            ]
+        else:
+            calls = [(stx.scaling.matrix_scaling, (point, point))]
+            numerical_options = {"kernel": covariance}
+            kwargs = options
+        for function, args in calls:
+            actual = function(*args, **numerical_options, **kwargs)
+            checked = function.results(*args, **numerical_options)
+            _same_domain_values(actual, stx.values(checked, **options))
+
+
+def _same_domain_values(actual, expected):
+    actual_leaves, tree = jax.tree.flatten(actual)
+    expected_leaves, expected_tree = jax.tree.flatten(expected)
+    assert tree == expected_tree
+    for a, b in zip(actual_leaves, expected_leaves, strict=True):
+        np.testing.assert_equal(np.asarray(a), np.asarray(b))
+
+
+def test_domain_method_policy_is_bound_to_the_receiver():
+    gaussian = stx.distributions.Gaussian
+    method = gaussian.log_prob
+    with stx.use_backend("numpy"):
+        model = gaussian.from_covariance(stx.diag(np.ones(1)), errors="raise")
+        assert "errors" not in inspect.signature(method).parameters
+        assert "errors" not in inspect.signature(model.log_prob).parameters
+        assert "errors" in inspect.signature(stx.state_space.van_loan_step).parameters
+        assert "errors" not in inspect.signature(stx.state_space.van_loan_step.results).parameters
+        with pytest.raises(stx.NumericalError):
+            method(model, np.array([np.nan]))
+
+
+def test_values_projects_an_unmasked_result_by_column():
+    data = np.arange(6.0).reshape((3, 2))
+    result = stx.Result(data, np.array([0, stx.Status.VIOLATED]), stx.Diagnostics())
+    projected = stx.values(result)
+    np.testing.assert_array_equal(projected[:, 0], data[:, 0])
+    assert np.isnan(projected[:, 1]).all()
+    with pytest.raises(stx.NumericalError):
+        stx.values(result, errors="raise")

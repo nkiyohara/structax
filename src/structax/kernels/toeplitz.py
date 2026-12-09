@@ -53,7 +53,7 @@ def toeplitz_grid_apply(h, rhs, *, grid, orientation, periodic):
     flops=_fft_work,
 )
 def toeplitz_grid_spectrum(h, *, grid, orientation):
-    """Return the unnormalized Fourier blocks."""
+    """Return the unnormalized DFT blocks."""
 
 
 @kernel(
@@ -71,7 +71,7 @@ def toeplitz_grid_solve(h, rhs, *, grid, orientation):
     memory=lambda h, **_: 8 * prod(h.shape),
 )
 def toeplitz_grid_inverse_diagonal(h, *, grid, orientation):
-    """Average the diagonals of the inverse Fourier blocks."""
+    """Average the diagonals of the inverse DFT blocks."""
 
 
 @kernel(
@@ -95,7 +95,7 @@ def toeplitz_grid_slogdet(h, *, grid, orientation):
     memory=lambda h, **_: 8 * prod(h.shape),
 )
 def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian):
-    """Sorted eigenvalues or singular values of independent Fourier blocks."""
+    """Sorted eigenvalues or singular values of independent DFT blocks."""
 
 
 @kernel(
@@ -109,7 +109,7 @@ def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian):
     memory=lambda h, noise, **_: 8 * prod(h.shape) + 4 * prod(noise.shape),
 )
 def toeplitz_grid_sample(h, noise, *, grid, orientation, inverse):
-    """Apply a checked Hermitian Fourier square root to standard normal noise."""
+    """Apply a checked Hermitian DFT square root to standard normal noise."""
 
 
 def _diagonal_shape(h, *, grid, orientation, offset, **_):

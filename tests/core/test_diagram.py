@@ -1,0 +1,135 @@
+"""Computation graph text, notebook representations and image exports."""
+
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax import ir
+
+
+@stx.compute
+def terms(d, y):
+    matrix = stx.diag(d, stx.positive_definite)
+    return {"x": stx.solve(matrix, y), "logdet": stx.logdet(matrix)}
+
+
+def test_plan_diagram_preserves_labels_checks_and_edges():
+    with stx.use_backend("numpy"):
+        args = np.arange(3.0) + 1, np.ones(3)
+        plan = terms.plan(*args)
+        graph = terms.diagram(*args, input_names=["d", "y"])
+        assert isinstance(graph, ir.Diagram)
+        assert str(graph) == graph.source == graph.to_mermaid()
+        assert "flowchart LR" in graph.source
+        assert "d: f64[n]" in graph.source
+        assert '"logdet"' in graph.source and '"x"' in graph.source
+        assert "! positive_definite" in graph.source and "! finite" in graph.source
+        assert "FLOPs" in graph.source
+        assert graph == plan.diagram(input_names=["d", "y"])
+        full = plan.diagram(checks="show").source
+        assert "verify" in full and "guard" in full and "! positive_definite" not in full
+        dot = plan.diagram(format="dot", output_names=["solution", "determinant"])
+        assert str(dot) == dot.to_dot()
+        assert "digraph" in dot.source and '"solution"' in dot.source
+        assert "-->" in dot.to_mermaid()
+
+
+@pytest.mark.parametrize("derivative", ["forward", "reverse"])
+@pytest.mark.parametrize("network", [False, True])
+def test_diagram_renders_derivative_programs(derivative, network):
+    with stx.use_backend("numpy"):
+        a = np.diag([1.0, 2.0, 3.0])
+        query = (
+            stx.einsum("ij,j->i", a, np.ones(3)) if network else terms.build_queries(a[0] + 1, a[1])
+        )
+        plan = stx.plan(query)
+        graph = plan.diagram(derivative=derivative, format="dot")
+        assert graph.source != plan.diagram(format="dot").source
+        if network or derivative == "forward":
+            assert "subgraph cluster_" in graph.to_dot()
+            assert "subgraph region" in graph.to_mermaid()
+
+
+def test_diagram_formats_match_pretty_input_and_output_names():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.ones(3))
+        plan = stx.plan(stx.apply(a, np.ones(3)))
+        program = plan._program
+        labels = dict(input_names=["diagonal", "rhs"], output_names=["product"])
+        pretty = ir.format_program(program, **labels)
+        assert "rhs: f64[n]" in pretty and "product=" in pretty
+        source = ir.format_diagram(program, **labels)
+        assert "rhs: f64[n]" in source and '"product"' in source
+        with pytest.raises(ValueError, match="output_names"):
+            ir.format_program(program, output_names=[])
+        with pytest.raises(ValueError, match="input_names"):
+            ir.format_diagram(program, input_names=["single"])
+
+
+def test_expensive_instruction_has_hotspot_styling():
+    with stx.use_backend("numpy"):
+        op = stx.dense(np.eye(32))
+        graph = stx.plan(stx.apply(op, np.ones(32))).diagram()
+        assert '"]:::hot' in graph.to_mermaid()
+        assert "fillcolor=" in graph.to_dot()
+
+
+def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):
+    with stx.use_backend("numpy"):
+        graph = terms.diagram(np.ones(3), np.arange(3.0))
+    for suffix in ("mmd", "mermaid", "gv", "dot"):
+        path = tmp_path / f"graph.{suffix}"
+        assert graph.save(path) == path
+        assert path.read_text() == (
+            graph.to_dot() if suffix in ("gv", "dot") else graph.to_mermaid()
+        )
+    monkeypatch.setattr(ir.diagram.shutil, "which", lambda _: "/bin/dot")
+
+    def run(command, *, input, capture_output):
+        assert command[0] == "dot" and input.decode() == graph.to_dot() and capture_output
+        fmt = command[1][2:]
+        return subprocess.CompletedProcess(
+            command, 0, b"<svg></svg>" if fmt == "svg" else fmt.encode()
+        )
+
+    monkeypatch.setattr(ir.diagram.subprocess, "run", run)
+    assert graph._repr_svg_() == graph._repr_html_() == graph.to_svg() == "<svg></svg>"
+    assert graph.to_pdf() == b"pdf" and graph.to_png() == b"png"
+    for fmt in ("svg", "pdf", "png"):
+        path = graph.save(tmp_path / f"output.{fmt}")
+        assert path.read_bytes() == (b"<svg></svg>" if fmt == "svg" else fmt.encode())
+    data = graph.save(tmp_path / "without_suffix", format="png")
+    assert isinstance(data, Path) and data.read_bytes() == b"png"
+    with pytest.raises(ValueError, match="format"):
+        graph.save(tmp_path / "diagram.other")
+
+
+def test_notebook_falls_back_without_graphviz(monkeypatch):
+    with stx.use_backend("numpy"):
+        graph = terms.diagram(np.ones(3), np.arange(3.0))
+    monkeypatch.setattr(ir.diagram.shutil, "which", lambda _: None)
+    assert graph._repr_svg_() is None and '<pre class="mermaid">' in graph._repr_html_()
+    for export in (graph.to_svg, graph.to_png, graph.to_pdf):
+        with pytest.raises(stx.Unsupported, match="Graphviz"):
+            export()
+
+
+def test_large_graph_retains_dot_export():
+    from structax.kernels.cost import Work
+
+    x = ir.Value((), np.dtype(float))
+    y = x
+    body = []
+    for _ in range(201):
+        out = ir.Value((), x.dtype)
+        body.append(ir.Instruction("neg", (y,), (), (out,), Work(flops=1)))
+        y = out
+    code = ir.Value((), np.dtype(np.int32))
+    body.append(ir.Instruction("constant", (), (("value", 0),), (code,), Work()))
+    program = ir.Program((x,), tuple(body), (ir.Output(y, code),))
+    with pytest.raises(ValueError, match='format="dot"'):
+        ir.format_diagram(program)
+    assert ir.render_diagram(program, format="dot").to_dot().count(" -> ") == 202

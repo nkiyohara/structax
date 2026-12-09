@@ -11,7 +11,7 @@ import structax as stx
 from structax.operators import Operator
 from structax.rules import shapes
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 
 def stencil(kind, n, shift):
@@ -49,7 +49,7 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
     plan = stx.plan(queries, limits=LIMITS)
     explained = plan.explain()
     assert "separate_axes" in explained or "factor_transform_algebra" in explained
-    results = plan(queries, return_result=True)
+    results = plan.results(queries)
     assert all(result.ok for result in results)
     expected = (
         jnp.linalg.solve(matrix, rhs),
@@ -60,8 +60,8 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
     for result, value in zip(results[:-1], expected, strict=True):
         assert_close(result.value, value, rtol=3e-11, atol=3e-11)
     assert_close(jnp.sort(results[-1].value), jnp.linalg.eigvalsh(matrix), rtol=3e-11, atol=3e-11)
-    sample = stx.sample(stx.assume(a, stx.positive_definite), jax.random.key(5), count=3)
-    result = stx.compute(sample, limits=LIMITS, return_result=True)
+    sample = stx.sample(stx.assume(a, stx.positive_definite), jax.random.key(5), num_samples=3)
+    result = stx.results(sample, limits=LIMITS)
     assert result.ok and result.value.shape == (a.shape[0], 3)
     assert_close(result.value, stx.compute(sample, limits=LIMITS), rtol=3e-11, atol=3e-11)
 
@@ -75,7 +75,7 @@ def test_joint_weighted_identities_and_repeated_pencil():
 
     @dataclass(frozen=True, repr=False, kw_only=True)
     class JointTrace(stx.Query):
-        def result(self, properties):
+        def output_spec(self, properties):
             return (), working_precision(self.operator)
 
     @reduction(JointTrace, forms=lambda a: (shapes.Request(a.factors, shapes.separated),))
@@ -90,9 +90,9 @@ def test_joint_weighted_identities_and_repeated_pencil():
     for family in ((2 * stx.identity(2), a, a, 3 * stx.identity(2)), (a, b, a, b)):
         query = JointTrace(operator=stx.kron(*family))
         # Only the root trace uses the joint family; its factors use ordinary trace rules.
-        rules = stx.rules.default_rules.extend(joint_trace)
+        rules = stx.default_rules.extend(joint_trace)
         plan = stx.plan(query, rules=rules, limits=LIMITS)
-        result = plan(query, return_result=True)
+        result = plan.results(query)
         assert result.ok
         assert_close(
             result.value,
@@ -178,9 +178,7 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
         a = stx.kron_sum(
             stx.tridiagonal_toeplitz(3, *coefficients), stx.tridiagonal_toeplitz(2, 2.0, -0.1)
         ) + 0.4 * stx.identity(6)
-        solution, result = stx.compute(
-            (stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS, return_result=True
-        )
+        solution, result = stx.results((stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS)
         matrix = a.matvec(eye)
     assert solution.ok and result.ok
     if backend == "torch":
@@ -227,9 +225,9 @@ def test_separable_sample_covariance_and_derivative(kind):
 
     key = jax.random.key(23)
     a = operator(jnp.array(2.0))
-    queries = (stx.solve(a, jnp.ones(6)), stx.sample(a, key, count=16000))
+    queries = (stx.solve(a, jnp.ones(6)), stx.sample(a, key, num_samples=16000))
     plan = stx.plan(queries, limits=LIMITS)
-    solve, draw = plan(queries, return_result=True)
+    solve, draw = plan.results(queries)
     assert solve.ok and draw.ok
     np.testing.assert_allclose(np.cov(draw.value), a.matvec(jnp.eye(6)), rtol=0.04, atol=0.12)
 
@@ -264,11 +262,11 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     rhs = jnp.arange(4.0)
     for query, rule, expected in (
         (stx.solve(operator, rhs), "sylvester", jnp.linalg.solve(matrix, rhs)),
-        (stx.exp(operator) @ rhs, "exponential_kronecker_sum", expm(matrix) @ rhs),
+        (stx.expm(operator) @ rhs, "exponential_kronecker_sum", expm(matrix) @ rhs),
     ):
-        plan = stx.plan(query, limits=stx.Limits(form=4))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
         assert rule in plan.explain()
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
         assert answer.ok
         assert_close(answer.value, expected, rtol=3e-11, atol=3e-11)
     a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
@@ -277,7 +275,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     query = stx.solve(operator, rhs, method=stx.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10))
     plan = stx.plan(query, limits=LIMITS)
     assert "solve_adi" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     assert_close(operator.matvec(answer.value), rhs, rtol=3e-11, atol=3e-11)
 

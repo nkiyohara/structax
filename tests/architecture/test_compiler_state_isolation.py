@@ -50,7 +50,7 @@ def test_custom_factor_factory_errors_propagate_once():
         raise ValueError("custom factory failed")
 
     with stx.use_backend("numpy"), pytest.raises(ValueError, match="custom factory failed"):
-        stx.factor(stx.dense(np.ones((3, 2))), serve=invalid)
+        stx.factor(stx.dense(np.ones((3, 2))), for_queries=invalid)
     assert calls == [(2,)]
 
 
@@ -63,7 +63,7 @@ def test_explicit_factor_query_adapter_uses_the_selected_space():
 
     a = np.array([[2.0, 0.0], [0.0, 3.0], [1.0, 1.0]])
     with stx.use_backend("numpy"):
-        retained = stx.factor(stx.dense(a), serve=QueryFactory(least_squares, "codomain"))
+        retained = stx.factor(stx.dense(a), for_queries=QueryFactory(least_squares, "codomain"))
         answer = stx.compute(stx.lstsq(retained, np.ones(3)))
     assert calls == [(3,)]
     np.testing.assert_allclose(answer, np.linalg.lstsq(a, np.ones(3), rcond=None)[0])
@@ -96,8 +96,8 @@ def test_manifests_record_library_and_format_versions(tmp_path):
     with stx.use_backend("numpy"):
         operator = stx.diag(np.ones(2))
         plan = stx.plan(stx.trace(operator))
-        stx.save_plan(plan, tmp_path / "plan.json")
-        stx.save_operator(operator, tmp_path / "operator.npz")
+        stx.serialization.save_plan(plan, tmp_path / "plan.json")
+        stx.serialization.save_operator(operator, tmp_path / "operator.npz")
     saved_plan = json.loads((tmp_path / "plan.json").read_text())
     with np.load(tmp_path / "operator.npz") as archive:
         saved_operator = json.loads(archive["manifest"].tobytes())
@@ -118,7 +118,7 @@ names = ('implicit', 'riccati', 'distributions', 'curvature', 'interop')
 assert not any('structax.' + name in sys.modules for name in names)
 assert all(name in dir(stx) for name in names)
 assert callable(stx.implicit.find_root)
-assert callable(stx.riccati.care)
+assert callable(stx.riccati.solve_continuous_are)
 assert stx.distributions.Gaussian
 assert callable(stx.curvature.kfac)
 assert stx.interop.jax
@@ -162,7 +162,7 @@ def test_plan_contract_and_cache_invalidation(network):
     def observe(graph, root, node):
         visited.add(type(node))
 
-    rules = stx.rules.default_rules.extend(observe)
+    rules = stx.default_rules.extend(observe)
     with stx.use_backend("numpy"):
         matrix = np.diag([1.0, 2.0])
         op = stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)) if network else stx.dense(matrix)
@@ -171,9 +171,9 @@ def test_plan_contract_and_cache_invalidation(network):
         assert isinstance(plan, _NetworkPlan if network else _RulePlan)
         assert bool(visited) == network
         assert plan is stx.plan(query, rules=rules)
-        with stx.inspect() as recording:
-            answer = plan.compile()(query, return_result=True)
-        assert answer.ok and answer.value == 3
+        with stx.record_plans() as recording:
+            answer = plan.compile()(query)
+        assert answer == 3
         assert recording.plans == (plan,)
         assert recording.calls[0].relied_on == plan.relied_on
         assert recording.calls[0].verified == plan.verified

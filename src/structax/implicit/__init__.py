@@ -4,7 +4,7 @@
 differentiate its answer by the implicit function theorem: the derivative is one
 planned linear solve with the Jacobian at the solution, so no iteration is
 differentiated. `BFGS` and `LBFGS` name quasi-Newton solvers for `minimize`.
-Pass `return_result=True` to retain status and diagnostics with the solution.
+Call the function’s `.results(...)` method to retain status and diagnostics with the solution.
 """
 
 from collections.abc import Callable
@@ -13,14 +13,16 @@ from math import isfinite
 from operator import index
 from typing import Any, Literal
 
-from ..limits import Limits
-from ..methods import Method
-from ..operators import Operator
-from ..rules import Rules
+from .._domain import domain_function
+from ..limits import Limits as Limits
+from ..methods import Method as Method
+from ..operators import Operator as Operator
+from ..rules import Rules as Rules
 from ._coords import batch_solve, coordinate_solve
 from ._solvers import BFGS, LBFGS, _anderson, _derivative_method, _vector_minimize, _vector_root
 
 
+@domain_function
 def find_root(
     residual: Callable[..., Any],
     x0: Any,
@@ -36,7 +38,6 @@ def find_root(
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-    return_result: bool = False,
 ) -> Any:
     """Solve ``residual(x, *args) = 0`` by damped Newton iteration.
 
@@ -98,9 +99,10 @@ def find_root(
         ndims,
         in_axes,
     )
-    return answer if return_result else answer.value
+    return answer
 
 
+@domain_function
 def minimize(
     objective: Callable[..., Any],
     x0: Any,
@@ -118,7 +120,6 @@ def minimize(
     derivative_rtol: float | None = None,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-    return_result: bool = False,
 ) -> Any:
     """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
@@ -164,9 +165,10 @@ def minimize(
         ndims,
         in_axes,
     )
-    return answer if return_result else answer.value
+    return answer
 
 
+@domain_function
 def fixed_point(
     function: Callable[..., Any],
     x0: Any,
@@ -184,7 +186,6 @@ def fixed_point(
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-    return_result: bool = False,
 ) -> Any:
     """Solve ``x = function(x, *args)`` with Anderson acceleration.
 
@@ -249,7 +250,7 @@ def fixed_point(
         ndims,
         in_axes,
     )
-    return answer if return_result else answer.value
+    return answer
 
 
-__all__ = ["BFGS", "LBFGS", "find_root", "minimize", "fixed_point"]
+__all__ = ["find_root", "minimize", "fixed_point", "BFGS", "LBFGS"]

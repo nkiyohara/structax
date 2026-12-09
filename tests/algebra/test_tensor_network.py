@@ -18,7 +18,7 @@ from structax.algebra import (
     Wire,
     evaluate_dense,
 )
-from structax.structures.lti_state_space import lti_ssm
+from structax.structures.lti_state_space import lti_state_space
 
 atom = TensorNetwork.from_array
 
@@ -383,7 +383,7 @@ def test_structured_generators():
             (stx.circulant(x), x[(np.arange(3)[:, None] - np.arange(3)) % 3]),
             (stx.orthonormal(np.eye(3)[:, :2]), np.eye(3)[:, :2]),
             (
-                lti_ssm(stx.diag(x[:1]), x[1:2], x[2:], length=3),
+                lti_state_space(stx.diag(x[:1]), x[1:2], x[2:], length=3),
                 np.array([[4.0, 0.0, 0.0], [8.0, 4.0, 0.0], [16.0, 8.0, 4.0]]),
             ),
         )

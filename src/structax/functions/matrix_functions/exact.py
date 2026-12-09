@@ -9,7 +9,7 @@ from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
 from ...operators import Applied, Dense, Operator, Triangular, diag, orthonormal
 from ...properties import hermitian, normal, unitary
-from ...queries import Apply, Diag, Quad, Query, Trace, diagonal
+from ...queries import Apply, DiagonalEntries, QuadraticForm, Query, Trace, diagonal
 from ...rules import shapes
 from ...rules.core import factorization, properties_of, reduction
 from ._common import Array, _on_basis
@@ -70,7 +70,7 @@ def _exact_function_query(q):
     return (
         q.method is None
         and isinstance(q.operator, Applied)
-        and isinstance(q, (Apply, Diag, Trace, Quad))
+        and isinstance(q, (Apply, DiagonalEntries, Trace, QuadraticForm))
     )
 
 
@@ -88,7 +88,7 @@ def matrix_function_eigen(query: Query, forms: Any) -> Array:
     basis, _, mapped = _spectral_parts(a, forms[0])
     if isinstance(query, Trace):
         value = kernels.sum(mapped)
-    elif isinstance(query, (Apply, Quad)):
+    elif isinstance(query, (Apply, QuadraticForm)):
         coordinates = _on_basis(basis.H, query.vector)
         image = diag(mapped).matvec(coordinates)
         value = (
@@ -192,7 +192,7 @@ def matrix_function_schur(query: Query, forms: Any) -> Array:
             isinstance(a.function, _ScalarFunction) and a.function.taylor is None
         ):
             value = guard(value, *matrix.guards)
-    elif isinstance(query, (Apply, Quad)):
+    elif isinstance(query, (Apply, QuadraticForm)):
         vector = _on_basis(basis.H, query.vector)
         image = matrix @ vector
         if isinstance(query, Apply):

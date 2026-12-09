@@ -17,7 +17,7 @@ from ...operators import (
 )
 from ...queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     LogAbsDet,
     Query,
     SLogDet,
@@ -59,14 +59,14 @@ def apply_lti_scan(a: LTIStateSpace, vector: Array) -> Array:
     return _scan_action(a, vector, _planned)
 
 
-@reduction(Diag, where=lambda a: not a.truncated, proof=_DIAGONAL)
+@reduction(DiagonalEntries, where=lambda a: not a.truncated, proof=_DIAGONAL)
 def diagonal_lti(a: LTIStateSpace, offset: int) -> Array:
     """A diagonal repeats one Markov parameter in the selected triangle."""
     if not offset:
         return k.broadcast_to(_constant_diagonal(a), shape=(a.length,))
     count = diagonal(a, offset).span()[2]
     lag = offset if a.orientation in _TRANSPOSED else -offset
-    dtype = diagonal(a).result(frozenset())[1]
+    dtype = diagonal(a).output_spec(frozenset())[1]
     if not count or lag < 0:
         return k.zeros((count,), dtype=dtype, like=a.b)
     _, b, c, d = _state_data(replace(a, orientation="plain"), dtype)
@@ -79,7 +79,7 @@ def diagonal_lti(a: LTIStateSpace, offset: int) -> Array:
 def trace_lti(a: LTIStateSpace) -> Array:
     """The trace is the main diagonal entry times the sequence length."""
     if not a.length:
-        return k.zeros((), dtype=diagonal(a).result(frozenset())[1], like=a.b)
+        return k.zeros((), dtype=diagonal(a).output_spec(frozenset())[1], like=a.b)
     return a.length * _constant_diagonal(a)
 
 
@@ -133,7 +133,7 @@ def lti_dplr_to_toeplitz(a: LTIStateSpace) -> Operator:
 @factorization(_toeplitz, where=lambda a: not a.truncated, proof=_RECURRENCE)
 def lti_impulse_to_toeplitz(a: LTIStateSpace) -> Operator:
     """Evaluate the impulse response in one sweep to serve several right-hand sides."""
-    dtype = diagonal(a).result(frozenset())[1]
+    dtype = diagonal(a).output_spec(frozenset())[1]
     _, b, c, d = _state_data(a, dtype)
     column = _impulse(a, b, c, d, _planned) if a.length else k.zeros((0,), dtype=dtype, like=b)
     return _as_toeplitz(column)
@@ -146,7 +146,7 @@ def _toeplitz_query(query):
     return (
         isinstance(a, LTIStateSpace)
         and _inexact_lti(a)
-        and isinstance(query, (Apply, Diag, Trace, SLogDet, LogAbsDet))
+        and isinstance(query, (Apply, DiagonalEntries, Trace, SLogDet, LogAbsDet))
     )
 
 
@@ -162,7 +162,7 @@ def query_lti_toeplitz(query: Query, forms: tuple[Operator, ...]):
         form = diag(ask(diagonal(form)))
     operator = inv(form) if isinstance(a, Inverse) else form
     value = ask(replace(query, operator=operator), columns=isinstance(query, Apply))
-    description = query.result(frozenset())
+    description = query.output_spec(frozenset())
     if isinstance(value, tuple):
         return tuple(as_original(v, desc[1]) for v, desc in zip(value, description, strict=True))
     return as_original(value, description[1])

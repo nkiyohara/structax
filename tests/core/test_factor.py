@@ -15,11 +15,9 @@ def test_default_positive_definite_factor_serves_later_queries():
     rhs = jnp.array([1.0, 3.0])
     key = jax.random.key(0)
     queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
-    plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(form=0))
+    plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
     assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan._program.body)
-    solved, determinant, diagonal, sampled = (
-        result.unwrap() for result in plan(queries, return_result=True)
-    )
+    solved, determinant, diagonal, sampled = (result.unwrap() for result in plan.results(queries))
     np.testing.assert_allclose(solved, np.linalg.solve(matrix, rhs))
     np.testing.assert_allclose(determinant, np.linalg.slogdet(matrix)[1])
     np.testing.assert_allclose(diagonal, np.diag(np.linalg.inv(matrix)))

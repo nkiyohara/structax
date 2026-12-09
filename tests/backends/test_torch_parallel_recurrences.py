@@ -10,7 +10,7 @@ import pytest
 import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import separate_inputs
-from structax.structures.lti_state_space import lti_ssm
+from structax.structures.lti_state_space import lti_state_space
 from structax.structures.semiseparable import semiseparable
 
 torch = pytest.importorskip("torch")
@@ -363,7 +363,7 @@ def test_compiled_plans_match_eager_and_jax(kind):
             )
             return op @ array(np.linspace(0.1, 1.0, n))
         else:
-            op = lti_ssm(
+            op = lti_state_space(
                 stx.diag(array(np.array([0.8, 0.7]))),
                 array(np.array([0.2, 0.3])),
                 array(np.array([0.4, 0.5])),
@@ -374,17 +374,13 @@ def test_compiled_plans_match_eager_and_jax(kind):
 
     q = query(torch.as_tensor)
     limits = (
-        stx.Limits(form=1)
+        stx.Limits(max_dense_entries=1)
         if kind == "woodbury"
-        else stx.Limits(form=0)
+        else stx.Limits(max_dense_entries=0)
         if kind in ("semiseparable", "lti")
         else stx.Limits()
     )
-    rules = (
-        stx.rules.default_rules.without("query_lti_toeplitz")
-        if kind == "lti"
-        else stx.rules.default_rules
-    )
+    rules = stx.default_rules.without("query_lti_toeplitz") if kind == "lti" else stx.default_rules
     plan = stx.plan(q, limits=limits, rules=rules)
     if kind in ("semiseparable", "lti"):
         assert any(ins.op == "_semiseparable_associative_scan" for ins in plan._program.body)

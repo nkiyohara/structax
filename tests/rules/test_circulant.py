@@ -30,9 +30,7 @@ def test_rounded_hermitian_circulant_solve(backend, scale):
     lam = 1 + rng.uniform(0, 1, n)
     lam = (lam + np.roll(lam[::-1], 1)) / 2
     c = np.real(np.fft.ifft(lam)) * scale
-    result = stx.compute(
-        stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))), return_result=True
-    )
+    result = stx.results(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))))
     assert result.ok
     np.testing.assert_allclose(
         to_host_array(result.value), np.linalg.solve(circulant_dense(c), np.ones(n)), rtol=3e-14
@@ -48,9 +46,7 @@ def test_circulant_rejects_genuine_hermitian_violations(backend, complex_column)
         c[0] += 1e-3j
     else:
         c[1] += 1e-3
-    result = stx.compute(
-        stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))), return_result=True
-    )
+    result = stx.results(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))))
     assert result.status == stx.Status.VIOLATED
 
 
@@ -59,9 +55,7 @@ def test_complex_hermitian_circulant_retains_complex_actions(backend):
     eigenvalues = 1 + np.random.default_rng(4).uniform(size=9)
     column = np.fft.ifft(eigenvalues)
     rhs = np.arange(1.0, 10.0)
-    result = stx.compute(
-        stx.solve(stx.circulant(convert(column), PD), convert(rhs)), return_result=True
-    )
+    result = stx.results(stx.solve(stx.circulant(convert(column), PD), convert(rhs)))
     assert result.ok and to_host_array(result.value).dtype.kind == "c"
     np.testing.assert_allclose(
         to_host_array(result.value),
@@ -84,7 +78,7 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
     def f(s):
         a = (
             stx.circulant(convert(c), PD)
-            + stx.positive(s) * stx.identity(n)
+            + stx.positive_scalar(s) * stx.identity(n)
             + stx.low_rank(convert(u))
         )
         query = stx.logdet(a) if kind == "logdet" else stx.trace(stx.inv(a))
@@ -150,7 +144,7 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
     update = stx.low_rank(convert(u))
 
     def covariance(s):
-        weight = stx.positive(s)
+        weight = stx.positive_scalar(s)
         if composition == "weighted_update":
             return base + weight * update
         if composition == "shift_update":
@@ -164,8 +158,8 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         if composition == "shift_update"
         else 0.7 * matrix
     )
-    query = stx.sample(covariance(convert(0.7)), key, count=64)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    query = stx.sample(covariance(convert(0.7)), key, num_samples=64)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     if composition != "scaled":
         assert "sample_sum" in plan.explain()
     # Replay the actual sampling program on orthogonal independent noise coordinates.
@@ -192,7 +186,9 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
     np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
 
     def f(s):
-        return stx.compute(stx.sample(covariance(s), key, count=3), limits=stx.Limits(form=0)).sum()
+        return stx.compute(
+            stx.sample(covariance(s), key, num_samples=3), limits=stx.Limits(max_dense_entries=0)
+        ).sum()
 
     s = convert(0.7)
     difference = (to_host_array(f(s + 1e-5)) - to_host_array(f(s - 1e-5))) / 2e-5
@@ -208,7 +204,7 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         derivative = (f(s + 2e-5) - f(s - 2e-5)) / 4e-5
     np.testing.assert_allclose(to_host_array(derivative), difference, rtol=2e-8, atol=2e-9)
     for bad in (0.0, -0.1, np.nan, np.inf):
-        failed = plan(stx.sample(covariance(convert(bad)), key, count=64), return_result=True)
+        failed = plan.results(stx.sample(covariance(convert(bad)), key, num_samples=64))
         assert failed.status == stx.Status.VIOLATED
         assert np.isnan(to_host_array(failed.value)).all()
 
@@ -219,9 +215,9 @@ def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
     convert = backend.array
     a = stx.toeplitz(convert([3.0, 0.2]), PD, n=n)
     base = stx.kron(a, a)
-    literal = stx.plan(stx.diagonal(stx.inv(2.0 * base)), limits=stx.Limits(form=0))
-    query = stx.diagonal(stx.inv(stx.positive(convert(2.0)) * base))
-    promised = stx.plan(query, limits=stx.Limits(form=0))
+    literal = stx.plan(stx.diagonal(stx.inv(2.0 * base)), limits=stx.Limits(max_dense_entries=0))
+    query = stx.diagonal(stx.inv(stx.positive_scalar(convert(2.0)) * base))
+    promised = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "diagonal_kron" in promised.explain()
     assert "diagonal_by_columns" not in promised.explain()
     # The only extra work is the fixed-size runtime scalar promise check.
@@ -232,9 +228,7 @@ def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
         rtol=3e-14,
     )
     for bad in (0.0, -1.0, np.nan, np.inf):
-        failed = promised(
-            stx.diagonal(stx.inv(stx.positive(convert(bad)) * base)), return_result=True
-        )
+        failed = promised.results(stx.diagonal(stx.inv(stx.positive_scalar(convert(bad)) * base)))
         assert failed.status == stx.Status.VIOLATED
         assert np.isnan(to_host_array(failed.value)).all()
 
@@ -251,7 +245,9 @@ def test_scaled_inverse_diagonal_offsets_and_derivative(offset):
     expected = np.diagonal(np.linalg.inv(dense), offset=offset).sum()
 
     def f(s):
-        return stx.compute(stx.diagonal(stx.inv(stx.positive(s) * base), offset=offset)).sum()
+        return stx.compute(
+            stx.diagonal(stx.inv(stx.positive_scalar(s) * base), offset=offset)
+        ).sum()
 
     np.testing.assert_allclose(f(jnp.asarray(2.0)), expected / 2, rtol=3e-14, atol=1e-15)
     np.testing.assert_allclose(jax.grad(f)(jnp.asarray(2.0)), -expected / 4, rtol=3e-14, atol=1e-15)
@@ -262,31 +258,32 @@ def test_unconstrained_array_shift_gets_positive_guidance():
     with pytest.raises(stx.PlanningError) as error:
         stx.plan(
             stx.solve(a + jnp.asarray(0.7) * stx.identity(5), jnp.ones(5), method=stx.CG()),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
-    assert any("stx.positive(s)" in option for option in error.value.options)
-    constrained = a + stx.positive(jnp.asarray(0.7)) * stx.identity(5)
-    assert PD in infer(constrained, stx.rules.default_rules)
-    assert stx.compute(
+    assert any("stx.positive_scalar(s)" in option for option in error.value.options)
+    constrained = a + stx.positive_scalar(jnp.asarray(0.7)) * stx.identity(5)
+    assert PD in infer(constrained, stx.default_rules)
+    assert stx.results(
         stx.solve(constrained, jnp.ones(5), method=stx.CG()),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     ).ok
 
 
 def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
     a = stx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD) + stx.diag(jnp.arange(1.0, 6.0), PD)
-    assert PD in infer(a, stx.rules.default_rules)
+    assert PD in infer(a, stx.default_rules)
     with pytest.raises(stx.PlanningError) as error:
-        stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(form=0))
+        stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(max_dense_entries=0))
     options = " ".join(error.value.options)
     assert "stx.CG()" in options
-    assert "stx.chan_preconditioner" in options and "stx.strang_preconditioner" in options
-    preconditioner = stx.chan_preconditioner(a.terms[0])
-    assert stx.compute(
+    assert (
+        "stx.preconditioning.chan_preconditioner" in options
+        and "stx.preconditioning.strang_preconditioner" in options
+    )
+    preconditioner = stx.preconditioning.chan_preconditioner(a.terms[0])
+    assert stx.results(
         stx.solve(a, jnp.ones(5), method=stx.CG(preconditioner=preconditioner)),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     ).ok
 
 

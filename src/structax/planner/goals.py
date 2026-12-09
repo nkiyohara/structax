@@ -9,7 +9,7 @@ from ..fields import LiteralFields, dataclass_fields
 from ..ir import Instruction, Region, Value
 from ..kernels import Poly, Work
 from ..limits import Limits
-from ..methods import Approx, Method
+from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
 from ..queries import Query
@@ -115,7 +115,7 @@ class Candidate:
     what it asks is counted where it is answered.
     `held` names the values kept for the derivative, and `preconditioner`
     names the factory chosen for an iteration. `settings` holds the concrete method,
-    if any, chosen for an `Approx` goal.
+    if any, chosen for an `Auto` goal.
     """
 
     goal: Goal
@@ -206,7 +206,7 @@ class GoalGraph:
     structure: InputLayout
     rules: Rules
     limits: Limits
-    check: bool
+    verify_residuals: bool
     placeholders: dict[Form, Operator]
     default_dtype: Any
     saved_inputs: frozenset[Value] = frozenset()
@@ -293,7 +293,7 @@ def uses_auto_method(goal):
     """Whether this goal asks the planner to choose a method."""
     if not isinstance(goal, Answer):
         return False
-    return goal.method is not None and isinstance(goal.method.structure.tree, Approx)
+    return goal.method is not None and isinstance(goal.method.structure.tree, Auto)
 
 
 def concrete_method(candidate):

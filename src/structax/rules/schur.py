@@ -29,7 +29,7 @@ from ..operators import (
     triangular,
 )
 from ..properties import hermitian, positive_definite
-from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, slogdet, solve
+from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, slogdet, solve
 from . import shapes
 from .closure import as_original
 from .core import factorization, properties_of, reduction
@@ -80,7 +80,7 @@ def schur_factorization(a: Operator, forms: Any) -> Operator:
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     where=_square,
     forms=lambda a: (shapes.Request(a, shapes.schur),),
     proof="Structax.SoundnessExtra.eigvals_from_schur",
@@ -533,7 +533,7 @@ def slogdet_one_sided_schur(a: Sum, forms: Any, *, requests: Any) -> tuple[Array
     for block in blocks[1:]:
         next_phase, next_magnitude = ask(slogdet(block))
         phase, magnitude = phase * next_phase, magnitude + next_magnitude
-    (_, phase_type), (_, real_type) = slogdet(a).result(frozenset())
+    (_, phase_type), (_, real_type) = slogdet(a).output_spec(frozenset())
     # For a real coefficient, conjugate Schur pivots cancel their phases. Cast
     # only after the product: individual complex blocks need their full phase.
     phase = as_original(phase, phase_type)

@@ -11,11 +11,11 @@ from structax.backends import jax_parallel, use_backend
 from structax.implicit import find_root, minimize
 from structax.structures.block_bands import BlockBidiagonal
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 
 def compute(query):
-    result = stx.compute(query, limits=NO_FORM, return_result=True)
+    result = stx.results(query, limits=NO_FORM)
     assert np.all(result.ok), result
     return result.value
 
@@ -70,7 +70,7 @@ def test_actions_solve_and_determinant(kind, lower, orientation):
     dense = np.asarray(matrix(a))
     for rhs in (jnp.arange(16.0) / 10, jnp.arange(32.0).reshape(16, 2) / 10):
         np.testing.assert_allclose(compute(a @ rhs), dense @ rhs, rtol=1e-12, atol=1e-12)
-        answer = stx.compute(stx.solve(a, rhs), limits=NO_FORM, return_result=True)
+        answer = stx.results(stx.solve(a, rhs), limits=NO_FORM)
         assert np.all(answer.ok)
         assert np.all(answer.diagnostics.backward_error < 1e-13)
         np.testing.assert_allclose(
@@ -153,7 +153,7 @@ def test_parallel_and_fallback(monkeypatch, kind, lower, orientation):
     query = stx.solve(a, rhs)
     plan = stx.plan(query, limits=NO_FORM)
     assert "_structured_bidiagonal_scan" in {ins.op for ins in plan._program.body}
-    parallel = jax.jit(lambda q: plan(q, return_result=True))(query)
+    parallel = jax.jit(lambda q: plan.results(q))(query)
     assert parallel.ok
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)
     sequential = plan(query)
@@ -171,14 +171,14 @@ def test_range_fallback(monkeypatch):
     _, valid = jax_parallel._structured_candidate(d, off, u, v, rhs)
     assert not valid
     a = BlockBidiagonal(stx.direct_sum(stx.diag, d), stx.direct_sum(stx.diag, off[1:]))
-    result = stx.compute(stx.solve(a, rhs.reshape(-1)), limits=NO_FORM, return_result=True)
+    result = stx.results(stx.solve(a, rhs.reshape(-1)), limits=NO_FORM)
     assert result.ok
     np.testing.assert_array_equal(result.value, 2.0**600)
 
 
 def test_singular_diagonal_and_cost():
     a = BlockBidiagonal((stx.identity(2), stx.diag(jnp.array([0.0, 1.0]))), (stx.identity(2),))
-    answer = stx.compute(stx.solve(a, jnp.ones(4)), limits=NO_FORM, return_result=True)
+    answer = stx.results(stx.solve(a, jnp.ones(4)), limits=NO_FORM)
     assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value).all()
     assert "stored entries" in str(stx.cost(stx.solve(a, jnp.ones(4)), limits=NO_FORM))
@@ -239,14 +239,13 @@ def test_implicit_root(kind):
         return BlockBidiagonal(stx.direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
 
     def solution(t):
-        return find_root(
+        return find_root.results(
             residual,
             jnp.zeros(12),
             t,
             jacobian=jacobian,
             limits=NO_FORM,
             atol=1e-13,
-            return_result=True,
         )
 
     answer = jax.jit(solution)(jnp.array(0.7))
@@ -342,7 +341,7 @@ def test_false_diagonal_promise_is_violated():
         (stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite), stx.identity(2)),
         (stx.identity(2),),
     )
-    result = stx.compute(stx.solve(a, jnp.ones(4)), limits=NO_FORM, return_result=True)
+    result = stx.results(stx.solve(a, jnp.ones(4)), limits=NO_FORM)
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
@@ -386,7 +385,7 @@ def test_dplr_range_fallback(monkeypatch, ratio):
     )
     query = stx.solve(operator, rhs.reshape(-1))
     plan = stx.plan(query, limits=NO_FORM)
-    parallel = jax.jit(lambda q: plan(q, return_result=True))(query)
+    parallel = jax.jit(lambda q: plan.results(q))(query)
     assert parallel.ok
     monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)
     sequential = plan(query)
@@ -441,7 +440,7 @@ def test_public_builder(storage, lower):
     else:
         bands = (diagonal, off) if storage == "array" else (diagonal.tolist(), off.tolist())
         diagonal = np.tril(diagonal) if lower else np.triu(diagonal)
-    operator = stx.block_bidiagonal(*bands, stx.invertible, lower=lower)
+    operator = stx.structures.block_bidiagonal(*bands, stx.invertible, lower=lower)
     assert isinstance(operator, stx.Operator)
     assert operator.lower is lower
     assert stx.invertible in operator.properties
@@ -460,9 +459,9 @@ def test_public_builder(storage, lower):
 
 def test_public_builder_validates_array_rank():
     with pytest.raises(ValueError, match="expected rank 3"):
-        stx.block_bidiagonal(np.eye(2), np.empty((0, 2, 2)))
+        stx.structures.block_bidiagonal(np.eye(2), np.empty((0, 2, 2)))
     with pytest.raises(ValueError, match="expected rank 3"):
-        stx.block_bidiagonal(np.eye(2)[None], np.empty((0, 2)))
+        stx.structures.block_bidiagonal(np.eye(2)[None], np.empty((0, 2)))
 
 
 def nested_blocks(t, array, *, lower, orientation, complex_blocks=True):
@@ -522,7 +521,7 @@ def test_nested_inverse_block_transforms(lower, orientation, query):
 
 def test_nested_inverse_block_audit_reproduction():
     def operator(t):
-        return stx.block_bidiagonal(
+        return stx.structures.block_bidiagonal(
             (stx.diag(jnp.array([2.0, 3.0])),) * 2,
             (stx.inv(stx.diag(jnp.array([4.0, 5.0]) + t)),),
         )

@@ -1,4 +1,4 @@
-"""Planning rules for Toeplitz inverse statistics, sampling, and Fourier blocks."""
+"""Planning rules for Toeplitz inverse statistics, sampling, and DFT blocks."""
 
 from math import prod
 
@@ -31,13 +31,13 @@ from ...operators import (
 from ...properties import assume, hermitian, positive_definite, positive_semidefinite, symmetric
 from ...queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LogDet,
     Norm,
     Sample,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
     diagonal,
     sample,
@@ -64,7 +64,10 @@ def _toeplitz_inverse(a):
 
 
 @reduction(
-    Diag, where=_toeplitz_inverse, proof="Structax.BlockToeplitz.inverse_diagonal", reference=_GS
+    DiagonalEntries,
+    where=_toeplitz_inverse,
+    proof="Structax.BlockToeplitz.inverse_diagonal",
+    reference=_GS,
 )
 def diagonal_inverse_toeplitz(a: Inverse, offset: int) -> Array:
     """Two endpoint solves and linear prefix sums give the main inverse diagonal."""
@@ -122,13 +125,13 @@ def _hermitian_check(t, column, row):
     proof="Structax.BlockToeplitz.innovations_covariance",
     reference=_DURBIN,
 )
-def sample_toeplitz(a: Toeplitz | Inverse, key: Array, count: int | None) -> Array:
+def sample_toeplitz(a: Toeplitz | Inverse, key: Array, num_samples: int | None) -> Array:
     """Apply the exact innovations root or adjoint whitening root, without a dense factor."""
     t = _sampling_operator(a)
     column, row = toeplitz_coordinates(t)
     herm = _hermitian_check(t, column, row)
     value, refuted, resolved = toeplitz_innovations(
-        column, _noise(a, key, count), inverse=isinstance(a, Inverse)
+        column, _noise(a, key, num_samples), inverse=isinstance(a, Inverse)
     )
     positive = verify_promise(positive_definite, t, k.eq(refuted, False))
     return guard(value, herm, positive, require(resolved))
@@ -142,7 +145,7 @@ def sample_toeplitz(a: Toeplitz | Inverse, key: Array, count: int | None) -> Arr
     reference=_EMBEDDING,
 )
 def sample_embedding(
-    a: Toeplitz, key: Array, count: int | None, method: CirculantEmbedding
+    a: Toeplitz, key: Array, num_samples: int | None, method: CirculantEmbedding
 ) -> Array:
     """Sample a verified positive circulant embedding and retain its leading coordinates."""
     column, row = toeplitz_coordinates(a)
@@ -155,7 +158,7 @@ def sample_embedding(
     )
     h = k.reshape(embedding, shape=(2 * m, 1, 1))
     value, holds, refuted, resolved = toeplitz_grid_sample(
-        h, _noise(a, key, count, n=2 * m), grid=(2 * m,), orientation="plain", inverse=False
+        h, _noise(a, key, num_samples, n=2 * m), grid=(2 * m,), orientation="plain", inverse=False
     )
     # Embedding positivity is an algorithm precondition, not a claim that T is indefinite.
     from ...result import Status
@@ -178,13 +181,15 @@ def sample_embedding(
     reference=_EMBEDDING,
 )
 def sample_inverse_embedding(
-    a: Inverse, key: Array, count: int | None, method: CirculantEmbedding
+    a: Inverse, key: Array, num_samples: int | None, method: CirculantEmbedding
 ) -> Array:
     """A checked solve maps a covariance sample to an inverse-covariance sample."""
-    return ask(solve(a.operand, ask(sample(a.operand, key, count=count, method=method))))
+    return ask(
+        solve(a.operand, ask(sample(a.operand, key, num_samples=num_samples, method=method)))
+    )
 
 
-@reduction(Diag, proof="Structax.BlockToeplitz.lag_diagonal")
+@reduction(DiagonalEntries, proof="Structax.BlockToeplitz.lag_diagonal")
 def diagonal_grid(a: BCCB | BTTB | BlockToeplitz, offset: int) -> Array:
     """The diagonal reads the corresponding signed or periodic lag entries."""
     return toeplitz_grid_diagonal(
@@ -218,7 +223,7 @@ def norm_grid(a: BCCB | BTTB | BlockToeplitz, ord: str | int) -> Array:
     reference=_FOURIER,
 )
 def solve_bccb(a: Inverse, vector: Array) -> Array:
-    """Solve independent Fourier blocks and transform back to grid coordinates."""
+    """Solve independent DFT blocks and transform back to grid coordinates."""
     t = a.operand
     value, valid = toeplitz_grid_solve(
         t.coordinates(), vector, grid=t.grid, orientation=t.orientation
@@ -228,9 +233,9 @@ def solve_bccb(a: Inverse, vector: Array) -> Array:
 
 @reduction(SLogDet, proof="Structax.BlockToeplitz.fourier_det", reference=_FOURIER)
 def slogdet_bccb(a: BCCB) -> tuple[Array, Array]:
-    """The determinant is the product of the Fourier block determinants."""
+    """The determinant is the product of the DFT block determinants."""
     if a.shape[0] != a.shape[1]:
-        raise Unsupported("determinants need square Fourier blocks")
+        raise Unsupported("determinants need square DFT blocks")
     return toeplitz_grid_slogdet(a.coordinates(), grid=a.grid, orientation=a.orientation)
 
 
@@ -241,7 +246,7 @@ def slogdet_bccb(a: BCCB) -> tuple[Array, Array]:
     reference=_FOURIER,
 )
 def logdet_bccb(a: BCCB) -> Array:
-    """Positive Fourier blocks give log determinant as a sum of log eigenvalues."""
+    """Positive DFT blocks give log determinant as a sum of log eigenvalues."""
     values, valid = toeplitz_grid_values(
         a.coordinates(), grid=a.grid, orientation=a.orientation, singular=False, hermitian=True
     )
@@ -252,15 +257,15 @@ def logdet_bccb(a: BCCB) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: isinstance(a.operand, BCCB),
     proof="Structax.BlockToeplitz.fourier_inverse_diagonal",
     reference=_FOURIER,
 )
 def diagonal_inverse_bccb(a: Inverse, offset: int) -> Array:
-    """Each inverse diagonal block is the average of the inverse Fourier blocks."""
+    """Each inverse diagonal block is the average of the inverse DFT blocks."""
     if offset:
-        raise Unsupported("inverse Fourier diagonal rule requires offset zero")
+        raise Unsupported("inverse DFT diagonal rule requires offset zero")
     t = a.operand
     value, valid = toeplitz_grid_inverse_diagonal(
         t.coordinates(), grid=t.grid, orientation=t.orientation
@@ -283,12 +288,12 @@ def trace_inverse_bccb(a: Inverse) -> Array:
     proof="Structax.BlockToeplitz.fourier_covariance",
     reference=_FOURIER,
 )
-def sample_bccb(a: BCCB | Inverse, key: Array, count: int | None) -> Array:
-    """Apply Hermitian positive Fourier block square roots to isotropic noise."""
+def sample_bccb(a: BCCB | Inverse, key: Array, num_samples: int | None) -> Array:
+    """Apply Hermitian positive DFT block square roots to isotropic noise."""
     t = _sampling_operator(a)
     value, herm, refuted, resolved = toeplitz_grid_sample(
         t.coordinates(),
-        _noise(a, key, count),
+        _noise(a, key, num_samples),
         grid=t.grid,
         orientation=t.orientation,
         inverse=isinstance(a, Inverse),
@@ -301,9 +306,9 @@ def sample_bccb(a: BCCB | Inverse, key: Array, count: int | None) -> Array:
     )
 
 
-@reduction(Eigvals, proof="Structax.BlockToeplitz.fourier_eigenvalues", reference=_FOURIER)
+@reduction(Eigenvalues, proof="Structax.BlockToeplitz.fourier_eigenvalues", reference=_FOURIER)
 def eigvals_bccb(a: BCCB, k: int | None, which: str) -> Array:
-    """The multiset of eigenvalues is the union of the Fourier block spectra."""
+    """The multiset of eigenvalues is the union of the DFT block spectra."""
     herm = hermitian in properties_of(a)
     if a.shape[0] != a.shape[1]:
         raise Unsupported("eigenvalues need square blocks")
@@ -314,9 +319,11 @@ def eigvals_bccb(a: BCCB, k: int | None, which: str) -> Array:
     return values if k is None else values[-k:] if herm and which == "largest" else values[:k]
 
 
-@reduction(SVDvals, proof="Structax.BlockToeplitz.fourier_singular_values", reference=_FOURIER)
+@reduction(
+    SingularValues, proof="Structax.BlockToeplitz.fourier_singular_values", reference=_FOURIER
+)
 def svdvals_bccb(a: BCCB, k: int | None) -> Array:
-    """The singular values are the sorted union of the Fourier block singular values."""
+    """The singular values are the sorted union of the DFT block singular values."""
     values, valid = toeplitz_grid_values(
         a.coordinates(), grid=a.grid, orientation=a.orientation, singular=True, hermitian=False
     )
@@ -345,7 +352,7 @@ def _spectrum(a):
     reference=_FOURIER,
 )
 def add_bccb(a: Sum):
-    """Sums of matching periodic grids and scalar identities preserve Fourier blocks."""
+    """Sums of matching periodic grids and scalar identities preserve DFT blocks."""
     first = next(t for t in a.terms if isinstance(t, BCCB))
     values = None
     for weight, term in zip(a.weights, a.terms, strict=True):
@@ -370,7 +377,7 @@ def add_bccb(a: Sum):
     reference=_FOURIER,
 )
 def multiply_bccb(a: Product):
-    """Matching periodic grids multiply their Fourier blocks in order."""
+    """Matching periodic grids multiply their DFT blocks in order."""
     left, right = a.factors
     # matmul's ordinary kernel accepts batches on the backend; symbolic matmul is 2-D.
     b = left.block_shape[0]

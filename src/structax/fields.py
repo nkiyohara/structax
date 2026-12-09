@@ -100,6 +100,13 @@ class PyTreeLayout:
     sharing: Any = None
 
 
+@dataclass(frozen=True, slots=True)
+class RetainedLayout:
+    """Carry another backend's layout without changing this backend's tree identity."""
+
+    layout: PyTreeLayout | None = field(compare=False, repr=False)
+
+
 def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayout | None:
     """The layout this backend last stored on the node, if any."""
     return getattr(node, "_pytree_layouts", {}).get(backend)

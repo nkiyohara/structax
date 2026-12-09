@@ -1,11 +1,14 @@
-"""NumPy tensor builders on ordered, codomain-first hypergraph boundaries."""
+"""NumPy tensor builders on ordered, codomain-first network boundaries."""
 
 from dataclasses import replace
 from operator import index
 
+import numpy as np
+
 from .. import kernels
 from ..fields import array_leaves
 from ..operators import Operator
+from ..operators import multiply as multiply_operators
 from ..operators.base import as_tensor_network
 from .einsum_ops import _unify_types
 from .network import TensorNetwork
@@ -73,7 +76,7 @@ def outer(a, b):
 
 
 def _constant(shape, value, dtype, cut=None, like=None):
-    # Only the scalar carries storage. Each free spider broadcasts its value.
+    # Only the scalar carries storage. Each free wire broadcasts its value.
     make = kernels.ones if value else kernels.zeros
     g = as_tensor_network(make((), dtype=dtype if dtype is not None else "real", like=like))
     ports = tuple(range(len(shape)))
@@ -110,7 +113,7 @@ def zeros_like(a):
 
 
 def broadcast_to(a, shape):
-    """Right-align axes, introducing a free spider for each broadcast coordinate."""
+    """Right-align axes, introducing a free wire for each broadcast coordinate."""
     g, shape = as_tensor_network(a), as_dimension_tuple(shape)
     old = g.signature.axes
     extra = len(shape) - len(old)
@@ -228,3 +231,19 @@ def tile(a, reps):
         if count != 1:
             g = _replicate(g, i, count, after=False)
     return g
+
+
+def multiply(a, b):
+    """Elementwise multiplication, broadcasting tensor axes in NumPy order."""
+    if isinstance(a, Operator) and isinstance(b, Operator) and a.shape == b.shape:
+        if not isinstance(a, TensorNetwork) and not isinstance(b, TensorNetwork):
+            return multiply_operators(a, b)
+    left, right = as_tensor_network(a), as_tensor_network(b)
+    shape = np.broadcast_shapes(
+        left.signature.outputs.shape + left.signature.inputs.shape,
+        right.signature.outputs.shape + right.signature.inputs.shape,
+    )
+    left, right = broadcast_to(left, shape), broadcast_to(right, shape)
+    if left.signature != right.signature:
+        right = right._recut(range(len(left.outputs)), range(len(left.outputs), len(shape)))
+    return left.multiply(right)

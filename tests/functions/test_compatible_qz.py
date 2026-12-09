@@ -27,8 +27,8 @@ def test_sparse_components(backend, solver):
     b = a @ np.arange(7.0) ** 2
     rhs = np.column_stack((b, n[:, 1], -2 * b))
     q = stx.compatible_solve(op, arr(rhs), kernel=stx.dense(arr(n)), method=solver(rtol=1e-11))
-    plan = stx.plan(q, limits=stx.Limits(form=0))
-    answer = plan(q, return_result=True)
+    plan = stx.plan(q, limits=stx.Limits(max_dense_entries=0))
+    answer = plan.results(q)
     np.testing.assert_array_equal(
         answer.status, [stx.Status.OK, stx.Status.VIOLATED, stx.Status.OK]
     )
@@ -49,7 +49,7 @@ def test_matrix_free_iteration_budget(backend):
         method=stx.MINRES(rtol=1e-12, max_iterations=1, preconditioner=None),
     )
     assert (
-        int(stx.compute(q, limits=stx.Limits(form=0), return_result=True).status)
+        int(stx.results(q, limits=stx.Limits(max_dense_entries=0)).status)
         == stx.Status.NOT_CONVERGED
     )
 
@@ -62,13 +62,12 @@ def test_direct_status_and_scaling(backend):
         a = np.diag([0.0, 0.0, -1.0, 2.0]) * scale
 
         def result(matrix, basis):
-            return stx.compute(
+            return stx.results(
                 stx.compatible_solve(
                     stx.dense(arr(matrix), stx.hermitian),
                     arr(b * scale),
                     kernel=stx.dense(arr(basis)),
                 ),
-                return_result=True,
             )
 
         np.testing.assert_allclose(result(a, n).unwrap(), [0.0, 0.0, -1.0, 1.5])
@@ -79,7 +78,7 @@ def test_direct_status_and_scaling(backend):
     q = stx.compatible_solve(
         stx.diag(arr(np.arange(1.0, 5.0))), arr(b), kernel=stx.dense(arr(n[:, :0]))
     )
-    np.testing.assert_allclose(stx.compute(q, return_result=True).unwrap(), b / np.arange(1.0, 5.0))
+    np.testing.assert_allclose(stx.compute(q, errors="raise"), b / np.arange(1.0, 5.0))
 
 
 @pytest.mark.parametrize("complex_data", [False, True])
@@ -116,7 +115,7 @@ def test_moving_kernel_derivatives(library, complex_data, method):
 
     def run(a, n, b):
         q = stx.compatible_solve(stx.dense(a, stx.hermitian), b, kernel=stx.dense(n), method=method)
-        return stx.compute(q, limits=stx.Limits(form=0) if method else stx.Limits())
+        return stx.compute(q, limits=stx.Limits(max_dense_entries=0) if method else stx.Limits())
 
     if library == "jax":
         with jax.enable_x64():
@@ -155,7 +154,7 @@ def test_nonhermitian_metric(backend, structure):
             metric = stx.banded((arr(d), arr(side), arr(side)), (0, 1, -1), stx.positive_definite)
         else:
             rows, cols = np.nonzero(m)
-            metric = stx.static_sparse(
+            metric = stx.sparsity.static_sparse(
                 arr(m[rows, cols]), tuple(rows), tuple(cols), m.shape, stx.positive_definite
             )
     # The two largest eigenvalues in magnitude form a complex conjugate pair.
@@ -164,8 +163,8 @@ def test_nonhermitian_metric(backend, structure):
     core[0, -1] = 2.0
     a = m @ core
     q = stx.eigenpairs(stx.dense(arr(a)), metric=metric, k=2)
-    plan = stx.plan(q, limits=stx.Limits(form=0))
-    w, v = map(np.asarray, plan(q, return_result=True).unwrap())
+    plan = stx.plan(q, limits=stx.Limits(max_dense_entries=0))
+    w, v = map(np.asarray, plan.results(q).unwrap())
     np.testing.assert_allclose(np.sort(w.imag), [-np.sqrt(56), np.sqrt(56)], atol=1e-11)
     np.testing.assert_allclose(a @ v, (m @ v) * w, atol=1e-11)
     np.testing.assert_allclose(np.sum(v.conj() * (m @ v), axis=0), 1, atol=1e-12)
@@ -179,9 +178,7 @@ def test_homogeneous_pencil(backend):
 
     def run(a, b):
         pair = stx.dense(a), stx.dense(b)
-        qz, eig = stx.compute(
-            (stx.generalized_schur(*pair), stx.pencil_eigenpairs(*pair)), return_result=True
-        )
+        qz, eig = stx.results((stx.generalized_schur(*pair), stx.pencil_eigenpairs(*pair)))
         return qz.value, eig.value, qz.status, eig.status
 
     out, eig, sq, se = (jax.jit(run) if name == "jax" else run)(arr(a), arr(b))
@@ -206,10 +203,7 @@ def test_homogeneous_pencil(backend):
 def test_indeterminate_pencil(backend):
     arr = backend.array
     op = stx.dense(arr(np.diag([1.0, 0.0])))
-    assert (
-        int(stx.compute(stx.pencil_eigenpairs(op, op), return_result=True).status)
-        == stx.Status.UNRESOLVED
-    )
+    assert int(stx.results(stx.pencil_eigenpairs(op, op)).status) == stx.Status.UNRESOLVED
 
 
 def test_pencil_separate_scales(backend):
@@ -217,11 +211,11 @@ def test_pencil_separate_scales(backend):
     # The first two affine eigenvalues overflow double precision or are infinite.
     a = np.diag([1e240, 2e240, 0.0])
     b = np.diag([1e-240, 0.0, 3e-240])
-    for build, limits in ((stx.dense, stx.Limits()), (stx.diag, stx.Limits(form=0))):
+    for build, limits in ((stx.dense, stx.Limits()), (stx.diag, stx.Limits(max_dense_entries=0))):
         data = (a, b) if build is stx.dense else (np.diag(a).copy(), np.diag(b).copy())
         pairs, v = stx.compute(
-            stx.pencil_eigenpairs(*(build(arr(x)) for x in data)), limits=limits, return_result=True
-        ).unwrap()
+            stx.pencil_eigenpairs(*(build(arr(x)) for x in data)), limits=limits, errors="raise"
+        )
         alpha, beta = np.asarray(pairs)
         assert sum(beta == 0) == sum(alpha == 0) == 1
         assert np.all((alpha != 0) | (beta != 0))
@@ -236,15 +230,9 @@ def test_unresolved_common_null_direction(backend):
     arr = backend.array
     x = np.arange(1.0, 4.0)
     a = stx.dense(arr(np.outer(x, x)))
-    assert (
-        int(stx.compute(stx.pencil_eigenpairs(a, a), return_result=True).status)
-        == stx.Status.UNRESOLVED
-    )
+    assert int(stx.results(stx.pencil_eigenpairs(a, a)).status) == stx.Status.UNRESOLVED
     bad = stx.dense(arr(np.diag([1.0, np.nan, 0.0])))
-    assert (
-        int(stx.compute(stx.generalized_schur(bad, a), return_result=True).status)
-        == stx.Status.UNRESOLVED
-    )
+    assert int(stx.results(stx.generalized_schur(bad, a)).status) == stx.Status.UNRESOLVED
 
 
 def test_empty_pencils(backend):
@@ -256,9 +244,7 @@ def test_empty_pencils(backend):
         (stx.generalized_schur(a, b), ((0, 0),) * 4),
         (stx.pencil_eigenpairs(a, b), ((2, 0), (0, 0))),
     ):
-        assert (
-            tuple(tuple(x.shape) for x in stx.compute(query, return_result=True).unwrap()) == shapes
-        )
+        assert tuple(tuple(x.shape) for x in stx.compute(query, errors="raise")) == shapes
 
 
 def test_metric_hermitian_promise(backend):
@@ -266,28 +252,24 @@ def test_metric_hermitian_promise(backend):
     # The false entry is outside the selected invariant subspace.
     metric = stx.dense(arr(np.array([[1.0, 2.0], [0.0, 1.0]])), stx.positive_definite)
     a = stx.dense(arr(np.array([[3.0, 1.0], [0.0, 1.0]])))
-    assert (
-        int(stx.compute(stx.eigenpairs(a, metric=metric, k=1), return_result=True).status)
-        == stx.Status.VIOLATED
-    )
+    assert int(stx.results(stx.eigenpairs(a, metric=metric, k=1)).status) == stx.Status.VIOLATED
 
 
 def test_diagonal_schur_and_compatible_solve_without_formation(backend):
     array = backend.array
-    strict = stx.Limits(form=0, column_loops=0)
+    strict = stx.Limits(max_dense_entries=0, max_column_loops=0)
     a = stx.diag(array(np.array([0.0, 2.0, -3.0])), stx.hermitian)
     b = stx.diag(array(np.array([1.0, 0.0, 3.0])))
     s, t, q, z = map(
         np.asarray,
-        stx.compute(stx.generalized_schur(a, b), limits=strict, return_result=True).unwrap(),
+        stx.compute(stx.generalized_schur(a, b), limits=strict, errors="raise"),
     )
     np.testing.assert_allclose(q @ s @ z.conj().T, np.diag([0.0, 2.0, -3.0]))
     np.testing.assert_allclose(q @ t @ z.conj().T, np.diag([1.0, 0.0, 3.0]))
     basis = stx.dense(array(np.eye(3)[:, :1].copy()))
-    solution = stx.compute(
+    solution = stx.results(
         stx.compatible_solve(a, array(np.array([0.0, 4.0, 6.0])), kernel=basis),
         limits=strict,
-        return_result=True,
     )
     np.testing.assert_allclose(solution.unwrap(), [0.0, 2.0, -2.0])
 
@@ -305,6 +287,6 @@ def test_direct_optional_residual_preserves_rhs_compatibility(backend, monkeypat
         pytest.fail("a direct unchecked solve requested its optional backward error")
 
     monkeypatch.setattr(checks, "backward_error", unexpected_residual)
-    result = stx.compute(query, check=False, return_result=True)
+    result = stx.results(query, verify_residuals=False)
     np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.VIOLATED])
     np.testing.assert_allclose(result.value[:, 0], [0, 2, 2])

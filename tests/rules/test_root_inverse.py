@@ -40,7 +40,7 @@ def test_one_cholesky_serves_the_solve_and_the_sample():
 
 def test_the_sample_is_the_adjoint_solve_with_the_cholesky_factor():
     """x = L⁻ᴴ z for z standard normal from the same key, where P = L Lᴴ."""
-    x, sample = stx.compute(queries(p), return_result=True)
+    x, sample = stx.results(queries(p))
     assert x.ok and sample.ok
     lower = jnp.linalg.cholesky(p)
     z = jax.random.normal(key, (n,), p.dtype)
@@ -52,18 +52,18 @@ def test_the_sample_is_the_adjoint_solve_with_the_cholesky_factor():
 def test_explain_distinguishes_the_inverse_root_from_its_triangular_coefficient():
     solve, sample = queries(p)
     roots = (solve, sample, stx.logdet(sample.operator))
-    rules = stx.rules.default_rules.without("logdet_inverse")
+    rules = stx.default_rules.without("logdet_inverse")
     tree = stx.explain(roots, rules=rules).split("\n\nRules")[0]
     assert "logabsdet_inverse  (the root of inv(K))" in tree
     assert "logabsdet_leaf  (the root of K, adjoint)" in tree
 
 
 def test_the_same_key_gives_the_same_draw_and_the_covariance_is_the_inverse():
-    _, first = stx.compute(queries(p), return_result=True)
-    _, second = stx.compute(queries(p), return_result=True)
+    _, first = stx.results(queries(p))
+    _, second = stx.results(queries(p))
     np.testing.assert_array_equal(first.value, second.value)
     P = stx.dense(p, stx.positive_definite)
-    draws = stx.compute(stx.sample(stx.inv(P), jax.random.key(4), count=40000))
+    draws = stx.compute(stx.sample(stx.inv(P), jax.random.key(4), num_samples=40000))
     np.testing.assert_allclose(
         np.cov(draws), np.linalg.inv(p), atol=0.05 * np.abs(np.linalg.inv(p)).max()
     )
@@ -91,7 +91,7 @@ def test_derivatives_in_both_modes():
 
 def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matrix():
     _, sample = queries(p)
-    plan = stx.plan(sample, limits=stx.Limits(form=0))
+    plan = stx.plan(sample, limits=stx.Limits(max_dense_entries=0))
     (forward,) = (step.inputs[0] for step in plan.forward.program.body if step.op == "directional")
     reverse = plan.reverse.scalar_program
     varied = reverse.inputs[-len(plan._program.inputs) :]
@@ -105,16 +105,16 @@ def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matri
 
 def test_a_matrix_that_is_not_positive_definite_is_violated():
     q = p.at[0, 0].set(-1.0)
-    _, sample = stx.compute(queries(q), return_result=True)
+    _, sample = stx.results(queries(q))
     assert int(sample.status) == int(stx.Status.VIOLATED)
     assert np.isnan(sample.value).all()
 
 
 def check_structured_inverse_sample(precision, matrix):
     rhs = jnp.arange(1.0, matrix.shape[0] + 1)
-    queries = stx.solve(precision, rhs), stx.sample(stx.inv(precision), key, count=3)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
-    solution, sample = plan(queries, return_result=True)
+    queries = stx.solve(precision, rhs), stx.sample(stx.inv(precision), key, num_samples=3)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
+    solution, sample = plan.results(queries)
     assert solution.ok and sample.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), rtol=1e-12, atol=1e-12)
     z = jax.random.normal(key, (matrix.shape[0], 3), matrix.dtype)

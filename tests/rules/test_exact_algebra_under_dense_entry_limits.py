@@ -8,9 +8,9 @@ from scipy.linalg import expm, expm_frechet
 from support.cases import representative_cases
 
 import structax as stx
+from structax import default_rules
 from structax.rules import (
     core_rules,
-    default_rules,
     kronecker_exponential,
     least_squares,
     lowrank_complement,
@@ -20,7 +20,7 @@ from structax.rules import (
     unitary_algebra,
 )
 
-rules = stx.rules.default_rules
+rules = stx.default_rules
 
 
 def test_promised_unitary_cancellation():
@@ -30,17 +30,17 @@ def test_promised_unitary_cancellation():
     rhs = np.linspace(0, 1, len(q))
     for pair in (u @ u.H, u.H @ u):
         query = pair @ rhs
-        plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
+        plan = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
         text = plan.explain()
         assert "apply_unitary_cancellation" in text
         assert "unitary" in text
-        answer = plan(query, return_result=True)
+        answer = plan.results(query)
         assert answer.status == stx.Status.OK
         np.testing.assert_array_equal(answer.value, rhs)
 
     outer = stx.diag(np.arange(1.0, 9.0))
     query = (outer @ u @ u.H @ outer) @ rhs
-    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "apply_product_with_unitary_pair" in plan.explain()
     assert "unitary" in plan.explain()
     np.testing.assert_array_equal(plan(query), outer.matvec(outer.matvec(rhs)))
@@ -56,24 +56,24 @@ def test_shift_and_product_share_a_promised_unitary_basis():
     coefficient += 1.7 * stx.identity(8)
     rhs = rng.normal(size=8)
     query = stx.solve(coefficient, rhs)
-    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "factor_shared_unitary_basis" in plan.explain()
     expected = q @ ((q.conj().T @ rhs) / (1.7 + (0.4 + 0.2j) * left * right))
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, expected, atol=3e-14)
 
 
 def test_unitary_shift_of_periodic_normal_equations():
     n = 32
-    h = stx.convolve(np.array([[0.1, 0.5, -0.2], [0.3, 1.0, 0.4]]), (n, n))
+    h = stx.structures.convolution(np.array([[0.1, 0.5, -0.2], [0.3, 1.0, 0.4]]), (n, n))
     gram = h.H @ h
     coefficient = 1.5 * gram + 0.25 * stx.identity(n * n)
     rhs = h.H.matvec(np.cos(np.arange(n * n)))
     query = stx.solve(coefficient, rhs)
-    plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "factor_shared_unitary_basis" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(coefficient.matvec(answer.value), rhs, atol=2e-13)
 
@@ -91,18 +91,18 @@ def test_kronecker_exponential_under_axis_formation_limit(adjoint):
     b = np.array([[0.9, -0.5], [0.0, 0.3]])
     w1, w2 = 1 + 0.2j, -0.4
     rhs = np.arange(6) - 0.2j
-    op = stx.exp(_kron_sum(a, b, w1, w2))
+    op = stx.expm(_kron_sum(a, b, w1, w2))
     q = (op.H if adjoint else op) @ rhs
-    plan = stx.plan(q, rules=rules, limits=stx.Limits(form=9))
+    plan = stx.plan(q, rules=rules, limits=stx.Limits(max_dense_entries=9))
     assert "exponential_kronecker_sum" in plan.explain()
     assert sum(i.op == "schur" for i in plan._program.body) == 2
     matrix = w1 * np.kron(a, np.eye(2)) + w2 * np.kron(np.eye(3), b)
     expected = expm(matrix.conj().T if adjoint else matrix) @ rhs
-    answer = plan(q, return_result=True)
+    answer = plan.results(q)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, expected, atol=3e-14, rtol=3e-14)
     if not adjoint:
-        limits = stx.Limits(form=36)
+        limits = stx.Limits(max_dense_entries=36)
         baseline = stx.cost(q, limits=limits, rules=rules.without("exponential_kronecker_sum"))
         factored = stx.cost(q, limits=limits, rules=rules)
         before = sum(baseline.queries.values(), baseline.factor + baseline.checks)
@@ -118,7 +118,9 @@ def test_kronecker_exponential_jvp_and_pullback():
 
     def action(a, b, w, rhs):
         return stx.compute(
-            stx.exp(_kron_sum(a, b, w, 1.0)) @ rhs, rules=rules, limits=stx.Limits(form=9)
+            stx.expm(_kron_sum(a, b, w, 1.0)) @ rhs,
+            rules=rules,
+            limits=stx.Limits(max_dense_entries=9),
         )
 
     primals, directions = (a, b, w, rhs), (da, db, dw, drhs)
@@ -144,9 +146,9 @@ def test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_p
     active = rules if axis_producer else rules.without("exponential_kronecker_sum")
 
     def query(a, b):
-        return stx.matrix(stx.exp(_kron_sum(a, b)))
+        return stx.dense_entries(stx.expm(_kron_sum(a, b)))
 
-    plan = stx.plan(query(a, b), rules=active, limits=stx.Limits(form=16))
+    plan = stx.plan(query(a, b), rules=active, limits=stx.Limits(max_dense_entries=16))
     expected_rule = "exponential_kronecker_sum" if axis_producer else "matrix_function_schur"
     assert expected_rule in plan.explain()
 
@@ -170,7 +172,9 @@ def test_coupled_exponential_has_no_independent_axes():
     a, b = np.arange(9.0).reshape(3, 3), np.arange(4.0).reshape(2, 2)
     coupled = _kron_sum(a, b) + stx.kron(stx.dense(a), stx.dense(b))
     with pytest.raises(stx.PlanningError, match="forming the matrix needs 36 entries"):
-        stx.plan(stx.exp(coupled) @ np.ones(6), rules=rules, limits=stx.Limits(form=9))
+        stx.plan(
+            stx.expm(coupled) @ np.ones(6), rules=rules, limits=stx.Limits(max_dense_entries=9)
+        )
 
 
 @pytest.mark.slow
@@ -181,7 +185,7 @@ def test_periodic_circulant_blocks(phase):
     column = np.exp(-np.arange(n)) + 0.1j * rng.normal(size=n)
     indices = np.arange(phase, n, stride)
     c = stx.circulant(column)
-    r = stx.kron(stx.identity(n // stride), stx.select(np.array([phase]), stride))
+    r = stx.kron(stx.identity(n // stride), stx.selection(np.array([phase]), stride))
     matrix = column[(np.arange(n)[:, None] - np.arange(n)[None, :]) % n]
     rhs = rng.normal(size=(n, 2)) + 1j * rng.normal(size=(n, 2))
     coefficient = 0.6 * stx.identity(n) + c.H @ r.H @ r @ c
@@ -189,16 +193,16 @@ def test_periodic_circulant_blocks(phase):
     dense = 0.6 * np.eye(n) + target.conj().T @ target
 
     compressed = (r @ c @ r.H) @ rhs[: len(indices)]
-    compressed_plan = stx.plan(compressed, rules=rules, limits=stx.Limits(form=0))
+    compressed_plan = stx.plan(compressed, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "subsample_circulant" in compressed_plan.explain()
     np.testing.assert_allclose(
         compressed_plan(compressed), matrix[np.ix_(indices, indices)] @ rhs[: len(indices)]
     )
 
     queries = (stx.solve(coefficient, rhs), stx.logdet(coefficient), stx.slogdet(coefficient))
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=9))
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=9))
     assert "blockwise_periodic_gram" in plan.explain()
-    solve, determinant, signed = plan(queries, return_result=True)
+    solve, determinant, signed = plan.results(queries)
     np.testing.assert_array_equal(solve.status, stx.Status.OK)
     assert determinant.status == stx.Status.OK
     np.testing.assert_allclose(solve.value, np.linalg.solve(dense, rhs), atol=8e-14)
@@ -209,10 +213,12 @@ def test_periodic_circulant_blocks(phase):
 
 def test_arbitrary_restriction_does_not_get_periodic_blocks():
     c = stx.circulant(np.arange(24.0))
-    r = stx.select(np.array([0, 3, 5, 9, 12, 15, 18, 21]), 24)
+    r = stx.selection(np.array([0, 3, 5, 9, 12, 15, 18, 21]), 24)
     coefficient = stx.identity(24) + c.H @ r.H @ r @ c
     with pytest.raises(stx.PlanningError, match="forming the matrix needs 576 entries"):
-        stx.plan(stx.solve(coefficient, np.ones(24)), rules=rules, limits=stx.Limits(form=9))
+        stx.plan(
+            stx.solve(coefficient, np.ones(24)), rules=rules, limits=stx.Limits(max_dense_entries=9)
+        )
 
 
 def test_periodic_phase_and_weights_are_dynamic():
@@ -222,13 +228,13 @@ def test_periodic_phase_and_weights_are_dynamic():
 
     def query(phase, shift, weight):
         c = stx.circulant(column)
-        r = stx.kron(stx.identity(n // stride), stx.select(phase, stride))
+        r = stx.kron(stx.identity(n // stride), stx.selection(phase, stride))
         return stx.solve(shift * stx.identity(n) + weight * (c.H @ r.H @ r @ c), rhs)
 
     args = tuple(map(jnp.asarray, ([1], 0.6, 1.2)))
-    plan = stx.plan(query(*args), rules=rules, limits=stx.Limits(form=9))
+    plan = stx.plan(query(*args), rules=rules, limits=stx.Limits(max_dense_entries=9))
     assert "blockwise_periodic_gram" in plan.explain()
-    run = jax.jit(lambda *args: plan(query(*args), return_result=True))
+    run = jax.jit(lambda *args: plan.results(query(*args)))
     result = run(*args)
     assert result.status == stx.Status.OK
     matrix = column[(np.arange(n)[:, None] - np.arange(n)[None, :]) % n][1::stride]
@@ -254,9 +260,9 @@ def test_lowrank_inverse_complement_resolves_small_entries(scale):
     target = v @ np.linalg.solve(np.eye(3) + v.conj().T @ v, v.conj().T)
     a = _complement(v)
     queries = (a @ b, stx.diagonal(a))
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=9))
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=9))
     assert "lowrank_inverse_complement" in plan.explain()
-    action, diagonal = plan(queries, return_result=True)
+    action, diagonal = plan.results(queries)
     assert action.status == diagonal.status == stx.Status.OK
     np.testing.assert_allclose(action.value, target @ b, rtol=2e-13, atol=0)
     np.testing.assert_allclose(diagonal.value, target.diagonal(), rtol=2e-13, atol=0)
@@ -273,7 +279,7 @@ def test_lowrank_inverse_complement_tangent_and_pullback(diagonal):
     def action(v):
         a = _complement(v)
         query = stx.diagonal(a) if diagonal else a @ b
-        answer = stx.compute(query, rules=rules, limits=stx.Limits(form=9))
+        answer = stx.compute(query, rules=rules, limits=stx.Limits(max_dense_entries=9))
         return answer
 
     def reference(v):
@@ -319,19 +325,19 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
     basis[0] /= np.sqrt(2)
     rhs = np.arange(1.0, n + 1)
     np.testing.assert_allclose(
-        stx.compute(stx.cosine(n) @ rhs, return_result=True).unwrap(), basis @ rhs, atol=1e-12
+        stx.compute(stx.dct(n) @ rhs, errors="raise"), basis @ rhs, atol=1e-12
     )
     operator = stx.reflective_tridiagonal(n, diagonal=3.0, off_diagonal=-1.0)
     matrix = np.diag([2.0, 3.0, 3.0, 3.0, 2.0]) - np.eye(n, k=1) - np.eye(n, k=-1)
     query = stx.solve(operator, rhs)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "diagonalize_reflective" in plan.explain()
     np.testing.assert_allclose(
-        plan(query, return_result=True).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12
+        plan.results(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12
     )
     coefficients = stx.compute(
-        stx.det_poly(operator, n), limits=stx.Limits(form=0), return_result=True
-    ).unwrap()
+        stx.det_polynomial(operator, n), limits=stx.Limits(max_dense_entries=0), errors="raise"
+    )
     for shift in (0.0, 0.5, 2.0):
         np.testing.assert_allclose(
             np.polynomial.polynomial.polyval(shift, coefficients),
@@ -345,18 +351,16 @@ def test_unitary_cancellation_and_lowrank_complement():
     unitary = stx.dense(basis, stx.unitary)
     rhs = np.arange(1.0, 7.0)
     query = (unitary @ unitary.H) @ rhs
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "apply_unitary_cancellation" in plan.explain()
-    np.testing.assert_allclose(
-        plan(query, return_result=True).unwrap(), basis @ basis.T @ rhs, atol=1e-12
-    )
+    np.testing.assert_allclose(plan.results(query).unwrap(), basis @ basis.T @ rhs, atol=1e-12)
     column = np.linspace(0.1, 0.6, 6)[:, None]
     complement = stx.identity(6) - stx.inv(stx.identity(6) + stx.low_rank(column))
     query = complement @ rhs
-    plan = stx.plan(query, limits=stx.Limits(form=1))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
     assert "lowrank_inverse_complement" in plan.explain()
     expected = (np.eye(6) - np.linalg.inv(np.eye(6) + column @ column.T)) @ rhs
-    np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan.results(query).unwrap(), expected, atol=1e-12)
 
 
 def test_kronecker_exponential_matches_dense_eigendecomposition():
@@ -367,23 +371,23 @@ def test_kronecker_exponential_matches_dense_eigendecomposition():
     matrix = np.kron(left, np.eye(2)) + np.kron(np.eye(2), right)
     values, basis = np.linalg.eigh(matrix)
     rhs = np.arange(1.0, 5.0)
-    query = stx.exp(operator) @ rhs
-    plan = stx.plan(query, limits=stx.Limits(form=4))
+    query = stx.expm(operator) @ rhs
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
     assert "exponential_kronecker_sum" in plan.explain()
     expected = (basis * np.exp(values)) @ basis.T @ rhs
-    np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan.results(query).unwrap(), expected, atol=1e-12)
 
 
 def test_periodic_restriction_preserves_circulant_action():
     column = np.exp(-np.arange(12.0))
-    restriction = stx.kron(stx.identity(4), stx.select(np.array([1]), 3))
+    restriction = stx.kron(stx.identity(4), stx.selection(np.array([1]), 3))
     query = (restriction @ stx.circulant(column) @ restriction.H) @ np.ones(4)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "subsample_circulant" in plan.explain()
     matrix = column[(np.arange(12)[:, None] - np.arange(12)) % 12]
     indices = np.arange(1, 12, 3)
     np.testing.assert_allclose(
-        plan(query, return_result=True).unwrap(), matrix[np.ix_(indices, indices)] @ np.ones(4)
+        plan.results(query).unwrap(), matrix[np.ix_(indices, indices)] @ np.ones(4)
     )
 
 

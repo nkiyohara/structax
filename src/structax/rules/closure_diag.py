@@ -30,15 +30,15 @@ from ..operators import (
     Zero,
     dense,
     diag,
-    hadamard,
     inv,
     kron,
-    product,
+    multi_dot,
+    multiply,
     selected_kronecker_positions,
 )
 from ..operators.helpers import weight_value
 from ..queries import (
-    Diag,
+    DiagonalEntries,
     Query,
     Trace,
     apply,
@@ -63,7 +63,7 @@ def inverse_diagonal_form(a: Inverse) -> Operator:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: shapes.diagonal_expression(a.operand),
     proof="Structax.Closure.diagonal_inverse_diagonal",
 )
@@ -71,7 +71,7 @@ def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
     """Reciprocate the checked diagonal, including composite diagonal expressions."""
     values = _checked_reciprocal(a.operand, ask(diagonal(a.operand)))
     if offset:
-        shape, dtype = diagonal(a, offset).result(frozenset())
+        shape, dtype = diagonal(a, offset).output_spec(frozenset())
         return guard(kernels.zeros(shape, dtype=dtype), *values.guards)
     return values
 
@@ -87,7 +87,7 @@ def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
     ),
     proof="Structax.Closure.diagonal_outer",
 )
-def diagonal_outer(query: Diag) -> Array:
+def diagonal_outer(query: DiagonalEntries) -> Array:
     """Diagonal outer factors scale the corresponding entries of the inner diagonal."""
     parts = list(query.operator.factors)
     count = query.span()[2]
@@ -96,7 +96,7 @@ def diagonal_outer(query: Diag) -> Array:
         scales.append(ask(diagonal(parts.pop(0)))[:count])
     while len(parts) > 1 and shapes.diagonal_expression(parts[-1]):
         scales.append(ask(diagonal(parts.pop()))[:count])
-    dtype = query.result(frozenset())[1]
+    dtype = query.output_spec(frozenset())[1]
     values = (*scales, ask(diagonal(reduce(matmul, parts))))
     return reduce(mul, (as_original(value, dtype) for value in values))
 
@@ -138,8 +138,8 @@ def _thin_product_forms(a: Product) -> tuple[shapes.Request, ...]:
     forms=_thin_product_forms,
     proof="Structax.Closure.diagonal_thin_product",
 )
-def diagonal_thin_product(query: Diag, forms: Any) -> Array:
-    """Contract at the narrowest cut using thin r-row factors within Limits.form."""
+def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
+    """Contract at the narrowest cut using thin r-row factors within Limits.max_dense_entries."""
     left, right = _thin_product_halves(query.operator)
     formed = iter(forms)
 
@@ -165,13 +165,13 @@ def diagonal_thin_product(query: Diag, forms: Any) -> Array:
     ),
     proof="Structax.Closure.diag_selected_principal",
 )
-def diagonal_permutation_conjugate(query: Diag) -> Array:
+def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
     """A permutation conjugation permutes the diagonal in the same orientation."""
     first, *middle, _ = query.operator.factors
     entries = (
         ask(diagonal(reduce(matmul, middle)))
         if middle
-        else kernels.ones((first.shape[0],), dtype=query.result(frozenset())[1])
+        else kernels.ones((first.shape[0],), dtype=query.output_spec(frozenset())[1])
     )
     return ask(apply(first, entries))
 
@@ -184,15 +184,15 @@ def diagonal_permutation_conjugate(query: Diag) -> Array:
 def trace_from_eigen(a: Operator, forms: Any) -> Array:
     """Similarity preserves trace, including eigen forms of inverse operators."""
     _, middle = shapes.eigen.parts(forms[0])
-    return as_original(kernels.sum(ask(diagonal(middle))), trace(a).result(frozenset())[1])
+    return as_original(kernels.sum(ask(diagonal(middle))), trace(a).output_spec(frozenset())[1])
 
 
-@reduction(Diag, proof="Matrix.diag_apply")
+@reduction(DiagonalEntries, proof="Matrix.diag_apply")
 def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: int) -> Array:
     """The diagonal of a stored matrix is read off."""
     if offset or isinstance(a, Zero):
         query = diagonal(a, offset)
-        (length,), dtype = query.result(frozenset())
+        (length,), dtype = query.output_spec(frozenset())
         k = -offset if a.orientation in ("transpose", "adjoint") else offset
         if (
             not int(length)
@@ -210,10 +210,10 @@ def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: 
     return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
 
 
-@reduction(Diag, proof="Structax.Closure.diagonal_selection")
+@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_selection")
 def diagonal_selection(a: Selection | Permutation, offset: int) -> Array:
     """An entry is 1 when the stored index at its row equals its column."""
-    (size,), dtype = diagonal(a, offset).result(frozenset())
+    (size,), dtype = diagonal(a, offset).output_spec(frozenset())
     if offset and not int(size):
         return kernels.zeros((size,), dtype=dtype)
     indices = a.checked_indices()
@@ -238,12 +238,14 @@ def diagonal_selection(a: Selection | Permutation, offset: int) -> Array:
     return kernels.astype(kernels.eq(indices[:size], rows), dtype=dtype)
 
 
-@reduction(Diag, where=_selected_principal, proof="Structax.Closure.diag_selected_principal")
+@reduction(
+    DiagonalEntries, where=_selected_principal, proof="Structax.Closure.diag_selected_principal"
+)
 def diagonal_selected_principal(a: Product, offset: int) -> Array:
     """Read the paired entries of A at the picks of R A Rᴴ, including repeats."""
     left, *middle, _ = a.factors
     query = diagonal(a, offset)
-    (count,), dtype = query.result(frozenset())
+    (count,), dtype = query.output_spec(frozenset())
     if offset and not int(count):
         return kernels.zeros((count,), dtype=dtype)
     indices = left.checked_indices()
@@ -267,13 +269,15 @@ def _selected_kron_diagonal(a):
     return len(a.factors) == 3 and next(selected_kronecker_positions(a.factors), None) == 0
 
 
-@reduction(Diag, where=_selected_kron_diagonal, proof="Structax.Closure.diag_selected_kron")
+@reduction(
+    DiagonalEntries, where=_selected_kron_diagonal, proof="Structax.Closure.diag_selected_kron"
+)
 def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
     """Multiply the axis entries at each paired pick. For a principal selection of
     square axes, gather those entries from the axis diagonals."""
     left, grid, right = a.factors
     query = diagonal(a, offset)
-    (count,), dtype = query.result(frozenset())
+    (count,), dtype = query.output_spec(frozenset())
     if offset and not int(count):
         return kernels.zeros((count,), dtype=dtype)
     rows = left.checked_indices()
@@ -306,10 +310,10 @@ def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
     return as_original(reduce(mul, entries, first), dtype)
 
 
-@reduction(Diag, proof="Structax.Closure.diag_add")
+@reduction(DiagonalEntries, proof="Structax.Closure.diag_add")
 def diagonal_sum(a: Sum, offset: int) -> Array:
     """A diagonal of a weighted sum is the weighted sum of those diagonals."""
-    dtype = diagonal(a, offset).result(frozenset())[1]
+    dtype = diagonal(a, offset).output_spec(frozenset())[1]
     return reduce(
         add,
         (
@@ -320,7 +324,7 @@ def diagonal_sum(a: Sum, offset: int) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: isinstance(a.operand, Sum) and len(a.operand.terms) == 1,
     proof="Structax.Closure.solve_weighted",
 )
@@ -339,7 +343,9 @@ def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
     )
 
 
-@reduction(Diag, where=lambda a: bool(a.entrywise_operands), proof="Matrix.hadamard_apply")
+@reduction(
+    DiagonalEntries, where=lambda a: bool(a.entrywise_operands), proof="Matrix.hadamard_apply"
+)
 def diagonal_hadamard(a: TensorNetwork, offset: int) -> Array:
     """An entrywise product is the product of the two diagonals at the same offset."""
     return ask(diagonal(a.entrywise_operands[0], offset)) * ask(
@@ -356,7 +362,7 @@ def _main_diagonal_of_square_parts(query):
 
 
 @reduction(Query, where=_main_diagonal_of_square_parts, proof="Structax.Closure.diag_kron")
-def diagonal_kron(query: Diag) -> Array:
+def diagonal_kron(query: DiagonalEntries) -> Array:
     """For square parts, diag(A ⊗ B) = diag A ⊗ diag B, and diag(A ⊕ B) concatenates."""
     a = query.operator
     parts = a.factors if isinstance(a, Kronecker) else a.blocks
@@ -369,10 +375,10 @@ def diagonal_kron(query: Diag) -> Array:
     where=lambda q: isinstance(q.operator, Kronecker) and not _main_diagonal_of_square_parts(q),
     proof="Matrix.kronecker_apply",
 )
-def diagonal_kron_entries(query: Diag) -> Array:
+def diagonal_kron_entries(query: DiagonalEntries) -> Array:
     """Decode the rows and columns of an offset diagonal on their own Kronecker grids."""
     row, col, count = query.span()
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
     grid = query.operator
@@ -397,7 +403,7 @@ def _grid_entries(grid, rows, cols, count, dtype):
     where=lambda q: isinstance(q.operator, BlockDiagonal) and not _main_diagonal_of_square_parts(q),
     proof="Matrix.blockDiagonal'_apply",
 )
-def diagonal_blocks(query: Diag) -> Array:
+def diagonal_blocks(query: DiagonalEntries) -> Array:
     """Read each intersected diagonal block and fill gaps with zeros."""
     return diagonal_block_parts(query, _blocks_with_origins(query.operator))
 
@@ -413,7 +419,7 @@ def _blocks_with_origins(a):
 def diagonal_block_parts(query, blocks):
     """Read each intersected block at its local offset and fill gaps with zeros."""
     row, col, count = query.span()
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
     pieces = []
@@ -455,7 +461,7 @@ def _sandwich_axes(a):
         for x, y in zip(left.factors, right.factors, strict=True)
     ):
         return a
-    return kron(*(product(*(p.factors[i] for p in parts)) for i in range(count)))
+    return kron(*(multi_dot((p.factors[i] for p in parts)) for i in range(count)))
 
 
 def _sandwich_stored(a):
@@ -471,10 +477,10 @@ def _sandwich_stored(a):
                 continue
             value = part.oriented(part.matrix)
             if i:
-                value = ask(apply(product(*a.factors[:i]), value))
+                value = ask(apply(multi_dot(a.factors[:i]), value))
             if i + 1 < len(a.factors):
                 value = kernels.transpose(
-                    ask(apply(product(*a.factors[i + 1 :]).T, kernels.transpose(value)))
+                    ask(apply(multi_dot(a.factors[i + 1 :]).T, kernels.transpose(value)))
                 )
             return value
     return None
@@ -492,7 +498,7 @@ def _sandwich_hadamard(left, right):
             *(_sandwich_hadamard(x, y) for x, y in zip(left.factors, right.factors, strict=True))
         )
     x, y = _sandwich_stored(left), _sandwich_stored(right)
-    return dense(x * y) if x is not None and y is not None else hadamard(left, right)
+    return dense(x * y) if x is not None and y is not None else multiply(left, right)
 
 
 def _main_square_product(query):
@@ -514,7 +520,7 @@ def _held_product(a):
     )
 
 
-@reduction(Diag, where=_held_product, proof="Structax.AxisPerm.retained_sandwich")
+@reduction(DiagonalEntries, where=_held_product, proof="Structax.AxisPerm.retained_sandwich")
 def diagonal_retained_product(a: Product, offset: int) -> Array:
     """Expose retained factors and normalize nested products, keeping every status."""
     statuses = []
@@ -527,16 +533,16 @@ def diagonal_retained_product(a: Product, offset: int) -> Array:
         if isinstance(part, Inverse) and isinstance(part.operand, Factored):
             return inv(expose(part.operand))
         if isinstance(part, Product) and not part.properties:
-            return product(*(expose(p) for p in part.factors))
+            return multi_dot((expose(p) for p in part.factors))
         return part
 
-    expanded = product(*(expose(p) for p in a.factors))
+    expanded = multi_dot((expose(p) for p in a.factors))
     expanded = replace(expanded, properties=expanded.properties | a.properties)
     return guard(ask(diagonal(expanded, offset)), *statuses)
 
 
 @reduction(Query, where=_main_square_product, proof="Structax.Closure.diag_sandwich")
-def diagonal_sandwich(query: Diag) -> Array:
+def diagonal_sandwich(query: DiagonalEntries) -> Array:
     """diag(X D Y) = (X ∘ Yᵀ) d for a diagonal D, the inverse of one, or the identity.
 
     This one rule gives the diagonal of any factored form and of its inverse. The
@@ -544,7 +550,7 @@ def diagonal_sandwich(query: Diag) -> Array:
     small factors are ever squared.
     """
     a = query.operator
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     for i, middle in enumerate(a.factors[1:-1], start=1):
         if _diagonal_factor(middle):
             left = reduce(matmul, a.factors[:i])
@@ -565,11 +571,11 @@ def diagonal_sandwich(query: Diag) -> Array:
     where=lambda q: isinstance(q.operator, Product) and not _main_square_product(q),
     proof="Matrix.mul_apply",
 )
-def diagonal_product_entries(query: Diag) -> Array:
+def diagonal_product_entries(query: DiagonalEntries) -> Array:
     """Contract each selected row and column of a product across one shared dimension."""
     a = query.operator
     row, col, count = query.span()
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
     factors = a.factors
@@ -611,14 +617,16 @@ def _column_by_action(a, index, dtype, start):
 
 
 @reduction(
-    Diag, where=lambda a: not shapes.diagonal_expression(a), proof="Matrix.mulVec_single_one"
+    DiagonalEntries,
+    where=lambda a: not shapes.diagonal_expression(a),
+    proof="Matrix.mulVec_single_one",
 )
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
     """A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. Exact,
     with one column of workspace, and costly enough that the planner picks it only when
     nothing structured applies."""
     query = diagonal(a, offset)
-    (n,), dtype = query.result(frozenset())
+    (n,), dtype = query.output_spec(frozenset())
     if not int(n):
         return kernels.zeros((n,), dtype=dtype)
     row, col = max(-offset, 0), max(offset, 0)
@@ -680,7 +688,7 @@ def trace_with_diagonal(a: Product) -> Array:
     i = next(i for i, part in enumerate(a.factors) if _diagonal_factor(part))
     part = a.factors[i]
     remaining = reduce(matmul, (*a.factors[i + 1 :], *a.factors[:i]))
-    dtype = diagonal(a).result(frozenset())[1]
+    dtype = diagonal(a).output_spec(frozenset())[1]
     entries = ask(apply(part, kernels.ones((part.shape[0],), dtype=dtype)))
     return kernels.sum(entries * as_original(ask(diagonal(remaining)), dtype))
 
@@ -711,11 +719,11 @@ def trace_at_narrowest(a: Product) -> Array:
     return ask(trace(reduce(matmul, a.factors[cut:] + a.factors[:cut])))
 
 
-@reduction(Diag, proof="Structax.Closure.diagonal_sparse")
+@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_sparse")
 def diagonal_sparse(a: Sparse, offset: int) -> Array:
     """Sum the stored entries whose column minus row equals the offset."""
     if offset:
-        (length,), dtype = diagonal(a, offset).result(frozenset())
+        (length,), dtype = diagonal(a, offset).output_spec(frozenset())
         if not int(length):
             return kernels.zeros((length,), dtype=dtype)
     rows, cols = a.checked_coordinates()

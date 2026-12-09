@@ -38,16 +38,18 @@ class Builder:
     """A program being built, with instructions shared by structure.
 
     `properties` maps an operator to its inferred properties, defaulting to its
-    declared ones when the builder is used on its own. `check` enables optional
+    declared ones when the builder is used on its own. `verify_residuals` enables optional
     independent residual checks in rule bodies.
     """
 
-    def __init__(self, inputs=(), *, properties=None, default_dtype=None, check: bool = True):
+    def __init__(
+        self, inputs=(), *, properties=None, default_dtype=None, verify_residuals: bool = True
+    ):
         self.inputs = tuple(inputs)
         self.repeats = deepest_repeats(self.inputs)
         self.default_dtype = backend_of().default_dtype if default_dtype is None else default_dtype
         self.properties = properties if properties is not None else lambda a: a.properties
-        self.check = check
+        self.verify_residuals = verify_residuals
         self.body = []
         self.holes = []
         self.verified = []
@@ -174,7 +176,10 @@ class Builder:
         enclosing = max(self.repeats, deepest_repeats(params), key=len)
         params = tuple(replace(v, repeats=(*enclosing, times)) for v in params)
         child = Builder(
-            params, properties=self.properties, default_dtype=self.default_dtype, check=self.check
+            params,
+            properties=self.properties,
+            default_dtype=self.default_dtype,
+            verify_residuals=self.verify_residuals,
         )
         child._outer = self
         with child:
@@ -202,7 +207,7 @@ class Builder:
 
     def descriptions(self, query):
         """The shape and concrete dtype of each component of a query's answer."""
-        description = query.result(self.properties(query.operator))
+        description = query.output_spec(self.properties(query.operator))
         specs = description if isinstance(description[-1], tuple) else (description,)
         return tuple((shape, self.dtype(dtype)) for shape, dtype in specs)
 
@@ -433,7 +438,7 @@ def hold(name: str, value: Value) -> Value:
 
 
 def norm_witness(direction: Value) -> None:
-    """Supply v for a least-squares check to measure ‖A v‖ / ‖v‖ on its original operator."""
+    """Supply v to measure ‖A v‖ / ‖v‖ on the original least-squares operator."""
     current().norm_direction = direction
 
 

@@ -21,7 +21,7 @@ from ._batch_cost import _batch_cost
 if TYPE_CHECKING:
     from .plans import Plan
 
-_inspection: ContextVar["InspectionReport | None"] = ContextVar("structax_inspection", default=None)
+_inspection: ContextVar["PlanRecording | None"] = ContextVar("structax_inspection", default=None)
 
 
 def _promises_html(verified, relied_on) -> str:
@@ -34,7 +34,7 @@ def _promises_html(verified, relied_on) -> str:
 
 
 @dataclass(frozen=True)
-class InspectionCall:
+class RecordedCall:
     """A plan execution and its Python call site, as `filename:line`."""
 
     location: str
@@ -76,14 +76,14 @@ class DuplicateFactorization:
     @property
     def remedy(self) -> str:
         """Ways to share the factorization."""
-        return "Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, serve=...)."
+        return "Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, for_queries=...)."
 
 
-class InspectionReport:
-    """The calls observed by one `stx.inspect()` block, in execution order."""
+class PlanRecording:
+    """The calls observed by one `stx.record_plans()` block, in execution order."""
 
     def __init__(self):
-        self._runs: list[tuple[InspectionCall, tuple[object, ...]]] = []
+        self._runs: list[tuple[RecordedCall, tuple[object, ...]]] = []
         self._inputs = {}
 
     def __repr__(self) -> str:
@@ -91,7 +91,7 @@ class InspectionReport:
         counts = f"{calls} {'call' if calls == 1 else 'calls'}"
         if duplicates:
             counts += f", {duplicates} {'duplicate' if duplicates == 1 else 'duplicates'}"
-        return f"InspectionReport({counts})"
+        return f"PlanRecording({counts})"
 
     def _identity(self, array):
         if array is None:
@@ -121,11 +121,11 @@ class InspectionReport:
                 break
             frame = frame.f_back
         location = f"{frame.f_code.co_filename}:{frame.f_lineno}" if frame else "<unknown>"
-        call = InspectionCall(location, planned, batch_shape)
+        call = RecordedCall(location, planned, batch_shape)
         self._runs.append((call, tuple(self._identity(array) for array in arrays)))
 
     @property
-    def calls(self) -> tuple[InspectionCall, ...]:
+    def calls(self) -> tuple[RecordedCall, ...]:
         """Executions, with their call sites, plans, costs and promise reports."""
         return tuple(call for call, _ in self._runs)
 
@@ -140,7 +140,7 @@ class InspectionReport:
         return tuple(dict.fromkeys(pair for call, _ in self._runs for pair in call.relied_on))
 
     @property
-    def has_form_matrix(self) -> bool:
+    def formed_dense_matrix(self) -> bool:
         """Whether any observed plan uses the `form_matrix` rule."""
         return any(rule.name == "form_matrix" for plan in self.plans for rule in plan.rules_used)
 
@@ -245,14 +245,14 @@ class InspectionReport:
 
 
 @contextmanager
-def inspect() -> Iterator[InspectionReport]:
-    """Record `stx.compute`, `stx.factor` and direct `Plan` executions in an `InspectionReport`.
+def record_plans() -> Iterator[PlanRecording]:
+    """Record `stx.compute`, `stx.factor` and direct `Plan` executions in an `PlanRecording`.
 
     Only the innermost active block records a call. Leaving it resumes the outer
     report, even if the inner block raises. Under `jax.jit`, inspection records the
     first Python trace. A warm call to an already compiled function skips Python.
     """
-    inspection = InspectionReport()
+    inspection = PlanRecording()
     token = _inspection.set(inspection)
     try:
         yield inspection
@@ -261,4 +261,4 @@ def inspect() -> Iterator[InspectionReport]:
         inspection._inputs.clear()
 
 
-__all__ = ["InspectionCall", "InspectionReport", "DuplicateFactorization", "inspect"]
+__all__ = ["RecordedCall", "PlanRecording", "DuplicateFactorization", "record_plans"]

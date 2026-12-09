@@ -8,7 +8,7 @@ from support.arrays import assert_close
 
 import structax as stx
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 
 def blocks():
@@ -24,10 +24,15 @@ def test_batched_queries_and_block_verification():
 
     def queries(matrices):
         a = stx.direct_sum(lambda matrix: stx.dense(matrix, stx.positive_definite), matrices)
-        return (stx.solve(a, rhs), stx.logdet(a), stx.diagonal(a), stx.sample(a, key, count=2))
+        return (
+            stx.solve(a, rhs),
+            stx.logdet(a),
+            stx.diagonal(a),
+            stx.sample(a, key, num_samples=2),
+        )
 
     plan = stx.plan(queries(matrices), limits=LIMITS)
-    results = jax.jit(lambda m: plan(queries(m), return_result=True))(matrices)
+    results = jax.jit(lambda m: plan.results(queries(m)))(matrices)
     assert all(result.ok for result in results)
     assert_close(
         results[0].value,
@@ -45,7 +50,7 @@ def test_batched_queries_and_block_verification():
     assert any(prop == stx.positive_definite for _, prop in plan.verified)
     for block in range(3):
         invalid = matrices.at[block].set(jnp.diag(jnp.array([1.0, -1.0])))
-        answer = plan(queries(invalid), return_result=True)
+        answer = plan.results(queries(invalid))
         for result in (answer[0], answer[1], answer[3]):
             assert result.status == stx.Status.VIOLATED
             assert jnp.isnan(result.value).all()
@@ -100,7 +105,7 @@ def test_rectangular_and_indefinite_blocks():
     a = stx.direct_sum(stx.dense, matrices)
     assert a.shape == (4, 6)
     rhs = jnp.arange(6.0)
-    answer = stx.compute(a @ rhs, limits=LIMITS, return_result=True)
+    answer = stx.results(a @ rhs, limits=LIMITS)
     assert answer.ok
     assert_close(
         answer.value,
@@ -118,9 +123,7 @@ def test_rectangular_and_indefinite_blocks():
         stx.solve(a, jnp.ones(4))
     indefinite = jnp.array([[[1.0, 2.0], [2.0, 1.0]], [[2.0, 3.0], [1.0, -1.0]]])
     a = stx.direct_sum(stx.dense, indefinite)
-    results = stx.compute(
-        (stx.solve(a, jnp.ones(4)), stx.slogdet(a)), limits=LIMITS, return_result=True
-    )
+    results = stx.results((stx.solve(a, jnp.ones(4)), stx.slogdet(a)), limits=LIMITS)
     assert all(result.ok for result in results)
     assert_close(
         results[0].value,
@@ -144,12 +147,11 @@ def test_batched_torch_grad():
     torch = pytest.importorskip("torch")
     matrices = torch.tensor(np.asarray(blocks()), requires_grad=True)
     with stx.use_backend("torch"):
-        answer = stx.compute(
+        answer = stx.results(
             stx.logdet(
                 stx.direct_sum(lambda matrix: stx.dense(matrix, stx.positive_definite), matrices)
             ),
             limits=LIMITS,
-            return_result=True,
         )
     assert answer.ok
     answer.value.backward()

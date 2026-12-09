@@ -28,7 +28,7 @@ def test_tree_root_derivatives(arrays):
         return jax.tree.map(lambda x: x**2 - parameter, state)
 
     def solve(p):
-        return find_root(residual, initial, p, atol=1e-12, return_result=True)
+        return find_root.results(residual, initial, p, atol=1e-12)
 
     p = array(4.0)
     if xp is jnp:
@@ -66,7 +66,7 @@ def test_tree_minimize(arrays, complex_state):
         return (error.conj() * error).real.sum() / 2 + (x["scalar"] - 3 * p) ** 2 / 2
 
     def solve(p):
-        return minimize(objective, initial, p, return_result=True)
+        return minimize.results(objective, initial, p)
 
     p = array(2.0)
     if xp is jnp:
@@ -131,7 +131,7 @@ def test_leading_batch_status_isolation(arrays):
     p = array([[[4.0], [5.0]], [[9.0], [16.0]]])
 
     def solve(p):
-        return find_root(
+        return find_root.results(
             lambda x, p, scale: {"x": scale * x["x"] ** 2 - p},
             initial,
             p,
@@ -139,7 +139,6 @@ def test_leading_batch_status_isolation(arrays):
             ndims=2,
             in_axes=(0, None),
             max_iterations=1,
-            return_result=True,
         )
 
     if xp is jnp:
@@ -167,13 +166,12 @@ def test_leading_batch_status_isolation(arrays):
 def test_leading_batch_minimize(arrays):
     xp, array = arrays
     p = array([[2.0, 3.0], [4.0, 5.0]])
-    result = minimize(
+    result = minimize.results(
         lambda x, p: ((x - p) ** 2).sum(),
         array(np.zeros((2, 2))),
         p,
         ndims=1,
         in_axes=0,
-        return_result=True,
     )
     assert result.ok and result.status.shape == (2,)
     np.testing.assert_allclose(to_host_array(result.value), to_host_array(p))
@@ -191,8 +189,8 @@ def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
         assert x["a"].shape == (1, 2) and x["b"].shape == ()
         return stx.diag(array([2.0, 2.0, 3.0]))
 
-    result = find_root(
-        residual, initial, p, jacobian=jacobian, limits=stx.Limits(form=0), return_result=True
+    result = find_root.results(
+        residual, initial, p, jacobian=jacobian, limits=stx.Limits(max_dense_entries=0)
     )
     assert result.ok
     np.testing.assert_allclose(to_host_array(result.value["a"]), 1.5)
@@ -220,12 +218,11 @@ def test_mixed_complex_tree_realification(arrays):
     initial = {"r": array(0.0), "z": array(0.0) + 0j}
 
     def solve(p):
-        return find_root(
+        return find_root.results(
             lambda x, p: {"r": x["r"] - p, "z": 2 * x["z"] + x["z"].conj() - (3 + 2j) * p},
             initial,
             p,
             holomorphic=False,
-            return_result=True,
         )
 
     p = array(2.0)

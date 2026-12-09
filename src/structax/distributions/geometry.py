@@ -12,6 +12,7 @@ from ..api import factor
 from ..backends import canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
 from ..fields import array_leaves
+from ..functions.matrix_functions import fractional_matrix_power
 from ..limits import Limits
 from ..methods import Lanczos, LanczosFunction
 from ..operators import (
@@ -27,19 +28,18 @@ from ..operators import (
     identity,
     inv,
     kron,
-    power,
 )
 from ..operators.positive_scalars import PositiveScalar
 from ..properties import positive_definite
 from ..queries import (
     Sample,
     apply,
+    dense_entries,
     logdet,
-    matrix,
-    quad,
-    root,
+    quadratic_form,
     sample,
     solve,
+    sqrt_factor,
     trace,
     working_precision,
 )
@@ -70,7 +70,7 @@ def _root_operator(model):
     parts = shapes.root.parts(saved.operator.factorization)
     if parts is not None:
         return parts[0], saved.operator.status
-    answer = model._compute(root(model.operator))
+    answer = model._compute(sqrt_factor(model.operator))
     return dense(answer.value), answer.status
 
 
@@ -81,13 +81,13 @@ def _transform(model, x, event_axis, inverse):
         x, model.operator.shape[0], model.event_axis if event_axis is None else event_axis
     )
     columns, batch = _columns(x, model.operator.shape[0], axis)
-    mean = model.mean(return_result=True)
+    mean = model.mean.results()
     policy = model._method(Sample)
     action_method = None
     if isinstance(policy, (Lanczos, LanczosFunction)):
         status = mean.status
         exponent = 0.5 if model._form == "covariance" else -0.5
-        transform = power(model.operator, exponent if inverse else -exponent)
+        transform = fractional_matrix_power(model.operator, exponent if inverse else -exponent)
         action_method = model._lanczos_method(policy)
     else:
         L, status = _root_operator(model)
@@ -243,7 +243,7 @@ def _geometry_root(model: Gaussian, like):
         return basis, (diagonal,)
     operator = model.operator
     if isinstance(operator, Banded):
-        operator = factor(operator, serve=sample, rules=model._rules, limits=model.limits)
+        operator = factor(operator, for_queries=sample, rules=model._rules, limits=model.limits)
     if isinstance(operator, Factored):
         parts = shapes.root.parts(operator.factorization)
         if parts is not None:
@@ -256,21 +256,21 @@ def _geometry_root(model: Gaussian, like):
         return kron(*bases), sum(parts, ())
     checks = ()
     if isinstance(operator, Kronecker):
-        # Root the product itself when no factorwise PD decomposition is known.
-        formed = model._compute(matrix(operator))
+        # Take the square root of the product itself when no factorwise PD decomposition is known.
+        formed = model._compute(dense_entries(operator))
         operator = dense(formed.value, positive_definite)
         checks = (formed,)
     if isinstance(operator, Dense) and operator.shape[0]:
         operator, status, _ = _hermitian_storage(operator)
         checks += (_result(kernels.real(like), status=status),)
-    answer = model._compute(root(operator))
+    answer = model._compute(sqrt_factor(operator))
     basis = dense(answer.value)
     return (basis if model._form == "covariance" else inv(basis.H)), (*checks, answer)
 
 
 def _geometry_matrix_root(model: Gaussian, like):
     basis, parts = _geometry_root(model, like)
-    answer = model._compute(matrix(basis))
+    answer = model._compute(dense_entries(basis))
     return answer.value, (*parts, answer)
 
 
@@ -343,28 +343,26 @@ def _transport_pairs(model: Gaussian, other, left_like, right_like):
     return [(left, aligned.value)], (*left_parts, *right_parts, aligned)
 
 
-def whiten(model: Gaussian, x, *, event_axis=None, return_result: bool = False) -> Any:
+def whiten(model: Gaussian, x, *, event_axis=None) -> Any:
     answer = _transform(model, x, event_axis, False)
-    return answer if return_result else answer.value
+    return answer
 
 
-def unwhiten(model: Gaussian, z, *, event_axis=None, return_result: bool = False) -> Any:
+def unwhiten(model: Gaussian, z, *, event_axis=None) -> Any:
     answer = _transform(model, z, event_axis, True)
-    return answer if return_result else answer.value
+    return answer
 
 
-def kl_divergence(
-    model: Gaussian, other: Gaussian, *, key=None, return_result: bool = False
-) -> Any:
+def kl_divergence(model: Gaussian, other: Gaussian, *, key=None) -> Any:
     if model.operator.shape != other.operator.shape or model._complex() != other._complex():
         raise ValueError("KL requires equal dimensions and matching real/complex laws")
-    first, second = model.mean(return_result=True), other.mean(return_result=True)
+    first, second = model.mean.results(), other.mean.results()
     first_mean, second_mean = _align_outputs(first.value, second.value)
     difference = second_mean - first_mean
     tr, quadratic, ld1 = model._compute(
         (
             trace(other._precision @ model._covariance),
-            quad(other._precision, difference),
+            quadratic_form(other._precision, difference),
             logdet(model._covariance),
         ),
         key=key,
@@ -383,10 +381,10 @@ def kl_divergence(
             standard_error=error if _unmeasured(error) else scale * error,
         ),
     )
-    return answer if return_result else answer.value
+    return answer
 
 
-def wasserstein2_squared(model: Gaussian, other: Gaussian, *, return_result: bool = False) -> Any:
+def wasserstein2_squared(model: Gaussian, other: Gaussian) -> Any:
     if model.operator.shape != other.operator.shape or model._complex() or other._complex():
         raise ValueError("Wasserstein distance requires real laws with equal event dimensions")
     if model._support is not None or other._support is not None:
@@ -394,9 +392,9 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian, *, return_result: boo
 
     def location(model):
         if model._form != "canonical":
-            return model.mean(return_result=True)
+            return model.mean.results()
         checked, status = model._checked_prior()
-        mean = checked.mean(return_result=True)
+        mean = checked.mean.results()
         return _result(mean.value, mean, status=status)
 
     first, second = location(model), location(other)
@@ -405,13 +403,13 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian, *, return_result: boo
     n = model.operator.shape[0]
     if not n:
         answer = _result(translation, first, second)
-        return answer if return_result else answer.value
-    form = Limits().form_limit(array_leaves((model.operator, other.operator)), dimension=n)
+        return answer
+    form = Limits().dense_entry_limit(array_leaves((model.operator, other.operator)), dimension=n)
 
     def with_joint_default(model):
-        if model.limits.form is not None:
+        if model.limits.max_dense_entries is not None:
             return model
-        return _replace(model, limits=replace(model.limits, form=form))
+        return _replace(model, limits=replace(model.limits, max_dense_entries=form))
 
     pairs, parts = _transport_pairs(
         with_joint_default(model), with_joint_default(other), first.value, second.value
@@ -419,4 +417,4 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian, *, return_result: boo
     residual = _tensor_residual(pairs)
     status = kernels.where(residual < 0, int(Status.UNRESOLVED), int(Status.OK))
     answer = _result(translation + residual, first, second, *parts, status=status)
-    return answer if return_result else answer.value
+    return answer

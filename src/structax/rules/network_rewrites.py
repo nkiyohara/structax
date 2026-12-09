@@ -57,7 +57,7 @@ def _coefficient(g, w):
 
 
 @network_rewrite(
-    statement="The Fourier basis diagonalizes a circulant matrix.",
+    statement="The DFT basis diagonalizes a circulant matrix.",
     proof="Structax.Structured.circulant",
 )
 def circulant_diagonalization(g, i, node):
@@ -535,7 +535,7 @@ def diagonal_wire_fusion(g, i, node):
         LeafNode(
             node.signature,
             LeafKind.DIAGONAL if weight else LeafKind.IDENTITY,
-            ("spider", node.wire_axes[0], weight),
+            ("wire", node.wire_axes[0], weight),
         )
     )
     g.union(i, _scaled(g, leaf, node.coefficient))

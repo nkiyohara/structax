@@ -10,22 +10,22 @@ from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, guard, require
 from ..operators import (
+    DCT,
+    DFT,
+    DST,
     Array,
-    Cosine,
     Diagonal,
-    Fourier,
     Inverse,
     Kronecker,
     Leaf,
     Product,
-    Sine,
-    cosine,
+    dct,
     diag,
+    dst,
     kron,
     same,
-    sine,
 )
-from ..queries import Diag, apply
+from ..queries import DiagonalEntries, apply
 from ..result import Status
 from ..rules import shapes
 from ..rules.core import factorization, reduction
@@ -59,7 +59,7 @@ class BoundaryConvolution(Leaf):
 
     def unitary_basis(self):
         """The fixed cosine or sine basis of the boundary extension."""
-        return kron(*(cosine(n).H if self.boundary == "reflect" else sine(n) for n in self.grid))
+        return kron(*(dct(n).H if self.boundary == "reflect" else dst(n) for n in self.grid))
 
     def spectral_parts(self):
         taps = tuple(map(int, self.kernel.shape))
@@ -111,7 +111,7 @@ class BoundaryConvolution(Leaf):
 @factorization(
     shapes.eigen,
     proof="Structax.Boundary.spectral_form",
-    reference="G. Strang, The Discrete Cosine Transform, SIAM Review 41 (1999), "
+    reference="G. Strang, The Discrete DCT Transform, SIAM Review 41 (1999), "
     "https://doi.org/10.1137/S0036144598336745",
 )
 def boundary_convolution_eigen(a: BoundaryConvolution):
@@ -126,8 +126,8 @@ def _sandwich(a):
     basis, middle, dual = a.factors
     axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
     if not same(basis.H, dual) or not all(
-        isinstance(axis, (Sine, Fourier))
-        or isinstance(axis, Cosine)
+        isinstance(axis, (DST, DFT))
+        or isinstance(axis, DCT)
         and axis.orientation in ("adjoint", "transpose")
         for axis in axes
     ):
@@ -147,9 +147,9 @@ def _squared_axis(x, axis, transform):
     n = int(shape[0])
     x = kernels.reshape(x, shape=(n, prod(shape[1:])))
     total = kernels.sum(x, axis=0)
-    if isinstance(transform, Fourier):
+    if isinstance(transform, DFT):
         result = kernels.broadcast_to(total / n, shape=x.shape)
-    elif isinstance(transform, Sine):
+    elif isinstance(transform, DST):
         padded = kernels.concatenate((kernels.zeros((1, x.shape[1]), dtype=x.dtype, like=x), x))
         cosine_sum = (kernels.fft(padded) + kernels.fft(padded, inverse=True)) * (sqrt(n + 1) / 2)
         result = (total - cosine_sum[1:]) / (n + 1)
@@ -164,7 +164,7 @@ def _squared_axis(x, axis, transform):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _sandwich(a) is not None and not _fourier_sandwich(a),
     proof="Structax.Boundary.diagonal_sandwich",
 )
@@ -175,16 +175,16 @@ def diagonal_boundary_sandwich(a: Product, offset: int):
 
 def _fourier_sandwich(a):
     parts = _sandwich(a)
-    return parts is not None and any(isinstance(axis, Fourier) for axis in parts[0])
+    return parts is not None and any(isinstance(axis, DFT) for axis in parts[0])
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=_fourier_sandwich,
     proof="Structax.SpectralDeriv.diagonal_sandwich",
 )
 def diagonal_transform_sandwich(a: Product, offset: int):
-    """Contract squared moduli of mixed Fourier, sine and cosine tensor modes."""
+    """Contract squared moduli of mixed DFT, sine and cosine tensor modes."""
     return _diagonal_sandwich(a, offset)
 
 

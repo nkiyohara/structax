@@ -76,10 +76,10 @@ def test_unchecked_plans():
     }
     with stx.use_backend("numpy"):
         for name, query in _queries():
-            rules = stx.rules.default_rules
+            rules = stx.default_rules
             if name == "precision_sample":
                 rules = rules.without("root_inverse")  # Exercise the perturb-and-solve rule.
-            plan = stx.plan(query, check=False, rules=rules)
+            plan = stx.plan(query, verify_residuals=False, rules=rules)
             body = list(_instructions(plan._program))
             producers = {out: ins.op for ins in body for out in ins.outputs}
             checks = [producers[ins.inputs[0]] for ins in body if ins.op == "check"]
@@ -185,7 +185,7 @@ def test_registered_lifecycle(backend):
                     assert all(getattr(rebuilt, k) is values for k in dynamic[1:])
 
         op = stx.diag(values)
-        factored = stx.Factored(op, op, array(0), cached_factorizations=((op, op),))
+        factored = stx.operators.Factored(op, op, array(0), cached_factorizations=((op, op),))
         prior = Gaussian.from_covariance(factored)
         rebuilt = _roundtrip(flatten, prior)
         changed = _replace(
@@ -204,7 +204,7 @@ def test_registered_lifecycle(backend):
 def test_nested_vmap_field_edits():
     x = jnp.arange(8, dtype=jnp.float32).reshape(2, 2, 2)
     op = stx.diag(jnp.ones(2))
-    saved = stx.Factored(
+    saved = stx.operators.Factored(
         stx.diag(jnp.zeros(2)), op, jnp.int32(0), cached_factorizations=((op, op),)
     )
     gaussian = Gaussian.from_covariance(saved)
@@ -240,7 +240,8 @@ def test_interop_releases_actions(backend):
         point = Model()
     elif backend == "equinox":
         pytest.importorskip("equinox")
-    space = import_module(f"structax.interop.{backend}").space(point)
+    adapter = import_module(f"structax.interop.{backend}")
+    space = (adapter.pytree_coordinates if backend == "jax" else adapter.module_coordinates)(point)
     rebuilt = _roundtrip(jax.tree.flatten, space)
     leaves, spec = jax.tree.flatten(rebuilt)
     assert any(x is rebuilt.vector for x in leaves)
@@ -283,9 +284,9 @@ def test_custom_pytree_registry():
 
     assert _roundtrip(jax.tree.flatten, _Literal(1)).value == 1
     adapters = {
-        "structax.interop.jax.Space",
-        "structax.interop.flax.Space",
-        "structax.interop.equinox.Space",
+        "structax.interop.jax.PyTreeCoordinates",
+        "structax.interop.flax.ModuleCoordinates",
+        "structax.interop.equinox.ModuleCoordinates",
         "structax.interop.lineax._Action",
         "structax.interop.lineax._PlannedOperator",
     }
@@ -297,7 +298,7 @@ def test_custom_pytree_registry():
 
 @contextmanager
 def _unchecked_subplans():
-    with stx.inspect() as report:
+    with stx.record_plans() as report:
         yield
     assert report.plans
     assert all(
@@ -317,10 +318,10 @@ def test_padded_float32_condition(backend, check):
     eye = np.eye(4, dtype=np.float32)
 
     def condition(design, observed, precision, columns):
-        prior = Gaussian.from_covariance(stx.identity(4, dtype=np.float32), check=check)
+        prior = Gaussian.from_covariance(stx.identity(4, dtype=np.float32), verify_residuals=check)
         post = prior.condition(stx.dense(design), observed, noise_precision=stx.diag(precision))
-        mean = post.mean(return_result=True)
-        cov = stx.compute(post.covariance @ columns, check=check, return_result=True)
+        mean = post.mean.results()
+        cov = stx.results(post.covariance @ columns, verify_residuals=check)
         return mean.value, cov.value, mean.status, cov.status, mean.diagnostics.backward_error
 
     with stx.use_backend(backend), _unchecked_subplans() if not check else nullcontext():
@@ -355,12 +356,14 @@ def test_unchecked_condition_boundaries(backend):
     eye = np.eye(3, dtype=np.float32)
 
     def observe(matrix, mu, y):
-        prior = Gaussian.from_covariance(stx.identity(3, dtype=np.float32), mean=mu, check=False)
+        prior = Gaussian.from_covariance(
+            stx.identity(3, dtype=np.float32), mean=mu, verify_residuals=False
+        )
         h = stx.dense(matrix)
-        masked = prior.condition(h, y, noise_precision=0.0).mean(return_result=True)
-        exact = prior.condition(h, y, rank=1).mean(return_result=True)
+        masked = prior.condition(h, y, noise_precision=0.0).mean.results()
+        exact = prior.condition(h, y, rank=1).mean.results()
         # An inconsistent exact observation is outside the support. This domain
-        # check must survive check=False and is identified in the diagnostics.
+        # check must survive verify_residuals=False and is identified in the diagnostics.
         assert exact.diagnostics.origin == "exact observation consistency"
         return masked, exact
 
@@ -380,8 +383,8 @@ def test_unchecked_condition_boundaries(backend):
 
 def test_unchecked_student_condition():
     with stx.use_backend("numpy"), _unchecked_subplans():
-        student = StudentT.from_scale(5, stx.diag(np.ones(3, np.float32)), check=False)
-        answer = student.condition_on([0], np.array([1], np.float32)).mean(return_result=True)
+        student = StudentT.from_scale(5, stx.diag(np.ones(3, np.float32)), verify_residuals=False)
+        answer = student.condition_on_coordinates([0], np.array([1], np.float32)).mean.results()
         np.testing.assert_array_equal(answer.unwrap(), [0, 0])
         assert np.isnan(answer.diagnostics.backward_error)
 
@@ -399,7 +402,7 @@ def _bound_cases(large, small):
     from structax.structures.boundary import BoundaryConvolution
     from structax.structures.displacement import GKOFactor, cauchy_like
     from structax.structures.hierarchical.operators import _SymmetricNode
-    from structax.structures.lti_state_space import lti_ssm
+    from structax.structures.lti_state_space import lti_state_space
     from structax.structures.sketch import SparseSketch
     from structax.structures.sparse_direct.factor import _SparsePermutation
     from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
@@ -432,9 +435,9 @@ def _bound_cases(large, small):
             op.Permutation(i),
             _SparsePermutation(i, (0,)),
             select,
-            op.Fourier(1),
-            op.Sine(1),
-            op.Cosine(1),
+            op.DFT(1),
+            op.DST(1),
+            op.DCT(1),
             op.SymplecticForm(1),
             BandedQ(one[:0], (1, 1), 0),
             Wavelet(2, "haar", 1),
@@ -493,23 +496,23 @@ def _bound_cases(large, small):
     yield (
         product,
         (
-            stx.hadamard(d, e),
+            stx.multiply(d, e),
             op.Sum((y[0],), (d,)),
             stx.rowwise_kron(m, n),
             tensor_ops.cp_unfold((m, n)),
             cauchy,
             GKOFactor(cauchy, i, x, x, x),
-            lti_ssm(op.Identity(1), x, y, length=1),
+            lti_state_space(op.Identity(1), x, y, length=1),
             semi.BlockSemiseparable(one[None], bank, n[None], z[:, None, None]),
         ),
     )
     if large == 1e20:
         # The geometric factor can itself overflow before both channel scales cancel it.
-        yield 3 * product**2, (lti_ssm(d, y, y, length=3),)
+        yield 3 * product**2, (lti_state_space(d, y, y, length=3),)
     # In the three-factor case, the first two factors can overflow before the third.
     middle = np.float32(1e10)
     factors = (d, op.Diagonal(z + middle), e)
-    yield 2 * product * float(middle), (lti_ssm(op.Diagonal(z + middle), x, y, length=2),)
+    yield 2 * product * float(middle), (lti_state_space(op.Diagonal(z + middle), x, y, length=2),)
     yield (
         product * float(middle),
         (
@@ -704,13 +707,13 @@ def _method_queries(rtol, atol, iterations):
         stx.FlexibleCG,
         stx.Chebyshev,
         stx.LSMR,
-        stx.Approx,
+        stx.Auto,
     ):
         method = cls(rtol=rtol, atol=atol, max_iterations=iterations, preconditioner=None)
-        # Approx may choose a direct solve unless the operator is matrix-free.
+        # Auto may choose a direct solve unless the operator is matrix-free.
         coefficient = (
             stx.linear(lambda x: x, (4, 4), b.dtype, adjoint=lambda x: x)
-            if cls is stx.Approx
+            if cls is stx.Auto
             else dense
         )
         rhs = np.stack((b, 2 * b), axis=1) if cls in (stx.BlockCG, stx.BlockGMRES) else b
@@ -725,7 +728,7 @@ def _method_queries(rtol, atol, iterations):
         )
     for cls in (methods.ArnoldiFunction, methods.LanczosFunction, methods.TaylorExp):
         options = {} if cls is methods.TaylorExp else {"steps": 1}
-        yield cls, stx.apply(stx.exp(dense), b, method=cls(rtol=rtol, **options))
+        yield cls, stx.apply(stx.expm(dense), b, method=cls(rtol=rtol, **options))
     blocks = block_tridiagonal(b[:, None, None], b[:3, None, None] * 0.1)
     yield CyclicReduction, stx.solve(blocks, b, method=CyclicReduction(rtol=rtol, atol=atol))
     band = stx.banded((b[:2],), (0,))
@@ -739,8 +742,8 @@ def test_method_controls():
             covered = set()
             for cls, q in _method_queries(rtol, atol, count):
                 covered.add(cls)
-                limits = stx.Limits(form=0) if cls is stx.Approx else stx.Limits()
-                p = stx.plan(q, limits=limits, check=cls is CyclicReduction)
+                limits = stx.Limits(max_dense_entries=0) if cls is stx.Auto else stx.Limits()
+                p = stx.plan(q, limits=limits, verify_residuals=cls is CyclicReduction)
                 body = list(_instructions(p._program))
                 attrs = [dict(ins.static) for ins in body]
                 constants = [dict(ins.static)["value"] for ins in body if ins.op == "constant"]

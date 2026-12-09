@@ -32,7 +32,6 @@ from .expressions import (
     Inverse,
     Kronecker,
     MappedDirectSum,
-    MatrixFunction,
     NullSpace,
     Product,
     Pseudoinverse,
@@ -56,19 +55,19 @@ from .helpers import (
     static_size,
 )
 from .leaves import (
+    DCT,
+    DFT,
+    DST,
     Banded,
     Circulant,
-    Cosine,
     Dense,
     Diagonal,
-    Fourier,
     Identity,
     Linear,
     Orthonormal,
     Permutation,
     ReflectiveTridiagonal,
     Selection,
-    Sine,
     Sparse,
     SymplecticForm,
     Toeplitz,
@@ -175,7 +174,7 @@ def permutation_from_bijection(indices: Array) -> Permutation:
     return Permutation(indices, properties=frozenset({_bijective_indices}))
 
 
-def select(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
+def selection(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
     """The selection `x ↦ x[indices]` of entries of a vector of length `n`.
 
     For k indices this is a k × n operator, and `select(i, n).H @ y` adds y back
@@ -311,23 +310,24 @@ def _product_on_support(factors):
     return Product(factors)
 
 
-def product(*factors: Operator) -> Operator:
-    """The matrix product of the factors, in order. ``a @ b`` is ``product(a, b)``.
+def multi_dot(operators: Sequence[Operator]) -> Operator:
+    """The matrix product of the factors, in order. ``a @ b`` is ``multi_dot((a, b))``.
 
     Raises:
         ValueError: If adjacent factors have incompatible shapes.
     """
+    factors = tuple(operators)
     if not factors:
-        raise ValueError("product needs at least one factor")
+        raise ValueError("multi_dot needs at least one factor")
     if not all(isinstance(factor, Operator) for factor in factors):
-        raise TypeError("product needs operator factors")
+        raise TypeError("multi_dot needs operator factors")
     for left, right in pairwise(factors):
         if int(left.shape[1]) != int(right.shape[0]):
             raise ValueError(f"incompatible product {left.shape} and {right.shape}")
     factors = tuple(part for factor in factors for part in _factors(factor))
     if len(factors) == 1:
         return factors[0]
-    if not any(isinstance(part, (Identity, Orthonormal, Fourier, Sine)) for part in factors):
+    if not any(isinstance(part, (Identity, Orthonormal, DFT, DST)) for part in factors):
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
@@ -354,7 +354,7 @@ def product(*factors: Operator) -> Operator:
             if _same_dtype(promote_dtypes(retained_dtype, rest_dtype), dtype):
                 continue
         retained_dtype = promote_dtypes(retained_dtype, part.dtype)
-        if remaining and isinstance(part, (Orthonormal, Fourier, Sine)):
+        if remaining and isinstance(part, (Orthonormal, DFT, DST)):
             preceding = remaining[-1]
             if same(preceding, part.H) and (
                 _square(part) or part.orientation in ("plain", "conjugate")
@@ -455,7 +455,7 @@ def block_diag(*blocks: Operator) -> Operator:
     return parts[0] if len(parts) == 1 else BlockDiagonal(parts)
 
 
-def hadamard(a: Operator, b: Operator) -> Operator:
+def multiply(a: Operator, b: Operator) -> Operator:
     """The entrywise (Hadamard) product A ∘ B of two operators of one shape."""
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
@@ -469,7 +469,7 @@ def hadamard(a: Operator, b: Operator) -> Operator:
         and len(a.factors) == len(b.factors)
         and all(_aligned(x.shape, y.shape) for x, y in zip(a.factors, b.factors))
     ):
-        result = kron(*(hadamard(x, y) for x, y in zip(a.factors, b.factors)))
+        result = kron(*(multiply(x, y) for x, y in zip(a.factors, b.factors)))
         kept = (
             a.properties
             & b.properties
@@ -482,7 +482,7 @@ def hadamard(a: Operator, b: Operator) -> Operator:
         and len(a.blocks) == len(b.blocks)
         and all(_aligned(x.shape, y.shape) for x, y in zip(a.blocks, b.blocks))
     ):
-        result = block_diag(*(hadamard(x, y) for x, y in zip(a.blocks, b.blocks)))
+        result = block_diag(*(multiply(x, y) for x, y in zip(a.blocks, b.blocks)))
         kept = (
             a.properties
             & b.properties
@@ -558,10 +558,10 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
     reversal = permutation(kernels.flip(kernels.arange(column, n=n)))
     result = toeplitz(kernels.flip(column), row=row, n=size)
     if n < size:
-        result = select(kernels.arange(column, n=n), size) @ result
+        result = selection(kernels.arange(column, n=n), size) @ result
     result = reversal @ result
     if width < size:
-        result = result @ select(kernels.arange(row, n=width), size).T
+        result = result @ selection(kernels.arange(row, n=width), size).T
     return assume(result, *properties)
 
 
@@ -623,18 +623,18 @@ def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property
     return assume(Banded(bands, offsets), *properties)
 
 
-def fourier(n: int) -> Operator:
-    """The unitary discrete Fourier transform on 𝔽ⁿ."""
+def dft(n: int) -> Operator:
+    """The unitary discrete DFT transform on 𝔽ⁿ."""
     if index(n) <= 0:
-        raise ValueError("a Fourier transform needs positive order")
-    return Fourier(n)
+        raise ValueError("a DFT transform needs positive order")
+    return DFT(n)
 
 
-def sine(n: int) -> Operator:
+def dst(n: int) -> Operator:
     """The orthogonal discrete sine transform (DST-I) on ℝⁿ."""
     if index(n) <= 0:
         raise ValueError("a sine transform needs positive order")
-    return Sine(n)
+    return DST(n)
 
 
 def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
@@ -661,46 +661,6 @@ def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
     return MappedDirectSum(map_leaves(operand, batched), count)
 
 
-def sqrt(a: Operator) -> Operator:
-    """The principal square root of a square operator with nonnegative real eigenvalues.
-
-    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
-    admissible Schur route.
-    """
-    return MatrixFunction("sqrt")(a)
-
-
-def exp(a: Operator) -> Operator:
-    """The exponential of a square operator.
-
-    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
-    admissible Schur route.
-    """
-    return MatrixFunction("exp")(a)
-
-
-def log(a: Operator) -> Operator:
-    """The principal logarithm of a square operator with positive real eigenvalues.
-
-    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
-    admissible Schur route.
-    """
-    return MatrixFunction("log")(a)
-
-
-def power(a: Operator, p: float) -> Operator:
-    """`aᵖ` for a square operator.
-
-    Any integer `p` is allowed, excluding zero eigenvalues when `p < 0`. A
-    non-integer `p` needs nonnegative real eigenvalues, and positive real eigenvalues
-    when `p < 0`.
-
-    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
-    admissible Schur route.
-    """
-    return MatrixFunction("power", p)(a)
-
-
 def inv(a: Operator) -> Operator:
     """The inverse, as a map. Nothing is computed until a query asks.
 
@@ -718,14 +678,14 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.properties or isinstance(a, (Permutation, Orthonormal, Fourier, Sine)):
+    elif unitary in a.properties or isinstance(a, (Permutation, Orthonormal, DFT, DST)):
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
     elif isinstance(a, BlockDiagonal) and all(map(_square, a.blocks)):
         result = block_diag(*(inv(part) for part in a.blocks))
     elif isinstance(a, Product) and all(map(_square, a.factors)):
-        result = product(*(inv(factor) for factor in reversed(a.factors)))
+        result = multi_dot((inv(factor) for factor in reversed(a.factors)))
     elif isinstance(a, MappedDirectSum) and not a.properties:
         operand = a.block
         return replace(
@@ -782,7 +742,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             return a.T
         if min(map(int, a.shape)) == 0:
             return Zero(a.shape[::-1], a.dtype)
-        if isinstance(a, (Identity, Orthonormal, Permutation, Fourier, Sine)):
+        if isinstance(a, (Identity, Orthonormal, Permutation, DFT, DST)):
             if rtol is None or rtol < 1:
                 return a.H
             return Zero(a.shape[::-1], _inexact_kind(a.dtype))
@@ -819,7 +779,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
-        if isinstance(a, (Identity, Permutation, Fourier, Sine)) and rank in (None, n):
+        if isinstance(a, (Identity, Permutation, DFT, DST)) and rank in (None, n):
             return (
                 identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
             )
@@ -865,7 +825,7 @@ def low_rank(u: Array | Operator, v: Array | Operator | None = None) -> Operator
     return left @ right.H
 
 
-def cosine(n: int) -> Cosine:
+def dct(n: int) -> DCT:
     """The orthogonal DCT-II on ℝⁿ, with rows ordered from constant to highest frequency.
 
     It diagonalizes `reflective_tridiagonal`, the stencil with Neumann boundaries.
@@ -873,7 +833,7 @@ def cosine(n: int) -> Cosine:
     n = index(n)
     if n < 1:
         raise ValueError("a cosine transform needs positive order")
-    return Cosine(n)
+    return DCT(n)
 
 
 def reflective_tridiagonal(

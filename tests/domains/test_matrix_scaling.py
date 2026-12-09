@@ -49,7 +49,7 @@ def test_known_plan_and_transport_cost(backend, kind):
                 return entries[i[:, None], j]
 
             opts = dict(log_kernel=log_block, parameters=(L,), tile_size=2)
-        ans = matrix_scaling(**opts, row_sums=r, col_sums=c, rtol=1e-12, return_result=True)
+        ans = matrix_scaling.results(**opts, row_sums=r, col_sums=c, rtol=1e-12)
         assert ans.status == stx.Status.OK
         sol = ans.value
         assert sol.log_v[0] == 0
@@ -81,13 +81,11 @@ def test_matrix_free_actions_and_iteration_budget():
                 return self.matrix @ x
 
         kernel = stx.linear(Actions(P), P.shape, P.dtype, adjoint=Actions(P.T))
-        ans = matrix_scaling(R, C, kernel=kernel, max_iterations=0, return_result=True)
+        ans = matrix_scaling.results(R, C, kernel=kernel, max_iterations=0)
         assert ans.ok and ans.value.iterations == 0
         assert isinstance(ans.value.operator, stx.operators.Product)
         np.testing.assert_allclose(ans.value.apply(np.ones(3)), R)
-        ans = matrix_scaling(
-            R[::-1], C, kernel=kernel, max_iterations=1, rtol=1e-14, return_result=True
-        )
+        ans = matrix_scaling.results(R[::-1], C, kernel=kernel, max_iterations=1, rtol=1e-14)
         assert ans.status == stx.Status.NOT_CONVERGED
         assert ans.value.iterations == 1 and ans.value.row_residual > 1e-14
         assert np.isnan(ans.value.log_u).all()
@@ -97,11 +95,10 @@ def test_matrix_free_actions_and_iteration_budget():
 def test_invalid_marginals(backend):
     with arrays(backend) as (_, array):
         for rows in ([0.0, 1.0], [1.5, -0.5], [1.0, 1.0], [np.nan, 1.0]):
-            ans = matrix_scaling(
+            ans = matrix_scaling.results(
                 row_sums=array(rows),
                 col_sums=array(C),
                 log_kernel=array(np.log(P)),
-                return_result=True,
             )
             assert ans.status == stx.Status.VIOLATED
             assert ans.value.iterations == 0
@@ -111,9 +108,7 @@ def test_invalid_marginals(backend):
 
 def test_integer_masses_and_single_column():
     with arrays("numpy"):
-        ans = matrix_scaling(
-            row_sums=[1, 3], col_sums=[4], log_kernel=[[0], [0]], return_result=True
-        )
+        ans = matrix_scaling.results(row_sums=[1, 3], col_sums=[4], log_kernel=[[0], [0]])
         assert ans.ok
         np.testing.assert_allclose(ans.value.u, [1, 3])
         assert ans.value.v[0] == 1
@@ -128,7 +123,7 @@ def _kernel(kind, t, xp, array):
     if kind == "blocks":
         return dict(log_kernel=_log_block, parameters=(t,), tile_size=2)
     if kind == "tiled":
-        op = stx.tiled_kernel(
+        op = stx.structures.tiled_kernel(
             lambda i, j, a: xp.exp(a * (i[:, None] - j) ** 2), grid, parameters=(t,), tile_size=2
         )
     elif kind == "kron":
@@ -206,11 +201,10 @@ def test_jit_vmap_result_and_one_column_derivative():
     with arrays("jax") as (_, array):
 
         def evaluate(r):
-            return matrix_scaling(
+            return matrix_scaling.results(
                 row_sums=r,
                 col_sums=r.sum(keepdims=True),
                 log_kernel=array([[0.1], [0.3]]),
-                return_result=True,
             )
 
         rows = array([[0.2, 0.8], [0.3, 0.2]])
@@ -264,7 +258,7 @@ def test_cold_kernel_crossing_and_gmres_derivative():
         rows, cols = array([0.62, 0.38]), array([0.4, 0.6])
 
         def evaluate(scale):
-            return matrix_scaling(
+            return matrix_scaling.results(
                 row_sums=rows,
                 col_sums=cols,
                 log_kernel=-scale * cost / 1e-3,
@@ -272,7 +266,6 @@ def test_cold_kernel_crossing_and_gmres_derivative():
                 max_iterations=4000,
                 derivative_method=stx.GMRES(preconditioner=None, restart=3),
                 derivative_rtol=1e-12,
-                return_result=True,
             )
 
         result = jax.jit(evaluate)(array(1.0))
@@ -308,8 +301,8 @@ def test_positive_structured_actions(kind):
             op = stx.sparse(matrix.ravel(), i.ravel(), j.ravel(), matrix.shape)
         u, v = np.array([1.3, 1.5, 0.4]), np.array([1.0, 0.3, 2.2])
         expected = u[:, None] * matrix * v
-        sol = matrix_scaling(
-            expected.sum(axis=1), expected.sum(axis=0), kernel=op, rtol=1e-12, return_result=True
+        sol = matrix_scaling.results(
+            expected.sum(axis=1), expected.sum(axis=0), kernel=op, rtol=1e-12
         ).unwrap()
         np.testing.assert_allclose(sol.u, u, atol=1e-10)
         np.testing.assert_allclose(sol.v, v, atol=1e-10)
@@ -327,13 +320,12 @@ def test_numpy_explicit_derivatives(logarithmic):
 
         def at(t):
             kernel = K * np.exp(t * dK) if logarithmic else K + t * dK
-            return matrix_scaling(
+            return matrix_scaling.results(
                 R + t * dr,
                 C + t * dc,
                 kernel=stx.dense(kernel),
                 rtol=1e-14,
                 derivative_rtol=1e-13,
-                return_result=True,
             ).unwrap()
 
         h = 1e-5
@@ -355,12 +347,11 @@ def test_operator_rescales_before_applying_near_overflow():
         expected = entries * np.array([0.2, 0.4])[:, None]
         kernel = stx.dense(entries * 1e308)
         with np.errstate(over="raise"):
-            sol = matrix_scaling(
+            sol = matrix_scaling.results(
                 expected.sum(axis=1),
                 expected.sum(axis=0),
                 kernel=kernel,
                 rtol=1e-12,
-                return_result=True,
             ).unwrap()
             np.testing.assert_allclose(sol.apply(np.ones(3)), expected.sum(axis=1), atol=2e-12)
 
@@ -368,9 +359,7 @@ def test_operator_rescales_before_applying_near_overflow():
 def test_signed_structured_kernel_with_positive_marginals():
     with arrays("numpy"):
         kernel = stx.low_rank(np.array([[2.0, 0.0], [-0.5, 2.0]]))
-        result = matrix_scaling(
-            np.array([3.0, 3.25]), np.array([3.0, 3.25]), kernel=kernel, return_result=True
-        )
+        result = matrix_scaling.results(np.array([3.0, 3.25]), np.array([3.0, 3.25]), kernel=kernel)
         assert result.status == stx.Status.VIOLATED
 
 
@@ -378,9 +367,7 @@ def test_float32_default_and_direct_marginal_sensitivities():
     with arrays("numpy"):
         rows, cols = R.astype(np.float32), C.astype(np.float32)
         kernel = stx.dense(np.array([[0.4, 0.9, 0.3], [0.2, 0.1, 0.5]], dtype=np.float32))
-        sol = matrix_scaling(
-            rows, cols, kernel=kernel, derivative_method="direct", return_result=True
-        ).unwrap()
+        sol = matrix_scaling.results(rows, cols, kernel=kernel, derivative_method="direct").unwrap()
         dr = np.array([0.3, -0.3], dtype=np.float32)
         dc = np.zeros_like(cols)
         df, dg = sol.potential_jvp(dr, dc)
@@ -393,7 +380,7 @@ def test_float32_default_and_direct_marginal_sensitivities():
             sol.potential_jvp(dr, dc)
 
 
-@pytest.mark.parametrize("options", [{"rules": stx.Rules(())}, {"limits": stx.Limits(flops=0)}])
+@pytest.mark.parametrize("options", [{"rules": stx.Rules(())}, {"limits": stx.Limits(max_flops=0)}])
 def test_scaling_uses_caller_planning_options(options):
     with arrays("numpy"), pytest.raises(stx.PlanningError):
         matrix_scaling(R, C, kernel=stx.dense(P), **options)
@@ -403,10 +390,9 @@ def test_scaling_uses_caller_planning_options(options):
 def test_scaling_preserves_failed_kernel_status(code):
     with stx.use_backend("numpy"):
         k = stx.dense(np.ones((2, 2)))
-        result = matrix_scaling(
-            kernel=stx.Factored(k, k, np.int32(code)),
+        result = matrix_scaling.results(
+            kernel=stx.operators.Factored(k, k, np.int32(code)),
             row_sums=np.ones(2),
             col_sums=np.ones(2),
-            return_result=True,
         )
         assert result.status == code

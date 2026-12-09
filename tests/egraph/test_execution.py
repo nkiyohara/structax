@@ -43,7 +43,7 @@ def rhs_slot(g, sig):
 
 def plan(g, roots, form):
     saturate(g, stx.default_rules.network_rewrites)
-    return extract(g, roots, Limits(form=form))
+    return extract(g, roots, Limits(max_dense_entries=form))
 
 
 @pytest.fixture(scope="module")
@@ -157,7 +157,7 @@ def test_weighted_wires_reduction_trace_and_order():
     copy = add_network(g, TensorNetwork.from_wire(Axis(3), outputs=2, inputs=1))
     roots = goals(g, net, "contract") + goals(g, copy, "contract")
     with stx.use_backend("numpy"):
-        run = make_runner(g, roots, Limits(form=27))
+        run = make_runner(g, roots, Limits(max_dense_entries=27))
         x, delta = run()
         assert_ok_value(x, np.einsum("iji,j->j", a, w.conj()), rtol=2e-5, atol=2e-5)
         i, j, k = np.indices((3, 3, 3))
@@ -230,7 +230,12 @@ def test_absorbed_tucker_modes():
     b = add_network(g, einsum("ab,ia,jb->ij|", core, u, v))
     roots = goals(g, op, "solve", rhs=b)
     p = plan(g, roots, n * r)
-    assert extract(g, roots, Limits(form=n * r), check=False).strategies[p.roots[0]] == "tucker"
+    assert (
+        extract(g, roots, Limits(max_dense_entries=n * r), verify_residuals=False).strategies[
+            p.roots[0]
+        ]
+        == "tucker"
+    )
     with stx.use_backend("numpy"):
         (x,) = execute(p, g.storage)
     assert_ok_value(x, (u @ core @ v.T) / (ds[0][:, None] * ds[1]), rtol=2e-5, atol=2e-5)
@@ -329,8 +334,10 @@ def test_checked_status_and_optional_residual(monkeypatch):
     p = plan(g, roots, 4)
     with stx.use_backend("numpy"):
 
-        def solve(m, y, check=True):
-            return execute(p, {"a": np.array(m), "y": np.array(y)}, verify_residuals=check)
+        def solve(m, y, verify_residuals=True):
+            return execute(
+                p, {"a": np.array(m), "y": np.array(y)}, verify_residuals=verify_residuals
+            )
 
         y = np.array([1e300, -1e300])
         x, _ = solve(np.eye(2), y)
@@ -360,7 +367,7 @@ def test_explicit_decompositions(form):
     roots = goals(g, decomposed, "solve", "logdet", rhs=rhs_slot(g, sig))
     a = np.array([[4.0, 0.3, 1.0], [0.3, 2.0, -0.5], [1.0, -0.5, 3.0]])
     y = np.array([2.0, 3.0, -2.0])
-    p = extract(g, roots, Limits(form=9))
+    p = extract(g, roots, Limits(max_dense_entries=9))
     assert form in p.strategies.values()
     with stx.use_backend("numpy"):
         x, ld = execute(p, {"a": a, "y": y})
@@ -388,7 +395,7 @@ def test_functions_on_defective_blocks(name, p):
         "power": lambda x: linalg.fractional_matrix_power(x, p),
     }[name]
     with stx.use_backend("numpy"):
-        (x,) = execute(extract(g, roots, Limits(form=16)), {"a": m})
+        (x,) = execute(extract(g, roots, Limits(max_dense_entries=16)), {"a": m})
     assert_ok_value(x, linalg.block_diag(m, fn(m)), rtol=2e-5, atol=2e-5)
 
 
@@ -488,7 +495,7 @@ def test_power_semisimple_zero_and_function_domain():
     g = EGraph()
     a = g.add(LeafNode(sig, "dense", "a"))
     f = g.add(FunctionNode(sig, "power", a, (0.25,)))
-    p = extract(g, f, Limits(form=4))
+    p = extract(g, f, Limits(max_dense_entries=4))
     with stx.use_backend("numpy"):
         (x,) = execute(p, {"a": np.array([[16.0, 2.0], [0.0, 0.0]])})
         assert_ok_value(x, [[2.0, 0.25], [0.0, 0.0]], rtol=2e-5, atol=2e-5)
@@ -534,7 +541,7 @@ def test_permuted_kronecker_components():
 def test_direct_egraph_cancellation_preserves_factor_status(check):
     with stx.use_backend("numpy"):
         d = stx.diag(np.array([2.0, 3.0]))
-        op = TensorNetwork.from_array(stx.Factored(d, d, np.int32(stx.Status.VIOLATED)))
+        op = TensorNetwork.from_array(stx.operators.Factored(d, d, np.int32(stx.Status.VIOLATED)))
         graph = EGraph()
         source = add_network(graph, op)
         zero = graph.add(SumNode(op.signature, ((1, source), (-1, source))))

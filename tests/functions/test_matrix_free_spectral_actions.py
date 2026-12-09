@@ -14,10 +14,10 @@ import structax as stx
 from structax import (
     Arnoldi,
     TaylorExp,
-    chebyshev_poly,
-    chebyshev_polys,
-    cosine,
-    det_poly,
+    chebyshev_action,
+    chebyshev_actions,
+    dct,
+    det_polynomial,
     eigenpairs,
     krylov_projection,
     phi_action,
@@ -25,9 +25,9 @@ from structax import (
     shifted_solves,
 )
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 
 
 @pytest.fixture(autouse=True)
@@ -36,8 +36,8 @@ def jax_cpu_device():
         yield
 
 
-def compute(query, *, limits=NO_FORM, rules=stx.rules.default_rules):
-    return stx.compute(query, rules=rules, limits=limits, return_result=True)
+def compute(query, *, limits=NO_FORM, rules=stx.default_rules):
+    return stx.results(query, rules=rules, limits=limits)
 
 
 def test_shifted_solves_share_actions_and_keep_independent_budgets():
@@ -58,9 +58,7 @@ def test_shifted_solves_share_actions_and_keep_independent_budgets():
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" in plan.explain()
     assert sum(step.op == "shifted_lanczos" for step in plan._program.body) == 1
-    solved, failed, quick = jax.jit(lambda a, b: plan(questions(a, b), return_result=True))(
-        entries, b
-    )
+    solved, failed, quick = jax.jit(lambda a, b: plan.results(questions(a, b)))(entries, b)
     np.testing.assert_allclose(solved.unwrap(), 1 / (entries + 0.5), rtol=1e-12)
     assert failed.status == stx.Status.NOT_CONVERGED and np.isnan(failed.value).all()
     assert quick.ok and quick.diagnostics.iterations < solved.diagnostics.iterations
@@ -75,7 +73,7 @@ def test_shifted_incompatible_method_uses_independent_solve():
     queries = shifted_solves(a, b, (0.5, 2.0), method=(cg, preconditioned))
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" not in plan.explain()
-    for result, shift in zip(plan(queries, return_result=True), (0.5, 2.0), strict=True):
+    for result, shift in zip(plan.results(queries), (0.5, 2.0), strict=True):
         np.testing.assert_allclose(result.unwrap(), 1 / (np.arange(1.0, 4.0) + shift))
 
 
@@ -180,7 +178,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     coefficients = ((2.0,), (2.0, -0.5), (1.0, -2.0, 0.3, 0.0, 0.5))
 
     def family(a, b):
-        return chebyshev_polys(stx.dense(a), b, coefficients, interval=(1, 3))
+        return chebyshev_actions(stx.dense(a), b, coefficients, interval=(1, 3))
 
     queries = family(matrix, b)
     plan = stx.plan(queries, limits=NO_FORM)
@@ -190,7 +188,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     assert sum(step.op == "matmul" for step in stream.inputs[0].body) == 1
     scaled = np.asarray(matrix) - 2 * np.eye(2)
     nodes, v = np.linalg.eigh(scaled)
-    for ans, row in zip(plan(queries, return_result=True), coefficients, strict=True):
+    for ans, row in zip(plan.results(queries), coefficients, strict=True):
         reference = v @ (np.polynomial.chebyshev.chebval(nodes, row) * (v.T @ b))
         np.testing.assert_allclose(ans.unwrap(), reference, atol=1e-13)
 
@@ -212,7 +210,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     _, tangent = jax.jvp(lambda b: planned(matrix, b), (b,), (jnp.ones_like(b),))
     np.testing.assert_allclose(tangent, jax.grad(exact, 1)(matrix, b).sum(), atol=2e-13)
     np.testing.assert_allclose(
-        compute(chebyshev_poly(stx.dense(matrix), b, (3.0,), interval=(1, 3))).unwrap(),
+        compute(chebyshev_action(stx.dense(matrix), b, (3.0,), interval=(1, 3))).unwrap(),
         3 * b,
     )
 
@@ -228,9 +226,9 @@ def test_nonnormal_exponential_action_multiple_rhs(complex_case):
     a = stx.linear(lambda v, m: m @ v, matrix.shape, entries.dtype, inputs=(entries,))
     for t in (0, 0.7):
         method = TaylorExp(rtol=1e-12, scale=3, max_terms=32)
-        values = compute(stx.apply(stx.exp(t * a), b, method=method)).unwrap()
+        values = compute(stx.apply(stx.expm(t * a), b, method=method)).unwrap()
         np.testing.assert_allclose(values, scipy.linalg.expm(t * matrix) @ b, rtol=1e-11)
-    answer = compute(stx.apply(stx.exp(a), b, method=TaylorExp(max_terms=1, rtol=1e-13)))
+    answer = compute(stx.apply(stx.expm(a), b, method=TaylorExp(max_terms=1, rtol=1e-13)))
     assert np.all(answer.status == stx.Status.NOT_CONVERGED) and np.isnan(answer.value).all()
 
 
@@ -258,7 +256,7 @@ def test_cosine_basis_normalization_and_adjoint(n):
     c = np.sqrt(2 / n) * np.cos(modes * (np.arange(n) + 0.5) * np.pi / n)
     c[0] /= np.sqrt(2)
     x = np.arange(n * 2).reshape(n, 2) * (1 + 2j)
-    basis = cosine(n)
+    basis = dct(n)
     np.testing.assert_allclose(structured(stx.apply(basis, x)).unwrap(), c @ x, atol=1e-13)
     np.testing.assert_allclose(structured(stx.apply(basis.H, x)).unwrap(), c.T @ x, atol=1e-13)
 
@@ -310,24 +308,24 @@ def test_det_poly_thin_repeated_spectrum_and_structured_direct_sums():
     v = np.array([[1.0, 0], [0, 1], [0, 0], [0, 0], [0, 0]])
     basis = stx.dense(v)
     gram = basis @ basis.H
-    np.testing.assert_array_equal(structured(det_poly(gram, 0)).unwrap(), [1.0])
-    small = stx.Limits(form=4)
+    np.testing.assert_array_equal(structured(det_polynomial(gram, 0)).unwrap(), [1.0])
+    small = stx.Limits(max_dense_entries=4)
     np.testing.assert_allclose(
-        structured(det_poly(gram, 7), limits=small).unwrap(), _minors(v @ v.T, 7)
+        structured(det_polynomial(gram, 7), limits=small).unwrap(), _minors(v @ v.T, 7)
     )
     entries = np.array([[2.0, 3.0], [5.0, 7.0]])
     stack = stx.direct_sum(stx.diag, entries)
     combined = stx.block_diag(gram, stack)
     dense = scipy.linalg.block_diag(v @ v.T, np.diag(entries.ravel()))
     np.testing.assert_allclose(
-        structured(det_poly(combined, 5), limits=small).unwrap(), _minors(dense, 5)
+        structured(det_polynomial(combined, 5), limits=small).unwrap(), _minors(dense, 5)
     )
 
 
 def test_det_poly_with_a_real_schur_pair():
     matrix = np.array([[0.0, -2, 1], [1, 0, 5], [0, 0, 3]])
     a = stx.dense(matrix).T
-    answer = structured(det_poly(a, 5), limits=stx.Limits(form=9))
+    answer = structured(det_polynomial(a, 5), limits=stx.Limits(max_dense_entries=9))
     np.testing.assert_allclose(answer.unwrap(), _minors(matrix, 5), atol=1e-13)
 
 

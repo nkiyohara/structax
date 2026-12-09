@@ -84,7 +84,9 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
             for v in graph.inputs
         )
         graph = bind_graph_inputs(graph, elevated)
-    builder = Builder(graph.inputs, default_dtype=graph.default_dtype, check=graph.check)
+    builder = Builder(
+        graph.inputs, default_dtype=graph.default_dtype, verify_residuals=graph.verify_residuals
+    )
     with builder:
         assembled = Fragments(builder, graph, choice).finish()
     if graph.limits.working_dtype is not None:
@@ -130,7 +132,7 @@ def precision_boundary(assembled):
         original,
         properties=lambda op: infer(op, graph.rules),
         default_dtype=by_name(graph.structure.backend).default_dtype,
-        check=graph.check,
+        verify_residuals=graph.verify_residuals,
     )
     queries = tuple(query_leaves(bind_inputs(graph.structure, original)))
     with builder:
@@ -250,8 +252,8 @@ def working_results(assembled, output):
 
 
 def exceeds_work_limits(limits, work):
-    return (limits.flops is not None and work.flops > limits.flops) or (
-        limits.memory is not None and work.memory > limits.memory
+    return (limits.max_flops is not None and work.flops > limits.max_flops) or (
+        limits.max_memory_entries is not None and work.memory > limits.max_memory_entries
     )
 
 
@@ -267,17 +269,22 @@ class LimitExceeded(PlanningError):
         self.column_loops = column_loops
         if column_loops is not None:
             where = "column maps"
-            reasons = (f"column_loops requires {column_loops}, limit {graph.limits.column_loops}",)
+            reasons = (
+                f"column_loops requires {column_loops}, limit {graph.limits.max_column_loops}",
+            )
             options = (
-                f"increase Limits.column_loops to {column_loops} or supply a structured reduction",
+                f"increase Limits.max_column_loops to {column_loops} "
+                "or supply a structured reduction",
             )
         else:
             where = "program"
             reasons = tuple(
-                f"{name} requires {getattr(work, name)}, limit {getattr(graph.limits, name)}"
-                for name in ("flops", "memory")
-                if getattr(graph.limits, name) is not None
-                and getattr(work, name) > getattr(graph.limits, name)
+                f"{name} requires {getattr(work, name)}, limit {limit}"
+                for name, limit in (
+                    ("flops", graph.limits.max_flops),
+                    ("memory", graph.limits.max_memory_entries),
+                )
+                if limit is not None and getattr(work, name) > limit
             )
             options = ("increase the exceeded Limits",)
         super().__init__("plan", where, reasons, options)
@@ -286,7 +293,7 @@ class LimitExceeded(PlanningError):
 def check_limits(graph, program):
     """Enforce resource caps without invoking search or diagnostic trials."""
     count = column_loops(program)
-    if graph.limits.column_loops is not None and count > graph.limits.column_loops:
+    if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
         raise LimitExceeded(graph, column_loops=count)
     if exceeds_work_limits(graph.limits, program.work):
         raise LimitExceeded(graph, work=program.work)
@@ -326,7 +333,7 @@ class Fragments:
                 parts = tuple(guard(v, *statuses) for v in components(result.value))
                 value = parts if isinstance(result.value, tuple) else parts[0]
                 result = self.builder.result(value, result.diagnostics, columns=result.status.shape)
-            if self.graph.check:
+            if self.graph.verify_residuals:
                 start = len(self.builder.body)
                 result = self.checked(query, result, index)
                 checked.extend(self.builder.body[start:])
@@ -461,7 +468,7 @@ class Fragments:
                     f"{name}(K, b)",
                     "K",
                     (f"cannot measure the backward error of the original coefficient: {error}",),
-                    ("provide a coefficient with a direct action, or pass check=False",),
+                    ("provide a coefficient with a direct action, or pass verify_residuals=False",),
                 ) from error
 
         def coefficient_norm():

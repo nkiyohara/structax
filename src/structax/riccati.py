@@ -1,8 +1,8 @@
 """Lyapunov Gramian factors, finite-horizon LQR and algebraic Riccati equations.
 
-- `care` and `dare` solve the continuous and discrete algebraic Riccati equations
+- `solve_continuous_are` and `solve_discrete_are` solve algebraic Riccati equations
   by Newton iteration, with implicit first derivatives.
-- `lyapunov_factor` returns a factor Z of the solution P = Z Zᴴ of a Lyapunov or
+- `solve_lyapunov_factor` returns a factor Z of the solution P = Z Zᴴ of a Lyapunov or
   Stein equation with low-rank right-hand side.
 - `finite_horizon_lqr` solves a finite-horizon linear-quadratic problem with affine
   dynamics and costs, returning a `FiniteHorizonLQR`.
@@ -20,11 +20,11 @@ from array_api_compat import array_namespace
 
 from . import kernels
 from ._domain import adjoint as _adjoint
-from ._domain import default_rtol, entry_scale, eye_like, pd_status
+from ._domain import default_rtol, domain_function, entry_scale, eye_like, pd_status
 from ._domain import equation_operator as _equation_operator
 from ._domain import stability_status as _stability_status
 from ._domain import stop_gradient as _stop
-from .api import compute
+from .api import results as execute_results
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .errors import Unsupported
@@ -33,7 +33,7 @@ from .limits import Limits
 from .methods import ADI, Method
 from .operators import Dense, Operator, dense, identity
 from .properties import positive_definite
-from .queries import apply, matrix, working_precision
+from .queries import apply, dense_entries, working_precision
 from .queries import solve as linear_solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
@@ -41,9 +41,7 @@ from .structures.lti_state_space.algorithms import time_scan
 
 
 def _checked_solve(a, b, limits, rules):
-    return compute(
-        linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules, return_result=True
-    )
+    return execute_results(linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules)
 
 
 def _norm(x):
@@ -106,7 +104,7 @@ def _solve(
     scale = (rtol / threshold) * qnorm + atol / threshold if threshold else xp.ones_like(qnorm)
     scale = xp.where((scale > 0) & xp.isfinite(scale), scale, 1)
     # Limits govern the constituent plans. No n² by n² coefficient is materialized.
-    limits = Limits(form=0) if limits is None else limits
+    limits = Limits(max_dense_entries=0) if limits is None else limits
     rules = default_rules if rules is None else rules
 
     def feedback(x, a, b, r):
@@ -140,7 +138,7 @@ def _solve(
         initial_status,
     )
     initial = xp.where(initial_status == 0, x0, _scalar(xp, float("nan"), x0))
-    answer = find_root(
+    answer = find_root.results(
         residual,
         (initial / scale).reshape(-1),
         a,
@@ -155,7 +153,6 @@ def _solve(
         rules=rules,
         atol=threshold,
         max_iterations=max_iterations,
-        return_result=True,
     )
     x = answer.value.reshape(n, n) * scale
     # Validation is metadata, outside the mathematical derivative.
@@ -177,12 +174,13 @@ def _solve(
         answer.diagnostics,
         residual_norm=xp.where(answer.ok, norm, answer.diagnostics.residual_norm) * scale,
         stability_margin=gap,
-        origin="dare" if discrete else "care",
+        origin="solve_discrete_are" if discrete else "solve_continuous_are",
     )
     return Result(value, status, diagnostics)
 
 
-def care(
+@domain_function
+def solve_continuous_are(
     a: Any,
     b: Any,
     q: Any,
@@ -197,7 +195,6 @@ def care(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     rules: Rules | None = None,
-    return_result: bool = False,
 ) -> Any:
     """Solve AᴴX + XA − XBR⁻¹BᴴX + Q = 0 by damped Newton–Kleinman.
 
@@ -233,7 +230,7 @@ def care(
         derivative_rtol: The tolerance for an iterative `derivative_method`.
 
     Returns:
-        The stabilizing solution X, or its checked `Result` with `return_result=True`.
+        The stabilizing solution X, or its checked `Result` with `.results(...)`.
     """
     answer = _solve(
         a,
@@ -251,10 +248,11 @@ def care(
         limits=limits,
         rules=rules,
     )
-    return answer if return_result else answer.value
+    return answer
 
 
-def dare(
+@domain_function
+def solve_discrete_are(
     a: Any,
     b: Any,
     q: Any,
@@ -269,11 +267,10 @@ def dare(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     rules: Rules | None = None,
-    return_result: bool = False,
 ) -> Any:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
-    The input, differentiation and residual contracts are those of `care`.
+    The input, differentiation and residual contracts are those of `solve_continuous_are`.
     Stability means every eigenvalue of A − B(R + BᴴXB)⁻¹BᴴXA lies strictly
     inside the unit disk. The Newton and implicit tangent equations are Stein
     equations. A nonzero stabilizing ``x0`` is required when A is unstable.
@@ -294,7 +291,7 @@ def dare(
         limits=limits,
         rules=rules,
     )
-    return answer if return_result else answer.value
+    return answer
 
 
 def _unit(x):
@@ -425,7 +422,7 @@ def _direct_factor(a, b, continuous):
 def _factor_residual(a, b, z, continuous, limits, rules):
     """Frobenius residual in the thin QR basis of [AZ, Z, B]."""
     xp = array_namespace(b)
-    action = compute(apply(a, z), limits=limits, rules=rules, return_result=True)
+    action = execute_results(apply(a, z), limits=limits, rules=rules)
     az = action.value
     joint = xp.concat((az, z, b), axis=1)
     reduced = xp.linalg.qr(_stop(joint)).R
@@ -493,7 +490,7 @@ def _projected_factor(a, b, panel, continuous, limits, rules):
 
     basis = xp.stack(columns, axis=1)
     mask = xp.stack(active)
-    image = compute(apply(a, basis), limits=limits, rules=rules, return_result=True)
+    image = execute_results(apply(a, basis), limits=limits, rules=rules)
     reduced = _adjoint(basis) @ image.value
     dummy = _unit(reduced) * xp.astype(~mask, reduced.dtype)
     forcing = xp.concat((_adjoint(basis) @ xp.astype(b, basis.dtype), dummy), axis=1)
@@ -517,17 +514,16 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
         shifted = a - identity(a.shape[0], dtype=a.dtype)
     for _ in range(max_iterations):
         if continuous:
-            step = compute(
+            step = execute_results(
                 linear_solve(shifted, tail, method=inner_method),
                 limits=limits,
                 rules=rules,
-                return_result=True,
             )
             block = 2**0.5 * step.value
             tail = tail + 2 * step.value
         else:
             block = tail
-            step = compute(apply(a, tail), limits=limits, rules=rules, return_result=True)
+            step = execute_results(apply(a, tail), limits=limits, rules=rules)
             tail = step.value
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
@@ -557,7 +553,8 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
     return z, xp.maximum(status, xp.maximum(stability, projected_status)), gap, iterations
 
 
-def lyapunov_factor(
+@domain_function
+def solve_lyapunov_factor(
     a: Operator,
     b: Any,
     *,
@@ -568,7 +565,6 @@ def lyapunov_factor(
     max_iterations: int = 100,
     limits: Limits | None = None,
     rules: Rules | None = None,
-    return_result: bool = False,
 ) -> Any:
     """A factor Z of the Gramian P = Z Zᴴ of a Lyapunov or Stein equation.
 
@@ -605,7 +601,7 @@ def lyapunov_factor(
         rules: The rules the constituent plans may use.
 
     Returns:
-        The n × r factor Z, or its checked `Result` with `return_result=True`.
+        The n × r factor Z, or its checked `Result` with `.results(...)`.
     """
     if not isinstance(a, Operator):
         raise TypeError("a must be a Structax operator")
@@ -655,7 +651,7 @@ def lyapunov_factor(
     rhs = _norm(_adjoint(b) @ b)
     tolerance = rtol * rhs
     if direct:
-        formed = compute(matrix(a), limits=limits, rules=rules, return_result=True)
+        formed = execute_results(dense_entries(a), limits=limits, rules=rules)
         dtype = xp.result_type(formed.value.dtype, b.dtype)
         z, status, gap = _direct_factor(
             xp.astype(formed.value, dtype), xp.astype(b, dtype), continuous
@@ -676,8 +672,7 @@ def lyapunov_factor(
     finite = finite_forcing & xp.isfinite(residual) & xp.isfinite(rhs) & xp.all(xp.isfinite(z))
     status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
     value = xp.where(status == 0, z, float("nan"))
-    if not return_result:
-        return value
+
     return Result(
         value,
         status,
@@ -686,7 +681,7 @@ def lyapunov_factor(
             rhs_norm=(rhs * amplitude) * amplitude,
             iterations=iterations,
             stability_margin=gap,
-            origin="lyapunov_factor",
+            origin="solve_lyapunov_factor",
         ),
     )
 
@@ -717,6 +712,7 @@ class FiniteHorizonLQR(Structured):
 register_kinds(FiniteHorizonLQR)
 
 
+@domain_function
 def finite_horizon_lqr(
     a,
     b,
@@ -733,7 +729,6 @@ def finite_horizon_lqr(
     horizon=None,
     limits=None,
     rules=None,
-    return_result: bool = False,
 ) -> FiniteHorizonLQR | Result:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 
@@ -761,7 +756,7 @@ def finite_horizon_lqr(
         rules: The rules the constituent plans may use.
 
     Returns:
-        A `FiniteHorizonLQR`, or its checked `Result` with `return_result=True`.
+        A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
     values = (a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0)
     if backend_of(*values).name == "jax":
@@ -893,9 +888,14 @@ def finite_horizon_lqr(
     finite = xp.all(xp.stack([xp.all(xp.isfinite(v)) for v in array_leaves(value)]))
     status = xp.maximum(status, xp.where(finite & (error <= eps), 0, int(Status.UNRESOLVED)))
     value = map_leaves(value, lambda _, v: xp.where(status == 0, v, float("nan")))
-    if not return_result:
-        return value
+
     return Result(value, status, Diagnostics(backward_error=error, origin="finite_horizon_lqr"))
 
 
-__all__ = ["care", "dare", "lyapunov_factor", "finite_horizon_lqr", "FiniteHorizonLQR"]
+__all__ = [
+    "solve_continuous_are",
+    "solve_discrete_are",
+    "solve_lyapunov_factor",
+    "finite_horizon_lqr",
+    "FiniteHorizonLQR",
+]

@@ -14,7 +14,7 @@ from structax import curvature as cx
 def _check_action(operator, expected):
     query = stx.apply(operator, jnp.eye(operator.shape[1], dtype=expected.dtype))
     assert_ok_value(
-        stx.compute(query, limits=stx.Limits(form=0), return_result=True),
+        stx.results(query, limits=stx.Limits(max_dense_entries=0)),
         expected,
         rtol=1e-12,
         atol=1e-12,
@@ -41,10 +41,10 @@ def test_kfac_shared_eigensolve_and_logdet(factors):
 
     rhs = jnp.sin(jnp.arange(18.0).reshape(6, 3))
     queries = stx.solve(h, rhs), stx.logdet(h)
-    plan = stx.plan(queries, limits=stx.Limits(form=9))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=9))
     # One eigendecomposition per axis, shared across columns and logdet.
     assert sum(i.op == "eigh" for i in plan._program.body) == 2
-    solution, logdet = plan(queries, return_result=True)
+    solution, logdet = plan.results(queries)
     assert_ok_value(solution, jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
     assert_ok_value(logdet, jnp.linalg.slogdet(expected)[1], rtol=1e-12, atol=1e-12)
 
@@ -63,8 +63,8 @@ def test_kfac_sample_uses_small_positive_definite_factors(factors):
     expected = root @ jax.random.normal(base_key, shape, dtype=a.dtype)
     expected += jnp.sqrt(damping) * jax.random.normal(shift_key, shape, dtype=a.dtype)
     assert_ok_value(
-        stx.compute(
-            stx.sample(h, key, count=samples), limits=stx.Limits(form=9), return_result=True
+        stx.results(
+            stx.sample(h, key, num_samples=samples), limits=stx.Limits(max_dense_entries=9)
         ),
         expected,
         rtol=1e-12,
@@ -104,11 +104,11 @@ def test_ekfac_queries_use_supplied_basis_at_form_zero(factors):
 
     rhs = jnp.cos(jnp.arange(18.0).reshape(6, 3)) + 1j
     key = jax.random.key(3)
-    queries = stx.solve(h, rhs), stx.logdet(h), stx.diagonal(h), stx.sample(h, key, count=4)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    queries = stx.solve(h, rhs), stx.logdet(h), stx.diagonal(h), stx.sample(h, key, num_samples=4)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert plan.explain(brief=True).count("solve_diagonal") == 1
     assert not any(i.op in {"eigh", "cholesky", "lu"} for i in plan._program.body)
-    solution, logdet, diagonal, sample = plan(queries, return_result=True)
+    solution, logdet, diagonal, sample = plan.results(queries)
     assert_ok_value(solution, jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
     assert_ok_value(logdet, jnp.log(eigenvalues).sum(), rtol=1e-12, atol=1e-12)
     assert_ok_value(diagonal, jnp.diag(expected), rtol=1e-12, atol=1e-12)
@@ -144,8 +144,8 @@ def test_gauss_newton_jacobian_and_fisher_with_cg():
     h = cx.gauss_newton(jacobian, weights=weight, damping=0.2)
     expected = j.T @ (jnp.diag(p) - jnp.outer(p, p)) @ j + 0.2 * jnp.eye(x.size)
     rhs = jnp.linspace(0.1, 0.5, x.size)
-    solution = stx.compute(
-        stx.solve(h, rhs, method=stx.CG(rtol=1e-13)), limits=stx.Limits(form=0), return_result=True
+    solution = stx.results(
+        stx.solve(h, rhs, method=stx.CG(rtol=1e-13)), limits=stx.Limits(max_dense_entries=0)
     )
     assert_ok_value(solution, jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
 
@@ -159,7 +159,7 @@ def test_gauss_newton_direct_low_rank_solve():
     expected = j.T @ j + damping * jnp.eye(8)
     rhs = jnp.linspace(0.1, 1.0, 8)
     assert_ok_value(
-        stx.compute(stx.solve(h, rhs), limits=stx.Limits(form=4), return_result=True),
+        stx.results(stx.solve(h, rhs), limits=stx.Limits(max_dense_entries=4)),
         jnp.linalg.solve(expected, rhs),
         rtol=1e-12,
         atol=1e-12,
@@ -175,16 +175,14 @@ def test_empirical_fisher_shares_woodbury_factor_across_columns():
     expected += damping * jnp.eye(9)
     _check_action(h, expected)
     rhs = jnp.cos(jnp.arange(36.0).reshape(9, 4))
-    limit = stx.Limits(form=grads.shape[1] ** 2)
+    limit = stx.Limits(max_dense_entries=grads.shape[1] ** 2)
     query = stx.solve(h, rhs)
     plan = stx.plan(query, limits=limit)
     assert "woodbury" in plan.explain(brief=True)
     assert sum(i.op == "cholesky" for i in plan._program.body) == 1
+    assert_ok_value(plan.results(query), jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
     assert_ok_value(
-        plan(query, return_result=True), jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12
-    )
-    assert_ok_value(
-        stx.compute(stx.logdet(h), limits=limit, return_result=True),
+        stx.results(stx.logdet(h), limits=limit),
         jnp.linalg.slogdet(expected)[1],
         rtol=1e-12,
         atol=1e-12,
@@ -199,9 +197,7 @@ def test_softmax_jacobian_and_fisher_have_constant_null_vector():
         _check_action(h, expected)
         assert {stx.hermitian, stx.positive_semidefinite} <= h.properties
         assert_ok_value(
-            stx.compute(
-                stx.apply(h, jnp.ones_like(probs)), limits=stx.Limits(form=0), return_result=True
-            ),
+            stx.results(stx.apply(h, jnp.ones_like(probs)), limits=stx.Limits(max_dense_entries=0)),
             0.0,
             rtol=1e-12,
             atol=1e-12,
@@ -211,22 +207,20 @@ def test_softmax_jacobian_and_fisher_have_constant_null_vector():
     rhs = logits - logits.mean()
     damped = h + 0.2 * stx.identity_like(h)
     assert_ok_value(
-        stx.compute(stx.solve(damped, rhs), limits=stx.Limits(form=16), return_result=True),
+        stx.results(stx.solve(damped, rhs), limits=stx.Limits(max_dense_entries=16)),
         jnp.linalg.solve(expected + 0.2 * jnp.eye(4), rhs),
         rtol=1e-12,
         atol=1e-12,
     )
     assert_ok_value(
-        stx.compute(
-            stx.apply(stx.pinv(h, rank=3), rhs), limits=stx.Limits(form=16), return_result=True
-        ),
+        stx.results(stx.apply(stx.pinv(h, rank=3), rhs), limits=stx.Limits(max_dense_entries=16)),
         jnp.linalg.pinv(expected) @ rhs,
         rtol=1e-12,
         atol=1e-12,
     )
 
 
-@pytest.mark.parametrize("builder", [cx.layernorm_jacobian, cx.rmsnorm_jacobian])
+@pytest.mark.parametrize("builder", [cx.layer_norm_jacobian, cx.rms_norm_jacobian])
 @pytest.mark.parametrize("eps", [1e-5, 0.5])
 @pytest.mark.parametrize("weighted", [False, True])
 def test_normalization_jacobians_match_jacfwd(builder, eps, weighted):
@@ -234,7 +228,7 @@ def test_normalization_jacobians_match_jacfwd(builder, eps, weighted):
     weight = jnp.array([0.7, 0.5, -1.0, 1.2, 0.3]) if weighted else None
 
     def normalize(x):
-        values = x - jnp.mean(x) if builder is cx.layernorm_jacobian else x
+        values = x - jnp.mean(x) if builder is cx.layer_norm_jacobian else x
         normalized = values / jnp.sqrt(jnp.mean(values**2) + eps)
         return normalized if weight is None else weight * normalized
 
@@ -257,10 +251,10 @@ def test_dirichlet_fisher_matches_hessian_and_uses_rank_one_updates():
     _check_action(cx.dirichlet_fisher(alpha[:1]), jnp.zeros((1, 1)))
     rhs = jnp.linspace(0.1, 0.9, alpha.size)
     queries = stx.solve(h, rhs), stx.logdet(h)
-    plan = stx.plan(queries, limits=stx.Limits(form=1))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=1))
     assert "woodbury" in plan.explain(brief=True)
     assert "logdet_lowrank_update" in plan.explain(brief=True)
-    solve, logdet = plan(queries, return_result=True)
+    solve, logdet = plan.results(queries)
     assert_ok_value(solve, jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
     assert_ok_value(logdet, jnp.linalg.slogdet(expected)[1], rtol=1e-12, atol=1e-12)
 
@@ -271,7 +265,9 @@ def test_dirichlet_fisher_solves_and_logdets_under_jit_vmap_and_grad():
 
     def structured(alpha):
         h = cx.dirichlet_fisher(alpha)
-        x, logdet = stx.compute((stx.solve(h, rhs), stx.logdet(h)), limits=stx.Limits(form=1))
+        x, logdet = stx.compute(
+            (stx.solve(h, rhs), stx.logdet(h)), limits=stx.Limits(max_dense_entries=1)
+        )
         return x, logdet
 
     def dense(alpha):
@@ -298,7 +294,8 @@ def test_ekfac_damping_can_be_differentiated(factors):
     @jax.jit
     def logdet(damping):
         return stx.compute(
-            stx.logdet(cx.ekfac(qa, qg, scale, damping=damping)), limits=stx.Limits(form=0)
+            stx.logdet(cx.ekfac(qa, qg, scale, damping=damping)),
+            limits=stx.Limits(max_dense_entries=0),
         )
 
     np.testing.assert_allclose(jax.grad(logdet)(0.4), jnp.sum(1 / (scale + 0.4)), atol=1e-12)
@@ -309,7 +306,7 @@ def test_dirichlet_fisher_numpy():
     rhs = np.array([0.1, 0.2, -0.4])
     with stx.use_backend("numpy"):
         h = cx.dirichlet_fisher(alpha)
-        result = stx.compute(stx.solve(h, rhs), limits=stx.Limits(form=1), return_result=True)
+        result = stx.results(stx.solve(h, rhs), limits=stx.Limits(max_dense_entries=1))
     assert isinstance(result.value, np.ndarray)
     assert_ok_value(
         result,
@@ -324,7 +321,7 @@ def test_dirichlet_fisher_torch():
     alpha = torch.tensor([0.7, 1.3, 2.0], dtype=torch.float64)
     rhs = torch.tensor([0.1, 0.2, -0.4], dtype=torch.float64)
     h = cx.dirichlet_fisher(alpha)
-    result = stx.compute(stx.solve(h, rhs), limits=stx.Limits(form=1), return_result=True)
+    result = stx.results(stx.solve(h, rhs), limits=stx.Limits(max_dense_entries=1))
     assert isinstance(result.value, torch.Tensor)
 
     def log_normalizer(alpha):

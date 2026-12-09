@@ -263,7 +263,7 @@ def _remedies(graph, index, paths, operators, question):
     if any(
         isinstance(a, Sum) and any(map(unknown_real_weight, a.weights)) for a in operators.values()
     ):
-        guidance = "wrap positive scalar weights with stx.positive(s)"
+        guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
         if try_plan(graph.limits, positive_weights=True) is None:
             yield guidance, ()
         elif (
@@ -272,7 +272,7 @@ def _remedies(graph, index, paths, operators, question):
         ):
             yield f"{guidance} and use method=stx.CG()", ()
     for entries in sorted({r.entries for r in failures if r.entries is not None}):
-        text, limits = _settings(graph.limits, form=entries)
+        text, limits = _settings(graph.limits, max_dense_entries=entries)
         if try_plan(limits) is None:
             yield text, [r for r in failures if r.entries is not None and r.entries <= entries]
 
@@ -331,8 +331,10 @@ def _remedies(graph, index, paths, operators, question):
                     ) and properties.positive_definite in properties.implied(operator.properties):
                         yield (
                             "consider Chan circulant preconditioning with "
-                            f"stx.CG(preconditioner=stx.chan_preconditioner({path})); "
-                            f"stx.strang_preconditioner({path}) is also an option when "
+                            "stx.CG(preconditioner="
+                            f"stx.preconditioning.chan_preconditioner({path})); "
+                            f"stx.preconditioning.strang_preconditioner({path}) "
+                            "is also an option when "
                             "its positive definiteness is established",
                             (),
                         )
@@ -390,12 +392,12 @@ def planning_error(graph, *, work=None):
             for i, v in enumerate(graph.inputs)
             for axis in range(len(v.shape))
         }
-        for name in ("flops", "memory"):
-            cost, limit = Poly.constant(getattr(work, name)), getattr(graph.limits, name)
+        for name, field in (("flops", "max_flops"), ("memory", "max_memory_entries")):
+            cost, limit = Poly.constant(getattr(work, name)), getattr(graph.limits, field)
             if limit is not None and cost.value > limit:
                 formula = str(cost.substitute(sizes))
                 exceeded[name] = dict(formula=formula, value=float(cost.value), limit=limit)
-                changes[name] = ceil(cost.value)
+                changes[field] = ceil(cost.value)
         option, _ = _settings(graph.limits, **changes)
         labels = [q[3] for q in questions]
         locations = list(dict.fromkeys(q[2] for q in questions))

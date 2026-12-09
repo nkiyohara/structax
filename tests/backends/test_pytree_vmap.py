@@ -13,7 +13,7 @@ import structax as stx
 from structax.distributions import Gaussian, StudentT
 from structax.fields import map_leaves
 from structax.interop import jax as sxj
-from structax.state_space import LinearGaussianSSM
+from structax.state_space import LinearGaussianStateSpace
 
 
 @pytest.mark.parametrize("axes", [(0, None, 0, None), (None, 0, None, 0), (None, None, 0, None)])
@@ -65,7 +65,9 @@ def test_factored_leaf_replacements_and_edits_preserve_their_own_sharing(backend
         flatten = torch.utils._pytree.tree_flatten
     with stx.use_backend(backend):
         dense = stx.dense(matrix)
-        operator = stx.Factored(dense, dense, status, cached_factorizations=((dense, dense),))
+        operator = stx.operators.Factored(
+            dense, dense, status, cached_factorizations=((dense, dense),)
+        )
         leaves, tree = flatten(operator)
         assert len(leaves) == 2
         marker = {"axes": (0, None)}
@@ -101,7 +103,7 @@ def test_torch_vmap_outputs_match_eager_model_roundtrips(kind):
             return Gaussian.from_covariance(dense)
         if kind == "student_t":
             return StudentT.from_scale(5 * t, dense)
-        return LinearGaussianSSM(matrix, eye, eye, eye, initial_covariance=eye)
+        return LinearGaussianStateSpace(matrix, eye, eye, eye, initial_covariance=eye)
 
     batch = torch.tensor([1.0, 2.0])
     with stx.use_backend("torch"):
@@ -139,13 +141,13 @@ def test_interop_reuses_live_actions_and_releases_trace_local_closures(kind):
         nnx = pytest.importorskip("flax.nnx")
         from structax.interop import flax
 
-        build = flax.space(nnx.Linear(2, 1, rngs=nnx.Rngs(1))).hessian
+        build = flax.module_coordinates(nnx.Linear(2, 1, rngs=nnx.Rngs(1))).hessian
         function = _flax_squared_norm
     elif kind == "equinox":
         pytest.importorskip("equinox")
         from structax.interop import equinox
 
-        build = equinox.space(point).hessian
+        build = equinox.module_coordinates(point).hessian
     elif kind == "linear":
 
         def build(fn):
@@ -153,7 +155,7 @@ def test_interop_reuses_live_actions_and_releases_trace_local_closures(kind):
 
         function = _double
     else:
-        build = sxj.space(point).hessian
+        build = sxj.pytree_coordinates(point).hessian
 
     first, second = build(function), build(function)
     if kind == "linear":

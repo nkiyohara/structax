@@ -29,7 +29,7 @@ from ..operators import (
     inverse_operand,
     operators_in,
 )
-from ..queries import Eigvals, LeastSquares, LogAbsDet, LogDet, SLogDet, SVDvals
+from ..queries import Eigenvalues, LeastSquares, LogAbsDet, LogDet, SingularValues, SLogDet
 from ..rules import shapes
 from .assemble import Fragments, components
 from .extract import select
@@ -207,11 +207,11 @@ class Held:
             return (
                 replace(query, operator=Inverse(coefficient)) if coefficient is not None else query
             )
-        if isinstance(query, Eigvals):
+        if isinstance(query, Eigenvalues):
             a = self._fixed(a, held, shapes.eigen)
         elif coefficient is not None:
             a = Inverse(self._fixed(coefficient, held))
-        elif isinstance(query, (LeastSquares, SVDvals)):
+        elif isinstance(query, (LeastSquares, SingularValues)):
             a = self._fixed(a, held, shapes.isometric, preserve=isinstance(query, LeastSquares))
         elif uses_whole or isinstance(a, Applied):
             a = self._fixed(a, held)
@@ -340,7 +340,7 @@ def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=N
             structure,
             parent.rules,
             parent.limits,
-            check=False,
+            verify_residuals=False,
             varied=slots,
             default_dtype=parent.default_dtype,
         )

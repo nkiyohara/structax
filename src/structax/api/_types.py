@@ -10,11 +10,11 @@ from ..planner.structure import (
 from ..queries import Query
 from ..result import Result
 
-Queries: TypeAlias = (
-    TensorNetwork | Query | tuple["Queries", ...] | list["Queries"] | Mapping[Any, "Queries"]
+QueryTree: TypeAlias = (
+    TensorNetwork | Query | tuple["QueryTree", ...] | list["QueryTree"] | Mapping[Any, "QueryTree"]
 )
-_Tree = TypeVar("_Tree", bound=Queries)
-_QueryRoot: TypeAlias = Queries | list[_Tree] | Batch
-Results: TypeAlias = Result[Any] | Sequence["Results"] | Mapping[Any, "Results"]
+_Tree = TypeVar("_Tree", bound=QueryTree)
+_QueryRoot: TypeAlias = QueryTree | list[_Tree] | Batch
+ResultTree: TypeAlias = Result[Any] | Sequence["ResultTree"] | Mapping[Any, "ResultTree"]
 _K = TypeVar("_K")
 _Q = TypeVar("_Q", bound=Query)

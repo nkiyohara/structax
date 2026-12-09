@@ -21,21 +21,20 @@ from ...operators import (
     block_diag,
     dense,
     diag,
-    exp,
     identity,
 )
 from ...planner.internal_queries import ResidualAction
 from ...properties import hermitian, invertible
 from ...queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     Entries,
     LogAbsDet,
-    Quad,
+    QuadraticForm,
     Query,
     Trace,
     apply,
-    matrix,
+    dense_entries,
     trace,
     working_precision,
 )
@@ -44,10 +43,11 @@ from ...rules.closure_det import logabsdet_exp
 from ...rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
 from ...rules.forwarding import as_original, forward_query
 from .derivatives import matrix_function_pullback, matrix_function_tangent
+from .scalar import expm
 from .schur_parlett import function_result
 
 _PREFIX = "Structax.ExpClosures."
-_QUERIES = (Apply, Diag, Trace, Quad, Entries)
+_QUERIES = (Apply, DiagonalEntries, Trace, QuadraticForm, Entries)
 
 
 def _exp(a):
@@ -122,7 +122,7 @@ def _form(a, sign, *, differentiate=False):
         result = kernels.exp(sign * kernels.astype(values, dtype=working_precision(a)))
         return diag(guard(result, require(kernels.all(kernels.isfinite(result)))))
     if isinstance(a, Dense) or differentiate:
-        entries = ask(matrix(a))
+        entries = ask(dense_entries(a))
         entries = kernels.astype(entries, dtype=working_precision(a))
         if isinstance(a, Dense) and hermitian in properties_of(a) and int(a.shape[0]):
             # Preserve the Hermitian promise check of the spectral action.
@@ -134,7 +134,7 @@ def _form(a, sign, *, differentiate=False):
             entries = guard(entries, verify_promise(hermitian, a, kernels.all(matches)))
         value = _dense_exponential(sign * entries)
         return dense(guard(value, require(kernels.all(kernels.isfinite(value)))))
-    return exp(a if sign == 1 else -a)
+    return expm(a if sign == 1 else -a)
 
 
 def _inverse(query):
@@ -206,9 +206,9 @@ def _closure_pullback(query, value, cotangent, *, original):
         return kernels.real(kernels.sum(kernels.conj(cotangent) * result))
 
     arguments = {}
-    if isinstance(original, (Apply, Quad)):
+    if isinstance(original, (Apply, QuadraticForm)):
         form = _representation(original.operator)
-        if isinstance(original, Quad):
+        if isinstance(original, QuadraticForm):
             b = original.vector
             response = kernels.conj(cotangent) * ask(apply(form, b), columns=True)
             response += cotangent * ask(apply(form.H, b), columns=True)
@@ -223,9 +223,9 @@ def closure_differentials(function_differentials):
     matrix_rules = {r.name: r for r in function_differentials}
     for kind, prefix in (
         (Apply, "apply"),
-        (Diag, "diagonal"),
+        (DiagonalEntries, "diagonal"),
         (Trace, "trace"),
-        (Quad, "quad"),
+        (QuadraticForm, "quad"),
         (Entries, "entries"),
     ):
         for decorator, suffix, base, body in (

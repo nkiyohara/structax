@@ -31,7 +31,7 @@ ORIENTATIONS = (
 @pytest.fixture(autouse=False)
 def solvable_shapes(monkeypatch):
     # Standalone extension tests use the same whitelist entries as the Wave Gate.
-    if all(rule in stx.rules.default_rules.rules for rule in hierarchical_rules):
+    if all(rule in stx.default_rules.rules for rule in hierarchical_rules):
         return
     shapes = stx.rules.shapes
     original = shapes._solvable
@@ -44,7 +44,7 @@ def solvable_shapes(monkeypatch):
 
 
 def compute(q):
-    return stx.compute(q, limits=LIMITS, rules=RULES, return_result=True)
+    return stx.results(q, limits=LIMITS, rules=RULES)
 
 
 def plan(q):
@@ -100,20 +100,22 @@ def test_cholesky_solve_det_and_samples(nonuniform):
         stx.solve(a, rhs),
         stx.logdet(a),
         stx.slogdet(a),
-        stx.sample(a, key, count=3),
-        stx.sample(stx.inv(a), key, count=3),
+        stx.sample(a, key, num_samples=3),
+        stx.sample(stx.inv(a), key, num_samples=3),
     )
     planned = plan(q)
     assert "hodlr_cholesky" in planned.explain()
     assert {stx.hermitian, stx.positive_definite} <= {prop for _, prop in planned.verified}
-    solve, logdet, slogdet, sample, inverse_sample = planned(q, return_result=True)
+    solve, logdet, slogdet, sample, inverse_sample = planned.results(q)
     assert all(np.all(x.ok) for x in (solve, logdet, slogdet, sample, inverse_sample))
     assert_close(solve.value, np.linalg.solve(matrix, rhs), rtol=2e-11, atol=2e-11)
     assert np.all(solve.diagnostics.backward_error < 1e-13)
     assert_close(logdet.value, np.linalg.slogdet(matrix)[1], rtol=2e-11, atol=2e-11)
     assert_close(slogdet.value, np.linalg.slogdet(matrix), rtol=2e-11, atol=2e-11)
 
-    factored = stx.factor(a, serve=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES)
+    factored = stx.factor(
+        a, for_queries=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES
+    )
     (root,) = stx.rules.shapes.root.parts(factored.factorization)
     assert isinstance(root, HODLRFactor)
     root_matrix = root.matvec(np.eye(len(matrix), dtype=matrix.dtype))
@@ -139,14 +141,14 @@ def test_ulv_solve_and_det(general, dtype):
     q = (stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a))
     planned = plan(q)
     assert "hss_ulv" in planned.explain()
-    solve, slogdet, logabsdet = planned(q, return_result=True)
+    solve, slogdet, logabsdet = planned.results(q)
     assert all(np.all(result.ok) for result in (solve, slogdet, logabsdet))
     assert_close(solve.value, np.linalg.solve(matrix, rhs), rtol=2e-11, atol=2e-11)
     assert np.all(solve.diagnostics.backward_error < 1e-13)
     assert_close(slogdet.value, np.linalg.slogdet(matrix), rtol=2e-11, atol=2e-11)
     assert_close(logabsdet.value, np.linalg.slogdet(matrix)[1], rtol=2e-11, atol=2e-11)
 
-    factored = stx.factor(a, serve=(stx.solve, stx.slogdet), limits=LIMITS, rules=RULES)
+    factored = stx.factor(a, for_queries=(stx.solve, stx.slogdet), limits=LIMITS, rules=RULES)
     assert isinstance(factored.factorization, HSSULV)
     for orient, ref_orient in ORIENTATIONS:
         op, dense = orient(factored.factorization), ref_orient(matrix)
@@ -211,7 +213,7 @@ def test_uncompressed_ulv_root_respects_form_limit():
     q = stx.solve(a, np.ones(2))
     with pytest.raises(stx.PlanningError, match="the limit is 0"):
         plan(q)
-    result = stx.compute(q, rules=RULES, limits=stx.Limits(form=4), return_result=True)
+    result = stx.results(q, rules=RULES, limits=stx.Limits(max_dense_entries=4))
     assert result.ok
     assert_close(result.value, np.full(2, 1 / 3), rtol=2e-11, atol=2e-11)
 
@@ -237,7 +239,7 @@ def test_jax_derivatives(kind):
                 stx.solve(a, rhs),
                 stx.logdet(positive),
                 stx.slogdet(a),
-                stx.quad(stx.inv(a), rhs),
+                stx.quadratic_form(stx.inv(a), rhs),
             )
         )
         apply, solve, logdet, slogdet, quad = (answer.value for answer in results)
@@ -331,7 +333,7 @@ def hierarchical_backends():
 
 
 def _hierarchical_compute(query):
-    return stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    return stx.results(query, limits=stx.Limits(max_dense_entries=0))
 
 
 @pytest.mark.slow
@@ -349,9 +351,9 @@ def test_selected_inverse(kind, dtype):
         stx.diagonal(stx.inv(op)),
         stx.trace(stx.inv(op)),
     )
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert "column_loop" not in plan.explain()
-    results = plan(queries, return_result=True)
+    results = plan.results(queries)
     assert all(np.all(x.ok) for x in results)
     expected = np.linalg.inv(dense)
     for result, reference in zip(
@@ -366,15 +368,17 @@ def test_selected_inverse(kind, dtype):
 def test_hss_root_samples():
     args, dense = make_hss(2, np.complex128)
     op = stx.assume(hss(*args), stx.positive_definite)
-    factor = stx.factor(op, serve=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(form=0))
+    factor = stx.factor(
+        op, for_queries=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(max_dense_entries=0)
+    )
     (root,) = stx.rules.shapes.root.parts(factor.factorization)
     matrix = np.asarray(root.matvec(np.eye(len(dense), dtype=dense.dtype)))
     np.testing.assert_allclose(matrix @ matrix.conj().T, dense, atol=1e-11)
     determinant = _hierarchical_compute(stx.slogdet(root))
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=1e-11)
     queries = (
-        stx.sample(op, jax.random.key(8), count=4),
-        stx.sample(stx.inv(op), jax.random.key(8), count=4),
+        stx.sample(op, jax.random.key(8), num_samples=4),
+        stx.sample(stx.inv(op), jax.random.key(8), num_samples=4),
     )
     for result in _hierarchical_compute(queries):
         assert result.ok
@@ -459,7 +463,7 @@ def test_arbitrary_leaves_and_compression(count, kind):
                 stx.diagonal(a),
                 stx.diagonal(stx.inv(a)),
                 stx.trace(stx.inv(a)),
-                stx.sample(a, np.array(5), count=2),
+                stx.sample(a, np.array(5), num_samples=2),
             )
             results = _hierarchical_compute(queries)
             assert all(x.ok for x in results)
@@ -493,13 +497,13 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
             stx.solve(op, rhs),
             stx.logdet(op),
             stx.diagonal(stx.inv(op)),
-            stx.sample(op, key, count=12000),
-            stx.sample(stx.inv(op), key, count=12000),
+            stx.sample(op, key, num_samples=12000),
+            stx.sample(stx.inv(op), key, num_samples=12000),
         )
-        planned = stx.plan(q, limits=stx.Limits(form=0))
+        planned = stx.plan(q, limits=stx.Limits(max_dense_entries=0))
         text = planned.explain()
         assert "column_loop" not in text
-        results = planned(q, return_result=True)
+        results = planned.results(q)
         assert all(np.all(to_host_array(x.ok)) for x in results)
         inverse = np.linalg.inv(dense)
         np.testing.assert_allclose(to_host_array(results[2].value), np.diag(inverse), atol=1e-10)
@@ -636,14 +640,14 @@ def test_shared_factor_and_cost_scaling(kind):
                 stx.trace(stx.inv(op)),
                 stx.sample(op, np.array(4)),
             )
-            base_plan = stx.plan(base, limits=stx.Limits(form=0))
-            joint_plan = stx.plan(joint, limits=stx.Limits(form=0))
+            base_plan = stx.plan(base, limits=stx.Limits(max_dense_entries=0))
+            joint_plan = stx.plan(joint, limits=stx.Limits(max_dense_entries=0))
             for primitive in ("cholesky", "qr", "lu"):
                 assert sum(i.op == primitive for i in base_plan._program.body) == sum(
                     i.op == primitive for i in joint_plan._program.body
                 )
-            assert "column_loop" not in stx.explain(joint, limits=stx.Limits(form=0))
-            cost = stx.cost(joint, limits=stx.Limits(form=0))
+            assert "column_loop" not in stx.explain(joint, limits=stx.Limits(max_dense_entries=0))
+            cost = stx.cost(joint, limits=stx.Limits(max_dense_entries=0))
             total = sum(part.flops for part in (cost.factor, *cost.queries.values(), cost.checks))
             costs.append(total)
             assert total < len(dense) ** 3
@@ -693,7 +697,9 @@ def test_public_exports():
         "hss",
         "hss_compress",
     }
-    assert set(hierarchical.__all__) == exports
+    assert set(hierarchical.__all__) == exports - set(stx.structures.__all__) - set(
+        stx.randomized.__all__
+    )
     for name in exports:
         value = getattr(hierarchical, name)
         assert value is getattr(operators, name)
@@ -735,13 +741,13 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
         if complex_entries:
             rhs = rhs + 0.3j
         queries = (stx.solve(operator, rhs), stx.logdet(operator), stx.slogdet(operator))
-        planned = stx.plan(queries, limits=stx.Limits(form=0))
+        planned = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
         assert (
             "hodlr_cholesky" in planned.explain()
             if kind == "hodlr"
             else ("hss_cholesky" in planned.explain() or "hss_ulv" in planned.explain())
         )
-        solution, logdet, slogdet = planned(queries, return_result=True)
+        solution, logdet, slogdet = planned.results(queries)
         assert all(np.all(answer.ok) for answer in (solution, logdet, slogdet))
         np.testing.assert_allclose(
             solution.value, np.linalg.solve(dense, rhs), rtol=1e-12, atol=1e-12

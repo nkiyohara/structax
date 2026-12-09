@@ -21,8 +21,8 @@ from ..operators import (
     diag,
     inv,
     inverse_operand,
+    multi_dot,
     operators_in,
-    product,
     same,
 )
 from ..properties import (
@@ -34,7 +34,7 @@ from ..properties import (
     skew_hermitian,
     unitary,
 )
-from ..queries import Apply, Diag, Trace, apply, matrix, quad
+from ..queries import Apply, DiagonalEntries, Trace, apply, dense_entries, quadratic_form
 from . import shapes
 from .core import fact, factorization, reduction
 from .facts import real_weights
@@ -50,11 +50,11 @@ def apply_component(a: RealPart | ImagPart, vector):
 
 
 @reduction(
-    (Diag, Trace),
+    (DiagonalEntries, Trace),
     where=lambda q: isinstance(q.operator, (RealPart, ImagPart)),
     proof=_PROOF + "component_entries",
 )
-def component_entries(query: Diag | Trace):
+def component_entries(query: DiagonalEntries | Trace):
     """Diagonal extraction and trace commute with entrywise real or imaginary parts."""
     a = query.operator
     values = ask(replace(query, operator=a.operand))
@@ -85,16 +85,18 @@ def component_matrix(a: RealPart | ImagPart, forms):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda q: q.offset == 0 and shapes.congruent_product(q.operator) is not None,
     proof=_PROOF + "diagonal_congruence",
 )
-def diagonal_congruence(query: Diag):
+def diagonal_congruence(query: DiagonalEntries):
     """diag(Bᴴ M B) consists of the column quadratic forms of M on B."""
     basis, middle = shapes.congruent_product(query.operator)
     # A typeless transform may form at the backend default precision. Preserve
     # the enclosing operator's declared precision when forwarding its diagonal.
-    return as_original(ask(quad(middle, ask(matrix(basis.H)))), query.result(frozenset())[1])
+    return as_original(
+        ask(quadratic_form(middle, ask(dense_entries(basis.H)))), query.output_spec(frozenset())[1]
+    )
 
 
 def _inverse_congruence(a):
@@ -109,10 +111,10 @@ def _inverse_congruence_parts(a):
     for count in range(1, (len(factors) + 1) // 2):
         if not shapes.adjoint_pair(factors[count - 1], factors[-count]):
             break
-        middle = product(*factors[count:-count])
+        middle = multi_dot(factors[count:-count])
         coefficient = middle.operand if isinstance(middle, Inverse) else inverse_operand(middle)
         if coefficient is not None:
-            return product(*factors[:count]), coefficient
+            return multi_dot(factors[:count]), coefficient
     return None
 
 

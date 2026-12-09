@@ -1,4 +1,4 @@
-"""Queries: the quantities you can ask of an operator.
+"""QueryTree: the quantities you can ask of an operator.
 
 A query is lazy. `stx.logdet(K)` is the statement "the log determinant of K", and
 `stx.compute` answers it. Asking several queries together lets them share their work.
@@ -19,7 +19,7 @@ import numpy as np
 
 from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
 from .fields import Structured, array_leaves, key_field, static
-from .methods import CG, Approx, HagerHigham, Method
+from .methods import CG, Auto, HagerHigham, Method
 from .operators import ImagPart, Inverse, Leaf, Operator, RealPart, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
 from .properties import Property, assume, hermitian, positive_definite
@@ -73,7 +73,7 @@ class Query(Structured):
             raise TypeError("Write A @ B @ b to compose the operators, then call stx.compute.")
         return self._arithmetic()
 
-    def result(self, properties: frozenset[Property]) -> Any:
+    def output_spec(self, properties: frozenset[Property]) -> Any:
         """The shape and dtype of this query's answer, as a pair, or a tuple of pairs when the
         answer has several parts. `properties` are those of the operator, as the planner
         inferred them."""
@@ -86,23 +86,23 @@ class Apply(Query):
 
     vector: Array
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         rows, columns = action_shape(self.operator, self.vector)
         return (*rows, *columns), action_dtype(self.operator, self.vector)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Quad(Query):
+class QuadraticForm(Query):
     """`vectorᴴ @ operator @ vector`, per column."""
 
     vector: Array
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return self.vector.shape[1:], action_dtype(self.operator, self.vector)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Diag(Query):
+class DiagonalEntries(Query):
     """One diagonal of `operator`, with columns minus rows equal to `offset`."""
 
     offset: int = static(default=0)
@@ -121,16 +121,16 @@ class Diag(Query):
         length = min((m - row, n - col), key=int)
         return row, col, length if int(length) > 0 else 0
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         length = self.span()[2] if self.offset else min(self.operator.shape, key=int)
         return (length,), entry_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Matrix(Query):
+class DenseEntries(Query):
     """The entries of the operator, in its declared orientation."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return self.operator.shape, entry_dtype(self.operator)
 
 
@@ -138,7 +138,7 @@ class Matrix(Query):
 class Trace(Query):
     """The trace of `operator`."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (), entry_dtype(self.operator)
 
 
@@ -148,15 +148,15 @@ class Norm(Query):
 
     ord: str | int = static(default="fro")
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Root(Query):
+class SqrtFactor(Query):
     """A square factor S such that operator = S Sᴴ."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return self.operator.shape, working_precision(self.operator)
 
 
@@ -164,7 +164,7 @@ class Root(Query):
 class LogDet(Query):
     """`log det operator`, for a positive definite operator."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (), real_dtype(self.operator)
 
 
@@ -172,7 +172,7 @@ class LogDet(Query):
 class LogAbsDet(Query):
     """log |det A|, for a square operator."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (), real_dtype(self.operator)
 
 
@@ -180,7 +180,7 @@ class LogAbsDet(Query):
 class SLogDet(Query):
     """`(phase, log |det operator|)`, for any square operator."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return ((), working_precision(self.operator)), ((), real_dtype(self.operator))
 
 
@@ -203,24 +203,24 @@ class LeastSquares(Query):
     rtol: float | None = static(default=None)
     rank: int | None = static(default=None)
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (self.operator.shape[1], *self.vector.shape[1:]), working_precision(
             self.operator, self.vector
         )
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class SVDvals(Query):
+class SingularValues(Query):
     """The singular values of `operator`, in decreasing order, or the `k` largest."""
 
     k: int | None = static(default=None)
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return (self.k or min(self.operator.shape, key=int),), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Eigvals(Query):
+class Eigenvalues(Query):
     """The eigenvalues of `operator`, or the `k` at one end of a Hermitian spectrum. A
     full Hermitian spectrum is in ascending order. A general spectrum is in decreasing
     magnitude order, breaking ties by decreasing real then imaginary part."""
@@ -228,7 +228,7 @@ class Eigvals(Query):
     k: int | None = static(default=None)
     which: Literal["largest", "smallest"] = static(default="largest")
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         dtype = (
             real_dtype(self.operator) if hermitian in properties else complex_dtype(self.operator)
         )
@@ -240,11 +240,13 @@ class Sample(Query):
     """`S z` with `operator = S Sᴴ` and standard normal z: a draw from N(0, operator).
     Its `key` is required."""
 
-    count: int | None = static(default=None)
+    num_samples: int | None = static(default=None)
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         n = self.operator.shape[0]
-        return ((n,) if self.count is None else (n, self.count)), working_precision(self.operator)
+        return ((n,) if self.num_samples is None else (n, self.num_samples)), working_precision(
+            self.operator
+        )
 
 
 def apply(
@@ -273,7 +275,7 @@ def solve(
     """`a⁻¹ b`: the same query as `apply(inv(a), b)`.
 
     A direct solve is `OK` only after its residual is checked against `a` as
-    written, unless `stx.compute` is called with ``check=False``.
+    written, unless `stx.compute` is called with ``verify_residuals=False``.
 
     Args:
         a: A square operator.
@@ -288,7 +290,9 @@ def solve(
     return apply(inv(a), b, method=method, key=key)
 
 
-def quad(a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None) -> Quad:
+def quadratic_form(
+    a: Operator, b: Array, *, method: Method | None = None, key: Array | None = None
+) -> QuadraticForm:
     """`bᴴ a b`, one value per column of `b`.
 
     With ``inv(K)`` this is the quadratic form bᴴ K⁻¹ b of a Gaussian density.
@@ -302,12 +306,12 @@ def quad(a: Operator, b: Array, *, method: Method | None = None, key: Array | No
     """
     is_square(a)
     vector_shape(a, b)
-    return Quad(operator=a, vector=b, method=method, key=key)
+    return QuadraticForm(operator=a, vector=b, method=method, key=key)
 
 
 def diagonal(
     a: Operator, offset: int = 0, *, method: Method | None = None, key: Array | None = None
-) -> Diag:
+) -> DiagonalEntries:
     """Read the entries of `a` whose column minus row is `offset`.
 
     Positive offsets are above the main diagonal and negative offsets are below it.
@@ -322,14 +326,14 @@ def diagonal(
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
-    return Diag(operator=a, offset=offset, method=method, key=key)
+    return DiagonalEntries(operator=a, offset=offset, method=method, key=key)
 
 
-def matrix(a: Operator) -> Matrix:
+def dense_entries(a: Operator) -> DenseEntries:
     """Read the whole matrix, subject to the plan's formation and work limits."""
     if not isinstance(a, Operator):
         raise TypeError("matrix expects a Structax operator")
-    return Matrix(operator=a)
+    return DenseEntries(operator=a)
 
 
 def trace(a: Operator, *, method: Method | None = None, key: Array | None = None) -> Trace:
@@ -426,7 +430,7 @@ def lstsq(
 
 def svdvals(
     a: Operator, *, k: int | None = None, method: Method | None = None, key: Array | None = None
-) -> SVDvals:
+) -> SingularValues:
     """The singular values of `a`, in decreasing order.
 
     Args:
@@ -437,7 +441,7 @@ def svdvals(
         key: A random key for the iterative method's start.
     """
     k = spectral_count(k, min(a.shape, key=int), method)
-    return SVDvals(operator=a, k=k, method=method, key=key)
+    return SingularValues(operator=a, k=k, method=method, key=key)
 
 
 def eigvals(
@@ -447,7 +451,7 @@ def eigvals(
     which: Literal["largest", "smallest"] = "largest",
     method: Method | None = None,
     key: Array | None = None,
-) -> Eigvals:
+) -> Eigenvalues:
     """The eigenvalues of a square operator.
 
     A full Hermitian spectrum is real and in ascending order. A general spectrum is
@@ -466,13 +470,13 @@ def eigvals(
     k = spectral_count(k, a.shape[0], method)
     if which not in ("largest", "smallest"):
         raise ValueError("which must be 'largest' or 'smallest'")
-    return Eigvals(operator=a, k=k, which=which, method=method, key=key)
+    return Eigenvalues(operator=a, k=k, which=which, method=method, key=key)
 
 
 def sample(
-    a: Operator, key: Array, *, count: int | None = None, method: Method | None = None
+    a: Operator, key: Array, *, num_samples: int | None = None, method: Method | None = None
 ) -> Sample:
-    """A draw from the Gaussian with covariance `a`, or `count` draws as columns.
+    """A draw from the Gaussian with covariance `a`, or `num_samples` draws as columns.
 
     The draw is S z for a factor S with a = S Sᴴ and standard normal z. Its
     derivative with respect to `a` is that of the chosen factor.
@@ -480,19 +484,19 @@ def sample(
     Args:
         a: A square positive semidefinite operator.
         key: A random key for z.
-        count: The number of independent draws. With the default, one draw of
-            shape ``(n,)``; otherwise an array of shape ``(n, count)``.
+        num_samples: The number of independent draws. With the default, one draw of
+            shape ``(n,)``; otherwise an array of shape ``(n, num_samples)``.
         method: A `stx.Method` for the draw, such as `stx.CG()` for the
             perturbation solve of ``sample(inv(P), key)`` with precision P, or
             `stx.CirculantEmbedding()` for a Toeplitz covariance.
     """
     is_square(a)
-    if count is not None:
-        if isinstance(count, bool) or not isinstance(count, int):
-            raise TypeError("count must be a nonnegative int or None, excluding bool")
-        if count < 0:
-            raise ValueError("count must be nonnegative")
-    return Sample(operator=a, key=key, count=count, method=method)
+    if num_samples is not None:
+        if isinstance(num_samples, bool) or not isinstance(num_samples, int):
+            raise TypeError("num_samples must be a nonnegative int or None, excluding bool")
+        if num_samples < 0:
+            raise ValueError("num_samples must be nonnegative")
+    return Sample(operator=a, key=key, num_samples=num_samples, method=method)
 
 
 def _require_array(b):
@@ -533,7 +537,7 @@ def is_square(a):
 def spectral_count(k, size, method):
     """Validate a spectral method's requested count and return an integer or None."""
     if k is None:
-        if method is not None and not isinstance(method, Approx):
+        if method is not None and not isinstance(method, Auto):
             raise ValueError("a named spectral method needs k")
         return None
     if isinstance(k, (bool, np.bool_)):
@@ -642,10 +646,10 @@ def norm(a: Operator, ord: str | int = "fro") -> Norm:
     return Norm(operator=a, ord=ord)
 
 
-def root(a: Operator, *, method: Method | None = None) -> Root:
+def sqrt_factor(a: Operator, *, method: Method | None = None) -> SqrtFactor:
     """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
     is_square(a)
-    return Root(operator=a, method=method)
+    return SqrtFactor(operator=a, method=method)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -656,7 +660,7 @@ class Entries(Query):
     cols: Array = field(metadata={"coordinate": lambda q: q.operator.shape[1]})
     static_coordinates: tuple[tuple[int, ...], tuple[int, ...]] | None = static(default=None)
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return self.rows.shape, entry_dtype(self.operator)
 
 
@@ -697,7 +701,7 @@ class Inertia(Query):
 
     atol: float = static(default=0.0)
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return (3,), "index"
 
 
@@ -716,17 +720,19 @@ def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Cond(Query):
+class ConditionNumber(Query):
     """A condition number, or its reciprocal, with an optional explicit estimator."""
 
     ord: int = static(default=1)
     reciprocal: bool = static(default=False)
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return (), real_dtype(self.operator)
 
 
-def cond(a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None) -> Cond:
+def cond(
+    a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None
+) -> ConditionNumber:
     """Compute a condition number; ord=2 uses singular values.
 
     Use method=HagerHigham() for matrix-free 1-norm estimation.
@@ -745,36 +751,38 @@ def cond(a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = No
         raise TypeError("cond method must be HagerHigham() or None")
     if method is not None and ord != 1:
         raise ValueError("HagerHigham requires ord=1")
-    return Cond(operator=a, ord=ord, method=method)
+    return ConditionNumber(operator=a, ord=ord, method=method)
 
 
-def rcond(a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None) -> Cond:
+def rcond(
+    a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None
+) -> ConditionNumber:
     """Reciprocal condition estimate, zero when an exact reduction detects singularity.
 
     Matrix-free estimates retain failed solve statuses: a singular or unresolved
     factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.
     """
     query = cond(a, ord=ord, method=method)
-    return Cond(operator=query.operator, ord=query.ord, reciprocal=True, method=method)
+    return ConditionNumber(operator=query.operator, ord=query.ord, reciprocal=True, method=method)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class DetPoly(Query):
+class DetPolynomial(Query):
     """The ascending coefficients of det(I + t A), through a specified degree."""
 
     degree: int = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return (self.degree + 1,), working_precision(self.operator)
 
 
-def det_poly(a: Operator, degree: int) -> DetPoly:
+def det_polynomial(a: Operator, degree: int) -> DetPolynomial:
     """Return [e₀, …, e_degree] with zeros beyond the degree of det(I + t A)."""
     is_square(a)
     degree = index(degree)
     if degree < 0:
         raise ValueError("degree must be nonnegative")
-    return DetPoly(operator=a, degree=degree)
+    return DetPolynomial(operator=a, degree=degree)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -786,7 +794,7 @@ class ShiftedSolve(Query):
     methods: tuple[CG, ...] = static()
     index: int = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return self.vector.shape, working_precision(self.operator, self.vector)
 
 
@@ -843,3 +851,26 @@ def shifted_solves(
             continue
         result.append(solve(shifted_operator(a, shift, m), b, method=m))
     return tuple(result)
+
+
+__all__ = [
+    "Apply",
+    "QuadraticForm",
+    "DiagonalEntries",
+    "DenseEntries",
+    "Trace",
+    "Norm",
+    "SqrtFactor",
+    "LogDet",
+    "LogAbsDet",
+    "SLogDet",
+    "LeastSquares",
+    "SingularValues",
+    "Eigenvalues",
+    "Sample",
+    "Entries",
+    "Inertia",
+    "ConditionNumber",
+    "DetPolynomial",
+    "ShiftedSolve",
+]

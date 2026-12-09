@@ -464,7 +464,7 @@ class Zero(Leaf):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Circulant(Leaf):
-    """The circulant matrix with first column `column`. The Fourier transform
+    """The circulant matrix with first column `column`. The DFT transform
     diagonalizes it."""
 
     serializable: ClassVar[bool] = True
@@ -661,8 +661,8 @@ class BandedLU(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Fourier(Leaf):
-    """The unitary discrete Fourier transform on 𝔽ⁿ. It holds no scalars."""
+class DFT(Leaf):
+    """The unitary discrete DFT transform on 𝔽ⁿ. It holds no scalars."""
 
     serializable: ClassVar[bool] = True
 
@@ -697,7 +697,7 @@ class Fourier(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Sine(Leaf):
+class DST(Leaf):
     """The orthogonal discrete sine transform (DST-I) on ℝⁿ, which diagonalizes every
     symmetric tridiagonal Toeplitz matrix. It holds no scalars and is its own inverse."""
 
@@ -726,20 +726,13 @@ class Sine(Leaf):
 
 @is_directly_solvable.register
 def _direct_leaf_solve(
-    op: Diagonal
-    | Identity
-    | Triangular
-    | Permutation
-    | ToeplitzLevinson
-    | BandedLU
-    | Fourier
-    | Sine,
+    op: Diagonal | Identity | Triangular | Permutation | ToeplitzLevinson | BandedLU | DFT | DST,
 ) -> bool:
     return True
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Cosine(Leaf):
+class DCT(Leaf):
     """The orthonormal DCT-II on a cell-centered grid."""
 
     serializable: ClassVar[bool] = True

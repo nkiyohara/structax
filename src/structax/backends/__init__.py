@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
-from ..errors import Unsupported
+from ..errors import Unsupported as Unsupported
 from .base import Backend, working_dtype
 
 try:
@@ -234,6 +234,5 @@ __all__ = [
     "canonical_dtype",
     "providing",
     "register_kinds",
-    "use_backend",
     "working_dtype",
 ]

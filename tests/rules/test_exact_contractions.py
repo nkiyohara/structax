@@ -9,7 +9,7 @@ from support.arrays import to_host_array
 
 import structax as stx
 
-LIMITS = stx.Limits(form=0, column_loops=0)
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
 
 
 def _array(backend):
@@ -70,7 +70,7 @@ def _reference(matrix, kind):
 def _structured(kind, t, convert):
     if kind in ("reflect", "dirichlet"):
         kernel = convert(np.array([0.2, 2.0, 0.2])) + t * convert(np.array([0.03, 0.1, 0.03]))
-        return stx.convolve(kernel, (5,), stx.positive_definite, boundary=kind)
+        return stx.structures.convolution(kernel, (5,), stx.positive_definite, boundary=kind)
     if kind in ("circulant", "toeplitz"):
         c = convert(np.array([3.0, 0.2, 0.05, 0.2])) + t * convert(
             np.array([0.2, 0.03, 0.01, 0.03])
@@ -148,7 +148,7 @@ def test_determinants_contract_each_factor_or_sparse_support(backend, quantity, 
                 values = convert(matrix(0.0)[rows, cols]) + t * convert(
                     (rows == cols).astype(float)
                 )
-                return stx.static_sparse(
+                return stx.sparsity.static_sparse(
                     values, tuple(rows), tuple(cols), (4, 4), stx.positive_definite
                 )
             a = stx.block_diag(*(stx.dense(blocks[i], stx.positive_definite) for i in range(2)))
@@ -171,7 +171,7 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
             dense = _matrix("reflect", 0.0)
         else:
             kernel = np.array([[2.0, 0.1, 0.05], [0.2, 0.0, 0.0]])
-            a = stx.bccb(convert(kernel))
+            a = stx.structures.bccb(convert(kernel))
             coordinates = list(np.ndindex(kernel.shape))
             dense = np.array(
                 [
@@ -183,19 +183,18 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
         p = a.H @ a @ a.H @ a + 0.2 * stx.identity(n)
         expected = dense.T @ dense @ dense.T @ dense + 0.2 * np.eye(n)
         rhs = convert(np.linspace(0.2, 1.0, n))
-        direct = stx.compute(stx.solve(p, rhs), limits=LIMITS, return_result=True)
+        direct = stx.results(stx.solve(p, rhs), limits=LIMITS)
         assert direct.ok
         np.testing.assert_allclose(
             to_host_array(direct.value), np.linalg.solve(expected, to_host_array(rhs)), atol=1e-10
         )
-        iterative = stx.compute(
+        iterative = stx.results(
             stx.solve(
                 stx.assume(p, stx.positive_definite),
                 rhs,
                 method=stx.CG(preconditioner=p, rtol=1e-10, max_iterations=10),
             ),
             limits=LIMITS,
-            return_result=True,
         )
         assert iterative.ok
         np.testing.assert_allclose(
@@ -218,7 +217,8 @@ def test_block_solve_retains_diagonal_pivot_eligibility(backend):
             c = stx.dense(convert(constraints) * (1 + 0.03 * t))
             a = stx.assume(stx.block([[h, c.H], [c, None]]), stx.hermitian)
             value = stx.compute(
-                stx.solve(a, convert(rhs) * (1 + 0.1 * t)), limits=stx.Limits(form=n * m)
+                stx.solve(a, convert(rhs) * (1 + 0.1 * t)),
+                limits=stx.Limits(max_dense_entries=n * m),
             )
             return (value * convert(weights)).sum()
 
@@ -269,7 +269,9 @@ def test_sparse_complex_phase_and_duplicate_support(backend, orientation):
     with stx.use_backend(backend):
 
         def function(t):
-            a = stx.static_sparse(convert(entries) + t * convert(direction), rows, cols, (3, 3))
+            a = stx.sparsity.static_sparse(
+                convert(entries) + t * convert(direction), rows, cols, (3, 3)
+            )
             a = a if orientation == "plain" else a.T if orientation == "transpose" else a.H
             phase, magnitude = stx.compute(stx.slogdet(a), limits=LIMITS)
             return magnitude + 0.3 * phase.real + 0.2 * phase.imag
@@ -314,7 +316,7 @@ def test_contraction_cost_grows_quasilinearly(family, mode):
                     + np.diag(np.full(n - 1, -0.2), -1)
                 )
                 rows, cols = np.nonzero(matrix)
-                a = stx.static_sparse(
+                a = stx.sparsity.static_sparse(
                     matrix[rows, cols],
                     tuple(rows),
                     tuple(cols),

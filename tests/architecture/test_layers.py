@@ -39,9 +39,12 @@ LAYERS = (
     ),
     (("egraph",), ("rules", "egraph.graph")),
     (("planner",), ("rules", "egraph")),
-    (("api", "diagnostics", "serialization", "structax"), ("planner",)),
+    (("api", "structure_suggestion", "serialization", "structax"), ("planner",)),
     (
         (
+            "sparsity",
+            "randomized",
+            "factor_updates",
             "_domain",
             "distributions",
             "curvature",
@@ -163,7 +166,8 @@ def _owner(module):
 def _private_layer_peer(source, target):
     source_parts, target_parts = source.split("."), target.split(".")
     return (
-        len(source_parts) == len(target_parts) == 2
+        len(source_parts) >= 2
+        and len(target_parts) == 2
         and source_parts[0] == target_parts[0]
         and _private(target_parts[1])
         and any(source_parts[1] in peers and target_parts[1] in peers for peers, _ in LAYERS)
@@ -212,7 +216,7 @@ def _import_model():
                     imports[module].append((node.lineno, target))
                     if target in modules and target != module:
                         edges[module].add(target)
-                    # Flat modules in one layer can share a package-private
+                    # Modules in one layer can share a package-private
                     # module. Private symbols still belong to the declaring module.
                     if (
                         _owner(target) != _owner(module)

@@ -1,7 +1,15 @@
 """The public interface is importable, complete and described."""
 
+import builtins
+import importlib
 import inspect
+import keyword
+import pkgutil
+import re
+import subprocess
+import sys
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,7 +23,7 @@ def test_every_public_name_exists():
 
 
 def test_concrete_operators_and_queries_live_in_their_own_modules():
-    bases = {stx.Operator, stx.Factored, stx.TensorNetwork, stx.Query}
+    bases = {stx.Operator, stx.operators.Factored, stx.TensorNetwork, stx.Query}
     for name in stx.__all__:
         value = getattr(stx, name)
         if inspect.isclass(value) and issubclass(value, (stx.Operator, stx.Query)):
@@ -103,46 +111,713 @@ def test_lean_interop_declares_all():
     assert all(hasattr(lean, name) for name in lean.__all__)
 
 
-@pytest.mark.parametrize("query_fn", [stx.apply, stx.solve, stx.quad, stx.lstsq])
+@pytest.mark.parametrize("query_fn", [stx.apply, stx.solve, stx.quadratic_form, stx.lstsq])
 def test_vector_queries_reject_non_arrays_cleanly(query_fn):
     a = stx.diag(np.array([1.0, 2.0]))
     with pytest.raises(TypeError, match="expected an array vector or matrix, got list"):
         query_fn(a, [1.0, 2.0])
 
 
-def test_selected_public_names_are_exported():
-    for name in (
-        "positive",
-        "PositiveScalar",
-        "cond",
-        "rcond",
-        "status",
-        "ok",
-        "save_plan",
-        "load_plan",
-        "BiCGSTAB",
-        "Chebyshev",
-        "FlexibleCG",
-        "FlexibleGMRES",
-        "BlockCG",
-        "BlockGMRES",
-        "block_jacobi_preconditioner",
-        "kronecker_nearest_preconditioner",
-        "ic0_preconditioner",
-        "randomized_svd_operator",
-        "nystrom_operator",
-        "interpolative_decomposition",
-        "cur_decomposition",
-    ):
-        assert hasattr(stx, name), name
-        assert name in stx.__all__, name
-
-
 def test_public_builders_and_default_registry():
-    assert "default_rules" in stx.__all__ and "rules" not in stx.__all__
+    assert "default_rules" in stx.__all__ and "rules" in stx.__all__
     assert not hasattr(stx, "Wavelet") and not hasattr(stx, "SparseSketch")
     assert (
         inspect.signature(stx.singular_triplets).parameters["k"].kind
         is inspect.Parameter.KEYWORD_ONLY
     )
     assert stx.polar.__module__ == stx.symplectic_form.__module__ == "structax.operators.builders"
+
+
+TOP_LEVEL = [
+    # 1. Tensors and networks (36)
+    "Axis",
+    "TensorSpace",
+    "Signature",
+    "TensorNetwork",
+    "as_operator",
+    "einsum",
+    "sum",
+    "mean",
+    "multiply",
+    "tensordot",
+    "inner",
+    "outer",
+    "broadcast_to",
+    "concatenate",
+    "stack",
+    "expand_dims",
+    "squeeze",
+    "moveaxis",
+    "swapaxes",
+    "reshape",
+    "repeat",
+    "tile",
+    "flip",
+    "roll",
+    "pad",
+    "diff",
+    "cumsum",
+    "ones",
+    "ones_like",
+    "zeros",
+    "zeros_like",
+    "partial_trace",
+    "axis_permutation",
+    "rowwise_kron",
+    "cp_unfold",
+    "tucker_unfold",
+    # 2. Operators and builders (37)
+    "Operator",
+    "dense",
+    "diag",
+    "identity",
+    "identity_like",
+    "triangular",
+    "orthonormal",
+    "permutation",
+    "selection",
+    "sparse",
+    "low_rank",
+    "positive_scalar",
+    "reversal",
+    "cyclic_shift",
+    "zero_padding",
+    "finite_difference",
+    "prefix_sum",
+    "banded",
+    "toeplitz",
+    "circulant",
+    "hankel",
+    "tridiagonal_toeplitz",
+    "reflective_tridiagonal",
+    "symplectic_form",
+    "dft",
+    "dct",
+    "dst",
+    "wavelet",
+    "kron",
+    "kron_sum",
+    "multi_dot",
+    "block",
+    "block_diag",
+    "direct_sum",
+    "linear",
+    "jacobian",
+    "hessian",
+    # 3. Matrix functions (17)
+    "inv",
+    "pinv",
+    "null_space",
+    "orth_complement",
+    "polar",
+    "expm",
+    "logm",
+    "sqrtm",
+    "inv_sqrtm",
+    "fractional_matrix_power",
+    "sinm",
+    "cosm",
+    "sinhm",
+    "coshm",
+    "tanhm",
+    "matrix_function",
+    "singular_value_function",
+    # 4. Properties (16)
+    "Property",
+    "assume",
+    "hermitian",
+    "symmetric",
+    "positive_definite",
+    "positive_semidefinite",
+    "positive_diagonal",
+    "diagonally_dominant",
+    "invertible",
+    "full_column_rank",
+    "full_row_rank",
+    "unitary",
+    "isometry",
+    "normal",
+    "skew_hermitian",
+    "symplectic",
+    # 5. Queries (32)
+    "Query",
+    "apply",
+    "solve",
+    "lstsq",
+    "compatible_solve",
+    "shifted_solves",
+    "quadratic_form",
+    "dense_entries",
+    "entries",
+    "diagonal",
+    "trace",
+    "norm",
+    "cond",
+    "rcond",
+    "logdet",
+    "logabsdet",
+    "slogdet",
+    "det_polynomial",
+    "inertia",
+    "sqrt_factor",
+    "sample",
+    "eigvals",
+    "svdvals",
+    "eigenpairs",
+    "singular_triplets",
+    "generalized_schur",
+    "pencil_eigenpairs",
+    "principal_angles",
+    "krylov_projection",
+    "phi_action",
+    "chebyshev_action",
+    "chebyshev_actions",
+    # 6. Methods (28)
+    "Method",
+    "Auto",
+    "CG",
+    "MINRES",
+    "GMRES",
+    "BiCGSTAB",
+    "LSMR",
+    "Chebyshev",
+    "FlexibleCG",
+    "FlexibleGMRES",
+    "BlockCG",
+    "BlockGMRES",
+    "ADI",
+    "CirculantEmbedding",
+    "QRCholesky",
+    "Lanczos",
+    "LOBPCG",
+    "Arnoldi",
+    "RandomizedSVD",
+    "LanczosFunction",
+    "ArnoldiFunction",
+    "TaylorExp",
+    "Hutchinson",
+    "HutchPP",
+    "XTrace",
+    "XDiag",
+    "SLQ",
+    "HagerHigham",
+    # 7. Entry points (19)
+    "compute",
+    "results",
+    "values",
+    "plan",
+    "explain",
+    "cost",
+    "factor",
+    "to_dense",
+    "batch",
+    "record_plans",
+    "suggest_structure",
+    "calibrate_hardware",
+    "Limits",
+    "Result",
+    "Status",
+    "Diagnostics",
+    "Rules",
+    "default_rules",
+    "use_backend",
+    # 8. Errors (5)
+    "StructaxError",
+    "NumericalError",
+    "PlanningError",
+    "SearchBudgetExceeded",
+    "Unsupported",
+    # 9. Sub-namespaces (15)
+    "api",
+    "rules",
+    "structures",
+    "sparsity",
+    "state_space",
+    "preconditioning",
+    "randomized",
+    "factor_updates",
+    "serialization",
+    "distributions",
+    "riccati",
+    "curvature",
+    "implicit",
+    "scaling",
+    "interop",
+]
+
+CURATED = {
+    "api": [
+        "Plan",
+        "ComputeFunction",
+        "Batch",
+        "clear_plan_caches",
+        "QueryFactory",
+        "SupportsFactorQuery",
+        "QueryTree",
+        "ResultTree",
+        "Cost",
+        "CostModel",
+        "HardwareProfile",
+        "PlanRecording",
+        "RecordedCall",
+        "DuplicateFactorization",
+        "StructureSuggestion",
+        "worst_status",
+    ],
+    "rules": [
+        "Rule",
+        "Pullback",
+        "core_rules",
+        "fact",
+        "factorization",
+        "reduction",
+        "rewrite",
+        "network_rewrite",
+        "fusion",
+        "derivative",
+        "tangent",
+        "infer",
+        "properties_of",
+        "ask",
+        "require",
+        "verify_promise",
+        "guard",
+        "measure",
+        "norm_witness",
+    ],
+    "structures": [
+        "block_toeplitz",
+        "block_circulant",
+        "bttb",
+        "bccb",
+        "cauchy_like",
+        "loewner",
+        "toeplitz_to_cauchy_like",
+        "hodlr",
+        "hss",
+        "block_banded",
+        "block_bidiagonal",
+        "block_tridiagonal",
+        "bordered_block_banded",
+        "periodic_block_tridiagonal",
+        "inverse_blocks",
+        "CyclicReduction",
+        "tiled_kernel",
+        "convolution",
+        "tensor_train",
+        "tensor_train_vector",
+        "tensor_train_add",
+        "tensor_train_matmul",
+        "tensor_train_round",
+    ],
+    "sparsity": [
+        "static_sparse",
+        "SparseOrdering",
+        "analyze_sparse",
+        "analyze_sparse_qr",
+        "selected_inverse_entries",
+        "sparse_inverse_block",
+        "sparse_cholesky_update",
+        "GraphProbing",
+        "color_graph",
+        "probe_sparse",
+    ],
+    "state_space": [
+        "LinearGaussianStateSpace",
+        "FilteringState",
+        "SmoothingState",
+        "BridgeState",
+        "lti_state_space",
+        "causal_state_space",
+        "block_causal_state_space",
+        "semiseparable",
+        "semiseparable_triangular",
+        "diagonal_low_rank_transitions",
+        "compact_wy_transitions",
+        "householder_transitions",
+        "state_response",
+        "bilinear_step",
+        "zoh_step",
+        "van_loan_step",
+    ],
+    "preconditioning": [
+        "block_jacobi_preconditioner",
+        "block_schur_preconditioner",
+        "chan_preconditioner",
+        "strang_preconditioner",
+        "bccb_preconditioner",
+        "kronecker_nearest_preconditioner",
+        "incomplete_cholesky_preconditioner",
+        "adaptive_nystrom_preconditioner",
+        "Nystrom",
+        "PivotedCholesky",
+    ],
+    "randomized": [
+        "randomized_svd_operator",
+        "nystrom_operator",
+        "interpolative_decomposition",
+        "cur_decomposition",
+        "hodlr_compress",
+        "hss_compress",
+        "sparse_sketch",
+    ],
+    "factor_updates": ["update_cholesky", "downdate_cholesky", "update_qr", "update_factor"],
+    "serialization": [
+        "save_operator",
+        "load_operator",
+        "save_plan",
+        "load_plan",
+        "plan_summary",
+        "save_plan_metadata",
+    ],
+    "distributions": ["Gaussian", "StudentT"],
+    "riccati": [
+        "solve_continuous_are",
+        "solve_discrete_are",
+        "solve_lyapunov_factor",
+        "finite_horizon_lqr",
+        "FiniteHorizonLQR",
+    ],
+    "curvature": [
+        "kfac",
+        "factored_kfac",
+        "ekfac",
+        "gauss_newton",
+        "empirical_fisher",
+        "softmax_jacobian",
+        "softmax_fisher",
+        "layer_norm_jacobian",
+        "rms_norm_jacobian",
+        "dirichlet_fisher",
+        "bfgs",
+        "bfgs_inverse",
+    ],
+    "implicit": ["find_root", "minimize", "fixed_point", "BFGS", "LBFGS"],
+    "scaling": ["matrix_scaling", "ScalingSolution"],
+    "interop": ["equinox", "flax", "jax", "lean", "lineax", "scipy", "torch"],
+    "interop.jax": ["PyTreeCoordinates", "pytree_coordinates", "linear"],
+    "interop.equinox": ["ModuleCoordinates", "module_coordinates", "linear"],
+    "interop.flax": ["ModuleCoordinates", "module_coordinates", "linear"],
+    "interop.torch": ["ModuleCoordinates", "module_coordinates", "linear", "from_torch_sparse"],
+    "interop.lineax": ["from_lineax", "to_lineax"],
+    "interop.scipy": [
+        "from_scipy",
+        "to_scipy",
+        "from_scipy_linear_operator",
+        "to_scipy_linear_operator",
+    ],
+    "interop.lean": [
+        "Composition",
+        "Premise",
+        "Proof",
+        "Unvalidated",
+        "Validation",
+        "proof",
+        "theorems",
+    ],
+}
+
+RETIRED = [
+    "Approx",
+    "Batch",
+    "CyclicReduction",
+    "Factored",
+    "Gaussian",
+    "GraphProbing",
+    "InspectionReport",
+    "Nystrom",
+    "OpenHypergraph",
+    "PivotedCholesky",
+    "Plan",
+    "PositiveScalar",
+    "Space",
+    "StructureReport",
+    "TargetProfile",
+    "adaptive_nystrom",
+    "analyze_sparse",
+    "analyze_sparse_qr",
+    "bccb",
+    "bccb_preconditioner",
+    "bilinear_step",
+    "block_banded",
+    "block_bidiagonal",
+    "block_causal_ssm",
+    "block_circulant",
+    "block_jacobi_preconditioner",
+    "block_schur_preconditioner",
+    "block_toeplitz",
+    "block_tridiagonal",
+    "bordered_block_banded",
+    "bttb",
+    "calibrate_target",
+    "cauchy_like",
+    "causal_ssm",
+    "chan_preconditioner",
+    "chebyshev_poly",
+    "chebyshev_polys",
+    "compact_wy_transitions",
+    "convolve",
+    "cos",
+    "cosh",
+    "cosine",
+    "cur_decomposition",
+    "det_poly",
+    "diagnose_structure",
+    "diagonal_low_rank",
+    "downdate_cholesky",
+    "exp",
+    "fourier",
+    "hadamard",
+    "hodlr",
+    "hodlr_compress",
+    "householder_transitions",
+    "hss",
+    "hss_compress",
+    "ic0_preconditioner",
+    "inspect",
+    "interpolative_decomposition",
+    "inv_sqrt",
+    "inverse_blocks",
+    "kronecker_nearest_preconditioner",
+    "load_operator",
+    "load_plan",
+    "loewner",
+    "log",
+    "lti_ssm",
+    "matrix",
+    "nystrom_operator",
+    "ok",
+    "periodic_block_tridiagonal",
+    "positive",
+    "power",
+    "product",
+    "quad",
+    "randomized_svd_operator",
+    "register_kinds",
+    "root",
+    "save_operator",
+    "save_plan",
+    "scalar_function",
+    "select",
+    "selected_inverse_entries",
+    "semiseparable",
+    "semiseparable_triangular",
+    "sin",
+    "sine",
+    "sinh",
+    "sparse_cholesky_update",
+    "sparse_inverse_block",
+    "sparse_sketch",
+    "sqrt",
+    "state_response",
+    "static_sparse",
+    "status",
+    "strang_preconditioner",
+    "tanh",
+    "tensor_train",
+    "tensor_train_add",
+    "tensor_train_matmul",
+    "tensor_train_round",
+    "tensor_train_vector",
+    "tiled_kernel",
+    "toeplitz_to_cauchy_like",
+    "unwrap",
+    "update_cholesky",
+    "update_factor",
+    "update_qr",
+    "van_loan_step",
+    "zoh_step",
+]
+
+
+def test_top_level_all_is_the_curated_list():
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 205
+    assert stx.__all__ == TOP_LEVEL
+    assert {
+        (a, b)
+        for a in TOP_LEVEL
+        for b in TOP_LEVEL
+        if a != b and a.lower() == b.lower() and a.islower()
+    } == {("rules", "Rules")}
+
+
+def namespace(name):
+    if name.startswith("interop."):
+        if name != "interop.lean":
+            pytest.importorskip(name.split(".")[-1])
+    return importlib.import_module(f"structax.{name}")
+
+
+@pytest.mark.parametrize("name", CURATED)
+def test_each_public_namespace_lists_exactly_its_curated_names(name):
+    assert namespace(name).__all__ == CURATED[name]
+
+
+def test_public_namespaces_do_not_share_names():
+    names = set(TOP_LEVEL)
+    for name in CURATED:
+        if not name.startswith("interop."):
+            public = namespace(name).__all__
+            assert names.isdisjoint(public)
+            names.update(public)
+
+
+def test_extension_modules_do_not_list_documented_names():
+    families = [m.name for m in pkgutil.iter_modules(stx.structures.__path__)]
+    names = set(TOP_LEVEL).union(*(v for k, v in CURATED.items() if "." not in k))
+    for name in (
+        "operators",
+        "operators.capabilities",
+        "queries",
+        "methods",
+        "properties",
+        "backends",
+        "ir",
+        "kernels",
+        "functions",
+        "functions.spectral",
+        *("structures." + family for family in families),
+    ):
+        assert names.isdisjoint(getattr(namespace(name), "__all__", ())), name
+
+
+def test_dir_lists_exactly_the_public_names():
+    assert dir(stx) == sorted([*TOP_LEVEL, "__version__"])
+    assert dir(stx.structures) == sorted(CURATED["structures"])
+
+
+def test_import_structax_does_not_load_lazy_namespaces():
+    lazy = (
+        "sparsity",
+        "state_space",
+        "randomized",
+        "factor_updates",
+        "distributions",
+        "riccati",
+        "curvature",
+        "implicit",
+        "scaling",
+        "interop",
+    )
+    source = (
+        "import sys, structax\n"
+        f"assert not any('structax.'+name in sys.modules for name in {lazy!r})"
+    )
+    subprocess.run([sys.executable, "-c", source], check=True)
+
+
+@pytest.mark.parametrize("name", ["", *CURATED])
+def test_every_public_name_resolves(name):
+    module = namespace(name) if name else stx
+    for public in module.__all__:
+        if name == "interop":
+            namespace("interop." + public)
+        assert getattr(module, public) is not None
+
+
+@pytest.mark.parametrize("name", RETIRED)
+def test_retired_names_raise_attribute_error(name):
+    assert not hasattr(stx, name)
+    assert not hasattr(stx.rules, "default_rules")
+
+
+def test_public_names_do_not_shadow_stdlib_or_builtins():
+    reserved = sys.stdlib_module_names | set(dir(builtins)) | set(keyword.kwlist)
+    assert set(TOP_LEVEL) & reserved <= {"sum", "trace"}
+
+
+def test_no_submodule_shares_a_name_with_its_package_attribute():
+    for item in pkgutil.walk_packages(stx.__path__, "structax."):
+        owner, name = item.name.rsplit(".", 1)
+        if item.name.startswith("structax.interop."):
+            module = namespace(item.name.removeprefix("structax."))
+        else:
+            module = importlib.import_module(item.name)
+        assert getattr(importlib.import_module(owner), name) is module, item.name
+
+
+def test_query_classes_do_not_reuse_operator_class_names():
+    def names(module, base):
+        return {
+            cls.__name__
+            for cls in vars(module).values()
+            if inspect.isclass(cls) and issubclass(cls, base)
+        }
+
+    assert names(stx.operators, stx.Operator).isdisjoint(names(stx.queries, stx.Query))
+
+
+def test_banned_vocabulary_is_absent():
+    banned = re.compile(
+        r"\b(?:cod|dom|cod_ports|dom_ports|split_cut|repartition|OpenHypergraph|hypergraph|Spider|spider|relational|contains_contraction|AtomNode|atom_facts|FactoredNode|return_result|n_or_a)\b|\bFactor\(|\bserve\s*="
+    )
+    root = Path(stx.__file__).resolve().parents[2]
+    for folder in ("src", "tests"):
+        for path in (root / folder).rglob("*.py"):
+            if path.resolve() != Path(__file__).resolve():
+                assert not banned.search(path.read_text()), path
+
+
+def test_operator_has_no_capability_flags():
+    flags = {
+        "directly_solvable",
+        "supports_principal_slice",
+        "has_stored_frobenius_parts",
+        "slice_principal",
+    }
+    pending = [stx.Operator]
+    while pending:
+        cls = pending.pop()
+        assert flags.isdisjoint(vars(cls))
+        pending.extend(cls.__subclasses__())
+
+
+def test_backends_keep_one_pytree_layout_per_backend():
+    import jax
+
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+    from structax.fields import pytree_layout_of
+
+    by_name("torch")
+    op = stx.diag(np.ones(3))
+    leaves, tree = jax.tree.flatten(op)
+    op = tree.unflatten(leaves)
+    initial_tree = tree
+    first = pytree_layout_of(op, "jax")
+    assert first is not None
+    leaves, spec = torch.utils._pytree.tree_flatten(op)
+    rebuilt = torch.utils._pytree.tree_unflatten(leaves, spec)
+    assert pytree_layout_of(rebuilt, "torch") is not None
+    assert pytree_layout_of(rebuilt, "jax") is first
+    leaves, tree = jax.tree.flatten(rebuilt)
+    assert tree == initial_tree
+    rebuilt = tree.unflatten(leaves)
+    assert set(rebuilt._pytree_layouts) == {"jax", "torch"}
+    assert {"_jax_literals", "_jax_tree", "_torch_literals", "_torch_tree", "_sharing"}.isdisjoint(
+        vars(rebuilt)
+    )
+
+
+@pytest.mark.parametrize(
+    ("array_function", "args", "size_builder"),
+    [
+        ("flip", (), "reversal"),
+        ("roll", (1,), "cyclic_shift"),
+        ("pad", (1,), "zero_padding"),
+        ("diff", (), "finite_difference"),
+        ("cumsum", (), "prefix_sum"),
+    ],
+)
+def test_array_functions_direct_integer_sizes_to_the_size_builder(
+    array_function, args, size_builder
+):
+    with pytest.raises(TypeError, match=size_builder):
+        getattr(stx, array_function)(4, *args)
+    assert isinstance(getattr(stx, size_builder)(4, *args), stx.Operator)
+
+
+def test_multiply_broadcasts_tensor_operands_like_numpy():
+    left, right = np.arange(2.0).reshape(2, 1), np.arange(3.0)
+    with stx.use_backend("numpy"):
+        np.testing.assert_equal(stx.compute(stx.multiply(left, right)), left * right)

@@ -1,4 +1,4 @@
-"""Contractions of side_matrices incident on a single common Frobenius spider."""
+"""Contractions of side_matrices incident on a single common Frobenius wire."""
 
 from dataclasses import dataclass
 from functools import reduce

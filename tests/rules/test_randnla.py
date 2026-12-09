@@ -28,7 +28,9 @@ class LowRankFactory(Method):
 
     def __call__(self, a):
         factory = (
-            planned.nystrom if isinstance(self.settings, stx.Nystrom) else planned.pivoted_cholesky
+            planned.nystrom
+            if isinstance(self.settings, stx.preconditioning.Nystrom)
+            else planned.pivoted_cholesky
         )
         return factory(a, self.settings, source_properties=frozenset((stx.positive_semidefinite,)))
 
@@ -73,7 +75,7 @@ def test_block_jacobi_partitions(backend):
         pre = pc.block_jacobi_preconditioner(stx.assume(operator, stx.positive_definite))
         assert isinstance(pre, BlockDiagonal)
         rhs = array(np.arange(1.0, 5.0))
-        answer = stx.compute(stx.solve(pre, rhs), limits=stx.Limits(form=0), return_result=True)
+        answer = stx.results(stx.solve(pre, rhs), limits=stx.Limits(max_dense_entries=0))
         np.testing.assert_allclose(
             to_host_array(answer.value),
             np.r_[np.linalg.solve(first, [1.0, 2.0]), np.linalg.solve(second, [3.0, 4.0])],
@@ -90,7 +92,7 @@ def test_block_jacobi_matrix_free_and_block_banded(backend):
         expected[start : start + 3, start : start + 3] = dense[start : start + 3, start : start + 3]
     np.testing.assert_allclose(to_host_array(pre.matvec(array(np.eye(7)))), expected)
     band = array(np.stack((np.eye(2) * 2, np.eye(2) * 3, np.eye(2) * 4)))
-    operator = stx.block_banded((band,), (0,), stx.positive_definite)
+    operator = stx.structures.block_banded((band,), (0,), stx.positive_definite)
     block_pre = pc.block_jacobi_preconditioner(operator.H)
     np.testing.assert_allclose(
         to_host_array(block_pre.matvec(array(np.eye(6)))), np.diag([2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
@@ -136,16 +138,14 @@ def test_ic0_exact_tridiagonal_without_fill(backend, storage):
         )
     else:
         rows, cols = np.nonzero(matrix)
-        a = stx.static_sparse(
+        a = stx.sparsity.static_sparse(
             array(matrix[rows, cols]), tuple(rows), tuple(cols), (n, n), stx.positive_definite
         )
-    pre = pc.ic0_preconditioner(a)
+    pre = pc.incomplete_cholesky_preconditioner(a)
     lower = pre.factors[0]
     assert all(i - j in (0, 1) for i, j in zip(lower.rows, lower.cols))
     np.testing.assert_allclose(to_host_array(pre.matvec(array(np.eye(n)))), matrix, atol=1e-12)
-    result = stx.compute(
-        stx.solve(pre, array(np.ones(n))), limits=stx.Limits(form=0), return_result=True
-    )
+    result = stx.results(stx.solve(pre, array(np.ones(n))), limits=stx.Limits(max_dense_entries=0))
     assert result.ok
     np.testing.assert_allclose(
         to_host_array(result.value), np.linalg.solve(matrix, np.ones(n)), rtol=1e-10
@@ -155,8 +155,10 @@ def test_ic0_exact_tridiagonal_without_fill(backend, storage):
 def test_ic0_nonpositive_pivot_is_unresolved(backend):
     array = backend.array
     a = stx.banded((array(np.array([1.0, -1.0, 2.0])),), (0,))
-    query = stx.solve(a, array(np.ones(3)), method=stx.GMRES(preconditioner=pc.ic0_preconditioner))
-    result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    query = stx.solve(
+        a, array(np.ones(3)), method=stx.GMRES(preconditioner=pc.incomplete_cholesky_preconditioner)
+    )
+    result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert int(result.status) == stx.Status.UNRESOLVED
 
 
@@ -169,9 +171,9 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
     basis = stx.dense(u)
     a = stx.assume(basis @ basis.H + 0.5 * stx.identity(10), stx.positive_definite)
     settings = (
-        stx.Nystrom(3, key=key(7), shift=0.5)
+        stx.preconditioning.Nystrom(3, key=key(7), shift=0.5)
         if factory is planned.nystrom
-        else stx.PivotedCholesky(3, shift=0.5)
+        else stx.preconditioning.PivotedCholesky(3, shift=0.5)
     )
 
     # Lane 5 and coordinator own the two named-dispatch gates. Exercise the
@@ -183,7 +185,7 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
         array(np.ones(10)),
         method=stx.GMRES(preconditioner=preconditioner, rtol=1e-9, max_iterations=30, restart=10),
     )
-    result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert result.ok
     reference = np.linalg.solve(
         to_host_array(u) @ to_host_array(u).T + 0.5 * np.eye(10), np.ones(10)
@@ -243,20 +245,22 @@ def test_cost_aware_selection_and_term_order(backend):
     value = Value((8,), np.dtype("float64"))
     with Builder((value,)):
         a = stx.toeplitz(value, stx.positive_definite)
-        factory, _ = planned.choose(a, lambda f, m: True, limits=stx.Limits(form=0), iterations=20)
+        factory, _ = planned.choose(
+            a, lambda f, m: True, limits=stx.Limits(max_dense_entries=0), iterations=20
+        )
         assert factory is planned.chan
         terms = (stx.diag(value, stx.positive_definite), a, stx.identity(8))
         choices = []
         for order in permutations(terms):
             op = sum(order[1:], order[0])
             factory, _ = planned.choose(
-                op, lambda f, m: True, limits=stx.Limits(form=0), iterations=20
+                op, lambda f, m: True, limits=stx.Limits(max_dense_entries=0), iterations=20
             )
             choices.append(factory)
         assert len(set(choices)) == 1
         assert choices[0] is planned.leading_terms
-    target = stx.TargetProfile("test", flops_per_second=100.0, bytes_per_second=1000.0)
-    score = planned.estimated_work(a, planned.chan, 20, stx.Limits(target=target))
+    target = stx.api.HardwareProfile("test", flops_per_second=100.0, bytes_per_second=1000.0)
+    score = planned.estimated_work(a, planned.chan, 20, stx.Limits(cost_model=target))
     assert score[0] > 0
 
 
@@ -274,13 +278,13 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
         stx.trace(a, method=methods[0], key=seed),
         stx.diagonal(a, method=methods[1], key=seed),
     )
-    rules = stx.rules.default_rules
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
-    answers = plan(queries, return_result=True)
-    separate = [stx.plan(q, limits=stx.Limits(form=0)) for q in queries]
+    rules = stx.default_rules
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
+    answers = plan.results(queries)
+    separate = [stx.plan(q, limits=stx.Limits(max_dense_entries=0)) for q in queries]
     assert flops(plan) < sum(flops(p) for p in separate)
     for answer, q, p in zip(answers, queries, separate, strict=True):
-        expected = p(q, return_result=True)
+        expected = p.results(q)
         np.testing.assert_allclose(
             to_host_array(answer.value), to_host_array(expected.value), rtol=1e-10, atol=1e-10
         )
@@ -298,10 +302,12 @@ def test_slq_variants_share_krylov(backend):
     method = stx.SLQ(4, steps=5)
     seed = key(10)
     queries = (stx.logdet(a, method=method, key=seed), stx.slogdet(a, method=method, key=seed))
-    plan = stx.plan(queries, rules=stx.rules.default_rules, limits=stx.Limits(form=0))
-    answers = plan(queries, return_result=True)
+    plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
+    answers = plan.results(queries)
     np.testing.assert_allclose(to_host_array(answers[0].value), to_host_array(answers[1].value[1]))
-    assert flops(plan) < sum(flops(stx.plan(q, limits=stx.Limits(form=0))) for q in queries)
+    assert flops(plan) < sum(
+        flops(stx.plan(q, limits=stx.Limits(max_dense_entries=0))) for q in queries
+    )
 
 
 @pytest.mark.slow
@@ -316,7 +322,8 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
         def loss(t):
             a = stx.dense(fixed + t * direction, stx.positive_definite)
             return stx.compute(
-                stx.logdet(a, method=stx.SLQ(5, steps=4), key=seed), limits=stx.Limits(form=0)
+                stx.logdet(a, method=stx.SLQ(5, steps=4), key=seed),
+                limits=stx.Limits(max_dense_entries=0),
             )
 
         actual = jax.grad(loss)(0.2) if mode == "reverse" else jax.jvp(loss, (0.2,), (1.0,))[1]
@@ -334,7 +341,7 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
         a = stx.dense(fixed + t * direction, stx.positive_definite)
         return stx.compute(
             stx.logdet(a, method=stx.SLQ(5, steps=4), key=torch.tensor(3)),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
 
     t = torch.tensor(0.2, dtype=torch.float64, requires_grad=True)
@@ -351,15 +358,15 @@ def test_trace_log_and_logdet_share_projection(backend):
     a = matrix_free(array(np.diag(np.linspace(1.0, 4.0, 11))), positive=True)
     settings, seed = stx.SLQ(5, steps=4), key(17)
     queries = (
-        stx.trace(stx.log(a), method=settings, key=seed),
+        stx.trace(stx.logm(a), method=settings, key=seed),
         stx.logdet(a, method=settings, key=seed),
     )
-    rules = stx.rules.default_rules
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
+    rules = stx.default_rules
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     trace, determinant = plan(queries)
     np.testing.assert_allclose(to_host_array(trace), to_host_array(determinant))
     assert flops(plan) < sum(
-        flops(stx.plan(q, rules=rules, limits=stx.Limits(form=0))) for q in queries
+        flops(stx.plan(q, rules=rules, limits=stx.Limits(max_dense_entries=0))) for q in queries
     )
 
 
@@ -396,7 +403,7 @@ def test_ic0_dynamic_sparse_and_nonzero_incomplete_residual(backend):
     a = stx.sparse(
         array(matrix[rows, cols]), array(rows), array(cols), (4, 4), stx.positive_definite
     )
-    pre = pc.ic0_preconditioner(a)
+    pre = pc.incomplete_cholesky_preconditioner(a)
     lower = pre.factors[0]
     assert set(zip(lower.rows, lower.cols)) == {(i, j) for i, j in zip(rows, cols) if i >= j}
     approximation = to_host_array(pre.matvec(array(np.eye(4))))
@@ -405,13 +412,13 @@ def test_ic0_dynamic_sparse_and_nonzero_incomplete_residual(backend):
 
 
 def test_trace_log_slq_jax_derivative():
-    rules = stx.rules.default_rules
+    rules = stx.default_rules
     with jax.enable_x64():
 
         def loss(t):
             a = stx.dense(jnp.diag(jnp.arange(1.0, 7.0)) + t * jnp.eye(6), stx.positive_definite)
             return stx.compute(
-                stx.trace(stx.log(a), method=stx.SLQ(4, steps=3), key=jax.random.key(4)),
+                stx.trace(stx.logm(a), method=stx.SLQ(4, steps=3), key=jax.random.key(4)),
                 rules=rules,
             )
 
@@ -449,10 +456,10 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
         stx.trace(a, method=stx.Hutchinson(4), key=key(1)),
         stx.diagonal(a, method=stx.Hutchinson(5), key=key(2)),
     )
-    rules = stx.rules.default_rules
-    plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
+    rules = stx.default_rules
+    plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "shared_probes" not in plan.explain()
-    for q, result in zip(queries, plan(queries, return_result=True), strict=True):
+    for q, result in zip(queries, plan.results(queries), strict=True):
         np.testing.assert_allclose(to_host_array(result.value), to_host_array(stx.compute(q)))
 
 
@@ -470,7 +477,9 @@ def test_cost_ranks_all_prefix_candidates_and_forwards_target():
             tried.append((factory.__name__, candidate))
             return factory is planned.leading_terms
 
-        factory, chosen = planned.choose(a, accept, limits=stx.Limits(form=0), iterations=20)
+        factory, chosen = planned.choose(
+            a, accept, limits=stx.Limits(max_dense_entries=0), iterations=20
+        )
         assert factory is planned.leading_terms
         prefixes = tuple(planned._prefixes(a))
         expected = min(
@@ -478,13 +487,13 @@ def test_cost_ranks_all_prefix_candidates_and_forwards_target():
             key=lambda p: planned._price_work(planned._inverse_work(p), a, 20, stx.Limits()),
         )
         assert type(chosen) is type(expected)
-        target = stx.TargetProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
+        target = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
         for f in (planned.jacobi, planned.leading_terms):
-            assert planned.estimated_work(a, f, 20, stx.Limits(target=target))[0] > 0
+            assert planned.estimated_work(a, f, 20, stx.Limits(cost_model=target))[0] > 0
 
 
 def test_joint_slq_logdet_derivatives_match_separate():
-    rules = stx.rules.default_rules
+    rules = stx.default_rules
     with jax.enable_x64():
 
         def loss(t, joint):
@@ -495,9 +504,9 @@ def test_joint_slq_logdet_derivatives_match_separate():
                 stx.slogdet(a, method=method, key=seed),
             )
             values = (
-                stx.compute(queries, rules=rules, return_result=True)
+                stx.results(queries, rules=rules)
                 if joint
-                else tuple(stx.compute(q, return_result=True) for q in queries)
+                else tuple(stx.results(q) for q in queries)
             )
             return values[0].value + values[1].value[1]
 
@@ -523,7 +532,7 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
             stx.trace(a, method=stx.Hutchinson(6), key=seed),
             stx.diagonal(a, method=stx.Hutchinson(6), key=seed),
         )
-        joint = stx.plan(queries, rules=stx.rules.default_rules)
+        joint = stx.plan(queries, rules=stx.default_rules)
         separate = tuple(stx.plan(q) for q in queries)
         calls.clear()
         joint(queries)
@@ -537,7 +546,7 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
 @pytest.mark.slow
 @pytest.mark.parametrize("exchangeable", [False, True])
 def test_joint_probe_gradients_match_separate(exchangeable):
-    rules = stx.rules.default_rules
+    rules = stx.default_rules
     with jax.enable_x64():
         fixed = jnp.asarray(np.random.default_rng(6).normal(size=(9, 9)))
         fixed = fixed @ fixed.T + jnp.eye(9)
@@ -551,9 +560,9 @@ def test_joint_probe_gradients_match_separate(exchangeable):
                 stx.diagonal(a, method=methods[1], key=seed),
             )
             results = (
-                stx.compute(queries, rules=rules, return_result=True)
+                stx.results(queries, rules=rules)
                 if joint
-                else tuple(stx.compute(q, return_result=True) for q in queries)
+                else tuple(stx.results(q) for q in queries)
             )
             return results[0].value + jnp.sum(results[1].value)
 
@@ -585,8 +594,8 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     from structax.planner import trials as compilation
 
     array = backend.array
-    target = stx.TargetProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)
-    limits = stx.Limits(form=0, target=target)
+    target = stx.api.HardwareProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)
+    limits = stx.Limits(max_dense_entries=0, cost_model=target)
     # Supply the coordinator-owned compile hook on the isolated lane branch.
     monkeypatch.setattr(
         compilation, "choose", partial(planned.choose, limits=limits, iterations=20)
@@ -595,9 +604,11 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     query = stx.solve(a, array(np.ones(9)), method=stx.CG(rtol=1e-9, max_iterations=20))
     plan = stx.plan(query, limits=limits)
     assert "chan" in plan.explain()
-    assert plan(query, return_result=True).ok
+    assert plan.results(query).ok
     with pytest.raises(stx.PlanningError):
-        stx.plan(query, limits=stx.Limits(form=0, memory=0, target=target))
+        stx.plan(
+            query, limits=stx.Limits(max_dense_entries=0, max_memory_entries=0, cost_model=target)
+        )
 
 
 def test_torch_factories_infer_backend_without_context():
@@ -622,7 +633,7 @@ def test_torch_factories_infer_backend_without_context():
 def test_eager_block_banded_explicit_partition(backend):
     array = backend.array
     bands = array(np.stack([np.eye(2) * i for i in (2.0, 3.0, 4.0)]))
-    a = stx.block_banded((bands,), (0,), stx.positive_definite)
+    a = stx.structures.block_banded((bands,), (0,), stx.positive_definite)
     result = pc.block_jacobi_preconditioner(a, block_size=2)
     np.testing.assert_allclose(
         to_host_array(result.matvec(array(np.ones(6)))), [2.0, 2.0, 3.0, 3.0, 4.0, 4.0]

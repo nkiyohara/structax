@@ -14,6 +14,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from . import kernels
+from .api.registry import default_rules
 from .backends import arithmetic_dtype, backend_of
 from .operators import (
     Dense,
@@ -35,7 +36,7 @@ from .properties import (
     unitary,
 )
 from .result import Status
-from .rules import default_rules, infer
+from .rules import infer
 
 __all__ = [
     "kfac",
@@ -45,8 +46,8 @@ __all__ = [
     "empirical_fisher",
     "softmax_jacobian",
     "softmax_fisher",
-    "layernorm_jacobian",
-    "rmsnorm_jacobian",
+    "layer_norm_jacobian",
+    "rms_norm_jacobian",
     "dirichlet_fisher",
     "bfgs",
     "bfgs_inverse",
@@ -290,12 +291,12 @@ def _normalization_jacobian(x, eps, weight, *, center):
     )
 
 
-def layernorm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
+def layer_norm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
     """Jacobian of `w * (x - mean(x)) / sqrt(var(x) + eps)` for a real vector."""
     return _normalization_jacobian(x, eps, weight, center=True)
 
 
-def rmsnorm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
+def rms_norm_jacobian(x: Any, *, eps: float = 1e-5, weight: Any = None) -> Operator:
     """Jacobian of `w * x / sqrt(mean(x**2) + eps)` for a real vector."""
     return _normalization_jacobian(x, eps, weight, center=False)
 

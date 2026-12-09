@@ -343,7 +343,7 @@ def _chunked(generators, rhs, block, pivots=None):
             inter_block, state, source, transfer, block_sources=True, dense_transfers=True
         )
         out = y - k.matmul(response, starts)
-        # Check elimination before accepting it, including with check=False. A
+        # Check elimination before accepting it, including with verify_residuals=False. A
         # local coefficient or response can overflow even when substitution works.
         left, coupling = k.matmul(local, out), k.matmul(incoming, starts)
         scale = k.maximum(k.abs(x), k.maximum(k.abs(left), k.abs(coupling)))

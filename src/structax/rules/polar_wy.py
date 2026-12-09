@@ -7,7 +7,7 @@ from typing import Any
 
 from .. import checks, kernels
 from ..fields import array_leaves, map_leaves, map_nodes
-from ..functions.matrix_functions import inv_sqrt
+from ..functions.matrix_functions import inv_sqrtm
 from ..functions.polar import singular_nodes
 from ..functions.spectral import matrix_array, singular_triplets
 from ..ir import ask, guard, hold, require, verify_promise
@@ -31,11 +31,11 @@ from ..planner.internal_queries import ResidualAction
 from ..properties import full_column_rank, invertible, isometry, positive_definite, unitary
 from ..queries import (
     Apply,
-    Diag,
+    DenseEntries,
+    DiagonalEntries,
     Entries,
-    Matrix,
     Norm,
-    Quad,
+    QuadraticForm,
     Query,
     Trace,
     apply,
@@ -81,7 +81,7 @@ def _is_polar(a):
     if parts is None:
         return False
     function = parts[1].function
-    return function is inv_sqrt or function == MatrixFunction("power", -0.5)
+    return function is inv_sqrtm or function == MatrixFunction("power", -0.5)
 
 
 def _singular_forms(a):
@@ -144,7 +144,7 @@ def tall_polar_isometry(a: SingularValueMap):
 def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Array:
     """Apply the thin polar factor U Vᴴ of X without forming its Gram matrix."""
     x, function = (a.operand, None) if isinstance(a, SingularValueMap) else polar_argument(a)
-    dtype = apply(a, vector).result(frozenset())[1]
+    dtype = apply(a, vector).output_spec(frozenset())[1]
     u, sigma, vh = _singular_basis(x, forms[0])
     finite = kernels.all(kernels.isfinite(sigma))
     positive = kernels.all(kernels.where(finite, sigma > 0, True)) & (
@@ -298,7 +298,7 @@ def _map_weights(a, s, statuses):
 
 
 @reduction(
-    (Apply, Trace, Norm, Entries, Quad, Diag, Matrix),
+    (Apply, Trace, Norm, Entries, QuadraticForm, DiagonalEntries, DenseEntries),
     where=lambda q: (
         isinstance(q.operator, SingularValueMap)
         and isinstance(q.operator.operand, (Diagonal, Identity))
@@ -514,7 +514,7 @@ def _fixed_data(query, held):
     return {"u": u, "sigma": s, "vh": v.conj().T, "weights": w}
 
 
-@reduction(Quad, forms=_singular_forms, batchable=True, proof="Matrix.dotProduct_mulVec")
+@reduction(QuadraticForm, forms=_singular_forms, batchable=True, proof="Matrix.dotProduct_mulVec")
 def quad_singular_map(a: SingularValueMap, forms, vector):
     """Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases."""
     u, _, vh, w = _map_data(a, forms)
@@ -597,7 +597,7 @@ def _quad_actions(b, data):
 def _read_tangent(query, value, d, *, held, original):
     """Contract the singular-value differential with the requested scalar or entry functional."""
     data = _fixed_data(original, held)
-    if isinstance(query, Quad):
+    if isinstance(query, QuadraticForm):
         image, adjoint = _quad_actions(query.vector, data)
         return d(
             lambda q: (
@@ -612,7 +612,7 @@ def _read_pullback(query, value, cotangent, *, held, original):
     """Transpose the contraction of the singular-value differential in the real pairing."""
     data = _fixed_data(original, held)
     arguments = {}
-    if isinstance(query, Quad):
+    if isinstance(query, QuadraticForm):
         image, adjoint = _quad_actions(query.vector, data)
         arguments["vector"] = as_original(
             image * cotangent.conj() + adjoint * cotangent, query.vector.dtype
@@ -626,7 +626,7 @@ def _readout_differentials():
     for query, forward, reverse, predicate in (
         (Trace, tangents.trace_tangent, derivatives.trace_pullback, _mapped_query),
         (Entries, protocols.entries_tangent, protocols.entries_pullback, _mapped_query),
-        (Quad, tangents.quad_tangent, derivatives.quad_pullback, _mapped_query),
+        (QuadraticForm, tangents.quad_tangent, derivatives.quad_pullback, _mapped_query),
         (
             Norm,
             norms.norm_tangent,
@@ -664,7 +664,8 @@ def trace_sqrt_gram(a: Applied) -> Array:
     values = ask(svdvals(shapes.gram_factor(a.operand)))
     result = kernels.sum(values)
     return as_original(
-        guard(result, require(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
+        guard(result, require(kernels.isfinite(result))),
+        Trace(operator=a).output_spec(frozenset())[1],
     )
 
 
@@ -763,7 +764,7 @@ def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
     result = vector - u @ coordinates
     finite = kernels.isfinite(result)
     status = require(kernels.all(finite, axis=0), per_column=vector.ndim == 2)
-    return as_original(guard(result, status), apply(a, vector).result(frozenset())[1])
+    return as_original(guard(result, status), apply(a, vector).output_spec(frozenset())[1])
 
 
 rules = (

@@ -17,7 +17,7 @@ from structax.algebra import (
 from structax.algebra import (
     sum as tensor_sum,
 )
-from structax.structures.lti_state_space import lti_ssm
+from structax.structures.lti_state_space import lti_state_space
 
 # Each result is in codomain-first order, including when the cut is explicit.
 CASES = [
@@ -183,7 +183,7 @@ def test_operator_expressions_remain_lazy():
             stx.toeplitz(d),
             stx.banded((d,), (0,)),
             stx.circulant(d),
-            lti_ssm(stx.diag(d[:1]), d[1:2], d[2:], length=3),
+            lti_state_space(stx.diag(d[:1]), d[1:2], d[2:], length=3),
         ):
             g = as_operator(op, out_axes=(1,), in_axes=(0,))
             contracted = einsum("ij,j->i", g, d)

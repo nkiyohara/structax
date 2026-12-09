@@ -76,7 +76,7 @@ def test_boundaries_and_uniform_counts():
         assert array_leaves(grouped)[0] is x
         np.testing.assert_array_equal(stx.compute(stx.repeat(x, [2, 2, 2], 1)), np.repeat(x, 2, 1))
         assert stx.zeros_like(stx.identity(3, dtype=np.complex64)).dtype == np.complex64
-        assert stx.diff(2, order=2, dtype=np.float32).dtype == np.dtype(np.float32)
+        assert stx.finite_difference(2, order=2, dtype=np.float32).dtype == np.dtype(np.float32)
         data = np.arange(4, dtype=np.int8)
         for dtype in (None, np.float32):
             result = stx.compute(stx.cumsum(data, dtype=dtype))
@@ -96,15 +96,15 @@ def test_shift_padding_and_fourier():
     with stx.use_backend("numpy"):
         n = 7
         unit = np.eye(n)
-        flip = stx.flip(n)
+        flip = stx.reversal(n)
         eg = EGraph()
         root = lower_operator(eg, flip @ flip)
         saturate(eg, stx.default_rules.network_rewrites)
         assert eg[root].facts.identity
         np.testing.assert_array_equal((flip @ flip).matvec(unit), unit)
         np.testing.assert_array_equal(flip.T.matvec(unit), flip.matvec(unit))
-        pad = stx.pad(n, (2, 3))
-        picks = stx.select(slice(2, 2 + n), n + 5)
+        pad = stx.zero_padding(n, (2, 3))
+        picks = stx.selection(slice(2, 2 + n), n + 5)
         root = lower_operator(eg, picks @ pad)
         saturate(eg, stx.default_rules.network_rewrites)
         assert eg[root].facts.identity
@@ -116,9 +116,9 @@ def test_shift_padding_and_fourier():
         (result,) = execute(plan, eg.storage)
         assert not result.ok
         np.testing.assert_array_equal((picks @ pad).matvec(unit), unit)
-        roll = stx.roll(n, -2)
+        roll = stx.cyclic_shift(n, -2)
         np.testing.assert_array_equal((roll.H @ roll).matvec(unit), unit)
-        fourier = stx.fourier(n)
+        fourier = stx.dft(n)
         spectrum = (fourier @ roll @ fourier.H).matvec(unit)
         np.testing.assert_allclose(
             spectrum, np.diag(np.exp(4j * np.pi * np.arange(n) / n)), atol=1e-13
@@ -132,7 +132,7 @@ def test_shift_padding_and_fourier():
 def test_difference_and_prefix_inverse():
     with stx.use_backend("numpy"):
         x = np.linspace(-1.0, 2.0, 257)
-        cumulative = stx.cumsum(len(x), dtype=x.dtype)
+        cumulative = stx.prefix_sum(len(x), dtype=x.dtype)
         assert isinstance(cumulative, SemiseparableTriangular)
         inverse = stx.inv(cumulative)
         assert isinstance(inverse, Banded) and inverse.offsets == (0, -1)
@@ -145,15 +145,15 @@ def test_difference_and_prefix_inverse():
             assert eg[root].facts.identity
             query = lower_query(eg, stx.apply(expr, x))
             saturate(eg, stx.default_rules.network_rewrites)
-            plan = extract(eg, (query,), stx.Limits(form=1))
+            plan = extract(eg, (query,), stx.Limits(max_dense_entries=1))
             assert plan.peak_formation <= 1 and plan.total_work.flops < 16 * len(x)
             (result,) = execute(plan, eg.storage)
             np.testing.assert_array_equal(result.value, x)
-        limits = stx.Limits(form=1)
+        limits = stx.Limits(max_dense_entries=1)
         for query, expected in (
             (stx.apply(cumulative, x), np.cumsum(x)),
             (stx.solve(cumulative, x), np.diff(x, prepend=0)),
-            (stx.apply(stx.diff(len(x), 3), x), np.diff(x, n=3)),
+            (stx.apply(stx.finite_difference(len(x), 3), x), np.diff(x, n=3)),
         ):
             np.testing.assert_allclose(stx.compute(query, limits=limits), expected, atol=1e-12)
 
@@ -227,7 +227,7 @@ def test_axis_buffers_on_second_jax_cpu_device():
             (stx.cumsum(x), [1, 4, 11]), (0 * stx.einsum("i->i", x), [0, 0, 0]),
         ):
             assert all(a.device == device for a in array_leaves(graph))
-            result = stx.compute(graph, return_result=True)
+            result = stx.results(graph)
             assert result.ok and result.value.device == device
             np.testing.assert_allclose(result.value, expected)
     """)

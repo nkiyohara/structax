@@ -28,7 +28,16 @@ from ..operators import (
     operators_in,
     same,
 )
-from ..queries import Diag, LeastSquares, SVDvals, Trace, apply, diagonal, solve, working_precision
+from ..queries import (
+    DiagonalEntries,
+    LeastSquares,
+    SingularValues,
+    Trace,
+    apply,
+    diagonal,
+    solve,
+    working_precision,
+)
 from . import shapes, spectral
 from .closure import as_original
 from .named import sign_probes
@@ -197,7 +206,7 @@ def eigenvalue_variation(fixed, operator, value):
     basis, middle = parts
     inverse = isinstance(operator, Inverse)
     varied = operator.operand if inverse else operator
-    changes = ask(Diag(operator=inv(basis) @ varied @ basis))
+    changes = ask(DiagonalEntries(operator=inv(basis) @ varied @ basis))
     hermitian = value.dtype.kind != "c"
     eigenvalues = ask(diagonal(middle))
     if inverse:
@@ -253,7 +262,7 @@ def ritz_directions(query, held):
     valid = kernels.all(converged) & separated
     right = vectors[:, :k]
     left = right
-    if isinstance(query, SVDvals):
+    if isinstance(query, SingularValues):
         positive = kernels.gt(theta[:k], gap)
         valid = valid & kernels.all(positive)
         singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))

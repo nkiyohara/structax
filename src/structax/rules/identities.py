@@ -11,6 +11,7 @@ from ..operators import (
     Identity,
     Inverse,
     Kronecker,
+    MatrixFunction,
     Operator,
     Product,
     Sum,
@@ -22,7 +23,6 @@ from ..operators import (
     inverse_operand,
     kron,
     operators_in,
-    power,
     same,
 )
 from ..properties import hermitian, invertible, positive_definite
@@ -170,7 +170,9 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
         )
         # A signed core's eigenbasis supplies both its inverse and its inertia.
         core_inverse = (
-            inv(kernel) if positive_definite in properties_of(kernel) else power(kernel, -1)
+            inv(kernel)
+            if positive_definite in properties_of(kernel)
+            else MatrixFunction("power", -1)(kernel)
         )
         root = lowrank_gram_root(base, left)
         effective = middle - (middle @ root @ core_inverse @ root @ middle) * weight

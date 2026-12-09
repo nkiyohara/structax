@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import kernels
+from structax import default_rules, kernels
 from structax.operators import Block, Inverse, Kronecker, Product, Sum
-from structax.rules import Rules, default_rules, reduction
+from structax.rules import Rules, reduction
 from structax.rules.closure_apply import (
     apply_product,
     apply_product_column,
@@ -259,7 +259,7 @@ def woodbury_plan(rules=default_rules):
     u = jnp.asarray(rng.standard_normal((6, 2)))
     K = stx.diag(jnp.arange(1.0, 7.0)) + stx.low_rank(u)
     query = stx.solve(K, jnp.ones(6)), stx.slogdet(K)
-    return stx.plan(query, rules=rules, limits=stx.Limits(form=4))
+    return stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=4))
 
 
 def test_the_library_declares_core_algebra_theorems():
@@ -501,7 +501,7 @@ def rewrite_plan(case, rules=default_rules):
             off_diagonal = 0.5 * off_diagonal + (3 - 0.25j) * matrix(4, 3)
         upper = stx.block(((stx.identity(4), off_diagonal), (None, stx.identity(3))))
         query = apply(stx.inv(upper if case == "BlockUpper" else upper.T))
-    return stx.plan(query, rules=rules, limits=stx.Limits(form=30))
+    return stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=30))
 
 
 @pytest.mark.parametrize(("case", "rule"), REWRITE_CASES)
@@ -520,7 +520,7 @@ def test_the_proof_records_the_selected_algebraic_rewrite(case, rule):
 
 
 def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
-    a = stx.sine(4)
+    a = stx.dst(4)
     b = stx.dense(np.ones((3, 3), dtype=np.float32))
     c = stx.dense(np.full((3, 3), 2, dtype=np.float32))
     operator = stx.kron(a, b) + stx.kron(a, c)
@@ -531,7 +531,7 @@ def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
     assert step.rule.proof in generated.theorems
     assert generated.validations == ()
     (application,) = (item for item in generated.unvalidated if item.step is step)
-    assert application.reason == "no Lean interpretation for Sine"
+    assert application.reason == "no Lean interpretation for DST"
 
 
 BLOCK_CASES = (
@@ -561,7 +561,7 @@ def block_query(case):
 
 @pytest.mark.parametrize(("case", "pivot"), BLOCK_CASES)
 def test_the_proof_records_block_elimination(case, pivot):
-    plan = stx.plan(block_query(case), limits=stx.Limits(form=4))
+    plan = stx.plan(block_query(case), limits=stx.Limits(max_dense_entries=4))
     (step,) = plan.rewrite_steps
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
@@ -582,7 +582,7 @@ def test_the_proof_records_block_elimination(case, pivot):
 @pytest.mark.slow
 @pytest.mark.parametrize(("case", "pivot"), BLOCK_CASES)
 def test_lean_checks_block_elimination(case, pivot, lean_library, tmp_path):
-    plan = stx.plan(block_query(case), limits=stx.Limits(form=4))
+    plan = stx.plan(block_query(case), limits=stx.Limits(max_dense_entries=4))
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
     assert [p.name for p in validation.premises] == ([] if pivot is None else [pivot])
@@ -601,8 +601,8 @@ def test_lean_checks_rectangular_woodbury_with_smaller_left_inner_dim(lean_libra
     b = rng.normal(size=6) + 1j * rng.normal(size=6)
     with jax.enable_x64():
         query = stx.solve(stx.diag(d) + weight * (stx.dense(u) @ stx.dense(c) @ stx.dense(v).H), b)
-        plan = stx.plan(query, limits=stx.Limits(form=4))
-        actual = plan(query, return_result=True)
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
+        actual = plan.results(query)
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
     assert validation.step.rule is woodbury
@@ -632,7 +632,7 @@ def test_lean_rejects_block_elimination_with_the_wrong_schur_sign(lean_library, 
 
     mutated = replace(eliminate_block, body=add_correction)
     rules = default_rules.without(mutated.name).extend(mutated)
-    plan = stx.plan(block_query("UpperLeft"), rules=rules, limits=stx.Limits(form=4))
+    plan = stx.plan(block_query("UpperLeft"), rules=rules, limits=stx.Limits(max_dense_entries=4))
     assert calls
     count = len(calls)
     generated = lean().proof(plan, LEAN)
@@ -688,11 +688,13 @@ def test_lean_checks_a_composed_rewrite_chain(lean_library, tmp_path):
 
 
 def inverse_chain_plan(rules=default_rules):
-    selection = stx.select(np.array([1, 0, 2, 3], dtype=np.int32), 4).H
+    selection = stx.selection(np.array([1, 0, 2, 3], dtype=np.int32), 4).H
     b, c, d = (stx.dense(i * np.eye(3, dtype=np.float32)) for i in (1, 2, 3))
     operator = 0.5 * stx.kron(selection, b) - 2 * stx.kron(selection, c) + stx.kron(selection, d)
     query = stx.solve(operator, np.ones(12, dtype=np.float32))
-    return stx.plan(query, rules=rules.without(woodbury.name), limits=stx.Limits(form=16))
+    return stx.plan(
+        query, rules=rules.without(woodbury.name), limits=stx.Limits(max_dense_entries=16)
+    )
 
 
 def test_the_proof_records_rewrites_under_an_inverse():
@@ -727,7 +729,7 @@ def woodbury_chain_plan():
     rng = np.random.default_rng(2)
     u, v = (stx.dense(rng.standard_normal((n, 2))) for _ in range(2))
     operator = left @ right + u @ u.H + u @ v.H
-    return stx.plan(stx.solve(operator, np.ones(n)), limits=stx.Limits(form=4))
+    return stx.plan(stx.solve(operator, np.ones(n)), limits=stx.Limits(max_dense_entries=4))
 
 
 def test_the_proof_composes_inverse_context_and_outer_woodbury_rewrites():
@@ -756,7 +758,7 @@ def test_lean_checks_inverse_normalization_after_kronecker_factoring(lean_librar
     a = stx.diag(np.ones(2))
     b, c = (stx.diag(np.arange(i, i + 3, dtype=np.float32)) for i in (1, 3))
     combined = stx.kron(a, b) + stx.kron(a, c)
-    plan = stx.plan(stx.diagonal(stx.inv(combined)), limits=stx.Limits(form=4))
+    plan = stx.plan(stx.diagonal(stx.inv(combined)), limits=stx.Limits(max_dense_entries=4))
     generated = lean().proof(plan, LEAN)
     (composition,) = generated.compositions
     (validation,) = composition.inverse_steps
@@ -769,7 +771,9 @@ def test_lean_checks_inverse_normalization_after_kronecker_factoring(lean_librar
 @pytest.mark.slow
 def test_lean_checks_inverse_normalization_after_block_elimination(lean_library, tmp_path):
     operator = block_query("UpperLeft").operator
-    plan = stx.plan(stx.solve(operator, np.ones(operator.shape[0])), limits=stx.Limits(form=4))
+    plan = stx.plan(
+        stx.solve(operator, np.ones(operator.shape[0])), limits=stx.Limits(max_dense_entries=4)
+    )
     generated = lean().proof(plan, LEAN)
     (composition,) = generated.compositions
     (block,) = composition.validations
@@ -985,8 +989,8 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
     with jax.enable_x64():
         update = stx.dense(u) @ stx.dense(c) @ stx.dense(v).H
         query = stx.solve(weight * update + stx.diag(d), b)
-        plan = stx.plan(query, limits=stx.Limits(form=4))
-        actual = plan(query, return_result=True)
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
+        actual = plan.results(query)
     proof = lean().proof(plan, LEAN)
     (validation,) = proof.validations
     assert validation.step.rule is woodbury
@@ -1006,7 +1010,7 @@ def congruence_plan(rules=default_rules):
     matrix = x @ d @ x.H + stx.identity(3)
     return stx.plan(
         stx.solve(matrix, jnp.ones(3), method=stx.CG(preconditioner=None)),
-        limits=stx.Limits(form=0),
+        limits=stx.Limits(max_dense_entries=0),
         rules=rules,
     )
 
@@ -1043,12 +1047,12 @@ def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monke
 def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_path):
     from structax import kernels
     from structax.operators import Diagonal
-    from structax.queries import Diag, Trace
+    from structax.queries import DiagonalEntries, Trace
     from structax.rules import ask
 
     name = "Structax.Algebra.traceDiagonal"
 
-    @reduction(Diag, proof=name)
+    @reduction(DiagonalEntries, proof=name)
     def read_diagonal(a: Diagonal):
         return a.values
 

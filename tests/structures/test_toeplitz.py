@@ -9,6 +9,7 @@ from support.cases import representative_cases
 from support.toeplitz import dense_grid, dense_toeplitz
 
 import structax as stx
+from structax import default_rules
 from structax.backends import by_name, canonical_dtype, use_backend
 from structax.backends.toeplitz import register_toeplitz
 from structax.kernels.toeplitz import (
@@ -16,7 +17,6 @@ from structax.kernels.toeplitz import (
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
-from structax.rules import default_rules
 from structax.structures.toeplitz import (
     CirculantEmbedding,
     bccb,
@@ -28,7 +28,7 @@ from structax.structures.toeplitz import (
 
 RULES = default_rules
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -41,7 +41,7 @@ def register_backends():
 
 
 def compute(q, **kwargs):
-    return stx.compute(q, limits=LIMITS, rules=RULES, **kwargs, return_result=True)
+    return stx.results(q, limits=LIMITS, rules=RULES, **kwargs)
 
 
 @pytest.mark.slow
@@ -226,7 +226,7 @@ def test_sampling_covariances_and_determinism(backend, complex_entries):
     for a, matrix in examples:
         for inverse in (False, True):
             op = stx.inv(a) if inverse else a
-            q = stx.sample(op, key, count=20000)
+            q = stx.sample(op, key, num_samples=20000)
             result = compute(q)
             assert np.all(to_host_array(result.ok))
             values = to_host_array(result.value)
@@ -318,7 +318,7 @@ def test_jax_jit_grad_vmap():
     q = stx.diagonal(stx.inv(stx.toeplitz(c, stx.positive_definite)))
     plan = stx.plan(q, rules=RULES, limits=LIMITS)
     assert_ok_value(
-        jax.jit(lambda q: plan(q, return_result=True))(q),
+        jax.jit(lambda q: plan.results(q))(q),
         np.diag(np.linalg.inv(dense_toeplitz(np.asarray(c)))),
         rtol=2e-11,
         atol=2e-11,
@@ -348,7 +348,11 @@ def test_cost_and_limits():
         instructions = [i for i in plan._program.body if i.op == "toeplitz_gs_diagonal"]
         assert instructions and instructions[0].work.flops == 24
         with pytest.raises(stx.PlanningError):
-            stx.plan(stx.sample(a, np.array(2)), rules=RULES, limits=stx.Limits(form=0, flops=1))
+            stx.plan(
+                stx.sample(a, np.array(2)),
+                rules=RULES,
+                limits=stx.Limits(max_dense_entries=0, max_flops=1),
+            )
 
 
 @pytest.mark.parametrize("complex_entries", [False, True])
@@ -397,11 +401,10 @@ def test_rectangular_singular_and_general_eigenvalues(backend):
 def test_zero_endpoint_singular_and_nonfinite(backend):
     convert, key = backend.array, backend.key(42)
     a = stx.toeplitz(convert(np.array([0.0, 1.0])), row=convert(np.array([0.0, 1.0])))
-    answer = stx.compute(
+    answer = stx.results(
         stx.diagonal(stx.inv(a)),
         rules=RULES.without("diagonal_by_columns"),
         limits=LIMITS,
-        return_result=True,
     )
     assert int(to_host_array(answer.status)) == int(stx.Status.UNRESOLVED)
     assert np.isnan(to_host_array(answer.value)).all()
@@ -430,11 +433,10 @@ def test_planned_gradients_and_dense_fallback():
         r = c * 0.3
         a = block_toeplitz(c, row=r)
         dense = dense_grid(np.concatenate((r[:0:-1], c)), (2,), False)
-        result = stx.compute(
+        result = stx.results(
             stx.solve(a, np.arange(4.0)),
             rules=RULES,
-            limits=stx.Limits(form=16),
-            return_result=True,
+            limits=stx.Limits(max_dense_entries=16),
         )
         assert_ok_value(result, np.linalg.solve(dense, np.arange(4.0)), rtol=2e-11, atol=2e-11)
 
@@ -466,7 +468,7 @@ def test_explicit_embedding_jit():
     )
     plan = stx.plan(q, rules=RULES, limits=LIMITS)
     assert_ok_value(
-        jax.jit(lambda q: plan(q, return_result=True))(q),
+        jax.jit(lambda q: plan.results(q))(q),
         to_host_array(plan(q)),
         rtol=2e-11,
         atol=2e-11,

@@ -2,12 +2,13 @@
 
 from ..backends import canonical_dtype
 from ..operators import (
+    DFT,
+    DST,
     Applied,
     BlockDiagonal,
     Circulant,
     Diagonal,
     Factored,
-    Fourier,
     Identity,
     Inverse,
     Kronecker,
@@ -17,7 +18,6 @@ from ..operators import (
     Permutation,
     PositiveScalar,
     Product,
-    Sine,
     Sum,
     Toeplitz,
 )
@@ -200,13 +200,13 @@ factored_as_original = tuple(
 
 
 @fact(unitary, symmetric, proof="Structax.Structured.fourier_unitary_symmetric")
-def fourier_properties(a: Fourier) -> tuple[Operator, ...]:
-    """The discrete Fourier transform is unitary and symmetric."""
+def fourier_properties(a: DFT) -> tuple[Operator, ...]:
+    """The discrete DFT transform is unitary and symmetric."""
     return ()
 
 
 @fact(unitary, symmetric, hermitian, proof="Structax.Structured.sine_unitary_symmetric")
-def sine_properties(a: Sine) -> tuple[Operator, ...]:
+def sine_properties(a: DST) -> tuple[Operator, ...]:
     """The discrete sine transform DST-I is real, orthogonal and symmetric, so it is unitary
     and Hermitian."""
     return ()
@@ -214,7 +214,7 @@ def sine_properties(a: Sine) -> tuple[Operator, ...]:
 
 @fact(normal, proof="Structax.Structured.circulant_normal")
 def circulant_normal(a: Circulant) -> tuple[Operator, ...]:
-    """A circulant is normal: the Fourier transform diagonalizes it."""
+    """A circulant is normal: the DFT transform diagonalizes it."""
     return ()
 
 
@@ -278,11 +278,11 @@ def normal_function(a: Applied) -> tuple[Operator, ...]:
 
 
 def _positive_function_kind(a, domain):
-    from ..functions.matrix_functions.scalar import cosh, inv_sqrt
+    from ..functions.matrix_functions.scalar import coshm, inv_sqrtm
 
     if domain == "hermitian":
-        return a.function.name == "exp" or a.function is cosh
-    return a.function.name in ("power", "sqrt") or a.function is inv_sqrt
+        return a.function.name == "exp" or a.function is coshm
+    return a.function.name in ("power", "sqrt") or a.function is inv_sqrtm
 
 
 @fact(

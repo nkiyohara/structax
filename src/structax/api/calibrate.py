@@ -5,14 +5,14 @@ from typing import Any
 import numpy as np
 
 from ..backends import backend_of, by_name, canonical_dtype
-from ..limits import TargetProfile
+from ..limits import HardwareProfile
 from ..planner.autotune import (
     measure,
     validate_count,
 )
 
 
-def calibrate_target(
+def calibrate_hardware(
     *,
     backend: str | None = None,
     device: Any = None,
@@ -20,7 +20,7 @@ def calibrate_target(
     name: str | None = None,
     size: int = 256,
     repeats: int = 5,
-) -> TargetProfile:
+) -> HardwareProfile:
     """Measure kernel classes, traffic and sequential dispatch on a selected device.
 
     Arrays are deterministic; each operation is warmed up and synchronized. With no
@@ -35,7 +35,7 @@ def calibrate_target(
     selected = backend_of() if backend is None else by_name(backend)
     dtype = np.dtype(selected.default_dtype if dtype is None else canonical_dtype(dtype))
     if dtype.kind not in "fc":
-        raise TypeError("calibrate_target needs a floating or complex dtype")
+        raise TypeError("calibrate_hardware needs a floating or complex dtype")
     if name is not None and (not isinstance(name, str) or not name.strip()):
         raise ValueError("Give the target profile a name")
     host = np.arange(size * size, dtype=np.float64).reshape(size, size)
@@ -113,7 +113,7 @@ def calibrate_target(
         ("trsm", throughput(size**3, trsm)),
         ("elementwise", throughput(size**2, lambda: array + array)),
     )
-    return TargetProfile(
+    return HardwareProfile(
         name=name if name is not None else f"{selected.name} {device_name} {dtype.name}",
         flops_per_second=dict(rates)["elementwise"],
         bytes_per_second=2 * size**2 * dtype.itemsize / traffic,
@@ -124,4 +124,4 @@ def calibrate_target(
     )
 
 
-__all__ = ["calibrate_target"]
+__all__ = ["calibrate_hardware"]

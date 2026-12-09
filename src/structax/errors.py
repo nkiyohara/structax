@@ -70,4 +70,4 @@ class PlanningError(StructaxError):
 
 
 class SearchBudgetExceeded(PlanningError):
-    """The search stopped at `Limits.budget` before it found a plan or ruled one out."""
+    """The search stopped at `Limits.search_budget` before it found a plan or ruled one out."""

@@ -533,7 +533,7 @@ def test_stored_ill_conditioned_solve_passes_the_normwise_backward_error():
     matrix = jnp.asarray((q * [1.0, 1e-8]) @ q.T)
     operator = stx.dense(matrix, stx.positive_definite)
     rhs = jnp.asarray(1e-8 * q[:, 1])
-    answer = stx.compute(stx.solve(operator, rhs), return_result=True)
+    answer = stx.results(stx.solve(operator, rhs))
     assert answer.status == Status.OK
     np.testing.assert_allclose(answer.value, q[:, 1], rtol=3e-8)
     cutoff = tolerance(2, np.float64)

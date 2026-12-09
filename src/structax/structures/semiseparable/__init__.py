@@ -1,30 +1,24 @@
 """Semiseparable operators, constructors, and planning rules."""
 
 from . import rules as rules
-from .algorithms import (
-    _chunked as _chunked,
-)
-from .algorithms import (
-    semiseparable_associative_scan as semiseparable_associative_scan,
-)
-from .algorithms import (
-    semiseparable_scan as semiseparable_scan,
-)
+from .algorithms import _chunked as _chunked
+from .algorithms import semiseparable_associative_scan as semiseparable_associative_scan
+from .algorithms import semiseparable_scan as semiseparable_scan
 from .operators import (
     BlockSemiseparable,
     Semiseparable,
     SemiseparableQR,
     SemiseparableTriangular,
     StateResponse,
-    block_causal_ssm,
-    causal_ssm,
-    compact_wy_transitions,
-    diagonal_low_rank,
-    householder_transitions,
-    semiseparable,
-    semiseparable_triangular,
-    state_response,
 )
+from .operators import block_causal_state_space as block_causal_state_space
+from .operators import causal_state_space as causal_state_space
+from .operators import compact_wy_transitions as compact_wy_transitions
+from .operators import diagonal_low_rank_transitions as diagonal_low_rank_transitions
+from .operators import householder_transitions as householder_transitions
+from .operators import semiseparable as semiseparable
+from .operators import semiseparable_triangular as semiseparable_triangular
+from .operators import state_response as state_response
 from .rules import (
     apply_semiseparable_diagonal,
     cholesky_semiseparable,
@@ -47,18 +41,10 @@ from .rules import (
 
 __all__ = [
     "BlockSemiseparable",
-    "block_causal_ssm",
     "Semiseparable",
     "SemiseparableQR",
     "SemiseparableTriangular",
     "StateResponse",
-    "state_response",
-    "causal_ssm",
-    "diagonal_low_rank",
-    "compact_wy_transitions",
-    "householder_transitions",
-    "semiseparable",
-    "semiseparable_triangular",
     "apply_semiseparable_diagonal",
     "solve_semiseparable_triangular",
     "substitute_semiseparable_triangular",

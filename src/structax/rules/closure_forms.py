@@ -17,11 +17,11 @@ from ..operators import (
 from ..properties import hermitian
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LogAbsDet,
     LogDet,
-    Matrix,
     Query,
     SLogDet,
     diagonal,
@@ -33,7 +33,7 @@ from .forwarding import as_original, forward_query
 from .schur_values import magnitude_order
 
 
-@reduction(Matrix, forms=lambda a: (shapes.Request(a, shapes.dense),), proof="Matrix.ext_iff")
+@reduction(DenseEntries, forms=lambda a: (shapes.Request(a, shapes.dense),), proof="Matrix.ext_iff")
 def matrix_from_dense(a: Operator, forms: Any) -> Array:
     """A stored matrix gives all entries in its declared orientation."""
     (stored,) = forms
@@ -74,7 +74,7 @@ def _to_solve_with(a: Operator) -> Any:
     batchable=True,
     where=lambda query: (
         (
-            isinstance(query, (LogDet, SLogDet, LogAbsDet, Diag))
+            isinstance(query, (LogDet, SLogDet, LogAbsDet, DiagonalEntries))
             or isinstance(query, Apply)
             and (isinstance(query.operator, Applied) or _coefficient(query.operator) is not None)
         )
@@ -96,7 +96,7 @@ def through_a_form(query: Query, forms: Any) -> Any:
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     forms=lambda a: (shapes.Request(a, shapes.eigen),),
     proof="Structax.Spectral.eigvals_from_eigen",
 )
@@ -108,7 +108,7 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
         raise Unsupported("a partial spectrum needs a named iterative method")
     _, middle = shapes.eigen.parts(forms[0])
     properties = core.properties_of(a)
-    _, dtype = Eigvals(operator=a).result(properties)
+    _, dtype = Eigenvalues(operator=a).output_spec(properties)
     values = as_original(ask(diagonal(middle)), dtype)
     return (
         kernels.sort(values)

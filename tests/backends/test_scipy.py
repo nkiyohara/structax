@@ -46,7 +46,7 @@ def test_formats_keep_shape_dtype_and_action(monkeypatch, dtype, format_name):
         assert operator.dtype == matrix.dtype
         assert isinstance(operator.values, jax.Array)
         rhs = jnp.array([2, -1], dtype=dtype)
-        answer = stx.compute(operator.H @ rhs, limits=stx.Limits(form=0), return_result=True)
+        answer = stx.results(operator.H @ rhs, limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference.conj().T @ rhs)
 
@@ -58,7 +58,7 @@ def test_duplicate_coordinates_and_promises():
         assert operator.properties == {stx.symmetric, stx.positive_definite}
         assert operator.values.size == matrix.nnz == 3
         assert not matrix.has_canonical_format
-        answer = stx.compute(stx.diagonal(operator), limits=stx.Limits(form=0), return_result=True)
+        answer = stx.results(stx.diagonal(operator), limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
         np.testing.assert_array_equal(answer.value, [4.0, 5.0])
 
@@ -68,10 +68,9 @@ def test_empty_coordinates(shape):
     operator = from_scipy(sp.csr_array(shape, dtype=np.float32))
     assert operator.shape == shape
     assert operator.values.size == 0
-    answer = stx.compute(
+    answer = stx.results(
         operator @ jnp.ones(shape[1], dtype=jnp.float32),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert answer.ok
     np.testing.assert_array_equal(answer.value, np.zeros(shape[0]))
@@ -82,7 +81,7 @@ def test_explicit_converter_selects_torch_and_preserves_precision():
     torch = pytest.importorskip("torch")
     matrix = sp.csc_matrix([[1 + 2j, 0], [0, 3 - 1j]])
     operator = from_scipy(matrix, asarray=torch.as_tensor)
-    answer = stx.compute(operator @ torch.ones(2, dtype=torch.complex128), return_result=True)
+    answer = stx.results(operator @ torch.ones(2, dtype=torch.complex128))
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([1 + 2j, 3 - 1j], dtype=torch.complex128))
 
@@ -126,7 +125,7 @@ def test_export_round_trip_without_dense_conversion(
     np.testing.assert_array_equal(exported.toarray(), expected)
     round_trip = from_scipy(exported, static_pattern=static_pattern)
     vector = jnp.arange(1.0, expected.shape[1] + 1, dtype=jnp.float32)
-    answer = stx.compute(round_trip @ vector, limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(round_trip @ vector, limits=stx.Limits(max_dense_entries=0))
     np.testing.assert_array_equal(answer.unwrap(), expected @ vector)
 
 
@@ -152,7 +151,7 @@ def test_export_rejects_nonsparse_and_unknown_format():
 def test_export_torch_values_with_gradients_and_conjugation():
     torch = pytest.importorskip("torch")
     values = torch.tensor([2 + 1j, 3 - 2j], dtype=torch.complex128, requires_grad=True)
-    operator = stx.static_sparse(values.conj(), (0, 1), (1, 0), (2, 2)).H
+    operator = stx.sparsity.static_sparse(values.conj(), (0, 1), (1, 0), (2, 2)).H
     expected = np.array([[0, 3 - 2j], [2 + 1j, 0]])
     np.testing.assert_array_equal(to_scipy(operator).toarray(), expected)
 
@@ -184,10 +183,10 @@ def test_numpy_import_and_actions_without_jax():
         )
         for static in (False, True):
             a = from_scipy(sparse.eye_array(3), asarray=np.asarray, static_pattern=static)
-            result = stx.compute(a @ np.ones(3), return_result=True)
+            result = stx.results(a @ np.ones(3))
             np.testing.assert_equal(result.unwrap(), np.ones(3))
         a = from_scipy_linear_operator(aslinearoperator(np.eye(3)))
-        result = stx.compute(a @ np.ones((3, 2)), limits=stx.Limits(form=0), return_result=True)
+        result = stx.results(a @ np.ones((3, 2)), limits=stx.Limits(max_dense_entries=0))
         np.testing.assert_equal(result.unwrap(), np.ones((3, 2)))
         np.testing.assert_equal(to_scipy_linear_operator(a) @ np.ones(3), np.ones(3))
         assert not any(n.split(".")[0] in {"jax", "jaxlib"} for n in sys.modules)
@@ -262,11 +261,11 @@ def test_import_native_actions_and_roundtrip(complex_entries, orientation):
             shape = (a.shape[1],) if columns is None else (a.shape[1], columns)
             x = np.arange(np.prod(shape), dtype=float).reshape(shape)
             np.testing.assert_allclose(
-                stx.compute(a @ x, limits=stx.Limits(form=0), return_result=True).unwrap(),
+                stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0), errors="raise"),
                 expected @ x,
             )
     assert calls == Counter(matvec=1, matmat=1, rmatvec=1, rmatmat=1)
-    exported = interop.to_scipy_linear_operator(wrapped, limits=stx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(wrapped, limits=stx.Limits(max_dense_entries=0))
     for a, expected in ((exported, reference), (exported.H, reference.conj().T)):
         for k in (None, 1, 3):
             x = np.ones((a.shape[1],) if k is None else (a.shape[1], k))
@@ -290,8 +289,8 @@ def test_import_properties_conversion_and_scipy_fallbacks():
     )
     assert a.properties == {stx.hermitian, stx.positive_definite}
     x = np.ones((2, 3))
-    np.testing.assert_equal(stx.compute(a @ x, return_result=True).unwrap(), matrix @ x)
-    np.testing.assert_equal(stx.compute(a.H @ x, return_result=True).unwrap(), matrix @ x)
+    np.testing.assert_equal(stx.compute(a @ x, errors="raise"), matrix @ x)
+    np.testing.assert_equal(stx.compute(a.H @ x, errors="raise"), matrix @ x)
     assert conversions == [(2, 3), (2, 3)]
     no_adjoint = interop.from_scipy_linear_operator(spla.LinearOperator((2, 2), matvec=lambda x: x))
     with pytest.raises(NotImplementedError):
@@ -314,9 +313,12 @@ def sparse_cases():
         "zero": (Zero((2, 3), np.dtype(complex)), np.zeros((2, 3), complex)),
         "banded": (stx.banded(bands, (-1, 0, 1)), banded),
         "permutation": (stx.permutation(np.array([2, 0, 1])), np.eye(3)[[2, 0, 1]]),
-        "selection": (stx.select(np.array([2, 0, 2, 1]), 3), np.eye(3)[[2, 0, 2, 1]]),
+        "selection": (stx.selection(np.array([2, 0, 2, 1]), 3), np.eye(3)[[2, 0, 2, 1]]),
         "block_diagonal": (stx.block_diag(d, d), np.kron(np.eye(2), np.diag(diagonal))),
-        "block_banded": (stx.block_banded(blocks, (0, 2), block_shape=(2, 3)), block_banded),
+        "block_banded": (
+            stx.structures.block_banded(blocks, (0, 2), block_shape=(2, 3)),
+            block_banded,
+        ),
         "kronecker": (stx.kron(d, d), np.kron(np.diag(diagonal), np.diag(diagonal))),
         "sum": (2j * d + stx.identity(3), 2j * np.diag(diagonal) + np.eye(3)),
         "sparse": (interop.from_scipy(sparse, asarray=np.asarray), sparse.toarray()),
@@ -389,7 +391,7 @@ def test_composites(kind, complex_entries):
         "factored": (stx.inv(stx.factor(dense)), np.linalg.inv(matrix)),
     }
     a, expected = cases[kind]
-    exported = interop.to_scipy_linear_operator(a, limits=stx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(a, limits=stx.Limits(max_dense_entries=0))
     for a, reference in ((exported, expected), (exported.H, expected.conj().T)):
         for k in (None, 1, 3):
             shape = (a.shape[1],) if k is None else (a.shape[1], k)
@@ -405,16 +407,16 @@ def test_recursive_structures(kind):
     off = u @ v.conj().T
     expected = np.block([[diagonal, off], [off.conj().T, diagonal]])
     if kind == "hodlr":
-        a = stx.hodlr((diagonal, diagonal), (((u, v),),))
+        a = stx.structures.hodlr((diagonal, diagonal), (((u, v),),))
     elif kind == "hss":
-        a = stx.hss((diagonal, diagonal), (u, v), b_generators=((np.ones((1, 1)),),))
+        a = stx.structures.hss((diagonal, diagonal), (u, v), b_generators=((np.ones((1, 1)),),))
     else:
         u = np.array([[1j], [2.0], [3.0], [1j]])
         v = np.ones_like(u)
-        a = stx.semiseparable(np.arange(4.0) + 5, u, v)
+        a = stx.state_space.semiseparable(np.arange(4.0) + 5, u, v)
         lower = np.tril(u @ v.T, -1)
         expected = np.diag(np.arange(4.0) + 5) + lower + lower.conj().T
-    exported = interop.to_scipy_linear_operator(a, limits=stx.Limits(form=0))
+    exported = interop.to_scipy_linear_operator(a, limits=stx.Limits(max_dense_entries=0))
     np.testing.assert_allclose(exported @ np.eye(4), expected)
     np.testing.assert_allclose(exported.H @ np.eye(4), expected.conj().T)
 
@@ -423,7 +425,7 @@ def test_recursive_structures(kind):
 def test_scipy_iterative_algorithms():
     reference = np.diag(np.arange(1.0, 7.0)) + 0.1 * np.ones((6, 6))
     a = stx.diag(np.arange(1.0, 7.0)) + stx.low_rank(np.ones((6, 1)) / np.sqrt(10))
-    op = interop.to_scipy_linear_operator(a, limits=stx.Limits(form=0))
+    op = interop.to_scipy_linear_operator(a, limits=stx.Limits(max_dense_entries=0))
     rhs = np.arange(6.0) + 1
     for solver in (spla.cg, spla.gmres):
         x, info = solver(op, rhs, rtol=1e-12)
@@ -458,7 +460,9 @@ def test_inverse_reuses_factors_and_snapshot(monkeypatch):
         monkeypatch.setitem(backend.kernels, name, counted)
     matrix = np.array([[4.0, 1.0], [2.0, 3.0]])
     expected = np.linalg.inv(matrix)
-    op = interop.to_scipy_linear_operator(stx.inv(stx.dense(matrix)), limits=stx.Limits(form=0))
+    op = interop.to_scipy_linear_operator(
+        stx.inv(stx.dense(matrix)), limits=stx.Limits(max_dense_entries=0)
+    )
     prepared = calls.copy()
     assert sum(prepared.values()) > 0
     matrix[:] = 0
@@ -474,7 +478,7 @@ def test_status_errors_and_planning_limits():
     with pytest.raises(RuntimeError):
         op @ np.ones(2)
     with pytest.raises(stx.PlanningError):
-        interop.to_scipy_linear_operator(stx.dense(np.eye(3)), limits=stx.Limits(flops=0))
+        interop.to_scipy_linear_operator(stx.dense(np.eye(3)), limits=stx.Limits(max_flops=0))
     with pytest.raises(TypeError, match="SciPy LinearOperator"):
         interop.from_scipy_linear_operator(np.eye(2))
     with pytest.raises(TypeError, match="Structax Operator"):
@@ -491,7 +495,7 @@ def test_empty_sparse_structures():
         stx.diag(np.empty(0)),
         stx.identity(0),
         Zero((0, 3)),
-        stx.select(np.empty(0, int), 3),
+        stx.selection(np.empty(0, int), 3),
     ):
         result = interop.to_scipy(a)
         assert result.shape == a.shape and result.nnz == 0
@@ -510,8 +514,8 @@ def test_identity_scalar_types(dtype):
 def test_plan_options_and_reuse(monkeypatch):
     original = interop.plan
     calls = []
-    limits = stx.Limits(form=0)
-    rules = stx.rules.default_rules
+    limits = stx.Limits(max_dense_entries=0)
+    rules = stx.default_rules
 
     def recorded(query, **kwargs):
         calls.append((query.vector.shape, kwargs))
@@ -519,10 +523,12 @@ def test_plan_options_and_reuse(monkeypatch):
 
     monkeypatch.setattr(interop, "plan", recorded)
     op = interop.to_scipy_linear_operator(
-        stx.diag(np.arange(3.0) + 1), limits=limits, check=False, rules=rules
+        stx.diag(np.arange(3.0) + 1), limits=limits, verify_residuals=False, rules=rules
     )
     assert len(calls) == 4
-    assert all(options == dict(limits=limits, check=False, rules=rules) for _, options in calls)
+    assert all(
+        options == dict(limits=limits, verify_residuals=False, rules=rules) for _, options in calls
+    )
     for _ in range(2):
         op @ np.ones(3)
         op.H @ np.ones(3)

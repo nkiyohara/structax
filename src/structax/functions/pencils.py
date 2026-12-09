@@ -66,7 +66,7 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
 class GeneralizedSchur(Query):
     """The full complex generalized Schur decomposition of a square pencil."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return ((self.operator.shape, complex_dtype(self.operator)),) * 4
 
 
@@ -74,7 +74,7 @@ class GeneralizedSchur(Query):
 class PencilEigenpairs(Query):
     """The full homogeneous spectrum and right eigenvectors of a square pencil."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         a = self.operator
         return ((2, a.shape[0]), complex_dtype(a)), (a.shape, complex_dtype(a))
 

@@ -60,8 +60,8 @@ def _spd(rng, n, count=()):
 def _built(arrays, queries, dense, *, limits=stx.Limits()):
     arrays = tuple(jnp.asarray(x) for x in arrays)
 
-    def structured(*values, check=True):
-        return stx.compute(queries(*values), check=check, limits=limits)
+    def structured(*values, verify_residuals=True):
+        return stx.compute(queries(*values), verify_residuals=verify_residuals, limits=limits)
 
     return Built(arrays, structured, dense, queries(*arrays), limits)
 
@@ -96,7 +96,7 @@ def kronecker_sum(n: int, rng: np.random.Generator) -> Built:
 
 def circulant_banded(n: int, rng: np.random.Generator) -> Built:
     """Solve and log determinant of two circulant ⊗ tridiagonal terms, separated on the
-    Fourier axis."""
+    DFT axis."""
     modes, block_size = _sides(n, min_ratio=2)
     unit = np.zeros(modes)
     unit[0] = 1
@@ -227,7 +227,7 @@ def sparse_laplacian(n: int, rng: np.random.Generator) -> Built:
         return (jsl.solve(matrix, rhs, assume_a="pos"),)
 
     arrays = (values, rows, cols, rng.standard_normal(n))
-    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(max_dense_entries=0))
 
 
 def lowrank_update(n: int, rng: np.random.Generator) -> Built:
@@ -262,7 +262,7 @@ def selection_gram(n: int, rng: np.random.Generator) -> Built:
     )
 
     def queries(indices, weights, u, rhs):
-        selection = stx.select(indices, n)
+        selection = stx.selection(indices, n)
         gram = selection.H @ stx.diag(weights, stx.positive_definite) @ selection
         operator = gram + damping * stx.identity(n) + stx.low_rank(u)
         return stx.solve(operator, rhs), stx.logdet(operator)
@@ -271,7 +271,7 @@ def selection_gram(n: int, rng: np.random.Generator) -> Built:
         matrix = (u @ u.T).at[indices, indices].add(weights)
         return _solve_logdet(matrix.at[jnp.diag_indices(n)].add(damping), rhs)
 
-    return _built(arrays, queries, dense, limits=stx.Limits(form=rank**2))
+    return _built(arrays, queries, dense, limits=stx.Limits(max_dense_entries=rank**2))
 
 
 def block_stack(n: int, rng: np.random.Generator) -> Built:
@@ -328,7 +328,7 @@ def kronecker_sample(n: int, rng: np.random.Generator) -> Built:
     m, p = _sides(n)
 
     def queries(a, b, key):
-        return (stx.sample(_term(a, b), key, count=1000),)
+        return (stx.sample(_term(a, b), key, num_samples=1000),)
 
     def dense(a, b, key):
         draws = jax.random.normal(key, (n, 1000), dtype=a.dtype)
@@ -349,7 +349,7 @@ def diagonal_low_rank_sample(n: int, rng: np.random.Generator) -> Built:
         return (lower @ jax.random.normal(key, (n,), dtype=d.dtype),)
 
     arrays = (1 + rng.random(n), rng.standard_normal((n, min(n, 8))) / np.sqrt(n), _key(rng))
-    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(max_dense_entries=0))
 
 
 def _residual(theta, design, targets):
@@ -380,7 +380,7 @@ def gauss_newton(n: int, rng: np.random.Generator) -> Built:
         rhs = jacobian.T @ -_residual(theta, design, targets)
         return (jsl.solve(gram, rhs, assume_a="pos"),)
 
-    return _built(arrays, queries, dense, limits=stx.Limits(form=0))
+    return _built(arrays, queries, dense, limits=stx.Limits(max_dense_entries=0))
 
 
 def gradient(n: int, rng: np.random.Generator) -> Built:
@@ -391,7 +391,7 @@ def gradient(n: int, rng: np.random.Generator) -> Built:
 
     def queries(t, a, b, c, d, rhs):
         operator = _term(a, b) + _term(t * c, d)
-        return stx.quad(stx.inv(operator), rhs), stx.logdet(operator)
+        return stx.quadratic_form(stx.inv(operator), rhs), stx.logdet(operator)
 
     def dense_loss(t, a, b, c, d, rhs):
         matrix = jnp.kron(a, b) + t * jnp.kron(c, d)
@@ -400,16 +400,16 @@ def gradient(n: int, rng: np.random.Generator) -> Built:
 
     built = _built(arrays, queries, jax.grad(dense_loss, argnums=(0, 1)))
 
-    def loss(*values, check):
-        quadratic, logdet = built.structured(*values, check=check)
+    def loss(*values, verify_residuals):
+        quadratic, logdet = built.structured(*values, verify_residuals=verify_residuals)
         return (quadratic + logdet) / 2
 
-    def structured(*values, check=True):
+    def structured(*values, verify_residuals=True):
         if type(values[0]).__module__.startswith("torch"):
             import torch
 
-            return torch.func.grad(loss, argnums=(0, 1))(*values, check=check)
-        return jax.grad(loss, argnums=(0, 1))(*values, check=check)
+            return torch.func.grad(loss, argnums=(0, 1))(*values, verify_residuals=verify_residuals)
+        return jax.grad(loss, argnums=(0, 1))(*values, verify_residuals=verify_residuals)
 
     return replace(built, structured=structured)
 
@@ -422,7 +422,7 @@ def woodbury_nll_grad(n: int, rng: np.random.Generator) -> Built:
     def queries(d, u, y):
         basis = stx.dense(u)
         operator = stx.diag(d, stx.positive_definite) + basis @ basis.H
-        return stx.quad(stx.inv(operator), y), stx.logdet(operator)
+        return stx.quadratic_form(stx.inv(operator), y), stx.logdet(operator)
 
     def dense_loss(d, u, y):
         matrix = jnp.diag(d) + u @ u.T
@@ -431,16 +431,16 @@ def woodbury_nll_grad(n: int, rng: np.random.Generator) -> Built:
 
     built = _built(arrays, queries, jax.grad(dense_loss, argnums=(0, 1)))
 
-    def loss(*values, check):
-        quadratic, determinant = built.structured(*values, check=check)
+    def loss(*values, verify_residuals):
+        quadratic, determinant = built.structured(*values, verify_residuals=verify_residuals)
         return (quadratic + determinant) / 2
 
-    def structured(*values, check=True):
+    def structured(*values, verify_residuals=True):
         if type(values[0]).__module__.startswith("torch"):
             import torch
 
-            return torch.func.grad(loss, argnums=(0, 1))(*values, check=check)
-        return jax.grad(loss, argnums=(0, 1))(*values, check=check)
+            return torch.func.grad(loss, argnums=(0, 1))(*values, verify_residuals=verify_residuals)
+        return jax.grad(loss, argnums=(0, 1))(*values, verify_residuals=verify_residuals)
 
     return replace(built, structured=structured)
 

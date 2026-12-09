@@ -204,7 +204,7 @@ def node_cotangent(network: TensorNetwork, node_index: int, cotangent) -> Tensor
 
 
 def wire_cotangent(network: TensorNetwork, wire_index: int, cotangent) -> TensorNetwork:
-    """Pull back one weighted spider to its stored diagonal vector."""
+    """Pull back one weighted wire to its stored diagonal vector."""
     slots = _slots(network)
     key = _slot(slots, "wire", wire_index)
     return _single(network, _seed(network, cotangent), key, slots[key])

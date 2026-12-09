@@ -7,13 +7,12 @@ from typing import ClassVar
 import numpy as np
 
 from ... import kernels as k
-from ...algebra.axis_ops import cumsum
-from ...algebra.network import normalize_axis_positions
+from ...algebra.axis_ops import prefix_sum_kernel
 from ...backends import canonical_dtype, register_kinds, snapshot, working_dtype
 from ...fields import static
 from ...ir import guard
 from ...kernels.scans import length
-from ...operators import Array, Banded, Leaf, Operator, Zero, banded, dense, identity, select
+from ...operators import Array, Banded, Leaf, Operator, Zero, banded, dense, identity, selection
 from ...operators.capabilities import (
     has_specialized_apply,
     is_directly_solvable,
@@ -219,10 +218,9 @@ def _specialized_triangular_apply(op: SemiseparableTriangular) -> bool:
     return isinstance(op.transitions, DiagonalLowRank) or _diagonal_steps(op.transitions)
 
 
-@cumsum.register(Integral)
-def _prefix_sum(n, *, axis=-1, dtype=None, like=None):
+@prefix_sum_kernel.register(Integral)
+def _prefix_sum(n, *, dtype=None, like=None):
     """Unit lower triangle, parameterized by its bidiagonal inverse."""
-    normalize_axis_positions(axis, 1)
     n = static_size(n, "prefix sum length")
     if n < 2:
         return identity(n, dtype=dtype)
@@ -269,7 +267,7 @@ def semiseparable_triangular(
     )
 
 
-def causal_ssm(
+def causal_state_space(
     a, b, c, d=None, *, chunk_size=None
 ) -> "SemiseparableTriangular | BlockSemiseparable":
     """Build the causal state-space map with input b, output c and direct term d.
@@ -279,7 +277,7 @@ def causal_ssm(
     All channel counts use the updated state for the output, y[t] = C[t] h[t+1] + D[t] u[t].
     """
     if len(np.shape(b)) == 3:
-        return block_causal_ssm(a, b, c, d)
+        return block_causal_state_space(a, b, c, d)
     c, b, a = _inputs(c, b, a)
     n = b.shape[0]
     first = None
@@ -299,7 +297,7 @@ def causal_ssm(
     )
 
 
-def diagonal_low_rank(diagonal, left, right) -> DiagonalLowRank:
+def diagonal_low_rank_transitions(diagonal, left, right) -> DiagonalLowRank:
     """Store A[t] = diag(diagonal[t]) − left[t] right[t]ᴴ without dense expansion.
 
     Rank-one factors may have shape (steps, state); higher ranks have shape
@@ -331,7 +329,7 @@ def compact_wy_transitions(y, t, scale=None) -> DiagonalLowRank:
             if len(scale.shape) == 1:
                 scale = scale[:, None]
         w = w * scale
-    return diagonal_low_rank(w, w[:, :, None] * k.matmul(y, t), y)
+    return diagonal_low_rank_transitions(w, w[:, :, None] * k.matmul(y, t), y)
 
 
 def householder_transitions(y, beta, scale=None) -> DiagonalLowRank:
@@ -479,7 +477,7 @@ def _square_instantaneous_blocks(op: BlockSemiseparable) -> bool:
     return op.b.shape[2] == op.c.shape[1]
 
 
-def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
+def block_causal_state_space(a, b, c, d=None) -> BlockSemiseparable:
     """Build the post-update vector state recurrence with time-major coordinates.
 
     A may be a stationary operator or T stored transitions. For zero-boundary
@@ -502,7 +500,7 @@ def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
             unit = identity(p, dtype=dtype)
             if q != p:
                 indices = k.arange(b, n=min(q, p))
-                projection = select(indices, max(q, p), distinct=True)
+                projection = selection(indices, max(q, p), distinct=True)
                 unit = projection if q < p else projection.T
             d = unit * snapshot(d)
         elif rank == 2:
@@ -573,7 +571,7 @@ class StateResponse(Query):
     vector: Array
     initial_state: Array
 
-    def result(self, properties):
+    def output_spec(self, properties):
         dtype = working_precision(self.operator, self.vector, self.initial_state)
         return ((self.operator.shape[0], *self.vector.shape[1:]), dtype), (
             self.initial_state.shape,
@@ -586,13 +584,13 @@ def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
 
     Every step updates the state first and then reads it:
     h[t] = A[t] h[t−1] + B[t] u[t] and y[t] = C[t] h[t] + D[t] u[t], the same
-    post-update convention as `causal_ssm`, `block_causal_ssm` and `lti_ssm`. The
-    terminal state is h after all T updates. Supply all T time-varying transitions
+    convention as `causal_state_space`, `block_causal_state_space` and `lti_state_space`.
+    The terminal state is h after all T updates. Supply all T time-varying transitions
     for a boundary query, or omit transitions for the identity. Transposed maps and
-    `lti_ssm` operators built with ``c_tilde`` do not define this boundary problem.
+    `lti_state_space` operators built with ``c_tilde`` do not define this boundary problem.
 
     Args:
-        a: A causal state-space operator, such as one from `causal_ssm`.
+        a: A causal state-space operator, such as one from `causal_state_space`.
         vector: Time-major inputs, of shape ``(n,)`` or ``(n, k)``.
         initial_state: The state before the first update, of shape ``(state,)``,
             or ``(state, k)`` for k columns. Defaults to zero.

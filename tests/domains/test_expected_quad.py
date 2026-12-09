@@ -44,12 +44,11 @@ def test_expected_quad_dense_reference(backend, form, complex_, affine):
                     )
                 },
             )
-        with stx.inspect() as report:
-            answer = law.expected_quad(
+        with stx.record_plans() as report:
+            answer = law.expected_quadratic_form.results(
                 stx.dense(array(quadratic)),
                 linear=stx.dense(array(linear)) if affine else None,
                 offset=array(offset) if affine else None,
-                return_result=True,
             )
     actual = answer.value.detach().numpy() if backend == "torch" else np.asarray(answer.value)
     centered = linear @ mean - offset[:, None]
@@ -73,7 +72,7 @@ def test_expected_quad_propagates_parameter_status_and_diagnostics():
         stx.Diagnostics(0.25, 0.5, 0.75, origin="upstream"),
     )
     law = Gaussian.from_precision(stx.diag(np.ones(3), stx.positive_definite), linear=parameter)
-    answer = law.expected_quad(stx.identity(3), return_result=True)
+    answer = law.expected_quadratic_form.results(stx.identity(3))
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
     assert answer.diagnostics.backward_error == 0.25
@@ -82,12 +81,12 @@ def test_expected_quad_propagates_parameter_status_and_diagnostics():
 
 def test_expected_quad_invalid_covariance_and_shapes():
     law = Gaussian.from_precision(stx.diag(jnp.array([1.0, -1.0])), linear=jnp.ones(2))
-    answer = jax.jit(lambda law: law.expected_quad(stx.identity(2), return_result=True))(law)
+    answer = jax.jit(lambda law: law.expected_quadratic_form.results(stx.identity(2)))(law)
     assert answer.status == stx.Status.VIOLATED
     with pytest.raises(ValueError, match="shapes"):
-        law.expected_quad(stx.identity(3))
+        law.expected_quadratic_form(stx.identity(3))
     with pytest.raises(TypeError, match="operator"):
-        law.expected_quad(jnp.eye(2))
+        law.expected_quadratic_form(jnp.eye(2))
 
 
 @pytest.mark.parametrize("form", ["covariance", "precision", "canonical"])
@@ -114,7 +113,9 @@ def test_expected_quad_jax_grad_jvp(form):
                     else mean
                 },
             )
-        return law.expected_quad(stx.diag(jnp.diag(q)), linear=stx.dense(linear), offset=offset)
+        return law.expected_quadratic_form(
+            stx.diag(jnp.diag(q)), linear=stx.dense(linear), offset=offset
+        )
 
     def actual(t):
         return function(t, True)
@@ -139,7 +140,7 @@ def test_expected_quad_torch_autograd():
     mean = torch.arange(4.0, dtype=torch.float64)
     with stx.use_backend("torch"):
         law = Gaussian.from_precision(stx.diag(1 / d), linear=mean / d)
-        actual = law.expected_quad(stx.identity(4) * t)
+        actual = law.expected_quadratic_form(stx.identity(4) * t)
     expected = t * (mean.square().sum() + d.sum())
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(
@@ -162,7 +163,9 @@ def test_expected_quad_complex_autodiff(backend):
     def actual(t):
         law = Gaussian.from_precision(stx.diag(1 / (base + t)), linear=mean / (base + t))
         return xp.real(
-            law.expected_quad(stx.identity(2) * t, linear=stx.dense(linear), offset=offset)
+            law.expected_quadratic_form(
+                stx.identity(2) * t, linear=stx.dense(linear), offset=offset
+            )
         )
 
     def expected(t):
@@ -193,15 +196,14 @@ def test_expected_quad_complex_autodiff(backend):
 def test_expected_quad_matrix_free_trace(method):
     with stx.use_backend("numpy"):
         op = stx.linear(lambda x: 2 * x, (4, 4), np.float64, adjoint=lambda x: 2 * x)
-        law = Gaussian.from_covariance(op, limits=stx.Limits(form=0))
+        law = Gaussian.from_covariance(op, limits=stx.Limits(max_dense_entries=0))
         with pytest.raises(ValueError, match="explicit caller key"):
-            law.expected_quad(stx.identity(4), method=method)
-        answer = law.expected_quad(stx.identity(4), key=37, method=method, return_result=True)
+            law.expected_quadratic_form(stx.identity(4), method=method)
+        answer = law.expected_quadratic_form.results(stx.identity(4), key=37, method=method)
         assert np.isfinite(answer.diagnostics.standard_error)
-        reference = stx.compute(
+        reference = stx.results(
             stx.trace(law.covariance, key=np.int64(37), method=method),
             limits=law.limits,
-            return_result=True,
         )
         np.testing.assert_allclose(answer.unwrap(), reference.unwrap())
         np.testing.assert_allclose(

@@ -28,13 +28,13 @@ def test_frechet_high_precision_finite_difference(name, complex_input, record_pr
     with mp.workdps(80):
         ma, me, mb = (matrix(mp, x) for x in (a, e, b[:, None]))
         expected = difference(mp, lambda t: matrix_function(mp, name, ma + t * me) * mb)[:, 0]
-    function = getattr(stx, name, None)
+    function = getattr(stx, name + "m", None)
     if name == "power":
 
         def function(a):
-            return stx.power(a, 1.5)
+            return stx.fractional_matrix_power(a, 1.5)
     elif name == "scalar":
-        function = stx.scalar_function(
+        function = stx.matrix_function(
             "cubic_precision",
             lambda x: x * x * x + x,
             derivative=lambda x: 3 * x * x + 1,

@@ -53,7 +53,7 @@ from .shapes import (
 
 def _magnitude_of_part(part, operator):
     value = ask(logabsdet(part))
-    return kernels.astype(value, dtype=logabsdet(operator).result(frozenset())[1])
+    return kernels.astype(value, dtype=logabsdet(operator).output_spec(frozenset())[1])
 
 
 def _square_congruence(a):
@@ -81,7 +81,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     of the determinant of the stored matrix."""
     matrix = Dense(a.matrix, orientation=a.orientation)
     phase, _ = ask(slogdet(matrix))
-    return phase, kernels.constant(value=0, dtype=logdet(a).result(frozenset())[1])
+    return phase, kernels.constant(value=0, dtype=logdet(a).output_spec(frozenset())[1])
 
 
 @reduction(
@@ -96,7 +96,7 @@ def slogdet_unitary_form(a: Leaf, forms):
     stored = forms[0]
     entries = kernels.astype(stored.oriented(stored.matrix), dtype=working_precision(a))
     phase, _, finite = mimo_block_slogdet(entries)
-    zero = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    zero = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return guard(phase, require(finite)), zero
 
 
@@ -167,7 +167,7 @@ def _checked_pivots(a):
 
 def _pivot_magnitude(a, values):
     if values is None:
-        return kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+        return kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return kernels.sum(kernels.log(kernels.abs(values)))
 
 
@@ -206,7 +206,7 @@ def logabsdet_from_slogdet(a: Operator) -> Array:
 )
 def logabsdet_unitary(a: Operator) -> Array:
     """|det Q| = 1 for a unitary Q."""
-    return kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    return kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
 
 
 @reduction(
@@ -227,7 +227,7 @@ def logabsdet_kron(a: Kronecker | BlockDiagonal) -> Array:
 
 
 def _sum_log_magnitudes(a):
-    zero = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    zero = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return sum(
         (
             repeat * _magnitude_of_part(part, a)
@@ -288,7 +288,7 @@ def logabsdet_congruent(a: Product) -> Array:
 def slogdet_unit_block(a: Block) -> tuple[Array, Array]:
     """det [[I, 0], [C, I]] = det [[I, B], [0, I]] = 1."""
     return kernels.constant(value=1, dtype=working_precision(a)), kernels.constant(
-        value=0, dtype=slogdet(a).result(frozenset())[1][1]
+        value=0, dtype=slogdet(a).output_spec(frozenset())[1][1]
     )
 
 
@@ -434,7 +434,7 @@ def slogdet_power(a: Applied) -> tuple[Array, Array]:
     p = int(a.function.exponent)
     if p == 0:
         return kernels.constant(value=1, dtype=working_precision(a)), kernels.constant(
-            value=0, dtype=logdet(a).result(frozenset())[1]
+            value=0, dtype=logdet(a).output_spec(frozenset())[1]
         )
     phase, magnitude = ask(slogdet(a.operand))
     value = _integer_power(phase if p > 0 else kernels.conj(phase), abs(p))

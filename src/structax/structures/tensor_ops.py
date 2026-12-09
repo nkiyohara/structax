@@ -30,9 +30,9 @@ from ..operators import (
     diag,
     identity,
     kron,
+    multi_dot,
     orthonormal,
-    product,
-    select,
+    selection,
 )
 from ..operators.helpers import array_input, static_size
 from ..properties import (
@@ -45,9 +45,9 @@ from ..properties import (
 )
 from ..queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     Norm,
-    SVDvals,
+    SingularValues,
     Trace,
     action_dtype,
     apply,
@@ -192,7 +192,7 @@ def _trace_by_projections(a, shape, axes, keep):
     count, out = prod(_at_modes(shape, axes)), prod(_at_modes(shape, keep))
     order = axis_permutation(shape, axes + keep)
     unit = identity(out, dtype=a.dtype)
-    slices = (kron(select(slice(i, i + 1), count), unit) @ order for i in range(count))
+    slices = (kron(selection(slice(i, i + 1), count), unit) @ order for i in range(count))
     return reduce(add, (projection @ a @ projection.H for projection in slices))
 
 
@@ -231,7 +231,9 @@ def trace_partial_trace(a: TensorNetwork) -> Array:
     return ask(trace(a.traced_generator[0]))
 
 
-def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int, ...]) -> Operator:
+def partial_trace(
+    a: Operator, axes: int | tuple[int, ...], *, shape: tuple[int, ...] | None = None
+) -> Operator:
     """The partial trace of a over some subsystems of a row-major tensor product space.
 
     With ``shape = (n₁, …, n_d)``, `a` acts on 𝔽^(n₁⋯n_d), and the result sums the
@@ -255,6 +257,14 @@ def partial_trace(a: Operator, *, shape: tuple[int, ...], axes: int | tuple[int,
     """
     if not isinstance(a, Operator):
         raise TypeError("partial_trace expects an operator")
+    if shape is None:
+        if isinstance(a, TensorNetwork):
+            return a.partial_trace(axes)
+        shape = (
+            tuple(part.shape[0] for part in a.factors)
+            if isinstance(a, Kronecker)
+            else (a.shape[0],)
+        )
     shape = tuple(static_size(n, "subsystem size") for n in shape)
     size = prod(shape)
     if a.shape != (size, size):
@@ -438,7 +448,7 @@ def _adjoint(x):
     proof="Structax.TensorOps.cp_unfold",
 )
 def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
-    """Apply a permutation or a single-spider map directly to batched inputs."""
+    """Apply a permutation or a single-wire map directly to batched inputs."""
     return a.matvec(vector)
 
 
@@ -473,7 +483,10 @@ def _isometric_tucker(a):
 def unfold_tucker_modes(a: TensorNetwork):
     """Apply the row and column bases to the stored core in its requested unfolding."""
     left, core, right = _tucker_parts(a)
-    yield assume(product(left, core, right.H), *a.properties)
+    yield assume(
+        multi_dot((left, core, right.H)),
+        *a.properties,
+    )
 
 
 @reduction(
@@ -490,7 +503,7 @@ def tucker_frobenius_norm(a: TensorNetwork, ord: str | int) -> Array:
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     where=_isometric_tucker,
     proof="Structax.TensorOps.tucker_isometric_restriction",
 )
@@ -515,17 +528,17 @@ def _tucker_projected(a, fixed, held, count):
     left, _, right = _tucker_parts(fixed)
     left = left @ dense(held["left"][:, :count])
     right = right @ dense(held["right"][:, :count])
-    return kernels.real(ask(Diag(operator=left.H @ a @ right)))
+    return kernels.real(ask(DiagonalEntries(operator=left.H @ a @ right)))
 
 
 @derivative(
-    SVDvals,
+    SingularValues,
     producers=(tucker_singular_values,),
     specializes=svdvals_pullback,
     proof="Structax.Derivatives.svals",
 )
 def tucker_singular_values_pullback(
-    query: SVDvals, value: Array, cotangent: Array, *, held
+    query: SingularValues, value: Array, cotangent: Array, *, held
 ) -> Pullback:
     """Pair the cotangent with the variation projected onto the held singular directions."""
     values = held["values"]
@@ -545,12 +558,12 @@ def tucker_singular_values_pullback(
 
 
 @tangent(
-    SVDvals,
+    SingularValues,
     producers=(tucker_singular_values,),
     specializes=svdvals_tangent,
     proof="Structax.Derivatives.svals",
 )
-def tucker_singular_values_tangent(query: SVDvals, value: Array, d, *, held) -> Array:
+def tucker_singular_values_tangent(query: SingularValues, value: Array, d, *, held) -> Array:
     """Project the tangent onto the held singular directions and pad structural zeros."""
     values = held["values"]
     count = min(int(values.shape[0]), int(value.shape[0]))
@@ -571,7 +584,7 @@ def tucker_singular_values_tangent(query: SVDvals, value: Array, d, *, held) -> 
 def apply_tucker_normal(a: TensorNetwork, vector: Array) -> Array:
     """Apply the reduced core and its adjoint after cancellation of isometric bases."""
     left, core, right = _tucker_parts(a.tucker_gram_factor())
-    factor = product(left, core, right.H)
+    factor = multi_dot((left, core, right.H))
     vector = _cast(vector, action_dtype(a, vector))
     return ask(apply(factor.H, ask(apply(factor, vector), columns=True)), columns=True)
 

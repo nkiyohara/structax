@@ -33,18 +33,19 @@ from .registry import default_rules
 
 def factor(
     a: Operator,
-    serve: Callable[..., Query]
-    | FactorQueryFactory
-    | Sequence[Callable[..., Query] | FactorQueryFactory]
-    | None = None,
+    /,
     *,
+    for_queries: Callable[..., Query]
+    | SupportsFactorQuery
+    | Sequence[Callable[..., Query] | SupportsFactorQuery]
+    | None = None,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ) -> Factored:
-    """`a`, factored for the kinds of query in `serve`, for these particular values.
+    """`a`, factored for the kinds of query in `for_queries`, for these particular values.
 
-    `serve` is a query function or a nonempty sequence of them, as in
-    `stx.factor(K, serve=(stx.solve, stx.logdet))`. By default it retains factors for
+    `for_queries` is a query function or a nonempty sequence of them, as in
+    `stx.factor(K, for_queries=(stx.solve, stx.logdet))`. By default it retains factors for
     solves and, for a positive-definite operator, its covariance root when available.
     The result is an operator like any other: queries on it plan without refactoring,
     and it can appear in new expressions, so `F + stx.low_rank(U)` updates the
@@ -60,14 +61,16 @@ def factor(
     down or a promise was refuted, and every later answer inherits it; solves on `F`
     still measure their backward error against `a` as written.
     """
-    if serve is None:
+    if for_queries is None:
         functions = (solve, sample) if positive_definite in infer(a, rules) else (solve,)
     else:
         functions = (
-            (serve,) if callable(serve) or isinstance(serve, FactorQueryFactory) else tuple(serve)
+            (for_queries,)
+            if callable(for_queries) or isinstance(for_queries, SupportsFactorQuery)
+            else tuple(for_queries)
         )
     if not functions:
-        raise ValueError("factor needs at least one query function in serve")
+        raise ValueError("factor needs at least one query function in for_queries")
     structure, inputs = separate_inputs(a)
     backend = by_name(structure.backend)
     symbols = tuple(Value(s.shape, s.dtype) for s in input_slots(structure))
@@ -82,12 +85,12 @@ def factor(
         # A structured solve may exist without a covariance root.
         if (
             functions != (solve, sample)
-            or serve is not None
+            or for_queries is not None
             or isinstance(error, SearchBudgetExceeded)
             or "exceeded" in error.task()
         ):
             raise
-        return factor(a, solve, rules=rules, limits=limits)
+        return factor(a, for_queries=solve, rules=rules, limits=limits)
     # Factor and verify the same values even if the caller later mutates its array.
     arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
     a = bind_inputs(structure, arrays)
@@ -98,7 +101,7 @@ def factor(
     chosen = {}
     for goal, form in reversed(planned._assembled.forms.items()):
         chosen.setdefault(goal.operators, form)
-    if serve is None:
+    if for_queries is None:
         for goal, form in planned._assembled.forms.items():
             if (
                 goal.shape == shapes.root
@@ -209,7 +212,7 @@ def _verifications(body):
 
 
 @runtime_checkable
-class FactorQueryFactory(Protocol):
+class SupportsFactorQuery(Protocol):
     """Adapt a custom service to symbolic domain/codomain inputs exactly once."""
 
     def factor_query(self, operator: Operator, *, dtype: Any, key: Value) -> Query: ...
@@ -242,7 +245,7 @@ class QueryFactory:
 
 
 def _factor_query(function, source, dtype, key):
-    if isinstance(function, FactorQueryFactory):
+    if isinstance(function, SupportsFactorQuery):
         return function.factor_query(source, dtype=dtype, key=key)
     if function is sample:
         return function(source, key)
@@ -258,4 +261,4 @@ def _factor_query(function, source, dtype, key):
     return function(source)
 
 
-__all__ = ["factor", "FactorQueryFactory", "QueryFactory"]
+__all__ = ["factor", "SupportsFactorQuery", "QueryFactory"]

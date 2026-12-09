@@ -10,11 +10,19 @@ from ... import kernels
 from ...ir import ask, guard, require, verify_promise
 from ...operators import Applied, MatrixFunction, Operator
 from ...properties import invertible, positive_definite, positive_semidefinite
-from ...queries import Apply, Quad, Query, apply
+from ...queries import Apply, QuadraticForm, Query, apply
 from ...result import Status
 from ...rules.closure import as_original
 from ._common import Array
-from .scalar import _cosh, _domain, _factorial_inverse, _map_nodes, _ScalarFunction, inv_sqrt, tanh
+from .scalar import (
+    _cosh,
+    _domain,
+    _factorial_inverse,
+    _map_nodes,
+    _ScalarFunction,
+    inv_sqrtm,
+    tanhm,
+)
 
 _TAYLOR_TAIL = 12
 
@@ -53,9 +61,9 @@ def spectrum(
 
 def function_result(query: Query, value: Array) -> Array:
     """Restore the query dtype and guard finiteness, per column for batched actions."""
-    value = as_original(value, query.result(frozenset())[1])
+    value = as_original(value, query.output_spec(frozenset())[1])
     finite = kernels.isfinite(value)
-    per_column = isinstance(query, (Apply, Quad)) and query.vector.ndim == 2
+    per_column = isinstance(query, (Apply, QuadraticForm)) and query.vector.ndim == 2
     if isinstance(query, Apply) and per_column:
         finite = kernels.all(finite, axis=0)
     return guard(
@@ -78,7 +86,7 @@ def cluster_labels(function: MatrixFunction, values: Array) -> Array:
     domain = _domain(function)
     if domain == "complex" and function.name != "power":
         local = 1
-    elif function is tanh:
+    elif function is tanhm:
         distance = kernels.abs(_cosh(values))
         distance = -kernels.maximum(-distance, -1)
         local = -kernels.maximum(-distance[:, None], -distance[None, :])
@@ -88,7 +96,7 @@ def cluster_labels(function: MatrixFunction, values: Array) -> Array:
     if (
         isinstance(function, _ScalarFunction)
         and function.taylor is None
-        and function is not inv_sqrt
+        and function is not inv_sqrtm
     ):
         near = kernels.eq(gap, 0)
     for k in range(n):
@@ -154,7 +162,7 @@ def _coefficient(function, center, k):
         return ((-1) ** (k - 1) / k) * kernels.power(center, exponent=-k)
     if function.name in ("sqrt", "power") and not isinstance(function, _ScalarFunction):
         exponent = 0.5 if function.name == "sqrt" else function.exponent
-    elif function is inv_sqrt:
+    elif function is inv_sqrtm:
         exponent = -0.5
     else:
         return kernels.ones(center.shape, dtype=center.dtype, like=center) * float("nan")
@@ -174,7 +182,7 @@ def _taylor_table(function, values, labels):
     centers = kernels.sum(kernels.where(same, values[None, :], 0), axis=1)
     centers = centers / kernels.sum(weights, axis=1)
     has_taylor = not isinstance(function, _ScalarFunction) or function.taylor is not None
-    tail = _TAYLOR_TAIL if has_taylor or function is inv_sqrt else 0
+    tail = _TAYLOR_TAIL if has_taylor or function is inv_sqrtm else 0
     coeff = [_coefficient(function, centers, k) for k in range(1, n + tail)]
     one = kernels.ones(values.shape, dtype=values.dtype, like=values)
     homogeneous = [one]

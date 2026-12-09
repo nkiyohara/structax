@@ -26,18 +26,18 @@ class _ChebyshevSeries(Query):
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class ChebyshevPolynomial(_ChebyshevSeries):
+class ChebyshevAction(_ChebyshevSeries):
     """One explicit Chebyshev polynomial action."""
 
     index: int = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return self.vector.shape, _cheb_dtype(self.operator, self.vector, self.coefficients)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class _ChebyshevBatch(_ChebyshevSeries):
-    def result(self, properties):
+class _ChebyshevActions(_ChebyshevSeries):
+    def output_spec(self, properties):
         return (len(self.coefficients), *self.vector.shape), _cheb_dtype(
             self.operator, self.vector, self.coefficients
         )
@@ -50,7 +50,7 @@ def _cheb_dtype(a, vector, coefficients):
     return dtype
 
 
-def chebyshev_polys(a: Operator, b: Array, coefficients, *, interval):
+def chebyshev_actions(a: Operator, b: Array, coefficients, *, interval):
     """Build queries for several Chebyshev series, sharing one recurrence in a joint plan.
 
     Each coefficient sequence starts at degree zero. The endpoints map to −1 and
@@ -69,16 +69,16 @@ def chebyshev_polys(a: Operator, b: Array, coefficients, *, interval):
     ):
         raise ValueError("each Chebyshev series needs nonempty, finite coefficients")
     return tuple(
-        ChebyshevPolynomial(
+        ChebyshevAction(
             operator=a, vector=b, coefficients=rows, interval=(float(left), float(right)), index=i
         )
         for i in range(len(rows))
     )
 
 
-def chebyshev_poly(a: Operator, b: Array, coefficients, *, interval):
+def chebyshev_action(a: Operator, b: Array, coefficients, *, interval):
     """Apply the explicitly specified Chebyshev polynomial to b."""
-    return chebyshev_polys(a, b, (coefficients,), interval=interval)[0]
+    return chebyshev_actions(a, b, (coefficients,), interval=interval)[0]
 
 
 def _cheb_scaled_action(a, interval):
@@ -121,7 +121,7 @@ def chebyshev_stream(action, vector, *, coefficients): ...
 
 
 # The streaming kernel exposes a scalar callback status for the whole RHS.
-@reduction(_ChebyshevBatch, batchable=False, proof="Structax.SpectralExtra.chebyshev")
+@reduction(_ChebyshevActions, batchable=False, proof="Structax.SpectralExtra.chebyshev")
 def shared_chebyshev(a: Operator, vector: Array, coefficients, interval):
     """Stream all series through one Chebyshev three-term recurrence."""
     dtype = _cheb_dtype(a, vector, coefficients)
@@ -135,7 +135,7 @@ def shared_chebyshev(a: Operator, vector: Array, coefficients, interval):
 
 
 # The streaming kernel exposes a scalar callback status for the whole RHS.
-@reduction(ChebyshevPolynomial, batchable=False, proof="Structax.SpectralExtra.chebyshev")
+@reduction(ChebyshevAction, batchable=False, proof="Structax.SpectralExtra.chebyshev")
 def read_chebyshev(a: Operator, vector: Array, coefficients, interval, index):
     """Read this polynomial from the shared Chebyshev recurrence."""
     if len(coefficients[index]) == 1:
@@ -143,7 +143,9 @@ def read_chebyshev(a: Operator, vector: Array, coefficients, interval, index):
         value = coefficients[index][0] * as_original(vector, dtype)
     else:
         batch = ask(
-            _ChebyshevBatch(operator=a, vector=vector, coefficients=coefficients, interval=interval)
+            _ChebyshevActions(
+                operator=a, vector=vector, coefficients=coefficients, interval=interval
+            )
         )
         value = batch[index]
     return guard(value, require(kernels.all(kernels.isfinite(value))))
@@ -166,17 +168,19 @@ def _cheb_value(q, a, vector):
     return value
 
 
-@tangent(ChebyshevPolynomial, proof="Structax.SpectralExtra.chebyshev")
+@tangent(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
 def chebyshev_tangent(query, value, d):
     """Differentiate the fixed Chebyshev polynomial action."""
     return d(lambda q: _cheb_value(q, q.operator, q.vector))
 
 
-@derivative(ChebyshevPolynomial, proof="Structax.SpectralExtra.chebyshev")
+@derivative(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
 def chebyshev_pullback(query, value, cotangent):
     """Transpose the variation of the fixed Chebyshev polynomial action."""
     coefficients = tuple(c.conjugate() for c in query.coefficients[query.index])
-    vector = ask(chebyshev_poly(query.operator.H, cotangent, coefficients, interval=query.interval))
+    vector = ask(
+        chebyshev_action(query.operator.H, cotangent, coefficients, interval=query.interval)
+    )
 
     def scalar(a):
         action = _cheb_value(query, a, query.vector)

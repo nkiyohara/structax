@@ -95,7 +95,7 @@ def _differential_action(f, coordinates, restore):
 
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True)
-class Space:
+class PyTreeCoordinates:
     """Selected inexact leaves in flat coordinates, with other leaves frozen.
 
     `unravel` restores frozen leaves, so its result can be passed straight to the
@@ -163,7 +163,7 @@ class Space:
         return cls._create(vector, coordinates, restore(arrays))
 
 
-def space(tree: Any, filter_spec: Any = None) -> Space:
+def pytree_coordinates(tree: Any, filter_spec: Any = None) -> PyTreeCoordinates:
     """Select inexact JAX/NumPy array leaves with a predicate or Boolean PyTree mask.
 
     The default selects every inexact array. All other leaves remain frozen.
@@ -185,7 +185,7 @@ def space(tree: Any, filter_spec: Any = None) -> Space:
         raise TypeError("Select only inexact array parameters with filter_spec")
     vector, unravel = ravel_pytree(parameters)
     frozen = tuple(None if flag else value for flag, value in zip(mask, leaves, strict=True))
-    return Space._create(vector, _Coordinates(definition, selected, unravel), frozen)
+    return PyTreeCoordinates._create(vector, _Coordinates(definition, selected, unravel), frozen)
 
 
 @dataclass(frozen=True)
@@ -249,4 +249,4 @@ def linear(fn: Callable, in_example: Any, *args: Any) -> Operator:
     )
 
 
-__all__ = ["Space", "linear", "space"]
+__all__ = ["PyTreeCoordinates", "pytree_coordinates", "linear"]

@@ -11,7 +11,7 @@ import structax as stx
 from structax.ir import Region
 from structax.ir.trace import variation
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 TAYLOR = stx.TaylorExp(max_terms=36, scale=2, rtol=2e-15)
 
 
@@ -122,12 +122,12 @@ def test_phi_torch_autograd(order, complex_):
 
 
 FUNCTIONS = [
-    ("exp", stx.exp, sla.expm),
-    ("sqrt", stx.sqrt, sla.sqrtm),
-    ("inv_sqrt", stx.inv_sqrt, lambda a: np.linalg.inv(sla.sqrtm(a))),
-    ("log", stx.log, sla.logm),
-    ("cos", stx.cos, sla.cosm),
-    ("sin", stx.sin, sla.sinm),
+    ("exp", stx.expm, sla.expm),
+    ("sqrt", stx.sqrtm, sla.sqrtm),
+    ("inv_sqrtm", stx.inv_sqrtm, lambda a: np.linalg.inv(sla.sqrtm(a))),
+    ("log", stx.logm, sla.logm),
+    ("cos", stx.cosm, sla.cosm),
+    ("sin", stx.sinm, sla.sinm),
 ]
 
 
@@ -221,7 +221,7 @@ def test_lanczos_held_subspace_contract_at_breakdown():
     outside = jnp.array([[0.0, 0.2, 0.0], [0.2, 0, 0], [0, 0, 0]])
 
     def f(x):
-        return _lanczos(stx.exp, x, b, steps=3)
+        return _lanczos(stx.expm, x, b, steps=3)
 
     assert_close(
         jax.jvp(f, (a,), (inside,))[1], np.exp(1) * np.array([0.3, 0, 0]), rtol=8e-13, atol=8e-13
@@ -243,7 +243,7 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
 
     def query(t):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.hermitian)
-        return stx.apply(stx.exp(-t * op), b, method=stx.LanczosFunction(steps=n))
+        return stx.apply(stx.expm(-t * op), b, method=stx.LanczosFunction(steps=n))
 
     def f(t):
         return stx.compute(query(t), limits=LIMITS)
@@ -316,7 +316,7 @@ def test_lanczos_truncated_held_projection_finite_difference(complex_):
 
     def f(x, rhs):
         query = stx.apply(
-            stx.exp(stx.dense(x, stx.hermitian)),
+            stx.expm(stx.dense(x, stx.hermitian)),
             rhs,
             method=stx.LanczosFunction(steps=2, rtol=1.0),
         )
@@ -361,7 +361,7 @@ def test_phi_zero_rhs_still_has_nonzero_rhs_derivative():
 
 @pytest.mark.parametrize(
     "function,reference",
-    [(stx.sqrt, sla.sqrtm), (stx.inv_sqrt, lambda x: np.linalg.inv(sla.sqrtm(x)))],
+    [(stx.sqrtm, sla.sqrtm), (stx.inv_sqrtm, lambda x: np.linalg.inv(sla.sqrtm(x)))],
 )
 def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     n = 5

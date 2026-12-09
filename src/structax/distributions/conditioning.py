@@ -10,6 +10,7 @@ import numpy as np
 from .. import kernels
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
+from ..functions.matrix_functions import sqrtm
 from ..operators import (
     Dense,
     Diagonal,
@@ -22,9 +23,8 @@ from ..operators import (
     inv,
     null_space,
     pinv,
-    sqrt,
 )
-from ..queries import apply, matrix, working_precision
+from ..queries import apply, dense_entries, working_precision
 from ..result import Result, Status
 from ..rules import shapes
 from ._common import (
@@ -52,7 +52,7 @@ def _noise_whitener(weight):
     if gram is not None:
         return gram.H
     if isinstance(weight, (Diagonal, Dense)):
-        return sqrt(weight)
+        return sqrtm(weight)
     return None
 
 
@@ -100,7 +100,7 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision):
     root_parts = shapes.root.parts(source) if model._form == "covariance" else None
     if root_parts:
         L = root_parts[0]
-        mean = model.mean(return_result=True)
+        mean = model.mean.results()
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
@@ -214,7 +214,7 @@ def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank
 def _condition_noiseless(model: Gaussian, observation, value, rank):
     rows, cols = observation.shape
     observed = value if isinstance(value, Result) else _result(value)
-    mean = model.mean(return_result=True)
+    mean = model.mean.results()
     basis, root_parts = _geometry_root(model, mean.value)
     design = observation @ basis
     limit = min(rows, model.rank)
@@ -227,7 +227,7 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
         zero = kernels.sum(empty, axis=0)
         location = _result(prior + zero, mean, observed, *root_parts)
         return model._with_support(basis, location, model.rank)
-    buffer = model._compute(matrix(design))
+    buffer = model._compute(dense_entries(design))
     materialized = dense(buffer.value)
     if rank == 0 and basis.shape[1]:
         root_parts += model._check_zero_image(observation, basis, buffer)
@@ -285,7 +285,7 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
     else:
         projector = null_space(materialized, rank=rank)
         support = basis @ projector
-    if model.check:
+    if model.verify_residuals:
         parts += _verify_exact(model, observation, updated, target, buffer.value, projector, rtol)
     return model._with_support(support, _result(updated, *parts), remaining)
 
@@ -327,7 +327,7 @@ def _verify_exact(model: Gaussian, observation, updated, target, design, project
 
 
 def _pushforward_mean(model: Gaussian, operator, offset):
-    mean = model.mean(return_result=True)
+    mean = model.mean.results()
     mapped = model._compute(apply(operator, mean.value))
     value = (
         mapped.value
@@ -337,14 +337,14 @@ def _pushforward_mean(model: Gaussian, operator, offset):
     return _result(value, mean, mapped)
 
 
-def condition_step(
+def precision_update(
     model: Gaussian, observation: Operator, y, *, noise=None, noise_precision=None
 ) -> Gaussian:
     if model._form != "canonical" or not hasattr(model.operator, "matrix"):
-        raise ValueError("call to_precision_dense before condition_step")
+        raise ValueError("call to_dense_precision before precision_update")
     return condition(
         model, observation, y, noise=noise, noise_precision=noise_precision
-    ).to_precision_dense()
+    ).to_dense_precision()
 
 
 def pushforward(
@@ -360,7 +360,9 @@ def pushforward(
         pinv(image, rank=rank)  # Validate rank even on the zero-column path.
         if rank == 0:
             if model.rank and image.shape[0]:
-                parts += model._check_zero_image(operator, basis, model._compute(matrix(image)))
+                parts += model._check_zero_image(
+                    operator, basis, model._compute(dense_entries(image))
+                )
             image = Zero((operator.shape[0], 0), image.dtype)
         else:
             parts += (model._validate_support(image, rank, location.value),)
@@ -414,12 +416,10 @@ def cross_covariance(model: Gaussian, left: Operator, right: Operator | None = N
     return covariance if right is None else covariance @ right.H
 
 
-def multiply(
-    model: Gaussian, other: Gaussian, *, key=None, return_result: bool = False
-) -> tuple[Gaussian, Any]:
+def density_product(model: Gaussian, other: Gaussian, *, key=None) -> Result[tuple[Gaussian, Any]]:
     if model.operator.shape != other.operator.shape or model._complex() != other._complex():
-        raise ValueError("multiply requires matching dimensions and real/complex laws")
-    first, second = model.mean(return_result=True), other.mean(return_result=True)
+        raise ValueError("density_product requires matching dimensions and real/complex laws")
+    first, second = model.mean.results(), other.mean.results()
     h1 = model._compute(apply(model._precision, first.value))
     h2 = other._compute(apply(other._precision, second.value))
     first_linear, second_linear = _align_outputs(h1.value, h2.value)
@@ -438,6 +438,6 @@ def multiply(
         _parameter=None,
         _form="covariance",
     )
-    normalization = overlap.log_prob(difference, event_axis=0, key=key, return_result=True)
+    normalization = overlap.log_prob.results(difference, event_axis=0, key=key)
     answer = _result(normalization.value, normalization, first, second)
-    return fused, answer if return_result else answer.value
+    return Result((fused, answer.value), answer.status, answer.diagnostics)

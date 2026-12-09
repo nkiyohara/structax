@@ -17,11 +17,11 @@ import pytest
 from support.matrices import random_spd
 
 import structax as stx
-from structax import kernels
+from structax import default_rules, kernels
 from structax.ir import guard, require
 from structax.operators import Diagonal
 from structax.queries import Apply, Query
-from structax.rules import Rules, default_rules, reduction
+from structax.rules import Rules, reduction
 from structax.rules.closure_apply import (
     _column_choices,
     apply_leaf,
@@ -85,7 +85,7 @@ def test_tangents_of_a_kronecker_sum(quantity):
     queries = {
         "solve": lambda K: stx.solve(K, y),
         "logdet": stx.logdet,
-        "quad": lambda K: stx.quad(stx.inv(K), y),
+        "quad": lambda K: stx.quadratic_form(stx.inv(K), y),
         "trace": lambda K: stx.trace(stx.inv(K)),
         "diagonal": lambda K: stx.diagonal(stx.inv(K)),
     }
@@ -160,7 +160,7 @@ def test_tangents_of_spectra_least_squares_and_functions():
         return stx.compute(stx.lstsq(stx.dense(t), v))
 
     def square_root(k):
-        return stx.compute(stx.apply(stx.sqrt(stx.dense(k, stx.positive_definite)), v[:5]))
+        return stx.compute(stx.apply(stx.sqrtm(stx.dense(k, stx.positive_definite)), v[:5]))
 
     def dense_root(k):
         values, vectors = jnp.linalg.eigh(k)
@@ -204,7 +204,7 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
 
 
 def test_a_query_without_a_tangent_rule_still_has_a_gradient():
-    rules = stx.rules.default_rules.without("logdet_tangent")
+    rules = stx.default_rules.without("logdet_tangent")
 
     def logdet(k):
         return stx.compute(stx.logdet(stx.dense(k, stx.positive_definite)), rules=rules)
@@ -219,7 +219,7 @@ def test_forward_mode_refuses_a_factorization_of_a_varied_input():
     """Without the held-basis tangent rule, varied QR remains forbidden."""
     key = jax.random.key(2)
 
-    rules = stx.rules.default_rules.without("sketch_trace_tangent")
+    rules = stx.default_rules.without("sketch_trace_tangent")
 
     def estimate(k):
         query = stx.trace(stx.dense(k), method=stx.HutchPP(9), key=key)
@@ -279,7 +279,7 @@ FORWARD_RULES = Rules(
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
-@pytest.mark.parametrize("query_kind", [stx.apply, stx.quad])
+@pytest.mark.parametrize("query_kind", [stx.apply, stx.quadratic_form])
 @pytest.mark.parametrize("columns", [None, 0, 1, 3])
 def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, query_kind):
     if backend == "torch":
@@ -295,9 +295,9 @@ def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, q
         rhs[0, -1] = -1
     with stx.use_backend(backend):
         query = query_kind(stx.diag(convert(np.array([2, 3], dtype=np.float32))), convert(rhs))
-        answer = stx.compute(query, rules=FORWARD_RULES, return_result=True)
+        answer = stx.results(query, rules=FORWARD_RULES)
     expected = np.diag([2, 3]) @ rhs
-    if query_kind is stx.quad:
+    if query_kind is stx.quadratic_form:
         expected = np.sum(rhs * expected, axis=0)
     assert np.asarray(answer.value).dtype == np.dtype("float32")
     expected = np.where(np.all(rhs >= 0, axis=0), expected, np.nan)
@@ -309,7 +309,7 @@ def test_forwarding_preserves_dtype_values_and_column_status(backend, columns, q
 def test_forwarding_restores_tuple_schema():
     query = stx.slogdet(stx.diag(np.array([2, -3], dtype=np.float32)))
     with stx.use_backend("numpy"):
-        answer = stx.compute(query, rules=FORWARD_RULES, return_result=True)
+        answer = stx.results(query, rules=FORWARD_RULES)
     assert answer.ok
     assert all(value.dtype == np.dtype("float32") for value in answer.value)
     np.testing.assert_allclose(answer.value, np.linalg.slogdet(np.diag([2, -3])), rtol=1e-6)
@@ -355,7 +355,7 @@ def test_product_candidates_compete_by_cost(columns, selected):
             stx.plan(query, rules=column_only_rules()),
         ]
         for alternative in (plan, *alternatives):
-            answer = alternative(query, return_result=True)
+            answer = alternative.results(query)
             assert answer.ok
             expected = np.linalg.solve(np.diag(np.arange(2.0, 10.0) + 0.1), column.matrix)
             np.testing.assert_allclose(answer.value, expected @ query.vector)
@@ -377,7 +377,7 @@ def test_column_candidate_handles_surrounding_factors_weights_and_complex_orient
     query = stx.apply(operator, rhs)
     with stx.use_backend("numpy"):
         plan = stx.plan(query, rules=column_only_rules())
-        result = plan(query, return_result=True)
+        result = plan.results(query)
     assert apply_product_column in plan.rules_used
     expected = (
         np.diag(np.arange(1.0, 5.0))
@@ -422,7 +422,8 @@ def test_fresh_imports_resolve_compatibility_facades(first):
     code = f"""
 import importlib
 importlib.import_module({first!r})
-from structax.rules import default_rules, closure
+from structax import default_rules
+from structax.rules import closure
 from structax.rules.closure_apply import apply_product
 assert closure.apply_product is apply_product
 assert closure.original_action.name == "original_action"

@@ -684,12 +684,4 @@ def proof(plan: Plan, root: Path) -> Proof:
     )
 
 
-__all__ = [
-    "Composition",
-    "Premise",
-    "Proof",
-    "Unvalidated",
-    "Validation",
-    "proof",
-    "theorems",
-]
+__all__ = ["Composition", "Premise", "Proof", "Unvalidated", "Validation", "proof", "theorems"]

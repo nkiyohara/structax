@@ -49,9 +49,9 @@ def test_horseshoe_extreme_scale_push_through(backend):
     u = stx.dense(stored)
     q = stx.diag(array(1 / d), stx.positive_definite) + stx.low_rank(stored)
     query = stx.inv(q) @ u @ array(y)
-    plan = stx.plan(query, limits=stx.Limits(form=144))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=144))
     assert "apply_push_through" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert_ok_value(answer, reference, rtol=1e-11, atol=1e-11)
     assert np.isfinite(to_host_array(answer.diagnostics.backward_error))
     residual = (
@@ -65,7 +65,7 @@ def test_horseshoe_extreme_scale_push_through(backend):
     )
     # Eager arrays have no provenance: this boundary is deliberately algebraic.
     eager = stx.solve(q, array(x.T @ y))
-    assert "apply_push_through" not in stx.explain(eager, limits=stx.Limits(form=144))
+    assert "apply_push_through" not in stx.explain(eager, limits=stx.Limits(max_dense_entries=144))
 
 
 @pytest.mark.parametrize("core", ["identity", "singular", "dense"])
@@ -90,7 +90,7 @@ def test_push_through_with_core_and_multiple_rhs(backend, core, complex_):
     coefficient = stx.diag(array(a), stx.positive_definite) + basis @ middle @ basis.H
     query = stx.inv(coefficient) @ basis @ array(b)
     assert_ok_value(
-        stx.compute(query, return_result=True),
+        stx.results(query),
         np.linalg.solve(np.diag(a) + u @ c @ u.conj().T, u @ b),
         rtol=2e-12,
         atol=2e-12,
@@ -112,13 +112,13 @@ def test_shifted_thin_queries_without_matrix_formation(backend, promised, comple
     coefficient = array(np.array(sigma)) * stx.identity(13) + basis @ stx.diag(array(d)) @ basis.H
     matrix = sigma * np.eye(13) + (u * d) @ u.conj().T
     b = rng.normal(size=(13, 2))
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
     queries = (
         stx.solve(coefficient, array(b)),
         stx.logdet(coefficient),
         stx.diagonal(stx.inv(coefficient)),
     )
-    answers = stx.compute(queries, limits=limits, return_result=True)
+    answers = stx.results(queries, limits=limits)
     for answer, reference in zip(
         answers,
         (np.linalg.solve(matrix, b), np.linalg.slogdet(matrix)[1], np.diag(np.linalg.inv(matrix))),
@@ -126,14 +126,16 @@ def test_shifted_thin_queries_without_matrix_formation(backend, promised, comple
     ):
         assert_ok_value(answer, reference, rtol=2e-12, atol=2e-12)
     assert_ok_value(
-        stx.compute(stx.diagonal(stx.inv(coefficient), 2), limits=limits, return_result=True),
+        stx.results(stx.diagonal(stx.inv(coefficient), 2), limits=limits),
         np.diag(np.linalg.inv(matrix), 2),
         rtol=2e-12,
         atol=2e-12,
     )
     key = jax.random.key(5) if name == "jax" else array(np.array(5, np.int64))
-    sample = stx.compute(stx.sample(coefficient, key, count=4), limits=limits, return_result=True)
-    normal = stx.compute(stx.sample(stx.identity(13, dtype=u.dtype), key, count=4), limits=limits)
+    sample = stx.results(stx.sample(coefficient, key, num_samples=4), limits=limits)
+    normal = stx.compute(
+        stx.sample(stx.identity(13, dtype=u.dtype), key, num_samples=4), limits=limits
+    )
     root = np.sqrt(sigma) * np.eye(13) + (u * (np.sqrt(sigma + d) - np.sqrt(sigma))) @ u.conj().T
     assert_ok_value(sample, root @ to_host_array(normal), rtol=2e-12, atol=2e-12)
     assert "sample_shifted_thin" in stx.explain(stx.sample(coefficient, key), limits=limits)
@@ -147,10 +149,9 @@ def test_shifted_thin_invalid_dynamic_values(backend, sigma, d):
         array(np.array(sigma)) * stx.identity(5)
         + u @ stx.diag(array(np.array(d, dtype=float))) @ u.H
     )
-    answers = stx.compute(
+    answers = stx.results(
         (stx.solve(a, array(np.ones(5))), stx.logdet(a), stx.diagonal(stx.inv(a))),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert np.all(to_host_array(answers[1].status) == stx.Status.VIOLATED)
     if sigma == 0:
@@ -162,10 +163,9 @@ def test_shifted_thin_invalid_dynamic_values(backend, sigma, d):
         assert_ok_value(answers[0], np.linalg.solve(matrix, np.ones(5)), rtol=2e-12, atol=2e-12)
         assert_ok_value(answers[2], np.diag(np.linalg.inv(matrix)), rtol=2e-12, atol=2e-12)
     promised = stx.assume(a, stx.positive_definite)
-    invalid = stx.compute(
+    invalid = stx.results(
         (stx.solve(promised, array(np.ones(5))), stx.diagonal(stx.inv(promised))),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert all(np.all(to_host_array(answer.status) == stx.Status.VIOLATED) for answer in invalid)
 
@@ -181,7 +181,7 @@ def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
         right = right + 1j * rng.normal(size=right.shape)
     score = (left[:, :, None] * right[:, None, :]).reshape(7, 6)
     a = stx.rowwise_kron(array(left), array(right))
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
     for operator, matrix in (
         (a, score),
         (a.H, score.conj().T),
@@ -190,7 +190,7 @@ def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
     ):
         b = rng.normal(size=(matrix.shape[1], 2) if columns else matrix.shape[1])
         assert_ok_value(
-            stx.compute(operator @ array(b), limits=limits, return_result=True),
+            stx.results(operator @ array(b), limits=limits),
             matrix @ b,
             rtol=2e-12,
             atol=2e-12,
@@ -204,14 +204,14 @@ def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
         (a @ a.H, score @ score.conj().T),
     ):
         assert_ok_value(
-            stx.compute(stx.diagonal(gram), limits=limits, return_result=True),
+            stx.results(stx.diagonal(gram), limits=limits),
             np.diag(matrix),
             rtol=2e-12,
             atol=2e-12,
         )
         v = b if matrix.shape[0] == 6 else rng.normal(size=7)
         assert_ok_value(
-            stx.compute(gram @ array(v), limits=limits, return_result=True),
+            stx.results(gram @ array(v), limits=limits),
             matrix @ v,
             rtol=2e-12,
             atol=2e-12,
@@ -221,7 +221,7 @@ def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
     q = stx.kron(stx.orthonormal(array(q1)), stx.orthonormal(array(q2)))
     transformed = score @ np.kron(q1, q2)
     assert_ok_value(
-        stx.compute(stx.diagonal(q.H @ a.H @ weight @ a @ q), limits=limits, return_result=True),
+        stx.results(stx.diagonal(q.H @ a.H @ weight @ a @ q), limits=limits),
         np.sum(w[:, None] * abs(transformed) ** 2, axis=0),
         rtol=2e-12,
         atol=2e-12,
@@ -265,7 +265,7 @@ def test_jax_jit_grad_jvp(feature):
         else:
             query, ref = stx.diagonal(stx.inv(a)), jnp.diag(jnp.linalg.inv(matrix))
         value = (
-            stx.compute(query, limits=stx.Limits(form=4 if feature == "push" else 0))
+            stx.compute(query, limits=stx.Limits(max_dense_entries=4 if feature == "push" else 0))
             if structured
             else ref
         )
@@ -296,7 +296,9 @@ def test_torch_autograd(feature):
     with stx.use_backend("torch"):
         if feature == "rowwise_kron":
             a = stx.rowwise_kron(t * u, u)
-            actual = stx.compute(stx.diagonal(a.H @ a), limits=stx.Limits(form=0)).sum()
+            actual = stx.compute(
+                stx.diagonal(a.H @ a), limits=stx.Limits(max_dense_entries=0)
+            ).sum()
             ref = ((t * u)[:, :, None] * u[:, None, :]).square().sum()
         else:
             basis = stx.orthonormal(u) if feature == "spectral" else stx.dense(u)
@@ -305,14 +307,13 @@ def test_torch_autograd(feature):
                 u * torch.stack((t, 2 * t))
             ) @ u.T
             if feature == "spectral":
-                answer = stx.compute(
+                answer = stx.results(
                     (
                         stx.solve(a, torch.ones(7, dtype=torch.float64)),
                         stx.logdet(a),
                         stx.diagonal(stx.inv(a)),
                     ),
-                    limits=stx.Limits(form=0),
-                    return_result=True,
+                    limits=stx.Limits(max_dense_entries=0),
                 )
                 actual = sum(p.value.sum() for p in answer)
                 ref = (
@@ -323,7 +324,7 @@ def test_torch_autograd(feature):
             else:
                 actual = stx.compute(
                     stx.inv(a) @ basis @ torch.ones(2, dtype=torch.float64),
-                    limits=stx.Limits(form=4),
+                    limits=stx.Limits(max_dense_entries=4),
                 ).sum()
                 ref = torch.linalg.solve(matrix, u @ torch.ones(2, dtype=torch.float64)).sum()
         np.testing.assert_allclose(actual.detach(), ref.detach(), atol=2e-11)
@@ -339,7 +340,9 @@ def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     a = stx.rowwise_kron(rng.normal(size=(17, 3)), rng.normal(size=(17, 4)))
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
     gram = q.H @ a.H @ stx.diag(np.arange(1.0, 18)) @ a @ q
-    plan = stx.plan((gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(form=0))
+    plan = stx.plan(
+        (gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(max_dense_entries=0)
+    )
     assert plan._extracted.peak_formation == 0
     assert "wire_variance" in {rule.name for rule in plan.rules_used}
 
@@ -349,7 +352,7 @@ def test_push_through_checks_original_operator_and_keeps_column_status():
     a = stx.diag(np.arange(1.0, 6), stx.positive_definite) + u @ u.H
     rhs = np.array([[1.0, np.nan], [2.0, 1.0], [3.0, 2.0]])
     with stx.use_backend("numpy"):
-        result = stx.compute(stx.inv(a) @ u @ rhs, return_result=True)
+        result = stx.results(stx.inv(a) @ u @ rhs)
     assert result.status[0] == stx.Status.OK
     assert result.status[1] == stx.Status.UNRESOLVED
     assert np.isfinite(result.value[:, 0]).all() and np.isnan(result.value[:, 1]).all()
@@ -366,7 +369,8 @@ def test_rowwise_kron_complex_basis_change_jax_grad():
         a = stx.rowwise_kron(left * t, right)
         q = stx.kron(stx.orthonormal(q1), stx.identity(2, dtype=left.dtype))
         answer = stx.compute(
-            stx.diagonal(q.H @ a.H @ stx.diag(weights) @ a @ q), limits=stx.Limits(form=0)
+            stx.diagonal(q.H @ a.H @ stx.diag(weights) @ a @ q),
+            limits=stx.Limits(max_dense_entries=0),
         )
         return jnp.real(jnp.sum(answer * jnp.arange(1.0, 5)))
 
@@ -391,7 +395,7 @@ def test_shifted_thin_torch_sample_autograd():
     key = torch.tensor(11)
     with stx.use_backend("torch"):
         a = t * stx.identity(5) + basis @ stx.diag(d) @ basis.H
-        actual = stx.compute(stx.sample(a, key), limits=stx.Limits(form=0)).sum()
+        actual = stx.compute(stx.sample(a, key), limits=stx.Limits(max_dense_entries=0)).sum()
         noise = stx.compute(stx.sample(stx.identity(5, dtype=np.float64), key))
     expected = (t.sqrt() * noise + u @ (((t + d).sqrt() - t.sqrt()) * (u.T @ noise))).sum()
     torch.testing.assert_close(actual, expected)
@@ -404,10 +408,9 @@ def test_shifted_thin_preserves_complex_dtype_with_real_basis(backend):
     array = backend.array
     u = stx.orthonormal(array(np.eye(5)[:, :2]))
     a = 0.8 * stx.identity(5) + u @ stx.diag(array(np.array([-0.3, 2.0], complex))) @ u.H
-    solve, diagonal = stx.compute(
+    solve, diagonal = stx.results(
         (stx.solve(a, array(np.ones(5))), stx.diagonal(stx.inv(a))),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert_ok_value(solve, [2.0, 1 / 2.8, 1.25, 1.25, 1.25], rtol=2e-12, atol=2e-12)
     assert_ok_value(diagonal, [2.0, 1 / 2.8, 1.25, 1.25, 1.25], rtol=2e-12, atol=2e-12)
@@ -423,10 +426,9 @@ def test_shifted_thin_complex_spectrum_solve(backend):
     d = np.array([-1.2 + 0.4j, 2.0 - 0.1j])
     a = 0.8 * stx.identity(5) + basis @ stx.diag(array(d)) @ basis.H
     matrix = 0.8 * np.eye(5) + (u * d) @ u.T
-    answers = stx.compute(
+    answers = stx.results(
         (stx.solve(a, array(np.ones(5))), stx.diagonal(stx.inv(a))),
-        limits=stx.Limits(form=0),
-        return_result=True,
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert_ok_value(answers[0], np.linalg.solve(matrix, np.ones(5)), rtol=2e-12, atol=2e-12)
     assert_ok_value(answers[1], np.diag(np.linalg.inv(matrix)), rtol=2e-12, atol=2e-12)
@@ -447,9 +449,9 @@ def test_push_through_implicit_basis_norm(backend, check, complex_):
     assert coefficient.norm_bound() is None
     b = rng.normal(size=(r, 2)).astype(u.dtype)
     query = stx.inv(coefficient) @ basis @ array(b)
-    plan = stx.plan(query, check=check, limits=stx.Limits(form=r * r))
+    plan = stx.plan(query, verify_residuals=check, limits=stx.Limits(max_dense_entries=r * r))
     assert "apply_push_through" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     v = u @ np.linalg.inv(d)
     matrix = np.eye(n) + v @ v.conj().T
     rhs = v @ b
@@ -478,7 +480,7 @@ def test_checked_push_through_implicit_basis_vmap_grad():
     def solve(scale):
         basis = stx.block(((stx.dense(design * scale) @ stx.inv(stx.dense(diagonal)),),))
         query = stx.inv(stx.identity(8) + basis @ basis.H) @ basis @ rhs
-        return stx.compute(query, limits=stx.Limits(form=9)).sum()
+        return stx.compute(query, limits=stx.Limits(max_dense_entries=9)).sum()
 
     def reference(scale):
         u = (design * scale) @ jnp.linalg.inv(diagonal)
@@ -499,9 +501,9 @@ def test_push_through_large_float32_core_norm(backend):
     coefficient = stx.identity(5, dtype=u.dtype) + basis @ basis.H
     assert coefficient.norm_bound() is None
     query = stx.inv(coefficient) @ basis @ array(np.ones(1, dtype=u.dtype))
-    plan = stx.plan(query, limits=stx.Limits(form=1))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
     assert "apply_push_through" in plan.explain()
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     value = to_host_array(answer.unwrap())
     assert value.dtype == np.float32
     np.testing.assert_allclose(value, u[:, 0].astype(float) / (1 + 1e20), rtol=2e-6)
@@ -518,13 +520,13 @@ def test_rowwise_woodbury_streams_the_compound_bond():
         coefficient = stx.diag(diagonal, stx.positive_definite) + term
         rhs = rng.normal(size=(6, 2))
         query = (stx.inv(coefficient) @ basis) @ rhs
-        plan = stx.plan(query, limits=stx.Limits(form=36, column_loops=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=36, max_column_loops=0))
         assert "woodbury" in plan.explain()
         assert "stream capacitance columns" in plan.explain()
         assert plan._extracted.peak_formation <= 36
         r = np.einsum("ij,ik->ijk", left, right).reshape(47, 6)
         assert_ok_value(
-            plan(query, return_result=True),
+            plan.results(query),
             np.linalg.solve(np.diag(diagonal) + r @ r.T, r @ rhs),
             rtol=2e-12,
             atol=2e-12,
@@ -540,7 +542,7 @@ def test_multiple_rhs_keep_rowwise_factors_implicit():
         plan = stx.plan(query)
         assert plan._extracted.peak_formation == 0
         assert_ok_value(
-            plan(query, return_result=True),
+            plan.results(query),
             np.einsum("ij,ik,jkl->il", left, right, rhs.reshape(2, 3, 16)),
             rtol=2e-12,
             atol=2e-12,

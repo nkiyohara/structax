@@ -15,7 +15,7 @@ from structax.ir.program import column_loops
 from structax.planner.diagnose import method_probes
 from structax.planner.preconditioners import choose
 from structax.planner.pullback import Reverse
-from structax.queries import Apply, Diag, Eigvals, LogDet, Trace
+from structax.queries import Apply, DiagonalEntries, Eigenvalues, LogDet, Trace
 
 
 def instructions(program):
@@ -50,14 +50,14 @@ def lowrank(backend, middle=False):
 def test_joint_woodbury_has_one_core_factorization(backend, middle):
     operator, dense, rhs = lowrank(backend, middle)
     queries = stx.diagonal(stx.inv(operator)), stx.solve(operator, rhs), stx.logdet(operator)
-    plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_column_loops=0))
     factors = [ins for ins in plan._program.body if ins.op in ("cholesky", "lu")]
     core = [ins for ins in factors if ins.inputs[0] not in plan._program.inputs]
     assert len(core) == 1
     assert len(factors) == 1 + int(middle)
     assert "[shared]" in plan.explain()
     assert column_loops(plan._program) == 0
-    answers = plan(queries, return_result=True)
+    answers = plan.results(queries)
     expected = (
         np.diag(np.linalg.inv(dense)),
         np.linalg.solve(dense, to_host_array(rhs)),
@@ -79,7 +79,7 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] + counts(plan._program)["lu"] == 1
     assert "[shared]" in plan.explain()
-    result = plan(queries, return_result=True)
+    result = plan.results(queries)
     np.testing.assert_allclose(
         to_host_array(result[0].value), np.linalg.solve(a, to_host_array(b)), rtol=2e-5, atol=2e-5
     )
@@ -96,8 +96,8 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
 @pytest.mark.parametrize("mode", ["reverse", "forward"])
 def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch):
     operator, _, rhs = lowrank(backend)
-    queries = stx.quad(stx.inv(operator), rhs), stx.logdet(operator)
-    plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
+    queries = stx.quadratic_form(stx.inv(operator), rhs), stx.logdet(operator)
+    plan = stx.plan(queries, limits=stx.Limits(max_column_loops=0))
     from importlib import import_module
 
     api = import_module("structax.api.plans")
@@ -110,10 +110,12 @@ def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch)
     assert "Primal" in explanation and f"Derivative ({mode})" in explanation
     assert "[shared]" in explanation
     cost = plan.cost(derivative=mode)
-    assert cost == stx.cost(queries, derivative=mode, limits=stx.Limits(column_loops=0))
+    assert cost == stx.cost(queries, derivative=mode, limits=stx.Limits(max_column_loops=0))
     assert "Derivative" in stx.explain(queries, derivative=mode, names={operator.terms[0]: "D"})
     assert any("primal:" in label for label in cost.queries)
-    assert str(plan.cost(paths={"K.terms[0]": "n"}, derivative=mode))
+    assert str(
+        stx.cost(queries, names={operator.terms[0]: "n"}, derivative=mode, limits=plan.limits)
+    )
     derivative = plan.reverse.scalar_program if mode == "reverse" else plan.forward.program
     assert counts(derivative)["cholesky"] == counts(derivative)["lu"] == 0
     assert column_loops(derivative) == 0
@@ -129,7 +131,7 @@ def test_invalid_derivative_mode():
 @pytest.mark.parametrize("value", [-1, True, 1.2, "0"])
 def test_column_loop_limit_validation(value):
     with pytest.raises(ValueError, match="column_loops"):
-        stx.Limits(column_loops=value)
+        stx.Limits(max_column_loops=value)
 
 
 def test_column_loop_limit_and_inspection(backend):
@@ -139,14 +141,14 @@ def test_column_loop_limit_and_inspection(backend):
     plan = stx.plan(query)
     assert column_loops(plan._program) == 1
     assert "O(n^2)" in plan.explain()
-    with stx.inspect() as report:
+    with stx.record_plans() as report:
         answer = plan(query)
     assert np.all(np.isfinite(to_host_array(answer)))
     assert any("column loop" in message for message in report.warnings)
     assert "O(n^2)" in str(report)
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0"):
-        stx.plan(query, limits=stx.Limits(column_loops=0))
-    assert stx.plan(query, limits=stx.Limits(column_loops=np.int64(1)))
+        stx.plan(query, limits=stx.Limits(max_column_loops=0))
+    assert stx.plan(query, limits=stx.Limits(max_column_loops=np.int64(1)))
 
 
 @pytest.mark.parametrize("structure", ["diagonal", "triangular", "banded", "kronecker", "woodbury"])
@@ -168,7 +170,7 @@ def test_structured_query_coverage_has_no_column_loops(backend, structure):
         }[structure]()
         rhs = backend.array(np.ones(operator.shape[0]))
     queries = stx.solve(operator, rhs), stx.diagonal(operator)
-    plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_column_loops=0))
     assert column_loops(plan._program) == 0
     plan(queries)
 
@@ -211,7 +213,9 @@ def test_torch_woodbury_gradient_matches_dense():
     y = torch.tensor(rng.normal(size=10))
     basis = stx.dense(u)
     operator = stx.diag(d, stx.positive_definite) + basis @ basis.H
-    quadratic, determinant = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
+    quadratic, determinant = stx.compute(
+        (stx.quadratic_form(stx.inv(operator), y), stx.logdet(operator))
+    )
     actual = torch.autograd.grad((quadratic + determinant) / 2, (d, u))
     matrix = torch.diag(d) + u @ u.T
     expected = torch.autograd.grad(
@@ -241,7 +245,9 @@ def test_auto_preconditioning_is_term_order_independent():
 
 
 def test_required_parameter_methods_are_not_silently_skipped():
-    methods = tuple(method_probes(stx.rules.default_rules, Apply, Trace, Diag, LogDet, Eigvals))
+    methods = tuple(
+        method_probes(stx.default_rules, Apply, Trace, DiagonalEntries, LogDet, Eigenvalues)
+    )
     names = {type(method).__name__ for method in methods}
     assert {
         "CG",
@@ -270,7 +276,7 @@ def test_planning_error_lists_iterative_remedies(query_kind, expected):
     operator = left + stx.diag(np.arange(1.0, 13), stx.positive_definite)
     query = query_kind(operator, np.ones(12)) if query_kind is stx.solve else query_kind(operator)
     with pytest.raises(stx.PlanningError) as failure:
-        stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
     text = str(failure.value)
     for name in expected:
         assert name in text
@@ -280,15 +286,15 @@ def test_planning_error_lists_iterative_remedies(query_kind, expected):
 
 @pytest.mark.parametrize("mode", ["reverse", "forward"])
 def test_derivative_column_loops_obey_limits_before_execution(mode):
-    from structax.operators import exp
+    from structax.functions.matrix_functions import expm
 
-    operator = exp(stx.dense(np.diag([1.0, 2.0, 3.0]), stx.hermitian))
+    operator = expm(stx.dense(np.diag([1.0, 2.0, 3.0]), stx.hermitian))
     query = stx.apply(operator, np.ones(3))
     plan = stx.plan(query)
     assert column_loops(plan._program) == 0
     assert "derivative column loop" in plan.explain(derivative=mode)
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0"):
-        stx.cost(query, derivative=mode, limits=stx.Limits(column_loops=0))
+        stx.cost(query, derivative=mode, limits=stx.Limits(max_column_loops=0))
 
 
 def test_duplicate_factorization_warning_uses_assembled_ir(backend):
@@ -297,7 +303,7 @@ def test_duplicate_factorization_warning_uses_assembled_ir(backend):
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] == counts(plan._program)["eigh"] == 1
     assert "duplicate factorization of the same core" in plan.explain()
-    with stx.inspect() as inspection:
+    with stx.record_plans() as inspection:
         plan(queries)
     assert any("duplicate factorization" in warning for warning in inspection.warnings)
     assert "Warnings" in inspection._repr_html_()
@@ -305,7 +311,7 @@ def test_duplicate_factorization_warning_uses_assembled_ir(backend):
 
 def test_column_limit_can_select_an_alternative_policy():
     query = stx.diagonal(stx.inv(stx.toeplitz(np.exp(-np.arange(8.0)), stx.positive_definite)))
-    plan = stx.plan(query, limits=stx.Limits(form=64, column_loops=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64, max_column_loops=0))
     assert column_loops(plan._program) == 0
     answer = plan(query)
     expected = np.linalg.inv(np.exp(-np.abs(np.arange(8)[:, None] - np.arange(8))))
@@ -320,7 +326,7 @@ def test_inverse_estimator_remedies_include_keys_and_inner_solvers(quantity, met
     a = stx.toeplitz(np.exp(-np.arange(12.0)), stx.positive_definite)
     a = a + stx.diag(np.arange(1.0, 13), stx.positive_definite)
     with pytest.raises(stx.PlanningError) as failure:
-        stx.plan(quantity(stx.inv(a)), limits=stx.Limits(form=0, column_loops=0))
+        stx.plan(quantity(stx.inv(a)), limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
     for method in methods:
         assert any(
             f"stx.{method}(" in option and "solve=stx.CG(" in option and "key=..." in option
@@ -331,7 +337,7 @@ def test_inverse_estimator_remedies_include_keys_and_inner_solvers(quantity, met
 def test_structured_kronecker_entry_maps_are_not_column_fallbacks():
     a = stx.kron(stx.dense(np.arange(9.0).reshape(3, 3)), stx.diag(np.array([1.0, 2.0])))
     query = stx.diagonal(a, offset=2)
-    plan = stx.plan(query, limits=stx.Limits(column_loops=0))
+    plan = stx.plan(query, limits=stx.Limits(max_column_loops=0))
     assert counts(plan._program)["map"] == 1
     assert column_loops(plan._program) == 0
     np.testing.assert_allclose(
@@ -351,7 +357,9 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
         rhs = jnp.asarray(data)
 
         def loss(d):
-            return stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
+            return stx.compute(
+                stx.quadratic_form(stx.inv(stx.diag(d, stx.positive_definite)), rhs)
+            )[0]
 
         actual = jax.grad(loss)(jnp.asarray(diagonal))
     else:
@@ -359,7 +367,7 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
 
         rhs = torch.as_tensor(data)
         d = torch.tensor(diagonal, requires_grad=True)
-        value = stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
+        value = stx.compute(stx.quadratic_form(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
         (actual,) = torch.autograd.grad(value, (d,))
     np.testing.assert_allclose(to_host_array(actual), expected, rtol=2e-6)
 
@@ -378,7 +386,7 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
         a = stx.assume(a, stx.positive_definite)
     rhs = backend.array(np.ones(8))
     queries = stx.diagonal(stx.inv(a)), stx.solve(a, rhs), stx.logdet(a)
-    plan = stx.plan(queries, limits=stx.Limits(column_loops=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_column_loops=0))
     ops = counts(plan._program)
     assert ops["lu"] == 0
     # One Gram square-root decomposition and one core decomposition.
@@ -391,7 +399,7 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
         np.linalg.solve(dense, np.ones(8)),
         np.linalg.slogdet(dense)[1],
     )
-    for answer, reference in zip(plan(queries, return_result=True), expected, strict=True):
+    for answer, reference in zip(plan.results(queries), expected, strict=True):
         np.testing.assert_allclose(to_host_array(answer.value), reference, rtol=3e-5, atol=3e-5)
 
 
@@ -401,9 +409,7 @@ def test_shared_signed_core_keeps_failed_logdet_local_to_its_query():
     basis = stx.dense(u)
     a = stx.diag(np.ones(8), stx.positive_definite)
     a = a + basis @ stx.dense(np.diag([-5.0, 0.0]), stx.hermitian) @ basis.H
-    solution, determinant = stx.compute(
-        (stx.solve(a, np.ones(8)), stx.logdet(a)), return_result=True
-    )
+    solution, determinant = stx.results((stx.solve(a, np.ones(8)), stx.logdet(a)))
     np.testing.assert_allclose(solution.value, [-0.25, 1, 1, 1, 1, 1, 1, 1], atol=1e-6)
     assert solution.ok
     assert not determinant.ok
@@ -421,7 +427,7 @@ def test_signed_middle_nll_gradient_reuses_fixed_core():
         basis = stx.dense(u)
         a = stx.diag(d, stx.positive_definite) + basis @ stx.dense(c, stx.hermitian) @ basis.H
         a = stx.assume(a, stx.positive_definite)
-        fit, determinant = stx.compute((stx.quad(stx.inv(a), y), stx.logdet(a)))
+        fit, determinant = stx.compute((stx.quadratic_form(stx.inv(a), y), stx.logdet(a)))
         return (fit + determinant) / 2
 
     def dense(d, u, c):
@@ -444,7 +450,7 @@ def test_fixed_random_key_derivative_reports(mode):
     a = stx.diag(jnp.array([1.1, 2.1, 1.7]), stx.positive_definite)
     b = stx.diag(jnp.array([1.5, 3.0, 2.5]), stx.positive_definite)
     query = stx.logdet(stx.inv(a) + b, method=stx.SLQ(4, steps=2), key=jax.random.key(13))
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert f"Derivative ({mode})" in plan.explain(derivative=mode)
     assert any(mode in label for label in plan.cost(derivative=mode).queries)
 

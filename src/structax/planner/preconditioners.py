@@ -38,7 +38,7 @@ from ..operators import (
 )
 from ..preconditioning import (
     block_jacobi_preconditioner,
-    ic0_preconditioner,
+    incomplete_cholesky_preconditioner,
     kronecker_nearest_preconditioner,
     toeplitz_circulant_column,
 )
@@ -71,7 +71,7 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     n = int(a.shape[0])
     rank = int(method.rank)
     if method.key is None:
-        raise Unsupported("pass key=... to stx.Nystrom to draw its sketch")
+        raise Unsupported("pass key=... to stx.preconditioning.Nystrom to draw its sketch")
     if a.shape[0] != a.shape[1] or rank >= n:
         raise Unsupported(f"Nystrom rank must be smaller than the square operator's order {n}")
     if positive_semidefinite not in source_properties:
@@ -278,7 +278,7 @@ def incomplete_cholesky(a, *, source_properties=frozenset()):
 
     if positive_definite not in source_properties or not isinstance(a, (Banded, StaticSparse)):
         return None
-    return ic0_preconditioner(a)
+    return incomplete_cholesky_preconditioner(a)
 
 
 AUTOMATIC: Sequence[Factory] = (
@@ -423,8 +423,8 @@ def _price_work(work, a, iterations, limits):
     itemsize = np.dtype(dtype).itemsize
     traffic = itemsize * storage * (1 + iterations)
     return (
-        limits.target.estimate(flops, traffic, instructions * (1 + iterations))
-        if limits.target is not None
+        limits.cost_model.estimate(flops, traffic, instructions * (1 + iterations))
+        if limits.cost_model is not None
         else flops
     )
 

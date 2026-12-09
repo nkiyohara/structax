@@ -318,8 +318,29 @@ class _Printer:
         return "\n".join(lines)
 
 
+def value_labels(names, size, kind):
+    if names is None:
+        return [f"x{i}" if kind == "input" else f"output {i}" for i in range(size)]
+    if isinstance(names, str) or len(names) != size or not all(isinstance(n, str) for n in names):
+        raise ValueError(f"{kind}_names must contain {size} strings")
+    return names
+
+
+def program_view(program, show_checks):
+    results = [(v, r.status) for r in program.results for v in _values(r.value)]
+    diagnostics = {
+        v: "residual" for r in program.results for k, v in r.diagnostics if k == "backward_error"
+    }
+    return _View(program.body, results, diagnostics, show_checks)
+
+
 def format_program(
-    program: Program, *, names: Sequence[str] | None = None, show_checks: bool = False
+    program: Program,
+    *,
+    names: Sequence[str] | None = None,
+    show_checks: bool = False,
+    input_names: Sequence[str] | None = None,
+    output_names: Sequence[str] | None = None,
 ) -> str:
     """Format numerical SSA, or include every check, diagnostic and region status.
 
@@ -327,24 +348,27 @@ def format_program(
     Axes tied by a contraction or a non-broadcast elementwise operation share a name.
     """
     printer = _Printer(program.inputs, names, program.body)
-    results = [(v, r.status) for r in program.results for v in _values(r.value)]
-    diagnostics = {
-        v: "residual" for r in program.results for k, v in r.diagnostics if k == "backward_error"
-    }
-    view = _View(program.body, results, diagnostics, show_checks)
+    view = program_view(program, show_checks)
+    if input_names is not None:
+        printer.variables.update(
+            zip(
+                program.inputs, value_labels(input_names, len(program.inputs), "input"), strict=True
+            )
+        )
+    labels = value_labels(output_names, len(program.results), "output")
     params = ", ".join(printer.typed(v, view) for v in program.inputs)
     header = f"program({params}) {{"
     if printer.sizes:
         header += "  # " + ", ".join(f"{k}={v}" for k, v in printer.sizes.items())
     lines = [header, *printer.body(view, "  ")]
     results = []
-    for r in program.results:
+    for name, r in zip(labels, program.results, strict=True):
         result = printer.value(r.value)
         if show_checks:
             fields = [f"status={printer.value(r.status)}"]
             fields.extend(f"{k}={printer.value(v)}" for k, v in r.diagnostics)
             result = f"output({result}, {', '.join(fields)})"
-        results.append(result)
+        results.append(f"{name}={result}" if output_names is not None else result)
     lines.extend(["  return (" + ", ".join(results) + ")", "}"])
     return "\n".join(lines)
 

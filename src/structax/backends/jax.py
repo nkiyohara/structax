@@ -589,7 +589,7 @@ class JAX(Backend):
         check(status)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, attach_pytree_layout, pytree_layout_of
+        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
 
         if kind in _registered:
             return
@@ -626,9 +626,10 @@ class JAX(Backend):
                     (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
                 )
                 metadata = metadata, tree, indices
-            return children, metadata
+            return children, (metadata, RetainedLayout(pytree_layout_of(node, "torch")))
 
-        def unflatten(metadata, children):
+        def unflatten(context, children):
+            metadata, torch_layout = context
             # Transforms can put arbitrary placeholders in array fields. Keep only the
             # original literals static and leave constructors to callers building operators.
             node = object.__new__(kind)
@@ -650,6 +651,8 @@ class JAX(Backend):
             for name, child in zip(data, children, strict=True):
                 value = _map_field(lambda path, v: decode(name, path, v), child)
                 object.__setattr__(node, name, value)
+            if torch_layout.layout is not None:
+                attach_pytree_layout(node, "torch", torch_layout.layout)
             attach_pytree_layout(node, "jax", PyTreeLayout(frozenset(literals), tree, indices))
             return node
 

@@ -48,7 +48,7 @@ def _planned(a, x):
 
 
 def _constant_diagonal(a):
-    dtype = diagonal(a).result(frozenset())[1]
+    dtype = diagonal(a).output_spec(frozenset())[1]
     b, c = k.astype(a.b, dtype=dtype), k.astype(a.c, dtype=dtype)
     value = k.sum(c * b) + _feedthrough(a, dtype)
     return k.conj(value) if a.orientation in _CONJUGATED else value
@@ -222,9 +222,7 @@ def _compose_doublings(pair, steps, backend):
     return lax.fori_loop(0, 64, checkpoint(group), pair)
 
 
-def van_loan_step(
-    drift, diffusion, dt, *, scaling="auto", return_result: bool = False
-) -> tuple[Array, Array] | Result[tuple[Array, Array]]:
+def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
     """The exact transition and integrated diffusion of a linear SDE over dt.
 
     For dx = A x dt + dβ with diffusion Q = Cov(dβ)/dt, the transition is
@@ -251,7 +249,7 @@ def van_loan_step(
             block exponential.
 
     Returns:
-        The pair ``(transition, covariance)``. Pass `return_result=True` for a
+        The pair ``(transition, covariance)``. Use `van_loan_step.results(...)` for a
         checked `Result` with one status per interval.
     """
     from array_api_compat import array_namespace
@@ -315,7 +313,7 @@ def van_loan_step(
 
     if len(dt.shape) == 1 and not dt.shape[0]:
         empty = k.zeros((0, n, n), dtype=dtype, like=drift)
-        return Result((empty, empty), status, diagnostics) if return_result else (empty, empty)
+        return Result((empty, empty), status, diagnostics, _masked=True)
 
     def step(interval):
         h = interval
@@ -380,4 +378,4 @@ def van_loan_step(
     else:
         rows = [checked(t, code) for t, code in zip(dt, status, strict=True)]
         f, q, status = (xp.stack(column) for column in zip(*rows, strict=True))
-    return Result((f, q), status, diagnostics) if return_result else (f, q)
+    return Result((f, q), status, diagnostics, _masked=True)

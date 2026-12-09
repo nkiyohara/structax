@@ -1,6 +1,7 @@
 """Independent joint Gaussian conditioning, filtering, and trajectory derivatives."""
 
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -10,7 +11,7 @@ from scipy.linalg import block_diag, solve_continuous_lyapunov
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.state_space import FilteringState, LinearGaussianSSM, SmoothingState
+from structax.state_space import FilteringState, LinearGaussianStateSpace, SmoothingState
 
 
 def problem(n=5, *, complex=False):
@@ -106,13 +107,13 @@ def test_dense_conditioning_and_causal_prefixes(backend, complex, missing):
     reference = dense_reference(args, y, mask)
     array = jnp.asarray if backend == "jax" else np.asarray
     with stx.use_backend(backend):
-        model = LinearGaussianSSM(*map(array, args), limits=stx.Limits(form=0))
-        smooth = model.smooth(array(y), mask=None if mask is None else array(mask))
+        model = LinearGaussianStateSpace(*map(array, args), limits=stx.Limits(max_dense_entries=0))
+        smooth = model.smooth.results(array(y), mask=None if mask is None else array(mask))
         assert smooth.ok, smooth
         for actual, expected in zip(jax.tree.leaves(smooth.value), reference[:4], strict=True):
             np.testing.assert_allclose(actual, expected, rtol=0, atol=8e-13)
         for parallel in (False, True):
-            result = model.filter(
+            result = model.filter.results(
                 array(y), mask=None if mask is None else array(mask), parallel=parallel
             )
             assert result.ok, result
@@ -127,17 +128,17 @@ def test_dense_conditioning_and_causal_prefixes(backend, complex, missing):
                     prefix, y[: t + 1], None if mask is None else mask[: t + 1]
                 )
                 np.testing.assert_allclose(
-                    result.value.mean[t], expected[0][-1], atol=8e-13, rtol=0
+                    result.value.means[t], expected[0][-1], atol=8e-13, rtol=0
                 )
                 np.testing.assert_allclose(
                     result.value.covariances[t], expected[1][-1], atol=8e-13, rtol=0
                 )
-        ll = model.log_likelihood(array(y), mask=None if mask is None else array(mask))
+        ll = model.log_likelihood.results(array(y), mask=None if mask is None else array(mask))
         assert ll.ok
         np.testing.assert_allclose(ll.value, reference[3], atol=8e-13, rtol=0)
         if not missing:
             rts = rts_reference(args, y)
-            np.testing.assert_allclose(smooth.value.mean, rts[0], atol=8e-13, rtol=0)
+            np.testing.assert_allclose(smooth.value.means, rts[0], atol=8e-13, rtol=0)
             np.testing.assert_allclose(smooth.value.covariances, rts[1], atol=8e-13, rtol=0)
 
 
@@ -155,11 +156,11 @@ def test_jax_jit_vmap_and_derivatives(method):
         directions[i] = (directions[i] + directions[i].swapaxes(-1, -2)) / 2
 
     def run(*arrays):
-        model = LinearGaussianSSM(*arrays[:-1])
+        model = LinearGaussianStateSpace(*arrays[:-1])
         return (
-            model.filter(arrays[-1], parallel=True)
+            model.filter.results(arrays[-1], parallel=True)
             if method == "parallel"
-            else getattr(model, method)(arrays[-1])
+            else getattr(model, method).results(arrays[-1])
         )
 
     inputs, tangents = tuple(map(jnp.asarray, (*args, y))), tuple(map(jnp.asarray, directions))
@@ -182,7 +183,7 @@ def test_jax_jit_vmap_and_derivatives(method):
         jnp.stack((inputs[-1], inputs[-1] * 1.1))
     )
     assert np.asarray(batched.ok).all()
-    np.testing.assert_allclose(batched.value.mean[0], value.value.mean, atol=2e-14)
+    np.testing.assert_allclose(batched.value.means[0], value.value.means, atol=2e-14)
 
 
 @pytest.mark.parametrize("method", ["smooth", "filter", "parallel"])
@@ -192,11 +193,11 @@ def test_torch_autograd(method):
     tensors = tuple(torch.tensor(a, requires_grad=True) for a in (*args, y))
 
     def run(arrays):
-        model = LinearGaussianSSM(*arrays[:-1])
+        model = LinearGaussianStateSpace(*arrays[:-1])
         return (
-            model.filter(arrays[-1], parallel=True)
+            model.filter.results(arrays[-1], parallel=True)
             if method == "parallel"
-            else getattr(model, method)(arrays[-1])
+            else getattr(model, method).results(arrays[-1])
         )
 
     with stx.use_backend("torch"):
@@ -224,17 +225,19 @@ def test_torch_autograd(method):
 def test_mask_all_missing_and_row_mask():
     args, y = problem()
     with stx.use_backend("numpy"):
-        model = LinearGaussianSSM(*args)
+        model = LinearGaussianStateSpace(*args)
         for mask in (np.zeros(len(y), bool), np.array([1, 0, 1, 1, 0], bool)):
             expected = dense_reference(args, y, mask)
             for result in (
-                model.smooth(y, mask=mask),
-                model.filter(y, mask=mask),
-                model.filter(y, mask=mask, parallel=True),
+                model.smooth.results(y, mask=mask),
+                model.filter.results(y, mask=mask),
+                model.filter.results(y, mask=mask, parallel=True),
             ):
                 assert result.ok
                 np.testing.assert_allclose(result.value.log_likelihood, expected[3], atol=3e-14)
-        assert abs(model.smooth(y, mask=np.zeros(len(y), bool)).value.log_likelihood) < 1e-14
+        assert (
+            abs(model.smooth.results(y, mask=np.zeros(len(y), bool)).value.log_likelihood) < 1e-14
+        )
 
 
 @pytest.mark.parametrize("order", [2, 3])
@@ -260,10 +263,14 @@ def test_continuous_irregular_matern_covariance(order):
         + (y.T @ np.linalg.solve(observation_cov, y)).item()
     )
     with stx.use_backend("numpy"):
-        model = LinearGaussianSSM.from_continuous(
+        model = LinearGaussianStateSpace.from_continuous(
             a, q, times, h, np.array([[0.2]]), initial_covariance=p
         )
-        for result in (model.smooth(y), model.filter(y), model.filter(y, parallel=True)):
+        for result in (
+            model.smooth.results(y),
+            model.filter.results(y),
+            model.filter.results(y, parallel=True),
+        ):
             assert result.ok, result
             # The third-order precision has a much larger condition number than
             # the covariance innovations; allow the corresponding roundoff.
@@ -273,16 +280,16 @@ def test_continuous_irregular_matern_covariance(order):
             )
         expected_mean = covariance @ np.linalg.solve(observation_cov, y)
         np.testing.assert_allclose(
-            model.smooth(y).value.mean[:, :1], expected_mean, atol=tolerance, rtol=0
+            model.smooth.results(y).value.means[:, :1], expected_mean, atol=tolerance, rtol=0
         )
 
 
 def test_sampling_keys_moments_and_shapes(backend):
     args, y = problem(n=3)
     reference = dense_reference(args, y)
-    model = LinearGaussianSSM(*map(backend.array, args))
-    draw = model.sample(14, count=16000)
-    repeated = model.sample(14, count=16000)
+    model = LinearGaussianStateSpace(*map(backend.array, args))
+    draw = model.sample.results(14, num_samples=16000)
+    repeated = model.sample.results(14, num_samples=16000)
     assert draw.ok, draw
     for a, b in zip(draw.value, repeated.value, strict=True):
         np.testing.assert_array_equal(to_host_array(a), to_host_array(b))
@@ -294,9 +301,9 @@ def test_sampling_keys_moments_and_shapes(backend):
     np.testing.assert_allclose(
         np.cov(residual.reshape(16000, -1).T), block_diag(*args[3]), atol=0.02
     )
-    assert model.sample(15).value[0].shape == (3, 2)
+    assert model.sample.results(15).value[0].shape == (3, 2)
     with pytest.raises(ValueError, match="key"):
-        model.sample(None)
+        model.sample.results(None)
 
 
 @pytest.mark.parametrize("method", ["smooth", "filter", "parallel", "log_likelihood", "sample"])
@@ -305,56 +312,60 @@ def test_invalid_inputs_return_status_and_nan(method):
 
     def run(model, obs):
         if method == "sample":
-            return model.sample(7)
+            return model.sample.results(7)
         if method == "parallel":
-            return model.filter(obs, parallel=True)
-        return getattr(model, method)(obs)
+            return model.filter.results(obs, parallel=True)
+        return getattr(model, method).results(obs)
 
     with stx.use_backend("numpy"):
         for position in (1, 3, 5):
             bad = list(args)
             bad[position] = -bad[position]
-            result = run(LinearGaussianSSM(*bad), y)
+            result = run(LinearGaussianStateSpace(*bad), y)
             assert result.status == stx.Status.VIOLATED, result
             assert all(np.isnan(a).all() for a in jax.tree.leaves(result.value))
         if method != "sample":
-            result = run(LinearGaussianSSM(*args), np.full_like(y, np.nan))
+            result = run(LinearGaussianStateSpace(*args), np.full_like(y, np.nan))
             assert result.status == stx.Status.UNRESOLVED, result
             assert all(np.isnan(a).all() for a in jax.tree.leaves(result.value))
         bad = list(args)
         bad[3] = np.tile(np.diag([1.0, 1e-18]), (3, 1, 1))
-        result = run(LinearGaussianSSM(*bad), y)
+        result = run(LinearGaussianStateSpace(*bad), y)
         assert result.status == stx.Status.UNRESOLVED, result
 
 
 def test_singleton_invariant_operators_and_validation():
     with stx.use_backend("numpy"):
         args, y = problem(n=1)
-        model = LinearGaussianSSM(*args)
-        for result in (model.smooth(y), model.filter(y), model.filter(y, parallel=True)):
+        model = LinearGaussianStateSpace(*args)
+        for result in (
+            model.smooth.results(y),
+            model.filter.results(y),
+            model.filter.results(y, parallel=True),
+        ):
             assert result.ok, result
-        assert model.smooth(y).value.cross_covariances.shape == (0, 2, 2)
-        invariant = LinearGaussianSSM(
+        assert model.smooth.results(y).value.cross_covariances.shape == (0, 2, 2)
+        invariant = LinearGaussianStateSpace(
             stx.dense(np.eye(2) * 0.7),
             stx.diag(np.array([0.3, 0.2])),
             stx.identity(2),
             stx.diag(np.array([0.4, 0.3])),
-            limits=stx.Limits(form=4),
+            limits=stx.Limits(max_dense_entries=4),
         )
-        assert invariant.smooth(np.zeros((4, 2))).ok
-        assert invariant.sample(1).value[0].shape == (1, 2)
-        one = LinearGaussianSSM.from_continuous(
+        assert invariant.smooth.results(np.zeros((4, 2))).ok
+        assert invariant.sample.results(1).value[0].shape == (1, 2)
+        one = LinearGaussianStateSpace.from_continuous(
             -np.eye(2), np.eye(2), np.array([0.0]), np.eye(2), np.eye(2)
         )
-        assert one.smooth(y).ok
-        assert one.sample(3).ok
+        assert one.smooth.results(y).ok
+        assert one.sample.results(3).ok
         with pytest.raises(ValueError):
-            model.smooth(np.zeros((0, 2)))
+            model.smooth.results(np.zeros((0, 2)))
         with pytest.raises(ValueError):
-            model.smooth(y, mask=np.ones_like(y))
+            model.smooth.results(y, mask=np.ones_like(y))
         with pytest.raises(FrozenInstanceError):
-            model.smooth(y).value.mean = 0
-    assert stx.state_space.LinearGaussianSSM is LinearGaussianSSM
+            model.smooth.results(y).value.means = 0
+    assert stx.state_space.LinearGaussianStateSpace is LinearGaussianStateSpace
     assert FilteringState.__dataclass_params__.frozen
     assert SmoothingState.__dataclass_params__.frozen
 
@@ -367,11 +378,11 @@ def test_masked_jax_likelihood_gradients(complex):
     inputs = tuple(map(jnp.asarray, args))
 
     def run(f, yy, method):
-        model = LinearGaussianSSM(f, *inputs[1:])
+        model = LinearGaussianStateSpace(f, *inputs[1:])
         if method == "smooth":
-            result = model.smooth(yy, mask=mask)
+            result = model.smooth.results(yy, mask=mask)
         else:
-            result = model.filter(yy, mask=mask, parallel=method == "parallel")
+            result = model.filter.results(yy, mask=mask, parallel=method == "parallel")
         return result.value.log_likelihood
 
     answers = []
@@ -389,34 +400,36 @@ def test_masked_jax_likelihood_gradients(complex):
 def test_transition_time_conventions_and_invalid_times():
     args, y = problem(n=3)
     with stx.use_backend("numpy"):
-        model = LinearGaussianSSM(*args)
+        model = LinearGaussianStateSpace(*args)
         extended = tuple(
             np.concatenate((np.zeros_like(a[:1]), a)) if i < 2 else a for i, a in enumerate(args)
         )
-        equivalent = LinearGaussianSSM(*extended)
+        equivalent = LinearGaussianStateSpace(*extended)
         np.testing.assert_allclose(
-            model.smooth(y).value.mean, equivalent.smooth(y).value.mean, atol=0
+            model.smooth.results(y).value.means, equivalent.smooth.results(y).value.means, atol=0
         )
         for times, expected in (
             (np.array([0.0, 0.0, 1.0]), stx.Status.VIOLATED),
             (np.array([0.0, -1.0, 1.0]), stx.Status.VIOLATED),
             (np.array([0.0, np.nan, 1.0]), stx.Status.UNRESOLVED),
         ):
-            continuous = LinearGaussianSSM.from_continuous(
+            continuous = LinearGaussianStateSpace.from_continuous(
                 -np.eye(2), np.eye(2), times, np.eye(2), np.eye(2)
             )
-            assert continuous.filter(y).status == expected
+            assert continuous.filter.results(y).status == expected
         for code, covariance in (
             (stx.Status.VIOLATED, np.zeros((2, 2))),
             (stx.Status.VIOLATED, np.array([[1.0, 0.5], [0.0, 1.0]])),
             (stx.Status.UNRESOLVED, np.full((2, 2), np.nan)),
         ):
-            result = LinearGaussianSSM(args[0], covariance, *args[2:]).smooth(y)
+            result = LinearGaussianStateSpace(args[0], covariance, *args[2:]).smooth.results(y)
             assert result.status == code
         with pytest.raises(stx.PlanningError):
-            LinearGaussianSSM(*args, limits=stx.Limits(memory=1)).smooth(y)
+            LinearGaussianStateSpace(*args, limits=stx.Limits(max_memory_entries=1)).smooth.results(
+                y
+            )
         with pytest.raises(stx.PlanningError):
-            LinearGaussianSSM(*args, rules=stx.Rules(())).smooth(y)
+            LinearGaussianStateSpace(*args, rules=stx.Rules(())).smooth.results(y)
 
 
 def test_continuous_jax_parameter_and_time_derivatives():
@@ -424,10 +437,10 @@ def test_continuous_jax_parameter_and_time_derivatives():
     y = jnp.array([[0.2], [0.1], [-0.1], [0.3]])
 
     def run(rate, times):
-        model = LinearGaussianSSM.from_continuous(
+        model = LinearGaussianStateSpace.from_continuous(
             -rate.reshape(1, 1), jnp.ones((1, 1)), times, jnp.ones((1, 1)), jnp.ones((1, 1)) * 0.3
         )
-        return model.smooth(y).value.log_likelihood
+        return model.smooth.results(y).value.log_likelihood
 
     gradients = jax.jit(jax.grad(run, (0, 1)))(jnp.array(0.8), times)
     assert all(np.isfinite(g).all() for g in gradients)
@@ -471,10 +484,14 @@ def test_linear_primal_forward_and_reverse_work():
         y = jnp.zeros((n, 2))
 
         def run(a):
-            model = LinearGaussianSSM(
-                a, jnp.eye(2) * 0.3, jnp.eye(2), jnp.eye(2) * 0.4, limits=stx.Limits(form=0)
+            model = LinearGaussianStateSpace(
+                a,
+                jnp.eye(2) * 0.3,
+                jnp.eye(2),
+                jnp.eye(2) * 0.4,
+                limits=stx.Limits(max_dense_entries=0),
             )
-            return objective(model.smooth(y).value)
+            return objective(model.smooth.results(y).value)
 
         def forward(a):
             return jax.jvp(run, (a,), (jnp.ones_like(a),))
@@ -490,7 +507,7 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
     import structax.state_space as module
     from structax.structures.block_bands import InverseBlocks
 
-    original, seen = module.compute, []
+    original, seen = module.execute_results, []
     global_rules = stx.default_rules
 
     def record(queries, **options):
@@ -498,14 +515,13 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
             seen.append((queries, options))
         return original(queries, **options)
 
-    monkeypatch.setattr(module, "compute", record)
+    monkeypatch.setattr(module, "execute_results", record)
     args, y = problem(n=3)
     with stx.use_backend("numpy"):
-        assert LinearGaussianSSM(*args).smooth(y).ok
+        assert LinearGaussianStateSpace(*args).smooth.results(y).ok
         assert len(seen) == 1
         queries, options = seen[0]
         assert len(queries) == 4
-        assert options.pop("return_result")
         explanation = str(stx.explain(queries, **options))
         assert options["rules"] is global_rules
         assert "inverse_blocks_from_root" in explanation
@@ -522,12 +538,12 @@ def test_tightly_spaced_matern_precision_roundoff():
     times = np.array([0.0, 0.17, 0.48, 0.71, 1.2])
     y = np.array([[0.3], [-0.2], [0.4], [0.1], [-0.1]])
     with stx.use_backend("numpy"):
-        model = LinearGaussianSSM.from_continuous(
+        model = LinearGaussianStateSpace.from_continuous(
             a, q, times, np.array([[1.0, 0.0, 0.0]]), np.array([[0.2]]), initial_covariance=p
         )
-        smooth = model.smooth(y)
-        sequential = model.filter(y)
-        parallel = model.filter(y, parallel=True)
+        smooth = model.smooth.results(y)
+        sequential = model.filter.results(y)
+        parallel = model.filter.results(y, parallel=True)
         assert smooth.ok and sequential.ok and parallel.ok
         np.testing.assert_allclose(
             smooth.value.log_likelihood, sequential.value.log_likelihood, rtol=0, atol=1e-10
@@ -543,14 +559,14 @@ def test_tightly_spaced_matern_precision_roundoff():
 def test_real_model_rejects_complex_observations_and_boundaries(method):
     with stx.use_backend("numpy"):
         unit = np.eye(1)
-        model = LinearGaussianSSM(unit, unit, unit, unit)
+        model = LinearGaussianStateSpace(unit, unit, unit, unit)
         with pytest.raises(TypeError, match="complex"):
             if method in ("filter", "smooth", "log_likelihood"):
                 getattr(model, method)(1j * unit)
             else:
                 boundary = dict(start=unit[0], end=unit[0])
                 boundary[method] = 1j * (unit if "noise" in method else unit[0])
-                model.bridge(**boundary, length=2)
+                model.bridge.results(**boundary, length=2)
 
 
 @pytest.mark.parametrize(
@@ -566,8 +582,8 @@ def test_real_model_rejects_complex_observations_and_boundaries(method):
 def test_continuous_input_status_precedes_discretization(times, diffusion, status):
     with stx.use_backend("numpy"):
         unit = np.eye(2)
-        model = LinearGaussianSSM.from_continuous(-16 * unit, diffusion, times, unit, unit)
-        assert model.filter(np.zeros((2, 2))).status == status
+        model = LinearGaussianStateSpace.from_continuous(-16 * unit, diffusion, times, unit, unit)
+        assert model.filter.results(np.zeros((2, 2))).status == status
 
 
 @pytest.mark.parametrize("position", [0, 5])
@@ -577,8 +593,10 @@ def test_formation_requires_explicit_caller_budget(position):
         args[position] = stx.diag(np.ones(4))
         for options in ({}, {"limits": stx.Limits()}):
             with pytest.raises(stx.PlanningError):
-                LinearGaussianSSM(*args, **options)
-        assert LinearGaussianSSM(*args, limits=stx.Limits(form=16)).transitions.shape == (4, 4)
+                LinearGaussianStateSpace(*args, **options)
+        assert LinearGaussianStateSpace(
+            *args, limits=stx.Limits(max_dense_entries=16)
+        ).transitions.shape == (4, 4)
 
 
 def test_checked_discretization_propagates_status(monkeypatch):
@@ -587,24 +605,25 @@ def test_checked_discretization_propagates_status(monkeypatch):
     with stx.use_backend("numpy"):
         unit = np.eye(1)
 
-        def checked_step(drift, diffusion, intervals, *, return_result=False):
-            assert return_result
+        def checked_step(drift, diffusion, intervals):
             pair = np.broadcast_to(unit, (len(intervals), 1, 1))
             return stx.Result((pair, pair), stx.Status.UNRESOLVED, stx.Diagnostics())
 
-        monkeypatch.setattr(state_space, "van_loan_step", checked_step)
-        model = LinearGaussianSSM.from_continuous(unit, unit, np.arange(2), unit, unit)
-        assert model.filter(np.ones((2, 1))).status == stx.Status.UNRESOLVED
+        monkeypatch.setattr(state_space, "van_loan_step", SimpleNamespace(results=checked_step))
+        model = LinearGaussianStateSpace.from_continuous(unit, unit, np.arange(2), unit, unit)
+        assert model.filter.results(np.ones((2, 1))).status == stx.Status.UNRESOLVED
 
 
 def test_numpy_generator_supplies_reproducible_independent_draws():
     with stx.use_backend("numpy"):
         unit = np.eye(1)
-        model = LinearGaussianSSM(unit, unit, unit, unit)
+        model = LinearGaussianStateSpace(unit, unit, unit, unit)
         key = np.random.default_rng(1234)
-        first = model.sample(key).value[0]
-        np.testing.assert_array_equal(first, model.sample(np.random.default_rng(1234)).value[0])
-        assert not np.array_equal(first, model.sample(key).value[0])
+        first = model.sample.results(key).value[0]
+        np.testing.assert_array_equal(
+            first, model.sample.results(np.random.default_rng(1234)).value[0]
+        )
+        assert not np.array_equal(first, model.sample.results(key).value[0])
 
 
 def test_continuous_matern_smoother_scales_block_hermitian_check():
@@ -621,16 +640,16 @@ def test_continuous_matern_smoother_scales_block_hermitian_check():
     for times in grids:
         y = np.sin(times)[:, None]
         with stx.use_backend("numpy"):
-            model = LinearGaussianSSM.from_continuous(
+            model = LinearGaussianStateSpace.from_continuous(
                 drift, diffusion, times, obs, noise, initial_covariance=p0
             )
-            smoothed = model.smooth(y)
-            filtered = model.filter(y)
+            smoothed = model.smooth.results(y)
+            filtered = model.filter.results(y)
             assert smoothed.ok and filtered.ok
             np.testing.assert_allclose(
                 smoothed.value.log_likelihood, filtered.value.log_likelihood, rtol=1e-10, atol=1e-10
             )
-        jax_model = LinearGaussianSSM.from_continuous(
+        jax_model = LinearGaussianStateSpace.from_continuous(
             jnp.asarray(drift),
             jnp.asarray(diffusion),
             jnp.asarray(times),
@@ -638,8 +657,8 @@ def test_continuous_matern_smoother_scales_block_hermitian_check():
             jnp.asarray(noise),
             initial_covariance=jnp.asarray(p0),
         )
-        jax_smoothed = jax_model.smooth(jnp.asarray(y))
+        jax_smoothed = jax_model.smooth.results(jnp.asarray(y))
         assert jax_smoothed.ok
         np.testing.assert_allclose(
-            np.asarray(jax_smoothed.value.mean), smoothed.value.mean, rtol=1e-10, atol=1e-10
+            np.asarray(jax_smoothed.value.means), smoothed.value.means, rtol=1e-10, atol=1e-10
         )

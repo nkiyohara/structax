@@ -107,7 +107,7 @@ def test_lazy_product_and_solve_compose_with_jit_and_vmap():
 
     def both(entries, b):
         operator = stx.diag(entries)
-        return stx.compute((operator @ b, stx.inv(operator) @ b), return_result=True)
+        return stx.results((operator @ b, stx.inv(operator) @ b))
 
     product, solve = jax.jit(jax.vmap(both))(diagonal, rhs)
     assert isinstance(product, stx.Result) and product.ok and solve.ok
@@ -156,7 +156,7 @@ def test_operator_and_query_repr_show_structure_and_settings_without_reading_val
     assert "…" in repr(wide) and len(repr(wide)) < 240
     deep = stx.dense(np.eye(2))
     for _ in range(12):
-        deep = stx.sqrt(deep)
+        deep = stx.sqrtm(deep)
     assert "…" in repr(deep) and len(repr(deep)) < 240
 
 
@@ -261,7 +261,7 @@ def test_unwrap_reports_status_diagnostics_and_remedy(failure, remedy):
 
 def test_unwrap_checks_results_under_jax_transformations():
     def answer(vector):
-        return stx.compute(stx.diag(jnp.array([2.0, 3.0])) @ vector, return_result=True).unwrap()
+        return stx.compute(stx.diag(jnp.array([2.0, 3.0])) @ vector, errors="raise")
 
     vector = jnp.ones(2)
     np.testing.assert_array_equal(answer(vector), [2.0, 3.0])
@@ -270,7 +270,7 @@ def test_unwrap_checks_results_under_jax_transformations():
 
 
 def test_to_dense_supports_jax_transforms_and_checks_each_mapped_lane():
-    limits = stx.Limits(form=4)
+    limits = stx.Limits(max_dense_entries=4)
 
     def form(d):
         return stx.to_dense(stx.inv(stx.diag(d)), limits=limits)
@@ -284,7 +284,7 @@ def test_to_dense_supports_jax_transforms_and_checks_each_mapped_lane():
     np.testing.assert_array_equal(jax.jit(jax.grad(lambda x: form(x).sum()))(d), dg)
 
     def pick(indices):
-        return stx.to_dense(stx.select(indices, 2), limits=limits)
+        return stx.to_dense(stx.selection(indices, 2), limits=limits)
 
     batch = jnp.array([[0, 1], [1, 0]])
     for inputs in (batch, batch[None]):
@@ -296,13 +296,13 @@ def test_to_dense_supports_jax_transforms_and_checks_each_mapped_lane():
 
 
 def test_unwrap_after_a_mapped_conditional_checks_only_selected_branches():
-    limits = stx.Limits(form=4)
+    limits = stx.Limits(max_dense_entries=4)
 
     def choose(enabled, indices):
         return jax.lax.cond(
             enabled,
-            lambda i: stx.compute(stx.matrix(stx.select(i, 2)), limits=limits, return_result=True),
-            lambda _: stx.compute(stx.matrix(stx.identity(2)), limits=limits, return_result=True),
+            lambda i: stx.results(stx.dense_entries(stx.selection(i, 2)), limits=limits),
+            lambda _: stx.results(stx.dense_entries(stx.identity(2)), limits=limits),
             indices,
         )
 
@@ -320,7 +320,7 @@ def test_unwrap_after_a_mapped_conditional_checks_only_selected_branches():
 def test_unwrap_checks_an_exact_integer_result_under_jit():
     @jax.jit
     def pick(indices):
-        return stx.compute(stx.select(indices, 2) @ jnp.array([5, 7]), return_result=True).unwrap()
+        return stx.compute(stx.selection(indices, 2) @ jnp.array([5, 7]), errors="raise")
 
     np.testing.assert_array_equal(pick(jnp.array([1, 0])), [7, 5])
     with pytest.raises(RuntimeError, match="VIOLATED"):
@@ -331,7 +331,7 @@ def test_to_dense_checks_the_status_in_torch_func_grad_and_jvp():
     torch = pytest.importorskip("torch")
 
     def form(d):
-        return stx.to_dense(stx.inv(stx.diag(d)), limits=stx.Limits(form=4))
+        return stx.to_dense(stx.inv(stx.diag(d)), limits=stx.Limits(max_dense_entries=4))
 
     d = torch.tensor([2.0, 4.0])
     gradient = -1 / d.square()
@@ -347,12 +347,12 @@ def test_to_dense_preserves_numpy_storage_precision_and_obeys_explicit_backend()
     for value in (2**32 + 1, 1.0 + 2.0**-35):
         raw = np.array([[value, 0]])
         source = stx.dense(raw).T
-        actual = stx.to_dense(source, limits=stx.Limits(form=0))
+        actual = stx.to_dense(source, limits=stx.Limits(max_dense_entries=0))
         assert isinstance(actual, np.ndarray)
         assert actual.dtype == raw.dtype
         np.testing.assert_array_equal(actual, raw.T)
         with stx.use_backend("jax"):
-            selected = stx.to_dense(source, limits=stx.Limits(form=0))
+            selected = stx.to_dense(source, limits=stx.Limits(max_dense_entries=0))
             assert selected.dtype == jnp.asarray(raw).dtype
 
 
@@ -372,10 +372,10 @@ def test_to_dense_checks_the_budget_and_uses_the_shorter_side(monkeypatch):
 
     monkeypatch.setattr(jnp, "eye", basis)
     with pytest.raises(stx.PlanningError, match="6 entries.*limit is 5"):
-        stx.to_dense(operator, limits=stx.Limits(form=5))
+        stx.to_dense(operator, limits=stx.Limits(max_dense_entries=5))
     assert sizes == []
     np.testing.assert_array_equal(stx.to_dense(operator), matrix)
     np.testing.assert_array_equal(stx.to_dense(operator.H), matrix.conj().T)
-    stored = stx.to_dense(stx.dense(matrix).H, limits=stx.Limits(form=0))
+    stored = stx.to_dense(stx.dense(matrix).H, limits=stx.Limits(max_dense_entries=0))
     np.testing.assert_array_equal(stored, matrix.conj().T)
     assert sizes == [2, 2]

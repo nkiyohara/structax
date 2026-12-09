@@ -80,7 +80,7 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
     _require_positive_base(base, basis, right)
     small = positive_capacitance(base, basis, middle, right, weight)
-    dtype = logdet(a).result(frozenset())[1]
+    dtype = logdet(a).output_spec(frozenset())[1]
     base_magnitude = as_original(ask(logdet(base)), dtype)
     if small is None:
         small = hermitian_update_core(
@@ -235,11 +235,11 @@ _PATHWISE_CONDITIONING = "J. T. Wilson et al., Pathwise Conditioning of Gaussian
     reference=_PATHWISE_CONDITIONING,
 )
 def sample_whitened_update(
-    a: Sum, forms: Any, key: Array, count: int | None, *, choice: int
+    a: Sum, forms: Any, key: Array, num_samples: int | None, *, choice: int
 ) -> Array:
     """Replace the sampled base coordinates along the whitened update by an independent
     draw from the small covariance. The independent orthogonal complement stays standard."""
-    return _sample_selection_update(a, forms, key, count, choice, inverse=False)
+    return _sample_selection_update(a, forms, key, num_samples, choice, inverse=False)
 
 
 @reduction(
@@ -251,11 +251,11 @@ def sample_whitened_update(
     reference=_PATHWISE_CONDITIONING,
 )
 def sample_inverse_whitened_update(
-    a: Inverse, forms: Any, key: Array, count: int | None, *, choice: int
+    a: Inverse, forms: Any, key: Array, num_samples: int | None, *, choice: int
 ) -> Array:
     """Replace the sampled inverse-base coordinates along the whitened update by an
     independent draw from the inverse of the small core."""
-    return _sample_selection_update(a.operand, forms, key, count, choice, inverse=True)
+    return _sample_selection_update(a.operand, forms, key, num_samples, choice, inverse=True)
 
 
 rules = (

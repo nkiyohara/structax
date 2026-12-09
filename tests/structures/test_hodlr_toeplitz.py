@@ -18,7 +18,7 @@ from structax.structures.hierarchical.rules import _hodlr_sum
 from structax.structures.toeplitz import bccb, block_circulant, block_toeplitz, bttb
 from structax.structures.toeplitz.rules import _hadamard_grid
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 ORIENTATIONS = ("plain", "transpose", "adjoint", "conjugate")
 
@@ -61,26 +61,25 @@ def test_hodlr_positive_weighted_sum(backend, shift, orientation):
     a = hodlr(*backend.array(args))
     b = orient(hodlr(*backend.array(args_b)), orientation)
     c = hodlr(*backend.array(args_c))
-    weight = stx.positive(backend.array(np.array(0.7)))
+    weight = stx.positive_scalar(backend.array(np.array(0.7)))
     op = weight * a + 1.3 * b + 0.4 * c
     matrix = 0.7 * matrix + 1.3 * orient(matrix_b, orientation, dense=True) + 0.4 * matrix_c
     if shift:
         diagonal = np.linspace(0.1, 0.4, len(matrix))
         op += stx.diag(backend.array(diagonal), stx.positive_definite)
         matrix += np.diag(diagonal)
-    assert stx.positive_definite in infer(op, stx.rules.default_rules)
+    assert stx.positive_definite in infer(op, stx.default_rules)
     rhs = np.ones((len(matrix), 2), dtype=complex)
     q = queries(op, backend.array(rhs))
     plan = stx.plan(q, limits=LIMITS)
     assert "sum_hodlr" in plan.explain()
     assert "column_loop" not in plan.explain()
-    for result, expected in zip(plan(q, return_result=True), references(matrix, rhs), strict=True):
+    for result, expected in zip(plan.results(q), references(matrix, rhs), strict=True):
         assert_ok_value(result, expected, rtol=2e-10, atol=2e-10)
     key = jax.random.key(4) if backend.name == "jax" else backend.array(np.array(4))
-    for result in stx.compute(
-        (stx.sample(op, key, count=3), stx.sample(stx.inv(op), key, count=3)),
+    for result in stx.results(
+        (stx.sample(op, key, num_samples=3), stx.sample(stx.inv(op), key, num_samples=3)),
         limits=LIMITS,
-        return_result=True,
     ):
         assert np.all(to_host_array(result.ok))
 
@@ -107,9 +106,7 @@ def test_hodlr_factor_concatenation(backend, orientation, general, weights):
                 assert lower is None
     op = weights[0] * left + weights[1] * right
     assert_ok_value(
-        stx.compute(
-            stx.apply(op, backend.array(np.ones(len(matrix)))), limits=LIMITS, return_result=True
-        ),
+        stx.results(stx.apply(op, backend.array(np.ones(len(matrix)))), limits=LIMITS),
         expected @ np.ones(len(matrix)),
         rtol=2e-10,
         atol=2e-10,
@@ -143,7 +140,7 @@ def test_hodlr_odd_and_single_leaf(count):
         diagonal = np.concatenate([np.diag(d) for d in blocks])
         q = stx.solve(a + b, np.ones(len(diagonal)))
         assert_ok_value(
-            stx.compute(q, limits=LIMITS, return_result=True),
+            stx.results(q, limits=LIMITS),
             0.5 / diagonal,
             rtol=2e-10,
             atol=2e-10,
@@ -177,11 +174,9 @@ def test_toeplitz_hadamard_orientations(backend, orientations, implicit):
     expected = orient(dense_toeplitz(padded(c), padded(r)), orientations[0], dense=True) * orient(
         dense_toeplitz(padded(d), padded(e)), orientations[1], dense=True
     )
-    op = stx.hadamard(orient(a, orientations[0]), orient(b, orientations[1]))
+    op = stx.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
     q = stx.apply(op, backend.array(np.eye(5, dtype=complex)))
-    assert_ok_value(
-        stx.compute(q, limits=LIMITS, return_result=True), expected, rtol=2e-10, atol=2e-10
-    )
+    assert_ok_value(stx.results(q, limits=LIMITS), expected, rtol=2e-10, atol=2e-10)
 
 
 @pytest.mark.slow
@@ -191,19 +186,18 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
     d = np.array([2, 0.2 - 0.3j, 0.1 + 0.05j, -0.1j])
     a = stx.toeplitz(backend.array(c), stx.positive_definite)
     b = stx.toeplitz(backend.array(d), stx.positive_definite)
-    op = stx.hadamard(a, orient(b, orientation))
-    props = infer(op, stx.rules.default_rules)
+    op = stx.multiply(a, orient(b, orientation))
+    props = infer(op, stx.default_rules)
     assert {stx.hermitian, stx.positive_definite, stx.positive_semidefinite} <= props
     matrix = dense_toeplitz(c) * orient(dense_toeplitz(d), orientation, dense=True)
     rhs = np.ones(4, dtype=complex)
-    result = stx.compute(queries(op, backend.array(rhs)), limits=LIMITS, return_result=True)
+    result = stx.results(queries(op, backend.array(rhs)), limits=LIMITS)
     for actual, expected in zip(result, references(matrix, rhs), strict=True):
         assert_ok_value(actual, expected, rtol=2e-10, atol=2e-10)
     key = jax.random.key(7) if backend.name == "jax" else backend.array(np.array(7))
-    for sample in stx.compute(
-        (stx.sample(op, key, count=4), stx.sample(stx.inv(op), key, count=4)),
+    for sample in stx.results(
+        (stx.sample(op, key, num_samples=4), stx.sample(stx.inv(op), key, num_samples=4)),
         limits=LIMITS,
-        return_result=True,
     ):
         assert np.all(to_host_array(sample.ok))
 
@@ -211,9 +205,9 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
 def test_toeplitz_hadamard_checked_solve():
     with stx.use_backend("numpy"):
         a = stx.toeplitz(np.array([2.0, 0.2, 0.1]), stx.positive_definite)
-        op = stx.hadamard(a, a)
+        op = stx.multiply(a, a)
         assert_ok_value(
-            stx.compute(stx.solve(op, np.ones(3)), limits=LIMITS, return_result=True),
+            stx.results(stx.solve(op, np.ones(3)), limits=LIMITS),
             np.linalg.solve(dense_toeplitz(a.column) ** 2, np.ones(3)),
             rtol=2e-10,
             atol=2e-10,
@@ -224,12 +218,12 @@ def test_toeplitz_hadamard_checked_solve():
 def test_toeplitz_schur_properties(positive):
     prop = stx.positive_definite if positive else stx.positive_semidefinite
     a = stx.toeplitz(np.ones(3), prop, stx.symmetric)
-    op = stx.hadamard(a, a)
-    props = infer(op, stx.rules.default_rules)
+    op = stx.multiply(a, a)
+    props = infer(op, stx.default_rules)
     assert {stx.hermitian, stx.symmetric, stx.positive_semidefinite} <= props
     assert (stx.positive_definite in props) == positive
-    unpromised = stx.hadamard(stx.toeplitz(np.ones(3)), stx.toeplitz(np.ones(3)))
-    assert stx.positive_definite not in infer(unpromised, stx.rules.default_rules)
+    unpromised = stx.multiply(stx.toeplitz(np.ones(3)), stx.toeplitz(np.ones(3)))
+    assert stx.positive_definite not in infer(unpromised, stx.default_rules)
 
 
 @pytest.mark.slow
@@ -277,12 +271,11 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
     expected = orient(matrices[0], orientations[0], dense=True) * orient(
         matrices[1], orientations[1], dense=True
     )
-    op = stx.hadamard(orient(a, orientations[0]), orient(b, orientations[1]))
+    op = stx.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
     assert_ok_value(
-        stx.compute(
+        stx.results(
             stx.apply(op, backend.array(np.eye(len(expected), dtype=complex))),
             limits=LIMITS,
-            return_result=True,
         ),
         expected,
         rtol=2e-10,
@@ -292,7 +285,7 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
 
 def test_grid_partition_mismatch():
     a, b = bccb(np.ones((2, 3))), bccb(np.ones((3, 2)))
-    assert not _hadamard_grid(stx.hadamard(a, b))
+    assert not _hadamard_grid(stx.multiply(a, b))
 
 
 @pytest.mark.slow
@@ -314,10 +307,10 @@ def test_closure_jax_derivatives(kind):
             if kind == "hodlr":
                 a = hodlr((diagonal, diagonal), (((u, v),),), stx.positive_definite)
                 b = hodlr((diagonal, diagonal), (((v, u),),), stx.positive_definite)
-                op = stx.positive(weight) * a + b
+                op = stx.positive_scalar(weight) * a + b
             else:
                 a = stx.toeplitz(c.at[0].set(c[0] + weight), stx.positive_definite)
-                op = stx.hadamard(a, stx.toeplitz(d, stx.positive_definite))
+                op = stx.multiply(a, stx.toeplitz(d, stx.positive_definite))
             return stx.compute(stx.logdet(op), limits=LIMITS)
 
         other = jnp.asarray(
@@ -355,8 +348,8 @@ def test_hodlr_invalid_positive_weight():
             hodlr((d.copy(), d.copy()), (((u.copy(), u.copy()),),), stx.positive_definite)
             for _ in range(2)
         )
-        op = stx.positive(np.array(-0.4)) * a + b
-        result = stx.compute(stx.logdet(op), limits=LIMITS, return_result=True)
+        op = stx.positive_scalar(np.array(-0.4)) * a + b
+        result = stx.results(stx.logdet(op), limits=LIMITS)
         assert result.status == stx.Status.VIOLATED
 
 
@@ -377,13 +370,12 @@ def test_block_toeplitz_implicit_and_rectangular(backend, orientation):
             backend.array(column.copy()), row=None if implicit else backend.array(row.copy())
         )
         matrix = dense_grid(np.concatenate((row[:0:-1], column)), (3,), False)
-        op = stx.hadamard(orient(left, orientation), orient(right, orientation))
+        op = stx.multiply(orient(left, orientation), orient(right, orientation))
         matrix = orient(matrix, orientation, dense=True) ** 2
         assert_ok_value(
-            stx.compute(
+            stx.results(
                 stx.apply(op, backend.array(np.eye(matrix.shape[1], dtype=complex))),
                 limits=LIMITS,
-                return_result=True,
             ),
             matrix,
             rtol=2e-10,
@@ -404,11 +396,9 @@ def test_periodic_schur_positive_queries(backend, kind):
             block_circulant(backend.array(kernel.copy()), stx.positive_definite) for _ in range(2)
         )
         matrix = dense_grid(kernel, (2,), True) ** 2
-    op = stx.hadamard(a, b)
+    op = stx.multiply(a, b)
     rhs = np.ones(len(matrix))
-    result = stx.compute(
-        queries(op, backend.array(rhs)), limits=LIMITS, check=False, return_result=True
-    )
+    result = stx.results(queries(op, backend.array(rhs)), limits=LIMITS, verify_residuals=False)
     for actual, expected in zip(result, references(matrix, rhs), strict=True):
         assert_ok_value(actual, expected, rtol=2e-10, atol=2e-10)
 

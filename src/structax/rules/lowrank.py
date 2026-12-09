@@ -22,8 +22,8 @@ from ..operators import (
     dense,
     diag,
     identity,
+    multi_dot,
     orthonormal,
-    product,
     same,
     triangular,
 )
@@ -37,15 +37,15 @@ from ..properties import (
 )
 from ..queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     LeastSquares,
     LogDet,
-    Root,
     Sample,
+    SqrtFactor,
     apply,
+    dense_entries,
     diagonal,
     lstsq,
-    matrix,
     solve,
     working_precision,
 )
@@ -72,7 +72,7 @@ def thin_parts(a: Operator) -> tuple[Operator, Operator] | None:
     if rank >= min(map(int, a.shape)):
         return None
     cut = dimensions.index(rank) + 1
-    return product(*a.factors[:cut]), product(*a.factors[cut:])
+    return multi_dot(a.factors[:cut]), multi_dot(a.factors[cut:])
 
 
 lowrank = shapes.Shape("low-rank", thin_parts, part_names=("left factor", "right factor"))
@@ -96,7 +96,7 @@ def thin_lowrank_svd(a: Product, forms: Any) -> Operator:
     left, right = (p.oriented(p.matrix) for p in forms)
     q, r = k.qr(left)
     p, s = k.qr(right)
-    u, values, vh = k.svd(ask(matrix(dense(r) @ dense(s).H)))
+    u, values, vh = k.svd(ask(dense_entries(dense(r) @ dense(s).H)))
     valid = require(k.all(k.isfinite(values)))
     return (
         orthonormal(k.matmul(q, u))
@@ -194,7 +194,7 @@ def lstsq_ridge(a: Block, vector: Any, rtol: float | None, rank: int | None) -> 
     where=lambda a: (
         isinstance(a.factors[-1], Diagonal)
         and invertible in properties_of(a.factors[-1])
-        and full_column_rank in properties_of(product(*a.factors[:-1]))
+        and full_column_rank in properties_of(multi_dot(a.factors[:-1]))
     ),
     proof=PROOF + "scaled_lstsq",
 )
@@ -202,7 +202,7 @@ def lstsq_right_diagonal(a: Product, vector: Any, rtol: float | None, rank: int 
     """For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b."""
     if rtol is not None or rank is not None:
         raise Unsupported("a diagonal scaling does not preserve a singular-value cutoff")
-    rhs = ask(lstsq(product(*a.factors[:-1]), vector), columns=True)
+    rhs = ask(lstsq(multi_dot(a.factors[:-1]), vector), columns=True)
     return ask(solve(a.factors[-1], rhs), columns=True)
 
 
@@ -317,14 +317,14 @@ def _root_requests(a):
     return (shapes.Request(a, form),)
 
 
-@reduction(Root, forms=_root_requests, proof=PROOF + "root_read")
+@reduction(SqrtFactor, forms=_root_requests, proof=PROOF + "root_read")
 def root_from_form(a: Operator, forms: Any) -> Any:
     """Read the square factor of A = S Sᴴ."""
-    return ask(matrix(shapes.root.parts(forms[0])[0]))
+    return ask(dense_entries(shapes.root.parts(forms[0])[0]))
 
 
 @reduction(
-    Root,
+    SqrtFactor,
     method=QRCholesky,
     forms=lambda a: (shapes.Request(a, qr_root),),
     proof=PROOF + "root_read",
@@ -332,7 +332,7 @@ def root_from_form(a: Operator, forms: Any) -> Any:
 )
 def root_qr(a: Operator, forms: Any, method: QRCholesky) -> Any:
     """Explicit QRCholesky selects the stacked-root QR factorization."""
-    return ask(matrix(shapes.root.parts(forms[0])[0]))
+    return ask(dense_entries(shapes.root.parts(forms[0])[0]))
 
 
 @reduction(
@@ -341,12 +341,12 @@ def root_qr(a: Operator, forms: Any, method: QRCholesky) -> Any:
     forms=lambda a: (shapes.Request(a, psd_factor),),
     proof=PROOF + "psd_diagonal",
 )
-def sample_psd_contraction(a: Product, forms: Any, key: Any, count: int | None) -> Any:
+def sample_psd_contraction(a: Product, forms: Any, key: Any, num_samples: int | None) -> Any:
     """A checked PSD diagonal contraction samples through its safely scaled thin factor."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     basis = psd_factor.parts(forms[0])[0]
-    shape = (basis.shape[1],) if count is None else (basis.shape[1], count)
+    shape = (basis.shape[1],) if num_samples is None else (basis.shape[1], num_samples)
     return ask(apply(basis, k.normal(key, shape=shape, dtype=working_precision(a))))
 
 
@@ -356,24 +356,24 @@ def sample_psd_contraction(a: Product, forms: Any, key: Any, count: int | None) 
     where=lambda a: positive_definite not in properties_of(a),
     proof=PROOF + "psd_diagonal",
 )
-def sample_psd_diagonal(a: Diagonal, key: Any, count: int | None) -> Any:
+def sample_psd_diagonal(a: Diagonal, key: Any, num_samples: int | None) -> Any:
     """A PSD diagonal samples with a safe square root, including exact zero variances."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     values = _psd_sqrt(a)
-    shape = (a.shape[0],) if count is None else (a.shape[0], count)
+    shape = (a.shape[0],) if num_samples is None else (a.shape[0], num_samples)
     draws = k.normal(key, shape=shape, dtype=working_precision(a))
-    return (values if count is None else values[:, None]) * draws
+    return (values if num_samples is None else values[:, None]) * draws
 
 
-@derivative(Root, holds_forms=False, proof=PROOF + "root_differential")
-def root_pullback(query: Root, value: Any, cotangent: Any) -> Pullback:
+@derivative(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
+def root_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate the explicitly chosen covariance factor, keeping its gauge."""
     return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * value)))
 
 
-@tangent(Root, holds_forms=False, proof=PROOF + "root_differential")
-def root_tangent(query: Root, value: Any, d: Any) -> Any:
+@tangent(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
+def root_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
     """Differentiate the chosen square-root factorization in forward mode."""
     return d(lambda q: ask(q))
 
@@ -401,7 +401,7 @@ def _qr_root_variation(factor, variation):
 
 
 @derivative(
-    Root,
+    SqrtFactor,
     where=lambda q: (
         isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
     ),
@@ -409,18 +409,18 @@ def _qr_root_variation(factor, variation):
     producers=(root_qr, root_from_form),
     proof=PROOF + "root_differential",
 )
-def qr_root_pullback(query: Root, value: Any, cotangent: Any) -> Pullback:
+def qr_root_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate S Sᴴ = A in its triangular gauge, using the original covariance."""
 
     def scalar(operator):
-        variation = _qr_root_variation(value, ask(matrix(operator)))
+        variation = _qr_root_variation(value, ask(dense_entries(operator)))
         return k.real(k.sum(k.conj(cotangent) * variation))
 
     return Pullback({}, scalar)
 
 
 @tangent(
-    Root,
+    SqrtFactor,
     where=lambda q: (
         isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
     ),
@@ -428,9 +428,9 @@ def qr_root_pullback(query: Root, value: Any, cotangent: Any) -> Pullback:
     producers=(root_qr, root_from_form),
     proof=PROOF + "root_differential",
 )
-def qr_root_tangent(query: Root, value: Any, d: Any) -> Any:
+def qr_root_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
     """dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA."""
-    variation = d(lambda q: ask(matrix(q.operator)))
+    variation = d(lambda q: ask(dense_entries(q.operator)))
     return _qr_root_variation(value, variation)
 
 
@@ -449,7 +449,7 @@ def push_through_choices(a):
                 continue
             factors = basis.factors if isinstance(basis, Product) else (basis,)
             stop = i + 1 + len(factors)
-            if stop > len(a.factors) or not same(product(*a.factors[i + 1 : stop]), basis):
+            if stop > len(a.factors) or not same(multi_dot(a.factors[i + 1 : stop]), basis):
                 continue
             weights = tuple(w for k, w in enumerate(coefficient.weights) if k != j)
             terms = tuple(t for k, t in enumerate(coefficient.terms) if k != j)
@@ -524,7 +524,7 @@ def solve_shifted_thin(a: Inverse, vector):
     basis, sigma, shifted = _shifted_thin_data(a.operand)
     return as_original(
         _spectral_action(basis, 1 / sigma, 1 / shifted - 1 / sigma, vector),
-        apply(a, vector).result(frozenset())[1],
+        apply(a, vector).output_spec(frozenset())[1],
     )
 
 
@@ -540,7 +540,7 @@ def logdet_shifted_thin(a: Sum):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _shifted_thin_parts(a.operand) is not None,
     proof="Structax.PushThrough.shifted_inverse_diagonal",
 )
@@ -558,7 +558,7 @@ def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
     else:
         values = ask(diagonal(basis @ diag(correction) @ basis.H, offset))
     return as_original(
-        values if offset else 1 / sigma + values, diagonal(a, offset).result(frozenset())[1]
+        values if offset else 1 / sigma + values, diagonal(a, offset).output_spec(frozenset())[1]
     )
 
 
@@ -567,12 +567,12 @@ def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
     where=lambda a: _shifted_thin_parts(a) is not None,
     proof="Structax.PushThrough.shifted_root",
 )
-def sample_shifted_thin(a: Sum, key: Any, count: int | None):
+def sample_shifted_thin(a: Sum, key: Any, num_samples: int | None):
     """Apply the principal root to one ambient standard normal draw in O(nr)."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     basis, sigma, shifted = _shifted_thin_data(a, require_positive=True)
-    shape = (a.shape[0],) if count is None else (a.shape[0], count)
+    shape = (a.shape[0],) if num_samples is None else (a.shape[0], num_samples)
     vector = k.normal(key, shape=shape, dtype=working_precision(a))
     return _spectral_action(basis, k.sqrt(sigma), k.sqrt(shifted) - k.sqrt(sigma), vector)
 

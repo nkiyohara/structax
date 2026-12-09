@@ -9,13 +9,13 @@ from support.cases import representative_cases
 import structax as stx
 from structax import Arnoldi, eigenpairs, singular_triplets
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
-MATRIX_FREE = stx.Limits(form=0)
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 
 
 def compute(query, **options):
-    return stx.compute(query, rules=RULES, **options, return_result=True)
+    return stx.results(query, rules=RULES, **options)
 
 
 @pytest.fixture(params=("jax", "torch"))
@@ -135,7 +135,7 @@ def test_hermitian_ritz_vectors(backend, which, method):
     elif method == "lobpcg":
         method = stx.LOBPCG()
     else:
-        method = stx.LOBPCG(preconditioner=stx.Nystrom(3, key=key(4)))
+        method = stx.LOBPCG(preconditioner=stx.preconditioning.Nystrom(3, key=key(4)))
     a = stx.diag(array(spectrum), stx.positive_definite)
     query = eigenpairs(a, k=2, method=method, which=which, key=key(3))
     result = compute(query, limits=MATRIX_FREE)
@@ -205,7 +205,7 @@ def test_randomized_triplets_share_the_keyed_projection(backend, wide):
     )
     plan = stx.plan(outputs, rules=RULES, limits=MATRIX_FREE)
     assert sum(op.op == "svd" for op in plan._program.body) == 1
-    triplets, values = plan(outputs, return_result=True)
+    triplets, values = plan.results(outputs)
     u, s, v = map(np.asarray, triplets.unwrap())
     np.testing.assert_array_equal(s, values.unwrap())
     np.testing.assert_allclose(u.conj().T @ u, np.eye(3), atol=1e-13)
@@ -260,10 +260,10 @@ def test_eigenpairs_selects_the_query_end_with_the_same_arnoldi_method():
 @pytest.mark.parametrize("quantity", [stx.eigvals, stx.svdvals, eigenpairs, singular_triplets])
 def test_exact_full_spectra_accept_an_approximation_policy(quantity):
     a = stx.diag(jnp.arange(2.0, 6.0), stx.hermitian)
-    policy = quantity(a, method=stx.Approx())
+    policy = quantity(a, method=stx.Auto())
     plan = stx.plan(policy)
     assert plan.exact
-    actual, expected = plan(policy, return_result=True), compute(quantity(a))
+    actual, expected = plan.results(policy), compute(quantity(a))
     assert actual.ok and expected.ok
     for x, y in zip(jax.tree.leaves(actual.value), jax.tree.leaves(expected.value), strict=True):
         np.testing.assert_array_equal(x, y)
@@ -428,7 +428,7 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         query = eigenpairs(a, k=3, method=method, key=jax.random.key(0))
         plan = stx.plan(query, rules=RULES, limits=MATRIX_FREE)
         assert sum(step.op == "restarted_arnoldi" for step in plan._program.body) == 1
-        result = jax.jit(lambda q: plan(q, return_result=True))(query)
+        result = jax.jit(lambda q: plan.results(q))(query)
         values, vectors = result.unwrap()
         grid = np.arange(1, 4) * np.pi / (n + 1)
         expected = 2 + 2 * np.sqrt(lower * upper) * np.cos(grid)

@@ -68,10 +68,10 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
                 return result
 
             monkeypatch.setattr(jax.lax, "map", mapped)
-            solve, logdet = jax.jit(lambda *xs: plan(queries(*xs), return_result=True))(*arrays)
+            solve, logdet = jax.jit(lambda *xs: plan.results(queries(*xs)))(*arrays)
             assert factored_maps == [count]
         else:
-            solve, logdet = plan(queries(*arrays), return_result=True)
+            solve, logdet = plan.results(queries(*arrays))
 
     assert calls == [((2, n), 1)]
     (mapped_factor,) = (
@@ -134,7 +134,7 @@ def test_permutation_sign_is_signed_for_every_index_type(backend, dtype, order, 
         parity = kernels.permutation_sign(indices)
         assert canonical_dtype(parity) == np.dtype(np.int32)
         assert int(parity) == sign
-        answer = stx.compute(stx.slogdet(stx.permutation(indices)), return_result=True)
+        answer = stx.results(stx.slogdet(stx.permutation(indices)))
     assert answer.status == stx.Status.OK
     np.testing.assert_equal(tuple(map(float, answer.value)), (sign, 0.0))
 
@@ -146,7 +146,7 @@ def test_torch_adjoint_permutation_accepts_unsigned_indices(dtype):
     inverse = kernels.inverse_permutation(p)
     assert inverse.dtype == p.dtype
     vector = torch.arange(3, dtype=torch.float64)
-    answer = stx.compute(stx.apply(stx.permutation(p).H, vector), return_result=True)
+    answer = stx.results(stx.apply(stx.permutation(p).H, vector))
     assert answer.status == stx.Status.OK
     torch.testing.assert_close(answer.value, torch.tensor([2.0, 0.0, 1.0], dtype=vector.dtype))
 
@@ -160,9 +160,7 @@ def test_torch_shell_dtypes_are_indices_but_cannot_be_matrix_entries_or_vectors(
         stx.diag(indices)
     with pytest.raises(TypeError, match=message):
         stx.solve(stx.identity(2), indices)
-    answer = stx.compute(
-        stx.apply(stx.permutation(indices), torch.tensor([3.0, 5.0])), return_result=True
-    )
+    answer = stx.results(stx.apply(stx.permutation(indices), torch.tensor([3.0, 5.0])))
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([5.0, 3.0]))
 
@@ -175,7 +173,7 @@ def test_boolean_query_vector_needs_a_numeric_cast(backend):
     if backend == "torch":
         b = pytest.importorskip("torch").from_numpy(b)
     with pytest.raises(TypeError, match="cast.*integer or floating"):
-        stx.quad(stx.identity(2), b)
+        stx.quadratic_form(stx.identity(2), b)
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint16, np.int32])
@@ -280,9 +278,7 @@ def test_structured_torch_solves_keep_device_and_precision():
         ),
     )
     for operator, matrix in cases:
-        x, determinant = stx.compute(
-            (stx.solve(operator, b), stx.logdet(operator)), return_result=True
-        )
+        x, determinant = stx.results((stx.solve(operator, b), stx.logdet(operator)))
         assert x.ok and determinant.ok
         assert x.value.dtype == c.dtype and x.value.device == c.device
         torch.testing.assert_close(x.value, torch.linalg.solve(matrix, b))
@@ -600,7 +596,7 @@ def test_torch_seed_in_public_spectral_plans(method):
     a = torch.as_tensor(matrix)
     operator = stx.linear(lambda x, m: m @ x, a.shape, np.float64, stx.hermitian, inputs=(a,))
     query = stx.eigvals(operator, k=2, method=method, key=torch.tensor(73))
-    answer = stx.compute(query, return_result=True)
+    answer = stx.results(query)
     assert answer.ok and isinstance(answer.value, torch.Tensor)
     np.testing.assert_allclose(answer.value, np.linalg.eigvalsh(matrix)[-2:][::-1], rtol=1e-7)
 
@@ -858,16 +854,16 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         other = 0.8 * matrix + 0.7 * jnp.eye(3)
         inputs = [(matrix, jnp.diag(matrix), key(9)), (other, jnp.ones(3), key(26))]
         queries = [_nested_estimate(estimator, *args) for args in inputs]
-        limits = stx.Limits(form=0)
+        limits = stx.Limits(max_dense_entries=0)
         plan = stx.plan(queries[0], limits=limits)
         assert stx.plan(queries[1], limits=limits) is plan
         changed = _nested_estimate(estimator, *inputs[0], rtol=1e-6)
         assert stx.plan(changed, limits=limits) is not plan
         assert {id(x) for x in jax.tree.leaves(queries[0])} == {id(x) for x in inputs[0]}
 
-        single = jax.jit(lambda q: plan(q, return_result=True))(queries[0])
+        single = jax.jit(lambda q: plan.results(q))(queries[0])
         batch = jax.tree.map(lambda x, y: jnp.stack((x, y)), *queries)
-        answers = jax.jit(jax.vmap(lambda q: plan(q, return_result=True)))(batch)
+        answers = jax.jit(jax.vmap(lambda q: plan.results(q)))(batch)
         assert single.ok and jnp.all(answers.ok)
         samples = np.stack(
             [
@@ -897,7 +893,7 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     diagonal = matrix.detach().diagonal().clone()
     query = _nested_estimate(estimator, matrix, diagonal, key)
     rng_state = torch.get_rng_state()
-    answer = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     (gradient,) = torch.autograd.grad(answer.value, matrix)
     assert torch.equal(rng_state, torch.get_rng_state())
@@ -921,7 +917,7 @@ def test_slq_applies_a_promised_inverse_by_its_named_solve():
         inverse = stx.assume(stx.inv(a), stx.positive_definite)
         cg = stx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
         query = stx.logdet(inverse, method=stx.SLQ(4, steps=2, solve=cg), key=jax.random.key(15))
-        answer = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
+        answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
         np.testing.assert_allclose(answer.value, -np.log(10.0), rtol=1e-12)
 
@@ -979,11 +975,13 @@ for name in classes:
         diagonal = array(np.full(4, 3.0))
         u = array(np.full((4, 1), 0.1))
         rhs = array(np.arange(4, dtype=float))
-        recurrence = stx.semiseparable_triangular(diagonal, u, u)
+        recurrence = stx.state_space.semiseparable_triangular(diagonal, u, u)
         toeplitz = stx.toeplitz(array(np.array([3., .2, .1, .05])), stx.positive_definite)
-        rules = stx.rules.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
+        rules = stx.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
         queries = (stx.solve(recurrence, rhs), stx.solve(toeplitz, rhs))
-        plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0), check=False)
+        plan = stx.plan(
+            queries, rules=rules, limits=stx.Limits(max_dense_entries=0), verify_residuals=False
+        )
         programs[name] = instructions(plan._program.body)
 print(json.dumps({"tables": tables, "programs": programs}, sort_keys=True))
 """
@@ -1039,7 +1037,7 @@ def test_factored_pytree_axis_placeholders_and_aliases():
 
     matrix = jnp.eye(2)
     operator = stx.dense(matrix)
-    saved = stx.Factored(operator, operator, jnp.array(0))
+    saved = stx.operators.Factored(operator, operator, jnp.array(0))
     leaves, tree = jax.tree.flatten(saved)
     assert len(leaves) == 2
     zero = SymbolicZero.from_primal_value(matrix)

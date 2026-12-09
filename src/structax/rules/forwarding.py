@@ -27,7 +27,7 @@ def forward_query(query: Query, operator: Operator):
     schemas. Casting uses ordinary differentiable kernels and retains guards.
     """
     value = ask(replace(query, operator=operator), columns=True)
-    schema = query.result(properties_of(query.operator))
+    schema = query.output_spec(properties_of(query.operator))
     if isinstance(value, tuple):
         return tuple(as_original(v, part[1]) for v, part in zip(value, schema, strict=True))
     return as_original(value, schema[1])

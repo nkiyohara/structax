@@ -86,21 +86,23 @@ def plan_summary(plan) -> dict:
         }
 
     limits = {
-        f.name: getattr(plan.limits, f.name) for f in fields(plan.limits) if f.name != "target"
+        f.name: getattr(plan.limits, f.name) for f in fields(plan.limits) if f.name != "cost_model"
     }
-    if (target := plan.limits.target) is not None:
+    if (target := plan.limits.cost_model) is not None:
         if not is_dataclass(target):
             raise Unsupported(
                 f"To export plan metadata for cost model {target.name!r}, "
                 "use a frozen dataclass with fields for its reproducible settings"
             )
-        limits["target"] = _encode(target)
+        limits["cost_model"] = _encode(target)
     core = {
         "version": _VERSION,
         "library_version": _library_version(),
         "queries": _encode(plan.structure.tree),
         "limits": limits,
-        "check": plan.check if hasattr(plan, "check") else plan._assembled.graph.check,
+        "verify_residuals": plan.verify_residuals
+        if hasattr(plan, "verify_residuals")
+        else plan._assembled.graph.verify_residuals,
         "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
@@ -471,10 +473,16 @@ def load_plan(path, *, rules=None):
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 
 
-def plan_cache_key(structure, limits, check, rules):
+def plan_cache_key(structure, limits, verify_residuals, rules):
     """Stable key for the static query structure, backend, limits, checks and rules."""
     rules = _plan_rules(rules)
-    core = (_PLAN_VERSION, structure, limits, check, by_name(structure.backend).default_dtype)
+    core = (
+        _PLAN_VERSION,
+        structure,
+        limits,
+        verify_residuals,
+        by_name(structure.backend).default_dtype,
+    )
     return sha256((_json(_encode(core)) + _rules_fingerprint(rules)).encode("ascii")).hexdigest()
 
 

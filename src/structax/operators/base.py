@@ -103,7 +103,7 @@ class Operator(Structured):
     def dtype(self) -> DType:
         """The result type of the scalars the operator holds, `None` when it holds no scalars,
         as a permutation does, and the token `"complex"` when its scalars are complex at the
-        precision of what it meets, as the Fourier transform's are."""
+        precision of what it meets, as the DFT transform's are."""
         raise NotImplementedError
 
     def matvec(self, x: Array) -> Array:
@@ -238,7 +238,7 @@ class Operator(Structured):
     def __matmul__(self, other: "Operator | Array") -> "Operator | Apply":
         """The product with another operator, or, with an array b, the query `A b`, to be
         answered by `stx.compute`. `matvec` is the product computed right away."""
-        from .builders import product
+        from .builders import multi_dot
 
         if not isinstance(other, Operator):
             if not hasattr(other, "shape") or not hasattr(other, "dtype"):
@@ -247,7 +247,7 @@ class Operator(Structured):
             from ..queries import apply
 
             return apply(self, other)
-        return product(self, other)
+        return multi_dot((self, other))
 
     def __rmatmul__(self, other: Array) -> "Apply":
         """The lazy product of a row vector and this operator."""

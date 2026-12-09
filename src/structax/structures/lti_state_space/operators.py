@@ -159,11 +159,13 @@ def _full_causal_recurrence(op: LTIStateSpace) -> bool:
     return not op.truncated
 
 
-def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None) -> Operator:
+def lti_state_space(
+    transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None
+) -> Operator:
     """Build a length-L causal map with a zero initial state.
 
     The output vector c gives the finite state recurrence. The alternative
-    c_tilde gives the output vector in the resolvent sampled on the Fourier grid.
+    c_tilde gives the output vector in the resolvent sampled on the DFT grid.
     Both conventions use a bilinear output pairing. For all channel counts,
     s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].
     """
@@ -512,9 +514,7 @@ def _spectral_column(a, action):
         if not a.truncated:
             corrected, fallback = _correct_output(a, b, c, d, action)
     else:
-        raise Unsupported(
-            "the Fourier resolvent needs a diagonal or diagonal-plus-low-rank transition"
-        )
+        raise Unsupported("the DFT resolvent needs a diagonal or diagonal-plus-low-rank transition")
     roots = _roots(a.length, b, complex_dtype)
     spectrum, valid = _transfer(
         roots,
@@ -553,7 +553,7 @@ register_kinds()
 
 
 def _mimo_lti(transition, b, c, *, length, d):
-    from ..semiseparable import block_causal_ssm
+    from ..semiseparable import block_causal_state_space
 
     length = static_size(length, "length")
     if not isinstance(transition, Operator):
@@ -562,7 +562,7 @@ def _mimo_lti(transition, b, c, *, length, d):
     r = b.shape[0]
     if transition.shape != (r, r) or c.shape[1] != r:
         raise ValueError("transition, input and output state dimensions must match")
-    return block_causal_ssm(
+    return block_causal_state_space(
         transition,
         k.broadcast_to(b, shape=(length, *b.shape)),
         k.broadcast_to(c, shape=(length, *c.shape)),

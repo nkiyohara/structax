@@ -12,7 +12,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import kernels
+from structax import default_rules, kernels
 from structax.backends import canonical_dtype, register_kinds, use_backend
 from structax.ir import guard, require
 from structax.operators import Array, Inverse, Leaf, Sum, Zero, same
@@ -22,9 +22,9 @@ from structax.operators.capabilities import (
     stored_frobenius_parts,
 )
 from structax.queries import Apply
-from structax.rules import default_rules, protocols, reduction, shapes
+from structax.rules import protocols, reduction, shapes
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
 
 @pytest.fixture(params=["numpy", "jax", "torch"])
@@ -38,7 +38,7 @@ def array(request):
 
 
 def compute(query, *, form=0):
-    return stx.compute(query, rules=RULES, limits=stx.Limits(form=form), return_result=True)
+    return stx.results(query, rules=RULES, limits=stx.Limits(max_dense_entries=form))
 
 
 def test_sum_coalesces_nonadjacent_terms_and_cancellation(array):
@@ -90,12 +90,12 @@ def test_sum_dynamic_weights_torch():
 
 def test_positive_sum_weights_keep_promises(array):
     a = stx.diag(array(np.array([1.0, 2.0])), stx.positive_definite)
-    combined = stx.positive(array(2.0)) * a + stx.positive(array(3.0)) * a
+    combined = stx.positive_scalar(array(2.0)) * a + stx.positive_scalar(array(3.0)) * a
     assert len(combined.terms) == 1
-    assert isinstance(combined.weights[0], stx.PositiveScalar)
+    assert isinstance(combined.weights[0], stx.operators.PositiveScalar)
     np.testing.assert_allclose(compute(stx.diagonal(combined)).value, [5.0, 10.0])
-    regular = stx.positive(array(2.0)) * a - a
-    assert not isinstance(regular.weights[0], stx.PositiveScalar)
+    regular = stx.positive_scalar(array(2.0)) * a - a
+    assert not isinstance(regular.weights[0], stx.operators.PositiveScalar)
     np.testing.assert_allclose(compute(stx.diagonal(regular)).value, [1.0, 2.0])
 
 
@@ -118,7 +118,7 @@ def test_positive_sum_weights_keep_promises(array):
         "kron",
         "blocks",
         "stack",
-        "hadamard",
+        "multiply",
         "linear",
     ],
 )
@@ -138,7 +138,7 @@ def test_entries_match_independent_dense(array, kind, orientation):
     elif kind == "permutation":
         a, matrix = stx.permutation(array(np.array([2, 0, 1]))), np.eye(3)[[2, 0, 1]]
     elif kind == "selection":
-        a, matrix = stx.select(array(np.array([2, 0, 2])), 3), np.eye(3)[[2, 0, 2]]
+        a, matrix = stx.selection(array(np.array([2, 0, 2])), 3), np.eye(3)[[2, 0, 2]]
     elif kind == "banded":
         a = stx.banded((array(diagonal), array(np.array([4.0, 5.0]))), (0, -1))
         matrix = np.diag(diagonal) + np.diag([4.0, 5.0], -1)
@@ -164,8 +164,8 @@ def test_entries_match_independent_dense(array, kind, orientation):
         matrices = np.stack([matrix, matrix * 2])
         a = stx.direct_sum(stx.dense, array(matrices))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), matrix * 2]])
-    elif kind == "hadamard":
-        a, matrix = stx.hadamard(a, a), matrix * matrix
+    elif kind == "multiply":
+        a, matrix = stx.multiply(a, a), matrix * matrix
     elif kind == "linear":
         from structax import kernels as k
 
@@ -399,7 +399,7 @@ def test_entries_validate_both_coordinates_and_selection_promises(array):
                 compute(protocols.entries(a, array(np.array(rows)), array(np.array(cols)))).status
                 == stx.Status.VIOLATED
             )
-    malformed = stx.select(array(np.array([5, 0])), 2)
+    malformed = stx.selection(array(np.array([5, 0])), 2)
     assert (
         compute(protocols.entries(malformed, array(np.array([0])), array(np.array([0])))).status
         == stx.Status.VIOLATED
@@ -492,10 +492,10 @@ def test_custom_leaf_capability_supports_composite_solve():
         plan = stx.plan(
             query,
             rules=default_rules.extend(solve_custom_diagonal),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
         assert solve_custom_diagonal in plan.rules_used
-        result = plan(query, return_result=True)
+        result = plan.results(query)
         assert result.status == stx.Status.OK
         np.testing.assert_allclose(result.value, rhs / np.array([6.0, 6.0, 20.0]))
 
@@ -528,10 +528,11 @@ def test_default_rules_import_in_fresh_process(first):
     script = f"""
 import importlib
 importlib.import_module({first!r})
-from structax.rules import default_rules, core_rules
+from structax import default_rules
+from structax.rules import core_rules
 import structax as stx
 from structax.api import default_rules as api_rules
-assert default_rules is stx.rules.default_rules is api_rules
+assert default_rules is stx.default_rules is api_rules
 from structax import ir
 for name in ("ask", "require", "guard", "measure", "norm_witness", "verify_promise"):
     assert getattr(stx.rules, name) is getattr(ir, name)
@@ -572,7 +573,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
             operator = operator.T
         elif orientation == "adjoint":
             operator = operator.H
-        result = stx.compute(stx.diagonal(stx.inv(operator)), check=False, return_result=True)
+        result = stx.results(stx.diagonal(stx.inv(operator)), verify_residuals=False)
         assert result.status == stx.Status.UNRESOLVED
 
 
@@ -597,7 +598,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
                 "kron",
                 "blocks",
                 "stack",
-                "hadamard",
+                "multiply",
                 "linear",
             ],
         ),

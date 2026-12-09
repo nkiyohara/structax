@@ -19,7 +19,7 @@ A status is about the whole answer, or, with several right-hand sides, about eac
 column, when the method keeps the columns apart.
 
 Every inexact answer marked `OK` is finite. This output check remains active with
-`check=False`, which disables only the optional residual verification.
+`verify_residuals=False`, which disables only the optional residual verification.
 
 What `OK` never means is that Structax changed the problem to make it solvable.
 """
@@ -215,6 +215,7 @@ class Result(Structured, Generic[T]):
     value: T
     status: Array
     diagnostics: Diagnostics
+    _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
 
     def __repr__(self):
         parts = [f"value={_summary(self.value)}", f"status={_status_text(self.status)}"]
@@ -233,17 +234,17 @@ class Result(Structured, Generic[T]):
         ok = self.status == int(Status.OK)
         return ok if isinstance(ok, bool) else ok.all()
 
-    def unwrap(self, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> T:
+    def unwrap(self, *, mode: Literal["auto", "host", "checkify", "assert"] = "auto") -> T:
         """Return the value with a host, functional JAX, or backend assertion check.
 
         ``auto`` checks concrete statuses on the host and traced statuses through the
-        active backend's runtime check. ``raise`` requires concrete status. Transform
+        active backend's runtime check. ``host`` requires concrete status. Transform
         ``checkify`` with ``jax.experimental.checkify.checkify`` before compiling or
         exporting it. ``assert`` uses PyTorch assertions, NumPy assertions, or a JAX
         debug callback.
         """
-        if mode not in ("auto", "raise", "checkify", "assert"):
-            raise ValueError("unwrap mode must be 'auto', 'raise', 'checkify', or 'assert'")
+        if mode not in ("auto", "host", "checkify", "assert"):
+            raise ValueError("unwrap mode must be 'auto', 'host', 'checkify', or 'assert'")
         message = "Structax result failed"
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
@@ -278,7 +279,7 @@ class Result(Structured, Generic[T]):
                 )
                 return self.value
             raise RuntimeError(
-                "unwrap(mode='raise') requires a concrete status; use mode='checkify' "
+                "unwrap(mode='host') requires a concrete status; use mode='checkify' "
                 "with checkify.checkify, or mode='assert' inside a transformation"
             )
         shape = getattr(self.status, "shape", ())
@@ -290,10 +291,10 @@ class Result(Structured, Generic[T]):
         return self.value
 
 
-def status(tree):
-    """Worst status of all Results in a tree; an empty tree has status OK.
+def worst_status(tree, /):
+    """Worst status among all results in a tree. An empty tree has status OK.
 
-    Result values may themselves contain Results. Structured static fields and
+    Result values may themselves contain results. Structured static fields and
     ordinary array leaves are ignored. Reductions stay on the array's backend.
     """
     from array_api_compat import is_jax_array, is_torch_array
@@ -337,22 +338,60 @@ def status(tree):
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
 
-def ok(tree):
-    """Whether every Result in a tree is OK, as a bool or a traced backend scalar."""
-    code = status(tree)
-    answer = code == int(Status.OK)
-    return bool(answer) if _is_concrete(code) else answer
+def values(results, /, *, errors: Literal["nan", "raise"] = "nan"):
+    """Project a tree of checked results onto backend-native values."""
+    if errors == "raise":
+        return _map_results(results, lambda result: result.unwrap())
+    if errors != "nan":
+        raise ValueError('errors must be "nan" or "raise"')
+    return _map_results(results, _nan_value)
 
 
-def unwrap(tree, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto"):
-    """Check and unwrap every nested Result, preserving ordinary leaves and containers."""
-    if mode not in ("auto", "raise", "checkify", "assert"):
-        raise ValueError("unwrap mode must be 'auto', 'raise', 'checkify', or 'assert'")
-    return _map_results(tree, lambda result: result.unwrap(mode=mode))
+def _nan_value(result):
+    from array_api_compat import array_namespace, is_torch_array
+
+    status = result.status
+    if isinstance(status, (int, np.integer)) and status == 0:
+        return result.value
+
+    def project(value):
+        if isinstance(value, (tuple, list, Mapping)):
+            return map_container(value, lambda _, child: project(child))
+        if not hasattr(value, "dtype") and not isinstance(value, (float, int, complex)):
+            return value
+        kind = (
+            ("f" if value.dtype.is_floating_point or value.dtype.is_complex else "i")
+            if is_torch_array(value)
+            else _dtype(value).kind
+        )
+        if kind in "biu":
+            if is_torch_array(status):
+                import torch
+
+                if torch.compiler.is_compiling():
+                    result.unwrap(mode="assert")
+                    return value
+            result.unwrap()
+            return value
+        if result._masked or kind not in "fc":
+            return value
+        arrays = [v for v in (value, status) if hasattr(v, "shape")]
+        xp = array_namespace(*arrays) if arrays else np
+        ok = xp.asarray(status == 0, device=getattr(value, "device", None))
+        # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
+        if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
+            shape = tuple(value.shape)
+            if shape[: ok.ndim - 1] == tuple(ok.shape[:-1]) and shape[-1] == ok.shape[-1]:
+                ok = xp.reshape(ok, (*ok.shape[:-1], *(1,) * (len(shape) - ok.ndim), ok.shape[-1]))
+            else:
+                ok = xp.reshape(ok, (*ok.shape, *(1,) * (len(shape) - ok.ndim)))
+        return xp.where(ok, value, float("nan"))
+
+    return project(result.value)
 
 
-def values(tree):
-    """Extract values from a result tree without inspecting status or raising."""
+def _unchecked_values(tree):
+    """Extract values without consulting any status."""
     return _map_results(tree, lambda result: result.value)
 
 
@@ -368,6 +407,8 @@ def _map_results(tree, extract):
     def transform(node):
         if isinstance(node, Result):
             return visit(extract(node))
+        if getattr(type(node), "_result_tree_leaf", False):
+            return node
         if isinstance(node, Structured):
             result = node
             for field in fields(node):

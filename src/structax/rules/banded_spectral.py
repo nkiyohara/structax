@@ -15,7 +15,7 @@ from ..kernels.banded_spectral import (
 )
 from ..operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
 from ..properties import hermitian, positive_definite
-from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, working_precision
+from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
 from . import shapes
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .derivatives import eigvals_pullback, logdet_pullback
@@ -173,7 +173,7 @@ def hermitian_bands(a):
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     where=narrow,
     proof="Structax.BandedSpectral.banded_eigenvalues",
@@ -239,7 +239,7 @@ def secular_arrays(a):
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     where=lambda a: secular_parts(a) is not None,
     proof="Structax.BandedSpectral.secular_eigenvalues",
@@ -285,7 +285,7 @@ def spectral_projection(operator, basis):
 
 
 @derivative(
-    Eigvals,
+    Eigenvalues,
     specializes=eigvals_pullback,
     producers=(eigvals_hermitian_banded, eigvals_secular),
     proof="Structax.BandedSpectral.spectral_variation",
@@ -304,7 +304,7 @@ def compact_eigvals_pullback(query, value, cotangent):
 
 
 @tangent(
-    Eigvals,
+    Eigenvalues,
     specializes=eigvals_tangent,
     producers=(eigvals_hermitian_banded, eigvals_secular),
     proof="Structax.BandedSpectral.spectral_variation",

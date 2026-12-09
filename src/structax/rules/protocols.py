@@ -31,7 +31,7 @@ from ..operators import (
     Toeplitz,
     Triangular,
     Zero,
-    product,
+    multi_dot,
     same,
 )
 from ..operators.helpers import checked_index_data, weight_value
@@ -204,7 +204,7 @@ def entries_product(a: Product, rows: Array, cols: Array) -> Array:
     if not all(map(int, a.shape)):
         return guard(_zeros(a, rows), *statuses)
     cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
-    left, right = product(*a.factors[:cut]), product(*a.factors[cut:])
+    left, right = multi_dot(a.factors[:cut]), multi_dot(a.factors[cut:])
     rank = int(left.shape[1])
     value = _zeros(a, rows)
     # Each summand is a vector of requested entries; no ambient dense matrix.
@@ -374,10 +374,10 @@ def inertia_kronecker(a: Kronecker, atol: float) -> Array:
 
 def _congruence_parts(a):
     for width in range(1, (len(a.factors) + 1) // 2):
-        basis = product(*a.factors[:width])
-        right = product(*a.factors[-width:])
+        basis = multi_dot(a.factors[:width])
+        right = multi_dot(a.factors[-width:])
         if basis.shape[0] == basis.shape[1] and same(basis.H, right):
-            return basis, product(*a.factors[width:-width])
+            return basis, multi_dot(a.factors[width:-width])
     return None
 
 

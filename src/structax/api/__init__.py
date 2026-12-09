@@ -1,35 +1,48 @@
 """Public entry points and compiled execution plans."""
 
+from ..kernels.cost import Cost
+from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
-from ..result import Result
-from ._types import Queries, Results
-from .calibrate import calibrate_target
-from .entry import batch, compute, cost, default_rules, explain, plan, to_dense, unwrap
-from .factoring import FactorQueryFactory, QueryFactory, factor
+from ..result import worst_status
+from ..structure_suggestion import StructureSuggestion
+from ._types import QueryTree, ResultTree
+from .calibrate import calibrate_hardware as calibrate_hardware
+from .entry import (
+    ComputeFunction,
+)
+from .entry import batch as batch
+from .entry import compute as compute
+from .entry import cost as cost
+from .entry import default_rules as default_rules
+from .entry import explain as explain
+from .entry import plan as plan
+from .entry import results as results
+from .entry import to_dense as to_dense
+from .factoring import QueryFactory, SupportsFactorQuery
+from .factoring import factor as factor
 from .plans import Plan, clear_plan_caches
-from .recording import DuplicateFactorization, InspectionCall, InspectionReport, inspect
+from .recording import (
+    DuplicateFactorization,
+    PlanRecording,
+    RecordedCall,
+)
+from .recording import record_plans as record_plans
 
 __all__ = [
-    "Queries",
-    "Results",
-    "FactorQueryFactory",
-    "QueryFactory",
-    "Batch",
-    "Result",
     "Plan",
+    "ComputeFunction",
+    "Batch",
     "clear_plan_caches",
-    "InspectionCall",
-    "InspectionReport",
+    "QueryFactory",
+    "SupportsFactorQuery",
+    "QueryTree",
+    "ResultTree",
+    "Cost",
+    "CostModel",
+    "HardwareProfile",
+    "PlanRecording",
+    "RecordedCall",
     "DuplicateFactorization",
-    "batch",
-    "calibrate_target",
-    "compute",
-    "cost",
-    "default_rules",
-    "explain",
-    "factor",
-    "inspect",
-    "plan",
-    "to_dense",
-    "unwrap",
+    "StructureSuggestion",
+    "worst_status",
 ]

@@ -14,7 +14,7 @@ from .errors import Unsupported
 from .fields import array_leaves
 from .ir import ask, guard, measure, require
 from .ir.trace import current
-from .methods import ADI, Nystrom, shift_sequence_length, tolerance
+from .methods import ADI, Nystrom, PivotedCholesky, shift_sequence_length, tolerance
 from .operators import (
     Array,
     Banded,
@@ -51,16 +51,19 @@ from .rules.core import Pullback, derivative, infer, reduction
 from .rules.derivatives import apply_pullback
 from .rules.schur import schur_axes
 from .rules.structured import circulant_column
+from .structures.toeplitz.algorithms import bccb_preconditioner
 
 __all__ = [
-    "ADI",
-    "adaptive_nystrom",
-    "block_schur_preconditioner",
     "block_jacobi_preconditioner",
-    "kronecker_nearest_preconditioner",
-    "ic0_preconditioner",
+    "block_schur_preconditioner",
     "chan_preconditioner",
     "strang_preconditioner",
+    "bccb_preconditioner",
+    "kronecker_nearest_preconditioner",
+    "incomplete_cholesky_preconditioner",
+    "adaptive_nystrom_preconditioner",
+    "Nystrom",
+    "PivotedCholesky",
 ]
 
 
@@ -210,7 +213,7 @@ def _projected_eigh(gram):
     return eigenvalues, vectors, scale, roundoff, valid, finite
 
 
-def adaptive_nystrom(
+def adaptive_nystrom_preconditioner(
     a: Operator, *, max_rank, key, rtol=1e-2, block_size=8, shift=None
 ) -> Operator:
     """Build an SPD inverse preconditioner from a bounded Nyström sketch.
@@ -224,11 +227,15 @@ def adaptive_nystrom(
     """
     settings = Nystrom(max_rank, key=key, shift=shift)
     if not _positive_integer(block_size) or not _nonnegative(rtol):
-        raise ValueError("adaptive_nystrom needs positive block_size and finite nonnegative rtol")
+        raise ValueError(
+            "adaptive_nystrom_preconditioner needs positive block_size and finite nonnegative rtol"
+        )
     n, m = map(int, a.shape)
     rank = int(settings.rank)
     if n != m or rank >= n:
-        raise ValueError("adaptive_nystrom needs max_rank smaller than the square operator's order")
+        raise ValueError(
+            "adaptive_nystrom_preconditioner requires max_rank below the operator order"
+        )
     builder = _builder()
     if builder is None:
         from .rules import default_rules
@@ -237,7 +244,9 @@ def adaptive_nystrom(
     else:
         properties = builder.properties(a)
     if positive_semidefinite not in properties:
-        raise Unsupported("adaptive_nystrom needs a positive semidefinite coefficient")
+        raise Unsupported(
+            "adaptive_nystrom_preconditioner needs a positive semidefinite coefficient"
+        )
 
     sizes = tuple(min(block_size, rank - i) for i in range(0, rank, block_size))
     keys = kernels.split_key(settings.key, count=len(sizes))
@@ -619,7 +628,7 @@ def kronecker_nearest_preconditioner(a: Operator) -> Operator:
     return kron(dense(x, *properties), dense(y, *properties))
 
 
-def ic0_preconditioner(a: Operator) -> Operator:
+def incomplete_cholesky_preconditioner(a: Operator) -> Operator:
     """Return L Lᴴ with zero-fill incomplete Cholesky in the input lower pattern.
 
     Nonpositive or nonfinite pivots are guarded UNRESOLVED; no unrequested

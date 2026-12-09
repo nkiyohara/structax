@@ -10,8 +10,8 @@ from ...backends import canonical_dtype
 from ...ir import guard, require
 from ...operators import (
     Toeplitz,
+    dft,
     diag,
-    fourier,
 )
 from ...properties import implied, positive_definite
 from .operators import _CONJUGATED, _TRANSPOSED, CauchyLike, GKOFactor, _dtype
@@ -59,7 +59,7 @@ def toeplitz_to_cauchy_like(a: Toeplitz) -> CauchyLike:
 
 
 def _heinig_product(a, middle, phase):
-    transform = fourier(a.n)
+    transform = dft(a.n)
     return transform.H @ middle @ transform @ diag(phase)
 
 

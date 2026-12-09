@@ -15,12 +15,12 @@ from structax.algebra.topology import permutation_sign
 from structax.operators import Factored, same
 from structax.rules.core import infer
 
-LIMITS = stx.Limits(form=0, column_loops=0)
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
 
 
 def checked(query, expected, *, limits=LIMITS):
     plan = stx.plan(query, limits=limits)
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert np.all(to_host_array(answer.ok)), plan.explain()
     np.testing.assert_allclose(to_host_array(answer.value), expected, atol=2e-11, rtol=2e-11)
     return plan
@@ -49,7 +49,7 @@ def test_axis_permutation_actions_and_determinants(float64_backend, shape, axes)
     n = prod(shape)
     expected = permutation_matrix(shape, axes)
     assert isinstance(op, stx.TensorNetwork) and not op.nodes
-    assert {stx.unitary, stx.invertible} <= infer(op, stx.rules.default_rules)
+    assert {stx.unitary, stx.invertible} <= infer(op, stx.default_rules)
     inverse_axes = tuple(axes.index(i) for i in range(len(axes)))
     assert same(op.H, stx.axis_permutation(tuple(shape[i] for i in axes), inverse_axes))
     assert same(op.H.H, op) and same(stx.inv(op), op.H)
@@ -60,7 +60,7 @@ def test_axis_permutation_actions_and_determinants(float64_backend, shape, axes)
             plan = checked(oriented @ xp(rhs), matrix @ rhs)
             assert plan._extracted.peak_formation == 0
             checked(stx.solve(oriented, xp(rhs)), matrix.T @ rhs)
-        signed = stx.compute(stx.slogdet(oriented), limits=LIMITS, return_result=True)
+        signed = stx.results(stx.slogdet(oriented), limits=LIMITS)
         assert signed.ok
         np.testing.assert_array_equal(
             [to_host_array(x) for x in signed.value], np.linalg.slogdet(matrix)
@@ -139,7 +139,7 @@ def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral,
     if failed:
         values[0] = -1
     if spectral:
-        u = stx.kron(stx.sine(3), stx.sine(2))
+        u = stx.kron(stx.dst(3), stx.dst(2))
         c = u @ stx.diag(xp(values), stx.positive_definite) @ u.H
         basis = to_host_array(u.matvec(xp(np.eye(6))))
         reference = basis @ np.diag(values) @ basis.T
@@ -147,12 +147,12 @@ def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral,
         if failed:
             c = stx.kron(stx.diag(xp([-2.0, 3.0, 4.0]), stx.positive_definite), right)
         reference = np.diag(np.kron([-2.0 if failed else 2.0, 3.0, 4.0], [1.5, 2.5]))
-    f = stx.factor(c, serve=(stx.solve, stx.logdet))
+    f = stx.factor(c, for_queries=(stx.solve, stx.logdet))
     assert bool(to_host_array(f.ok)) is not failed
     kss = stx.diag(xp(np.linspace(30, 40, 20)))
     query = stx.diagonal(kss - cross @ stx.inv(f) @ cross.H)
     plan = stx.plan(query, limits=LIMITS)
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     if failed:
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(to_host_array(answer.value)).all()
@@ -164,7 +164,7 @@ def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral,
         assert answer.ok
         # A previously failed factor remains failed even if its held numeric arrays are valid.
         bad = replace(f, status=xp(np.int32(stx.Status.VIOLATED)))
-        result = plan(stx.diagonal(kss - cross @ stx.inv(bad) @ cross.H), return_result=True)
+        result = plan.results(stx.diagonal(kss - cross @ stx.inv(bad) @ cross.H))
         assert result.status == stx.Status.VIOLATED and np.isnan(to_host_array(result.value)).all()
 
 
@@ -172,7 +172,7 @@ def test_arrayless_factored_sandwich_retains_failure(float64_backend):
     xp = float64_backend.array
     f = Factored(stx.identity(3), stx.identity(3), xp(np.int32(stx.Status.VIOLATED)))
     a = stx.dense(xp(np.arange(6.0).reshape(2, 3)))
-    result = stx.compute(stx.diagonal(a @ stx.inv(f) @ a.H), limits=LIMITS, return_result=True)
+    result = stx.results(stx.diagonal(a @ stx.inv(f) @ a.H), limits=LIMITS)
     assert result.status == stx.Status.VIOLATED and np.isnan(to_host_array(result.value)).all()
 
 
@@ -196,7 +196,7 @@ def test_selection_slices_apply_entries_and_matrix(float64_backend, kind, sides)
     xp = float64_backend.array
     a, matrix = selected_source(kind, xp)
     rows, cols = np.array([7, 1, 10]), np.array([5, 0, 8, 2])
-    r, c = stx.select(xp(rows), 12, distinct=True), stx.select(xp(cols), 12, distinct=True)
+    r, c = stx.selection(xp(rows), 12, distinct=True), stx.selection(xp(cols), 12, distinct=True)
     if sides == "principal":
         c, cols = r, rows
     op, ref = a, matrix
@@ -208,7 +208,11 @@ def test_selection_slices_apply_entries_and_matrix(float64_backend, kind, sides)
     checked(op @ xp(rhs), ref @ rhs)
     ii, jj = np.array([0, 1, 0]), np.array([1, 0, 1])
     checked(stx.entries(op, xp(ii), xp(jj)), ref[ii, jj])
-    checked(stx.matrix(op), ref, limits=stx.Limits(form=ref.size, column_loops=0))
+    checked(
+        stx.dense_entries(op),
+        ref,
+        limits=stx.Limits(max_dense_entries=ref.size, max_column_loops=0),
+    )
     if ref.shape[0] == ref.shape[1]:
         checked(stx.diagonal(op), np.diag(ref))
 
@@ -219,10 +223,10 @@ def test_selection_slices_apply_entries_and_matrix(float64_backend, kind, sides)
 def test_selection_invalid_status_is_preserved(float64_backend, kind, indices, distinct, side):
     xp = float64_backend.array
     a, _ = selected_source(kind, xp)
-    r = stx.select(xp(indices), 12, distinct=distinct)
+    r = stx.selection(xp(indices), 12, distinct=distinct)
     op = r @ a if side == "left" else a @ r.H if side == "right" else r @ a @ r.H
     for query in (op @ xp(np.ones(op.shape[1])), stx.entries(op, xp([0]), xp([0]))):
-        result = stx.compute(query, limits=LIMITS, return_result=True)
+        result = stx.results(query, limits=LIMITS)
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(to_host_array(result.value)).all()
 
@@ -231,7 +235,7 @@ def test_dense_selection_cost_scales_with_selected_dimensions():
     with stx.use_backend("numpy"):
         n, k = 128, 3
         a = stx.dense(np.ones((n, n)))
-        r = stx.select(np.arange(k), n)
+        r = stx.selection(np.arange(k), n)
         full = stx.plan(a @ np.ones(n), limits=LIMITS)
         for op in (r @ a, a @ r.H, r @ a @ r.H):
             p = stx.plan(op @ np.ones(op.shape[1]), limits=LIMITS)
@@ -245,7 +249,7 @@ def test_selection_jax_and_torch_gradients():
     indices = np.array([3, 1])
     matrix = np.arange(20.0).reshape(5, 4)
     with stx.use_backend("jax"):
-        r = stx.select(jnp.asarray(indices), 5)
+        r = stx.selection(jnp.asarray(indices), 5)
 
         def loss(a):
             return stx.compute((r @ stx.dense(a)) @ jnp.ones(4), limits=LIMITS).sum()
@@ -255,7 +259,7 @@ def test_selection_jax_and_torch_gradients():
         np.testing.assert_array_equal(jax.jit(jax.grad(loss))(jnp.asarray(matrix)), expected)
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
-        r = stx.select(torch.tensor(indices), 5)
+        r = stx.selection(torch.tensor(indices), 5)
         a = torch.tensor(matrix, requires_grad=True)
         value = stx.compute((r @ stx.dense(a)) @ torch.ones(4, dtype=a.dtype), limits=LIMITS)
         (gradient,) = torch.autograd.grad(value.sum(), a)
@@ -266,7 +270,7 @@ def test_kronecker_selection_cost_uses_only_selected_rows_and_columns():
     with stx.use_backend("numpy"):
         n, k = 64, 3
         a = stx.kron(stx.dense(np.ones((n, n))), stx.dense(np.ones((n, n))))
-        r = stx.select(np.arange(k), n * n)
+        r = stx.selection(np.arange(k), n * n)
         full = stx.plan(a @ np.ones(n * n), limits=LIMITS)
         for op in (r @ a, a @ r.H):
             p = stx.plan(op @ np.ones(op.shape[1]), limits=LIMITS)
@@ -278,10 +282,10 @@ def test_kronecker_selection_cost_uses_only_selected_rows_and_columns():
 def test_empty_selection_entries_remain_guarded(float64_backend, kind):
     xp = float64_backend.array
     source, _ = selected_source(kind, xp)
-    r = stx.select(xp(np.array([], dtype=int)), 12)
+    r = stx.selection(xp(np.array([], dtype=int)), 12)
     checked((r @ source) @ xp(np.ones(12)), np.empty(0))
     query = stx.entries(r @ source, xp([0]), xp([0]))
-    answer = stx.compute(query, limits=LIMITS, return_result=True)
+    answer = stx.results(query, limits=LIMITS)
     assert answer.status == stx.Status.VIOLATED and np.isnan(to_host_array(answer.value)).all()
 
 
@@ -291,10 +295,10 @@ def test_complex_factored_spectral_sandwich(float64_backend):
     a = rng.normal(size=(4, 3)) + 1j * rng.normal(size=(4, 3))
     b = rng.normal(size=(3, 2)) - 1j * rng.normal(size=(3, 2))
     cross = stx.kron(stx.dense(xp(a)), stx.dense(xp(b)))
-    u = stx.kron(stx.fourier(3), stx.fourier(2))
+    u = stx.kron(stx.dft(3), stx.dft(2))
     values = np.arange(1.0, 7.0)
     c = u @ stx.diag(xp(values), stx.positive_definite) @ u.H
-    f = stx.factor(c, serve=(stx.solve, stx.logdet))
+    f = stx.factor(c, for_queries=(stx.solve, stx.logdet))
     basis = to_host_array(u.matvec(xp(np.eye(6))))
     matrix = basis @ np.diag(values) @ basis.conj().T
     x = np.kron(a, b)
@@ -306,7 +310,7 @@ def test_axis_wiring_composes_with_structured_maps(float64_backend):
     convert = float64_backend.array
     p = stx.axis_permutation((2, 3), (1, 0))
     perm = permutation_matrix((2, 3), (1, 0))
-    f = stx.fourier(3)
+    f = stx.dft(3)
     fft = np.fft.fft(np.eye(3), axis=0, norm="ortho")
     d = np.diag([1.0, 3.0])
     k = stx.kron(stx.dense(convert(d)), f)

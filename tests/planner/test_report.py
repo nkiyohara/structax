@@ -50,7 +50,7 @@ def test_planning_error_names_operands_in_the_message_and_task():
     b = np.ones(4)
     query = stx.solve(a, b)
     with pytest.raises(stx.PlanningError) as failed:
-        stx.plan(query, names=[(a, "P"), (b, "b")], limits=stx.Limits(form=0))
+        stx.plan(query, names=[(a, "P"), (b, "b")], limits=stx.Limits(max_dense_entries=0))
     error = failed.value
     assert (error.query, error.where) == ("solve(P, b)", "P")
     assert "stx.solve(P, b, method=stx.GMRES())" in error.options
@@ -76,9 +76,7 @@ def test_selected_inverse_entries_label():
 
 
 def test_a_concrete_scalar_jax_status_has_a_readable_name():
-    result = jax.jit(lambda x: stx.compute(stx.trace(stx.dense(x)), return_result=True))(
-        jax.numpy.eye(2)
-    )
+    result = jax.jit(lambda x: stx.results(stx.trace(stx.dense(x))))(jax.numpy.eye(2))
     assert isinstance(result.status, jax.Array)
     assert result.status_name == "OK"
     assert "status=OK" in repr(result)
@@ -98,7 +96,7 @@ def test_failure_identifies_the_missing_promise_on_the_original_factor():
     query = stx.apply(left @ right, np.ones(3))
     rules = Rules((closure.apply_product, hermitian_apply, declined_iteration))
     with pytest.raises(stx.PlanningError) as failure:
-        stx.plan(query, rules=rules, check=False)
+        stx.plan(query, rules=rules, verify_residuals=False)
     error = failure.value
     assert error.query == "apply(K, y)"
     assert error.where == "K.factors[1]"
@@ -120,10 +118,10 @@ def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
     rules = Rules((closure.apply_leaf,))
     plan = stx.plan(queries, rules=rules)
     assert set(report.locations(plan._graph)) == {"K[0]", "K[1]"}
-    named = plan.cost(paths={"K[0]": "m", "K[1]": "n"})
+    named = stx.cost(queries, names={left: "m", right: "n"}, rules=rules)
     for names in ({left: "m", right: "n"}, [(left, "m"), (right, "n")]):
         assert str(stx.cost(queries, names=names, rules=rules)) == str(named)
-        with pytest.raises(TypeError, match=r"by path.*stx\.cost\(queries, names="):
+        with pytest.raises(TypeError, match="paths"):
             plan.cost(paths=names)
     with pytest.raises(ValueError, match="not part of these queries"):
         stx.cost(queries, names={stx.dense(np.eye(3)): "m"}, rules=rules)
@@ -156,7 +154,7 @@ def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
     operator = stx.linear(lambda x: 2 * x, (4, 4), np.float64)
     query = stx.trace(stx.inv(operator), method=stx.HutchPP(12), key=jax.random.key(3))
     with pytest.raises(stx.PlanningError) as missing:
-        stx.plan(query, limits=stx.Limits(form=0))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert any(
         option in missing.value.options
         for option in (
@@ -166,7 +164,7 @@ def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
     )
     assert not any("solve=stx.CG" in text for text in missing.value.options)
     with pytest.raises(stx.PlanningError) as over_limit:
-        stx.plan(query, limits=stx.Limits(form=0, flops=1))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_flops=1))
     assert not any("solve=" in text for text in over_limit.value.options)
 
 
@@ -198,16 +196,16 @@ def test_slq_solve_remedy_needs_a_plan_for_the_derivative_itself(mode):
         a, method=stx.SLQ(probes=5, steps=2, derivative="logdet"), key=jax.random.key(3)
     )
     option = "method=stx.SLQ(probes=5, steps=2, solve=stx.CG(), derivative='logdet')"
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
     primal_flops = int(stx.plan(query, limits=limits)._program.work.flops)
     for rules, budget, viable in (
-        (stx.rules.default_rules, limits, True),
+        (stx.default_rules, limits, True),
         (
-            stx.rules.default_rules.without("conjugate_gradients", "generalized_minimal_residual"),
+            stx.default_rules.without("conjugate_gradients", "generalized_minimal_residual"),
             limits,
             False,
         ),
-        (stx.rules.default_rules, stx.Limits(form=0, flops=primal_flops), False),
+        (stx.default_rules, stx.Limits(max_dense_entries=0, max_flops=primal_flops), False),
     ):
         plan = stx.plan(query, rules=rules, limits=budget)
         with pytest.raises(stx.Unsupported) as failed:
@@ -227,14 +225,18 @@ def test_raising_a_formation_limit_is_only_offered_if_it_supplies_the_answer():
     rules = Rules((stored_trace, factorizations.form_matrix, closure.apply_leaf))
     with pytest.raises(stx.PlanningError) as failure:
         stx.plan(query, rules=rules)
-    assert failure.value.options == ("limits=stx.Limits(form=16)",)
+    assert failure.value.options == ("limits=stx.Limits(max_dense_entries=16)",)
     with pytest.raises(stx.PlanningError) as missing_action:
         stx.plan(query, rules=rules.without("apply_leaf"))
     assert missing_action.value.options == ()
 
     with pytest.raises(stx.PlanningError) as joint:
-        stx.plan((stx.trace(stx.diag(np.ones(2))), query), rules=rules, limits=stx.Limits(form=0))
-    assert joint.value.options == ("limits=stx.Limits(form=16)",)
+        stx.plan(
+            (stx.trace(stx.diag(np.ones(2))), query),
+            rules=rules,
+            limits=stx.Limits(max_dense_entries=0),
+        )
+    assert joint.value.options == ("limits=stx.Limits(max_dense_entries=16)",)
     assert any("needs 4 entries" in reason for reason in joint.value.missing)
 
 
@@ -286,7 +288,7 @@ def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_li
         "stx.solve(K, y, method=stx.BiCGSTAB())",
         "stx.solve(K, y, method=stx.FlexibleGMRES())",
         "stx.solve(K, y, method=stx.BlockGMRES())",
-        "limits=stx.Limits(form=36)",
+        "limits=stx.Limits(max_dense_entries=36)",
     }
 
 
@@ -338,7 +340,7 @@ def test_a_stack_names_its_block_size_and_reports_promises_on_the_sliced_operato
     assert ("K.operand", stx.hermitian) in plan.relied_on
     assert "cholesky  (K.operand)" in plan.explain()
     assert "solve_triangular  (the root of K.operand)" in plan.explain()
-    named = plan.cost(paths={"K.operand": "m"})
+    named = plan._cost(paths={"K.operand": "m"})
     assert named.sizes == {"m": 3}
     assert "m^3" in str(named.queries["solve(K, y)"].flops)
 
@@ -390,7 +392,7 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     assert "preconditioner: Kronecker (leading_terms)" in tree
     assert "cholesky  (K.terms[0].factors[0])" in tree
 
-    saved = stx.factor(m, serve=(stx.solve,))
+    saved = stx.factor(m, for_queries=(stx.solve,))
     (program,) = factor_programs
     cost = plan.cost()
     assert cost.factor.flops.value == program.work.flops.value
@@ -411,8 +413,8 @@ def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_
     rhs = np.ones(32)
     cg = stx.plan(stx.solve(a, rhs, method=stx.CG()))
     approximation = chan(a)
-    stx.factor(approximation, serve=(stx.solve,))
-    stx.factor(stx.assume(approximation, stx.positive_definite), serve=(stx.solve,))
+    stx.factor(approximation, for_queries=(stx.solve,))
+    stx.factor(stx.assume(approximation, stx.positive_definite), for_queries=(stx.solve,))
     plain, verified = factor_programs
     symbolic = Value(column.shape, column.dtype)
     with Builder((symbolic,)) as b:
@@ -440,7 +442,7 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     idx = np.array([0])
     leaf = stx.sparse(np.ones(1), idx, idx, (2, 2), stx.positive_semidefinite)
     matrix = leaf + stx.identity(2)
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
 
     def plan(a):
         return stx.plan(stx.solve(a, np.ones(2), method=stx.CG()), limits=limits)
@@ -460,7 +462,7 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     matrix = stx.assume(matrix, stx.hermitian)
     checked = stx.plan(
         (stx.solve(matrix, np.ones(2), method=stx.CG()), stx.logdet(matrix)),
-        limits=stx.Limits(form=4),
+        limits=stx.Limits(max_dense_entries=4),
     )
     # Structural ordering selects the identity term as the preconditioner.
     assert checked.verified == (("K", stx.positive_definite),)
@@ -476,7 +478,7 @@ def test_an_existential_fact_names_the_first_witness_in_either_term_order():
     c = stx.dense(3 * np.eye(2), psd, pd)
     for terms, first in (((a, b, c), 1), ((c, a, b), 0)):
         query = stx.solve(sum(terms[1:], terms[0]), np.ones(2), method=stx.CG(preconditioner=None))
-        plan = stx.plan(query, limits=stx.Limits(form=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert {path for path, prop in plan.relied_on if prop == pd} == {f"K.terms[{first}]"}
         assert {path for path, prop in plan.relied_on if prop == psd} == {
             f"K.terms[{i}]" for i in range(3)
@@ -488,7 +490,7 @@ def test_a_gram_with_an_array_weight_needs_no_user_promise():
     column = np.ones((2, 1))
     x = stx.dense(column) * np.array(1.5) + stx.dense(2 * column)
     query = stx.solve(x @ x.T + stx.identity(2), np.ones(2), method=stx.CG(preconditioner=None))
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == ()
     assert "relied on" not in plan.explain()
 
@@ -497,5 +499,5 @@ def test_a_stack_fact_traces_the_promise_to_its_block_template():
     matrices = np.stack((2 * np.eye(2), 3 * np.eye(2)))
     stack = stx.direct_sum(lambda a: stx.dense(a, stx.positive_definite), matrices)
     query = stx.solve(stack + stx.identity(4), np.ones(4), method=stx.CG(preconditioner=None))
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == (("K.terms[0].operand", stx.positive_definite),)

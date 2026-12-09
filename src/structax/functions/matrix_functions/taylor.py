@@ -26,7 +26,7 @@ class PhiAction(Query):
     order: int = static()
     vector_rhs: bool = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         n = self.operator.shape[0]
         shape = (n,) if self.vector_rhs else (n, self.right_sides.shape[-1])
         return shape, working_precision(self.operator, self.right_sides)

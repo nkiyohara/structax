@@ -1,8 +1,8 @@
 """Build, plan and execute query trees."""
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
-from functools import partial, update_wrapper
+from dataclasses import dataclass, replace
+from functools import partial
 from math import prod
 from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
@@ -10,6 +10,7 @@ from typing import Any, Generic, Literal, ParamSpec, overload
 from ..algebra import TensorNetwork
 from ..backends import by_name, storage_backend
 from ..errors import PlanningError
+from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
@@ -21,14 +22,13 @@ from ..planner.structure import (
     batch_queries,
     separate_inputs,
 )
-from ..queries import Query, matrix
-from ..result import Result
-from ..result import unwrap as unwrap_results
+from ..queries import Query, dense_entries
+from ..result import Result, values
 from ..rules import Rules
 from ..serialization.plans import load_or_save_plan, plan_cache_key
 from ._batch_cost import _batch_cost
-from ._types import _K, _Q, Results, _QueryRoot, _Tree
-from .calibrate import calibrate_target
+from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
+from .calibrate import calibrate_hardware
 from .network_plan import (
     _compile_network_plan,
     _NetworkPlan,
@@ -40,7 +40,7 @@ from .plans import Plan, _compile_rule_plan, _named_paths
 from .registry import default_rules
 
 
-def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
+def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
     """Independent queries over broadcastable leading shapes of parameter and RHS arrays.
 
     ``function`` builds a query tree from shape-only input slices, once per call.
@@ -64,225 +64,274 @@ def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) ->
 _P = ParamSpec("_P")
 
 
-class ComputedFunction(Generic[_P]):
-    """A query builder with cached execution and plan inspection."""
+@dataclass(frozen=True, eq=False, init=False)
+class ComputeFunction(Generic[_P]):
+    """A query builder with a reusable execution policy."""
 
-    def __init__(
-        self,
-        function: Callable[_P, Any],
-        rules: Rules,
-        limits: Limits,
-        check: bool,
-        return_result: bool,
-    ):
-        update_wrapper(self, function, updated=())
-        self.queries = function
-        self._options: dict[str, Any] = dict(rules=rules, limits=limits, check=check)
-        self._return_result = return_result
+    build_queries: Callable[_P, Any]
+    errors: Literal["nan", "raise"]
+    verify_residuals: bool
+    rules: Rules
+    limits: Limits
+
+    def __init__(self, function, *, errors, verify_residuals, rules, limits):
+        for name, value in (
+            ("build_queries", function),
+            ("errors", errors),
+            ("verify_residuals", verify_residuals),
+            ("rules", rules),
+            ("limits", limits),
+        ):
+            object.__setattr__(self, name, value)
+        for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
+            if hasattr(function, name):
+                object.__setattr__(self, name, getattr(function, name))
+        object.__setattr__(self, "__wrapped__", function)
 
     def __get__(self, instance, owner=None):
         if instance is None:
             return self
         return type(self)(
-            self.queries.__get__(instance, owner),
-            return_result=self._return_result,
-            **self._options,
+            self.build_queries.__get__(instance, owner),
+            errors=self.errors,
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
         )
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        queries = self.queries(*args, **kwargs)
-        return _execute(queries, return_result=self._return_result, **self._options)
+        return values(self.results(*args, **kwargs), errors=self.errors)
 
-    def result(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Results:
-        """Execute and return the results with their status and diagnostics."""
-        queries = self.queries(*args, **kwargs)
-        return _execute(queries, return_result=True, **self._options)
+    def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
+        return results(
+            self.build_queries(*args, **kwargs),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
-        return plan(self.queries(*args, **kwargs), **self._options)
+        return plan(
+            self.build_queries(*args, **kwargs),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
     def explain(self, /, *args: _P.args, **kwargs: _P.kwargs) -> str:
-        return explain(self.queries(*args, **kwargs), **self._options)
+        return explain(
+            self.build_queries(*args, **kwargs),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
     def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
-        return cost(self.queries(*args, **kwargs), **self._options)
+        return cost(
+            self.build_queries(*args, **kwargs),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
-
-@overload
-def compute(
-    queries: Query | TensorNetwork,
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> Result[Any]: ...
-
-
-@overload
-def compute(
-    queries: tuple[Query, Query],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> tuple[Result[Any], Result[Any]]: ...
-
-
-@overload
-def compute(
-    queries: tuple[Query, Query, Query],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
-
-
-@overload
-def compute(
-    queries: tuple[Query, Query, Query, Query],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
-
-
-@overload
-def compute(
-    queries: tuple[Query, ...],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> tuple[Result[Any], ...]: ...
-
-
-@overload
-def compute(
-    queries: list[_Q],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> list[Result[Any]]: ...
-
-
-@overload
-def compute(
-    queries: Mapping[_K, Query],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> dict[_K, Result[Any]]: ...
+    def diagram(
+        self,
+        /,
+        *args,
+        format: Literal["mermaid", "dot"] = "mermaid",
+        checks: Literal["fold", "show"] = "fold",
+        derivative: Literal["reverse", "forward"] | None = None,
+        input_names: Sequence[str] | None = None,
+        output_names: Sequence[str] | None = None,
+        **kwargs,
+    ) -> Diagram:
+        return self.plan(*args, **kwargs).diagram(
+            format=format,
+            checks=checks,
+            derivative=derivative,
+            input_names=input_names,
+            output_names=output_names,
+        )
 
 
 @overload
 def compute(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
-    return_result: Literal[True],
-) -> Results: ...
-
-
-@overload
-def compute(
-    queries: _QueryRoot[_Tree],
-    *,
-    rules: Rules = ...,
-    limits: Limits = ...,
-    check: bool = ...,
-    return_result: bool = ...,
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
 ) -> Any: ...
 
 
 @overload
 def compute(
     queries: Callable[_P, _QueryRoot],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
-    return_result: bool = ...,
-) -> ComputedFunction[_P]: ...
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
+) -> ComputeFunction[_P]: ...
 
 
 @overload
 def compute(
-    *, rules: Rules = ..., limits: Limits = ..., check: bool = ..., return_result: bool = ...
-) -> Callable[[Callable[_P, _QueryRoot]], ComputedFunction[_P]]: ...
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
+) -> Callable[[Callable[_P, _QueryRoot]], ComputeFunction[_P]]: ...
 
 
 def compute(
     queries=...,
+    /,
     *,
+    errors: Literal["nan", "raise"] = "nan",
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
-    return_result: bool = False,
-) -> Any:
-    """Execute a query tree or decorate a function that builds one.
-
-    Return backend-native values by default. Inexact failed answers contain NaN
-    in eager and compiled execution. Failed exact integer and Boolean values
-    raise NumericalError in eager mode and use the backend status assertion
-    under transformations. Pass `return_result=True` to keep each
-    answer's status and diagnostics, or call a decorated function's `.result()`.
-
-        @stx.compute
-        def gp_terms(K, y):
-            return stx.solve(K, y), stx.logdet(K)
-
-        solution, logdet = gp_terms(K, y)
-
-    The builder is available as `gp_terms.queries`. Its `.plan`, `.explain` and
-    `.cost` methods take the same arguments. Configure execution on the decorator,
-    for example with `@stx.compute(limits=stx.Limits(form=0))`.
-
-    A plan shares factorizations across the tree and is cached by structure.
-    `check=False` skips the independent residual check on solves. Numerical
-    kernels still report their own status, including iteration stopping tests.
-    An unplannable query raises `PlanningError` before any numerical work.
-    """
-    if queries is ...:
-        return partial(
-            ComputedFunction, rules=rules, limits=limits, check=check, return_result=return_result
+):
+    """Execute queries, or decorate a function that builds them."""
+    if errors not in ("nan", "raise"):
+        raise ValueError('errors must be "nan" or "raise"')
+    if queries is ... or _is_builder(queries):
+        decorate = partial(
+            ComputeFunction,
+            errors=errors,
+            verify_residuals=verify_residuals,
+            rules=rules,
+            limits=limits,
         )
-    if callable(queries) and not isinstance(
-        queries, (Operator, Query, Batch, Mapping, tuple, list)
-    ):
-        return ComputedFunction(queries, rules, limits, check, return_result)
-    return _execute(queries, rules=rules, limits=limits, check=check, return_result=return_result)
-
-
-def _execute(queries, *, rules, limits, check, return_result):
-    return plan(queries, rules=rules, limits=limits, check=check)(
-        queries, return_result=return_result
+        return decorate if queries is ... else decorate(queries)
+    return values(
+        results(queries, verify_residuals=verify_residuals, rules=rules, limits=limits),
+        errors=errors,
     )
 
 
-def unwrap(results: Any, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> Any:
-    """Recursively check and unwrap Results inside values and PyTree containers."""
-    return unwrap_results(results, mode=mode)
+def _is_builder(queries):
+    return callable(queries) and not isinstance(
+        queries, (Operator, Query, Batch, Mapping, tuple, list)
+    )
+
+
+@overload
+def results(
+    queries: Query | TensorNetwork,
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> Result[Any]: ...
+
+
+@overload
+def results(
+    queries: tuple[Query, Query],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> tuple[Result[Any], Result[Any]]: ...
+
+
+@overload
+def results(
+    queries: tuple[Query, Query, Query],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
+
+
+@overload
+def results(
+    queries: tuple[Query, Query, Query, Query],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
+
+
+@overload
+def results(
+    queries: tuple[Query, ...],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> tuple[Result[Any], ...]: ...
+
+
+@overload
+def results(
+    queries: list[_Q],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> list[Result[Any]]: ...
+
+
+@overload
+def results(
+    queries: Mapping[_K, Query],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> dict[_K, Result[Any]]: ...
+
+
+@overload
+def results(
+    queries: _QueryRoot[_Tree],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+) -> ResultTree: ...
+
+
+def results(
+    queries,
+    /,
+    *,
+    verify_residuals: bool = True,
+    rules: Rules = default_rules,
+    limits: Limits = Limits(),
+) -> ResultTree:
+    """Execute a query tree and retain each answer's status and diagnostics."""
+    if _is_builder(queries):
+        raise TypeError("decorate with @stx.compute and call fn.results(...)")
+    return plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits).results(
+        queries
+    )
 
 
 def plan(
     queries: _QueryRoot[_Tree],
+    /,
     *,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     tune: bool = False,
     tune_candidates: int = 5,
@@ -315,7 +364,7 @@ def plan(
     try:
         if not tune:
             if cache is not None:
-                key = plan_cache_key(structure, limits, check, rules)
+                key = plan_cache_key(structure, limits, verify_residuals, rules)
                 return checked(
                     load_or_save_plan(
                         cache,
@@ -324,20 +373,20 @@ def plan(
                             structure,
                             rules,
                             limits,
-                            check,
+                            verify_residuals,
                             by_name(structure.backend).default_dtype,
                         ),
                         rules=rules,
                     )
                 )
-            return checked(_static_plan(compile_plan, structure, rules, limits, check))
+            return checked(_static_plan(compile_plan, structure, rules, limits, verify_residuals))
         if network:
             return tune_network_plan(
                 structure,
                 arrays,
                 rules,
                 limits,
-                check,
+                verify_residuals,
                 tune_candidates=tune_candidates,
                 tune_repeats=tune_repeats,
             )
@@ -346,11 +395,11 @@ def plan(
             arrays,
             rules,
             limits,
-            check,
+            verify_residuals,
             tune_candidates=tune_candidates,
             tune_repeats=tune_repeats,
             make_runner=_compile_rule_plan.__wrapped__,
-            calibrate_target=calibrate_target,
+            calibrate_hardware=calibrate_hardware,
         )
     except PlanningError as error:
         if names and (graph := getattr(error, "_graph", None)) is not None:
@@ -358,48 +407,51 @@ def plan(
         raise
 
 
-def _static_plan(make_runner, structure, rules, limits, check):
+def _static_plan(make_runner, structure, rules, limits, verify_residuals):
     dtype = by_name(structure.backend).default_dtype
     if structure.backend == "torch":
         from ._torch import plan_outside_dynamo
 
-        return plan_outside_dynamo(make_runner, structure, rules, limits, check, dtype)
-    return make_runner(structure, rules, limits, check, dtype)
+        return plan_outside_dynamo(make_runner, structure, rules, limits, verify_residuals, dtype)
+    return make_runner(structure, rules, limits, verify_residuals, dtype)
 
 
-def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
+def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
     With no limits, allow up to 1,000,000 formed entries (8 MB in float64).
-    An explicit `limits` is honored unchanged; raise `Limits(form=...)` for larger arrays.
+    To allow larger arrays, pass an explicit `Limits(max_dense_entries=...)`.
     A stored dense array retains its native backend and precision unless a backend
     was selected. Under JAX transformations a failed status raises on execution.
-    Use `compute(matrix(a), return_result=True)` to work with the status as an array.
+    Use `results(dense_entries(a))` to work with the status as an array.
     """
     with storage_backend(a.matrix if isinstance(a, Dense) else None):
         return compute(
-            matrix(a),
+            dense_entries(a),
             rules=rules,
-            limits=Limits(form=1_000_000) if limits is None else limits,
-            return_result=True,
-        ).unwrap()
+            limits=Limits(max_dense_entries=1_000_000) if limits is None else limits,
+            errors="raise",
+        )
 
 
 def explain(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
     derivative: Literal["reverse", "forward"] | None = None,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
 ) -> str:
     """Explain the plan with optional names for operators and right-hand sides.
 
     `derivative` compiles reverse or forward derivative IR without numerical execution.
     """
-    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
+    planned = plan(
+        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+    )
     if isinstance(planned, _NetworkPlan):
         text = planned.explain(brief=brief or isinstance(queries, Batch), derivative=derivative)
         if isinstance(queries, Batch):
@@ -418,7 +470,7 @@ def explain(
         if not brief:
             text += "\n" + str(
                 _batch_cost(
-                    planned.cost(paths=paths, derivative=derivative),
+                    planned._cost(paths=paths, derivative=derivative),
                     queries.shape,
                     queries.layout.backend,
                 )
@@ -432,12 +484,13 @@ def explain(
 
 def cost(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward"] | None = None,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
 ) -> Cost:
     """Report cost with named operator sizes and optional right-hand-side labels.
 
@@ -445,7 +498,9 @@ def cost(
     `derivative` includes primal and derivative stages, compiled without execution.
     Reverse work uses the same three-times AD estimate as forward directional regions.
     """
-    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
+    planned = plan(
+        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+    )
     if isinstance(planned, _NetworkPlan):
         result = planned.cost(derivative=derivative)
         if names:
@@ -460,7 +515,7 @@ def cost(
         if names
         else None
     )
-    result = planned.cost(paths=paths, derivative=derivative)
+    result = planned._cost(paths=paths, derivative=derivative)
     return (
         _batch_cost(result, queries.shape, queries.layout.backend)
         if isinstance(queries, Batch)
@@ -468,4 +523,4 @@ def cost(
     )
 
 
-__all__ = ["batch", "compute", "plan", "unwrap", "to_dense", "explain", "cost", "default_rules"]
+__all__ = ["batch", "compute", "plan", "results", "to_dense", "explain", "cost", "default_rules"]

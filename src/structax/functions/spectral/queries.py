@@ -6,7 +6,7 @@ from typing import ClassVar, Literal
 
 from ...backends import working_dtype
 from ...fields import static
-from ...methods import LOBPCG, Approx, Arnoldi, Lanczos, Method
+from ...methods import LOBPCG, Arnoldi, Auto, Lanczos, Method
 from ...operators import Array, Operator, identity
 from ...properties import Property, hermitian
 from ...queries import (
@@ -34,7 +34,7 @@ class Eigenpairs(Query):
         if metric is not None:
             if metric.shape != operator.shape:
                 raise ValueError("the metric must have the same shape as the coefficient")
-            if method is not None and not isinstance(method, (LOBPCG, Approx)):
+            if method is not None and not isinstance(method, (LOBPCG, Auto)):
                 raise ValueError("generalized eigenpairs need an exact pencil or LOBPCG")
             if isinstance(method, LOBPCG) and method.preconditioner == "auto":
                 method = replace(method, preconditioner=None)
@@ -50,7 +50,7 @@ class Eigenpairs(Query):
         """The metric of the generalized eigenproblem, when supplied."""
         return self.operator.b if isinstance(self.operator, _Pencil) else None
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         n = self.operator.shape[0]
         count = n if self.k is None else self.k
         if hermitian in properties:
@@ -68,7 +68,7 @@ class SingularTriplets(Query):
 
     k: int | None = static(default=None)
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         m, n = self.operator.shape
         count = min((m, n), key=int) if self.k is None else self.k
         dtype = working_precision(self.operator)
@@ -82,7 +82,7 @@ class KrylovProjection(Query):
     vector: Array
     steps: int = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         n, width = self.operator.shape[0], self.steps
         dtype = working_precision(self.operator, self.vector)
         return ((n, width), dtype), ((width, width), dtype), ((n,), dtype), ((width,), bool)

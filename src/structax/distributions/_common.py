@@ -8,15 +8,16 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
+from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
-from ..operators import select
+from ..operators import selection
 from ..properties import assume, positive_definite
-from ..queries import Apply, Diag, LogDet, Quad, Sample, Trace
+from ..queries import Apply, DiagonalEntries, LogDet, QuadraticForm, Sample, Trace
 from ..result import Diagnostics, Result, Status
-from ..rules import default_rules, infer
+from ..rules import infer
 
 _EMPTY_DIAGNOSTICS = Diagnostics()
 
@@ -27,13 +28,13 @@ def _method_kinds(method):
     if not isinstance(method, Method):
         raise TypeError("distribution method must be a supported Method or a query-type mapping")
     if method._solves_system:
-        return (Apply, Quad, Sample)
+        return (Apply, QuadraticForm, Sample)
     if isinstance(method, SLQ):
         return (LogDet,)
     if isinstance(method, XDiag):
-        return (Diag,)
+        return (DiagonalEntries,)
     if isinstance(method, Hutchinson):
-        return (Trace, Diag)
+        return (Trace, DiagonalEntries)
     if isinstance(method, (HutchPP, XTrace)):
         return (Trace,)
     if isinstance(method, (Lanczos, LanczosFunction)):
@@ -45,7 +46,7 @@ def _validate_method(method):
     if isinstance(method, Mapping):
         for kind, policy in method.items():
             if policy is None:
-                if kind not in (Apply, Quad, Sample, LogDet, Diag, Trace):
+                if kind not in (Apply, QuadraticForm, Sample, LogDet, DiagonalEntries, Trace):
                     raise ValueError(f"unsupported distribution query type {kind!r}")
             elif kind not in _method_kinds(policy):
                 raise ValueError(
@@ -243,7 +244,7 @@ def _selection(indices, n, like):
         if isinstance(indices, range):
             indices = list(indices)
         indices = torch.as_tensor(indices, dtype=torch.int64, device=like.device)
-    return select(indices, n, distinct=True)
+    return selection(indices, n, distinct=True)
 
 
 def _restore_batch(value, shape):
@@ -321,4 +322,4 @@ def _result(value, *parts, status=None, batch=None):
     diagnostics = replace(diagnostics, origin="; ".join(origins) or None)
     if uncertain > 1:
         diagnostics = replace(diagnostics, standard_error=None)
-    return Result(value, status, diagnostics)
+    return Result(value, status, diagnostics, _masked=True)

@@ -50,9 +50,9 @@ from structax.planner.structure import separate_inputs
 )
 def test_solve_matrix(backend, dtype, case, rule, form):
     query, matrix, rhs = _problem(backend, dtype, case)
-    plan = stx.plan(query, limits=stx.Limits(form=form))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=form))
     assert rule in {selected.name for selected in plan.rules_used}
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     solution = _value(result, backend, dtype)
     _close(solution, np.linalg.solve(matrix, rhs), dtype)
     residual = np.linalg.norm(rhs - matrix @ solution)
@@ -83,12 +83,12 @@ def test_queries(backend, dtype):
         slogdet=stx.slogdet(general_op),
         inverse_diagonal=stx.diagonal(stx.inv(spd)),
         trace=stx.trace(spd),
-        quad=stx.quad(stx.inv(spd), b),
+        quad=stx.quadratic_form(stx.inv(spd), b),
         least_squares=stx.lstsq(rect_op, b),
         eigenvalues=stx.eigvals(spd),
         singular_values=stx.svdvals(rect_op),
     )
-    results = stx.compute(queries, return_result=True)
+    results = stx.results(queries)
     a, general, rect, rhs = map(_wide, (hermitian, general, rect, rhs))
     real_dtype = np.empty((), dtype).real.dtype
     expected = dict(
@@ -117,15 +117,15 @@ def test_sample_matches_the_chosen_root(backend, dtype):
     matrix = _band_matrix(d, lower, lower.conj())
     operator = stx.dense(backend.array(matrix, dtype), stx.positive_definite)
     key = backend.key(123)
-    query = stx.sample(operator, key, count=3)
+    query = stx.sample(operator, key, num_samples=3)
     plan = stx.plan(query)
     assert "cholesky" in plan.explain()
-    draws = _value(plan(query, return_result=True), backend, dtype)
+    draws = _value(plan.results(query), backend, dtype)
     noise = backend.host(backend.normal(key, draws.shape, dtype))
     _close(draws, np.linalg.cholesky(_wide(matrix)) @ _wide(noise), dtype)
-    np.testing.assert_array_equal(draws, _value(plan(query, return_result=True), backend, dtype))
-    rekeyed = stx.sample(operator, backend.key(124), count=3)
-    assert not np.array_equal(draws, _value(plan(rekeyed, return_result=True), backend, dtype))
+    np.testing.assert_array_equal(draws, _value(plan.results(query), backend, dtype))
+    rekeyed = stx.sample(operator, backend.key(124), num_samples=3)
+    assert not np.array_equal(draws, _value(plan.results(rekeyed), backend, dtype))
 
 
 @pytest.mark.parametrize(
@@ -165,7 +165,7 @@ def test_failed_solves_mask_every_rhs(backend, dtype, case, expected):
     plan = stx.plan(query)
     if case == "violated_hermitian":
         assert stx.hermitian in {prop for _, prop in plan.verified}
-    result = plan(query, return_result=True)
+    result = plan.results(query)
     np.testing.assert_array_equal(backend.host(result.status), [expected, expected])
     value = backend.host(result.value)
     assert value.dtype == np.dtype(dtype)
@@ -186,7 +186,7 @@ def test_jax_transforms(jax_cpu, dtype, case):
     scale, rhs = inputs
 
     def run(a, b):
-        return plan(request(a, b), return_result=True)
+        return plan.results(request(a, b))
 
     eager = run(*inputs)
     eager_value = _value(eager, jax_cpu, dtype)
@@ -229,7 +229,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     torch = torch_cpu.torch
     query = request(*inputs)
     _, arrays = separate_inputs(query)
-    eager = plan(query, return_result=True)
+    eager = plan.results(query)
     eager_value = _value(eager, torch_cpu, dtype)
     compiled = torch_compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*arrays)
@@ -275,7 +275,7 @@ def test_pickle_and_plan_reuse(backend, dtype):
     first = query(matrix, rhs)
     second = query(2 * matrix, -rhs)
     singular = query(np.zeros_like(matrix), rhs)
-    limits = stx.Limits(form=0)
+    limits = stx.Limits(max_dense_entries=0)
     assert pickle.loads(pickle.dumps(limits)) == limits
     for status in stx.Status:
         assert pickle.loads(pickle.dumps(status)) is status
@@ -283,14 +283,14 @@ def test_pickle_and_plan_reuse(backend, dtype):
     assert stx.plan(second, limits=limits) is stx.plan(singular, limits=limits) is plan
     assert first.vector is not second.vector
     _close(
-        _value(plan(first, return_result=True), backend, dtype),
+        _value(plan.results(first), backend, dtype),
         np.linalg.solve(_wide(matrix), _wide(rhs)),
         dtype,
     )
-    second_result = plan(second, return_result=True)
+    second_result = plan.results(second)
     solution = _value(second_result, backend, dtype)
     _close(solution, np.linalg.solve(2 * _wide(matrix), -_wide(rhs)), dtype)
-    failure = plan(singular, return_result=True)
+    failure = plan.results(singular)
     assert failure.status == stx.Status.UNRESOLVED
     assert np.isnan(backend.host(failure.value)).all()
 
@@ -338,7 +338,7 @@ def test_jax_export_bytes(jax_cpu, dtype):
 def test_float16_diagonal_solve(backend):
     d = backend.array([3, 5, 7], "float16")
     b = backend.array([1, -2, 1], "float16")
-    result = stx.compute(stx.solve(stx.diag(d), b), return_result=True)
+    result = stx.results(stx.solve(stx.diag(d), b))
     solution = _value(result, backend, "float16")
     expected = _wide(backend.host(b)) / _wide(backend.host(d))
     _close(solution, expected, "float16", eps_multiple=1)

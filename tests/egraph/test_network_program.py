@@ -1,4 +1,4 @@
-"""Public relational plans share the SSA execution and storage boundaries."""
+"""Public network plans share the SSA execution and storage boundaries."""
 
 import array_api_compat
 import jax
@@ -33,13 +33,13 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
         assert cost.factor + Work.sum(cost.queries.values()) + cost.checks == plan._program.work
 
         def no_emission(*args, **kwargs):
-            pytest.fail("relational execution reentered the emitter or eager dispatch")
+            pytest.fail("network execution reentered the emitter or eager dispatch")
 
         monkeypatch.setattr(execution, "_emit_network", no_emission)
         monkeypatch.setattr(array_api_compat, "array_namespace", no_emission)
         monkeypatch.setattr(declare, "backend_of", no_emission)
         runtime._release_schedule.cache_clear()
-        result, trace = plan(queries(2 * a, b), return_result=True)
+        result, trace = plan.results(queries(2 * a, b))
         np.testing.assert_allclose(result.unwrap(), (2 * a) @ b)
         np.testing.assert_allclose(trace.unwrap(), b.sum())
         assert runtime._release_schedule.cache_info().misses > 0
@@ -56,7 +56,7 @@ def test_network_batch_and_shared_operand(family, size):
     with stx.use_backend(family):
         q = stx.batch(queries, array(matrices), array(b), ndims=(1, 0))
         plan = stx.plan(q)
-        result, trace = plan(q, return_result=True)
+        result, trace = plan.results(q)
         np.testing.assert_allclose(result.value, matrices @ b)
         np.testing.assert_allclose(trace.value, np.full(size, b.sum()))
         assert result.status.shape == (size,)
@@ -117,7 +117,7 @@ def test_tuned_and_cached_network_program_roundtrips_without_planning(tmp_path, 
         assert tuned.tuning.selected == timing.index
         assert timing.work == tuned._program.work
         checkpoint = tmp_path / "selected.json"
-        stx.save_plan(tuned, checkpoint)
+        stx.serialization.save_plan(tuned, checkpoint)
         cache = tmp_path / "cache"
         static = stx.plan(q, cache=cache)
 
@@ -126,7 +126,7 @@ def test_tuned_and_cached_network_program_roundtrips_without_planning(tmp_path, 
 
         monkeypatch.setattr(execution, "_emit_network", no_emission)
         for before, restored in (
-            (tuned, stx.load_plan(checkpoint)),
+            (tuned, stx.serialization.load_plan(checkpoint)),
             (static, stx.plan(q, cache=cache)),
         ):
             assert plan_summary(restored) == plan_summary(before)

@@ -20,7 +20,7 @@ from structax.planner.goals import Answer, Candidate, CandidateCost, Form, GoalG
 from structax.planner.internal_queries import JointQuery
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
-from structax.queries import Apply, Diag, Trace
+from structax.queries import Apply, DiagonalEntries, Trace
 from structax.rules import (
     Rules,
     ask,
@@ -45,7 +45,9 @@ def trace_negated_diagonal(a: Diagonal):
 
 
 def _graph(queries, rules, **limits):
-    return search(separate_inputs(queries)[0], Rules(rules), stx.Limits(**limits), check=True)
+    return search(
+        separate_inputs(queries)[0], Rules(rules), stx.Limits(**limits), verify_residuals=True
+    )
 
 
 def _numeric_flops(graph, choice):
@@ -74,7 +76,7 @@ def test_part_names_preserve_joint_form_order_and_sharing():
 def test_independent_alternatives_fit_a_linear_extraction_budget():
     count = 24
     queries = tuple(stx.trace(stx.diag(np.arange(4.0) + i)) for i in range(count))
-    graph = _graph(queries, (trace_negated_diagonal, trace_diagonal), budget=3 * count)
+    graph = _graph(queries, (trace_negated_diagonal, trace_diagonal), search_budget=3 * count)
     choice = extract(graph)
     assert [choice[root].rule for root, _ in graph.roots] == [trace_diagonal] * count
     assert _numeric_flops(graph, choice) == 4 * count
@@ -83,7 +85,7 @@ def test_independent_alternatives_fit_a_linear_extraction_budget():
 def test_extraction_budget_exhaustion_even_after_a_feasible_choice():
     rules = (apply_in_sequence, form_product, apply_form, contract_trace, trace_form)
     graph = _graph(_quantities(3), rules)
-    graph = replace(graph, limits=replace(graph.limits, budget=1))
+    graph = replace(graph, limits=replace(graph.limits, search_budget=1))
     assert graph.complete
     with pytest.raises(stx.SearchBudgetExceeded, match="budget 1"):
         extract(graph)
@@ -99,7 +101,7 @@ def test_one_root_with_many_independent_subqueries_fits_a_linear_budget():
     count = 22
     matrix = reduce(add, (stx.diag(np.arange(4.0) + i) for i in range(count)))
     rules = (trace_unweighted_sum, trace_negated_diagonal, trace_diagonal)
-    graph = _graph(stx.trace(matrix), rules, budget=4 * count)
+    graph = _graph(stx.trace(matrix), rules, search_budget=4 * count)
     choice = extract(graph)
     assert len(choice) == count + 1
     assert _numeric_flops(graph, choice) == count * 4 + count - 1
@@ -177,7 +179,7 @@ def test_selection_counts_intersections_only_when_the_rules_request_a_form():
 def test_a_memory_limit_checks_the_winner():
     apply, _ = _quantities(8)
     rules = (apply_in_sequence, apply_stored_product)
-    graph = _graph(apply, rules, memory=7)
+    graph = _graph(apply, rules, max_memory_entries=7)
     choice = extract(graph)
     assert choice[graph.roots[0][0]].rule is apply_in_sequence
     with pytest.raises(stx.PlanningError, match="memory"):
@@ -225,7 +227,7 @@ def test_each_dense_request_can_use_the_cheapest_producer():
 
 
 def test_diagonal_by_columns_pays_for_one_product_per_column():
-    @reduction(Diag)
+    @reduction(DiagonalEntries)
     def diagonal_product(a: Product):
         left, middle, right = a.factors
         return kernels.sum((left.matrix @ middle.matrix) * right.matrix.T, axis=1)
@@ -271,14 +273,14 @@ def test_a_form_of_each_slice_is_paid_per_block():
     query = stx.apply(operator, rhs.reshape(-1))
     base = Rules((structured.blockwise, form_product))
     direct, formed, both = (
-        stx.plan(query, rules=rules, check=False)
+        stx.plan(query, rules=rules, verify_residuals=False)
         for rules in (
             base.extend(apply_in_sequence),
             base.extend(apply_form),
             base.extend(apply_in_sequence, apply_form),
         )
     )
-    answer = both(query, return_result=True)
+    answer = both.results(query)
     expected = (left @ (right @ rhs[..., None])).reshape(-1)
     np.testing.assert_allclose(answer.value, expected)
     assert answer.ok
@@ -358,7 +360,7 @@ def _policy_cost(graph, policy):
                 if isinstance(goal, Form)
                 else 1
             )
-        first = choice.cost.action_calls if graph.limits.target is None else choice.cost.seconds
+        first = choice.cost.action_calls if graph.limits.cost_model is None else choice.cost.seconds
         cost = first, choice.cost.work.flops, choice.cost.work.memory, choice.cost.size
         work.append(tuple(calls * component for component in cost))
         if any(pin is not None and pin is not policy[form] for form, pin in choice.forms):
@@ -373,13 +375,13 @@ def _policy_cost(graph, policy):
 
 
 @pytest.mark.parametrize(
-    "target", [None, stx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
+    "target", [None, stx.api.HardwareProfile("oracle", flops_per_second=100, bytes_per_second=10)]
 )
 @pytest.mark.parametrize("with_joint", [False, True])
 def test_shared_and_repeated_goals_match_exhaustive_selection(target, with_joint):
     for seed in range(64):
         graph = _random_graph(seed, with_joint)
-        graph = replace(graph, limits=replace(graph.limits, target=target))
+        graph = replace(graph, limits=replace(graph.limits, cost_model=target))
         scores = (
             _policy_cost(graph, dict(zip(graph.candidates, choices, strict=True)))
             for choices in product(*graph.candidates.values())
@@ -419,11 +421,11 @@ def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads(
     ]
     factors = []
     for i in range(6):
-        r = stx.select((i + np.arange(4, dtype=np.int32)) % 3, 3)
+        r = stx.selection((i + np.arange(4, dtype=np.int32)) % 3, 3)
         factors.append(r.H @ r)
         if len(factors) >= 2:
             query = stx.diagonal(reduce(matmul, factors))
-            plans.append(stx.plan(query, limits=stx.Limits(form=0)))
+            plans.append(stx.plan(query, limits=stx.Limits(max_dense_entries=0)))
     for plan in plans:
 
         def score(policy):
@@ -435,7 +437,7 @@ def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads(
 
 
 @pytest.mark.parametrize(
-    "profile", [None, stx.TargetProfile("oracle", flops_per_second=100, bytes_per_second=10)]
+    "profile", [None, stx.api.HardwareProfile("oracle", flops_per_second=100, bytes_per_second=10)]
 )
 def test_overlapping_joint_proposals_compete_globally_with_independent_calls(profile):
     operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
@@ -470,7 +472,7 @@ def test_overlapping_joint_proposals_compete_globally_with_independent_calls(pro
         True,
         None,
         Rules(()),
-        stx.Limits(target=profile),
+        stx.Limits(cost_model=profile),
         False,
         {},
         np.dtype("float64"),
@@ -565,16 +567,21 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
     matrix = stx.dense(np.diag(diagonal), stx.positive_definite)
     method = stx.CG(max_iterations=n + 1, preconditioner=None)
     questions = tuple(stx.solve(matrix, b, method=method) for b in (diagonal, np.ones(n)))
-    independent = stx.plan(questions, rules=stx.rules.default_rules.without("shared_krylov"))
+    independent = stx.plan(questions, rules=stx.default_rules.without("shared_krylov"))
     batched = stx.plan(questions)
     assert any(step.op == "batched_conjugate_gradient" for step in batched._program.body)
     cap = int(getattr(independent._program.work, resource))
     assert getattr(batched._program.work, resource) > cap
-    limited = stx.plan(questions, limits=stx.Limits(**{resource: cap}))
+    limited = stx.plan(
+        questions,
+        limits=stx.Limits(
+            **{{"flops": "max_flops", "memory": "max_memory_entries"}[resource]: cap}
+        ),
+    )
     assert getattr(limited._program.work, resource) <= cap
     assert all(step.op != "batched_conjugate_gradient" for step in limited._program.body)
     for answer, expected in zip(
-        limited(questions, return_result=True), (np.ones(n), 1 / diagonal), strict=True
+        limited.results(questions), (np.ones(n), 1 / diagonal), strict=True
     ):
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, rtol=1e-5)

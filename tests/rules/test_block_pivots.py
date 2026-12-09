@@ -14,9 +14,9 @@ def test_structural_zero_block_is_not_a_pivot(zero_first):
     a = stx.dense(jnp.array([[1.0, 0.5]]))
     operator = stx.block([[None, a], [a.H, h]]) if zero_first else stx.block([[h, a.H], [a, None]])
     query = stx.solve(operator, jnp.ones(3))
-    plan = stx.plan(query, limits=stx.Limits(form=1))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
     assert any(step.rule is eliminate_block for step in plan.rewrite_steps)
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     reference = (
         np.array([[0.0, 1.0, 0.5], [1.0, 2.0, 0.0], [0.5, 0.0, 3.0]])
@@ -31,8 +31,8 @@ def test_unpromised_singular_block_leaves_full_factorization_available():
     a = stx.dense(jnp.array([[1.0, 0.0]]))
     operator = stx.block([[h, a.H], [a, None]])
     query = stx.solve(operator, jnp.array([0.0, 0.0, 1.0]))
-    plan = stx.plan(query, limits=stx.Limits(form=9))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=9))
     assert not any(step.rule is eliminate_block for step in plan.rewrite_steps)
-    answer = plan(query, return_result=True)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, [1.0, 0.0, 0.0], atol=1e-12)

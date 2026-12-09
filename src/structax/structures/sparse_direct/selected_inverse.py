@@ -21,7 +21,7 @@ from ...operators import (
     same,
 )
 from ...queries import (
-    Diag,
+    DiagonalEntries,
     Entries,
     Query,
     apply,
@@ -198,7 +198,7 @@ def _inverse_operand_requests(a):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: isinstance(a.operand, StaticSparse) or _inverse_storage(a.operand) is not None,
     forms=_inverse_operand_requests,
     proof="Structax.Sparse.selected_inverse_diagonal",
@@ -211,7 +211,7 @@ def selected_inverse_diagonal(a: Inverse, forms: Any, offset: int) -> Array:
         raise Unsupported("selected inverse diagonal needs sparse direct factors")
     row, col, size = diagonal(a, offset).span()
     values = _read_entries(parts, range(row, row + size), range(col, col + size))
-    return as_original(values, diagonal(a, offset).result(frozenset())[1])
+    return as_original(values, diagonal(a, offset).output_spec(frozenset())[1])
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -221,7 +221,7 @@ class SelectedInverseEntries(Query):
     rows: tuple[int, ...] = static()
     cols: tuple[int, ...] = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return (len(self.rows),), working_precision(self.operator)
 
 
@@ -341,7 +341,7 @@ def _contract_entries(a, forms, output_pairs):
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _sandwich_parts(a) is not None,
     forms=_sandwich_requests,
     proof="Structax.Sparse.inverse_contraction",
@@ -352,7 +352,7 @@ def diagonal_sparse_inverse_sandwich(a: Product, forms: Any, offset: int) -> Arr
     row, col, count = diagonal(a, offset).span()
     pairs = tuple((row + i, col + i) for i in range(count))
     value = _contract_entries(a, forms, pairs)
-    return as_original(value, diagonal(a, offset).result(frozenset())[1])
+    return as_original(value, diagonal(a, offset).output_spec(frozenset())[1])
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -362,7 +362,7 @@ class SparseInverseBlock(Query):
     rows: tuple[int, ...] = static()
     cols: tuple[int, ...] = static()
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return (len(self.rows), len(self.cols)), working_precision(self.operator)
 
 

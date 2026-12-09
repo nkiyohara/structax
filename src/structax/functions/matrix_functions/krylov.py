@@ -94,7 +94,7 @@ def trace_function_slq(a: Applied, method: SLQ, key: Array) -> Array:
         nodes, weights = kernels.gauss_quadrature(tri.diagonal, tri.off_diagonal)
         _, mapped = spectrum(a, nodes, ritz=True)
         samples = n * kernels.sum(weights * mapped, axis=0)
-    return as_original(sample_mean(samples), Trace(operator=a).result(frozenset())[1])
+    return as_original(sample_mean(samples), Trace(operator=a).output_spec(frozenset())[1])
 
 
 def _projection(a, diagonal, off_diagonal, active, *, parts=False):

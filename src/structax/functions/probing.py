@@ -19,7 +19,7 @@ from ..operators import (
     Inverse,
     Operator,
 )
-from ..queries import Diag, apply, working_precision
+from ..queries import DiagonalEntries, apply, working_precision
 from ..rules.core import Pullback, derivative, reduction, tangent
 from ..rules.derivatives import diagonal_pullback
 from ..rules.named import operator_product
@@ -173,7 +173,7 @@ _INVERSE_PROBING = "J. M. Tang and Y. Saad, Numer. Linear Algebra Appl. 19 (2012
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: not isinstance(a, Inverse),
     method=GraphProbing,
     proof="Structax.Preconditioning.probe_sparse",
@@ -186,7 +186,7 @@ def diagonal_graph(a: Operator, method: GraphProbing, offset: int) -> Array:
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     method=GraphProbing,
     proof="Structax.Preconditioning.probe_inverse",
     reference=_INVERSE_PROBING,
@@ -202,12 +202,12 @@ def is_inverse_graph(query):
 
 
 @derivative(
-    Diag,
+    DiagonalEntries,
     specializes=diagonal_pullback,
     where=is_inverse_graph,
     proof="Structax.Preconditioning.probe_inverse_pullback",
 )
-def inverse_graph_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
+def inverse_graph_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
     """Pair the same colored inverse probes with -A⁻¹ dA A⁻¹."""
     a, method = query.operator, query.method
     colors, _ = _graph_colors(a, method, query.offset)
@@ -232,12 +232,12 @@ def inverse_graph_pullback(query: Diag, value: Array, cotangent: Array) -> Pullb
 
 
 @tangent(
-    Diag,
+    DiagonalEntries,
     specializes=diagonal_tangent,
     where=is_inverse_graph,
     proof="Structax.Preconditioning.probe_inverse_pullback",
 )
-def inverse_graph_tangent(query: Diag, value: Array, d: Any) -> Array:
+def inverse_graph_tangent(query: DiagonalEntries, value: Array, d: Any) -> Array:
     """Recover each colored entry of -A⁻¹ dA A⁻¹ using equation-based solves."""
     a, method = query.operator, query.method
     colors, indices = _graph_colors(a, method, query.offset)

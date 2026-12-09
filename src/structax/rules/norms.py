@@ -9,13 +9,13 @@ from .. import kernels as k
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..operators import (
+    DFT,
     Banded,
     Block,
     BlockDiagonal,
     Circulant,
     Dense,
     Diagonal,
-    Fourier,
     Identity,
     Kronecker,
     Operator,
@@ -30,7 +30,7 @@ from ..operators.capabilities import stored_frobenius_parts, supports
 from ..operators.helpers import weight_value
 from ..queries import (
     Norm,
-    matrix,
+    dense_entries,
     norm,
     svdvals,
     trace,
@@ -86,16 +86,16 @@ def norm_stored(a: Operator, ord: str | int) -> Any:
         return _lengths(tuple(_length(band) for band in a.bands))
     if supports(a, stored_frobenius_parts) and (parts := stored_frobenius_parts(a)) is not None:
         if not parts:
-            return k.constant(value=0, dtype=Norm(operator=a).result(frozenset())[1])
+            return k.constant(value=0, dtype=Norm(operator=a).output_spec(frozenset())[1])
         return _length(parts[0]) if len(parts) == 1 else _lengths(tuple(_length(p) for p in parts))
     if isinstance(a, Circulant):
         return _length(a.column) * int(a.shape[0]) ** 0.5
     if not isinstance(a, Toeplitz):
         # A registered provider can decline a particular instance.
-        return _length(ask(matrix(a)))
+        return _length(ask(dense_entries(a)))
     n = int(a.n)
     upper = k.conj(a.column) if a.row is None else a.row
-    dtype = Norm(operator=a).result(frozenset())[1]
+    dtype = Norm(operator=a).output_spec(frozenset())[1]
 
     def weighted(entries, offset):
         positions = k.astype(k.arange(entries, n=entries.shape[0]), dtype=dtype) + offset
@@ -105,7 +105,7 @@ def norm_stored(a: Operator, ord: str | int) -> Any:
 
 
 @reduction(Norm, proof=PROOF + "frobenius_isometry")
-def norm_isometry(a: Permutation | Selection | Identity | Fourier | Zero, ord: str | int) -> Any:
+def norm_isometry(a: Permutation | Selection | Identity | DFT | Zero, ord: str | int) -> Any:
     """The Frobenius norm of a selection is √k and that of a unitary is √n."""
     if ord != "fro":
         raise Unsupported("entry counts compute the Frobenius norm")
@@ -122,7 +122,9 @@ def norm_isometry(a: Permutation | Selection | Identity | Fourier | Zero, ord: s
         if isinstance(a, Zero)
         else (a.indices.shape[0] if isinstance(a, Selection) else a.shape[0])
     )
-    value = k.constant(value=float(count) ** 0.5, dtype=Norm(operator=a).result(frozenset())[1])
+    value = k.constant(
+        value=float(count) ** 0.5, dtype=Norm(operator=a).output_spec(frozenset())[1]
+    )
     return value if valid is None else guard(value, valid)
 
 
@@ -170,7 +172,7 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
                 Permutation,
                 Selection,
                 Identity,
-                Fourier,
+                DFT,
                 Zero,
                 Block,
                 BlockDiagonal,
@@ -182,7 +184,7 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
     proof=PROOF + "frobenius_entries",
 )
 def norm_fallback(a: Operator, forms: Any, ord: str | int) -> Any:
-    """Form a matrix within Limits.form, then compute its norm with safe scaling."""
+    """Form a matrix within Limits.max_dense_entries, then compute its norm with safe scaling."""
     if ord != "fro":
         raise Unsupported("spectral norms use the leading singular-value query")
     return _length(forms[0].matrix)
@@ -240,7 +242,7 @@ def norm_spectral(a: Operator, ord: str | int) -> Any:
     return (
         ask(query)[0]
         if query is not None
-        else k.zeros((), dtype=Norm(operator=a).result(frozenset())[1])
+        else k.zeros((), dtype=Norm(operator=a).output_spec(frozenset())[1])
     )
 
 

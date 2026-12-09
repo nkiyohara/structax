@@ -37,24 +37,25 @@ from typing import Literal
 from ..backends import canonical_dtype
 from ..fields import literal_one
 from ..operators import (
+    DFT,
+    DST,
     Banded,
     Block,
     BlockDiagonal,
     Circulant,
     Dense,
     Diagonal,
-    Fourier,
     Identity,
     Inverse,
     Kronecker,
     Leaf,
     MappedDirectSum,
+    MatrixFunction,
     Operator,
     Orthonormal,
     Permutation,
     Product,
     Selection,
-    Sine,
     Sum,
     Toeplitz,
     Triangular,
@@ -66,9 +67,6 @@ from ..operators import (
     kron,
     operators_in,
     same,
-)
-from ..operators import (
-    sqrt as operator_sqrt,
 )
 from ..operators.capabilities import is_directly_solvable, is_structured_block_bidiagonal
 from ..properties import (
@@ -259,7 +257,7 @@ def _grouped_gram(updates):
                 isinstance(middle, Diagonal) and positive_semidefinite in properties_of(middle)
             ):
                 return None
-            left = left @ operator_sqrt(middle)
+            left = left @ MatrixFunction("sqrt")(middle)
         factors.append(left if literal_one(weight) else left * sqrt(weight.real))
     return block((factors,))
 
@@ -292,7 +290,7 @@ def weighted_lowrank_parts(
             and positive_semidefinite in properties_of(middle)
             and adjoint_update_bases(left, right)
         ):
-            left = left @ operator_sqrt(middle)
+            left = left @ MatrixFunction("sqrt")(middle)
             right = left.H
             middle = identity(left.shape[1], dtype=left.dtype)
         return base, left, middle, right, a.weights[choice]
@@ -370,7 +368,7 @@ def lowrank_core(base, left, right, weight, dtype):
 def lowrank_gram_root(base, basis):
     """The positive semidefinite square root of Uᴴ A⁻¹ U."""
     gram = basis.H @ lowrank_base_inverse(base) @ basis
-    return operator_sqrt(assume(gram, positive_semidefinite))
+    return MatrixFunction("sqrt")(assume(gram, positive_semidefinite))
 
 
 def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
@@ -575,7 +573,7 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
             return None
         combine = kron if isinstance(a, Kronecker) else block_diag
         return tuple(combine(*parts) for parts in zip(*axes, strict=True))
-    if isinstance(a, (Fourier, Permutation, Sine)):
+    if isinstance(a, (DFT, Permutation, DST)):
         unit = identity(a.shape[0], dtype=a.dtype)
         return a, unit, unit
     if isinstance(a, Orthonormal):

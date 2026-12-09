@@ -123,7 +123,7 @@ def _materialize(value, s, limits):
     if value.formation is not None:
         return value.formation
     n, m = s.inputs.size, s.outputs.size
-    if limits.column_loops is not None and n > limits.column_loops:
+    if limits.max_column_loops is not None and n > limits.max_column_loops:
         return None
     return value.apply.repeat(n) + _step(
         0, n * m, n * m, form=n * m if s.inputs.axes and s.outputs.axes else 0
@@ -159,7 +159,7 @@ class ContractionTree:
 
 
 def price(flops, traffic, steps, limits, target=None, *, kernel_flops=()):
-    target = target or limits.target
+    target = target or limits.cost_model
     if target is None:
         return flops, traffic, steps
     width = np.dtype(limits.working_dtype or getattr(target, "dtype", None) or "float64").itemsize
@@ -176,7 +176,7 @@ def _dominates(a, b):
 
 
 def contraction_paths(
-    network, limits=Limits(), target=None, *, action=False, form_limit=None, operands=()
+    network, limits=Limits(), target=None, *, action=False, dense_entry_limit=None, operands=()
 ):
     """Pareto frontier for joint extraction. Memory counts stored intermediate entries.
 
@@ -194,8 +194,8 @@ def contraction_paths(
         g = EGraph()
         atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network._generators]
         operands = tuple((a.signature, _leaf_value(a)) for a in atoms)
-        if form_limit is None and limits.form is None:
-            form_limit = max(
+        if dense_entry_limit is None and limits.max_dense_entries is None:
+            dense_entry_limit = max(
                 [
                     network.inputs.size,
                     network.outputs.size,
@@ -224,10 +224,10 @@ def contraction_paths(
         stored.append(h.signature.inputs.size)
     outputs = h.output_ports if action else h.output_ports + h.input_ports
     output_size = size(outputs)
-    if form_limit is None:
-        form_limit = (
-            limits.form
-            if limits.form is not None
+    if dense_entry_limit is None:
+        dense_entry_limit = (
+            limits.max_dense_entries
+            if limits.max_dense_entries is not None
             else max(*stored, h.signature.outputs.size, h.signature.inputs.size)
         )
     vector_limit = max(h.signature.outputs.size, h.signature.inputs.size)
@@ -258,9 +258,12 @@ def contraction_paths(
 
     def feasible(t):
         return (
-            t.formed <= form_limit
-            and (limits.flops is None or t.flops <= limits.flops)
-            and (limits.memory is None or max(t.memory, t.peak) <= limits.memory)
+            t.formed <= dense_entry_limit
+            and (limits.max_flops is None or t.flops <= limits.max_flops)
+            and (
+                limits.max_memory_entries is None
+                or max(t.memory, t.peak) <= limits.max_memory_entries
+            )
         )
 
     def score(t):

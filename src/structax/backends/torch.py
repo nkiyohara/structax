@@ -945,7 +945,7 @@ class Torch(Backend):
         super().check_traced_status(status, fail)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, attach_pytree_layout, pytree_layout_of
+        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
 
         if kind in _registered:
             return
@@ -974,10 +974,11 @@ class Torch(Backend):
                 structure,
                 tuple(fixed),
                 indices,
+                RetainedLayout(pytree_layout_of(node, "jax")),
             )
 
         def unflatten(children, context):
-            constants, structure, fixed, indices = context
+            constants, structure, fixed, indices, jax_layout = context
             leaves = list(children)
             if indices is not None:
                 leaves = [leaves[i] for i in indices]
@@ -989,6 +990,8 @@ class Torch(Backend):
             for name, value in zip((*static, *data), (*constants, *nested), strict=True):
                 object.__setattr__(node, name, value)
             layout = PyTreeLayout(frozenset(i for i, _ in fixed), structure, indices)
+            if jax_layout.layout is not None:
+                attach_pytree_layout(node, "jax", jax_layout.layout)
             attach_pytree_layout(node, "torch", layout)
             return node
 
