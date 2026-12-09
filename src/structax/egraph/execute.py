@@ -21,12 +21,14 @@ from ..fields import array_leaves
 from ..kernels.kron_multi import kron_axis_exponential, kron_multi_triangular
 from ..limits import Limits
 from ..operators import (
+    Banded,
     Circulant,
     Dense,
     Diagonal,
     MatrixFunction,
     Operator,
     Orthonormal,
+    Selection,
     Triangular,
 )
 from .extract import ExtractedPlan, extract
@@ -355,7 +357,13 @@ def _atom(node, bindings, like):
         v.status = _status(k.all(k.isfinite(a)))
         return v
     if isinstance(value, Operator):
-        return _Map(sig, like, value.matvec, adjoint=value.H.matvec, norm_bound=value.norm_bound)
+        v = _Map(sig, like, value.matvec, adjoint=value.H.matvec, norm_bound=value.norm_bound)
+        if isinstance(value, Selection):
+            v.status = value.index_status()
+        elif isinstance(inverse := value.explicit_inverse(), Banded):
+            pivots, off = inverse.bands
+            v.status = _status(k.all((pivots != 0) & k.isfinite(pivots)) & k.all(k.isfinite(off)))
+        return v
     a = xp.asarray(value)
     meta = dict(node.meta)
     if kind == "diagonal" or meta.get("bandwidth") == (0, 0):
@@ -697,6 +705,8 @@ def _factored(node, parts, strategy, like):
     if form == "kron_parts" and not parts:
         return _diag(sig, k.ones((1,), like=like, dtype=canonical_dtype(like)))
     a = parts[0]
+    if form == "checked_identity":
+        return _diag(sig, k.ones((sig.cod.size,), like=like, dtype=canonical_dtype(like)))
     if form == "sample_update":
         # In whitened coordinates the covariance differs from identity only
         # on range(U). Factor its restriction there and check the complement.

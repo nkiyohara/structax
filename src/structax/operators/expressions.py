@@ -172,6 +172,9 @@ class Product(ProductExpression):
 
     serializable: ClassVar[bool] = True
 
+    # A Gram product stores U once across the plain and adjoint views.
+    _preserve_sharing: ClassVar[bool] = True
+
     factors: tuple[Operator, ...]
 
     def __post_init__(self):

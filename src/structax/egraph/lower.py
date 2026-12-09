@@ -61,8 +61,9 @@ def reshape(graph, node, signature):
 
 def _factor(graph, factor):
     if isinstance(
-        factor.value, (Sum, Product, Inverse, Applied, Kronecker, Component, BlockDiagonal)
-    ):
+        factor.value,
+        (OpenHypergraph, Sum, Product, Inverse, Applied, Kronecker, Component, BlockDiagonal),
+    ) or (isinstance(factor.value, Operator) and factor.value.explicit_inverse() is not None):
         return reshape(graph, operator_node(graph, factor.value), factor.signature)
     return add_leaf(graph, factor)
 
@@ -72,6 +73,10 @@ def operator_node(graph, op):
     sig = matrix_signature(op)
     if isinstance(op, OpenHypergraph):
         node = add_hypergraph(graph, op, lift=_factor)
+    elif (inverse := op.explicit_inverse()) is not None:
+        source = operator_node(graph, inverse)
+        node = graph.add(InverseNode(sig, source))
+        graph.union(node, add_leaf(graph, Factor(op, sig, (0, 1))))
     elif isinstance(op, Inverse):
         child = operator_node(graph, op.operand)
         node = graph.add(InverseNode(graph[child].signature, child))

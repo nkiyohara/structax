@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from math import prod
 from operator import index
 
@@ -101,3 +102,44 @@ class Signature:
 
     T = property(transpose)
     H = T
+
+
+def reshape_axes(axes, shape):
+    """Match contiguous blocks, allowing at most one side of each block to split."""
+    try:
+        shape = (index(shape),)
+    except TypeError:
+        shape = tuple(map(index, shape))
+    old = tuple(a.size for a in axes)
+    if shape.count(-1) > 1 or any(n < -1 for n in shape):
+        raise ValueError(f"invalid reshape dimensions {shape}")
+    if -1 in shape:
+        known = -prod(shape)
+        if not known or prod(old) % known:
+            raise ValueError(f"cannot infer reshape from {old} to {shape}")
+        shape = tuple(prod(old) // known if n == -1 else n for n in shape)
+
+    @cache
+    def match(i, j):
+        if i == len(old):
+            return tuple(Axis(1) for _ in shape[j:]) if all(n == 1 for n in shape[j:]) else None
+        if j == len(shape):
+            return () if all(n == 1 for n in old[i:]) else None
+        if old[i] == shape[j] and (tail := match(i + 1, j + 1)) is not None:
+            return (axes[i], *tail)
+        if old[i] == 1 and (tail := match(i + 1, j)) is not None:
+            return tail
+        if shape[j] == 1 and (tail := match(i, j + 1)) is not None:
+            return (Axis(1), *tail)
+        for k in range(i + 2, len(old) + 1):
+            if prod(old[i:k]) == shape[j] and (tail := match(k, j + 1)) is not None:
+                return (Axis(shape[j]), *tail)
+        for k in range(j + 2, len(shape) + 1):
+            if old[i] == prod(shape[j:k]) and (tail := match(i + 1, k)) is not None:
+                return (*map(Axis, shape[j:k]), *tail)
+        return None
+
+    result = match(0, 0)
+    if result is None:
+        raise ValueError(f"reshape {old} -> {shape} crosses factor boundaries or changes size")
+    return result

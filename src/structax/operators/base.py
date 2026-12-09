@@ -72,6 +72,10 @@ class Operator(Structured):
 
     directly_solvable: ClassVar[bool] = False
 
+    def explicit_inverse(self):
+        """An exact inverse already available in this representation, if any."""
+        return None
+
     def is_directly_solvable(self) -> bool:
         """Whether this structure has a direct solve rule without factorization."""
         return self.directly_solvable

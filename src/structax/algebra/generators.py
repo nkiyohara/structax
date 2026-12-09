@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import singledispatch
 from typing import Any
 
 from .. import kernels
@@ -10,6 +11,15 @@ from ..fields import Structured, array_leaves, static
 from ..operators import Identity, Operator, Orthonormal, Zero
 from ..properties import implied
 from .space import Axis, Signature
+
+
+@singledispatch
+def operator_entries(x):
+    """Form a generator for the dense reference evaluator on its storage device."""
+    source = next(iter(array_leaves(x)), None)
+    n = x.shape[1]
+    indices = kernels.arange(source, n=n)
+    return x.matvec(kernels.one_hot(indices, n=n, dtype=x.dtype or "real"))
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,10 +128,5 @@ class Factor(Structured):
     def entries(self):
         x = self.value
         if isinstance(x, Operator):
-            # Seed the basis from storage so implicit dispatch keeps the device.
-            source = next(iter(array_leaves(x)), None)
-            n = x.shape[1]
-            indices = kernels.arange(source, n=n)
-            x = x.matvec(kernels.one_hot(indices, n=n, dtype=x.dtype or "real"))
-            x = x.reshape(self.signature.cod.shape + self.signature.dom.shape)
+            x = operator_entries(x).reshape(self.signature.cod.shape + self.signature.dom.shape)
         return x.conj() if self.conjugated else x

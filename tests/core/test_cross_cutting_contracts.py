@@ -754,3 +754,25 @@ def test_method_controls():
                 and cls.__name__ != "_Krylov"
                 and {"rtol", "atol", "max_iterations"} & {f.name for f in fields(cls)}
             }
+
+
+def test_jit_low_rank_likelihood_shares_gram_factor():
+    def nll(K, y):
+        x, ld = stx.compute((stx.solve(K, y), stx.logdet(K)))
+        return 0.5 * (y @ x.value + ld.value)
+
+    d = np.arange(1.0, 5.0, dtype=np.float32)
+    u = np.arange(4.0, dtype=d.dtype)[:, None] / 5
+    y = d / 3
+    k = np.diag(d) + u @ u.T
+    x = np.linalg.solve(k, y)
+    expected = 0.5 * (y @ x + np.linalg.slogdet(k)[1])
+    dk_dense = 0.5 * (np.linalg.inv(k) - np.outer(x, x))
+    K = stx.diag(jnp.asarray(d), stx.positive_definite) + stx.low_rank(jnp.asarray(u))
+    value, (dk, dy) = jax.jit(jax.value_and_grad(nll, (0, 1)))(K, jnp.asarray(y))
+    leaves = jax.tree.leaves(dk)
+    assert len(leaves) == 2
+    for got, want in zip(
+        (value, *leaves, dy), (expected, dk_dense.diagonal(), 2 * dk_dense @ u, x), strict=True
+    ):
+        np.testing.assert_allclose(got, want, rtol=1e-5, atol=2e-6)

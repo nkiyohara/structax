@@ -1079,10 +1079,13 @@ def _boundary_response(a, vector, state, *, adjoint=False):
     dtype = working_dtype(a.dtype, canonical_dtype(vector), canonical_dtype(state))
     vector, state = _cast(vector, dtype), _cast(state, dtype)
     if kind == "scalar":
-        b, c, diagonal = (_cast(x, dtype) for x in (a.v, a.u, a.diagonal))
+        c, b, transitions = a._stored()
+        b, c, diagonal = (_cast(x, dtype) for x in (b, c, a.diagonal_entries()))
         b, c, diagonal = b[:, :, None], c[:, None, :], diagonal[:, None, None]
-        transition = _cast(a.transitions, dtype)
+        transition = _cast(transitions, dtype)
         first = _cast(a.initial_transition, dtype)
+        if a.inverse_bands is not None:
+            first = k.ones((1, 1), dtype=dtype, like=vector)
         if transition is None:
             transition = k.ones((n, r), dtype=dtype, like=vector)
         elif int(n):

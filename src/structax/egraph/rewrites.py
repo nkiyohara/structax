@@ -362,6 +362,35 @@ def tucker(g, i, node):
                 _equate(g, i, FactoredNode(g[i].signature, "tucker", (c, *factors)))
 
 
+def inverse_product(g, i, node):
+    """Cancel inverse pairs and selection embeddings, retaining their validity checks."""
+    if not isinstance(node, FactoredNode) or node.form != "product" or len(node.parts) != 2:
+        return
+    a, b = node.parts
+    # Adjoint contiguous selections with the same interval compose to identity.
+    # Keep both children in the witness so execution checks each index array.
+    picks, embeddings = (
+        {
+            dict(n.meta)["interval"]
+            for n in g[part].nodes
+            if isinstance(n, AtomNode)
+            and n.kind == "selection"
+            and dict(n.meta).get("embedding") is embedding
+        }
+        for part, embedding in ((a, False), (b, True))
+    )
+    if picks & embeddings:
+        _equate(g, i, FactoredNode(node.signature, "checked_identity", (a, b)))
+        return
+    if a == b and g[a].facts.hermitian and g[a].facts.unitary:
+        _equate(g, i, FactoredNode(node.signature, "checked_identity", (a, b)))
+        return
+    for op, inverse in ((a, b), (b, a)):
+        if g[op].facts.invertible and InverseNode(g[op].signature, op) in g[inverse].nodes:
+            _equate(g, i, FactoredNode(node.signature, "checked_identity", (a, b)))
+            return
+
+
 def diagonal_wire(g, i, node):
     if (
         not isinstance(node, HypergraphNode)
@@ -383,6 +412,7 @@ def diagonal_wire(g, i, node):
 
 
 DEFAULT_RULES = (
+    inverse_product,
     diagonal_wire,
     circulant,
     shared_basis,

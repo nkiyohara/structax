@@ -88,6 +88,11 @@ def _atom_value(node):
     elif k == "banded" and "bandwidth" in dict(node.meta):
         b = min(n, sum(dict(node.meta)["bandwidth"]) + 1)
         return _Value(_step(b * n, m, b * n + n))
+    elif k == "semiseparabletriangular":
+        # One scan carries the generator state; even dense transitions cost
+        # linear work in their stored entries over the sequence.
+        entries = dict(node.meta).get("storage_entries", n * n)
+        return _Value(_step(4 * max(n, entries), m, entries + n))
     elif k == "triangular":
         step = _step(n * n // 2, n, n * n + n)
         return _Value(step, step, _step(n, 2, n))

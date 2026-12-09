@@ -17,9 +17,9 @@ from ..operators.base import tensor_view
 from ..operators.helpers import promote_dtypes, weight_dtype
 from .canonical import canonicalize
 from .evaluate import evaluate_dense
-from .generators import Factor, Spider
+from .generators import Factor, Spider, operator_entries
 from .norms import norm_bound
-from .space import Axis, Signature, Space
+from .space import Axis, Signature, Space, reshape_axes
 from .topology import connectivity
 
 
@@ -179,6 +179,28 @@ class OpenHypergraph(Operator):
             properties=frozenset(),
         )
 
+    def reshape(self, shape):
+        """Group or split consecutive axes. Keep the matrix cut when it survives."""
+        axes = reshape_axes(self.signature.axes, shape)
+        if axes == self.signature.axes:
+            return self
+        space = Space(axes)
+        cuts = [
+            i
+            for i in range(len(space) + 1)
+            if space[:i].size == self.cod.size and space[i:].size == self.dom.size
+        ]
+        if self.dom_ports and cuts:
+            cut = min(cuts, key=lambda i: abs(i - len(self.cod)))
+            operand = self
+        else:
+            cut = len(space)
+            operand = (
+                self.repartition(range(len(self.signature.axes)), ()) if self.dom_ports else self
+            )
+        sig = Signature(space[cut:], space[:cut])
+        return OpenHypergraph.atom(operand, sig)
+
     def transpose(self, axes=None):
         if axes is None:
             return replace(self, cod_ports=self.dom_ports, dom_ports=self.cod_ports)
@@ -222,17 +244,19 @@ class OpenHypergraph(Operator):
         size = prod(self.wires[ports[i]].axis.size for i in positions)
         return replace(self, cod_ports=rows, dom_ports=cols, properties=frozenset()), size
 
-    def sum(self, axis=None):
-        operand = self
-        if getattr(self.dtype, "kind", None) in ("i", "u", "b"):
+    def accumulation_dtype(self):
+        """Backend accumulator dtype for sums and prefix sums."""
+        dtype = self.dtype
+        if getattr(dtype, "kind", None) in ("i", "u", "b"):
             backend = backend_of(*array_leaves(self))
-            dtype = np.dtype(
-                "uint64" if self.dtype.kind == "u" and backend.name != "torch" else "int64"
-            )
+            dtype = np.dtype("uint64" if dtype.kind == "u" and backend.name != "torch" else "int64")
             if backend.name == "jax":
                 dtype = canonical_dtype(np.empty((), dtype=dtype))
-            if dtype != self.dtype:
-                operand = self.astype(dtype)
+        return dtype
+
+    def sum(self, axis=None):
+        dtype = self.accumulation_dtype()
+        operand = self if dtype == self.dtype else self.astype(dtype)
         return operand._reduction(axis)[0]
 
     def mean(self, axis=None):
@@ -329,3 +353,6 @@ def spider(axis, outputs=1, inputs=1, weight=None):
 
 def diag(weight, axis=None):
     return spider(Axis(len(weight)) if axis is None else axis, weight=weight)
+
+
+operator_entries.register(OpenHypergraph, evaluate_dense)

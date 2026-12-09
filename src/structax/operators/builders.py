@@ -742,6 +742,8 @@ def inv(a: Operator) -> Operator:
     """
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
+    if (inverse := a.explicit_inverse()) is not None:
+        return inverse
     if isinstance(a, Identity):
         return a
     if isinstance(a, Inverse):

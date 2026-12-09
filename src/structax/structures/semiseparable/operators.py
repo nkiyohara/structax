@@ -1,18 +1,21 @@
 """Semiseparable operator storage, constructors, and orientation helpers."""
 
 from dataclasses import dataclass, replace
+from numbers import Integral
 from typing import ClassVar
 
 import numpy as np
 
 from ... import kernels as k
+from ...algebra.axis_ops import cumsum
+from ...algebra.hypergraph import axis_positions
 from ...backends import canonical_dtype, register_kinds, snapshot, working_dtype
 from ...fields import static
 from ...ir import guard
 from ...kernels.scans import length
-from ...operators import Array, Leaf, Operator, Zero, dense, identity, select
+from ...operators import Array, Banded, Leaf, Operator, Zero, banded, dense, identity, select
 from ...operators.helpers import array_input, promote_dtypes, static_size
-from ...properties import Property, assume
+from ...properties import Property, assume, invertible
 from ...queries import Query, apply, working_precision
 from .algorithms import (
     DiagonalLowRank,
@@ -109,13 +112,17 @@ class SemiseparableTriangular(Leaf):
 
     serializable: ClassVar[bool] = True
 
-    diagonal: Array
-    u: Array
-    v: Array
+    diagonal: Array | None
+    u: Array | None
+    v: Array | None
     transitions: Array | None = None
     lower: bool = static(default=True)
     chunk_size: int | None = static(default=None)
     initial_transition: Array | None = None
+
+    # A lower bidiagonal inverse is equivalently a rank-one recurrence. Retain
+    # its source so inversion and a PyTree round trip preserve the exact factor.
+    inverse_bands: Banded | None = None
 
     directly_solvable: ClassVar[bool] = True
 
@@ -125,6 +132,24 @@ class SemiseparableTriangular(Leaf):
     def __post_init__(self):
         if not isinstance(self.lower, (bool, np.bool_)):
             raise TypeError("lower must be a static Boolean")
+        if self.inverse_bands is not None:
+            if (
+                self.inverse_bands.offsets != (0, -1)
+                or not self.lower
+                or self.inverse_bands.orientation != "plain"
+                or any(
+                    x is not None
+                    for x in (
+                        self.diagonal,
+                        self.u,
+                        self.v,
+                        self.transitions,
+                        self.initial_transition,
+                    )
+                )
+            ):
+                raise ValueError("a bidiagonal inverse supplies the entire lower recurrence")
+            return
         _validate(self.diagonal, self.u, self.v, self.transitions, self.chunk_size)
         rank = self.u.shape[1]
         if self.initial_transition is not None and self.initial_transition.shape not in (
@@ -135,13 +160,33 @@ class SemiseparableTriangular(Leaf):
 
     @property
     def shape(self):
+        if self.inverse_bands is not None:
+            return self.inverse_bands.shape
         return (self.diagonal.shape[0],) * 2
 
     @property
     def dtype(self):
+        if self.inverse_bands is not None:
+            return self.inverse_bands.dtype
         return _dtype(self.diagonal, self.u, self.v, self.transitions, self.initial_transition)
 
+    def explicit_inverse(self):
+        return self.in_orientation(self.inverse_bands) if self.inverse_bands is not None else None
+
+    def diagonal_entries(self):
+        if self.inverse_bands is not None:
+            return 1 / self.inverse_bands.bands[0]
+        return self.diagonal
+
     def _stored(self):
+        if self.inverse_bands is not None:
+            main, sub = self.inverse_bands.bands
+            # B y = x gives y[i] = x[i]/main[i] - sub[i-1]/main[i] y[i-1].
+            return (
+                k.ones((self.shape[0], 1), dtype=self.dtype, like=main),
+                (1 / main)[:, None],
+                (-sub / main[1:])[:, None],
+            )
         return self.u, self.v, self.transitions
 
     def _sides(self):
@@ -158,9 +203,23 @@ class SemiseparableTriangular(Leaf):
 
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
-        return length(_cast(self.diagonal, dtype)) + _side_bound(
+        return length(_cast(self.diagonal_entries(), dtype)) + _side_bound(
             self._stored(), not self.lower, dtype
         )
+
+
+@cumsum.register(Integral)
+def _prefix_sum(n, *, axis=-1, dtype=None):
+    """Unit lower triangle, parameterized by its bidiagonal inverse."""
+    axis_positions(axis, 1)
+    n = static_size(n, "prefix sum length")
+    if n < 2:
+        return identity(n, dtype=dtype)
+    main = k.ones((n,), dtype=dtype if dtype is not None else "real")
+    difference = banded((main, -main[1:]), (0, -1), invertible)
+    return SemiseparableTriangular(
+        None, None, None, inverse_bands=difference, properties=frozenset((invertible,))
+    )
 
 
 def semiseparable(
@@ -472,7 +531,7 @@ def recurrence_layout(a):
     if getattr(a, "orientation", "plain") != "plain":
         raise ValueError("state_response requires a recurrence in its original orientation")
     if isinstance(a, SemiseparableTriangular) and a.lower:
-        return "scalar", a.v.shape[0], a.v.shape[1], 1, 1
+        return "scalar", a.shape[0], 1 if a.inverse_bands is not None else a.v.shape[1], 1, 1
     if isinstance(a, BlockSemiseparable):
         n, r, p = a.b.shape
         return "block", n, r, p, a.c.shape[1]
@@ -540,7 +599,7 @@ def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
         and a.transitions.shape[0] != a.b.shape[0]
     ) or (
         isinstance(a, SemiseparableTriangular)
-        and a.v.shape[0]
+        and a.shape[0]
         and a.transitions is not None
         and a.initial_transition is None
     ):

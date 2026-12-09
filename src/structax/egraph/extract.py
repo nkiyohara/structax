@@ -171,7 +171,9 @@ class _Search:
 
     def factored(self, node, f, args, s, sigs, choose):
         m, n = s.cod.size, s.dom.size
-        if f == "sample_update":
+        if f == "checked_identity":
+            yield choose(f, _diagonal(n), _step(2 * n, n, 2 * n))
+        elif f == "sample_update":
             if not args[0].diagonal or len(args) != 4:
                 return
             u, v = (_materialize(args[j], sigs[j], self.limits) for j in (1, 2))

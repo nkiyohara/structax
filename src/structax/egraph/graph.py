@@ -558,6 +558,8 @@ class EGraph:
                     diagonal.update(offset + a for a in f.diagonal_axes)
                     offset += len(self[i].signature.cod)
                 return replace(block_facts(fs, tensor=True), diagonal_axes=frozenset(diagonal))
+            case FactoredNode(form="checked_identity"):
+                return ClassFacts(identity=True)
             case FactoredNode(form="product"):
                 return _product_facts(fs)
             case FactoredNode(form="woodbury"):
@@ -652,6 +654,9 @@ def add_leaf(graph, f):
     attrs = dict.fromkeys(f.properties, True)
     sizes = [prod(a.shape) for a in array_leaves(value) if hasattr(a, "shape")]
     attrs["storage_entries"] = max(sizes, default=0)
+    if kind == "selection" and value.interval is not None:
+        attrs["interval"] = value.interval
+        attrs["embedding"] = value.orientation in ("adjoint", "transpose")
     if kind == "banded":
         lo, hi = max(0, -min(value.offsets)), max(0, max(value.offsets))
         attrs["bandwidth"] = (hi, lo) if value.orientation in ("adjoint", "transpose") else (lo, hi)

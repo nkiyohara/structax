@@ -155,7 +155,7 @@ def _ordered(generators, reverse, dtype):
 
 
 def _diagonal(a):
-    return _oriented_entries(a, a.diagonal)
+    return _oriented_entries(a, a.diagonal_entries() if a.diagonal is None else a.diagonal)
 
 
 def _oriented_entries(a, values):
