@@ -7,12 +7,12 @@ from operator import add
 from .. import kernels
 from ..algebra import Axis, Signature, TensorNetwork, TensorSpace, Wire
 from ..algebra.autodiff import (
-    _inline_generators,
-    _insert_direction,
-    _occurrence_environment,
-    _pair_networks,
-    _slots,
-    _storage,
+    inline_generators,
+    insert_direction,
+    network_slots,
+    occurrence_environment,
+    pair_networks,
+    slot_storage,
 )
 from ..backends import canonical_dtype
 from ..fields import array_leaves, map_leaves
@@ -77,7 +77,7 @@ def _entries(network):
         for i, node in enumerate(network.nodes)
         if isinstance(node.value, Product)
     }
-    return ask(Contract(_inline_generators(network, products)))
+    return ask(Contract(inline_generators(network, products)))
 
 
 def _diagonal_environment(network):
@@ -153,25 +153,25 @@ def _pair_occurrence(environment, fixed, value):
         # Leave the structured generator in the pairing so the contraction
         # planner can use its action and compact representation.
         varied = TensorNetwork.from_array(value, environment.signature)
-        return kernels.real(_entries(_pair_networks(environment, varied)))
+        return kernels.real(_entries(pair_networks(environment, varied)))
     return _pair(_entries(environment), value)
 
 
 def _operator_scalar(network, seed):
-    original = _slots(network)
+    original = network_slots(network)
     environments = {
-        key: _occurrence_environment(network, seed, key, slot)
+        key: occurrence_environment(network, seed, key, slot)
         for key, slot in original.items()
         if any(
             getattr(canonical_dtype(v), "kind", None) in ("f", "c")
-            for v in array_leaves(_storage(slot))
+            for v in array_leaves(slot_storage(slot))
         )
     }
 
     def scalar(variable):
-        slots = _slots(variable)
+        slots = network_slots(variable)
         terms = [
-            _pair_occurrence(environment, _storage(original[key]), _storage(slots[key]))
+            _pair_occurrence(environment, slot_storage(original[key]), slot_storage(slots[key]))
             for key, environment in environments.items()
         ]
         # Each occurrence contributes once. The planner ties any repeated input
@@ -348,12 +348,12 @@ def network_frobenius_pullback(query, value, cotangent, *, original):
 
 def _network_directions(network, d):
     """Replace each occurrence once. Repeated storage shares its input direction."""
-    for key, slot in _slots(network).items():
-        for direction in _generator_directions(_storage(slot), d):
-            yield _insert_direction(network, key, direction)
+    for key, slot in network_slots(network).items():
+        for direction in _generator_directions(slot_storage(slot), d):
+            yield insert_direction(network, key, direction)
 
 
-def _direction_of_storage(operator, d):
+def _direction_ofslot_storage(operator, d):
     """Substitute directions, keeping integer coordinates and other exact fields."""
 
     def vary(_, value):
@@ -388,13 +388,13 @@ def _generator_directions(value, d):
         case Orthonormal():
             yield Dense(d.direction(value.matrix), orientation=value.orientation)
         case Triangular():
-            triangle = _direction_of_storage(value, d)
+            triangle = _direction_ofslot_storage(value, d)
             if value.unit:
                 # The stored diagonal was ignored, and the implicit unit is constant.
                 triangle = replace(triangle, matrix=triangle._triangle(), unit=False)
             yield triangle
         case Dense() | Diagonal() | Banded() | Circulant() | Toeplitz() | Sparse():
-            yield _direction_of_storage(value, d)
+            yield _direction_ofslot_storage(value, d)
         case Product() | Kronecker():
             for i, part in enumerate(value.factors):
                 for direction in _generator_directions(part, d):
@@ -610,7 +610,7 @@ def network_norm_tangent(query, value, d, *, original):
     return guard(
         _sum_directions(
             (
-                kernels.real(_entries(_pair_networks(normalized, term)))
+                kernels.real(_entries(pair_networks(normalized, term)))
                 for term in _network_directions(a, d)
             ),
             value,

@@ -23,7 +23,7 @@ from .nodes import TensorNode, Wire
 from .space import Axis, Signature, TensorSpace
 
 
-def _slots(network):
+def network_slots(network):
     """Occurrences of differentiable storage, in the canonical network's numbering."""
     return {
         **{("factor", i): f for i, f in enumerate(network.nodes)},
@@ -31,7 +31,7 @@ def _slots(network):
     }
 
 
-def _storage(slot):
+def slot_storage(slot):
     return slot.value if isinstance(slot, TensorNode) else slot.weight
 
 
@@ -46,7 +46,7 @@ def _directions(slots, nodes, wires):
     by_storage = {}
     for kind, mapping in (("factor", nodes), ("wire", wires)):
         for i, tangent in (mapping or {}).items():
-            value = _storage(slots[_slot(slots, kind, i)])
+            value = slot_storage(slots[_slot(slots, kind, i)])
             if tuple(tangent.shape) != tuple(value.shape):
                 raise ValueError(f"tangent shape for {kind} {i} must be {value.shape}")
             if by_storage.setdefault(id(value), tangent) is not tangent:
@@ -54,7 +54,7 @@ def _directions(slots, nodes, wires):
     return by_storage
 
 
-def _insert_direction(network, key, direction):
+def insert_direction(network, key, direction):
     """Replace one generator or weighted wire while preserving its port orientation."""
     kind, i = key
     if kind == "factor":
@@ -76,13 +76,13 @@ def network_jvp(
     Supply a direction at any occurrence of a shared array. An empty tuple
     denotes zero. Tangents inherit conjugation but have no primal certificates.
     """
-    slots = _slots(network)
+    slots = network_slots(network)
     directions = _directions(slots, node_tangents, wire_tangents)
     terms = []
     for key, slot in slots.items():
-        tangent = directions.get(id(_storage(slot)))
+        tangent = directions.get(id(slot_storage(slot)))
         if tangent is not None:
-            terms.append(_insert_direction(network, key, tangent))
+            terms.append(insert_direction(network, key, tangent))
     return tuple(terms)
 
 
@@ -143,12 +143,12 @@ def _attach(hole, seed, f):
     )
 
 
-def _occurrence_environment(network, seed, key, slot):
+def occurrence_environment(network, seed, key, slot):
     """The entrywise cotangent of one occurrence, in its original port order."""
     return _attach(_open_hole(network, key, slot), seed, _as_factor(slot, key[1]))
 
 
-def _pair_networks(left, right):
+def pair_networks(left, right):
     """Close matching tensor boundaries to compute the complex Frobenius pairing."""
     if left.signature.axes != right.signature.axes:
         raise ValueError("pairing needs matching ordered axes")
@@ -164,7 +164,7 @@ def _pair_networks(left, right):
     )
 
 
-def _inline_generators(network, replacements):
+def inline_generators(network, replacements):
     """Splice entry-equivalent networks into the indicated generator occurrences."""
     if not replacements:
         return network
@@ -253,19 +253,19 @@ def _project(network, target):
 
 
 def _single(network, seed, key, slot):
-    return _project(_occurrence_environment(network, seed, key, slot), _storage(slot))
+    return _project(occurrence_environment(network, seed, key, slot), slot_storage(slot))
 
 
 def node_cotangent(network: TensorNetwork, node_index: int, cotangent) -> TensorNetwork:
     """Pull back one factor occurrence, retaining its stored port order and cut."""
-    slots = _slots(network)
+    slots = network_slots(network)
     key = _slot(slots, "factor", node_index)
     return _single(network, _seed(network, cotangent), key, slots[key])
 
 
 def wire_cotangent(network: TensorNetwork, wire_index: int, cotangent) -> TensorNetwork:
     """Pull back one weighted wire to its stored diagonal vector."""
-    slots = _slots(network)
+    slots = network_slots(network)
     key = _slot(slots, "wire", wire_index)
     return _single(network, _seed(network, cotangent), key, slots[key])
 
@@ -340,7 +340,7 @@ def _shared(network, seed, keys, slots):
 def _groups(slots):
     groups = defaultdict(list)
     for key, slot in slots.items():
-        groups[id(_storage(slot))].append(key)
+        groups[id(slot_storage(slot))].append(key)
     return groups.values()
 
 
@@ -352,7 +352,7 @@ def network_vjp(
     Each requested occurrence includes all aliases, even outside the requested
     indices. Aliases with the same typed cut share the returned network object.
     """
-    slots = _slots(network)
+    slots = network_slots(network)
     requested = set()
     for kind, indices in (("factor", nodes), ("wire", wires)):
         if indices is None:
@@ -423,7 +423,7 @@ def network_hvp(
     preserves derivatives when attaching a structured seed would fuse weights
     or cancel an isometry against a primal operand.
     """
-    slots = _slots(network)
+    slots = network_slots(network)
     directions = _directions(slots, node_tangents, wire_tangents)
     fs, ws = {}, {}
     if not slots:
@@ -435,8 +435,8 @@ def network_hvp(
             f = _as_factor(slots[key], key[1])
             hole = _open_hole(network, key, slots[key])
             df, dw = {}, {}
-            for (kind, i), slot in _slots(hole).items():
-                storage_id = id(_storage(slot))
+            for (kind, i), slot in network_slots(hole).items():
+                storage_id = id(slot_storage(slot))
                 if storage_id in directions:
                     (df if kind == "factor" else dw)[i] = directions[storage_id]
             terms.extend(
