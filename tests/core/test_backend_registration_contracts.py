@@ -525,6 +525,7 @@ def _bound_cases(large, small):
 
 def test_operator_norm_registry():
     from structax.interop import scipy as _scipy_interop  # noqa: F401
+    from structax.structures import sketch as _sketch  # noqa: F401
 
     # These base classes and implicit actions explicitly inherit the no-bound protocol.
     unbounded = set(

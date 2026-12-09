@@ -9,21 +9,11 @@ from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax.backends import by_name, canonical_dtype, use_backend
-from structax.backends.semisep_mimo import register_semisep_mimo
+from structax.backends import use_backend
 from structax.structures.lti_state_space import lti_state_space, zoh_step
 from structax.structures.semiseparable import BlockSemiseparable, causal_state_space, semiseparable
 
 LIMITS = stx.Limits(max_dense_entries=0)
-
-
-@pytest.fixture(autouse=True)
-def registered():
-    import importlib.util
-
-    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
-    for name in names:
-        register_semisep_mimo(by_name(name), canonical_dtype)
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))

@@ -6,6 +6,7 @@ from ... import kernels as k
 from ...algebra import TensorNetwork
 from ...backends import canonical_dtype, working_dtype
 from ...ir import ask, guard, hold, verify_promise
+from ...kernels.linalg import mimo_block_slogdet
 from ...operators import (
     Array,
     Banded,
@@ -67,6 +68,7 @@ from .algorithms import (
     cholesky_generators,
     inverse_diagonal,
 )
+from .mimo import mimo_block_solve
 from .operators import (
     BlockSemiseparable,
     Semiseparable,
@@ -694,7 +696,6 @@ def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
 def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
     """Multiply determinant phases and sum log magnitudes of the diagonal blocks."""
     from ...ir import require
-    from ...kernels.semisep_mimo import mimo_block_slogdet
 
     d = _oriented_entries(a, block_diagonal(a, working_dtype(a.dtype), _planned_matrix))
     sign, log, valid = mimo_block_slogdet(d)
@@ -730,7 +731,6 @@ def diagonal_block_semiseparable(query: DiagonalEntries) -> Array:
 def diagonal_inv_block_semiseparable(query: DiagonalEntries) -> Array:
     """Only inverses of diagonal blocks contribute to the main inverse diagonal."""
     from ...ir import require
-    from ...kernels.semisep_mimo import mimo_block_solve
 
     a = query.operator.operand
     dtype = working_dtype(a.dtype)

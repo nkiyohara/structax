@@ -5,7 +5,11 @@ from math import prod
 from .. import kernels as k
 from ..errors import Unsupported
 from ..ir import ask, guard, require
-from ..kernels.banded_spectral import (
+from ..operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
+from ..properties import hermitian, positive_definite
+from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
+from . import shapes
+from .banded_spectral_algorithms import (
     block_cyclic_selected,
     block_cyclic_slogdet,
     block_cyclic_solve,
@@ -13,10 +17,6 @@ from ..kernels.banded_spectral import (
     reblock_bands,
     secular_eigh,
 )
-from ..operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
-from ..properties import hermitian, positive_definite
-from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
-from . import shapes
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .derivatives import eigvals_pullback, logdet_pullback
 from .differentials import eigenvalue_separation

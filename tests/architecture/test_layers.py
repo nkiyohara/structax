@@ -594,8 +594,13 @@ def test_semiseparable_family_dependencies_are_explicit():
     members = {name for name in modules if _owner(name) == package}
     assert members == {
         package,
-        *(f"{package}.{name}" for name in ("operators", "algorithms", "rules")),
+        *(f"{package}.{name}" for name in ("operators", "algorithms", "mimo", "rules")),
     }
-    assert not edges[f"{package}.algorithms"] & members
+    assert not edges[f"{package}.mimo"] & members
+    assert edges[f"{package}.algorithms"] & members == {f"{package}.mimo"}
     assert edges[f"{package}.operators"] & members == {f"{package}.algorithms"}
-    assert edges[f"{package}.rules"] & members == {f"{package}.operators", f"{package}.algorithms"}
+    assert edges[f"{package}.rules"] & members == {
+        f"{package}.operators",
+        f"{package}.algorithms",
+        f"{package}.mimo",
+    }

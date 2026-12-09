@@ -8,7 +8,7 @@ import numpy as np
 from ... import kernels
 from ...checks import tolerance
 from ...ir import ask, guard, require, verify_promise
-from ...kernels.semisep_mimo import semisep_matrix_exponential as matrix_exponential
+from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
 from ...operators import (
     Applied,
     BlockDiagonal,

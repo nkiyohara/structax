@@ -6,18 +6,6 @@ from ... import kernels as k
 from ...algebra import TensorNetwork
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
-from ...kernels.toeplitz import (
-    toeplitz_grid_diagonal,
-    toeplitz_grid_frobenius,
-    toeplitz_grid_inverse_diagonal,
-    toeplitz_grid_sample,
-    toeplitz_grid_slogdet,
-    toeplitz_grid_solve,
-    toeplitz_grid_spectrum,
-    toeplitz_grid_values,
-    toeplitz_gs_diagonal,
-    toeplitz_innovations,
-)
 from ...methods import CirculantEmbedding
 from ...operators import (
     Array,
@@ -44,7 +32,19 @@ from ...queries import (
     solve,
 )
 from ...rules.core import fact, properties_of, reduction, rewrite
-from .algorithms import from_spectrum, toeplitz_coordinates
+from .algorithms import (
+    from_spectrum,
+    toeplitz_coordinates,
+    toeplitz_grid_diagonal,
+    toeplitz_grid_inverse_diagonal,
+    toeplitz_grid_sample,
+    toeplitz_grid_slogdet,
+    toeplitz_grid_solve,
+    toeplitz_grid_values,
+    toeplitz_gs_diagonal,
+    toeplitz_innovations,
+)
+from .convolution import toeplitz_grid_frobenius, toeplitz_grid_spectrum
 from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
 
 _GS = "I. Gohberg and A. Semencul, Matematicheskie Issledovaniya 7 (1972), 201–223"

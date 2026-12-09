@@ -11,6 +11,7 @@ from typing import Any, Literal, NamedTuple
 import numpy as np
 
 from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends.registration import register_composite
 from ..errors import Unsupported
 from .cost import Poly, Work
 
@@ -255,6 +256,33 @@ def kernel(
         call.per_column_status = per_column_status
         _declarations[op] = call
         return call
+
+    return declare
+
+
+def composite_kernel(**options):
+    """Declare a costed instruction whose body computes it on concrete arrays.
+
+    Eager calls and the IR interpreter use the same implementation. A
+    keyword-only `backend` parameter receives the executing backend, including
+    when a saved program runs outside its original selection context. Symbolic
+    calls record the declared work and outputs as one instruction.
+    """
+
+    def declare(function):
+        operation = kernel(**options)(function)
+        implementation = signature(function)
+        needs_backend = "backend" in implementation.parameters
+        if needs_backend:
+            operation.__signature__ = implementation.replace(
+                parameters=[p for p in implementation.parameters.values() if p.name != "backend"]
+            )
+
+        def bind(backend):
+            return partial(function, backend=backend) if needs_backend else function
+
+        register_composite(options.get("name") or function.__name__, bind)
+        return operation
 
     return declare
 

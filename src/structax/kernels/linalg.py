@@ -9,7 +9,7 @@ import numpy as np
 
 from ..backends import canonical_dtype
 from .array import astype
-from .declare import broadcast, inexact, kernel, real_inexact
+from .declare import broadcast, composite_kernel, inexact, kernel, real_inexact
 
 Array = Any
 
@@ -288,3 +288,30 @@ def matrix_power(x, *, exponent):
     result=lambda x: (((), x.dtype), ((), real_inexact(x))), flops=lambda x: x.shape[0] ** 3 / 3
 )
 def slogdet(x): ...
+
+
+@composite_kernel(
+    result=lambda matrix: (
+        (matrix.shape[:-2], matrix.dtype),
+        (matrix.shape[:-2], real_inexact(matrix)),
+        ((), "bool"),
+    ),
+    flops=lambda matrix: 4 * prod(matrix.shape) * matrix.shape[-1],
+    memory=lambda matrix: 3 * prod(matrix.shape),
+)
+def mimo_block_slogdet(matrix, *, backend):
+    """Signs and logarithms of determinants of independent square blocks."""
+    k = backend.kernels
+    sign, log = k["slogdet"](matrix)
+    valid = k["all"](k["isfinite"](log)) & k["all"](sign != 0)
+    return sign, log, valid
+
+
+@composite_kernel(
+    result=lambda matrix: (matrix.shape, matrix.dtype),
+    flops=lambda matrix: 128 * matrix.shape[0] ** 3,
+    memory=lambda matrix: 16 * prod(matrix.shape),
+)
+def semisep_matrix_exponential(matrix, *, backend):
+    """The matrix exponential, including singular and complex matrices."""
+    return backend.kernels["matrix_exp"](matrix)

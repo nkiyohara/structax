@@ -263,7 +263,7 @@ def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
         values = _affine_action(transition, b, c, d, rhs, dtype)
         return k.flip(values) if reverse else values
     if inverse and parallel_inverse:
-        from ...kernels.semisep_mimo import matrix_affine_prefix
+        from ..semiseparable.mimo import matrix_affine_prefix
 
         pivot = k.sum(c * b) + d
         valid = k.isfinite(pivot) & k.ne(pivot, 0)

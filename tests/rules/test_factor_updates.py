@@ -11,8 +11,6 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import default_rules
-from structax.backends import by_name, canonical_dtype
-from structax.backends.factor_updates import register_factor_updates
 from structax.kernels.factor_updates import cholesky_update, qr_update
 from structax.operators import Banded, Factored, dense, orthonormal, triangular
 from structax.rules import factor_updates as updates
@@ -20,7 +18,6 @@ from structax.rules import factor_updates as updates
 
 @pytest.fixture
 def registered_backend(backend):
-    register_factor_updates(by_name(backend.name), canonical_dtype)
     return backend
 
 

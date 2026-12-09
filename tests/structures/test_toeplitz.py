@@ -10,13 +10,7 @@ from support.toeplitz import dense_grid, dense_toeplitz
 
 import structax as stx
 from structax import default_rules
-from structax.backends import by_name, canonical_dtype, use_backend
-from structax.backends.toeplitz import register_toeplitz
-from structax.kernels.toeplitz import (
-    toeplitz_grid_sample,
-    toeplitz_gs_diagonal,
-    toeplitz_innovations,
-)
+from structax.backends import use_backend
 from structax.structures.toeplitz import (
     CirculantEmbedding,
     bccb,
@@ -25,19 +19,15 @@ from structax.structures.toeplitz import (
     block_toeplitz,
     bttb,
 )
+from structax.structures.toeplitz.algorithms import (
+    toeplitz_grid_sample,
+    toeplitz_gs_diagonal,
+    toeplitz_innovations,
+)
 
 RULES = default_rules
 
 LIMITS = stx.Limits(max_dense_entries=0)
-
-
-@pytest.fixture(scope="module", autouse=True)
-def register_backends():
-    import importlib.util
-
-    names = ("numpy", "jax", "torch") if importlib.util.find_spec("torch") else ("numpy", "jax")
-    for name in names:
-        register_toeplitz(by_name(name), canonical_dtype)
 
 
 @pytest.mark.slow

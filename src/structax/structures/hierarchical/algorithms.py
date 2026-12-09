@@ -5,6 +5,7 @@ from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
+from ...kernels.declare import composite_kernel, inexact
 from ...operators import Array, Inverse, Operator
 from ...properties import hermitian, positive_definite
 from .operators import (
@@ -451,6 +452,16 @@ def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     return phase, a.magnitude
 
 
+@composite_kernel(
+    name="hierarchical_row_product",
+    result=lambda a, b: ((a.shape[0],), inexact(a, b)),
+    flops=lambda a, b: 2 * a.shape[0] * a.shape[1],
+)
+def _row_product(a, b, *, backend):
+    """Diagonal of a @ b.H from corresponding rows."""
+    return backend.kernels["sum"](a * backend.kernels["conj"](b), axis=-1)
+
+
 def selected_hodlr(tree):
     """Propagate inverse Schur updates top-down to the diagonal leaves.
 
@@ -459,7 +470,6 @@ def selected_hodlr(tree):
     global identity or inverse columns are formed. For fixed leaf size the
     conservative bound is O(n r² depth²), since ancestor bases need not nest.
     """
-    from ...kernels.hierarchical import hierarchical_row_product
 
     def descend(tree, incoming):
         if len(tree) == 1:
@@ -468,9 +478,7 @@ def selected_hodlr(tree):
             diagonal = k.sum(k.real(k.conj(inverse) * inverse), axis=0)
             for basis, weight in incoming:
                 mapped = k.solve_triangular(leaf, basis, lower=True, orientation="adjoint")
-                diagonal = diagonal + k.real(
-                    hierarchical_row_product(k.matmul(mapped, weight), mapped)
-                )
+                diagonal = diagonal + k.real(_row_product(k.matmul(mapped, weight), mapped))
             return diagonal
         left, right, ql, qr, coupling, core = tree
         near, far = [], []
@@ -780,14 +788,10 @@ def solve_nested_hss(factor, rhs, adjoint, dtype):
 
 
 def selected_general_hss(factor):
-    from ...kernels.hierarchical import hierarchical_row_product
-
     def descend(node, incoming):
         if not node.children:
             inverse = _solve_lu(node.lu, node.pivots, _identity(node.size, node.lu), False)
-            return k.diagonal(inverse) + hierarchical_row_product(
-                k.matmul(node.left, incoming), node.right
-            )
+            return k.diagonal(inverse) + _row_product(k.matmul(node.left, incoming), node.right)
         update = node.correction + k.matmul(k.matmul(node.left, incoming), _adjoint(node.right))
         values, row, column = [], 0, 0
         for child in node.children:

@@ -14,8 +14,6 @@ from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_arr
 
 import structax as stx
 from structax import kernels
-from structax.backends import by_name, canonical_dtype
-from structax.backends.hierarchical import register_hierarchical
 from structax.structures import hierarchical
 from structax.structures.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss
 from structax.structures.hierarchical.rules import rules as hierarchical_rules
@@ -329,22 +327,11 @@ def test_torch_cpu():
         )
 
 
-@pytest.fixture(autouse=False)
-def hierarchical_backends():
-    for name in ("numpy", "jax", "torch"):
-        try:
-            backend = by_name(name)
-        except (ImportError, stx.Unsupported):
-            continue
-        register_hierarchical(backend, canonical_dtype)
-
-
 def _hierarchical_compute(query):
     return stx.results(query, limits=stx.Limits(max_dense_entries=0))
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_selected_inverse(kind, dtype):
@@ -371,7 +358,6 @@ def test_selected_inverse(kind, dtype):
         np.testing.assert_allclose(result.value, reference, atol=1e-10, rtol=1e-10)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 def test_hss_root_samples():
     args, dense = make_hss(2, np.complex128)
     op = stx.assume(hss(*args), stx.positive_definite)
@@ -392,7 +378,6 @@ def test_hss_root_samples():
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("general", [False, True])
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_general_hss_selected(general, backend):
@@ -429,7 +414,6 @@ def test_general_hss_selected(general, backend):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     "count",
     [
@@ -487,7 +471,6 @@ def test_arbitrary_leaves_and_compression(count, kind):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
@@ -525,7 +508,6 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("kind", ["hodlr", "hss", "hss_general"])
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("complex_values", [False, True])
@@ -574,7 +556,6 @@ def test_selected_derivative(kind, backend, complex_values):
             np.testing.assert_allclose(to_host_array(actual), to_host_array(expected), atol=1e-9)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_hss_false_pd_promise(backend):
     if backend == "torch":
@@ -593,7 +574,6 @@ def test_hss_false_pd_promise(backend):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_matrix_free_compression_determinism(kind, backend):
@@ -631,7 +611,6 @@ def test_matrix_free_compression_determinism(kind, backend):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 def test_shared_factor_and_cost_scaling(kind):
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
@@ -661,7 +640,6 @@ def test_shared_factor_and_cost_scaling(kind):
         assert costs[1] / costs[0] < (3 if kind == "hodlr" else 2.4)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     "count", [3, pytest.param(5, marks=pytest.mark.slow), pytest.param(10, marks=pytest.mark.slow)]
 )
@@ -790,7 +768,6 @@ def test_ulv_solve_and_det_smoke(general, dtype):
     test_ulv_solve_and_det(general, dtype)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(("dtype", [np.float64, np.complex128]), ("kind", ["hodlr", "hss"]))
 )
@@ -798,7 +775,6 @@ def test_selected_inverse_smoke(kind, dtype):
     test_selected_inverse(kind, dtype)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(("backend", ["numpy", "jax", "torch"]), ("general", [False, True]))
 )
@@ -806,7 +782,6 @@ def test_general_hss_selected_smoke(general, backend):
     test_general_hss_selected(general, backend)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(
         ("kind", ["hodlr", "hss"]),
@@ -829,7 +804,6 @@ def test_arbitrary_leaves_and_compression_smoke(count, kind):
     test_arbitrary_leaves_and_compression(count, kind)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(
         ("dtype", [np.float64, np.complex128]),
@@ -841,7 +815,6 @@ def test_backend_selected_and_covariance_smoke(backend, kind, dtype):
     test_backend_selected_and_covariance(backend, kind, dtype)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(
         ("complex_values", [False, True]),
@@ -853,7 +826,6 @@ def test_selected_derivative_smoke(kind, backend, complex_values):
     test_selected_derivative(kind, backend, complex_values)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(
     *representative_cases(("backend", ["numpy", "jax", "torch"]), ("kind", ["hodlr", "hss"]))
 )
@@ -881,7 +853,6 @@ def test_structured_cost_smoke(constructor, data):
     test_structured_cost(constructor, data)
 
 
-@pytest.mark.usefixtures("hierarchical_backends")
 @pytest.mark.parametrize(*representative_cases(("kind", ["hodlr", "hss"]), count=None))
 def test_shared_factor_and_cost_scaling_smoke(kind):
     test_shared_factor_and_cost_scaling(kind)

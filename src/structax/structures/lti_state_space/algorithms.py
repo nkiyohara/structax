@@ -135,7 +135,7 @@ def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
     """
     b, dt, dtype = _step_inputs(transition, b, dt, matrix_input=True)
     if not isinstance(transition, (Diagonal, Identity)):
-        from ...kernels.semisep_mimo import semisep_matrix_exponential
+        from ...kernels.linalg import semisep_matrix_exponential
 
         if not isinstance(transition, Dense) and _dplr_indices(transition) is None:
             raise ValueError("zero-order hold needs a diagonal, DPLR, or dense transition")
@@ -255,7 +255,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     from array_api_compat import array_namespace
 
     from ...backends import backend_of, canonical_dtype
-    from ...kernels.semisep_mimo import semisep_matrix_exponential
+    from ...kernels.linalg import semisep_matrix_exponential
 
     if scaling not in ("auto", "none"):
         raise ValueError("scaling must be 'auto' or 'none'")

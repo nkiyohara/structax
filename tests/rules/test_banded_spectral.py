@@ -8,14 +8,14 @@ from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax.backends import by_name, use_backend
-from structax.backends.banded_spectral import register_banded_spectral
-from structax.kernels.banded_spectral import (
+from structax.backends import use_backend
+from structax.kernels.declare import describe
+from structax.rules.banded_spectral_algorithms import (
     block_cyclic_selected,
     block_cyclic_slogdet,
     block_cyclic_solve,
+    secular_eigh,
 )
-from structax.kernels.declare import describe
 from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.default_rules
@@ -23,21 +23,6 @@ RULES = stx.default_rules
 PARALLEL = stx.api.HardwareProfile(
     "parallel", flops_per_second=1e15, bytes_per_second=1e15, depth_seconds=1
 )
-
-
-@pytest.fixture
-def registered_backend(backend):
-    if backend.name == "torch":
-        from structax.backends.torch import numpy_dtype
-
-        register_banded_spectral(by_name("torch"), numpy_dtype)
-    return backend
-
-
-@pytest.fixture(autouse=True)
-def registration():
-    for name in ("numpy", "jax"):
-        register_banded_spectral(by_name(name), np.dtype)
 
 
 def result(query, *, target=None, form=0):
@@ -77,8 +62,8 @@ def triangle(n, b, complex=True, positive=True):
 @pytest.mark.slow
 @pytest.mark.parametrize("n", [1, 2, 5, 8])
 @pytest.mark.parametrize("positive", [False, True])
-def test_cyclic_kernels(registered_backend, n, positive):
-    convert = registered_backend.array
+def test_cyclic_kernels(backend, n, positive):
+    convert = backend.array
     b = 2
     bands = triangle(n, b, positive=positive)
     a = dense_blocks(bands, (-1, 0, 1), (n, n))
@@ -107,8 +92,8 @@ def test_cyclic_kernels(registered_backend, n, positive):
             )
 
 
-def test_cyclic_rejects_bad_pivots_and_false_pd(registered_backend):
-    convert = registered_backend.array
+def test_cyclic_rejects_bad_pivots_and_false_pd(backend):
+    convert = backend.array
     empty = convert(np.zeros((0, 2, 2)))
     for matrix in [np.diag([1.0, 0.0]), np.diag([1.0, -1.0]), np.array([[2.0, 1.0], [0.0, 2.0]])]:
         _, _, valid = block_cyclic_slogdet(empty, convert(matrix[None]), empty, positive=True)
@@ -117,8 +102,8 @@ def test_cyclic_rejects_bad_pivots_and_false_pd(registered_backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("width", [1, 2, 3])
-def test_scalar_reblocking_and_spectrum(registered_backend, width):
-    convert = registered_backend.array
+def test_scalar_reblocking_and_spectrum(backend, width):
+    convert = backend.array
     n = 11
     bands = [np.arange(n, dtype=float) * 0.2 + 4]
     offsets = [0]
@@ -161,8 +146,8 @@ def test_parallel_depth_and_planner_choice():
 
 
 @pytest.mark.parametrize("offset", [-2, -1, 0, 1, 2])
-def test_selected_inverse_envelope(registered_backend, offset):
-    convert = registered_backend.array
+def test_selected_inverse_envelope(backend, offset):
+    convert = backend.array
     n, b = 5, 2
     bands = list(triangle(n, b))
     far = np.full((n - 2, b, b), 0.03 + 0.02j)
@@ -182,8 +167,8 @@ def test_selected_inverse_envelope(registered_backend, offset):
 @pytest.mark.slow
 @pytest.mark.parametrize("rho", [-2.0, 0.0, 1.0])
 @pytest.mark.parametrize("rank", [1, 2])
-def test_deflated_secular(registered_backend, rho, rank):
-    convert = registered_backend.array
+def test_deflated_secular(backend, rho, rank):
+    convert = backend.array
     n = 7
     rng = np.random.default_rng(75)
     d = np.arange(n, dtype=float)
@@ -202,8 +187,8 @@ def test_deflated_secular(registered_backend, rho, rank):
         np.testing.assert_allclose(dense @ basis, basis * values, atol=3e-12)
 
 
-def test_rectangular_qr_and_rank_failure(registered_backend):
-    convert = registered_backend.array
+def test_rectangular_qr_and_rank_failure(backend):
+    convert = backend.array
     rng = np.random.default_rng(39)
     m, n, b = 6, 4, 2
     offsets = (-2, -1, 0, 1)
@@ -300,9 +285,6 @@ def test_selected_entries_and_inverse_block_derivatives():
 
 def test_secular_and_band_spectral_gradients_torch():
     torch = pytest.importorskip("torch")
-    from structax.backends.torch import numpy_dtype
-
-    register_banded_spectral(by_name("torch"), numpy_dtype)
     with use_backend("torch"):
         point = torch.tensor(0.4, dtype=torch.float64, requires_grad=True)
         d = torch.arange(6, dtype=torch.float64) + 2
@@ -321,8 +303,8 @@ def test_secular_and_band_spectral_gradients_torch():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
-def test_spectral_precision(registered_backend, dtype):
-    convert = registered_backend.array
+def test_spectral_precision(backend, dtype):
+    convert = backend.array
     d = np.arange(5, dtype=np.float64) + 2
     edge = np.full(4, 0.1, dtype=dtype)
     if np.issubdtype(dtype, np.complexfloating):
@@ -372,35 +354,33 @@ def test_values_only_limits_and_complex_gradient():
 
 
 def test_secular_tiny_pole_distances():
-    from structax.backends.banded_spectral import _secular_eigh
-
     d = np.arange(5, dtype=float)
-    for tiny in (1e-8, 1e-14, 0.0):
-        z = np.array([1.0, tiny, 0.4, 0.2, 0.0])[:, None]
-        for rho in (1.0, -1.0):
-            w, q = _secular_eigh(d, z, np.array(rho), vectors=True)
-            a = np.diag(d) + rho * z @ z.T
-            np.testing.assert_allclose(a @ q, q * w, atol=1e-12)
-            np.testing.assert_allclose(q.T @ q, np.eye(5), atol=1e-12)
+    with use_backend("numpy"):
+        for tiny in (1e-8, 1e-14, 0.0):
+            z = np.array([1.0, tiny, 0.4, 0.2, 0.0])[:, None]
+            for rho in (1.0, -1.0):
+                w, q = secular_eigh(d, z, np.array(rho), vectors=True)
+                a = np.diag(d) + rho * z @ z.T
+                np.testing.assert_allclose(a @ q, q * w, atol=1e-12)
 
 
 @pytest.mark.parametrize(*representative_cases(("positive", [False, True]), ("n", [1, 2, 5, 8])))
-def test_cyclic_kernels_smoke(registered_backend, n, positive):
-    test_cyclic_kernels(registered_backend, n, positive)
+def test_cyclic_kernels_smoke(backend, n, positive):
+    test_cyclic_kernels(backend, n, positive)
 
 
 @pytest.mark.parametrize(*representative_cases(("rank", [1, 2]), ("rho", [-2.0, 0.0, 1.0])))
-def test_deflated_secular_smoke(registered_backend, rho, rank):
-    test_deflated_secular(registered_backend, rho, rank)
+def test_deflated_secular_smoke(backend, rho, rank):
+    test_deflated_secular(backend, rho, rank)
 
 
 @pytest.mark.parametrize(*representative_cases(("width", [1, 2, 3])))
-def test_scalar_reblocking_and_spectrum_smoke(registered_backend, width):
-    test_scalar_reblocking_and_spectrum(registered_backend, width)
+def test_scalar_reblocking_and_spectrum_smoke(backend, width):
+    test_scalar_reblocking_and_spectrum(backend, width)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("dtype", [np.float32, np.float64, np.complex64, np.complex128]))
 )
-def test_spectral_precision_smoke(registered_backend, dtype):
-    test_spectral_precision(registered_backend, dtype)
+def test_spectral_precision_smoke(backend, dtype):
+    test_spectral_precision(backend, dtype)

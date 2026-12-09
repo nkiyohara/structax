@@ -11,7 +11,7 @@ from .. import kernels
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
-from ..kernels.semisep_mimo import mimo_block_slogdet
+from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
     Applied,
     Block,

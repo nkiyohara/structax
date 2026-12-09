@@ -23,6 +23,14 @@ from ...kernels.scans import (
 from ...operators import Diagonal, Identity, Operator, Zero
 from ...operators.helpers import promote_dtypes
 from ...rules.shapes import identity_weight
+from .mimo import (
+    diagonal_affine_prefix,
+    matrix_affine_prefix,
+    mimo_block_solve,
+    semisep_banded_qr,
+    semisep_qr_substitute,
+    semisep_structured_action,
+)
 
 
 @dataclass(frozen=True)
@@ -119,8 +127,6 @@ def boundary_scan(transition, b, c, d, vector, state, *, complete_diagonal=False
 
 def structured_action(generators, rhs, block=1, pivots=None):
     """Eliminate narrow update coordinates through a compact unit triangle."""
-    from ...kernels.semisep_mimo import semisep_structured_action
-
     u, v, transitions = generators
     w, left, right = transitions
     n, rank = u.shape
@@ -610,15 +616,11 @@ def general_band(a, dtype):
 
 
 def general_qr(a, dtype):
-    from ...kernels.semisep_mimo import semisep_banded_qr
-
     band, stride = general_band(a, dtype)
     return (*semisep_banded_qr(band), stride)
 
 
 def general_substitute(factors, vector, *, transposed=False):
-    from ...kernels.semisep_mimo import semisep_qr_substitute
-
     upper, cosine, sine, valid, stride = factors
     rhs = vector[:, None] if len(vector.shape) == 1 else vector
     padding = k.zeros((rhs.shape[0], stride - 1, rhs.shape[1]), dtype=rhs.dtype, like=rhs)
@@ -693,12 +695,6 @@ def _direct_action(op, x):
 
 
 def block_action(a, vector, *, inverse=False, action=_direct_action, form=None):
-    from ...kernels.semisep_mimo import (
-        diagonal_affine_prefix,
-        matrix_affine_prefix,
-        mimo_block_solve,
-    )
-
     dtype = (
         working_dtype(a.dtype, canonical_dtype(vector))
         if inverse
@@ -746,8 +742,6 @@ def block_action(a, vector, *, inverse=False, action=_direct_action, form=None):
 
 def parallel_triangle(triangle, vector):
     """Close the scalar pivot feedback, then scan dense affine transitions."""
-    from ...kernels.semisep_mimo import matrix_affine_prefix
-
     dtype = working_dtype(triangle.dtype, canonical_dtype(vector))
     (reverse,) = _directions(triangle)
     u, v, t = _ordered(triangle._sides()[0], reverse, dtype)

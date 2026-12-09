@@ -35,6 +35,12 @@ from ...operators.builders import permutation_from_bijection
 from ...properties import assume, hermitian, isometry, positive_definite, unitary
 from ...queries import apply, solve, working_precision
 from ...rules import shapes
+from ...rules.banded_spectral_algorithms import (
+    block_cyclic_selected,
+    block_cyclic_slogdet,
+    block_cyclic_solve,
+    reblock_bands,
+)
 from ...rules.core import properties_of
 from .operators import (
     BandedQ,
@@ -673,9 +679,7 @@ def _aligned_product(a):
 
 
 def parallel_solve(a, vector):
-    """Backend odd-even elimination with a logarithmic-depth work declaration."""
-    from ...kernels.banded_spectral import block_cyclic_solve
-
+    """Odd-even elimination with a logarithmic-depth work declaration."""
     dtype = working_precision(a, vector)
     lower, diagonal, upper = _tridiagonal(a, dtype)
     rhs = k.reshape(_cast(vector, dtype), shape=(*diagonal.shape[:2], prod(vector.shape[1:])))
@@ -687,8 +691,6 @@ def parallel_solve(a, vector):
 
 def parallel_slogdet(a):
     """A geometric series of independent pivots gives the determinant."""
-    from ...kernels.banded_spectral import block_cyclic_slogdet
-
     phase, value, valid = block_cyclic_slogdet(
         *_tridiagonal(a, working_precision(a)), positive=positive_definite in properties_of(a)
     )
@@ -719,8 +721,6 @@ def parallel_selected_diagonal(a, offset):
 
 def selected_blocks(a, offset):
     """Reblock a wider envelope, then read its selected inverse entries."""
-    from ...kernels.banded_spectral import block_cyclic_selected, reblock_bands
-
     width = int(a.bands[0].shape[1])
     group = max(1, max(map(abs, a.offsets)))
     bands = dict(a._bands())

@@ -336,9 +336,10 @@ def test_builder_shares_factor_and_runs_on_actual_arrays():
     np.testing.assert_allclose(logdet.value, np.linalg.slogdet(h)[1])
 
 
-def test_zero_input_constants_and_static_operations():
+@pytest.mark.parametrize("dtype", [np.int32, np.float64])
+def test_zero_input_constants_and_static_operations(dtype):
     n = k.Poly.symbol("n", 4)
-    a = ir.Value((n, n), np.dtype("float64"))
+    a = ir.Value((n, n), np.dtype(dtype))
     with ir.Builder((a,)) as builder:
         unit = k.eye(n=n, dtype=a.dtype)
         rhs = k.ones((n,), dtype=a.dtype)
@@ -347,13 +348,36 @@ def test_zero_input_constants_and_static_operations():
         out = y + k.transpose(a)[1, ::-1]
         result = builder.finish(out)
     assert [op.op for op in builder.body][:3] == ["eye", "ones", "zeros"]
-    assert not any(op.op == "eye" for op in result.body)
-    h = np.arange(16.0).reshape(4, 4)
+    # Integer identity products fold. Floating-point matmul retains IEEE arithmetic.
+    assert any(op.op == "eye" for op in result.body) == (dtype == np.float64)
+    h = np.arange(16, dtype=dtype).reshape(4, 4)
     (actual,) = ir.run(result, (h,), backend_of(h))
     np.testing.assert_array_equal(actual.value, 1 + h.T[1, ::-1])
     np.testing.assert_array_equal(k.zeros((2,), dtype=np.float64), [0, 0])
     with pytest.raises(Unsupported, match="Builder"):
         k.abs(a)
+
+
+def test_composite_instruction_executes_on_the_program_backend():
+    from structax.backends.numpy import NumPy
+    from structax.kernels.factor_updates import cholesky_update
+
+    lower = np.eye(2)
+    update = np.ones((2, 1))
+    weights = np.array([0.5])
+    arrays = (lower, update, weights)
+    inputs = tuple(ir.Value(a.shape, a.dtype) for a in arrays)
+    with ir.Builder(inputs) as builder:
+        factor, status = cholesky_update(*inputs)
+        program = builder.finish((factor, status))
+
+    instruction = next(ins for ins in program.body if ins.op == "cholesky_update")
+    assert instruction.work == k.describe("cholesky_update", *inputs)[1]
+    with stx.use_backend("jax"):
+        factor, status = ir.run(program, arrays, NumPy())
+    assert isinstance(factor.value, np.ndarray)
+    assert factor.value.dtype == lower.dtype and status.value == 0
+    np.testing.assert_allclose(factor.value, np.linalg.cholesky(lower + 0.5 * update @ update.T))
 
 
 def test_schema_preserves_dimensions_and_promotes_types():
@@ -382,7 +406,7 @@ def test_schema_preserves_dimensions_and_promotes_types():
 
 def test_kernel_kinds_identify_factorizations_and_iterations():
     # Include lazily registered kernels independently of test execution order.
-    from structax.kernels.semisep_mimo import semisep_banded_qr
+    from structax.structures.semiseparable.mimo import semisep_banded_qr
 
     marked = {name: kind for name in _declarations if (kind := k.kernel_kind(name)) is not None}
     assert marked == {
