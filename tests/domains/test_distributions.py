@@ -1076,7 +1076,7 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
     precision = np.linalg.inv(k.astype(float))
     h = design @ precision
     reference = np.linalg.solve(precision + h.T @ h, h.T @ y)
-    for padding in (0, 1):
+    for padding in (0, 1, 2):
         cross = jnp.pad(design, ((0, padding), (0, 0)))
         observation = stx.dense(cross) @ stx.inv(prior.operator)
         weights = jnp.pad(jnp.ones(7, dtype=cross.dtype), (0, padding))
@@ -1093,6 +1093,22 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
             assert np.isnan(answer.diagnostics.residual_norm).all()
         elif not padding:
             assert np.all(answer.diagnostics.backward_error <= 8 * 8 * np.finfo(np.float32).eps)
+
+
+@pytest.mark.parametrize("rows", (1, 2, 3))
+def test_condition_weight_derivative_at_a_masked_observation(rows):
+    prior = Gaussian.from_covariance(stx.identity(2))
+    observation = stx.dense(jnp.eye(rows, 2))
+    y = jnp.arange(1.0, rows + 1)
+
+    def mean(weight):
+        weights = jnp.zeros(rows).at[0].set(weight)
+        return prior.condition(observation, y, noise_precision=stx.diag(weights)).mean()[0]
+
+    # The first posterior mean is w / (1 + w), including its right derivative at zero.
+    value, derivative = jax.jit(jax.value_and_grad(mean))(0.0)
+    np.testing.assert_allclose(value, 0)
+    np.testing.assert_allclose(derivative, 1)
 
 
 def test_nested_vmap_factored_condition_and_distribution_queries():
