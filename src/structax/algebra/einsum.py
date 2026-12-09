@@ -1,0 +1,231 @@
+"""Einstein notation for contractions of arrays, operators, and open hypergraphs."""
+
+from collections import defaultdict
+from dataclasses import replace
+from operator import index
+from string import ascii_letters
+
+from ..operators import Diagonal, Identity, Orthonormal
+from .hypergraph import OpenHypergraph, diag, spider
+from .space import Axis, Signature, Space
+from .topology import Partition
+
+
+def _graph(x):
+    if isinstance(x, OpenHypergraph):
+        return x
+    if isinstance(x, Identity):
+        return spider(Axis(x.n))
+    if isinstance(x, Diagonal):
+        g = diag(x.values)
+        return g.H if x.orientation in ("adjoint", "conjugate") else g
+    if isinstance(x, Orthonormal) and x.orientation != "plain":
+        # Keep Q and its views on the same stored generator for isometry cancellation.
+        if x.orientation == "adjoint":
+            return OpenHypergraph.atom(x.H).H
+        if x.orientation == "transpose":
+            return OpenHypergraph.atom(x.T).T
+        return OpenHypergraph.atom(replace(x, orientation="plain")).H.T
+    return OpenHypergraph.atom(x)
+
+
+def _positions(axes, rank):
+    try:
+        items = (index(axes),)
+    except TypeError:
+        items = axes
+    try:
+        return tuple(range(rank)[index(i)] for i in items)
+    except (TypeError, IndexError) as e:
+        raise ValueError(f"expected axis positions within rank {rank}, got {axes!r}") from e
+
+
+def as_operator(x, *, rows, cols):
+    """View x with the specified codomain and domain positions, sharing its storage."""
+    graph = _graph(x)
+    rank = len(graph.cod_ports) + len(graph.dom_ports)
+    return graph.repartition(_positions(rows, rank), _positions(cols, rank))
+
+
+def sum_axes(operand, axes):
+    """Sum axes at codomain-first positions (negative positions allowed).
+
+    Selecting a shared batch wire removes both its row and column boundary ports.
+    All other ports retain their order and side of the cut.
+    """
+    graph = _graph(operand)
+    ports = graph.cod_ports + graph.dom_ports
+    positions = _positions(axes, len(ports))
+    if len(set(positions)) != len(positions):
+        raise ValueError("sum_axes requires distinct axis positions")
+    shared = set(graph.cod_ports).intersection(graph.dom_ports, (ports[i] for i in positions))
+    cut = len(graph.cod_ports)
+    return replace(
+        graph,
+        cod_ports=tuple(
+            w for i, w in enumerate(graph.cod_ports) if i not in positions and w not in shared
+        ),
+        dom_ports=tuple(
+            w for i, w in enumerate(graph.dom_ports, cut) if i not in positions and w not in shared
+        ),
+    )
+
+
+def _labels(term, *, rank=None, batch=()):
+    """Right-align ellipses using negative integers disjoint from the explicit labels."""
+    left, ellipsis, right = term.partition("...")
+    if any(c not in ascii_letters for c in left + right):
+        raise ValueError(f"invalid subscript {term!r}: expected letters and at most one ellipsis")
+    if rank is not None:
+        width = rank - len(left + right)
+        if width < 0 or (width and not ellipsis):
+            raise ValueError(f"subscript {term!r} does not match operand rank {rank}")
+        batch = range(-width, 0)
+    return (*left, *(batch if ellipsis else ()), *right)
+
+
+def _cut(output, batch, out_axes, in_axes):
+    def positions(axes):
+        if axes is None:
+            return None
+        if isinstance(axes, str):
+            return tuple(output.index(label) for label in _labels(axes, batch=batch))
+        try:
+            items = tuple(axes)
+        except TypeError:
+            items = (axes,)
+        return _positions(
+            (output.index(a) if isinstance(a, str) else a for a in items), len(output)
+        )
+
+    try:
+        rows, cols = positions(out_axes), positions(in_axes)
+    except ValueError as e:
+        raise ValueError(f"invalid output cut {out_axes!r}, {in_axes!r} for {output}") from e
+    all_axes = range(len(output))
+    if rows is None:
+        rows = tuple(i for i in all_axes if i not in cols)
+    if cols is None:
+        cols = tuple(i for i in all_axes if i not in rows)
+    if sorted(rows + cols) != list(all_axes):
+        raise ValueError("out_axes and in_axes must partition the output indices")
+    return tuple(output[i] for i in rows), tuple(output[i] for i in cols)
+
+
+def _output(rhs, occurrences, out_axes, in_axes):
+    batch = sorted(k for k in occurrences if isinstance(k, int))
+    if rhs is None:
+        singles = sorted(k for k, ws in occurrences.items() if isinstance(k, str) and len(ws) == 1)
+        output = (*batch, *singles)
+    else:
+        if rhs.count("|") > 1 or rhs.count("...") > 1:
+            raise ValueError(f"invalid output subscript {rhs!r}")
+        left, cut, right = rhs.partition("|")
+        rows, cols = _labels(left, batch=batch), _labels(right, batch=batch)
+        output = rows + cols
+        if len(set(output)) != len(output):
+            raise ValueError("duplicate index in einsum output")
+        if unknown := set(output).difference(occurrences):
+            raise ValueError(f"output indices absent from inputs: {unknown}")
+        if cut:
+            if out_axes is not None or in_axes is not None:
+                raise ValueError("specify the output cut only once")
+            return rows, cols
+    if out_axes is not None or in_axes is not None:
+        return _cut(output, batch, out_axes, in_axes)
+    return (output[:1], output[1:]) if len(output) == 2 else (output, ())
+
+
+def _unify_types(factors, wires, joins):
+    """Infer anonymous axis types from the typed boundaries they are joined to."""
+    if all(wires[a].axis == wires[b].axis for a, b in joins):
+        return factors, wires
+    types = Partition(len(wires))
+    for a, b in joins:
+        types.join(a, b)
+    for f in factors:
+        if "hermitian" in f.properties:
+            for a, b in zip(f.cod_ports, f.dom_ports, strict=True):
+                types.join(a, b)
+    axes = {}
+    for i, w in enumerate(wires):
+        root = types.root(i)
+        axis = w.axis
+        old = axes.get(root, axis)
+        if (old.name is not None and axis.name is not None and old.name != axis.name) or (
+            old.blocks is not None and axis.blocks is not None and old.blocks != axis.blocks
+        ):
+            raise ValueError(f"incompatible typed axes {old} and {axis}")
+        axes[root] = Axis(
+            axis.size,
+            old.name if old.name is not None else axis.name,
+            old.blocks if old.blocks is not None else axis.blocks,
+        )
+    wires = [replace(w, axis=axes[types.root(i)]) for i, w in enumerate(wires)]
+    typed = []
+    for f in factors:
+        cod = Space(tuple(wires[i].axis for i in f.cod_ports))
+        dom = Space(tuple(wires[i].axis for i in f.dom_ports))
+        typed.append(replace(f, signature=Signature(dom, cod)))
+    return typed, wires
+
+
+def einsum(subscripts, *operands, out_axes=None, in_axes=None):
+    """Build a canonical contraction, splicing graph operands at their open ports.
+
+    Explicit outputs may separate rows and columns with `|` (e.g. `ia,jb->ij|ab`).
+    Alternatively, out_axes and in_axes select labels or positions of the output.
+    An omitted side is the complement in output order. By default two free indices
+    form a matrix, and every other rank forms a tensor state. Ellipses broadcast
+    from the right and lead the alphabetically ordered implicit output.
+    """
+    if not isinstance(subscripts, str):
+        raise ValueError("einsum subscripts must be a string")
+    lhs, arrow, rhs = "".join(subscripts.split()).partition("->")
+    terms = lhs.split(",")
+    if not operands or len(terms) != len(operands):
+        raise ValueError(f"expected {len(terms)} operands for {lhs!r}, got {len(operands)}")
+
+    factors, wires, occurrences = [], [], defaultdict(list)
+    scalar = 1
+    for term, operand in zip(terms, operands, strict=True):
+        g = _graph(operand)
+        ports = g.cod_ports + g.dom_ports
+        labels = _labels(term, rank=len(ports))
+        offset = len(wires)
+        local_sizes = {}
+        for label, w in zip(labels, ports, strict=True):
+            size = g.wires[w].axis.size
+            if local_sizes.setdefault(label, size) != size:
+                raise ValueError(f"repeated index {label!r} has different axis sizes in {term!r}")
+            occurrences[label].append(offset + w)
+        wires.extend(g.wires)
+        factors.extend(f.rewire(range(offset, len(wires))) for f in g.factors)
+        scalar *= g.scalar
+
+    rows, cols = _output(rhs if arrow else None, occurrences, out_axes, in_axes)
+    ports, joins = {}, []
+    for label, ws in occurrences.items():
+        # A singleton broadcasts independently of the large index: summing its
+        # private size-one leg selects its only entry, without expanding storage.
+        nonunit = [w for w in ws if wires[w].axis.size != 1]
+        active = nonunit or ws
+        first = active[0]
+        size = wires[first].axis.size
+        for w in active[1:]:
+            if wires[w].axis.size != size:
+                raise ValueError(
+                    f"index {label!r} has incompatible axis sizes {size}, {wires[w].axis.size}"
+                )
+            joins.append((first, w))
+        ports[label] = first
+
+    factors, wires = _unify_types(factors, wires, joins)
+    return OpenHypergraph(
+        tuple(factors),
+        tuple(wires),
+        tuple(ports[k] for k in rows),
+        tuple(ports[k] for k in cols),
+        scalar,
+        tuple(joins),
+    )

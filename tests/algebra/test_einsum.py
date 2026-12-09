@@ -1,0 +1,249 @@
+"""Dense references, storage sharing, and canonical laws for the einsum frontend."""
+
+import jax
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.algebra import (
+    Axis,
+    OpenHypergraph,
+    Signature,
+    Space,
+    as_operator,
+    einsum,
+    evaluate_dense,
+    spider,
+    sum_axes,
+)
+from structax.structures.lti_ssm import lti_ssm
+
+# Each result is in codomain-first order, including when the cut is explicit.
+CASES = [
+    ("ia,ab,jb->ij", [(3, 2), (2, 4), (5, 4)]),
+    ("ij,jk->ik", [(2, 3), (3, 4)]),
+    ("bi,ij,bj->b", [(3, 2), (2, 4), (3, 4)]),
+    ("ii->i", [(3, 3)]),
+    ("ii->", [(3, 3)]),
+    ("ij,ji->", [(2, 3), (3, 2)]),
+    ("ij,ij->ij", [(2, 3), (2, 3)]),
+    ("ir,jr->ij|r", [(2, 4), (3, 4)]),
+    ("ia,jb->ij|ab", [(2, 3), (4, 2)]),
+    ("bir,bjr->ij", [(2, 3, 4), (2, 5, 4)]),
+    ("bir->ir", [(2, 3, 4)]),
+    ("ij->i", [(2, 3)]),
+    ("zA,Ay", [(2, 3), (3, 4)]),
+    ("bA", [(3, 2)]),
+    ("iii", [(3, 3, 3)]),
+    ("...ij,...jk->...ik", [(2, 1, 3, 4), (5, 4, 2)]),
+    ("...i,...j->...ij", [(1, 3), (4, 5)]),
+    ("i...k,k...j", [(2, 3, 1, 4), (4, 5, 2)]),
+    ("i...,...j->i...j", [(2,), (3, 4)]),
+    ("ii,i->i", [(1, 1), (3,)]),
+    (",ij->ji", [(), (2, 3)]),
+    ("->", [()]),
+]
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_dense_reference(backend):
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+    rng = np.random.default_rng(27)
+    # Map two independent leading dimensions over the same static equations.
+    batched = backend == "jax"
+    batch = (2, 2) if batched else ()
+    inputs = tuple(
+        tuple(rng.standard_normal(batch + shape).astype(np.float32) for shape in shapes)
+        for _, shapes in CASES
+    )
+
+    def build(values):
+        return tuple(einsum(eq, *args) for (eq, _), args in zip(CASES, values, strict=True))
+
+    def evaluate(graphs):
+        return tuple(map(evaluate_dense, graphs))
+
+    with stx.use_backend(backend):
+        if batched:
+            graphs = jax.jit(jax.vmap(jax.vmap(build)))(inputs)
+            leaves, tree = jax.tree.flatten(graphs)
+            rebuilt = tree.unflatten(leaves)
+            assert [g.structural_key for g in rebuilt] == [g.structural_key for g in graphs]
+            results = jax.jit(jax.vmap(jax.vmap(evaluate)))(rebuilt)
+        else:
+            if backend == "torch":
+                inputs_native = tuple(tuple(map(torch.as_tensor, args)) for args in inputs)
+            else:
+                inputs_native = inputs
+            graphs = build(inputs_native)
+            results = evaluate(graphs)
+        for (eq, _), g in zip(CASES, graphs, strict=True):
+            assert isinstance(g, OpenHypergraph)
+            if "|" in eq:
+                assert len(g.dom_ports) == len(eq.partition("|")[2])
+    for (equation, _), args, actual in zip(CASES, inputs, results, strict=True):
+        oracle = equation.replace("|", "")
+        for pos in np.ndindex(batch):
+            expected = np.einsum(oracle, *(x[pos] for x in args))
+            np.testing.assert_allclose(np.asarray(actual)[pos], expected, rtol=5e-6, atol=2e-6)
+
+
+def test_cuts_and_views_share_storage():
+    x = np.arange(24).reshape(2, 3, 4)
+    tensor = einsum("abc->abc", x)
+    assert tensor.cod.shape == x.shape and tensor.dom.shape == ()
+    assert einsum("abc->c", x).cod.shape == (4,)
+    assert einsum("abc->", x).signature == Signature()
+    mat = einsum("abc->ac", x)
+    assert mat.cod.shape == (2,) and mat.dom.shape == (4,)
+    ref = einsum("abc->ca|b", x)
+    for g in (
+        as_operator(x, rows=(2, 0), cols=(1,)),
+        as_operator(tensor, rows=(2, 0), cols=(1,)),
+        einsum("abc->abc", x, out_axes="ca", in_axes="b"),
+        einsum("abc", x, out_axes=(2, 0)),
+        einsum("abc->cab", x, in_axes=(-1,)),
+        einsum("...c->c...", x, out_axes=("c",), in_axes="...").repartition((0, 1), (2,)),
+    ):
+        assert g.factors[0].value is x and g.structural_key == ref.structural_key
+        np.testing.assert_array_equal(evaluate_dense(g), x.transpose(2, 0, 1))
+    np.testing.assert_array_equal(evaluate_dense(sum_axes(x, (0, -1))), x.sum((0, 2)))
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(evaluate_dense(sum_axes(stx.dense(x[0]), 1)), x[0].sum(1))
+        copied = as_operator(stx.diag(x[0, 0]), rows=(0, 1), cols=())
+        np.testing.assert_array_equal(evaluate_dense(sum_axes(copied, 0)), x[0, 0])
+
+
+def test_batch_sum_has_the_same_compound_bond():
+    b, i, j, r = (Axis(n, s) for n, s in ((2, "b"), (3, "i"), (4, "j"), (5, "r")))
+    rng = np.random.default_rng(27)
+    u, v = rng.normal(size=(2, 3, 5)), rng.normal(size=(2, 4, 5))
+    U = OpenHypergraph.atom(u, Signature(cod=Space((b, i, r))))
+    V = OpenHypergraph.atom(v, Signature(cod=Space((b, j, r))))
+    direct = einsum("bir,bjr->ij", U, V)
+    U, V = (as_operator(g, rows=(0, 1), cols=(2,)).batch_diagonal() for g in (U, V))
+    batched = U @ V.T
+    assert batched.cod_ports[0] == batched.dom_ports[0]
+    for axes in (0, 2, (0, 2)):
+        summed = sum_axes(batched, axes)
+        assert direct.structural_key == summed.structural_key
+    (bond,) = direct.connected_components().bonds
+    assert bond.space == Space((b, r)) and len(bond.wires) == 2
+    np.testing.assert_allclose(evaluate_dense(direct), np.einsum("bir,bjr->ij", u, v))
+
+
+def test_fusing_across_graph_boundaries():
+    rng = np.random.default_rng(27)
+    core, u, v, a, b = (rng.normal(size=s) for s in ((2, 3, 4), (5, 2), (4, 3), (2, 5), (3, 4)))
+    t = einsum("abc,ia,jb->ijc", core, u, v)
+    chained = einsum("pi,qj,ijc->pqc", a, b, t)
+    direct = einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
+    assert chained.structural_key == direct.structural_key
+    assert {id(f.value) for f in chained.factors} == set(map(id, (core, u, v, a, b)))
+    np.testing.assert_allclose(
+        evaluate_dense(chained), np.einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
+    )
+
+
+def test_operator_lowering_and_isometry_cancellation():
+    with stx.use_backend("numpy"):
+        q = stx.orthonormal(np.array([[0, 1j], [1, 0], [0, 0]]))
+        d = np.array([3j, 4])
+        a = np.arange(6).reshape(2, 3)
+        Q = einsum("ij->ij", q)
+        eye = spider(Axis(2))
+        for adjoint in (Q.H, q.H):
+            assert einsum("ij,jk->ik", adjoint, Q).structural_key == eye.structural_key
+        assert len(einsum("ij,jk->ik", q.T, Q).factors) == 2
+        # The Q^H in the second contraction reaches Q inside the first contraction.
+        qa = einsum("ij,jk->ik", q, a)
+        cancelled = einsum("ji,ik->jk", Q.H, qa)
+        assert cancelled.structural_key == einsum("jk->jk", a).structural_key
+        for subscript in ("ii,ij->ij", "ik,kj->ij"):
+            for op, weight in ((stx.diag(d), d), (stx.diag(d).H, d.conj()), (stx.identity(2), 1)):
+                g = einsum(subscript, op, a)
+                assert len(g.factors) == 1 and g.factors[0].value is a
+                if isinstance(weight, np.ndarray):
+                    (wire,) = (w for w in g.wires if w.weight is not None)
+                    assert wire.weight is d
+                np.testing.assert_allclose(evaluate_dense(g), a * np.asarray(weight).reshape(-1, 1))
+
+
+def test_operator_expressions_remain_lazy():
+    with stx.use_backend("numpy"):
+        d = np.array([2.0, 3.0, 4.0])
+        a = stx.dense(np.diag(d))
+        for op in (
+            stx.inv(a),
+            a + a,
+            stx.toeplitz(d),
+            stx.banded((d,), (0,)),
+            stx.circulant(d),
+            lti_ssm(stx.diag(d[:1]), d[1:2], d[2:], length=3),
+        ):
+            g = as_operator(op, rows=(1,), cols=(0,))
+            contracted = einsum("ij,j->i", g, d)
+            assert any(f.value is op for f in contracted.factors)
+        np.testing.assert_allclose(evaluate_dense(einsum("ij,j->i", a + a, d)), 2 * d**2)
+
+
+def test_typed_graph_with_raw_array_and_broadcast():
+    i = Axis(3, "i", (1, 2))
+    x = np.arange(3)
+    typed = OpenHypergraph.atom(x, Signature(cod=Space((i,))))
+    g = einsum("i,i->i", typed, x)
+    assert g.cod == typed.cod
+    np.testing.assert_array_equal(evaluate_dense(g), x * x)
+    other = OpenHypergraph.atom(x, Signature(cod=Space((Axis(3, "other"),))))
+    with pytest.raises(ValueError, match="typed axes"):
+        einsum("i,i->i", typed, other)
+    singleton = einsum("ik->ik", x[None])
+    broadcast = einsum("...k,...k->...", singleton, np.ones((0, 3)))
+    assert broadcast.cod.shape == (0,) and evaluate_dense(broadcast).shape == (0,)
+
+
+def test_scaled_bound():
+    with stx.use_backend("numpy"):
+        a, b, c = (np.full((1, 1), n, np.float32) for n in (1e30, 1e20, 1e-30))
+        g = einsum("ij,jk,kl->il", a, b, c)
+        bound = g.norm_bound()
+        assert bound.dtype == np.float32
+        np.testing.assert_allclose(bound, 1e20, rtol=3e-6)
+
+
+@pytest.mark.parametrize(
+    ("eq", "shapes", "kwargs", "error"),
+    [
+        ("i,j", [(2,)], {}, "operands"),
+        ("ij->i", [(2,)], {}, "rank"),
+        ("...ij", [(2,)], {}, "rank"),
+        ("i,i", [(2,), (3,)], {}, "incompatible axis sizes"),
+        ("...i,...i", [(2, 4), (3, 4)], {}, "incompatible axis sizes"),
+        ("ii", [(1, 2)], {}, "repeated index"),
+        ("i->ii", [(2,)], {}, "duplicate"),
+        ("i->i|i", [(2,)], {}, "duplicate"),
+        ("i->j", [(2,)], {}, "absent"),
+        ("i!->i", [(2, 3)], {}, "invalid subscript"),
+        ("i..->i", [(2,)], {}, "invalid subscript"),
+        ("...i...", [(2,)], {}, "invalid subscript"),
+        ("ij->i||j", [(2, 3)], {}, "invalid output"),
+        ("i->i|", [(2,)], {"in_axes": ()}, "only once"),
+        ("ij", [(2, 3)], {"out_axes": (1,), "in_axes": (1,)}, "partition"),
+        ("ij", [(2, 3)], {"out_axes": "k"}, "output cut"),
+        ("ij", [(2, 3)], {"in_axes": (2,)}, "output cut"),
+    ],
+)
+def test_invalid_equations(eq, shapes, kwargs, error):
+    with pytest.raises(ValueError, match=error):
+        einsum(eq, *(np.empty(s) for s in shapes), **kwargs)
+
+
+def test_invalid_axis_positions():
+    x = np.empty((2, 3))
+    with pytest.raises(ValueError, match="partition"):
+        as_operator(x, rows=(0, 1), cols=(0,))
+    with pytest.raises(ValueError, match="distinct"):
+        sum_axes(x, (0, -2))
+    with pytest.raises(ValueError, match="rank 2"):
+        sum_axes(x, 2)

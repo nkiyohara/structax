@@ -1,6 +1,7 @@
 """Multi-axis linear maps as canonical contractions of typed generators."""
 
 from ..backends import register_kinds
+from .einsum import as_operator, einsum, sum_axes
 from .evaluate import evaluate_dense
 from .generators import Factor, Spider
 from .hypergraph import OpenHypergraph, diag, spider
@@ -30,17 +31,20 @@ __all__ = [
     "Signature",
     "Space",
     "Spider",
+    "as_operator",
     "axis_sum",
     "batch_diagonal",
     "compose",
     "diag",
     "diagonal",
+    "einsum",
     "evaluate_dense",
     "hadamard",
     "norm_bound",
     "partial_trace",
     "rowwise_kron",
     "spider",
+    "sum_axes",
     "tensor",
     "trace",
 ]
