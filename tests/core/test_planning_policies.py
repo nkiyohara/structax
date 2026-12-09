@@ -176,7 +176,7 @@ def test_low_precision_lapack_refused_by_plan(name):
         wider_rhs = b.float() if name == "torch" else b.astype(np.float32)
         mixed = stx.solve(stx.triangular(a, lower=True), wider_rhs)
         np.testing.assert_allclose(
-            np.asarray(stx.plan(mixed).results(mixed).unwrap()),
+            np.asarray(stx.plan(mixed)(mixed, errors="raise")),
             np.linalg.solve(np.tril(np.asarray(a, dtype=float)), np.ones(2)),
             rtol=1e-6,
         )

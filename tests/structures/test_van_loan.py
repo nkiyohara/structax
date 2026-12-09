@@ -13,9 +13,9 @@ import structax as stx
 def test_ou_zero_tiny_and_irregular_intervals():
     dt = np.array([0.0, 1e-20, 1e-10, 0.13, 0.7, 2.0])
     with stx.use_backend("numpy"):
-        f, q = stx.state_space.van_loan_step.results(
-            np.array([[-0.8]]), np.array([[1.7]]), dt
-        ).unwrap()
+        f, q = stx.state_space.van_loan_step(
+            np.array([[-0.8]]), np.array([[1.7]]), dt, errors="raise"
+        )
     np.testing.assert_allclose(f[:, 0, 0], np.exp(-0.8 * dt), rtol=3e-15)
     np.testing.assert_allclose(q[:, 0, 0], -1.7 * np.expm1(-1.6 * dt) / 1.6, rtol=3e-15)
     assert q[0, 0, 0] == 0
@@ -35,7 +35,7 @@ def test_matern_companion_closed_form(order):
     nilpotent = a + lam * np.eye(order)
     with stx.use_backend("numpy"):
         for dt in (0.03, 0.2, 0.9):
-            f, q = stx.state_space.van_loan_step.results(a, diffusion, dt).unwrap()
+            f, q = stx.state_space.van_loan_step(a, diffusion, dt, errors="raise")
             exact = np.eye(order) + dt * nilpotent
             if order == 3:
                 exact += dt**2 / 2 * nilpotent @ nilpotent
@@ -54,7 +54,7 @@ def test_independent_quadrature_and_unmodified_hermiticity(complex):
     diffusion = b @ b.conj().T
     with stx.use_backend("numpy"):
         for dt in (0.0, 1e-12, 0.17, 0.6):
-            f, q = stx.state_space.van_loan_step.results(a, diffusion, dt).unwrap()
+            f, q = stx.state_space.van_loan_step(a, diffusion, dt, errors="raise")
             reference, _ = quad_vec(
                 lambda s: expm(s * a) @ diffusion @ expm(s * a.conj().T),
                 0,
@@ -111,14 +111,14 @@ def test_torch_autograd(dt):
     q = torch.tensor([[0.8, 0.1], [0.1, 0.5]], dtype=torch.float64, requires_grad=True)
     t = torch.tensor(dt, dtype=torch.float64, requires_grad=True)
     with stx.use_backend("torch"):
-        f, covariance = stx.state_space.van_loan_step.results(a, q, t).unwrap()
+        f, covariance = stx.state_space.van_loan_step(a, q, t, errors="raise")
         gradients = torch.autograd.grad(f.sum() + covariance.sum(), (a, q, t))
         expected = (a @ f + f @ q @ f.T).sum()
         torch.testing.assert_close(gradients[-1], expected, atol=3e-15, rtol=3e-15)
         assert all(torch.isfinite(g).all() for g in gradients)
-        fs, qs = stx.state_space.van_loan_step.results(
-            a, q, torch.tensor([0.0, dt], dtype=torch.float64)
-        ).unwrap()
+        fs, qs = stx.state_space.van_loan_step(
+            a, q, torch.tensor([0.0, dt], dtype=torch.float64), errors="raise"
+        )
         torch.testing.assert_close(fs[1], f)
         torch.testing.assert_close(qs[1], covariance)
 
@@ -126,7 +126,7 @@ def test_torch_autograd(dt):
 def test_empty_intervals_and_shape_validation():
     with stx.use_backend("numpy"):
         a, q = -np.eye(2), np.eye(2)
-        assert stx.state_space.van_loan_step.results(a, q, np.empty(0)).unwrap()[0].shape == (
+        assert stx.state_space.van_loan_step(a, q, np.empty(0), errors="raise")[0].shape == (
             0,
             2,
             2,
@@ -142,7 +142,7 @@ def test_high_precision_covariance_integral():
         drift = np.diag([-0.7 + 0.3j, -1.1 - 0.2j])
         diffusion = np.array([[0.8, 0.1 + 0.2j], [0.1 - 0.2j, 0.5]])
         for dt in (1e-18, 0.37):
-            _, covariance = stx.state_space.van_loan_step.results(drift, diffusion, dt).unwrap()
+            _, covariance = stx.state_space.van_loan_step(drift, diffusion, dt, errors="raise")
             reference = np.empty((2, 2), dtype=complex)
             for i in range(2):
                 for j in range(2):
@@ -196,8 +196,8 @@ def test_negative_python_interval_before_float32_rounding():
 
 def test_large_representable_covariance_survives_doubling():
     with stx.use_backend("numpy"), np.errstate(over="raise"):
-        f, q = stx.state_space.van_loan_step.results(
-            np.array([[355.0]]), np.array([[300.0]]), 1.0
-        ).unwrap()
+        f, q = stx.state_space.van_loan_step(
+            np.array([[355.0]]), np.array([[300.0]]), 1.0, errors="raise"
+        )
     np.testing.assert_allclose(f, np.exp(355.0), rtol=1e-11)
     np.testing.assert_allclose(q, (300.0 / 710.0 * np.exp(355.0)) * np.exp(355.0), rtol=1e-11)

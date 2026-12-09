@@ -59,9 +59,9 @@ def test_explain_distinguishes_the_inverse_root_from_its_triangular_coefficient(
 
 
 def test_the_same_key_gives_the_same_draw_and_the_covariance_is_the_inverse():
-    _, first = stx.results(queries(p))
-    _, second = stx.results(queries(p))
-    np.testing.assert_array_equal(first.value, second.value)
+    _, first = stx.compute(queries(p))
+    _, second = stx.compute(queries(p))
+    np.testing.assert_array_equal(first, second)
     P = stx.dense(p, stx.positive_definite)
     draws = stx.compute(stx.sample(stx.inv(P), jax.random.key(4), num_samples=40000))
     np.testing.assert_allclose(

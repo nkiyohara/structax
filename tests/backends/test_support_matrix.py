@@ -10,7 +10,6 @@ from support.support_matrix import (
     TRANSFORM_CASES,
     _band_data,
     _band_matrix,
-    _close,
     _entries,
     _exported_solve,
     _problem,
@@ -18,8 +17,9 @@ from support.support_matrix import (
     _transform_problem,
     _value,
     _wide,
+    assert_within_roundoff,
 )
-from support.support_matrix import backend as backend
+from support.support_matrix import cpu_backend as cpu_backend
 from support.support_matrix import dtype as dtype
 from support.support_matrix import jax_cpu as jax_cpu
 from support.support_matrix import torch_compile as torch_compile
@@ -48,13 +48,13 @@ from structax.planner.structure import separate_inputs
         ("sparse_gmres", "generalized_minimal_residual", 0),
     ],
 )
-def test_solve_matrix(backend, dtype, case, rule, form):
-    query, matrix, rhs = _problem(backend, dtype, case)
+def test_solve_matrix(cpu_backend, dtype, case, rule, form):
+    query, matrix, rhs = _problem(cpu_backend, dtype, case)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=form))
     assert rule in {selected.name for selected in plan.rules_used}
     result = plan.results(query)
-    solution = _value(result, backend, dtype)
-    _close(solution, np.linalg.solve(matrix, rhs), dtype)
+    solution = _value(result, cpu_backend, dtype)
+    assert_within_roundoff(solution, np.linalg.solve(matrix, rhs), dtype)
     residual = np.linalg.norm(rhs - matrix @ solution)
     if query.method is None:
         rounding = 8 * len(rhs) * np.finfo(dtype).eps
@@ -66,7 +66,7 @@ def test_solve_matrix(backend, dtype, case, rule, form):
         assert 0 < result.diagnostics.iterations <= query.method.max_iterations
 
 
-def test_queries(backend, dtype):
+def test_queries(cpu_backend, dtype):
     d, lower, upper = _band_data(dtype)
     hermitian = _band_matrix(d, lower, lower.conj())
     general = _band_matrix(d, lower, upper)
@@ -74,10 +74,10 @@ def test_queries(backend, dtype):
     general[0, 0] = _entries(dtype, -4, 0.75)
     rect = general[:, :3].copy()
     rhs = _rhs(dtype, len(d))
-    spd = stx.dense(backend.array(hermitian, dtype), stx.positive_definite)
-    general_op = stx.dense(backend.array(general, dtype))
-    rect_op = stx.dense(backend.array(rect, dtype))
-    b = backend.array(rhs, dtype)
+    spd = stx.dense(cpu_backend.array(hermitian, dtype), stx.positive_definite)
+    general_op = stx.dense(cpu_backend.array(general, dtype))
+    rect_op = stx.dense(cpu_backend.array(rect, dtype))
+    b = cpu_backend.array(rhs, dtype)
     queries = dict(
         logdet=stx.logdet(spd),
         slogdet=stx.slogdet(general_op),
@@ -101,31 +101,31 @@ def test_queries(backend, dtype):
         singular_values=(np.linalg.svd(rect, compute_uv=False), real_dtype),
     )
     for name, (answer, output_dtype) in expected.items():
-        _close(_value(results[name], backend, output_dtype), answer, dtype)
+        assert_within_roundoff(_value(results[name], cpu_backend, output_dtype), answer, dtype)
     determinant = results["slogdet"]
     assert bool(determinant.ok)
     for part, answer, output_dtype in zip(
         determinant.value, np.linalg.slogdet(general), (dtype, real_dtype), strict=True
     ):
-        assert part.device == backend.device
-        assert backend.host(part).dtype == np.dtype(output_dtype)
-        _close(backend.host(part), answer, dtype)
+        assert part.device == cpu_backend.device
+        assert cpu_backend.host(part).dtype == np.dtype(output_dtype)
+        assert_within_roundoff(cpu_backend.host(part), answer, dtype)
 
 
-def test_sample_matches_the_chosen_root(backend, dtype):
+def test_sample_matches_the_chosen_root(cpu_backend, dtype):
     d, lower, _ = _band_data(dtype)
     matrix = _band_matrix(d, lower, lower.conj())
-    operator = stx.dense(backend.array(matrix, dtype), stx.positive_definite)
-    key = backend.key(123)
+    operator = stx.dense(cpu_backend.array(matrix, dtype), stx.positive_definite)
+    key = cpu_backend.key(123)
     query = stx.sample(operator, key, num_samples=3)
     plan = stx.plan(query)
     assert "cholesky" in plan.explain()
-    draws = _value(plan.results(query), backend, dtype)
-    noise = backend.host(backend.normal(key, draws.shape, dtype))
-    _close(draws, np.linalg.cholesky(_wide(matrix)) @ _wide(noise), dtype)
-    np.testing.assert_array_equal(draws, _value(plan.results(query), backend, dtype))
-    rekeyed = stx.sample(operator, backend.key(124), num_samples=3)
-    assert not np.array_equal(draws, _value(plan.results(rekeyed), backend, dtype))
+    draws = _value(plan.results(query), cpu_backend, dtype)
+    noise = cpu_backend.host(cpu_backend.normal(key, draws.shape, dtype))
+    assert_within_roundoff(draws, np.linalg.cholesky(_wide(matrix)) @ _wide(noise), dtype)
+    np.testing.assert_array_equal(draws, _value(plan.results(query), cpu_backend, dtype))
+    rekeyed = stx.sample(operator, cpu_backend.key(124), num_samples=3)
+    assert not np.array_equal(draws, _value(plan.results(rekeyed), cpu_backend, dtype))
 
 
 @pytest.mark.parametrize(
@@ -138,36 +138,36 @@ def test_sample_matches_the_chosen_root(backend, dtype):
         ("iteration_limit", stx.Status.NOT_CONVERGED),
     ],
 )
-def test_failed_solves_mask_every_rhs(backend, dtype, case, expected):
+def test_failed_solves_mask_every_rhs(cpu_backend, dtype, case, expected):
     d, lower, upper = _band_data(dtype)
     method = None
     if case == "singular":
         matrix = _band_matrix(d, lower, upper)
         matrix[-1] = 0
-        operator = stx.dense(backend.array(matrix, dtype))
+        operator = stx.dense(cpu_backend.array(matrix, dtype))
     elif case == "non_spd":
         d[-1] *= -1
-        operator = stx.dense(backend.array(np.diag(d), dtype), stx.positive_definite)
+        operator = stx.dense(cpu_backend.array(np.diag(d), dtype), stx.positive_definite)
     elif case == "violated_hermitian":
         column = _entries(dtype, [4, 0.5, -0.25, 0.125], [0, 0, 0, 0.25])
-        operator = stx.circulant(backend.array(column, dtype), stx.positive_definite)
+        operator = stx.circulant(cpu_backend.array(column, dtype), stx.positive_definite)
     elif case == "unresolved_pivot":
         d[-1] = np.finfo(dtype).eps / 16
         matrix = _band_matrix(d, lower, upper)
-        operator = stx.triangular(backend.array(matrix, dtype))
+        operator = stx.triangular(cpu_backend.array(matrix, dtype))
     else:
-        operator = stx.dense(backend.array(_band_matrix(d, lower, upper), dtype))
+        operator = stx.dense(cpu_backend.array(_band_matrix(d, lower, upper), dtype))
         method = stx.GMRES(max_iterations=0, preconditioner=None)
     rhs = _rhs(dtype, len(d))
     query = stx.solve(
-        operator, backend.array(np.column_stack((rhs, 2 * rhs)), dtype), method=method
+        operator, cpu_backend.array(np.column_stack((rhs, 2 * rhs)), dtype), method=method
     )
     plan = stx.plan(query)
     if case == "violated_hermitian":
         assert stx.hermitian in {prop for _, prop in plan.verified}
     result = plan.results(query)
-    np.testing.assert_array_equal(backend.host(result.status), [expected, expected])
-    value = backend.host(result.value)
+    np.testing.assert_array_equal(cpu_backend.host(result.status), [expected, expected])
+    value = cpu_backend.host(result.value)
     assert value.dtype == np.dtype(dtype)
     assert np.isnan(value).all()
 
@@ -191,14 +191,14 @@ def test_jax_transforms(jax_cpu, dtype, case):
     eager = run(*inputs)
     eager_value = _value(eager, jax_cpu, dtype)
     compiled = jax.jit(run)(*inputs)
-    _close(_value(compiled, jax_cpu, dtype), eager_value, dtype)
+    assert_within_roundoff(_value(compiled, jax_cpu, dtype), eager_value, dtype)
 
     batch = jnp.stack((scale, 2 * scale)), jnp.stack((rhs, -rhs))
     loop = [run(a, b) for a, b in zip(*batch, strict=True)]
     expected = np.stack([_value(result, jax_cpu, dtype) for result in loop])
     mapped = jax.vmap(run)
     for operation in (mapped, jax.jit(mapped)):
-        _close(_value(operation(*batch), jax_cpu, dtype), expected, dtype)
+        assert_within_roundoff(_value(operation(*batch), jax_cpu, dtype), expected, dtype)
 
     def loss(a, b):
         return jnp.vdot(jnp.asarray(weight, dtype=dtype), run(a, b).value).real
@@ -206,21 +206,21 @@ def test_jax_transforms(jax_cpu, dtype, case):
     grad = jax.grad(loss, argnums=(0, 1))
     bars = grad(*inputs)
     for actual, exact in zip(bars, expected_bars, strict=True):
-        _close(actual.conj(), exact, dtype)
+        assert_within_roundoff(actual.conj(), exact, dtype)
     for staged, unstaged in zip(jax.jit(grad)(*inputs), bars, strict=True):
-        _close(staged, unstaged, dtype)
+        assert_within_roundoff(staged, unstaged, dtype)
 
     scale_direction = 0.25j if np.dtype(dtype).kind == "c" else 0.25
     direction = jnp.asarray(scale_direction, dtype=dtype), jnp.flip(rhs)
     loss_value, tangent = jax.jvp(loss, inputs, direction)
-    _close(loss_value, np.vdot(weight, eager_value).real, dtype)
+    assert_within_roundoff(loss_value, np.vdot(weight, eager_value).real, dtype)
     # JAX reports complex cotangents in the bilinear convention.
     transpose = sum(jnp.sum(bar * delta).real for bar, delta in zip(bars, direction, strict=True))
     dense_tangent = sum(
         np.vdot(bar, delta).real for bar, delta in zip(expected_bars, direction, strict=True)
     )
-    _close(tangent, dense_tangent, dtype)
-    _close(tangent, transpose, dtype)
+    assert_within_roundoff(tangent, dense_tangent, dtype)
+    assert_within_roundoff(tangent, transpose, dtype)
 
 
 @pytest.mark.parametrize("case", TRANSFORM_CASES)
@@ -235,7 +235,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     ((value, status, _),), _ = compiled(*arrays)
     assert status == stx.Status.OK
     assert value.dtype == eager.value.dtype and value.device == eager.value.device
-    _close(torch_cpu.host(value), eager_value, dtype)
+    assert_within_roundoff(torch_cpu.host(value), eager_value, dtype)
 
     differentiable = tuple(x.requires_grad_() for x in inputs)
     result = plan(request(*differentiable))
@@ -243,7 +243,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     loss = torch.vdot(weight, result).real
     bars = torch.autograd.grad(loss, differentiable)
     for actual, exact in zip(bars, expected_bars, strict=True):
-        _close(torch_cpu.host(actual), exact, dtype)
+        assert_within_roundoff(torch_cpu.host(actual), exact, dtype)
 
 
 @pytest.mark.parametrize("transform", ["vmap", "double_backward"])
@@ -264,13 +264,13 @@ def test_torch_refuses_unsupported_whole_plan_transforms(torch_cpu, transform):
             torch.autograd.grad(sum(bar.sum() for bar in bars), differentiable)
 
 
-def test_pickle_and_plan_reuse(backend, dtype):
+def test_pickle_and_plan_reuse(cpu_backend, dtype):
     d, lower, upper = _band_data(dtype)
     matrix = _band_matrix(d, lower, upper)
     rhs = _rhs(dtype, len(d))
 
     def query(a, b):
-        return stx.solve(stx.dense(backend.array(a, dtype)), backend.array(b, dtype))
+        return stx.solve(stx.dense(cpu_backend.array(a, dtype)), cpu_backend.array(b, dtype))
 
     first = query(matrix, rhs)
     second = query(2 * matrix, -rhs)
@@ -282,17 +282,17 @@ def test_pickle_and_plan_reuse(backend, dtype):
     plan = stx.plan(first, limits=limits)
     assert stx.plan(second, limits=limits) is stx.plan(singular, limits=limits) is plan
     assert first.vector is not second.vector
-    _close(
-        _value(plan.results(first), backend, dtype),
+    assert_within_roundoff(
+        _value(plan.results(first), cpu_backend, dtype),
         np.linalg.solve(_wide(matrix), _wide(rhs)),
         dtype,
     )
     second_result = plan.results(second)
-    solution = _value(second_result, backend, dtype)
-    _close(solution, np.linalg.solve(2 * _wide(matrix), -_wide(rhs)), dtype)
+    solution = _value(second_result, cpu_backend, dtype)
+    assert_within_roundoff(solution, np.linalg.solve(2 * _wide(matrix), -_wide(rhs)), dtype)
     failure = plan.results(singular)
     assert failure.status == stx.Status.UNRESOLVED
-    assert np.isnan(backend.host(failure.value)).all()
+    assert np.isnan(cpu_backend.host(failure.value)).all()
 
     for result in (second_result, failure):
         restored = pickle.loads(pickle.dumps(result))
@@ -302,9 +302,9 @@ def test_pickle_and_plan_reuse(backend, dtype):
             (result.status, restored.status),
             (result.diagnostics.backward_error, restored.diagnostics.backward_error),
         ):
-            assert copy.device == backend.device
+            assert copy.device == cpu_backend.device
             assert copy.dtype == original.dtype
-            np.testing.assert_array_equal(backend.host(copy), backend.host(original))
+            np.testing.assert_array_equal(cpu_backend.host(copy), cpu_backend.host(original))
     with pytest.raises(pickle.PicklingError):
         pickle.dumps(plan)
 
@@ -313,7 +313,9 @@ def test_jax_export_in_process(jax_cpu, dtype):
     export, inputs, run, _ = _exported_solve(dtype)
     compiled = export.export(jax.jit(run))(*inputs)
     changed = inputs[0] * 2, -inputs[1]
-    _close(_value(compiled.call(*changed), jax_cpu, dtype), run(*changed).value, dtype)
+    assert_within_roundoff(
+        _value(compiled.call(*changed), jax_cpu, dtype), run(*changed).value, dtype
+    )
 
 
 def test_jax_export_bytes(jax_cpu, dtype):
@@ -329,29 +331,29 @@ def test_jax_export_bytes(jax_cpu, dtype):
             np.testing.assert_array_equal(actual, expected)
     value, status, _ = restored.call(*inputs)
     assert status == stx.Status.OK
-    _close(value, inputs[1] / inputs[0], dtype)
+    assert_within_roundoff(value, inputs[1] / inputs[0], dtype)
     value, status, _ = restored.call(inputs[0].at[0].set(0), inputs[1])
     assert status == stx.Status.UNRESOLVED
     assert np.isnan(value).all()
 
 
-def test_float16_diagonal_solve(backend):
-    d = backend.array([3, 5, 7], "float16")
-    b = backend.array([1, -2, 1], "float16")
+def test_float16_diagonal_solve(cpu_backend):
+    d = cpu_backend.array([3, 5, 7], "float16")
+    b = cpu_backend.array([1, -2, 1], "float16")
     result = stx.results(stx.solve(stx.diag(d), b))
-    solution = _value(result, backend, "float16")
-    expected = _wide(backend.host(b)) / _wide(backend.host(d))
-    _close(solution, expected, "float16", eps_multiple=1)
+    solution = _value(result, cpu_backend, "float16")
+    expected = _wide(cpu_backend.host(b)) / _wide(cpu_backend.host(d))
+    assert_within_roundoff(solution, expected, "float16", eps_multiple=1)
     assert 0 <= result.diagnostics.backward_error <= np.finfo("float16").eps
 
 
 @pytest.mark.parametrize("spd", [False, True], ids=["lu", "cholesky"])
-def test_float16_dense_factorization_refused(backend, spd):
-    a = backend.array([[4, 1], [1, 3]], "float16")
-    b = backend.array([1, -2], "float16")
+def test_float16_dense_factorization_refused(cpu_backend, spd):
+    a = cpu_backend.array([[4, 1], [1, 3]], "float16")
+    b = cpu_backend.array([1, -2], "float16")
     operator = stx.dense(a, stx.positive_definite) if spd else stx.dense(a)
     query = stx.solve(operator, b)
-    if backend.name == "jax":
+    if cpu_backend.name == "jax":
         with pytest.raises(
             (TypeError, NotImplementedError), match=r"(does not accept|Unsupported) dtype float16"
         ):
@@ -361,9 +363,9 @@ def test_float16_dense_factorization_refused(backend, spd):
             stx.plan(query)
 
 
-def test_bfloat16_arithmetic_refused(backend):
-    d = backend.array([3, 5], "bfloat16")
-    b = backend.array([1, -2], "float32")
+def test_bfloat16_arithmetic_refused(cpu_backend):
+    d = cpu_backend.array([3, 5], "bfloat16")
+    b = cpu_backend.array([1, -2], "float32")
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):
         stx.diag(d)
     with pytest.raises(TypeError, match="bfloat16 arithmetic.*Cast to float32"):

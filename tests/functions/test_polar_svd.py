@@ -95,7 +95,7 @@ def test_compact_factor_gauge_and_gram_identities():
             query = stx.polar(op, rank=2) @ np.eye(17)
             plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
             assert "thin_lowrank_svd" in {rule.name for rule in plan.rules_used}
-            p = plan.results(query).unwrap()
+            p = plan(query, errors="raise")
             np.testing.assert_allclose(p @ (vh.conj().T * s) @ vh, a, atol=2e-13)
             np.testing.assert_allclose(p.conj().T @ p, vh.conj().T @ vh, atol=2e-13)
             np.testing.assert_allclose(p @ p.conj().T, u @ u.conj().T, atol=2e-13)
@@ -244,7 +244,7 @@ def test_readout_differentials():
             stx.norm(op),
             stx.norm(op, 2),
         )
-        return tuple(ans.value for ans in stx.results(qs))
+        return stx.compute(qs)
 
     def reference(x):
         y = _reference(x, np.tanh)
@@ -321,7 +321,7 @@ def test_structured_metric_factors(kind, rule):
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert rule in {r.name for r in plan.rules_used}
         np.testing.assert_allclose(
-            plan.results(query).unwrap()[1], _metric_reference(a, m, n, None)[1]
+            plan(query, errors="raise")[1], _metric_reference(a, m, n, None)[1]
         )
 
 

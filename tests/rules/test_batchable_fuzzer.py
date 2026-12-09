@@ -55,29 +55,6 @@ FAMILIES = (
 )
 
 
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-        torch.set_num_threads(1)
-
-        def convert(x):
-            return torch.as_tensor(np.asarray(x).copy(), dtype=torch.float64)
-    elif name == "jax":
-        import jax.numpy as jnp
-
-        def convert(x):
-            return jnp.asarray(x, dtype=jnp.float64)
-    else:
-
-        def convert(x):
-            return np.asarray(x, dtype=np.float64)
-
-    with use_backend(name):
-        yield convert
-
-
 def _kernel(x, y):
     return 1 / (1 + (x[:, None] - y[None, :]) ** 2)
 
@@ -289,7 +266,7 @@ def _check_packed_equals_independent(
     ],
 )
 def test_packed_equals_independent(backend, family, kind):
-    _check_packed_equals_independent(backend, family, kind)
+    _check_packed_equals_independent(backend.array, family, kind)
 
 
 @pytest.mark.parametrize(
@@ -306,21 +283,21 @@ def test_packed_equals_independent(backend, family, kind):
 )
 def test_packed_equals_independent_smoke(backend, family, kind):
     _check_packed_equals_independent(
-        backend, family, kind, widths=(0, 2), invalid_values=(None, np.nan)
+        backend.array, family, kind, widths=(0, 2), invalid_values=(None, np.nan)
     )
 
 
 @pytest.mark.parametrize("kind", ("solve", "quad"))
 def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
-    op = stx.diag(backend([2.0, 3.0, 5.0]), stx.positive_definite)
+    op = stx.diag(backend.array([2.0, 3.0, 5.0]), stx.positive_definite)
     method = stx.CG(max_iterations=1, preconditioner=None)
     rhs = np.array(
         [[0.0, 1.0, 1.0, np.nan, np.inf], [0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
     )
     queries = tuple(
-        stx.solve(op, backend(b), method=method)
+        stx.solve(op, backend.array(b), method=method)
         if kind == "solve"
-        else stx.quadratic_form(stx.inv(op), backend(b), method=method)
+        else stx.quadratic_form(stx.inv(op), backend.array(b), method=method)
         for b in rhs.T
     )
     plan = stx.plan(queries)
@@ -523,12 +500,12 @@ def _check_specialized_rule_columns(
 @pytest.mark.slow
 @pytest.mark.parametrize("name", SPECIALIZATIONS)
 def test_specialized_rule_columns(backend, name):
-    _check_specialized_rule_columns(backend, name)
+    _check_specialized_rule_columns(backend.array, name)
 
 
 @pytest.mark.parametrize("name", SPECIALIZATIONS)
 def test_specialized_rule_columns_smoke(backend, name):
-    _check_specialized_rule_columns(backend, name, widths=(2,), invalid_values=(None, np.nan))
+    _check_specialized_rule_columns(backend.array, name, widths=(2,), invalid_values=(None, np.nan))
 
 
 def test_at_least_45_batchable_rules_are_exercised_by_the_fuzzer():

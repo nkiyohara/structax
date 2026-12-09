@@ -17,7 +17,7 @@ import pytest
 from scipy.signal import convolve
 from scipy.sparse import coo_array
 from support.cases import all_axis_cases as representative_cases
-from support.support_matrix import DTYPES, _close, _problem
+from support.support_matrix import DTYPES, _problem, assert_within_roundoff
 from support.support_matrix import jax_cpu as jax_cpu
 from support.support_matrix import torch_cpu as torch_cpu
 
@@ -127,7 +127,7 @@ def test_numpy_core_solves(numpy_cpu, dtype, case, form):
     result = stx.results(query, limits=stx.Limits(max_dense_entries=form))
     assert result.ok
     assert result.value.dtype == np.dtype(dtype)
-    _close(result.value, np.linalg.solve(matrix, rhs), dtype)
+    assert_within_roundoff(result.value, np.linalg.solve(matrix, rhs), dtype)
     _check_solve(query, result, matrix, rhs, dtype)
 
 
@@ -357,7 +357,7 @@ def test_new_operator_matrix(cpu, dtype, build):
         np.result_type(dtype, np.complex64) if build is _convolution else np.dtype(dtype)
     )
     assert value.dtype == expected_dtype
-    _close(value, expected, dtype, eps_multiple=256)
+    assert_within_roundoff(value, expected, dtype, eps_multiple=256)
     if case.kind == "solve":
         _check_solve(query, result, case.matrix, rhs, dtype, host=cpu.host)
 
@@ -383,9 +383,11 @@ def test_eigenpair_residuals(cpu, dtype, method):
     assert result.ok, result
     observed, vectors = map(cpu.host, result.value)
     expected = values if method == "exact" else values[::-1][:2]
-    _close(observed, expected, dtype)
-    _close(values[:, None] * vectors, vectors * observed, dtype, eps_multiple=256)
-    _close(vectors.conj().T @ vectors, np.eye(len(observed)), dtype, eps_multiple=256)
+    assert_within_roundoff(observed, expected, dtype)
+    assert_within_roundoff(values[:, None] * vectors, vectors * observed, dtype, eps_multiple=256)
+    assert_within_roundoff(
+        vectors.conj().T @ vectors, np.eye(len(observed)), dtype, eps_multiple=256
+    )
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -397,8 +399,8 @@ def test_singular_triplets_reconstruct(cpu, dtype):
     result = stx.results(stx.singular_triplets(a))
     assert result.ok
     u, s, v = map(cpu.host, result.value)
-    _close(s, np.linalg.svd(matrix, compute_uv=False), dtype)
-    _close((u * s) @ v.conj().T, matrix, dtype)
+    assert_within_roundoff(s, np.linalg.svd(matrix, compute_uv=False), dtype)
+    assert_within_roundoff((u * s) @ v.conj().T, matrix, dtype)
 
 
 @pytest.mark.slow
@@ -422,7 +424,7 @@ def test_keyed_preconditioners(cpu, dtype, preconditioner):
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     answer = plan.results(query)
     assert answer.ok
-    _close(cpu.host(answer.value), np.linalg.solve(matrix, vector), dtype)
+    assert_within_roundoff(cpu.host(answer.value), np.linalg.solve(matrix, vector), dtype)
     _check_solve(query, answer, matrix, vector, dtype, host=cpu.host)
     np.testing.assert_array_equal(cpu.host(answer.value), cpu.host(plan(query)))
 
@@ -433,7 +435,7 @@ def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     b = np.array([1, -2, 3], dtype=dtype)
     answer = stx.results(stx.lstsq(stx.dense(matrix), b, method=stx.LSMR()))
     assert answer.ok
-    _close(answer.value, np.linalg.lstsq(matrix, b, rcond=None)[0], dtype)
+    assert_within_roundoff(answer.value, np.linalg.lstsq(matrix, b, rcond=None)[0], dtype)
 
     d = np.arange(2, 6, dtype=np.empty((), dtype=dtype).real.dtype)
     a = stx.diag(d.astype(dtype), stx.positive_definite)
@@ -441,7 +443,7 @@ def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     for solve in (None, stx.CG(preconditioner=None)):
         answer = stx.results(stx.logdet(a, method=stx.SLQ(3, steps=len(d), solve=solve), key=key))
         assert answer.ok
-        _close(answer.value, np.log(d).sum(), dtype)
+        assert_within_roundoff(answer.value, np.log(d).sum(), dtype)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -460,7 +462,9 @@ def test_numpy_reduced_precision(numpy_cpu):
     rhs = numpy_cpu.array([1, -2], "float16")
     result = stx.results(stx.solve(stx.diag(d), rhs))
     assert result.ok and result.value.dtype == np.float16
-    _close(result.value, rhs.astype(float) / d.astype(float), "float16", eps_multiple=1)
+    assert_within_roundoff(
+        result.value, rhs.astype(float) / d.astype(float), "float16", eps_multiple=1
+    )
     a = numpy_cpu.array([[4, 1], [1, 3]], "float16")
     with pytest.raises(stx.PlanningError, match="float32 or higher"):
         stx.compute(stx.solve(stx.dense(a), rhs))
@@ -480,10 +484,12 @@ def test_jax_and_torch_transform_matrix(dtype, request):
         return stx.compute(stx.solve(stx.diag(d), b))
 
     jitted = jax.jit(solve)
-    _close(jitted(jd, jb), np.divide(b, d), dtype)
-    _close(jax.vmap(jitted)(jnp.stack((jd, jd)), jnp.stack((jb, -jb))), [[2, -1], [-2, 1]], dtype)
-    _close(jax.jvp(jitted, (jd, jb), (jd, jb))[1], [0, 0], dtype)
-    _close(
+    assert_within_roundoff(jitted(jd, jb), np.divide(b, d), dtype)
+    assert_within_roundoff(
+        jax.vmap(jitted)(jnp.stack((jd, jd)), jnp.stack((jb, -jb))), [[2, -1], [-2, 1]], dtype
+    )
+    assert_within_roundoff(jax.jvp(jitted, (jd, jb), (jd, jb))[1], [0, 0], dtype)
+    assert_within_roundoff(
         jax.grad(lambda b: jitted(jd, b).real.sum())(jb), np.reciprocal(np.array(d, float)), dtype
     )
 
@@ -496,10 +502,12 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*inputs)
     assert status == stx.Status.OK
-    _close(torch_cpu.host(value), np.divide(b, d), dtype)
-    _close(torch_cpu.host(torch.func.jvp(solve, (td, tb), (td, tb))[1]), [0, 0], dtype)
+    assert_within_roundoff(torch_cpu.host(value), np.divide(b, d), dtype)
+    assert_within_roundoff(
+        torch_cpu.host(torch.func.jvp(solve, (td, tb), (td, tb))[1]), [0, 0], dtype
+    )
     (bar,) = torch.autograd.grad(solve(td, tb.requires_grad_()).real.sum(), (tb,))
-    _close(torch_cpu.host(bar), np.reciprocal(np.array(d, float)), dtype)
+    assert_within_roundoff(torch_cpu.host(bar), np.reciprocal(np.array(d, float)), dtype)
     with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
         torch.func.vmap(solve)(torch.stack((td, td)), torch.stack((tb, -tb)))
 

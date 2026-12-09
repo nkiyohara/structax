@@ -624,7 +624,7 @@ def test_rebuilt_module_callbacks_use_owned_config_and_dynamic_tensor_inputs():
     for factor in (1.0, 2.0):
         with torch.no_grad():
             weight.fill_(3 * factor)
-        result = plan.results(q).unwrap()
+        result = plan(q, errors="raise")
         torch.testing.assert_close(result, 2 * x * weight)
         (gradient,) = torch.autograd.grad(result.sum(), (weight,))
         torch.testing.assert_close(gradient, 2 * x)

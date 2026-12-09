@@ -78,42 +78,51 @@ def reference(u, v, d, y):
 
 def test_compound_shares_factorization_without_ambient_formation(compound, monkeypatch):
     run, args = compound
-    factored, shapes = [], []
+    u, v, d, y = args
+    shapes = []
+    contract = wire_execution._einsum
 
-    def record(fn, log):
-        def measured(*args, **kwargs):
-            result = fn(*args, **kwargs)
-            log.append((result[0] if isinstance(result, tuple) else result).shape)
-            return result
+    def record_shape(*operands, **kwargs):
+        value = contract(*operands, **kwargs)
+        shapes.append(value.shape)
+        return value
 
-        return measured
-
-    monkeypatch.setattr(runtime.k, "lu", record(runtime.k.lu, factored))
-    monkeypatch.setattr(wire_execution, "_einsum", record(wire_execution._einsum, shapes))
+    monkeypatch.setattr(wire_execution, "_einsum", record_shape)
     with stx.use_backend("numpy"):
         answers = run(*args)
         for result, ref in zip(answers, reference(*args), strict=True):
             assert_ok_value(result, ref, rtol=2e-5, atol=2e-5)
         assert answers[0].diagnostics.backward_error < 1e-6
-    assert factored == [(4, 4)]
-    assert max(np.prod(s) for s in shapes) <= args[-1].size * 4
+
+        matrix = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
+        queries = stx.solve(matrix, y), stx.logabsdet(matrix)
+        limits = stx.Limits(max_dense_entries=len(y) * 4)
+        with stx.record_plans() as recording:
+            actual = stx.compute(queries, limits=limits)
+        for value, ref in zip(actual, reference(*args), strict=True):
+            np.testing.assert_allclose(value, ref, rtol=2e-5, atol=2e-5)
+        (plan,) = recording.plans
+        assert [
+            line.strip() for line in plan.explain().splitlines() if line.strip().startswith("lu")
+        ] == ["lu [shared]"]
+        assert plan.cost().factor.flops > 0
+    assert shapes and max(np.prod(s) for s in shapes) <= len(y) * 4
 
 
 def test_compound_jit_vmap_grad(compound):
     run, args = compound
     u, v, d, y = map(jnp.asarray, args)
 
-    def intermediates(graph):
+    def equations(graph):
         for eqn in graph.eqns:
-            for var in eqn.outvars:
-                yield getattr(var.aval, "shape", ())
+            yield eqn
             for subgraph in eqn.params.values():
                 if hasattr(subgraph, "eqns"):
-                    yield from intermediates(subgraph)
+                    yield from equations(subgraph)
 
-    assert all(
-        (len(y), len(y)) != shape for shape in intermediates(jax.make_jaxpr(run)(u, v, d, y))
-    )
+    program = tuple(equations(jax.make_jaxpr(run)(u, v, d, y)))
+    assert [eqn.invars[0].aval.shape for eqn in program if eqn.primitive.name == "lu"] == [(4, 4)]
+    assert all(var.aval.shape != (len(y), len(y)) for eqn in program for var in eqn.outvars)
     batched = jax.jit(jax.vmap(run, in_axes=(0, None, None, 0)))(
         jnp.stack((u, 2 * u)), v, d, jnp.stack((y, -y))
     )

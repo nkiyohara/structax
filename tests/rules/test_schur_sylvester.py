@@ -19,15 +19,6 @@ HESSENBERG_SCHUR = RULES.without("solve_sylvester_schur")
 DTYPES = ("float32", "float64", "complex64", "complex128")
 
 
-@pytest.fixture(params=("jax-cpu", "torch-eager-cpu"))
-def backend(request):
-    if request.param == "torch-eager-cpu":
-        yield pytest.importorskip("torch").from_numpy, lambda f: f
-    else:
-        with jax.default_device(jax.devices("cpu")[0]):
-            yield jnp.asarray, jax.jit
-
-
 def _matrix(size, dtype, rng):
     matrix = 0.07 * rng.standard_normal((size, size)) + 4 * np.eye(size)
     matrix[:2, :2] = [[4, -1.3], [0.8, 4]]
@@ -42,8 +33,9 @@ def _tolerance(dtype):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_decompositions(backend, dtype):
-    array, compile = backend
+def test_decompositions(autodiff_backend, dtype):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     matrix = _matrix(7, dtype, np.random.default_rng(19))
     for factor, band in ((kernels.schur, -1), (kernels.hessenberg, -1)):
         core, basis, status = compile(factor)(array(matrix))
@@ -77,8 +69,9 @@ def test_decompositions(backend, dtype):
         "c128-hessenberg-5x7",
     ),
 )
-def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
-    array, compile = backend
+def test_weighted_rectangular_sylvester(autodiff_backend, dtype, shape, rules, method):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     m, n = shape
     rng = np.random.default_rng(21)
     a, b = _matrix(m, dtype, rng), _matrix(n, dtype, rng)
@@ -119,8 +112,9 @@ def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
 
 
 @pytest.mark.parametrize("rules", (BARTELS_STEWART, HESSENBERG_SCHUR), ids=("schur", "hessenberg"))
-def test_zero_separation_and_nonfinite_factors(backend, rules):
-    array, compile = backend
+def test_zero_separation_and_nonfinite_factors(autodiff_backend, rules):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     a = np.array([[1.0, -2.0], [2.0, 1.0]])
     b = -a
     with_nan = np.full_like(b, np.nan)
@@ -138,8 +132,9 @@ def test_zero_separation_and_nonfinite_factors(backend, rules):
             assert np.isnan(np.asarray(result.value)).all()
 
 
-def test_complex_weights_on_real_schur_blocks_and_column_status(backend):
-    array, compile = backend
+def test_complex_weights_on_real_schur_blocks_and_column_status(autodiff_backend):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     a = np.array([[4.0, -1.0], [2.0, 4.0]])
     b = np.array([[3.0, -2.0], [0.4, 3.0]])
     w = 1 + 0.7j
@@ -159,8 +154,9 @@ def test_complex_weights_on_real_schur_blocks_and_column_status(backend):
     assert np.isnan(np.asarray(answer.value)[:, 1]).all()
 
 
-def test_mixed_precision_rhs_uses_original_equation_for_correction(backend):
-    array, compile = backend
+def test_mixed_precision_rhs_uses_original_equation_for_correction(autodiff_backend):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     m, n = 7, 5
     rng = np.random.default_rng(23)
     a, b = _matrix(m, "float32", rng), _matrix(n, "float32", rng)
@@ -260,8 +256,9 @@ def test_jax_vmap_sylvester_handles_mixed_real_schur_blocks(rules):
 
 @pytest.mark.parametrize("dtype", ("float64", "complex128"))
 @pytest.mark.parametrize("adjoint", (False, True))
-def test_stein_schur(backend, dtype, adjoint):
-    array, compile = backend
+def test_stein_schur(autodiff_backend, dtype, adjoint):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     f = np.array([[0.4, -0.45, 0.6], [0.3, 0.4, -0.2], [0.0, 0.0, 0.55]], dtype=dtype)
     q = (np.arange(18).reshape(9, 2) / 8).astype(dtype)
     if np.dtype(dtype).kind == "c":
@@ -370,8 +367,8 @@ def test_jax_jvp_and_grad_use_implicit_sylvester_solves_smoke(rules, dtype):
         )
     )
 )
-def test_weighted_rectangular_sylvester_smoke(backend, dtype, shape, rules, method):
-    test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method)
+def test_weighted_rectangular_sylvester_smoke(autodiff_backend, dtype, shape, rules, method):
+    test_weighted_rectangular_sylvester(autodiff_backend, dtype, shape, rules, method)
 
 
 @pytest.mark.parametrize(*representative_cases(("dtype", ("float64", "complex128"))))

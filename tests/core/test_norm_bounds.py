@@ -108,7 +108,7 @@ def test_optional_norm_respects_total_work_budget():
         assert int(stx.plan(query)._program.work.flops) > budget
         limited = stx.plan(query, limits=stx.Limits(max_flops=budget))
         assert int(limited._program.work.flops) <= budget
-        np.testing.assert_allclose(limited.results(query).unwrap(), [1, 1, 1])
+        np.testing.assert_allclose(limited(query, errors="raise"), [1, 1, 1])
 
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])

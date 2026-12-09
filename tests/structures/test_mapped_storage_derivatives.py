@@ -26,7 +26,7 @@ def storage(cost):
 
 
 def value(query):
-    return stx.values(stx.results(query, limits=LIMITS), errors="raise")
+    return stx.compute(query, limits=LIMITS, errors="raise")
 
 
 def derivatives(name, function, point, direction):

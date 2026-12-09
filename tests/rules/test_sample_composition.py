@@ -30,12 +30,6 @@ def covariance_close(z, expected):
     assert np.allclose(np.cov(z), expected, atol=0.05 * np.abs(expected).max())
 
 
-def compute(query, form=0):
-    answer = stx.results(query, limits=stx.Limits(max_dense_entries=form))
-    assert answer.ok
-    return answer.value
-
-
 def test_a_block_diagonal_samples_block_by_block():
     a = random_spd(3, seed=rng)
     K = stx.block_diag(stx.dense(a, stx.positive_definite), stx.diag(d[:2], stx.positive_definite))
@@ -43,7 +37,9 @@ def test_a_block_diagonal_samples_block_by_block():
     assert "root_block_diagonal" in stx.explain(query, limits=stx.Limits(max_dense_entries=9))
     expected = np.zeros((5, 5))
     expected[:3, :3], expected[3:, 3:] = a, np.diag(d[:2])
-    covariance_close(compute(query, form=9), expected)
+    covariance_close(
+        stx.compute(query, limits=stx.Limits(max_dense_entries=9), errors="raise"), expected
+    )
 
 
 @pytest.mark.parametrize("compose", [stx.block_diag, stx.kron])
@@ -137,7 +133,7 @@ def test_a_low_rank_covariance_samples_in_its_range_without_forming():
     """A draw from N(0, U Uᴴ) is U y, so it lies in the range of U."""
     query = stx.sample(stx.low_rank(u), jax.random.key(2), num_samples=draws)
     assert "sample_congruent" in stx.explain(query, limits=stx.Limits(max_dense_entries=0))
-    z = compute(query)
+    z = stx.compute(query, errors="raise", limits=stx.Limits(max_dense_entries=0))
     residual = z - u @ np.linalg.lstsq(u, z, rcond=None)[0]
     assert np.abs(residual).max() < 1e-10
     covariance_close(z, u @ u.T)
@@ -148,7 +144,12 @@ def test_a_rectangular_congruence_with_a_diagonal_middle():
     m = jnp.asarray(rng.uniform(1, 2, 3))
     K = stx.dense(x) @ stx.diag(m, stx.positive_definite) @ stx.dense(x).H
     covariance_close(
-        compute(stx.sample(K, jax.random.key(3), num_samples=draws)), x @ np.diag(m) @ x.T
+        stx.compute(
+            stx.sample(K, jax.random.key(3), num_samples=draws),
+            errors="raise",
+            limits=stx.Limits(max_dense_entries=0),
+        ),
+        x @ np.diag(m) @ x.T,
     )
 
 
@@ -157,12 +158,19 @@ def test_a_diagonal_plus_low_rank_samples_without_forming():
     query = stx.sample(K, jax.random.key(4), num_samples=draws)
     text = stx.explain(query, limits=stx.Limits(max_dense_entries=0))
     assert "sample_sum" in text and "sample_congruent" in text
-    covariance_close(compute(query), np.diag(d) + u @ u.T)
+    covariance_close(
+        stx.compute(query, errors="raise", limits=stx.Limits(max_dense_entries=0)),
+        np.diag(d) + u @ u.T,
+    )
 
 
 def test_weights_scale_each_term_by_its_square_root():
     K = 2.0 * stx.diag(d, stx.positive_definite) + 0.5 * stx.low_rank(u)
-    z = compute(stx.sample(K, jax.random.key(5), num_samples=draws))
+    z = stx.compute(
+        stx.sample(K, jax.random.key(5), num_samples=draws),
+        errors="raise",
+        limits=stx.Limits(max_dense_entries=0),
+    )
     covariance_close(z, 2 * np.diag(d) + 0.5 * u @ u.T)
 
 
@@ -170,7 +178,11 @@ def test_a_damped_kronecker_product_samples_without_forming_it():
     a, b = random_spd(3, seed=rng), random_spd(2, seed=rng)
     K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
     K = K + 0.5 * stx.identity(6)
-    z = compute(stx.sample(K, jax.random.key(6), num_samples=draws), form=9)
+    z = stx.compute(
+        stx.sample(K, jax.random.key(6), num_samples=draws),
+        limits=stx.Limits(max_dense_entries=9),
+        errors="raise",
+    )
     covariance_close(z, np.kron(a, b) + 0.5 * np.eye(6))
 
 
@@ -217,10 +229,19 @@ def test_derivatives_through_two_subsamples_of_the_same_diagonal_values():
 
 def test_the_same_key_gives_the_same_draws():
     K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-    first = compute(stx.sample(K, jax.random.key(7)))
-    second = compute(stx.sample(K, jax.random.key(7)))
+    first = stx.compute(
+        stx.sample(K, jax.random.key(7)), errors="raise", limits=stx.Limits(max_dense_entries=0)
+    )
+    second = stx.compute(
+        stx.sample(K, jax.random.key(7)), errors="raise", limits=stx.Limits(max_dense_entries=0)
+    )
     assert first.shape == (n,) and np.array_equal(first, second)
-    assert not np.array_equal(first, compute(stx.sample(K, jax.random.key(8))))
+    assert not np.array_equal(
+        first,
+        stx.compute(
+            stx.sample(K, jax.random.key(8)), errors="raise", limits=stx.Limits(max_dense_entries=0)
+        ),
+    )
 
 
 def test_a_negative_or_unknown_weight_is_not_sampled_as_a_sum():
@@ -318,7 +339,13 @@ def test_complex_samples_remain_circular_with_a_real_subcovariance(sample_backen
         )
         expected = np.diag([1.0, 2.0])
 
-    z = np.asarray(compute(stx.sample(covariance, key, num_samples=draws)))
+    z = np.asarray(
+        stx.compute(
+            stx.sample(covariance, key, num_samples=draws),
+            errors="raise",
+            limits=stx.Limits(max_dense_entries=0),
+        )
+    )
     tolerance = 6 * np.max(expected) / np.sqrt(draws)
     np.testing.assert_allclose(z @ z.conj().T / draws, expected, atol=tolerance)
     np.testing.assert_allclose(z @ z.T / draws, 0, atol=tolerance)
@@ -339,7 +366,11 @@ def test_torch_weighted_sample_matches_the_two_seeded_draws(dtype, count):
         factor = factor + 1j * factor.flip((0,))
     key = torch.tensor(17)
     covariance = 4.0 * stx.diag(diagonal, stx.positive_definite) + 0.25 * stx.low_rank(factor)
-    z = compute(stx.sample(covariance, key, num_samples=count))
+    z = stx.compute(
+        stx.sample(covariance, key, num_samples=count),
+        errors="raise",
+        limits=stx.Limits(max_dense_entries=0),
+    )
 
     left_key, right_key = kernels.split_key(key, count=2)
     columns = () if count is None else (count,)

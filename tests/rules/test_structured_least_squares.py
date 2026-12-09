@@ -133,7 +133,7 @@ def test_block_least_squares_matches_dense_reference():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=2))
     assert "lstsq_stack" in plan.explain()
     np.testing.assert_allclose(
-        plan.results(query).unwrap(),
+        plan(query, errors="raise"),
         np.linalg.lstsq(matrix, rhs, rcond=None)[0],
         atol=1e-12,
     )

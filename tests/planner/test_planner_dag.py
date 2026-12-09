@@ -101,7 +101,7 @@ def test_auto_preconditioner_trials_fall_back_and_solve(excluded, factory):
     if excluded:
         assert any("inverse has no exact plan" in reason for c in choices for reason in c.skipped)
     np.testing.assert_allclose(
-        plan.results(query).unwrap(), np.linalg.solve(a.matvec(np.eye(7)), rhs)
+        plan(query, errors="raise"), np.linalg.solve(a.matvec(np.eye(7)), rhs)
     )
 
 
@@ -124,7 +124,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
                 if c.preconditioner
             )
         )
-        np.testing.assert_allclose(plan.results(query).unwrap(), expected, rtol=1e-10)
+        np.testing.assert_allclose(plan(query, errors="raise"), expected, rtol=1e-10)
     assert choices[0]
     assert all(choice == choices[0] for choice in choices)
 

@@ -171,7 +171,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
             for t in measurements
         )
         expected = np.linalg.solve(np.diag(np.arange(1, 9)) + np.ones((8, 8)) / 32, np.ones(8))
-        np.testing.assert_allclose(tuned.results(query).unwrap(), expected, rtol=1e-5)
+        np.testing.assert_allclose(tuned(query, errors="raise"), expected, rtol=1e-5)
         stages = tuned.telemetry
         assert {"plan", "factor", "check", "execute"} <= {stage.stage for stage in stages}
         assert any(stage.stage.startswith("solve") for stage in stages)

@@ -57,14 +57,14 @@ def test_joint_woodbury_has_one_core_factorization(backend, middle):
     assert len(factors) == 1 + int(middle)
     assert "[shared]" in plan.explain()
     assert column_loops(plan._program) == 0
-    answers = plan.results(queries)
+    answers = plan(queries)
     expected = (
         np.diag(np.linalg.inv(dense)),
         np.linalg.solve(dense, to_host_array(rhs)),
         np.linalg.slogdet(dense)[1],
     )
     for answer, reference in zip(answers, expected, strict=True):
-        np.testing.assert_allclose(to_host_array(answer.value), reference, rtol=2e-5, atol=2e-5)
+        np.testing.assert_allclose(to_host_array(answer), reference, rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("orientation", ["T", "H"])
@@ -79,13 +79,13 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] + counts(plan._program)["lu"] == 1
     assert "[shared]" in plan.explain()
-    result = plan.results(queries)
+    result = plan(queries)
     np.testing.assert_allclose(
-        to_host_array(result[0].value), np.linalg.solve(a, to_host_array(b)), rtol=2e-5, atol=2e-5
+        to_host_array(result[0]), np.linalg.solve(a, to_host_array(b)), rtol=2e-5, atol=2e-5
     )
     oriented = a.T if orientation == "T" else a.conj().T
     np.testing.assert_allclose(
-        to_host_array(result[1].value),
+        to_host_array(result[1]),
         np.linalg.solve(oriented, to_host_array(c)),
         rtol=2e-5,
         atol=2e-5,
@@ -399,8 +399,8 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
         np.linalg.solve(dense, np.ones(8)),
         np.linalg.slogdet(dense)[1],
     )
-    for answer, reference in zip(plan.results(queries), expected, strict=True):
-        np.testing.assert_allclose(to_host_array(answer.value), reference, rtol=3e-5, atol=3e-5)
+    for answer, reference in zip(plan(queries), expected, strict=True):
+        np.testing.assert_allclose(to_host_array(answer), reference, rtol=3e-5, atol=3e-5)
 
 
 def test_shared_signed_core_keeps_failed_logdet_local_to_its_query():

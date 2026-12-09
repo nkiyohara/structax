@@ -28,7 +28,7 @@ KRYLOV_KERNELS = {
 }
 
 
-def spd(n, *, seed=8):
+def matrix_with_spaced_eigenvalues(n, *, seed=8):
     rng = np.random.default_rng(seed)
     basis, _ = np.linalg.qr(rng.normal(size=(n, n)))
     return (basis * np.linspace(1.5, 4.5, n)) @ basis.T
@@ -38,7 +38,7 @@ def spd(n, *, seed=8):
 @pytest.mark.parametrize("preconditioned", [False, True])
 def test_batched_kernel_solutions_and_tridiagonals(backend, preconditioned):
     n = 6
-    matrix = spd(n)
+    matrix = matrix_with_spaced_eigenvalues(n)
     root = np.linspace(0.9, 1.4, n) if preconditioned else np.ones(n)
     whitened = matrix / root[:, None] / root
     _, eigenvectors = np.linalg.eigh(whitened)
@@ -112,7 +112,7 @@ def assert_shared(plan, separate):
 @pytest.mark.parametrize("preconditioner", [None, "pivoted", "nystrom"])
 def test_joint_cg_and_slq(preconditioner):
     n = 6
-    matrix = spd(n)
+    matrix = matrix_with_spaced_eigenvalues(n)
     a = stx.dense(matrix, stx.positive_definite)
     rhs = np.arange(1.0, n + 1)
     key = jax.random.key(10)
@@ -152,7 +152,7 @@ def test_joint_cg_and_slq(preconditioner):
 
 def test_a_memory_limit_can_stream_probes_instead_of_storing_the_joint_basis():
     n = 8
-    a = stx.dense(spd(n), stx.positive_definite)
+    a = stx.dense(matrix_with_spaced_eigenvalues(n), stx.positive_definite)
     queries = (
         stx.solve(a, np.arange(n, dtype=float), method=stx.CG(max_iterations=n)),
         stx.logdet(a, method=stx.SLQ(12, steps=5), key=jax.random.key(0)),
@@ -239,8 +239,12 @@ def test_probe_steps_can_outlast_a_failed_solve():
 @pytest.mark.slow
 @pytest.mark.parametrize("incompatible", ["operator", "preconditioner"])
 def test_incompatible_queries_plan_independently(incompatible):
-    a = stx.dense(spd(5), stx.positive_definite)
-    b = stx.dense(spd(5), stx.positive_definite) if incompatible == "operator" else a
+    a = stx.dense(matrix_with_spaced_eigenvalues(5), stx.positive_definite)
+    b = (
+        stx.dense(matrix_with_spaced_eigenvalues(5), stx.positive_definite)
+        if incompatible == "operator"
+        else a
+    )
     preconditioner = None
     if incompatible == "preconditioner":
         preconditioner = stx.diag(np.ones(5), stx.positive_definite)
@@ -297,7 +301,7 @@ def test_joint_plan_jit_grad_and_jvp(quadratic, derivative_solver):
 @pytest.mark.slow
 @pytest.mark.parametrize("storage", ["dense", "kron", "sparse"])
 def test_pivoted_cholesky_cg_and_lobpcg_with_no_matrix_formation(storage):
-    factor = spd(3)
+    factor = matrix_with_spaced_eigenvalues(3)
     matrix = np.kron(factor, factor)
     if storage == "dense":
         a = stx.dense(matrix, stx.positive_definite)
@@ -431,7 +435,7 @@ def test_shared_lanczos_reorthogonalizes_on_an_ill_conditioned_positive_matrix()
 
 
 def test_joint_preconditioned_solve_and_truncated_slq_have_the_independent_derivatives():
-    matrix = jnp.asarray(spd(4))
+    matrix = jnp.asarray(matrix_with_spaced_eigenvalues(4))
     direction = jnp.diag(jnp.array([-0.2, 1.5, 1.0, 0.1]))
     rhs = jnp.array([1.0, 2.0, -0.5, 0.75])
     cg = stx.CG(preconditioner=stx.diag(jnp.arange(1.0, 5.0), stx.positive_definite), rtol=1e-11)

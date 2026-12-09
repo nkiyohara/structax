@@ -159,7 +159,7 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
     first, second, third, fourth = matrices
     expected = np.linalg.slogdet(np.kron(first, second) + np.kron(third, fourth))[1]
     for plan in (uncapped, capped):
-        np.testing.assert_allclose(plan.results(query).unwrap(), expected, rtol=1e-6)
+        np.testing.assert_allclose(plan(query, errors="raise"), expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize(

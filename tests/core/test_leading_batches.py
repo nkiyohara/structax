@@ -7,7 +7,6 @@ from support.arrays import assert_close, to_host_array
 from support.batches import FAMILIES, batch_problem
 
 import structax as stx
-from structax.api.plans import _compile_rule_plan
 
 
 @pytest.fixture
@@ -69,14 +68,14 @@ def test_joint_queries(single_threaded_backend, family, columns):
     flat = tuple(a.reshape((6, *a.shape[2:])) for a in arrays)
     direct_sum = stx.direct_sum(operator, *flat[:-1])
     stacked_rhs = flat[-1].reshape((-1, columns) if columns is not None else (-1,))
-    stacked = stx.results((stx.solve(direct_sum, stacked_rhs), stx.logdet(direct_sum)))
+    stacked = stx.compute((stx.solve(direct_sum, stacked_rhs), stx.logdet(direct_sum)))
     assert_close(
-        stacked[0].value,
+        stacked[0],
         to_host_array(result[0].value).reshape(stacked_rhs.shape),
         rtol=2e-10,
         atol=2e-11,
     )
-    assert_close(stacked[1].value, to_host_array(result[1].value).sum(), rtol=2e-10, atol=2e-11)
+    assert_close(stacked[1], to_host_array(result[1].value).sum(), rtol=2e-10, atol=2e-11)
     names = {rule.name for rule in plan.rules_used}
     if family == "woodbury":
         assert any("woodbury" in name for name in names), names
@@ -94,12 +93,13 @@ def test_broadcasting_cache(single_threaded_backend):
     b = convert(np.ones((2, 3, 4)))
     batch = stx.batch(query, d, b, ndims=2)
     plan = stx.plan(batch)
-    cache = _compile_rule_plan.cache_info()
     other = stx.batch(query, d.reshape(4), convert(np.ones((7, 4))), ndims=(0, 1))
     assert stx.plan(other) is plan
-    assert _compile_rule_plan.cache_info().misses == cache.misses
-    assert_close(plan(batch), np.ones((2, 3, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
-    assert_close(plan(other), np.ones((7, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
+    with stx.record_plans() as recording:
+        first, second = stx.compute(batch), stx.compute(other)
+    assert tuple(call.plan for call in recording.calls) == (plan, plan)
+    assert_close(first, np.ones((2, 3, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
+    assert_close(second, np.ones((7, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
     assert not isinstance(batch, stx.Operator)
     assert stx.direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
 
@@ -291,7 +291,6 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(single_threaded
     d = convert(np.arange(2.0, 6))
     b = convert(np.ones(4))
     plan = stx.plan(stx.solve(stx.diag(d), b))
-    misses = _compile_rule_plan.cache_info().misses
     for shape in ((7,), (2, 3), (1, 2, 3), (0,)):
         query = stx.batch(
             lambda d, b: stx.solve(stx.diag(d), b),
@@ -300,7 +299,6 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(single_threaded
             ndims=(0, len(shape)),
         )
         assert stx.plan(query) is plan
-        assert _compile_rule_plan.cache_info().misses == misses
         assert_close(plan(query), np.ones((*shape, 4)) / np.arange(2.0, 6), rtol=2e-10, atol=2e-11)
 
 

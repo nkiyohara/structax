@@ -218,7 +218,7 @@ def test_trace_and_diagonal_jvps_of_the_same_complex_inverse(estimate):
     def structured(m):
         inverse = stx.inv(stx.dense(m))
         queries = tuple(q(inverse, method=method, key=key) for q in (stx.trace, stx.diagonal))
-        return tuple(answer.value for answer in stx.results(queries))
+        return stx.compute(queries)
 
     def dense(m):
         diagonal = (

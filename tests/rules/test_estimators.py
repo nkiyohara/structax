@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 
@@ -16,10 +17,8 @@ rng = np.random.default_rng(5)
 n = 40
 
 
-def spd(size, decay=None):
+def decaying_spectrum(size, decay):
     x = rng.standard_normal((size, size))
-    if decay is None:
-        return x @ x.T + size * np.eye(size)
     q, _ = np.linalg.qr(x)
     return (q * decay ** np.arange(size)) @ q.T
 
@@ -34,9 +33,9 @@ def within(answer, exact, errors=5):
     return answer.ok and np.all(error <= errors * np.asarray(answer.diagnostics.standard_error))
 
 
-symmetric = spd(n)
+symmetric = random_spd(n, seed=rng)
 
-decaying = spd(n, decay=0.7)
+decaying = decaying_spectrum(n, decay=0.7)
 
 
 def test_hutchinson_trace_within_its_standard_error():
@@ -106,7 +105,7 @@ def test_explain_names_the_estimator_and_its_source():
 
 
 def test_sample_has_the_requested_covariance():
-    a = spd(3)
+    a = random_spd(3, seed=rng)
     z = stx.results(
         stx.sample(stx.dense(a, stx.positive_definite), jax.random.key(6), num_samples=40000),
     )
@@ -115,7 +114,7 @@ def test_sample_has_the_requested_covariance():
 
 
 def test_sample_of_a_kronecker_product_never_forms_it():
-    a, b = spd(3), spd(3)
+    a, b = random_spd(3, seed=rng), random_spd(3, seed=rng)
     K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
     z = stx.compute(
         stx.sample(K, jax.random.key(7), num_samples=40000), limits=stx.Limits(max_dense_entries=9)
@@ -125,7 +124,7 @@ def test_sample_of_a_kronecker_product_never_forms_it():
 
 
 def test_the_same_key_gives_the_same_sample():
-    A = stx.dense(spd(4), stx.positive_definite)
+    A = stx.dense(random_spd(4, seed=rng), stx.positive_definite)
     first = stx.compute(stx.sample(A, jax.random.key(8)))
     second = stx.compute(stx.sample(A, jax.random.key(8)))
     assert first.shape == (4,) and np.array_equal(first, second)
@@ -165,7 +164,7 @@ def test_hutchpp_has_a_held_basis_derivative():
 
 def test_torch_sample_and_estimate_from_an_integer_key():
     torch = pytest.importorskip("torch")
-    a = torch.tensor(spd(4), dtype=torch.float64)
+    a = torch.tensor(random_spd(4, seed=rng), dtype=torch.float64)
     A = stx.dense(a, stx.positive_definite)
     key = torch.tensor(12)
     first = stx.compute(stx.sample(A, key))

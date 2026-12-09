@@ -40,10 +40,6 @@ def register_backends():
         register_toeplitz(by_name(name), canonical_dtype)
 
 
-def compute(q, **kwargs):
-    return stx.results(q, limits=LIMITS, rules=RULES, **kwargs)
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_entries", [False, True])
 def test_grid_actions_diagonals_norms(backend, complex_entries):
@@ -75,19 +71,32 @@ def test_grid_actions_diagonals_norms(backend, complex_entries):
         ]:
             rhs = values((target.shape[1], 2))
             assert_ok_value(
-                compute(stx.apply(op, convert(rhs))), target @ rhs, rtol=2e-11, atol=2e-11
+                stx.results(stx.apply(op, convert(rhs)), limits=LIMITS),
+                target @ rhs,
+                rtol=2e-11,
+                atol=2e-11,
             )
             for offset in (-2, 0, 3):
                 assert_ok_value(
-                    compute(stx.diagonal(op, offset=offset)),
+                    stx.results(stx.diagonal(op, offset=offset), limits=LIMITS),
                     np.diagonal(target, offset=offset),
                     rtol=2e-11,
                     atol=2e-11,
                 )
-            assert_ok_value(compute(stx.norm(op)), np.linalg.norm(target), rtol=2e-11, atol=2e-11)
+            assert_ok_value(
+                stx.results(stx.norm(op), limits=LIMITS),
+                np.linalg.norm(target),
+                rtol=2e-11,
+                atol=2e-11,
+            )
             assert float(to_host_array(op.norm_bound())) >= np.linalg.norm(target, 2) - 1e-12
             if target.shape[0] == target.shape[1]:
-                assert_ok_value(compute(stx.trace(op)), np.trace(target), rtol=2e-11, atol=2e-11)
+                assert_ok_value(
+                    stx.results(stx.trace(op), limits=LIMITS),
+                    np.trace(target),
+                    rtol=2e-11,
+                    atol=2e-11,
+                )
 
 
 @pytest.mark.slow
@@ -102,13 +111,21 @@ def test_block_toeplitz_implicit_row(backend, complex_entries):
     h = np.concatenate((col[:0:-1].conj().swapaxes(-1, -2), col))
     expected = dense_grid(h, (3,), False)
     assert_ok_value(
-        compute(stx.apply(a, convert(np.ones(6)))), expected @ np.ones(6), rtol=2e-11, atol=2e-11
+        stx.results(stx.apply(a, convert(np.ones(6))), limits=LIMITS),
+        expected @ np.ones(6),
+        rtol=2e-11,
+        atol=2e-11,
     )
     pre = bccb_preconditioner(a)
     q = stx.solve(
         a, convert(np.arange(6.0)), method=stx.CG(preconditioner=pre, rtol=1e-10, max_iterations=30)
     )
-    assert_ok_value(compute(q), np.linalg.solve(expected, np.arange(6.0)), rtol=2e-8, atol=2e-8)
+    assert_ok_value(
+        stx.results(q, limits=LIMITS),
+        np.linalg.solve(expected, np.arange(6.0)),
+        rtol=2e-8,
+        atol=2e-8,
+    )
 
 
 @pytest.mark.slow
@@ -126,15 +143,25 @@ def test_bccb_solve_statistics_spectrum(backend, complex_entries):
     for op, target in [(a, matrix), (a.T, matrix.T), (a.H, matrix.conj().T)]:
         rhs = np.arange(12.0).reshape(6, 2)
         assert_ok_value(
-            compute(stx.solve(op, convert(rhs))),
+            stx.results(stx.solve(op, convert(rhs)), limits=LIMITS),
             np.linalg.solve(target, rhs),
             rtol=2e-11,
             atol=2e-11,
         )
         inv = np.linalg.inv(target)
-        assert_ok_value(compute(stx.diagonal(stx.inv(op))), np.diag(inv), rtol=2e-11, atol=2e-11)
-        assert_ok_value(compute(stx.trace(stx.inv(op))), np.trace(inv), rtol=2e-11, atol=2e-11)
-        det = compute(stx.slogdet(op))
+        assert_ok_value(
+            stx.results(stx.diagonal(stx.inv(op)), limits=LIMITS),
+            np.diag(inv),
+            rtol=2e-11,
+            atol=2e-11,
+        )
+        assert_ok_value(
+            stx.results(stx.trace(stx.inv(op)), limits=LIMITS),
+            np.trace(inv),
+            rtol=2e-11,
+            atol=2e-11,
+        )
+        det = stx.results(stx.slogdet(op), limits=LIMITS)
         assert np.all(to_host_array(det.ok))
         np.testing.assert_allclose(
             to_host_array(det.value[0]), np.linalg.slogdet(target)[0], atol=1e-12
@@ -143,13 +170,19 @@ def test_bccb_solve_statistics_spectrum(backend, complex_entries):
             to_host_array(det.value[1]), np.linalg.slogdet(target)[1], atol=1e-12
         )
         assert_ok_value(
-            compute(stx.logdet(op)), np.linalg.slogdet(target)[1], rtol=2e-11, atol=2e-11
+            stx.results(stx.logdet(op), limits=LIMITS),
+            np.linalg.slogdet(target)[1],
+            rtol=2e-11,
+            atol=2e-11,
         )
         assert_ok_value(
-            compute(stx.eigvals(op)), np.linalg.eigvalsh(target), rtol=2e-11, atol=2e-11
+            stx.results(stx.eigvals(op), limits=LIMITS),
+            np.linalg.eigvalsh(target),
+            rtol=2e-11,
+            atol=2e-11,
         )
         assert_ok_value(
-            compute(stx.svdvals(op)),
+            stx.results(stx.svdvals(op), limits=LIMITS),
             np.linalg.svd(target, compute_uv=False),
             rtol=2e-11,
             atol=2e-11,
@@ -176,13 +209,13 @@ def test_toeplitz_inverse_statistics(backend, complex_entries):
         matrix = dense_toeplitz(c, row)
         for op, target in [(a, matrix), (a.T, matrix.T), (a.H, matrix.conj().T)]:
             assert_ok_value(
-                compute(stx.diagonal(stx.inv(op))),
+                stx.results(stx.diagonal(stx.inv(op)), limits=LIMITS),
                 np.diag(np.linalg.inv(target)),
                 rtol=2e-11,
                 atol=2e-11,
             )
             assert_ok_value(
-                compute(stx.trace(stx.inv(op))),
+                stx.results(stx.trace(stx.inv(op)), limits=LIMITS),
                 np.trace(np.linalg.inv(target)),
                 rtol=2e-11,
                 atol=2e-11,
@@ -227,7 +260,7 @@ def test_sampling_covariances_and_determinism(backend, complex_entries):
         for inverse in (False, True):
             op = stx.inv(a) if inverse else a
             q = stx.sample(op, key, num_samples=20000)
-            result = compute(q)
+            result = stx.results(q, limits=LIMITS)
             assert np.all(to_host_array(result.ok))
             values = to_host_array(result.value)
             np.testing.assert_allclose(
@@ -236,24 +269,32 @@ def test_sampling_covariances_and_determinism(backend, complex_entries):
                 atol=0.055,
                 rtol=0.055,
             )
-            np.testing.assert_array_equal(to_host_array(compute(q).value), values)
+            np.testing.assert_array_equal(to_host_array(stx.compute(q, limits=LIMITS)), values)
 
 
 def test_embedding_and_false_promises(backend):
     convert, key = backend.array, backend.key(42)
     a = stx.toeplitz(convert(np.array([1.0, 0.9, 0.81, 0.729])), stx.positive_definite)
-    assert np.all(to_host_array(compute(stx.sample(a, key)).ok))
-    bad = compute(stx.sample(a, key, method=CirculantEmbedding()))
+    assert np.all(to_host_array(stx.results(stx.sample(a, key), limits=LIMITS).ok))
+    bad = stx.results(stx.sample(a, key, method=CirculantEmbedding()), limits=LIMITS)
     assert int(to_host_array(bad.status)) == int(stx.Status.VIOLATED)
     assert np.all(np.isnan(to_host_array(bad.value)))
     good = stx.toeplitz(convert(np.array([2.0, 0.2, 0.1])), stx.positive_definite)
-    assert np.all(to_host_array(compute(stx.sample(good, key, method=CirculantEmbedding())).ok))
     assert np.all(
-        to_host_array(compute(stx.sample(stx.inv(good), key, method=CirculantEmbedding())).ok)
+        to_host_array(
+            stx.results(stx.sample(good, key, method=CirculantEmbedding()), limits=LIMITS).ok
+        )
+    )
+    assert np.all(
+        to_host_array(
+            stx.results(
+                stx.sample(stx.inv(good), key, method=CirculantEmbedding()), limits=LIMITS
+            ).ok
+        )
     )
     for c in ([1.0, 2.0, 0.0], [-1.0, 0.0, 0.0]):
         bad = stx.toeplitz(convert(np.array(c)), stx.positive_definite)
-        result = compute(stx.sample(bad, key))
+        result = stx.results(stx.sample(bad, key), limits=LIMITS)
         assert int(to_host_array(result.status)) == int(stx.Status.VIOLATED)
         assert np.all(np.isnan(to_host_array(result.value)))
     first = convert(np.array([0.0, 1.0]))
@@ -273,8 +314,15 @@ def test_closures_and_chan(backend):
         (a @ b, 0.3 * dense @ dense),
         (a + 2 * stx.identity(6), dense + 2 * np.eye(6)),
     ]:
-        assert_ok_value(compute(stx.apply(op, convert(rhs))), matrix @ rhs, rtol=2e-11, atol=2e-11)
-        assert_ok_value(compute(stx.diagonal(op)), np.diag(matrix), rtol=2e-11, atol=2e-11)
+        assert_ok_value(
+            stx.results(stx.apply(op, convert(rhs)), limits=LIMITS),
+            matrix @ rhs,
+            rtol=2e-11,
+            atol=2e-11,
+        )
+        assert_ok_value(
+            stx.results(stx.diagonal(op), limits=LIMITS), np.diag(matrix), rtol=2e-11, atol=2e-11
+        )
     signed = np.arange(15.0).reshape(3, 5) / 100
     t = bttb(convert(signed), shape=(2, 3))
     matrix = dense_grid(signed[..., None, None], (2, 3), False)
@@ -386,16 +434,29 @@ def test_rectangular_singular_and_general_eigenvalues(backend):
     a = block_circulant(convert(h))
     dense = dense_grid(h, (2,), True)
     assert_ok_value(
-        compute(stx.svdvals(a)), np.linalg.svd(dense, compute_uv=False), rtol=2e-11, atol=2e-11
+        stx.results(stx.svdvals(a), limits=LIMITS),
+        np.linalg.svd(dense, compute_uv=False),
+        rtol=2e-11,
+        atol=2e-11,
     )
     assert_ok_value(
-        compute(stx.svdvals(a.T)), np.linalg.svd(dense.T, compute_uv=False), rtol=2e-11, atol=2e-11
+        stx.results(stx.svdvals(a.T), limits=LIMITS),
+        np.linalg.svd(dense.T, compute_uv=False),
+        rtol=2e-11,
+        atol=2e-11,
     )
-    assert_ok_value(compute(stx.diagonal(a.T + a.T)), 2 * np.diag(dense.T), rtol=2e-11, atol=2e-11)
+    assert_ok_value(
+        stx.results(stx.diagonal(a.T + a.T), limits=LIMITS),
+        2 * np.diag(dense.T),
+        rtol=2e-11,
+        atol=2e-11,
+    )
     c = np.array([2.0 + 0.3j, 0.2 + 0.1j, -0.1 + 0.15j, 0.1 - 0.2j])
     expected = np.fft.fft(c)
     expected = expected[np.lexsort((-expected.imag, -expected.real, -abs(expected)))]
-    assert_ok_value(compute(stx.eigvals(bccb(convert(c)))), expected, rtol=2e-11, atol=2e-11)
+    assert_ok_value(
+        stx.results(stx.eigvals(bccb(convert(c))), limits=LIMITS), expected, rtol=2e-11, atol=2e-11
+    )
 
 
 def test_zero_endpoint_singular_and_nonfinite(backend):
@@ -409,10 +470,10 @@ def test_zero_endpoint_singular_and_nonfinite(backend):
     assert int(to_host_array(answer.status)) == int(stx.Status.UNRESOLVED)
     assert np.isnan(to_host_array(answer.value)).all()
     singular = bccb(convert(np.zeros(3)))
-    answer = compute(stx.solve(singular, convert(np.ones(3))))
+    answer = stx.results(stx.solve(singular, convert(np.ones(3))), limits=LIMITS)
     assert not np.all(to_host_array(answer.ok)) and np.isnan(to_host_array(answer.value)).all()
     a = stx.toeplitz(convert(np.array([2.0, np.inf, 0.1])), stx.positive_definite)
-    answer = compute(stx.sample(a, key))
+    answer = stx.results(stx.sample(a, key), limits=LIMITS)
     assert int(to_host_array(answer.status)) == int(stx.Status.UNRESOLVED)
 
 
@@ -421,7 +482,9 @@ def test_planned_gradients_and_dense_fallback():
 
     def objective(c):
         a = bccb(c, stx.positive_definite, stx.hermitian)
-        return compute(stx.logdet(a)).value + jnp.sum(compute(stx.solve(a, jnp.arange(3.0))).value)
+        return stx.compute(stx.logdet(a), limits=LIMITS) + jnp.sum(
+            stx.compute(stx.solve(a, jnp.arange(3.0)), limits=LIMITS)
+        )
 
     def reference(c):
         matrix = c[(jnp.arange(3)[:, None] - jnp.arange(3)) % 3]
@@ -447,13 +510,13 @@ def test_complex_weighted_closure(backend):
     a = bccb(c, stx.positive_definite, stx.hermitian)
     matrix = dense_grid(to_host_array(c)[:, None, None], (3,), True)
     assert_ok_value(
-        compute(stx.diagonal(a + (1 + 0.3j) * bccb(c))),
+        stx.results(stx.diagonal(a + (1 + 0.3j) * bccb(c)), limits=LIMITS),
         (2 + 0.3j) * np.diag(matrix),
         rtol=2e-11,
         atol=2e-11,
     )
     assert_ok_value(
-        compute(stx.logdet(a + stx.identity(3))),
+        stx.results(stx.logdet(a + stx.identity(3)), limits=LIMITS),
         np.linalg.slogdet(matrix + np.eye(3))[1],
         rtol=2e-11,
         atol=2e-11,

@@ -1,5 +1,7 @@
 """Public network plans share the SSA execution and storage boundaries."""
 
+from weakref import ref
+
 import array_api_compat
 import jax
 import jax.numpy as jnp
@@ -8,8 +10,8 @@ import pytest
 
 import structax as stx
 from structax import ir
+from structax.backends import by_name
 from structax.egraph import execution
-from structax.ir import runtime
 from structax.kernels import Work, declare
 from structax.planner.structure import separate_inputs
 from structax.serialization import plan_summary
@@ -38,11 +40,25 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
         monkeypatch.setattr(execution, "_emit_network", no_emission)
         monkeypatch.setattr(array_api_compat, "array_namespace", no_emission)
         monkeypatch.setattr(declare, "backend_of", no_emission)
-        runtime._release_schedule.cache_clear()
+        # By the time the independent trace starts, the contraction's two reshaped
+        # inputs have passed their last use. Weak references observe their lifetime.
+        kernels = by_name("numpy").kernels
+        einsum, reduce_sum = kernels["einsum"], kernels["sum"]
+        operands = []
+
+        def contract(*arrays, **kwargs):
+            operands.extend(ref(array) for array in arrays)
+            return einsum(*arrays, **kwargs)
+
+        def trace(*args, **kwargs):
+            assert operands and all(operand() is None for operand in operands)
+            return reduce_sum(*args, **kwargs)
+
+        monkeypatch.setitem(kernels, "einsum", contract)
+        monkeypatch.setitem(kernels, "sum", trace)
         result, trace = plan.results(queries(2 * a, b))
         np.testing.assert_allclose(result.unwrap(), (2 * a) @ b)
         np.testing.assert_allclose(trace.unwrap(), b.sum())
-        assert runtime._release_schedule.cache_info().misses > 0
 
 
 @pytest.mark.parametrize("family", ["numpy", "jax", "torch"])

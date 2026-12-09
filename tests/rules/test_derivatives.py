@@ -308,9 +308,9 @@ def test_an_invalid_root_does_not_contaminate_an_independent_gradient(bad_first)
         spectrum = jnp.array([-1 + 0j, 2 + 0j]) + t
         bad = stx.apply(logm(stx.diag(spectrum, stx.hermitian)), jnp.ones(2))
         good = stx.apply(stx.diag(scale * jnp.array([2.0, -1.0])), jnp.ones(2))
-        answers = stx.results((bad, good) if bad_first else (good, bad))
+        answers = stx.compute((bad, good) if bad_first else (good, bad))
         result, other = answers if bad_first else answers[::-1]
-        return result.value.real.sum(), other.value.sum()
+        return result.real.sum(), other.sum()
 
     _, pull = jax.vjp(values, 0.0, 1.0)
     inactive, independent = pull((0.0, 1.0))

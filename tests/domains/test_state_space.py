@@ -235,9 +235,7 @@ def test_mask_all_missing_and_row_mask():
             ):
                 assert result.ok
                 np.testing.assert_allclose(result.value.log_likelihood, expected[3], atol=3e-14)
-        assert (
-            abs(model.smooth.results(y, mask=np.zeros(len(y), bool)).value.log_likelihood) < 1e-14
-        )
+        assert abs(model.smooth(y, mask=np.zeros(len(y), bool)).log_likelihood) < 1e-14
 
 
 @pytest.mark.parametrize("order", [2, 3])
@@ -280,7 +278,7 @@ def test_continuous_irregular_matern_covariance(order):
             )
         expected_mean = covariance @ np.linalg.solve(observation_cov, y)
         np.testing.assert_allclose(
-            model.smooth.results(y).value.means[:, :1], expected_mean, atol=tolerance, rtol=0
+            model.smooth(y).means[:, :1], expected_mean, atol=tolerance, rtol=0
         )
 
 
@@ -289,9 +287,9 @@ def test_sampling_keys_moments_and_shapes(backend):
     reference = dense_reference(args, y)
     model = LinearGaussianStateSpace(*map(backend.array, args))
     draw = model.sample.results(14, num_samples=16000)
-    repeated = model.sample.results(14, num_samples=16000)
+    repeated = model.sample(14, num_samples=16000)
     assert draw.ok, draw
-    for a, b in zip(draw.value, repeated.value, strict=True):
+    for a, b in zip(draw.value, repeated, strict=True):
         np.testing.assert_array_equal(to_host_array(a), to_host_array(b))
     states, ys = map(to_host_array, draw.value)
     assert states.shape == ys.shape == (16000, 3, 2)
@@ -301,7 +299,7 @@ def test_sampling_keys_moments_and_shapes(backend):
     np.testing.assert_allclose(
         np.cov(residual.reshape(16000, -1).T), block_diag(*args[3]), atol=0.02
     )
-    assert model.sample.results(15).value[0].shape == (3, 2)
+    assert model.sample(15)[0].shape == (3, 2)
     with pytest.raises(ValueError, match="key"):
         model.sample.results(None)
 
@@ -344,7 +342,7 @@ def test_singleton_invariant_operators_and_validation():
             model.filter.results(y, parallel=True),
         ):
             assert result.ok, result
-        assert model.smooth.results(y).value.cross_covariances.shape == (0, 2, 2)
+        assert model.smooth(y).cross_covariances.shape == (0, 2, 2)
         invariant = LinearGaussianStateSpace(
             stx.dense(np.eye(2) * 0.7),
             stx.diag(np.array([0.3, 0.2])),
@@ -353,7 +351,7 @@ def test_singleton_invariant_operators_and_validation():
             limits=stx.Limits(max_dense_entries=4),
         )
         assert invariant.smooth.results(np.zeros((4, 2))).ok
-        assert invariant.sample.results(1).value[0].shape == (1, 2)
+        assert invariant.sample(1)[0].shape == (1, 2)
         one = LinearGaussianStateSpace.from_continuous(
             -np.eye(2), np.eye(2), np.array([0.0]), np.eye(2), np.eye(2)
         )
@@ -364,7 +362,7 @@ def test_singleton_invariant_operators_and_validation():
         with pytest.raises(ValueError):
             model.smooth.results(y, mask=np.ones_like(y))
         with pytest.raises(FrozenInstanceError):
-            model.smooth.results(y).value.means = 0
+            model.smooth(y).means = 0
     assert stx.state_space.LinearGaussianStateSpace is LinearGaussianStateSpace
     assert FilteringState.__dataclass_params__.frozen
     assert SmoothingState.__dataclass_params__.frozen
@@ -380,10 +378,10 @@ def test_masked_jax_likelihood_gradients(complex):
     def run(f, yy, method):
         model = LinearGaussianStateSpace(f, *inputs[1:])
         if method == "smooth":
-            result = model.smooth.results(yy, mask=mask)
+            result = model.smooth(yy, mask=mask)
         else:
-            result = model.filter.results(yy, mask=mask, parallel=method == "parallel")
-        return result.value.log_likelihood
+            result = model.filter(yy, mask=mask, parallel=method == "parallel")
+        return result.log_likelihood
 
     answers = []
     for method in ("smooth", "filter", "parallel"):
@@ -405,9 +403,7 @@ def test_transition_time_conventions_and_invalid_times():
             np.concatenate((np.zeros_like(a[:1]), a)) if i < 2 else a for i, a in enumerate(args)
         )
         equivalent = LinearGaussianStateSpace(*extended)
-        np.testing.assert_allclose(
-            model.smooth.results(y).value.means, equivalent.smooth.results(y).value.means, atol=0
-        )
+        np.testing.assert_allclose(model.smooth(y).means, equivalent.smooth(y).means, atol=0)
         for times, expected in (
             (np.array([0.0, 0.0, 1.0]), stx.Status.VIOLATED),
             (np.array([0.0, -1.0, 1.0]), stx.Status.VIOLATED),
@@ -440,7 +436,7 @@ def test_continuous_jax_parameter_and_time_derivatives():
         model = LinearGaussianStateSpace.from_continuous(
             -rate.reshape(1, 1), jnp.ones((1, 1)), times, jnp.ones((1, 1)), jnp.ones((1, 1)) * 0.3
         )
-        return model.smooth.results(y).value.log_likelihood
+        return model.smooth(y).log_likelihood
 
     gradients = jax.jit(jax.grad(run, (0, 1)))(jnp.array(0.8), times)
     assert all(np.isfinite(g).all() for g in gradients)
@@ -491,7 +487,7 @@ def test_linear_primal_forward_and_reverse_work():
                 jnp.eye(2) * 0.4,
                 limits=stx.Limits(max_dense_entries=0),
             )
-            return objective(model.smooth.results(y).value)
+            return objective(model.smooth(y))
 
         def forward(a):
             return jax.jvp(run, (a,), (jnp.ones_like(a),))
@@ -619,11 +615,9 @@ def test_numpy_generator_supplies_reproducible_independent_draws():
         unit = np.eye(1)
         model = LinearGaussianStateSpace(unit, unit, unit, unit)
         key = np.random.default_rng(1234)
-        first = model.sample.results(key).value[0]
-        np.testing.assert_array_equal(
-            first, model.sample.results(np.random.default_rng(1234)).value[0]
-        )
-        assert not np.array_equal(first, model.sample.results(key).value[0])
+        first = model.sample(key)[0]
+        np.testing.assert_array_equal(first, model.sample(np.random.default_rng(1234))[0])
+        assert not np.array_equal(first, model.sample(key)[0])
 
 
 def test_continuous_matern_smoother_scales_block_hermitian_check():

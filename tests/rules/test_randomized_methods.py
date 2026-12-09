@@ -21,7 +21,7 @@ def linear(matrix, *properties):
     )
 
 
-def spd():
+def decaying_spectrum_system():
     rng = np.random.default_rng(23)
     basis, _ = np.linalg.qr(rng.normal(size=(60, 60)))
     values = 0.1 + np.r_[np.geomspace(1000, 5, 12), np.geomspace(0.2, 0.001, 48)]
@@ -31,7 +31,7 @@ def spd():
 @pytest.mark.slow
 @pytest.mark.parametrize("operator", [stx.dense, linear])
 def test_nystrom_cg_converges_in_fewer_iterations(operator):
-    matrix, rhs = spd()
+    matrix, rhs = decaying_spectrum_system()
     a = operator(matrix, stx.positive_definite)
     rtol = 1e-10
 
@@ -57,7 +57,7 @@ def test_nystrom_cg_converges_in_fewer_iterations(operator):
 
 
 def test_nystrom_cg_jit_grad_and_vmap():
-    matrix, rhs = map(jnp.asarray, spd())
+    matrix, rhs = map(jnp.asarray, decaying_spectrum_system())
     key = jax.random.key(3)
     eye = jnp.eye(matrix.shape[0])
 
@@ -77,7 +77,7 @@ def test_nystrom_cg_jit_grad_and_vmap():
 
 
 def test_nystrom_does_not_bypass_cg_residual_check():
-    matrix, rhs = spd()
+    matrix, rhs = decaying_spectrum_system()
     a = linear(matrix, stx.positive_definite)
     preconditioner = Nystrom(18, shift=0.1, key=jax.random.key(3))
     method = stx.CG(rtol=1e-10, max_iterations=1, preconditioner=preconditioner)
@@ -285,7 +285,7 @@ def test_randomized_svd_does_not_use_the_exact_spectrum_derivative():
 
 def test_nystrom_cg_torch():
     torch = pytest.importorskip("torch")
-    matrix, rhs = map(torch.as_tensor, spd())
+    matrix, rhs = map(torch.as_tensor, decaying_spectrum_system())
     a = linear(matrix, stx.positive_definite)
     method = stx.CG(rtol=1e-10, preconditioner=Nystrom(18, key=torch.tensor(3)))
     result = stx.results(stx.solve(a, rhs, method=method), limits=no_form)

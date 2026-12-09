@@ -14,12 +14,6 @@ from structax.structures.block_bands import BlockBidiagonal
 NO_FORM = stx.Limits(max_dense_entries=0)
 
 
-def compute(query):
-    result = stx.results(query, limits=NO_FORM)
-    assert np.all(result.ok), result
-    return result.value
-
-
 def make_blocks(kind, t=0.0, n=4, width=4):
     d = tuple(stx.diag(jnp.arange(width, dtype=float) / 8 + 2 + t / 10) for _ in range(n))
     off = []
@@ -69,17 +63,24 @@ def test_actions_solve_and_determinant(kind, lower, orientation):
     a = BlockBidiagonal(d, off, lower, orientation=orientation)
     dense = np.asarray(matrix(a))
     for rhs in (jnp.arange(16.0) / 10, jnp.arange(32.0).reshape(16, 2) / 10):
-        np.testing.assert_allclose(compute(a @ rhs), dense @ rhs, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(
+            stx.compute(a @ rhs, limits=NO_FORM, errors="raise"),
+            dense @ rhs,
+            rtol=1e-12,
+            atol=1e-12,
+        )
         answer = stx.results(stx.solve(a, rhs), limits=NO_FORM)
         assert np.all(answer.ok)
         assert np.all(answer.diagnostics.backward_error < 1e-13)
         np.testing.assert_allclose(
             answer.value, np.linalg.solve(dense, rhs), rtol=1e-12, atol=1e-12
         )
-    actual = compute(stx.slogdet(a))
+    actual = stx.compute(stx.slogdet(a), limits=NO_FORM, errors="raise")
     expected = np.linalg.slogdet(dense)
     np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
-    np.testing.assert_allclose(compute(stx.logabsdet(a)), expected[1], atol=1e-12)
+    np.testing.assert_allclose(
+        stx.compute(stx.logabsdet(a), limits=NO_FORM, errors="raise"), expected[1], atol=1e-12
+    )
 
 
 @pytest.mark.slow
@@ -134,7 +135,9 @@ def test_stacked_blocks(batched):
     a = BlockBidiagonal(d, off)
     rhs = jnp.ones(15)
     np.testing.assert_allclose(
-        compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+        stx.compute(stx.solve(a, rhs), limits=NO_FORM, errors="raise"),
+        jnp.linalg.solve(matrix(a), rhs),
+        atol=1e-12,
     )
 
 
@@ -192,7 +195,7 @@ def test_numpy_backend():
         )
         a = BlockBidiagonal(d, off)
         rhs = np.arange(6.0)
-        x = compute(stx.solve(a, rhs))
+        x = stx.compute(stx.solve(a, rhs), limits=NO_FORM, errors="raise")
         assert isinstance(x, np.ndarray)
         np.testing.assert_allclose(a.matvec(x), rhs, atol=1e-13)
 
@@ -319,10 +322,14 @@ def test_identity_pivots_and_arbitrary_dense_pivots():
         a = BlockBidiagonal(d, off)
         rhs = jnp.arange(6.0)
         np.testing.assert_allclose(
-            compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+            stx.compute(stx.solve(a, rhs), limits=NO_FORM, errors="raise"),
+            jnp.linalg.solve(matrix(a), rhs),
+            atol=1e-12,
         )
         np.testing.assert_allclose(
-            compute(stx.slogdet(a)), jnp.linalg.slogdet(matrix(a)), atol=1e-12
+            stx.compute(stx.slogdet(a), limits=NO_FORM, errors="raise"),
+            jnp.linalg.slogdet(matrix(a)),
+            atol=1e-12,
         )
 
 
@@ -331,7 +338,7 @@ def test_determinant_does_not_read_off_diagonal():
         (stx.identity(3), stx.diag(jnp.array([2.0, 3.0, 4.0]))),
         (stx.diag(jnp.full(3, jnp.nan)),),
     )
-    phase, magnitude = compute(stx.slogdet(a))
+    phase, magnitude = stx.compute(stx.slogdet(a), limits=NO_FORM, errors="raise")
     assert phase == 1
     np.testing.assert_allclose(magnitude, np.log(24.0), atol=1e-12)
 
@@ -400,7 +407,9 @@ def test_positive_definite_logdet():
         ),
         stx.positive_definite,
     )
-    np.testing.assert_allclose(compute(stx.logdet(a)), np.log(6.0), atol=1e-12)
+    np.testing.assert_allclose(
+        stx.compute(stx.logdet(a), limits=NO_FORM, errors="raise"), np.log(6.0), atol=1e-12
+    )
 
 
 def test_real_diagonal_with_complex_off_diagonal():
@@ -408,13 +417,15 @@ def test_real_diagonal_with_complex_off_diagonal():
         (stx.identity(2), stx.identity(2)),
         (stx.diag(jnp.array([0.1j, 0.2j])),),
     )
-    phase, magnitude = compute(stx.slogdet(a))
+    phase, magnitude = stx.compute(stx.slogdet(a), limits=NO_FORM, errors="raise")
     assert phase.dtype == jnp.complex128
     assert magnitude.dtype == jnp.float64
     assert phase == 1 and magnitude == 0
     rhs = jnp.arange(4.0)
     np.testing.assert_allclose(
-        compute(stx.solve(a, rhs)), jnp.linalg.solve(matrix(a), rhs), atol=1e-12
+        stx.compute(stx.solve(a, rhs), limits=NO_FORM, errors="raise"),
+        jnp.linalg.solve(matrix(a), rhs),
+        atol=1e-12,
     )
 
 
@@ -451,9 +462,13 @@ def test_public_builder(storage, lower):
         row, column = (i + 1, i) if lower else (i, i + 1)
         expected[2 * row : 2 * row + 2, 2 * column : 2 * column + 2] = part
     rhs = np.arange(6.0)
-    np.testing.assert_allclose(compute(operator @ rhs), expected @ rhs, atol=1e-12)
     np.testing.assert_allclose(
-        compute(stx.solve(operator, rhs)), np.linalg.solve(expected, rhs), atol=1e-12
+        stx.compute(operator @ rhs, limits=NO_FORM, errors="raise"), expected @ rhs, atol=1e-12
+    )
+    np.testing.assert_allclose(
+        stx.compute(stx.solve(operator, rhs), limits=NO_FORM, errors="raise"),
+        np.linalg.solve(expected, rhs),
+        atol=1e-12,
     )
 
 

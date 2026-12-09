@@ -1,6 +1,7 @@
 """Backend contexts for numerical tests."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -21,13 +22,24 @@ class BackendCase:
         return jax.random.key(seed) if self.name == "jax" else self.array(seed)
 
 
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
+@contextmanager
+def _backend_case(name):
     if name == "torch":
         pytest.importorskip("torch")
     with stx.use_backend(name):
         yield BackendCase(name, partial(to_backend_array, backend_name=name))
+
+
+@pytest.fixture(params=("numpy", "jax", "torch"))
+def backend(request):
+    with _backend_case(request.param) as case:
+        yield case
+
+
+@pytest.fixture(params=("jax", "torch"))
+def autodiff_backend(request):
+    with jax.default_device(jax.devices("cpu")[0]), _backend_case(request.param) as case:
+        yield case
 
 
 @pytest.fixture

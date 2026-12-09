@@ -471,7 +471,7 @@ def test_jax_direct_query_derivatives_match_dense(symmetric):
         return jnp.concatenate((solution.ravel(), determinant[None], diagonal))
 
     def value(t):
-        return pack(*(result.value for result in planned.results(queries(t))))
+        return pack(*planned(queries(t)))
 
     def reference(t):
         a = matrix + t * jnp.eye(6)

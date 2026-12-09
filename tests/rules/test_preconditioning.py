@@ -21,14 +21,6 @@ RULES = stx.default_rules
 NO_FORM = stx.Limits(max_dense_entries=0)
 
 
-@pytest.fixture(params=["jax", "torch"])
-def backend(request):
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-        return torch.as_tensor, lambda seed: torch.tensor(seed, dtype=torch.int64)
-    return jnp.asarray, jax.random.key
-
-
 @pytest.mark.parametrize("n", [1, 5, 6])
 def test_circulant_factories_preserve_orientation_and_values(n):
     column = np.array([5, 2 + 1j, -0.25j])[:n]
@@ -54,8 +46,8 @@ def test_circulant_factories_preserve_orientation_and_values(n):
             factory(stx.identity(n))
 
 
-def test_preconditioned_toeplitz_converges_faster(backend):
-    array, _ = backend
+def test_preconditioned_toeplitz_converges_faster(autodiff_backend):
+    array = autodiff_backend.array
     n = 24
     a = stx.toeplitz(array(np.array([2.02, -1.0])), stx.positive_definite, n=n)
     b = array(np.random.default_rng(3).normal(size=n))
@@ -79,8 +71,8 @@ def test_preconditioned_toeplitz_converges_faster(backend):
         np.testing.assert_allclose(answer.value, reference, rtol=1e-8, atol=1e-8)
 
 
-def test_block_schur_solves_saddle_point_system(backend):
-    array, _ = backend
+def test_block_schur_solves_saddle_point_system(autodiff_backend):
+    array = autodiff_backend.array
     n = 6
     pivot = np.arange(2.0, 2.0 + n)
     coupling = np.linspace(0.5, 1.0, n)
@@ -111,8 +103,8 @@ def test_block_schur_solves_saddle_point_system(backend):
 
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
-def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
-    array, key = backend
+def test_nystrom_builders_compose_with_cg_and_lobpcg(autodiff_backend):
+    array, key = autodiff_backend.array, autodiff_backend.key
     n, rank = 20, 6
     rng = np.random.default_rng(10)
     basis, _ = np.linalg.qr(rng.normal(size=(n, 3)))
@@ -175,8 +167,10 @@ def _sylvester(a, b, w1, w2):
 @pytest.mark.slow
 @pytest.mark.parametrize("storage", ["dense", "banded"])
 @pytest.mark.parametrize("schedule", ["bounds", "explicit"])
-def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule, monkeypatch):
-    array, _ = backend
+def test_adi_solves_weighted_poisson_on_both_backends(
+    autodiff_backend, storage, schedule, monkeypatch
+):
+    array = autodiff_backend.array
     m, n = 3, 4
     left, right = _laplacian(m), _laplacian(n)
     w1 = array(np.array(0.5))
@@ -279,8 +273,8 @@ def test_adi_jit_grad_and_jvp_use_the_equation():
         np.testing.assert_allclose(actual, reference, atol=1e-12)
 
 
-def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(backend):
-    array, _ = backend
+def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(autodiff_backend):
+    array = autodiff_backend.array
     left = array(np.full(2, 2.0))
     right = array(np.array([1.0, 1.5, 2.0]))
     a, b = stx.diag(left), stx.diag(right)
@@ -312,8 +306,8 @@ def test_graph_coloring_respects_both_conflict_definitions():
         probing.color_graph((), (), 1, distance=3)
 
 
-def test_graph_probing_exact_and_inverse_estimate(backend):
-    array, _ = backend
+def test_graph_probing_exact_and_inverse_estimate(autodiff_backend):
+    array = autodiff_backend.array
     n = 11
     matrix = _laplacian(n) + 2 * np.eye(n)
     rows, cols = np.nonzero(matrix)
@@ -370,8 +364,8 @@ def test_graph_probing_differentiates_the_colored_estimate():
     np.testing.assert_allclose(*gradients, atol=1e-12)
 
 
-def test_probe_sparse_recovers_hessian_in_three_products(backend):
-    array, _ = backend
+def test_probe_sparse_recovers_hessian_in_three_products(autodiff_backend):
+    array = autodiff_backend.array
     n = 32
     probes = []
 
@@ -459,9 +453,11 @@ def test_block_schur_preconditioner_solves_original_system():
     *representative_cases(("schedule", ["bounds", "explicit"]), ("storage", ["dense", "banded"]))
 )
 def test_adi_solves_weighted_poisson_on_both_backends_smoke(
-    backend, storage, schedule, monkeypatch
+    autodiff_backend, storage, schedule, monkeypatch
 ):
-    test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule, monkeypatch)
+    test_adi_solves_weighted_poisson_on_both_backends(
+        autodiff_backend, storage, schedule, monkeypatch
+    )
 
 
 @pytest.mark.parametrize(

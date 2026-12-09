@@ -307,7 +307,7 @@ def test_torch_autograd(feature):
                 u * torch.stack((t, 2 * t))
             ) @ u.T
             if feature == "spectral":
-                answer = stx.results(
+                answer = stx.compute(
                     (
                         stx.solve(a, torch.ones(7, dtype=torch.float64)),
                         stx.logdet(a),
@@ -315,7 +315,7 @@ def test_torch_autograd(feature):
                     ),
                     limits=stx.Limits(max_dense_entries=0),
                 )
-                actual = sum(p.value.sum() for p in answer)
+                actual = sum(p.sum() for p in answer)
                 ref = (
                     torch.linalg.solve(matrix, torch.ones(7, dtype=torch.float64)).sum()
                     + torch.linalg.slogdet(matrix)[1]

@@ -301,9 +301,9 @@ def test_positive_structured_actions(kind):
             op = stx.sparse(matrix.ravel(), i.ravel(), j.ravel(), matrix.shape)
         u, v = np.array([1.3, 1.5, 0.4]), np.array([1.0, 0.3, 2.2])
         expected = u[:, None] * matrix * v
-        sol = matrix_scaling.results(
-            expected.sum(axis=1), expected.sum(axis=0), kernel=op, rtol=1e-12
-        ).unwrap()
+        sol = matrix_scaling(
+            expected.sum(axis=1), expected.sum(axis=0), kernel=op, rtol=1e-12, errors="raise"
+        )
         np.testing.assert_allclose(sol.u, u, atol=1e-10)
         np.testing.assert_allclose(sol.v, v, atol=1e-10)
         np.testing.assert_allclose(sol.apply(np.arange(3.0)), expected @ np.arange(3.0), atol=1e-10)
@@ -320,13 +320,14 @@ def test_numpy_explicit_derivatives(logarithmic):
 
         def at(t):
             kernel = K * np.exp(t * dK) if logarithmic else K + t * dK
-            return matrix_scaling.results(
+            return matrix_scaling(
                 R + t * dr,
                 C + t * dc,
                 kernel=stx.dense(kernel),
                 rtol=1e-14,
                 derivative_rtol=1e-13,
-            ).unwrap()
+                errors="raise",
+            )
 
         h = 1e-5
         pos, neg, sol = at(h), at(-h), at(0)
@@ -347,12 +348,13 @@ def test_operator_rescales_before_applying_near_overflow():
         expected = entries * np.array([0.2, 0.4])[:, None]
         kernel = stx.dense(entries * 1e308)
         with np.errstate(over="raise"):
-            sol = matrix_scaling.results(
+            sol = matrix_scaling(
                 expected.sum(axis=1),
                 expected.sum(axis=0),
                 kernel=kernel,
                 rtol=1e-12,
-            ).unwrap()
+                errors="raise",
+            )
             np.testing.assert_allclose(sol.apply(np.ones(3)), expected.sum(axis=1), atol=2e-12)
 
 
@@ -367,7 +369,7 @@ def test_float32_default_and_direct_marginal_sensitivities():
     with arrays("numpy"):
         rows, cols = R.astype(np.float32), C.astype(np.float32)
         kernel = stx.dense(np.array([[0.4, 0.9, 0.3], [0.2, 0.1, 0.5]], dtype=np.float32))
-        sol = matrix_scaling.results(rows, cols, kernel=kernel, derivative_method="direct").unwrap()
+        sol = matrix_scaling(rows, cols, kernel=kernel, derivative_method="direct", errors="raise")
         dr = np.array([0.3, -0.3], dtype=np.float32)
         dc = np.zeros_like(cols)
         df, dg = sol.potential_jvp(dr, dc)

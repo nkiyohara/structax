@@ -43,10 +43,6 @@ def solvable_shapes(monkeypatch):
     monkeypatch.setattr(shapes, "solvable", replace(shapes.solvable, parts=solvable))
 
 
-def compute(q):
-    return stx.results(q, limits=LIMITS, rules=RULES)
-
-
 def plan(q):
     return stx.plan(q, limits=LIMITS, rules=RULES)
 
@@ -70,7 +66,9 @@ def test_actions(constructor, data, levels, dtype, nonuniform, general):
     assert a.dtype == matrix.dtype
     for orient, ref_orient in ORIENTATIONS:
         op, dense = orient(a), ref_orient(matrix)
-        answers = compute((stx.apply(op, rhs), stx.diagonal(op), stx.trace(op)))
+        answers = stx.results(
+            (stx.apply(op, rhs), stx.diagonal(op), stx.trace(op)), limits=LIMITS, rules=RULES
+        )
         assert all(ans.ok for ans in answers)
         assert_close(answers[0].value, dense @ rhs, rtol=2e-11, atol=2e-11)
         assert_close(op.matvec(rhs[:, 0]), dense @ rhs[:, 0], rtol=2e-11, atol=2e-11)
@@ -125,7 +123,7 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     assert_close(
         inverse_sample.value, np.linalg.solve(root_matrix.conj().T, normal), rtol=2e-11, atol=2e-11
     )
-    transposed = compute(stx.solve(a.T, rhs))
+    transposed = stx.results(stx.solve(a.T, rhs), limits=LIMITS, rules=RULES)
     assert transposed.ok
     assert_close(transposed.value, np.linalg.solve(matrix.T, rhs), rtol=2e-11, atol=2e-11)
 
@@ -152,7 +150,9 @@ def test_ulv_solve_and_det(general, dtype):
     assert isinstance(factored.factorization, HSSULV)
     for orient, ref_orient in ORIENTATIONS:
         op, dense = orient(factored.factorization), ref_orient(matrix)
-        solve, determinant = compute((stx.solve(op, rhs), stx.slogdet(op)))
+        solve, determinant = stx.results(
+            (stx.solve(op, rhs), stx.slogdet(op)), limits=LIMITS, rules=RULES
+        )
         assert np.all(solve.ok) and determinant.ok
         assert_close(solve.value, np.linalg.solve(dense, rhs), rtol=2e-11, atol=2e-11)
         assert_close(determinant.value, np.linalg.slogdet(dense), rtol=2e-11, atol=2e-11)
@@ -166,22 +166,28 @@ def test_failed_factors():
     empty = u[:, :0]
     bad_promise = hodlr((block, block), ((((empty, empty), (u, u)),),), stx.positive_definite)
     for a in (indefinite, bad_promise):
-        for ans in compute((stx.solve(a, np.ones(4)), stx.logdet(a))):
+        for ans in stx.results(
+            (stx.solve(a, np.ones(4)), stx.logdet(a)), limits=LIMITS, rules=RULES
+        ):
             assert ans.status == stx.Status.VIOLATED
             assert np.isnan(ans.value).all()
 
     zeros = np.zeros_like(block)
     singular = hss((block, zeros), (u, u), None, ((np.zeros((1, 1)),),))
-    solve, slogdet, logabsdet = compute(
-        (stx.solve(singular, np.ones(4)), stx.slogdet(singular), stx.logabsdet(singular))
+    solve, slogdet, logabsdet = stx.results(
+        (stx.solve(singular, np.ones(4)), stx.slogdet(singular), stx.logabsdet(singular)),
+        limits=LIMITS,
+        rules=RULES,
     )
     assert all(answer.status == stx.Status.UNRESOLVED for answer in (solve, slogdet, logabsdet))
     assert all(np.isnan(v).all() for v in (solve.value, *slogdet.value, logabsdet.value))
 
     negative = hss((-block, -block), (u, u), None, ((np.zeros((1, 1)),),))
-    positive_phase = compute(stx.slogdet(negative))
+    positive_phase = stx.results(stx.slogdet(negative), limits=LIMITS, rules=RULES)
     assert positive_phase.ok and positive_phase.value[0] == 1
-    logdet = compute(stx.logdet(stx.assume(negative, stx.positive_definite)))
+    logdet = stx.results(
+        stx.logdet(stx.assume(negative, stx.positive_definite)), limits=LIMITS, rules=RULES
+    )
     assert logdet.status == stx.Status.VIOLATED and np.isnan(logdet.value)
 
 
@@ -199,7 +205,7 @@ def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
         [[block, np.zeros_like(block)], [np.zeros_like(block), block.conj().T + 1j * np.eye(2)]]
     )
     b = np.arange(4.0) + 1j
-    solve, determinant = compute((stx.solve(a, b), stx.slogdet(a)))
+    solve, determinant = stx.results((stx.solve(a, b), stx.slogdet(a)), limits=LIMITS, rules=RULES)
     assert solve.ok and determinant.ok
     assert_close(solve.value, np.linalg.solve(ref, b), rtol=2e-11, atol=2e-11)
     assert_close(determinant.value, np.linalg.slogdet(ref), rtol=2e-11, atol=2e-11)
@@ -233,16 +239,17 @@ def test_jax_derivatives(kind):
         else:
             a = hss((d, e), (u, v), None, ((jnp.ones((1, 1)),),))
         positive = stx.assume(a, stx.positive_definite)
-        results = compute(
+        apply, solve, logdet, slogdet, quad = stx.compute(
             (
                 stx.apply(a, rhs),
                 stx.solve(a, rhs),
                 stx.logdet(positive),
                 stx.slogdet(a),
                 stx.quadratic_form(stx.inv(a), rhs),
-            )
+            ),
+            limits=LIMITS,
+            rules=RULES,
         )
-        apply, solve, logdet, slogdet, quad = (answer.value for answer in results)
         return apply, solve, logdet, slogdet[1], quad
 
     def reference(u):
@@ -311,7 +318,7 @@ def test_torch_cpu():
         a = constructor(*torch_array(args))
         rhs = torch.ones((len(matrix), 2), dtype=torch.complex128)
         q = (stx.apply(a, rhs), stx.solve(a, rhs), stx.slogdet(a))
-        apply, solve, det = compute(q)
+        apply, solve, det = stx.results(q, limits=LIMITS, rules=RULES)
         assert bool(torch.all(apply.ok)) and bool(torch.all(solve.ok)) and bool(det.ok)
         assert_close(apply.value.numpy(), matrix @ rhs.numpy(), rtol=2e-11, atol=2e-11)
         assert_close(

@@ -1,6 +1,7 @@
 """Public NumPy builders, including their structured identities and JAX transforms."""
 
 from dataclasses import replace
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -9,7 +10,6 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.algebra import evaluate_dense
 from structax.egraph import EGraph, execute, extract, saturate
 from structax.egraph.lower import lower_operator, lower_query
 from structax.fields import array_leaves
@@ -17,54 +17,153 @@ from structax.operators import Banded
 from structax.structures.semiseparable import SemiseparableTriangular
 
 
+# Each case builds a public query and an independent NumPy reference on a 2-by-3 array.
 def numpy_builder_cases():
-    return [
-        pytest.param(lambda api, x: api.tensordot(x, x, axes=([0], [0])), id="tensordot"),
-        pytest.param(lambda api, x: api.inner(x, x), id="inner"),
-        pytest.param(lambda api, x: api.outer(x, x[0]), id="outer"),
-        pytest.param(lambda api, x: api.zeros((2, 3), dtype=np.int32), id="zeros"),
-        pytest.param(lambda api, x: api.zeros_like(x), id="zeros_like"),
-        pytest.param(lambda api, x: api.ones((3,), dtype=np.float32), id="ones"),
-        pytest.param(lambda api, x: api.ones_like(x), id="ones_like"),
-        pytest.param(lambda api, x: api.broadcast_to(x[:1], (2, 2, 3)), id="broadcast_to"),
-        pytest.param(lambda api, x: api.repeat(x, 2, axis=-1), id="repeat"),
-        pytest.param(lambda api, x: api.repeat(x, 2), id="repeat-flattened"),
-        pytest.param(lambda api, x: api.tile(x, (2, 1)), id="tile"),
-        pytest.param(lambda api, x: api.moveaxis(x, (0, 1), (1, 0)), id="moveaxis"),
-        pytest.param(lambda api, x: api.swapaxes(x, -1, 0), id="swapaxes"),
-        pytest.param(lambda api, x: api.squeeze(x[:, None, :], axis=1), id="squeeze"),
-        pytest.param(lambda api, x: api.expand_dims(x, (1, -1)), id="expand_dims"),
-        pytest.param(lambda api, x: api.reshape(x, (6,)), id="reshape"),
-        pytest.param(lambda api, x: api.flip(x, (0, 1)), id="flip"),
-        pytest.param(lambda api, x: api.roll(x, 2), id="roll"),
-        pytest.param(lambda api, x: api.roll(x, (1, -1), (0, 1)), id="roll-axes"),
-        pytest.param(lambda api, x: api.pad(x, ((1, 0), (0, 2))), id="pad"),
-        pytest.param(lambda api, x: api.concatenate((x, x + 1), axis=1), id="concatenate"),
-        pytest.param(lambda api, x: api.stack((x, x + 1), axis=-1), id="stack"),
-        pytest.param(lambda api, x: api.diff(x, 2, axis=1), id="diff"),
-        pytest.param(lambda api, x: api.cumsum(x, axis=0), id="cumsum"),
-    ]
+    common = {
+        "tensordot": lambda api, x: api.tensordot(x, x, axes=([0], [0])),
+        "inner": lambda api, x: api.inner(x, x),
+        "outer": lambda api, x: api.outer(x, x[0]),
+        "zeros": lambda api, x: api.zeros((2, 3), dtype=np.int32),
+        "zeros_like": lambda api, x: api.zeros_like(x),
+        "ones": lambda api, x: api.ones((3,), dtype=np.float32),
+        "ones_like": lambda api, x: api.ones_like(x),
+        "broadcast_to": lambda api, x: api.broadcast_to(x[:1], (2, 2, 3)),
+        "repeat": lambda api, x: api.repeat(x, 2, axis=-1),
+        "repeat-flattened": lambda api, x: api.repeat(x, 2),
+        "tile": lambda api, x: api.tile(x, (2, 1)),
+        "moveaxis": lambda api, x: api.moveaxis(x, (0, 1), (1, 0)),
+        "swapaxes": lambda api, x: api.swapaxes(x, -1, 0),
+        "squeeze": lambda api, x: api.squeeze(x[:, None, :], axis=1),
+        "expand_dims": lambda api, x: api.expand_dims(x, (1, -1)),
+        "reshape": lambda api, x: api.reshape(x, (6,)),
+        "flip": lambda api, x: api.flip(x, (0, 1)),
+        "roll": lambda api, x: api.roll(x, 2),
+        "roll-axes": lambda api, x: api.roll(x, (1, -1), (0, 1)),
+        "pad": lambda api, x: api.pad(x, ((1, 0), (0, 2))),
+        "concatenate": lambda api, x: api.concatenate((x, x + 1), axis=1),
+        "stack": lambda api, x: api.stack((x, x + 1), axis=-1),
+        "diff": lambda api, x: api.diff(x, 2, axis=1),
+        "cumsum": lambda api, x: api.cumsum(x, axis=0),
+        "sum": lambda api, x: api.sum(x, axis=1),
+        "mean": lambda api, x: api.mean(x, axis=0),
+        "multiply": lambda api, x: api.multiply(x, x[0]),
+    }
+    return {
+        **{name: (partial(fn, stx), partial(fn, np)) for name, fn in common.items()},
+        "reversal": (
+            lambda x: stx.apply(stx.reversal(3), x[0]),
+            lambda x: np.flip(x[0]),
+        ),
+        "cyclic_shift": (
+            lambda x: stx.apply(stx.cyclic_shift(3, 1), x[0]),
+            lambda x: np.roll(x[0], 1),
+        ),
+        "zero_padding": (
+            lambda x: stx.apply(stx.zero_padding(3, (1, 2)), x[0]),
+            lambda x: np.pad(x[0], (1, 2)),
+        ),
+        "finite_difference": (
+            lambda x: stx.apply(stx.finite_difference(3, dtype=x.dtype), x[0]),
+            lambda x: np.diff(x[0]),
+        ),
+        "prefix_sum": (
+            lambda x: stx.apply(stx.prefix_sum(3, dtype=x.dtype), x[0]),
+            lambda x: np.cumsum(x[0]),
+        ),
+        "axis_permutation": (
+            lambda x: stx.apply(stx.axis_permutation((2, 3), (1, 0)), x),
+            lambda x: x.T,
+        ),
+        "rowwise_kron": (
+            lambda x: stx.dense_entries(stx.rowwise_kron(x, x + 1)),
+            lambda x: np.stack([np.kron(row, row + 1) for row in x]),
+        ),
+        "cp_unfold": (
+            lambda x: stx.dense_entries(stx.cp_unfold((x, x), x[0])),
+            lambda x: np.einsum("ir,jr,r->ij", x, x, x[0]),
+        ),
+        "tucker_unfold": (
+            lambda x: stx.dense_entries(stx.tucker_unfold(x[:, :2], (x.T, x[:, :2]), row_modes=1)),
+            lambda x: np.einsum("ab,ia,jb->ji", x[:, :2], x.T, x[:, :2]),
+        ),
+        "partial_trace": (
+            lambda x: stx.dense_entries(
+                stx.partial_trace(stx.diag(x.reshape(-1)), 1, shape=(2, 3))
+            ),
+            lambda x: np.trace(np.diag(x.ravel()).reshape(2, 3, 2, 3), axis1=1, axis2=3),
+        ),
+    }
 
 
-@pytest.mark.parametrize("build", numpy_builder_cases())
-def test_builder_matches_numpy_coordinates_and_dtype(backend, build):
+BUILDERS = numpy_builder_cases()
+CONSTANT_BUILDERS = {"ones", "ones_like", "zeros", "zeros_like"}
+
+
+@pytest.mark.parametrize("name", BUILDERS, ids=list(BUILDERS))
+def test_builder_matches_numpy_coordinates_and_dtype(backend, name):
+    build, reference = BUILDERS[name]
+    run = stx.compute(build)
     x = np.arange(6, dtype=np.float32).reshape(2, 3)
     if backend.name == "jax":
-
-        def run(a):
-            return evaluate_dense(build(stx, a))
-
-        actual = jax.jit(jax.vmap(run))(jnp.stack([x, x + 1]))
-        expected = np.stack((build(np, x), build(np, x + 1)))
+        batch = np.stack((x, x + 1))
+        actual = jax.jit(jax.vmap(run))(backend.array(batch))
+        expected = np.stack([reference(item) for item in batch])
+        assert isinstance(actual, jax.Array)
     else:
-        graph = build(stx, backend.array(x))
-        assert isinstance(graph, stx.TensorNetwork)
-        actual = to_host_array(
-            stx.compute(graph) if backend.name == "numpy" else evaluate_dense(graph)
-        )
-        expected = build(np, x)
-    np.testing.assert_allclose(actual, expected, atol=1e-5)
+        operand = backend.array(x)
+        actual = run(operand)
+        expected = reference(x)
+        assert isinstance(actual, type(operand))
+    actual = to_host_array(actual)
     assert actual.dtype == expected.dtype
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS.keys() - CONSTANT_BUILDERS), ids=str)
+@pytest.mark.parametrize("backend", ["jax", "torch"], indirect=True)
+def test_builder_pullback_matches_numpy_finite_differences(backend, name):
+    build, reference = BUILDERS[name]
+    x = np.linspace(-1.0, 1.0, 6).reshape(2, 3)
+    expected = reference(x)
+    weights = np.linspace(0.25, 1.25, expected.size).reshape(expected.shape)
+    cotangent = backend.array(weights)
+    run = stx.compute(build)
+
+    def loss(a):
+        return (run(a) * cotangent).sum()
+
+    operand = backend.array(x)
+    if backend.name == "jax":
+        eqx = pytest.importorskip("equinox")
+        derivative = eqx.filter_jit(jax.grad(loss))(operand)
+    else:
+        import torch
+
+        operand.requires_grad_()
+        (derivative,) = torch.autograd.grad(loss(operand), operand)
+
+    step = 1e-4
+    directions = np.eye(x.size).reshape(-1, *x.shape)
+    gradient = [
+        np.sum((reference(x + step * d) - reference(x - step * d)) * weights) / (2 * step)
+        for d in directions
+    ]
+    np.testing.assert_allclose(to_host_array(derivative), np.reshape(gradient, x.shape), atol=1e-7)
+
+
+@pytest.mark.parametrize("name", ["cumsum", "reversal", "multiply"], ids=str)
+def test_compiled_torch_builder_rebinds_inputs(name):
+    torch = pytest.importorskip("torch")
+    build, reference = BUILDERS[name]
+    with stx.use_backend("torch"):
+        run = stx.compute(build)
+        base = np.arange(6, dtype=np.float32).reshape(2, 3)
+        compiled = run.plan(torch.from_numpy(base)).compile(backend="eager", fullgraph=True)
+        for x in (base, base + 1):
+            operand = torch.from_numpy(x)
+            expected = torch.from_numpy(reference(x).copy())
+            torch.testing.assert_close(compiled(run.build_queries(operand)), expected)
+            torch.testing.assert_close(run(operand), expected)
 
 
 def test_boundaries_and_uniform_counts():

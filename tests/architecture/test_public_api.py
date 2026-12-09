@@ -1,15 +1,16 @@
 """The public interface is importable, complete and described."""
 
+import ast
 import builtins
 import importlib
 import inspect
 import keyword
 import pkgutil
-import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 import pytest
@@ -729,11 +730,14 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 def test_no_submodule_shares_a_name_with_its_package_attribute():
     for item in pkgutil.walk_packages(stx.__path__, "structax."):
         owner, name = item.name.rsplit(".", 1)
+        package = importlib.import_module(owner)
+        existing = vars(package).get(name)
+        assert existing is None or isinstance(existing, ModuleType), item.name
         if item.name.startswith("structax.interop."):
             module = namespace(item.name.removeprefix("structax."))
         else:
             module = importlib.import_module(item.name)
-        assert getattr(importlib.import_module(owner), name) is module, item.name
+        assert getattr(package, name) is module, item.name
 
 
 def test_query_classes_do_not_reuse_operator_class_names():
@@ -747,15 +751,156 @@ def test_query_classes_do_not_reuse_operator_class_names():
     assert names(stx.operators, stx.Operator).isdisjoint(names(stx.queries, stx.Query))
 
 
+# Compare identifiers, leaving mathematical prose (such as "Hadamard product") alone.
+RETIRED_IDENTIFIERS = set(
+    """
+    cod dom cod_ports dom_ports split_cut repartition OpenHypergraph hypergraph HypergraphNode
+    Spider spider FrobeniusWire Factor Box Space relational contains_contraction AtomNode
+    atom_facts FactoredNode return_result n_or_a Approx Hadamard PartialTrace TuckerCore
+    ProductExpression CPUnfold RowwiseKron AxisPermutation TargetProfile calibrate_target
+    inspect_plans InspectionCall InspectionReport ComputedFunction StructureReport
+    ExpectedQuad QuadForm RootFactor LtiSsm LinearGaussianSSM Matrix Diag Root Quad
+    FactorQueryFactory DetPoly ChebyshevPolynomial
+""".split()
+)
+
+
+# These result methods build IR values, describe kernel outputs or render Lean matrices.
+# Only these receivers in these modules have those meanings.
+IR_RESULT_RECEIVERS = {
+    "src/structax/ir/trace.py": {"self", "child"},
+    "src/structax/interop/lean.py": {"matrices"},
+    "src/structax/kernels/array.py": {"operation"},
+    "src/structax/kernels/declare.py": {"declared"},
+    "src/structax/planner/assemble.py": {"builder", "self.builder"},
+    "src/structax/planner/search.py": {"builder"},
+    "src/structax/rules/named.py": {"current()"},
+    "src/structax/rules/randnla.py": {"builder"},
+    "tests/core/test_ir_compilation.py": {"b"},
+    "tests/core/test_kernels.py": {"builder"},
+}
+
+
+def vocabulary_violations(source, path):
+    tree = ast.parse(source)
+    imports = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def qualified(node):
+        if isinstance(node, ast.Name):
+            return imports.get(node.id, node.id)
+        if isinstance(node, ast.Attribute):
+            return f"{qualified(node.value)}.{node.attr}"
+        return ""
+
+    for node in ast.walk(tree):
+        names = ()
+        if isinstance(node, ast.Name):
+            names = (node.id,)
+        elif isinstance(node, ast.Attribute):
+            names = (node.attr,)
+            if qualified(node.value) in {"stx", "structax"} and node.attr in RETIRED:
+                yield node.lineno, f"stx.{node.attr}"
+        elif isinstance(node, ast.ImportFrom):
+            names = (node.module or "").split(".")
+            if node.module == "structax":
+                for alias in node.names:
+                    if alias.name in RETIRED:
+                        yield node.lineno, f"structax.{alias.name}"
+        elif isinstance(node, ast.alias):
+            names = node.name.split(".")
+        elif isinstance(node, ast.arg):
+            names = (node.arg,)
+        elif isinstance(node, ast.keyword):
+            names = (node.arg,)
+        elif isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            names = (node.name,)
+        for name in names:
+            if name in RETIRED_IDENTIFIERS:
+                yield node.lineno, name
+
+        if isinstance(node, ast.Call):
+            target = qualified(node.func)
+            name = target.rsplit(".", 1)[-1]
+            if target in {"unwrap", "structax.result.unwrap"}:
+                yield node.lineno, target
+            for kw in node.keywords:
+                if (
+                    kw.arg == "serve"
+                    or (
+                        kw.arg == "check"
+                        and (
+                            target.startswith(("structax.", "stx."))
+                            or name in {"compute", "results", "plan", "factor", "cost", "explain"}
+                        )
+                    )
+                    or (kw.arg == "count" and name == "sample")
+                    or (
+                        name == "Limits"
+                        and kw.arg
+                        in {"form", "memory", "flops", "column_loops", "budget", "target"}
+                    )
+                ):
+                    yield kw.lineno, f"{target}({kw.arg}=...)"
+            if isinstance(node.func, ast.Attribute) and name == "result":
+                receiver = ast.unparse(node.func.value)
+                if receiver not in IR_RESULT_RECEIVERS.get(path, ()):
+                    yield node.lineno, f"{receiver}.result()"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "from structax import register_kinds",
+        "import structax as sx\nsx.unwrap(q)",
+        "plan.result(q)",
+        "stx.compute(q, check=True)",
+        "stx.Limits(form=4)",
+        "stx.sample(op, key, count=2)",
+        "class FrobeniusWire: pass",
+    ],
+    ids=[
+        "retired-import",
+        "module-alias",
+        "execution-method",
+        "residuals",
+        "limits",
+        "sample-count",
+        "network-type",
+    ],
+)
+def test_vocabulary_guard_recognizes_retired_api_usage(expression):
+    assert list(vocabulary_violations(expression, "tests/example.py"))
+
+
+def test_vocabulary_guard_accepts_current_methods_and_unrelated_keywords():
+    source = """
+from structax.backends import register_kinds
+import subprocess
+register_kinds()
+result.unwrap()
+subprocess.run(args, check=True)
+helper(count=2, form="normal")
+# Hadamard is the mathematical name of an entrywise product.
+"""
+    assert not list(vocabulary_violations(source, "tests/example.py"))
+
+
 def test_banned_vocabulary_is_absent():
-    banned = re.compile(
-        r"\b(?:cod|dom|cod_ports|dom_ports|split_cut|repartition|OpenHypergraph|hypergraph|Spider|spider|relational|contains_contraction|AtomNode|atom_facts|FactoredNode|return_result|n_or_a)\b|\bFactor\(|\bserve\s*="
-    )
     root = Path(stx.__file__).resolve().parents[2]
-    for folder in ("src", "tests"):
-        for path in (root / folder).rglob("*.py"):
-            if path.resolve() != Path(__file__).resolve():
-                assert not banned.search(path.read_text()), path
+    violations = [
+        f"{path.relative_to(root)}:{line}: {name}"
+        for folder in ("src", "tests")
+        for path in sorted((root / folder).rglob("*.py"))
+        for line, name in vocabulary_violations(path.read_text(), path.relative_to(root).as_posix())
+    ]
+    assert not violations, violations
 
 
 def test_operator_has_no_capability_flags():

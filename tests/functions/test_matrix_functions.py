@@ -41,10 +41,6 @@ CUBIC = mf.matrix_function(
 )
 
 
-def compute(query, **kwargs):
-    return stx.results(query, rules=RULES, **kwargs)
-
-
 REFERENCES = (
     (expm, sla.expm),
     (logm, sla.logm),
@@ -77,7 +73,7 @@ def test_schur_parlett(spectrum, function, reference):
     expected = reference(a)
     f = function(stx.dense(a))
     queries = (stx.apply(f, b), stx.trace(f), stx.diagonal(f, 1), stx.quadratic_form(f, b))
-    answers = compute(queries)
+    answers = stx.results(queries)
     for answer, value in zip(
         answers,
         (
@@ -120,7 +116,7 @@ def test_hermitian_queries(function, reference):
     expected = reference(a)
     f = function(stx.dense(a, stx.hermitian))
     b = np.array([1.0, -0.5, 1.5])
-    answer = compute((stx.apply(f, b), stx.trace(f), stx.diagonal(f), stx.quadratic_form(f, b)))
+    answer = stx.results((stx.apply(f, b), stx.trace(f), stx.diagonal(f), stx.quadratic_form(f, b)))
     for result, wanted in zip(
         answer,
         (expected @ b, np.trace(expected), np.diag(expected), b @ expected @ b),
@@ -150,19 +146,19 @@ def test_invalid_domain(function, properties):
     a = np.diag([-0.5, 1.0, 2.0])
     f = function(stx.dense(a, *properties))
     for query in (stx.apply(f, np.ones(3)), stx.trace(f), stx.diagonal(f)):
-        answer = compute(query)
+        answer = stx.results(query)
         assert np.all(answer.status == stx.Status.VIOLATED)
         assert np.isnan(answer.value).all()
 
 
 def test_nonanalytic_zero_and_custom_domain():
     a = stx.triangular(np.array(((0.0, 1.0), (0.0, 0.0))), lower=False)
-    bad_root = compute(stx.apply(sqrtm(a), np.ones(2)))
+    bad_root = stx.results(stx.apply(sqrtm(a), np.ones(2)))
     assert np.all(bad_root.status == stx.Status.UNRESOLVED)
     assert np.isnan(bad_root.value).all()
     f = mf.matrix_function("square_in_unit_disk", lambda x: x * x, domain="unit_disk")
     a = stx.diag(np.array([0.5, 1.1]))
-    bad_domain = compute(stx.trace(f(a)))
+    bad_domain = stx.results(stx.trace(f(a)))
     assert bad_domain.status == stx.Status.VIOLATED and np.isnan(bad_domain.value)
 
 
@@ -181,12 +177,12 @@ def test_frechet_action(properties, function, reference):
     cotangent = np.array([0.6, -0.8, 0.3])
 
     def action(x, rhs):
-        return compute(stx.apply(function(stx.dense(x, *properties)), rhs)).value
+        return stx.compute(stx.apply(function(stx.dense(x, *properties)), rhs))
 
     a, e, b, db = map(jnp.asarray, (a, e, b, db))
     primal, direction = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
     assert_ok_value(
-        compute(stx.apply(function(stx.dense(a, *properties)), b)),
+        stx.results(stx.apply(function(stx.dense(a, *properties)), b)),
         reference(a) @ b,
         rtol=2e-10,
         atol=2e-10,
@@ -263,7 +259,7 @@ def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
     function = logm if false_promise else POSITIVE_LOG
     a = stx.diag(np.array([-1.0, 2.0]), property_)
     query = stx.trace(function(a), method=stx.SLQ(3, steps=2), key=jax.random.key(0))
-    answer = compute(query, limits=stx.Limits(max_dense_entries=0))
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     expected = stx.Status.VIOLATED if false_promise else stx.Status.UNRESOLVED
     assert answer.status == expected and np.isnan(answer.value)
 
@@ -296,7 +292,7 @@ def test_lanczos_action_and_nonconvergence(kind):
     assert_ok_value(answer, sla.expm(matrix) @ b, rtol=2e-10, atol=1e-8)
     assert 0 < answer.diagnostics.iterations <= 12
     assert "form_matrix" not in plan.explain()
-    short = compute(
+    short = stx.results(
         stx.apply(f, b, method=mf.LanczosFunction(steps=1)), limits=stx.Limits(max_dense_entries=0)
     )
     assert np.all(short.status == stx.Status.NOT_CONVERGED) and np.isnan(short.value).all()
@@ -314,10 +310,10 @@ def test_frechet_trace_diagonal_and_quad(properties):
 
     def quantities(x, rhs):
         f = mf.cosm(stx.dense(x, *properties))
-        trace, diagonal, quad = compute(
+        trace, diagonal, quad = stx.compute(
             (stx.trace(f), stx.diagonal(f, -1), stx.quadratic_form(f, rhs))
         )
-        return jnp.concatenate((trace.value[None], diagonal.value, quad.value[None]))
+        return jnp.concatenate((trace[None], diagonal, quad[None]))
 
     def reference(x, rhs):
         f = sla.cosm(x)
@@ -341,7 +337,7 @@ def test_lanczos_column_statuses_and_zero_start(false_promise):
     starts = np.eye(2)
     starts = np.column_stack((starts, np.zeros(2)))
     query = stx.apply(function(a), starts, method=mf.LanczosFunction(steps=2))
-    result = compute(query, limits=stx.Limits(max_dense_entries=0))
+    result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     if false_promise:
         # The stored diagonal disproves a property of the entire operator, even
         # for columns whose Krylov spaces avoid its negative eigenvalue.
@@ -362,20 +358,20 @@ def test_torch_cpu():
     b = np.array([0.2, -1.3, 0.7])
     arrays = tuple(torch.from_numpy(x).requires_grad_() for x in (a, b))
     matrix, rhs = arrays
-    value = compute(stx.apply(mf.sinm(stx.dense(matrix)), rhs))
+    value = stx.results(stx.apply(mf.sinm(stx.dense(matrix)), rhs))
     assert_ok_value(replace_for_numpy(value), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
     ga, gb = torch.autograd.grad(value.value.sum(), arrays)
     np.testing.assert_allclose(gb, sla.sinm(a).T @ np.ones(3), atol=1e-10)
     assert bool(torch.isfinite(ga).all())
     symmetric = torch.from_numpy(np.diag([0.5, 1.0, 1.5]))
     f = mf.cosm(stx.dense(symmetric, stx.hermitian))
-    answer = compute(
+    answer = stx.results(
         stx.apply(f, rhs.detach(), method=mf.LanczosFunction(steps=3)),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert_ok_value(answer, np.cos(np.diag(symmetric.numpy())) * b, rtol=2e-10, atol=2e-10)
     query = stx.trace(f, method=stx.SLQ(4, steps=3), key=torch.tensor(7, dtype=torch.int64))
-    answer = compute(query, limits=stx.Limits(max_dense_entries=0))
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert_ok_value(answer, np.sum(np.cos(np.diag(symmetric.numpy()))), rtol=2e-10, atol=2e-10)
 
 
@@ -525,7 +521,7 @@ def test_direct_matrix_function_schur_parlett():
         query = stx.dense_entries(cosm(stx.dense(matrix)))
         plan = stx.plan(query)
         assert "matrix_function_schur" in plan.explain()
-        np.testing.assert_allclose(plan.results(query).unwrap(), expected, atol=1e-13)
+        np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-13)
 
 
 EXPECTED_RULES = (

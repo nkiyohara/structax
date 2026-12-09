@@ -78,7 +78,7 @@ def _check(run, dense, inputs, directions, mode):
     _transpose(run, inputs, directions, tangent, tolerance)
 
 
-def _spd(x):
+def hermitian_part(x):
     return (x + x.mH) / 2
 
 
@@ -100,11 +100,16 @@ def _solve_case(case, dtype):
     raw = _random((4, 4), dtype, 1) / 4
     diagonal = torch.arange(4, 8, dtype=raw.real.dtype).to(dtype)
     general = raw + torch.diag(diagonal)
-    hermitian = _spd(general)
+    hermitian = hermitian_part(general)
     spd = stx.positive_definite
     form = 0
     if case == "dense_cholesky":
-        data, operator, dense, prepare = hermitian, lambda x: stx.dense(x, spd), lambda x: x, _spd
+        data, operator, dense, prepare = (
+            hermitian,
+            lambda x: stx.dense(x, spd),
+            lambda x: x,
+            hermitian_part,
+        )
     elif case == "dense_lu":
         data, operator, dense, prepare = general, stx.dense, lambda x: x, None
     elif case == "diagonal":
@@ -114,7 +119,7 @@ def _solve_case(case, dtype):
     elif case in ("banded_cholesky", "banded_lu"):
         positive = case == "banded_cholesky"
         data = hermitian if positive else general
-        prepare = _spd if positive else None
+        prepare = hermitian_part if positive else None
 
         def operator(x):
             return stx.banded(
@@ -236,11 +241,11 @@ def test_direct_solves(mode, dtype, case, rule):
 )
 def test_queries(mode, dtype, quantity):
     raw = _random((4, 4), dtype, 5) / 3
-    a = _spd(raw) + torch.diag(torch.arange(3, 7).to(dtype))
-    da = _spd(_random(a.shape, dtype, 6))
+    a = hermitian_part(raw) + torch.diag(torch.arange(3, 7).to(dtype))
+    da = hermitian_part(_random(a.shape, dtype, 6))
     b, db = (_random((4,), dtype, i) for i in (7, 8))
 
-    def spd(x):
+    def positive_definite_matrix(x):
         return stx.dense(x, stx.positive_definite)
 
     dense = stx.dense
@@ -248,21 +253,29 @@ def test_queries(mode, dtype, quantity):
     noise = _random((4, 2), dtype, 23)
     queries = {
         "apply": (lambda a, b: dense(a) @ b, torch.matmul, True),
-        "logdet": (lambda a: stx.logdet(spd(a)), lambda a: torch.linalg.slogdet(a)[1], False),
+        "logdet": (
+            lambda a: stx.logdet(positive_definite_matrix(a)),
+            lambda a: torch.linalg.slogdet(a)[1],
+            False,
+        ),
         "slogdet": (lambda a: stx.slogdet(dense(a)), torch.linalg.slogdet, False),
         "diagonal": (lambda a: stx.diagonal(dense(a)), torch.diagonal, False),
         "inverse_diagonal": (
-            lambda a: stx.diagonal(stx.inv(spd(a))),
+            lambda a: stx.diagonal(stx.inv(positive_definite_matrix(a))),
             lambda a: torch.linalg.inv(a).diagonal(),
             False,
         ),
         "trace": (lambda a: stx.trace(dense(a)), torch.trace, False),
         "quad": (
-            lambda a, b: stx.quadratic_form(stx.inv(spd(a)), b),
+            lambda a, b: stx.quadratic_form(stx.inv(positive_definite_matrix(a)), b),
             lambda a, b: torch.vdot(b, torch.linalg.solve(a, b)),
             True,
         ),
-        "eigvals": (lambda a: stx.eigvals(spd(a)), torch.linalg.eigvalsh, False),
+        "eigvals": (
+            lambda a: stx.eigvals(positive_definite_matrix(a)),
+            torch.linalg.eigvalsh,
+            False,
+        ),
         "svdvals": (lambda a: stx.svdvals(dense(a)), torch.linalg.svdvals, False),
         "least_squares": (
             lambda a, b: stx.lstsq(dense(a), b),
@@ -270,7 +283,7 @@ def test_queries(mode, dtype, quantity):
             True,
         ),
         "sample": (
-            lambda a: stx.sample(spd(a), key, num_samples=2),
+            lambda a: stx.sample(positive_definite_matrix(a), key, num_samples=2),
             lambda a: torch.linalg.cholesky(a) @ noise.to(a),
             False,
         ),
@@ -303,7 +316,7 @@ def test_krylov_jvp(mode, dtype, method, monkeypatch):
     b, db = (_random((5,), dtype, i) for i in (14, 15))
     rtol = 16 * torch.finfo(a.real.dtype).eps
     if method == "cg":
-        a, da = _spd(a), _spd(da)
+        a, da = hermitian_part(a), hermitian_part(da)
         options, kernel = stx.CG(rtol=rtol, max_iterations=30), "conjugate_gradient"
     elif method == "gmres":
         options = stx.GMRES(rtol=rtol, max_iterations=30, restart=5, preconditioner=None)
@@ -454,7 +467,7 @@ def test_failure_masks_tangents(mode, dtype, failure, status):
 
 
 def test_transpose_along_directions_outside_the_promise(mode, dtype):
-    a = _spd(_random((3, 3), dtype, 45)) / 3 + 3 * torch.eye(3, dtype=dtype)
+    a = hermitian_part(_random((3, 3), dtype, 45)) / 3 + 3 * torch.eye(3, dtype=dtype)
     da = _random(a.shape, dtype, 46)
     assert not torch.equal(da, da.mH)
     b = _random((3,), dtype, 47)

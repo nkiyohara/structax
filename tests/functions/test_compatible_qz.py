@@ -164,7 +164,7 @@ def test_nonhermitian_metric(backend, structure):
     a = m @ core
     q = stx.eigenpairs(stx.dense(arr(a)), metric=metric, k=2)
     plan = stx.plan(q, limits=stx.Limits(max_dense_entries=0))
-    w, v = map(np.asarray, plan.results(q).unwrap())
+    w, v = map(np.asarray, plan(q, errors="raise"))
     np.testing.assert_allclose(np.sort(w.imag), [-np.sqrt(56), np.sqrt(56)], atol=1e-11)
     np.testing.assert_allclose(a @ v, (m @ v) * w, atol=1e-11)
     np.testing.assert_allclose(np.sum(v.conj() * (m @ v), axis=0), 1, atol=1e-12)

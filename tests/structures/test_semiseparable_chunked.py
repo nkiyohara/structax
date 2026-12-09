@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
@@ -54,16 +55,12 @@ def dense(d, u, v, a, xp=np, lower=True):
     return xp.stack(columns, axis=1) if n else xp.zeros((0, 0), dtype=d.dtype)
 
 
-def close(actual, expected):
-    tolerance = 64 * np.finfo(np.asarray(expected).real.dtype).eps
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 @pytest.mark.parametrize("lower", [True, False])
 def test_numpy_all_orientations_and_tail(dtype, transition, lower):
+    tolerance = 64 * np.finfo(dtype).eps
     with use_backend("numpy"):
         for n in (6, 7):
             d, u, v, a, rhs = entries(n=n, dtype=dtype, transition=transition)
@@ -79,14 +76,17 @@ def test_numpy_all_orientations_and_tail(dtype, transition, lower):
                     serial = stx.results(stx.solve(replace(leaf, chunk_size=None), b))
                     assert result.ok and serial.ok
                     assert isinstance(result.value, np.ndarray)
-                    close(result.value, np.linalg.solve(reference, b))
-                    close(result.value, serial.value)
+                    assert_close(
+                        result.value, np.linalg.solve(reference, b), rtol=tolerance, atol=tolerance
+                    )
+                    assert_close(result.value, serial.value, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("n,rank", [(0, 2), (1, 2), (2, 2), (7, 0)])
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_edge_sizes_and_empty_columns(n, rank, transition):
+    tolerance = 64 * np.finfo(np.float64).eps
     d, u, v, a, rhs = entries(n, rank, transition=transition)
     op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=2)
     matrix = dense(d, u, v, a)
@@ -98,7 +98,9 @@ def test_edge_sizes_and_empty_columns(n, rank, transition):
         ):
             result = stx.results(stx.solve(leaf, jnp.asarray(b)))
             assert result.ok
-            close(result.value, np.linalg.solve(reference, b))
+            assert_close(
+                result.value, np.linalg.solve(reference, b), rtol=tolerance, atol=tolerance
+            )
 
 
 @pytest.mark.slow
@@ -122,6 +124,7 @@ def test_bad_pivots(pivot, backend):
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_jax_parallel_and_sequential(dtype, transition, monkeypatch):
+    tolerance = 64 * np.finfo(dtype).eps
     d, u, v, a, rhs = entries(dtype=dtype, transition=transition)
     op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=3)
     query = stx.solve(op.H, jnp.asarray(rhs))
@@ -131,13 +134,19 @@ def test_jax_parallel_and_sequential(dtype, transition, monkeypatch):
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     result = jax.jit(lambda q: plan.results(q))(query)
     assert result.ok and serial.ok
-    close(result.value, np.linalg.solve(dense(d, u, v, a).conj().T, rhs))
-    close(result.value, serial.value)
+    assert_close(
+        result.value,
+        np.linalg.solve(dense(d, u, v, a).conj().T, rhs),
+        rtol=tolerance,
+        atol=tolerance,
+    )
+    assert_close(result.value, serial.value, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_jax_equation_derivatives(transition, monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     d, u, v, a, b = entries(n=5, dtype=np.complex128, transition=transition)
     args = tuple(jnp.asarray(x) for x in (d, u, v, b, a) if x is not None)
@@ -156,10 +165,15 @@ def test_jax_equation_derivatives(transition, monkeypatch):
     for actual, expected in zip(
         jax.jvp(structured, args, dots), jax.jvp(reference, args, dots), strict=True
     ):
-        close(actual, expected)
-    close(jax.jit(structured)(*args), reference(*args))
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
+    assert_close(jax.jit(structured)(*args), reference(*args), rtol=tolerance, atol=tolerance)
     batch = tuple(jnp.stack((x, x + delta)) for x, delta in zip(args, dots, strict=True))
-    close(jax.jit(jax.vmap(structured))(*batch), jax.vmap(reference)(*batch))
+    assert_close(
+        jax.jit(jax.vmap(structured))(*batch),
+        jax.vmap(reference)(*batch),
+        rtol=tolerance,
+        atol=tolerance,
+    )
     for function in (structured, reference):
         gradient = jax.grad(
             lambda *xs: jnp.real(jnp.sum(function(*xs))), argnums=tuple(range(len(args)))
@@ -168,12 +182,13 @@ def test_jax_equation_derivatives(transition, monkeypatch):
             actual_gradient = gradient
         else:
             for actual, expected in zip(actual_gradient, gradient, strict=True):
-                close(actual, expected)
+                assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_torch_equation_derivatives(transition, dtype):
+    tolerance = 64 * np.finfo(dtype).eps
     torch = pytest.importorskip("torch")
     d, u, v, a, b = entries(n=5, transition=transition, dtype=dtype)
     args = tuple(torch.from_numpy(x).requires_grad_() for x in (d, u, v, b, a) if x is not None)
@@ -190,20 +205,20 @@ def test_torch_equation_derivatives(transition, dtype):
 
     with use_backend("torch"):
         result, expected = structured(*args), reference(*args)
-        close(result.detach(), expected.detach())
+        assert_close(result.detach(), expected.detach(), rtol=tolerance, atol=tolerance)
         for actual, expected in zip(
             torch.autograd.grad(result.real.sum(), args),
             torch.autograd.grad(expected.real.sum(), args),
             strict=True,
         ):
-            close(actual, expected)
+            assert_close(actual, expected, rtol=tolerance, atol=tolerance)
         direction = tuple(torch.full_like(x, 0.03) for x in args)
         for actual, expected in zip(
             torch.func.jvp(structured, args, direction),
             torch.func.jvp(reference, args, direction),
             strict=True,
         ):
-            close(actual.detach(), expected.detach())
+            assert_close(actual.detach(), expected.detach(), rtol=tolerance, atol=tolerance)
 
 
 def instructions(body):
@@ -259,6 +274,7 @@ def test_affine_range_failure_uses_sequential(scale, monkeypatch):
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypatch):
+    tolerance = 64 * np.finfo(dtype).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     sequential = by_name("jax").kernels["_semiseparable_scan"]
     calls = []
@@ -280,10 +296,11 @@ def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypa
     assert not calls
     expected = sequential(step, state, source, transfers)
     for actual, expected in zip(result[:2], expected[:2], strict=True):
-        close(actual, expected)
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.full(n, 1e-200)
@@ -294,10 +311,11 @@ def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
     assert not valid
     result = jax.jit(lambda b: stx.results(stx.solve(op, b)))(d)
     assert result.ok
-    close(result.value, np.ones(n))
+    assert_close(result.value, np.ones(n), rtol=tolerance, atol=tolerance)
 
 
 def test_chunk_product_underflow_preserves_the_original_equation(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.ones(n)
@@ -312,12 +330,13 @@ def test_chunk_product_underflow_preserves_the_original_equation(monkeypatch):
             jnp.ones(n)
         )
         assert result.ok
-        close(result.value, expected)
+        assert_close(result.value, expected, rtol=tolerance, atol=tolerance)
     # The independent backward-error action must also use the original recurrence.
-    close(op.matvec(jnp.asarray(expected)), np.ones(n))
+    assert_close(op.matvec(jnp.asarray(expected)), np.ones(n), rtol=tolerance, atol=tolerance)
 
 
 def test_cancellation_in_boundary_states(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 19
     # A rank-one representation of the lower triangular matrix of ones.
@@ -329,8 +348,8 @@ def test_cancellation_in_boundary_states(monkeypatch):
     sequential = stx.results(stx.solve(replace(op, chunk_size=None), rhs))
     expected = np.concatenate((np.asarray(rhs[:1]), np.diff(np.asarray(rhs))))
     assert result.ok and sequential.ok
-    close(result.value, expected)
-    close(result.value, sequential.value)
+    assert_close(result.value, expected, rtol=tolerance, atol=tolerance)
+    assert_close(result.value, sequential.value, rtol=tolerance, atol=tolerance)
 
 
 def test_rejected_nonfinite_trial_does_not_corrupt_equation_derivatives():

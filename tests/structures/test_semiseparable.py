@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
@@ -86,19 +87,11 @@ def dense(d, u, v, a):
     return np.diag(d) + lower + lower.conj().T
 
 
-def close(actual, expected):
-    tolerance = 2e-6 if np.asarray(expected).real.dtype == np.float32 else 3e-13
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
-
-
-def compute(q):
-    return stx.results(q, rules=RULES, limits=LIMITS)
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "full"])
 def test_actions_and_bounds(dtype, transition):
+    tolerance = 2e-6 if np.finfo(dtype).bits == 32 else 3e-13
     d, u, v, a = entries(dtype, transition=transition)
     rng = np.random.default_rng(15)
     rhs = array(rng, (len(d), 3), dtype)
@@ -135,7 +128,9 @@ def test_actions_and_bounds(dtype, transition):
     )
     for build, matrix in cases:
         sequential, chunked = build(None), build(3)
-        close(sequential.matvec(rhs[:, 0]), matrix @ rhs[:, 0])
+        assert_close(
+            sequential.matvec(rhs[:, 0]), matrix @ rhs[:, 0], rtol=tolerance, atol=tolerance
+        )
         assert np.linalg.norm(matrix, 2) <= sequential.norm_bound() * (1 + 1e-6)
         orientations = ORIENTATIONS if dtype == np.complex128 else ORIENTATIONS[:1]
         for orient, orient_dense in orientations:
@@ -143,7 +138,7 @@ def test_actions_and_bounds(dtype, transition):
             expected = orient_dense(matrix)
             actual = op.matvec(rhs)
             assert op.shape == (len(d),) * 2 and op.dtype == np.dtype(dtype)
-            close(actual, expected @ rhs)
+            assert_close(actual, expected @ rhs, rtol=tolerance, atol=tolerance)
             rounding = 8 * np.finfo(np.asarray(actual).real.dtype).eps
             np.testing.assert_allclose(
                 orient(chunked).matvec(rhs),
@@ -162,15 +157,16 @@ def test_causal_ssm_with_full_transitions_and_direct_term():
     rhs = np.arange(len(d), dtype=d.dtype)
     for orient, orient_dense in ORIENTATIONS:
         matrix = orient_dense(ref)
-        answer = compute(stx.apply(orient(op), rhs))
+        answer = stx.results(stx.apply(orient(op), rhs), limits=LIMITS, rules=RULES)
         assert answer.ok
-        close(answer.value, matrix @ rhs)
+        assert_close(answer.value, matrix @ rhs, rtol=3e-13, atol=3e-13)
         assert np.linalg.norm(matrix, 2) <= orient(op).norm_bound()
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_triangular_solve_and_determinants(dtype):
+    tolerance = 2e-6 if np.finfo(dtype).bits == 32 else 3e-13
     d, u, v, a = entries(dtype, transition="full")
     if np.dtype(dtype).kind == "c":
         d = d + 0.5j
@@ -185,11 +181,11 @@ def test_triangular_solve_and_determinants(dtype):
             solve, signed, magnitude = plan.results(queries)
             assert "solve_semiseparable_triangular" in plan.explain()
             assert solve.ok and signed.ok and magnitude.ok
-            close(solve.value, np.linalg.solve(matrix, rhs))
+            assert_close(solve.value, np.linalg.solve(matrix, rhs), rtol=tolerance, atol=tolerance)
             phase, log_abs = np.linalg.slogdet(matrix)
-            close(signed.value[0], phase)
-            close(signed.value[1], log_abs)
-            close(magnitude.value, log_abs)
+            assert_close(signed.value[0], phase, rtol=tolerance, atol=tolerance)
+            assert_close(signed.value[1], log_abs, rtol=tolerance, atol=tolerance)
+            assert_close(magnitude.value, log_abs, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
@@ -235,14 +231,16 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     assert all(answer.ok for answer in (solve, determinant, selected, sample, inverse_sample))
     lower = np.linalg.cholesky(reference)
     draws = jax.random.normal(key, (len(d), 4), dtype=op.dtype)
-    close(solve.value, np.linalg.solve(reference, rhs))
-    close(determinant.value, np.linalg.slogdet(reference)[1])
-    close(selected.value, np.diag(np.linalg.inv(reference)))
+    assert_close(solve.value, np.linalg.solve(reference, rhs), rtol=3e-13, atol=3e-13)
+    assert_close(determinant.value, np.linalg.slogdet(reference)[1], rtol=3e-13, atol=3e-13)
+    assert_close(selected.value, np.diag(np.linalg.inv(reference)), rtol=3e-13, atol=3e-13)
     # Transposing an already chosen root preserves the covariance with a conjugated lower factor.
-    close(sample.value, lower @ draws)
-    close(inverse_sample.value, np.linalg.solve(lower.conj().T, draws))
-    close(trace.value, np.trace(reference))
-    close(diagonal.value, np.diag(reference))
+    assert_close(sample.value, lower @ draws, rtol=3e-13, atol=3e-13)
+    assert_close(
+        inverse_sample.value, np.linalg.solve(lower.conj().T, draws), rtol=3e-13, atol=3e-13
+    )
+    assert_close(trace.value, np.trace(reference), rtol=3e-13, atol=3e-13)
+    assert_close(diagonal.value, np.diag(reference), rtol=3e-13, atol=3e-13)
 
 
 @pytest.mark.parametrize("pivot", [0.0, np.inf, np.nan])
@@ -251,7 +249,7 @@ def test_invalid_pivots_are_unresolved(pivot):
     d[2] = pivot
     triangle = semiseparable_triangular(d, u, v, a)
     for op in (triangle, triangle.H):
-        result = compute(stx.solve(op, np.ones(len(d))))
+        result = stx.results(stx.solve(op, np.ones(len(d))), limits=LIMITS, rules=RULES)
         assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
 
@@ -261,7 +259,7 @@ def test_indefinite_promise_is_violated(root_shapes):
     d[2] = -1
     op = semiseparable(d, u, v, a, stx.positive_definite)
     for q in (stx.solve(op, np.ones(len(d))), stx.logdet(op), stx.diagonal(stx.inv(op))):
-        answer = compute(q)
+        answer = stx.results(q, limits=LIMITS, rules=RULES)
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 
@@ -271,23 +269,27 @@ def test_empty_singleton_and_rank_zero(n, rank, root_shapes):
     d, u, v, _ = entries(n=n, rank=rank, transition="identity")
     op = semiseparable(d, u, v, np.ones((max(0, n - 1), rank)), stx.positive_definite)
     rhs = np.ones(n)
-    action, solve, determinant, selected = compute(
-        (stx.apply(op, rhs), stx.solve(op, rhs), stx.logdet(op), stx.diagonal(stx.inv(op)))
+    action, solve, determinant, selected = stx.results(
+        (stx.apply(op, rhs), stx.solve(op, rhs), stx.logdet(op), stx.diagonal(stx.inv(op))),
+        limits=LIMITS,
+        rules=RULES,
     )
     assert all(answer.ok for answer in (action, solve, determinant, selected))
-    close(action.value, d)
-    close(solve.value, 1 / d)
-    close(determinant.value, np.log(d).sum())
-    close(selected.value, 1 / d)
+    assert_close(action.value, d, rtol=3e-13, atol=3e-13)
+    assert_close(solve.value, 1 / d, rtol=3e-13, atol=3e-13)
+    assert_close(determinant.value, np.log(d).sum(), rtol=3e-13, atol=3e-13)
+    assert_close(selected.value, 1 / d, rtol=3e-13, atol=3e-13)
 
 
 def test_logdet_of_hermitian_triangle():
     d = np.array([2.0, 3.0, 4.0])
     generators = np.zeros((3, 0))
     triangle = semiseparable_triangular(d, generators, generators)
-    answer = compute(stx.logdet(stx.assume(triangle, stx.hermitian)))
+    answer = stx.results(
+        stx.logdet(stx.assume(triangle, stx.hermitian)), limits=LIMITS, rules=RULES
+    )
     assert answer.ok
-    close(answer.value, np.log(d).sum())
+    assert_close(answer.value, np.log(d).sum(), rtol=3e-13, atol=3e-13)
 
 
 @pytest.mark.slow
@@ -335,14 +337,16 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
         inverse = stx.inv(op)
         return tuple(
             answer.value
-            for answer in compute(
+            for answer in stx.results(
                 (
                     stx.apply(op, rhs),
                     stx.solve(op, rhs),
                     stx.logdet(op),
                     stx.quadratic_form(inverse, rhs),
                     stx.diagonal(inverse),
-                )
+                ),
+                limits=LIMITS,
+                rules=RULES,
             )
         )
 
@@ -358,13 +362,15 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
         lambda u, du: jax.jvp(reference, (u,), (du,)), u, direction
     )
     for x, y, z in zip(actual, primal, expected, strict=True):
-        close(x, z)
-        close(y, z)
+        assert_close(x, z, rtol=3e-13, atol=3e-13)
+        assert_close(y, z, rtol=3e-13, atol=3e-13)
     for x, y in zip(tangent, expected_tangent, strict=True):
-        close(x, y)
-    close(
+        assert_close(x, y, rtol=3e-13, atol=3e-13)
+    assert_close(
         evaluate(jax.grad(lambda w: scalar(structured, w)), u),
         evaluate(jax.grad(lambda w: scalar(reference, w)), u),
+        rtol=3e-13,
+        atol=3e-13,
     )
 
 
@@ -383,15 +389,21 @@ def test_torch_cpu(root_shapes):
         stx.sample(op, torch.tensor(9), num_samples=3),
         stx.sample(stx.inv(op), torch.tensor(9), num_samples=3),
     )
-    action, solve, determinant, selected, sample, inverse_sample = compute(queries)
+    action, solve, determinant, selected, sample, inverse_sample = stx.results(
+        queries, limits=LIMITS, rules=RULES
+    )
     assert all(
         answer.ok for answer in (action, solve, determinant, selected, sample, inverse_sample)
     )
-    close(action.value.numpy(), reference @ rhs.numpy())
-    close(solve.value.numpy(), np.linalg.solve(reference, rhs.numpy()))
-    close(determinant.value.numpy(), np.linalg.slogdet(reference)[1])
-    close(selected.value.numpy(), np.diag(np.linalg.inv(reference)))
-    close(reference @ inverse_sample.value.numpy(), sample.value.numpy())
+    assert_close(action.value.numpy(), reference @ rhs.numpy(), rtol=3e-13, atol=3e-13)
+    assert_close(
+        solve.value.numpy(), np.linalg.solve(reference, rhs.numpy()), rtol=3e-13, atol=3e-13
+    )
+    assert_close(determinant.value.numpy(), np.linalg.slogdet(reference)[1], rtol=3e-13, atol=3e-13)
+    assert_close(selected.value.numpy(), np.diag(np.linalg.inv(reference)), rtol=3e-13, atol=3e-13)
+    assert_close(
+        reference @ inverse_sample.value.numpy(), sample.value.numpy(), rtol=3e-13, atol=3e-13
+    )
 
 
 PACKAGE = "structax.structures.semiseparable"

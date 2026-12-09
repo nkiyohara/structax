@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.arrays import to_host_array
+from support.arrays import assert_close, to_host_array
 
 import structax as stx
 
@@ -16,7 +16,7 @@ TRANSFORM_CASES = ("dense_lu", "banded_lu", "sparse_gmres")
 
 
 @pytest.fixture(params=("jax", "torch"))
-def backend(request):
+def cpu_backend(request):
     return request.getfixturevalue(request.param + "_cpu")
 
 
@@ -184,9 +184,9 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
     return stx.solve(operator, rhs, method=method), _wide(reference), _wide(vector)
 
 
-def _close(actual, expected, dtype, *, eps_multiple=64):
+def assert_within_roundoff(actual, expected, dtype, *, eps_multiple=64):
     tolerance = eps_multiple * np.finfo(dtype).eps
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
+    assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 def _value(result, backend, dtype):

@@ -89,10 +89,10 @@ def test_complex_hermitian():
     h = h @ h.conj().T + m * np.eye(m)
     H = stx.dense(h, stx.positive_definite)
     y = general(m, 1)[:, 0] + 1j * general(m, 1)[:, 0]
-    x, logdet, determinant = stx.results((stx.solve(H, y), stx.logdet(H), stx.slogdet(H)))
-    assert np.allclose(x.value, np.linalg.solve(h, y))
-    assert np.allclose(logdet.value, np.linalg.slogdet(h)[1])
-    assert np.allclose(determinant.value[0], 1.0)
+    x, logdet, determinant = stx.compute((stx.solve(H, y), stx.logdet(H), stx.slogdet(H)))
+    assert np.allclose(x, np.linalg.solve(h, y))
+    assert np.allclose(logdet, np.linalg.slogdet(h)[1])
+    assert np.allclose(determinant[0], 1.0)
 
     def loss(matrix):
         operator = stx.dense(matrix, stx.positive_definite)
@@ -349,8 +349,8 @@ def test_jit_preserves_shared_slots_when_queries_are_built_inside():
     message = str(failure.value)
     assert "queries[0].operator.values" in message and "queries[1].operator.values" in message
     assert "inside the jitted function" in message
-    result = jax.jit(lambda values: plan.results(queries(values)))(x)
-    np.testing.assert_allclose([a.value for a in result], [3, np.log(2)])
+    result = jax.jit(lambda values: plan(queries(values)))(x)
+    np.testing.assert_allclose(result, [3, np.log(2)])
     with pytest.raises(ValueError, match="shares one array"):
         plan((queries(x)[0], queries(x + 1)[1]))
     with pytest.raises(ValueError, match="query structure differs"):

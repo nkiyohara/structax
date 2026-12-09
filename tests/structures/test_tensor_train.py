@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
@@ -41,10 +42,10 @@ def dense_reference(cores, xp=np):
     return entries[..., 0].transpose(axes).reshape(rows, columns)
 
 
-def assert_close(actual, expected):
+def assert_same_dtype_and_values(actual, expected):
     assert actual.dtype == expected.dtype
     tol = 4e-5 if np.asarray(expected).real.dtype == np.float32 else 1e-12
-    np.testing.assert_allclose(actual, expected, rtol=tol, atol=tol)
+    assert_close(actual, expected, rtol=tol, atol=tol)
 
 
 @pytest.mark.slow
@@ -76,8 +77,8 @@ def test_apply_in_every_orientation(shapes, dtype):
         for query, result in zip(queries, plan.results(queries), strict=True):
             expected = matrix @ query.vector
             assert result.ok
-            assert_close(result.value, expected)
-            assert_close(a.matvec(query.vector), expected)
+            assert_same_dtype_and_values(result.value, expected)
+            assert_same_dtype_and_values(a.matvec(query.vector), expected)
         bound = np.asarray(a.norm_bound())
         np.testing.assert_allclose(bound, prod(np.linalg.norm(core) for core in cores), rtol=5e-7)
         assert np.linalg.norm(matrix, 2) <= bound * (1 + 5e-7)
@@ -105,7 +106,7 @@ def test_rank_one_matches_kronecker_product():
         limits=stx.Limits(max_dense_entries=0),
     )
     assert all(answer.ok for answer in answers)
-    assert_close(answers[0].value, answers[1].value)
+    assert_same_dtype_and_values(answers[0].value, answers[1].value)
 
 
 @pytest.mark.slow
@@ -128,7 +129,7 @@ def test_trace_and_diagonal_in_every_orientation(dtype):
             assert rule in {r.name for r in plan.rules_used}
             answer = plan.results(query)
             assert answer.ok
-            assert_close(answer.value, expected)
+            assert_same_dtype_and_values(answer.value, expected)
 
 
 @pytest.mark.parametrize("modes", [(2, 2), (2, 3)])
@@ -142,7 +143,7 @@ def test_diagonal_fallback(modes, offset):
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
     answer = plan.results(query)
     assert answer.ok
-    assert_close(answer.value, np.diag(dense_reference(cores), k=offset))
+    assert_same_dtype_and_values(answer.value, np.diag(dense_reference(cores), k=offset))
     chosen = {r.name for r in plan.rules_used}
     assert ("diagonal_tensor_train" in chosen) == (m == n and offset == 0)
 
@@ -205,7 +206,7 @@ def test_large_train_stays_matrix_free():
         assert rule in {r.name for r in plan.rules_used}
         answer = plan.results(query)
         assert answer.ok
-        assert_close(answer.value, value)
+        assert_same_dtype_and_values(answer.value, value)
 
 
 def test_direct_solve_checks_the_original_train():
@@ -215,7 +216,7 @@ def test_direct_solve_checks_the_original_train():
     answer = stx.results(stx.solve(a, rhs), rules=RULES, limits=stx.Limits(max_dense_entries=16))
     assert answer.ok
     assert answer.diagnostics.backward_error < 1e-14
-    assert_close(answer.value, np.linalg.solve(np.kron(np.eye(2), matrix), rhs))
+    assert_same_dtype_and_values(answer.value, np.linalg.solve(np.kron(np.eye(2), matrix), rhs))
 
 
 @pytest.mark.parametrize("d", [1, 2, 4])
@@ -242,7 +243,7 @@ def test_exact_sum_and_product_and_rank_growth(d):
         query = stx.apply(operator, rhs)
         answer = stx.results(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
-        assert_close(answer.value, dense @ rhs)
+        assert_same_dtype_and_values(answer.value, dense @ rhs)
 
 
 def test_sum_and_product_are_recordable_as_building_blocks():
@@ -270,7 +271,7 @@ def test_integral_and_mixed_core_dtypes():
         expected = (matrix @ vector, np.diag(matrix), np.trace(matrix, dtype=dtype))
         for answer, value in zip(stx.results(queries, rules=RULES), expected, strict=True):
             assert answer.ok
-            assert_close(answer.value, value)
+            assert_same_dtype_and_values(answer.value, value)
 
 
 def test_jax_grad_jvp_and_transpose_consistency():
@@ -285,10 +286,7 @@ def test_jax_grad_jvp_and_transpose_consistency():
     def observed(cores, rhs):
         a = tensor_train(cores)
         queries = stx.apply(a.H, rhs), stx.diagonal(a.conj()), stx.trace(a.T)
-        return tuple(
-            answer.value
-            for answer in stx.results(queries, rules=RULES, limits=stx.Limits(max_dense_entries=0))
-        )
+        return stx.compute(queries, rules=RULES, limits=stx.Limits(max_dense_entries=0))
 
     def expected(cores, rhs):
         matrix = dense_reference(cores, jnp)
@@ -298,7 +296,7 @@ def test_jax_grad_jvp_and_transpose_consistency():
     outputs, tangent = jax.jvp(observed, points, directions)
     reference, reference_tangent = jax.jvp(expected, points, directions)
     for actual, exact in zip((*outputs, *tangent), (*reference, *reference_tangent), strict=True):
-        assert_close(actual, exact)
+        assert_same_dtype_and_values(actual, exact)
     seed = tuple(jnp.asarray(random_array(rng, item.shape, dtype)) for item in outputs)
 
     def paired(function):
@@ -311,14 +309,14 @@ def test_jax_grad_jvp_and_transpose_consistency():
     for actual, exact in zip(
         jax.tree.leaves(gradient), jax.tree.leaves(reference_gradient), strict=True
     ):
-        assert_close(actual, exact)
+        assert_same_dtype_and_values(actual, exact)
     # JAX's complex gradient uses a bilinear transpose.
     adjoint = sum(
         jnp.sum(g * v).real
         for g, v in zip(jax.tree.leaves(gradient), jax.tree.leaves(directions), strict=True)
     )
     forward = sum(jnp.vdot(w, v).real for w, v in zip(seed, tangent, strict=True))
-    assert_close(adjoint, forward)
+    assert_same_dtype_and_values(adjoint, forward)
 
 
 def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
@@ -331,7 +329,7 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
     def action(operator, rhs):
         return jax.vmap(lambda b: stx.compute(stx.apply(operator, b), rules=RULES))(rhs)
 
-    assert_close(action(a, rhs), rhs @ dense_reference(cores).T)
+    assert_same_dtype_and_values(action(a, rhs), rhs @ dense_reference(cores).T)
 
 
 def test_torch_execution_and_autograd():
@@ -395,7 +393,7 @@ def test_sum_and_product_require_aligned_modes():
 def test_norm_bound_keeps_finite_core_scales():
     core = np.array([1e200, 2e200, -3e200, 0]).reshape(1, 2, 2, 1)
     a = tensor_train((core, core * 0 + 1e-200))
-    assert_close(a.norm_bound(), np.float64(2 * np.sqrt(14)))
+    assert_same_dtype_and_values(a.norm_bound(), np.float64(2 * np.sqrt(14)))
 
 
 def test_tensor_train_composes_with_ergonomics_and_randomized_methods():

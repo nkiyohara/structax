@@ -535,7 +535,7 @@ def test_static_sum_weighted_gram_joint_factor_and_derivatives():
     assert sum(ins.op == "_sparse_eliminate" for ins in p._program.body) == 1
 
     def observed(v):
-        return tuple(answer.value for answer in p.results(queries(v)))
+        return p(queries(v))
 
     for v in (values, values.at[2].set(0)):
         assert all(r.ok for r in p.results(queries(v)))

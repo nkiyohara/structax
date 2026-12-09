@@ -13,14 +13,8 @@ from structax.structures.wavelet import Wavelet
 NO_FORM = stx.Limits(max_dense_entries=0)
 
 
-def _compute(query):
-    answer = stx.results(query, limits=NO_FORM)
-    assert answer.ok.all()
-    return answer.value
-
-
 def _apply(operator, vector):
-    return _compute(stx.apply(operator, vector))
+    return stx.compute(stx.apply(operator, vector), limits=NO_FORM, errors="raise")
 
 
 def _wavelet_matrix(n, family, levels):
@@ -83,8 +77,11 @@ def test_periodic_wavelet_reconstruction(backend, family, size, levels):
     np.testing.assert_allclose(to_host_array(_apply(w.H, coefficients)), x, atol=4e-15)
     np.testing.assert_allclose(to_host_array(_apply(w.T, vector)), expected.T @ x, atol=4e-15)
     np.testing.assert_array_equal(to_host_array(_apply(w.H @ w, vector)), x)
-    np.testing.assert_allclose(to_host_array(_compute(stx.solve(w, vector))), expected.T @ x)
-    assert to_host_array(_compute(stx.logabsdet(w))) == 0
+    np.testing.assert_allclose(
+        to_host_array(stx.compute(stx.solve(w, vector), limits=NO_FORM, errors="raise")),
+        expected.T @ x,
+    )
+    assert to_host_array(stx.compute(stx.logabsdet(w), limits=NO_FORM, errors="raise")) == 0
 
 
 def test_wavelet_diagonal_sandwich(backend):
@@ -100,12 +97,22 @@ def test_wavelet_diagonal_sandwich(backend):
         (stx.apply(stx.expm(a), b), np.exp),
     ):
         expected = basis @ (transform(eigenvalues) * (basis.T @ x))
-        np.testing.assert_allclose(to_host_array(_compute(query)), expected, atol=4e-14)
-    np.testing.assert_allclose(to_host_array(_compute(stx.logdet(a))), np.log(eigenvalues).sum())
+        np.testing.assert_allclose(
+            to_host_array(stx.compute(query, limits=NO_FORM, errors="raise")), expected, atol=4e-14
+        )
+    np.testing.assert_allclose(
+        to_host_array(stx.compute(stx.logdet(a), limits=NO_FORM, errors="raise")),
+        np.log(eigenvalues).sum(),
+    )
     key = backend.key(15)
     draws = kernels.normal(key, shape=(16, 3), dtype=np.float64)
     expected = basis @ (np.sqrt(eigenvalues)[:, None] * to_host_array(draws))
-    np.testing.assert_allclose(to_host_array(_compute(stx.sample(a, key, num_samples=3))), expected)
+    np.testing.assert_allclose(
+        to_host_array(
+            stx.compute(stx.sample(a, key, num_samples=3), limits=NO_FORM, errors="raise")
+        ),
+        expected,
+    )
 
 
 def test_separable_wavelet(backend):
@@ -211,7 +218,9 @@ def test_sparse_sketch_composite_queries(backend):
         (stx.entries(composite, backend.array(rows), backend.array(cols)), expected[rows, cols]),
         (stx.entries(s.H, backend.array(rows), backend.array(cols)), matrix.T[rows, cols]),
     ):
-        np.testing.assert_allclose(to_host_array(_compute(query)), reference, atol=2e-14)
+        np.testing.assert_allclose(
+            to_host_array(stx.compute(query, limits=NO_FORM, errors="raise")), reference, atol=2e-14
+        )
 
 
 def test_sparse_sketch_randomized_svd(backend):
@@ -223,7 +232,9 @@ def test_sparse_sketch_randomized_svd(backend):
     key = backend.key(18)
     expected = np.linalg.svd(matrix @ a, compute_uv=False)[:3]
     q = stx.svdvals(compressed, k=3, method=stx.RandomizedSVD(oversampling=2), key=key)
-    np.testing.assert_allclose(to_host_array(_compute(q)), expected, rtol=2e-13)
+    np.testing.assert_allclose(
+        to_host_array(stx.compute(q, limits=NO_FORM, errors="raise")), expected, rtol=2e-13
+    )
     approx = stx.randomized.randomized_svd_operator(compressed, 3, key=key, oversampling=2)
     x = rng.normal(size=11)
     np.testing.assert_allclose(to_host_array(_apply(approx, backend.array(x))), matrix @ a @ x)

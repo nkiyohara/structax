@@ -504,7 +504,7 @@ def test_factor_pytrees_preserve_shared_arrays_and_differentiate_the_original():
         queries = tuple(f(factor) for f in for_queries)
         plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
         assert not any(i.op in {"cholesky", "svd", "eigh"} for i in plan._program.body)
-        return tuple(r.value for r in plan.results(queries))
+        return plan(queries)
 
     det, singular = values(prepared(matrix))
     np.testing.assert_allclose(det, np.log(11))
@@ -861,10 +861,8 @@ def test_joint_queries_keep_distinct_literal_arguments_and_kernel_options(first)
                 for c in (first, -first)
             )
             plan = stx.plan(queries)
-            for result, query in zip(plan.results(queries), queries, strict=True):
-                np.testing.assert_array_equal(
-                    np.signbit(result.value), np.signbit(stx.compute(query))
-                )
+            for result, query in zip(plan(queries), queries, strict=True):
+                np.testing.assert_array_equal(np.signbit(result), np.signbit(stx.compute(query)))
             if extra:
                 assert sum(ins.op == "chebyshev_stream" for ins in plan._program.body) == 2
 

@@ -303,8 +303,8 @@ def test_slq_variants_share_krylov(backend):
     seed = key(10)
     queries = (stx.logdet(a, method=method, key=seed), stx.slogdet(a, method=method, key=seed))
     plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
-    answers = plan.results(queries)
-    np.testing.assert_allclose(to_host_array(answers[0].value), to_host_array(answers[1].value[1]))
+    answers = plan(queries)
+    np.testing.assert_allclose(to_host_array(answers[0]), to_host_array(answers[1][1]))
     assert flops(plan) < sum(
         flops(stx.plan(q, limits=stx.Limits(max_dense_entries=0))) for q in queries
     )
@@ -459,8 +459,8 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
     rules = stx.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "shared_probes" not in plan.explain()
-    for q, result in zip(queries, plan.results(queries), strict=True):
-        np.testing.assert_allclose(to_host_array(result.value), to_host_array(stx.compute(q)))
+    for q, result in zip(queries, plan(queries), strict=True):
+        np.testing.assert_allclose(to_host_array(result), to_host_array(stx.compute(q)))
 
 
 def test_cost_ranks_all_prefix_candidates_and_forwards_target():
@@ -504,11 +504,11 @@ def test_joint_slq_logdet_derivatives_match_separate():
                 stx.slogdet(a, method=method, key=seed),
             )
             values = (
-                stx.results(queries, rules=rules)
+                stx.compute(queries, rules=rules)
                 if joint
-                else tuple(stx.results(q) for q in queries)
+                else tuple(stx.compute(q) for q in queries)
             )
-            return values[0].value + values[1].value[1]
+            return values[0] + values[1][1]
 
         np.testing.assert_allclose(
             jax.grad(lambda t: loss(t, True))(0.2),
@@ -560,11 +560,11 @@ def test_joint_probe_gradients_match_separate(exchangeable):
                 stx.diagonal(a, method=methods[1], key=seed),
             )
             results = (
-                stx.results(queries, rules=rules)
+                stx.compute(queries, rules=rules)
                 if joint
-                else tuple(stx.results(q) for q in queries)
+                else tuple(stx.compute(q) for q in queries)
             )
-            return results[0].value + jnp.sum(results[1].value)
+            return results[0] + jnp.sum(results[1])
 
         np.testing.assert_allclose(
             jax.grad(lambda t: loss(t, True))(0.1),

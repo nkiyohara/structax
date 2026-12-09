@@ -11,12 +11,9 @@ import pytest
 import structax as stx
 
 
-@pytest.fixture(params=["jax", "torch"])
-def array(request):
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-        return lambda values: torch.tensor(values, dtype=torch.float32)
-    return lambda values: jnp.array(values, dtype=jnp.float32)
+@pytest.fixture
+def float32_array(autodiff_backend):
+    return lambda values: autodiff_backend.array(np.asarray(values, dtype=np.float32))
 
 
 def solve_at(operator, rhs):
@@ -31,9 +28,9 @@ def logdet_at(operator):
     return f"{Path(__file__)}:{line}", result
 
 
-def test_records_calls_plans_costs_and_promises(array):
-    operator = stx.dense(array([[4, 1], [1, 2]]), stx.positive_definite)
-    rhs = array([2, 1])
+def test_records_calls_plans_costs_and_promises(float32_array):
+    operator = stx.dense(float32_array([[4, 1], [1, 2]]), stx.positive_definite)
+    rhs = float32_array([2, 1])
     solve_plan = stx.plan(stx.solve(operator, rhs))
     logdet_plan = stx.plan(stx.logdet(operator))
 
@@ -58,10 +55,10 @@ def test_records_calls_plans_costs_and_promises(array):
         assert part in summary
 
 
-def test_repeated_factorizations_use_array_identity_and_form_structure(array):
-    matrix = array([[4, 1], [1, 2]])
+def test_repeated_factorizations_use_array_identity_and_form_structure(float32_array):
+    matrix = float32_array([[4, 1], [1, 2]])
     operator = stx.dense(matrix, stx.positive_definite)
-    rhs = array([2, 1])
+    rhs = float32_array([2, 1])
 
     with stx.record_plans() as separate:
         solve_site, _ = solve_at(operator, rhs)
@@ -93,7 +90,7 @@ def test_repeated_factorizations_use_array_identity_and_form_structure(array):
 
     with stx.record_plans() as different:
         solve_at(operator, rhs)
-        logdet_at(stx.dense(array([[4, 1], [1, 2]]), stx.positive_definite))
+        logdet_at(stx.dense(float32_array([[4, 1], [1, 2]]), stx.positive_definite))
     assert not different.duplicate_factorizations
 
     with stx.record_plans() as different_form:
@@ -102,7 +99,7 @@ def test_repeated_factorizations_use_array_identity_and_form_structure(array):
     assert not different_form.duplicate_factorizations
 
     with stx.record_plans() as different_slots:
-        stx.compute((stx.trace(stx.diag(array([2, 3]))), stx.solve(operator, rhs)))
+        stx.compute((stx.trace(stx.diag(float32_array([2, 3]))), stx.solve(operator, rhs)))
         logdet_at(operator)
     assert len(different_slots.duplicate_factorizations) == 1
 
@@ -117,9 +114,9 @@ def test_uses_the_identity_of_numpy_scalar_inputs():
     assert len(report.duplicate_factorizations) == 1
 
 
-def test_detects_matrix_formation_and_preserves_limits(array):
-    matrix = stx.dense(array([[4, 1], [1, 2]]))
-    operator = stx.assume(matrix + stx.diag(array([1, 1])), stx.positive_definite)
+def test_detects_matrix_formation_and_preserves_limits(float32_array):
+    matrix = stx.dense(float32_array([[4, 1], [1, 2]]))
+    operator = stx.assume(matrix + stx.diag(float32_array([1, 1])), stx.positive_definite)
     query = stx.logdet(operator)
 
     with stx.record_plans() as report:
@@ -132,8 +129,8 @@ def test_detects_matrix_formation_and_preserves_limits(array):
     assert report.formed_dense_matrix
 
 
-def test_nested_reports_restore_the_outer_scope_on_exception(array):
-    operator = stx.diag(array([2, 3]))
+def test_nested_reports_restore_the_outer_scope_on_exception(float32_array):
+    operator = stx.diag(float32_array([2, 3]))
     query = stx.trace(operator)
     with stx.record_plans() as outer:
         stx.compute(query)
@@ -149,9 +146,9 @@ def test_nested_reports_restore_the_outer_scope_on_exception(array):
     assert len(outer.calls) == 2
 
 
-def test_preserves_plan_identity_and_results(array):
-    operator = stx.dense(array([[4, 1], [1, 2]]), stx.positive_definite)
-    query = stx.solve(operator, array([2, 1]))
+def test_preserves_plan_identity_and_results(float32_array):
+    operator = stx.dense(float32_array([[4, 1], [1, 2]]), stx.positive_definite)
+    query = stx.solve(operator, float32_array([2, 1]))
     planned = stx.plan(query)
     expected = stx.results(query)
 

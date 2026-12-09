@@ -324,7 +324,7 @@ def test_mixed_sum_inverse_and_joint_derivatives(base):
     assert report.duplicate_factorizations == ()
     assert "[shared" in plan.explain()
     compare(
-        lambda t: tuple(r.value for r in plan.results(query(t))),
+        lambda t: plan(query(t)),
         reference,
         t,
         jnp.array(0.7),
@@ -436,8 +436,8 @@ def test_jit_vmap_and_grad_of_a_shared_plan():
     plan = stx.plan(query(jnp.array(0.2)), limits=LIMITS)
 
     def function(t):
-        values = plan.results(query(t))
-        return jnp.sum(values[0].value) + values[1].value
+        values = plan(query(t))
+        return jnp.sum(values[0]) + values[1]
 
     points = jnp.array([0.1, 0.2, 0.4])
     np.testing.assert_allclose(
@@ -503,7 +503,7 @@ def test_torch_nested_queries_and_shared_derivatives(kind):
     plan = stx.plan(query(t), limits=LIMITS)
 
     def function(t):
-        return tuple(r.value for r in plan.results(query(t)))
+        return plan(query(t))
 
     value, tangent = torch.func.jvp(function, (t,), (torch.ones_like(t),))
     expected, expected_tangent = torch.func.jvp(reference, (t,), (torch.ones_like(t),))
@@ -544,7 +544,7 @@ def test_complex_nested_diagonal_and_quad(offset):
 
     plan = stx.plan(query(jnp.array(0.2)), limits=stx.Limits(max_dense_entries=0))
     compare(
-        lambda t: tuple(r.value for r in plan.results(query(t))),
+        lambda t: plan(query(t)),
         reference,
         jnp.array(0.2),
         jnp.array(0.7),
@@ -598,7 +598,7 @@ def test_diagonal_plus_bands_preserves_orientation(adjoint):
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=stx.Limits(max_dense_entries=0))
     compare(
-        lambda t: tuple(r.value for r in plan.results(query(t))),
+        lambda t: plan(query(t)),
         reference,
         t,
         jnp.array(0.7),

@@ -280,7 +280,7 @@ def test_torch_minres_autograd_and_compile():
         compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
         outputs, _ = compiled(*arrays)
         torch.testing.assert_close(outputs[0][0], expected.detach())
-    assert stx.values(stx.results(stx.trace(stx.dense(a.detach()))), errors="raise").shape == ()
+    assert stx.compute(stx.trace(stx.dense(a.detach())), errors="raise").shape == ()
 
 
 @pytest.mark.parametrize(

@@ -246,9 +246,9 @@ def test_boolean_query_vectors_need_an_explicit_numeric_cast(ask):
 def test_integer_inverse_and_matrix_function_entries_have_working_precision():
     entries = np.array([2, 4], np.int16)
     a = stx.diag(entries, stx.positive_definite)
-    result = stx.results((stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))))
-    np.testing.assert_allclose(result[0].value, [0.5, 0.25])
-    np.testing.assert_allclose(result[1].value, 0.75)
+    result = stx.compute((stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))))
+    np.testing.assert_allclose(result[0], [0.5, 0.25])
+    np.testing.assert_allclose(result[1], 0.75)
     for operator, expected in (
         (stx.sqrtm(a), np.sqrt(entries.astype(float))),
         (stx.logm(a), np.log(entries.astype(float))),

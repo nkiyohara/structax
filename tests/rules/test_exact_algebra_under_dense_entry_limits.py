@@ -333,7 +333,7 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "diagonalize_reflective" in plan.explain()
     np.testing.assert_allclose(
-        plan.results(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12
+        plan(query, errors="raise"), np.linalg.solve(matrix, rhs), atol=1e-12
     )
     coefficients = stx.compute(
         stx.det_polynomial(operator, n), limits=stx.Limits(max_dense_entries=0), errors="raise"
@@ -353,14 +353,14 @@ def test_unitary_cancellation_and_lowrank_complement():
     query = (unitary @ unitary.H) @ rhs
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "apply_unitary_cancellation" in plan.explain()
-    np.testing.assert_allclose(plan.results(query).unwrap(), basis @ basis.T @ rhs, atol=1e-12)
+    np.testing.assert_allclose(plan(query, errors="raise"), basis @ basis.T @ rhs, atol=1e-12)
     column = np.linspace(0.1, 0.6, 6)[:, None]
     complement = stx.identity(6) - stx.inv(stx.identity(6) + stx.low_rank(column))
     query = complement @ rhs
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
     assert "lowrank_inverse_complement" in plan.explain()
     expected = (np.eye(6) - np.linalg.inv(np.eye(6) + column @ column.T)) @ rhs
-    np.testing.assert_allclose(plan.results(query).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-12)
 
 
 def test_kronecker_exponential_matches_dense_eigendecomposition():
@@ -375,7 +375,7 @@ def test_kronecker_exponential_matches_dense_eigendecomposition():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
     assert "exponential_kronecker_sum" in plan.explain()
     expected = (basis * np.exp(values)) @ basis.T @ rhs
-    np.testing.assert_allclose(plan.results(query).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-12)
 
 
 def test_periodic_restriction_preserves_circulant_action():
@@ -387,7 +387,7 @@ def test_periodic_restriction_preserves_circulant_action():
     matrix = column[(np.arange(12)[:, None] - np.arange(12)) % 12]
     indices = np.arange(1, 12, 3)
     np.testing.assert_allclose(
-        plan.results(query).unwrap(), matrix[np.ix_(indices, indices)] @ np.ones(4)
+        plan(query, errors="raise"), matrix[np.ix_(indices, indices)] @ np.ones(4)
     )
 
 

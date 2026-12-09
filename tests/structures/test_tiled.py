@@ -119,7 +119,7 @@ def test_paired_trace_fits_a_limit_that_cannot_store_the_diagonal():
         stx.plan(query, rules=RULES.without("trace_tiled_kernel"), limits=limits)
     plan = stx.plan(query, limits=limits)
     assert "trace_tiled_kernel" in {rule.name for rule in plan.rules_used}
-    assert plan.results(query).unwrap() == 1024 * 1023
+    assert plan(query, errors="raise") == 1024 * 1023
 
 
 @pytest.mark.parametrize("shape", [(0, 5), (5, 0), (0, 0), (4, 5)])

@@ -36,10 +36,6 @@ def jax_cpu_device():
         yield
 
 
-def compute(query, *, limits=NO_FORM, rules=stx.default_rules):
-    return stx.results(query, rules=rules, limits=limits)
-
-
 def test_shifted_solves_share_actions_and_keep_independent_budgets():
     entries = jnp.arange(1.0, 9.0)
     b = jnp.ones(8)
@@ -87,7 +83,7 @@ def test_verified_projection_relation(hermitian):
         matrix = matrix + matrix.conj().T
     a = stx.dense(matrix, *((stx.hermitian,) if hermitian else ()))
     query = krylov_projection(a, rng.normal(size=8), method=method)
-    q, h, r, active = compute(query).unwrap()
+    q, h, r, active = stx.compute(query, limits=NO_FORM, errors="raise")
     assert active.all()
     np.testing.assert_allclose(q.conj().T @ q, np.eye(5), atol=1e-13)
     np.testing.assert_allclose(matrix @ q, q @ h + r[:, None] * np.eye(5)[-1], atol=1e-13)
@@ -98,9 +94,11 @@ def test_verified_projection_relation(hermitian):
 
 def test_projection_breakdown_has_zero_padding():
     a = stx.dense(np.diag([2.0, 3.0, 4.0]), stx.hermitian)
-    q, h, r, active = compute(
-        krylov_projection(a, np.array([0.0, 1.0, 0.0]), steps=3, method=stx.Lanczos())
-    ).unwrap()
+    q, h, r, active = stx.compute(
+        krylov_projection(a, np.array([0.0, 1.0, 0.0]), steps=3, method=stx.Lanczos()),
+        limits=NO_FORM,
+        errors="raise",
+    )
     np.testing.assert_array_equal(active, [True, False, False])
     np.testing.assert_array_equal(q[:, 0], [0.0, 1.0, 0.0])
     np.testing.assert_array_equal(q[:, 1:], 0)
@@ -117,7 +115,7 @@ def test_dense_complex_pencil_repeated_roots_and_ill_conditioned_metric():
     lower = np.diag(np.sqrt(m))
     matrix = lower @ (u * wanted) @ u.conj().T @ lower
     metric = stx.diag(m, stx.positive_definite)
-    result = compute(
+    result = stx.results(
         eigenpairs(stx.dense(matrix, stx.hermitian), metric=metric), limits=stx.Limits()
     )
     values, vectors = result.unwrap()
@@ -141,7 +139,7 @@ def test_dense_pencil_with_rotated_ill_conditioned_metric():
     query = eigenpairs(
         stx.dense(stiffness, stx.hermitian), metric=stx.dense(metric, stx.positive_definite)
     )
-    values, vectors = compute(query, limits=stx.Limits()).unwrap()
+    values, vectors = stx.compute(query, limits=stx.Limits(), errors="raise")
     np.testing.assert_allclose(values, expected, atol=1e-8, rtol=0)
     np.testing.assert_allclose(vectors.conj().T @ metric @ vectors, np.eye(5), atol=1e-8)
     np.testing.assert_allclose(stiffness @ vectors, (metric @ vectors) * values, atol=1e-11)
@@ -150,7 +148,7 @@ def test_dense_pencil_with_rotated_ill_conditioned_metric():
 def test_pencil_reports_false_positive_definite_promise():
     a = stx.dense(np.eye(3), stx.hermitian)
     bad = stx.dense(np.diag([1.0, -0.1, 3.0]), stx.positive_definite)
-    answer = compute(eigenpairs(a, metric=bad), limits=stx.Limits())
+    answer = stx.results(eigenpairs(a, metric=bad), limits=stx.Limits())
     assert answer.status == stx.Status.VIOLATED
     assert all(np.isnan(part).all() for part in answer.value)
 
@@ -162,7 +160,7 @@ def test_generalized_lobpcg_uses_metric_actions():
     a = stx.linear(lambda x, d: d * x, (n, n), m.dtype, stx.hermitian, inputs=(m * expected,))
     metric = stx.linear(lambda x, d: d * x, (n, n), m.dtype, stx.positive_definite, inputs=(m,))
     query = eigenpairs(a, metric=metric, k=2, method=stx.LOBPCG(rtol=1e-8), key=jax.random.key(8))
-    values, vectors = compute(query).unwrap()
+    values, vectors = stx.compute(query, limits=NO_FORM, errors="raise")
     np.testing.assert_allclose(values, expected[::-1][:2], atol=1e-8)
     np.testing.assert_allclose(vectors.conj().T @ (m[:, None] * vectors), np.eye(2), atol=1e-12)
     images, targets = (m * expected)[:, None] * vectors, m[:, None] * vectors * values
@@ -210,7 +208,11 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     _, tangent = jax.jvp(lambda b: planned(matrix, b), (b,), (jnp.ones_like(b),))
     np.testing.assert_allclose(tangent, jax.grad(exact, 1)(matrix, b).sum(), atol=2e-13)
     np.testing.assert_allclose(
-        compute(chebyshev_action(stx.dense(matrix), b, (3.0,), interval=(1, 3))).unwrap(),
+        stx.compute(
+            chebyshev_action(stx.dense(matrix), b, (3.0,), interval=(1, 3)),
+            limits=NO_FORM,
+            errors="raise",
+        ),
         3 * b,
     )
 
@@ -226,9 +228,13 @@ def test_nonnormal_exponential_action_multiple_rhs(complex_case):
     a = stx.linear(lambda v, m: m @ v, matrix.shape, entries.dtype, inputs=(entries,))
     for t in (0, 0.7):
         method = TaylorExp(rtol=1e-12, scale=3, max_terms=32)
-        values = compute(stx.apply(stx.expm(t * a), b, method=method)).unwrap()
+        values = stx.compute(
+            stx.apply(stx.expm(t * a), b, method=method), limits=NO_FORM, errors="raise"
+        )
         np.testing.assert_allclose(values, scipy.linalg.expm(t * matrix) @ b, rtol=1e-11)
-    answer = compute(stx.apply(stx.expm(a), b, method=TaylorExp(max_terms=1, rtol=1e-13)))
+    answer = stx.results(
+        stx.apply(stx.expm(a), b, method=TaylorExp(max_terms=1, rtol=1e-13)), limits=NO_FORM
+    )
     assert np.all(answer.status == stx.Status.NOT_CONVERGED) and np.isnan(answer.value).all()
 
 
@@ -242,11 +248,13 @@ def test_phi_augmentation_handles_singular_matrix_and_vector_rhs():
         for k in range(4)
     )
     query = phi_action(a, *rhs, method=TaylorExp(rtol=1e-12))
-    np.testing.assert_allclose(compute(query).unwrap(), expected, atol=2e-13)
+    np.testing.assert_allclose(
+        stx.compute(query, limits=NO_FORM, errors="raise"), expected, atol=2e-13
+    )
 
 
 def structured(query, *, limits=NO_FORM):
-    return compute(query, limits=limits, rules=RULES)
+    return stx.results(query, limits=limits, rules=RULES)
 
 
 @pytest.mark.slow

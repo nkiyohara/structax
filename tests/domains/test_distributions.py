@@ -1074,7 +1074,7 @@ def test_precision_sampling_preserves_the_draw_and_solve(check):
     assert any(ins.op == "frexp" for ins in plan._program.body) == check
     rhs = stx.compute(stx.sample(precision, key, num_samples=2), rules=rules, errors="raise")
     matrix = np.diag(diagonal) + np.ones((4, 4))
-    np.testing.assert_allclose(matrix @ plan.results(query).unwrap(), rhs, atol=1e-12)
+    np.testing.assert_allclose(matrix @ plan(query, errors="raise"), rhs, atol=1e-12)
 
 
 @pytest.mark.parametrize(*representative_cases(("form", ["covariance", "precision", "canonical"])))
@@ -1492,9 +1492,9 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     assert "sample_precision" in plan.explain(brief=True)
     assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan._program.body if ins.outputs)
     rhs = stx.compute(stx.sample(p, key, num_samples=3), rules=selected, errors="raise")
-    answer = plan.results(query).unwrap()
+    answer = plan(query, errors="raise")
     np.testing.assert_allclose(matrix @ answer, rhs, atol=2e-12, rtol=2e-12)
-    np.testing.assert_array_equal(answer, plan.results(query).unwrap())
+    np.testing.assert_array_equal(answer, plan(query, errors="raise"))
 
 
 def test_perturb_and_map_propagates_a_failed_precision_solve():

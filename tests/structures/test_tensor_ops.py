@@ -542,7 +542,7 @@ def test_cp_gram_both_cuts_stay_in_rank_coordinates():
             plan = stx.plan(query, limits=MATRIX_FREE)
             assert plan._extracted.peak_formation == 0
             assert_close(
-                plan.results(query).unwrap(),
+                plan(query, errors="raise"),
                 m.conj().T @ (m @ rhs),
                 rtol=2e-11,
                 atol=2e-11,

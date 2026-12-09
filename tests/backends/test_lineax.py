@@ -412,8 +412,6 @@ def test_lineax_forms_through_the_shorter_side_and_transposes_without_conjugatio
 
 
 def test_converted_arrays_are_pytree_leaves_and_reuse_the_action_plan():
-    from structax.api.plans import _compile_rule_plan
-
     _, to_lineax = convert()
 
     def make(values):
@@ -428,10 +426,11 @@ def test_converted_arrays_are_pytree_leaves_and_reuse_the_action_plan():
     assert jax.tree.structure(second) == tree
     rhs = jnp.arange(9.0)
     expected = jnp.kron(values, values) * rhs
-    np.testing.assert_allclose(first.mv(rhs), expected)
-    misses = _compile_rule_plan.cache_info().misses
-    np.testing.assert_allclose(second.mv(rhs), 4 * expected)
-    assert _compile_rule_plan.cache_info().misses == misses
+    with stx.record_plans() as recording:
+        np.testing.assert_allclose(first.mv(rhs), expected)
+        np.testing.assert_allclose(second.mv(rhs), 4 * expected)
+    first_call, second_call = recording.calls
+    assert first_call.plan is second_call.plan
 
     traces = []
 

@@ -32,10 +32,6 @@ RULES = default_rules.extend(
 SCHUR_RULES = RULES.without("levinson", "diagonalize_tridiagonal_toeplitz")
 
 
-def _compute(queries, *, rules=RULES):
-    return stx.results(queries, limits=LIMITS, rules=rules)
-
-
 def _toeplitz_matrix(column, row=None, *, n=None, xp=np):
     n = n or len(column)
     if row is None:
@@ -86,7 +82,9 @@ def test_generalized_schur_solve_and_logdet(n, complex_entries):
 @pytest.mark.parametrize("column", [[1.0, 2, 0, 0], [1.0, 0, 0, 2], [1.0, 1], [-1.0]])
 def test_generalized_schur_refutes_positive_definiteness(column):
     a = stx.toeplitz(np.array(column), stx.positive_definite)
-    results = _compute((stx.solve(a, np.ones(len(column))), stx.logdet(a)), rules=SCHUR_RULES)
+    results = stx.results(
+        (stx.solve(a, np.ones(len(column))), stx.logdet(a)), rules=SCHUR_RULES, limits=LIMITS
+    )
     for result in results:
         assert result.status == stx.Status.VIOLATED
         assert np.all(np.isnan(result.value))
@@ -96,17 +94,17 @@ def test_generalized_schur_checks_an_explicit_row_without_reading_its_first_entr
     column = np.array([3, 0.5 + 0.2j, 0.1])
     row = np.array([0, 0.5 - 0.2j, 0.1])
     a = stx.toeplitz(column, stx.positive_definite, row=row)
-    answer = _compute(stx.logdet(a), rules=SCHUR_RULES)
+    answer = stx.results(stx.logdet(a), rules=SCHUR_RULES, limits=LIMITS)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.slogdet(_toeplitz_matrix(column))[1])
     bad = stx.toeplitz(column, stx.positive_definite, row=row.conj())
-    answer = _compute(stx.logdet(bad), rules=SCHUR_RULES)
+    answer = stx.results(stx.logdet(bad), rules=SCHUR_RULES, limits=LIMITS)
     assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value)
 
 
 def test_generalized_schur_reports_nonfinite_arithmetic_as_unresolved():
     a = stx.toeplitz(np.array([3, np.inf, 0.0]), stx.positive_definite)
-    answer = _compute(stx.logdet(a), rules=SCHUR_RULES)
+    answer = stx.results(stx.logdet(a), rules=SCHUR_RULES, limits=LIMITS)
     assert answer.status == stx.Status.UNRESOLVED and np.isnan(answer.value)
 
 
@@ -147,12 +145,12 @@ def test_cauchy_like_actions_and_bounds():
         (a.conj(), matrix.conj()),
     ):
         rhs = rng.normal(size=(target.shape[1], 2))
-        answer = _compute(stx.apply(op, rhs))
+        answer = stx.results(stx.apply(op, rhs), limits=LIMITS, rules=RULES)
         assert np.all(answer.ok)
         np.testing.assert_allclose(answer.value, target @ rhs, rtol=2e-13, atol=2e-13)
         queries = (stx.diagonal(op, offset=-3), stx.diagonal(op, offset=5))
         for result, wanted in zip(
-            _compute(queries),
+            stx.results(queries, limits=LIMITS, rules=RULES),
             (np.diagonal(target, offset=-3), np.diagonal(target, offset=5)),
             strict=True,
         ):
@@ -160,7 +158,7 @@ def test_cauchy_like_actions_and_bounds():
             np.testing.assert_allclose(result.value, wanted, rtol=2e-13, atol=2e-13)
         np.testing.assert_allclose(op.norm_bound(), expected_bound, rtol=1e-14)
     square = cauchy_like(omega, lam[:73], u, v[:73])
-    result = _compute(stx.trace(square.H))
+    result = stx.results(stx.trace(square.H), limits=LIMITS, rules=RULES)
     assert result.ok
     np.testing.assert_allclose(result.value, np.trace(matrix[:, :73]).conj(), atol=2e-13)
 
@@ -168,13 +166,15 @@ def test_cauchy_like_actions_and_bounds():
 def test_cauchy_empty_rank_and_coincident_nodes():
     a = cauchy_like(np.array([2.0, 3]), np.array([0.0]), np.empty((2, 0)), np.empty((1, 0)))
     assert a.norm_bound() == 0
-    np.testing.assert_array_equal(_compute(stx.apply(a, np.ones(1))).value, np.zeros(2))
+    np.testing.assert_array_equal(
+        stx.compute(stx.apply(a, np.ones(1)), limits=LIMITS, rules=RULES), np.zeros(2)
+    )
     empty = cauchy_like(np.empty(0), np.ones(1), np.empty((0, 2)), np.ones((1, 2)))
     assert empty.norm_bound() == 0
-    assert _compute(stx.diagonal(empty)).value.shape == (0,)
+    assert stx.compute(stx.diagonal(empty), limits=LIMITS, rules=RULES).shape == (0,)
     overlap = cauchy_like([0.0], [0.0], [[1.0]], [[1.0]])
     assert np.isinf(overlap.norm_bound())
-    result = _compute(stx.solve(overlap, np.ones(1)))
+    result = stx.results(stx.solve(overlap, np.ones(1)), limits=LIMITS, rules=RULES)
     assert result.status == stx.Status.UNRESOLVED and np.all(np.isnan(result.value))
 
 
@@ -226,7 +226,7 @@ def test_heinig_transform_is_exact(n, complex_entries):
         separation = np.min(np.abs(np.asarray(c.omega)[:, None] - np.asarray(c.lam)))
         np.testing.assert_allclose(separation, 2 * np.sin(np.pi / (2 * n)), atol=2e-15)
         a = fourier.H @ c @ fourier @ stx.diag(phase)
-        result = _compute(stx.apply(a, np.eye(n)))
+        result = stx.results(stx.apply(a, np.eye(n)), limits=LIMITS, rules=RULES)
         assert np.all(result.ok)
         np.testing.assert_allclose(result.value, target, rtol=3e-14, atol=3e-14)
 
@@ -236,7 +236,7 @@ def test_fourier_determinant_phase(n):
     transform = stx.dft(n)
     index = np.arange(n)
     matrix = np.exp((-2j * np.pi / n) * index[:, None] * index[None, :]) / np.sqrt(n)
-    determinant = _compute(stx.slogdet(transform.H))
+    determinant = stx.results(stx.slogdet(transform.H), limits=LIMITS, rules=RULES)
     assert determinant.ok
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix.conj().T), atol=2e-14)
 
@@ -299,7 +299,9 @@ def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries):
 @pytest.mark.parametrize("matrix", [np.ones((3, 3)), np.diag([4.0, 3.0, 1e-20])])
 def test_gko_rejects_singular_and_tiny_pivots(matrix):
     a = cauchy_like(*_matrix_generators(matrix))
-    solved, determinant = _compute((stx.solve(a, np.ones(3)), stx.slogdet(a)))
+    solved, determinant = stx.results(
+        (stx.solve(a, np.ones(3)), stx.slogdet(a)), limits=LIMITS, rules=RULES
+    )
     assert solved.status == determinant.status == stx.Status.UNRESOLVED
     assert np.all(np.isnan(solved.value)) and np.all(np.isnan(determinant.value))
 
@@ -309,7 +311,7 @@ def test_gko_rejects_generator_overflow_with_a_finite_first_pivot():
     u, v = np.array([[1.2e308, 1e100], [-1.2e308, 1e100]]), np.array([[0, 1e-100], [1e-306, 0]])
     matrix = (u @ v.T) / (omega[:, None] - lam)
     assert np.all(np.isfinite(matrix)) and np.linalg.det(matrix) != 0
-    result = _compute(stx.slogdet(cauchy_like(omega, lam, u, v)))
+    result = stx.results(stx.slogdet(cauchy_like(omega, lam, u, v)), limits=LIMITS, rules=RULES)
     assert result.status == stx.Status.UNRESOLVED and np.all(np.isnan(result.value))
 
 
@@ -344,11 +346,13 @@ def test_jax_solve_and_determinant_differentials(kind):
 
     def actual(x):
         a = coefficient(x)
-        solution, log = _compute((stx.solve(a, rhs), determinant(a)), rules=SCHUR_RULES)
+        solution, log = stx.compute(
+            (stx.solve(a, rhs), determinant(a)), rules=SCHUR_RULES, limits=LIMITS
+        )
         if kind == "schur":
-            return jnp.sum(solution.value), log.value
-        phase, magnitude = log.value
-        return jnp.real(jnp.sum(solution.value)), jnp.imag(phase) + magnitude
+            return jnp.sum(solution), log
+        phase, magnitude = log
+        return jnp.real(jnp.sum(solution)), jnp.imag(phase) + magnitude
 
     def expected(x):
         a = matrix(x)
@@ -376,7 +380,9 @@ def test_torch_cpu_schur_and_gko():
     rhs = torch.arange(1.0, 6, dtype=column.dtype)
     saved = stx.factor(a, for_queries=(stx.solve, stx.logdet), rules=SCHUR_RULES, limits=LIMITS)
     assert isinstance(saved.factorization, ToeplitzLevinson)
-    solved, determinant = _compute((stx.solve(a, rhs), stx.logdet(a)), rules=SCHUR_RULES)
+    solved, determinant = stx.results(
+        (stx.solve(a, rhs), stx.logdet(a)), rules=SCHUR_RULES, limits=LIMITS
+    )
     matrix = torch.from_numpy(_toeplitz_matrix(column.numpy()))
     torch.testing.assert_close(solved.value, torch.linalg.solve(matrix, rhs))
     torch.testing.assert_close(determinant.value, torch.linalg.slogdet(matrix).logabsdet)
@@ -390,7 +396,9 @@ def test_torch_cpu_schur_and_gko():
     ]:
         matrix = torch.from_numpy(matrix)
         b = rhs[: len(matrix)]
-        solved, determinant = _compute((stx.solve(operator, b), stx.slogdet(operator)))
+        solved, determinant = stx.results(
+            (stx.solve(operator, b), stx.slogdet(operator)), limits=LIMITS, rules=RULES
+        )
         phase, magnitude = torch.linalg.slogdet(matrix)
         torch.testing.assert_close(solved.value, torch.linalg.solve(matrix, b))
         torch.testing.assert_close(determinant.value, (phase, magnitude))

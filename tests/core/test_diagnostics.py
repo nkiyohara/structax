@@ -334,12 +334,12 @@ def test_torch_assert_compile():
 
 
 @dataclass(frozen=True)
-class Box(Structured):
+class ResultContainer(Structured):
     contents: object
     label: str = static(default="box")
 
 
-register_kinds(Box)
+register_kinds(ResultContainer)
 
 
 def test_status_tree(backend):
@@ -347,7 +347,7 @@ def test_status_tree(backend):
     tree = {
         "first": Result(array(1.0), array(0), Diagnostics()),
         "rest": [
-            Box((Result(array(2.0), array(np.array([1, 3])), Diagnostics()),)),
+            ResultContainer((Result(array(2.0), array(np.array([1, 3])), Diagnostics()),)),
             Result(0, array(np.array([], dtype=np.int32)), Diagnostics()),
         ],
     }
@@ -361,7 +361,7 @@ def test_status_tree(backend):
 def test_status_jit():
     @jax.jit
     def function(code):
-        tree = Box(
+        tree = ResultContainer(
             {
                 "a": [Result(jnp.ones(1), code, Diagnostics())],
                 "b": (Result(2.0, jnp.int32(1), Diagnostics()),),
