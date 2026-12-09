@@ -11,9 +11,9 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import default_rules
+from structax import factor_updates as updates
 from structax.kernels.factor_updates import cholesky_update, qr_update
 from structax.operators import Banded, Factored, dense, orthonormal, triangular
-from structax.rules import factor_updates as updates
 
 
 @pytest.fixture

@@ -18,6 +18,7 @@ from ...operators import (
     Operator,
     Product,
     inv,
+    inverse_operand,
     same,
 )
 from ...queries import (
@@ -26,6 +27,7 @@ from ...queries import (
     Query,
     apply,
     diagonal,
+    entry_dtype,
     working_precision,
 )
 from ...result import Status
@@ -133,13 +135,17 @@ _selected_form = shapes.Shape(
 )
 
 
+def _supports_selected_inverse(a):
+    return _has_sparse_parts(a)[1] or _inverse_storage(a) is not None
+
+
 def _inverse_requests(a):
     return (shapes.Request(a, shapes.congruence),), (shapes.Request(a, shapes.solvable),)
 
 
 @factorization(
     _selected_form,
-    where=lambda a: _has_sparse_parts(a)[1] or _inverse_storage(a) is not None,
+    where=_supports_selected_inverse,
     forms=_inverse_requests,
     proof="Structax.Sparse.selected_inverse_lu",
     reference=f"{_SELINV}; {_LU_SELINV}",
@@ -171,6 +177,19 @@ def _selected_request(a):
     return (shapes.Request(a, _selected_form),)
 
 
+def _selected_coefficient(a):
+    # The public inverse distributes over products of square factors.
+    if isinstance(a, Inverse):
+        coefficient = a.operand
+    elif isinstance(a, Product):
+        coefficient = inverse_operand(a)
+    else:
+        return None
+    return (
+        coefficient if coefficient is not None and _supports_selected_inverse(coefficient) else None
+    )
+
+
 def _read_entries(parts, rows, cols):
     row_order, col_order, lower, middle = parts
     row_position, col_position = _inverse_order(row_order), _inverse_order(col_order)
@@ -194,24 +213,24 @@ def _read_entries(parts, rows, cols):
 
 
 def _inverse_operand_requests(a):
-    return _selected_request(a.operand)
+    return _selected_request(_selected_coefficient(a))
 
 
 @reduction(
     DiagonalEntries,
-    where=lambda a: isinstance(a.operand, StaticSparse) or _inverse_storage(a.operand) is not None,
+    where=lambda a: _selected_coefficient(a) is not None,
     forms=_inverse_operand_requests,
     proof="Structax.Sparse.selected_inverse_diagonal",
     reference=_SELINV,
 )
-def selected_inverse_diagonal(a: Inverse, forms: Any, offset: int) -> Array:
+def selected_inverse_diagonal(a: Inverse | Product, forms: Any, offset: int) -> Array:
     """Read a main or supported off-diagonal by sparse selected inversion."""
     parts = _inverse_storage(forms[0])
     if parts is None:
         raise Unsupported("selected inverse diagonal needs sparse direct factors")
     row, col, size = diagonal(a, offset).span()
     values = _read_entries(parts, range(row, row + size), range(col, col + size))
-    return as_original(values, diagonal(a, offset).output_spec(frozenset())[1])
+    return as_original(values, entry_dtype(a))
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -236,22 +255,21 @@ def selected_inverse_entries(a: Operator, rows, cols) -> SelectedInverseEntries:
 def _entry_request(a):
     # The explicit query inverts its argument; generic Entries already names
     # the inverse. Offer both subjects and let the query select the correct one.
-    if isinstance(a, Inverse):
-        return _selected_request(a), _selected_request(a.operand)
+    if (coefficient := _selected_coefficient(a)) is not None:
+        return _selected_request(a), _selected_request(coefficient)
     return _selected_request(a)
 
 
 def _selected_entries_query(query):
     if isinstance(query, SelectedInverseEntries):
         return True
-    if not isinstance(query.operator, Inverse) or query.static_coordinates is None:
-        return False
-    a = query.operator.operand
-    if not (_has_sparse_parts(a)[1] or _inverse_storage(a) is not None):
+    if query.static_coordinates is None or _selected_coefficient(query.operator) is None:
         return False
     rows, cols = query.static_coordinates
     n = query.operator.shape[0]
-    return all(0 <= i < n and 0 <= j < n for i, j in zip(rows, cols, strict=True))
+    return len(rows) == len(cols) == query.rows.shape[0] and all(
+        0 <= i < n and 0 <= j < n for i, j in zip(rows, cols, strict=True)
+    )
 
 
 @reduction(
@@ -266,7 +284,9 @@ def read_selected_inverse_entries(
 ) -> Array:
     """Read entries on the filled pattern of a sparse direct factor."""
     subject = (
-        query.operator if isinstance(query, SelectedInverseEntries) else query.operator.operand
+        query.operator
+        if isinstance(query, SelectedInverseEntries)
+        else _selected_coefficient(query.operator)
     )
     if not same(requests[0].operators, subject):
         raise Unsupported("selected inverse factors must belong to the coefficient")
@@ -276,8 +296,10 @@ def read_selected_inverse_entries(
     if isinstance(query, SelectedInverseEntries):
         rows, cols = query.rows, query.cols
         statuses = ()
+        dtype = working_precision(query.operator)
     else:
         rows, cols = query.static_coordinates
+        dtype = entry_dtype(query.operator)
         # Metadata describes a static request. A caller rebinding its runtime
         # coordinate arrays must not silently receive values at the old indices.
         statuses = (
@@ -287,10 +309,7 @@ def read_selected_inverse_entries(
                 Status.VIOLATED,
             ),
         )
-    return guard(
-        as_original(_read_entries(parts, rows, cols), working_precision(query.operator)),
-        *statuses,
-    )
+    return guard(as_original(_read_entries(parts, rows, cols), dtype), *statuses)
 
 
 def _sandwich_parts(a):

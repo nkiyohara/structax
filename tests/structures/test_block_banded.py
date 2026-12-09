@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from importlib import import_module
 
 import jax
@@ -6,8 +7,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.linalg import cholesky_banded, solve_banded
-from scipy.sparse import csc_matrix, diags
+from scipy.sparse import csc_matrix, diags, kron
 from scipy.sparse.linalg import splu
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
@@ -297,6 +299,75 @@ def test_local_lu_pivots_and_selected_inverse_with_complex_data():
             np.testing.assert_allclose(ok(result), expected, rtol=2e-13, atol=2e-14)
         cyclic = stx.solve(operator, rhs, method=CyclicReduction())
         np.testing.assert_allclose(ok(plan(cyclic).results(cyclic)), references[0], atol=2e-14)
+
+
+@pytest.mark.parametrize("positive", [False, True])
+def test_declarative_entries_and_diagonals_use_selected_inverse_blocks(backend, positive):
+    array = backend.array
+    count, width = 5, 2
+    lower = np.array([[0.2, 0.1j], [-0.2j, 0.3]])
+    main = np.array([[4, -0.3j], [0.3j, 5]])
+    upper = lower.conj().T if positive else 0.5j * lower
+    properties = (stx.positive_definite,) if positive else ()
+    operator = block_tridiagonal(
+        array(np.repeat(main[None], count, axis=0)),
+        array(np.repeat(lower[None], count - 1, axis=0)),
+        *properties,
+        upper=array(np.repeat(upper[None], count - 1, axis=0)),
+    )
+    reference = sum(
+        kron(diags(np.ones(count - abs(offset)), offset, shape=(count, count)), block)
+        for offset, block in ((-1, lower), (0, main), (1, upper))
+    ).tocsc()
+    if not positive:
+        operator, reference = operator.H, reference.conj().T.tocsc()
+    n = count * width
+    factor = splu(reference)
+    inv_a = stx.inv(operator)
+
+    def expected(rows, cols):
+        rhs = np.zeros(n, dtype=reference.dtype)
+        values = []
+        for i, j in zip(rows, cols, strict=True):
+            rhs[j] = 1
+            values.append(factor.solve(rhs)[i])
+            rhs[j] = 0
+        return values
+
+    rows, cols = (2, 0, 3, 6, 2), (0, 3, 3, 5, 0)
+    queries = stx.entries(inv_a, rows, cols), stx.diagonal(inv_a), stx.diagonal(inv_a, 1)
+    planned = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+    assert "selected_inverse_block_cyclic" in names(planned)
+    assert ("inverse_blocks_from_root" if positive else "selected_inverse_blocks") in names(planned)
+    references = (
+        expected(rows, cols),
+        expected(range(n), range(n)),
+        expected(range(n - 1), range(1, n)),
+    )
+    for answer, wanted in zip(planned.results(queries), references, strict=True):
+        np.testing.assert_allclose(ok(answer), wanted, rtol=3e-13, atol=3e-14)
+
+    entries_plan = stx.plan(queries[0], limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+    rebound = replace(queries[0], rows=array([1, *rows[1:]]))
+    result = entries_plan.results(rebound)
+    assert result.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(result.value)).all()
+
+    for indices in (((0, 3), (n - 1, 3)), (array([0, 3]), array([n - 1, 3]))):
+        fallback = stx.entries(inv_a, *indices)
+        fallback_plan = plan(fallback)
+        assert "entries_apply" in names(fallback_plan)
+        np.testing.assert_allclose(
+            ok(fallback_plan.results(fallback)), expected(*indices), atol=3e-14
+        )
+        valid = replace(fallback, rows=array([3, 0]), cols=array([3, n - 1]))
+        np.testing.assert_allclose(
+            ok(fallback_plan.results(valid)), expected(*indices)[::-1], atol=3e-14
+        )
+        invalid = replace(fallback, cols=array([n, 3]))
+        result = fallback_plan.results(invalid)
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(result.value)).all()
 
 
 def test_cholesky_promise_and_unresolved_block_pivot():

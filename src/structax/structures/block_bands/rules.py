@@ -30,6 +30,7 @@ from ...queries import (
     Apply,
     DenseEntries,
     DiagonalEntries,
+    Entries,
     LeastSquares,
     LogAbsDet,
     LogDet,
@@ -38,12 +39,14 @@ from ...queries import (
     Trace,
     apply,
     diagonal,
+    entry_dtype,
     logdet,
     slogdet,
     solve,
     trace,
     working_precision,
 )
+from ...result import Status
 from ...rules import shapes
 from ...rules.closure_parts import determinant_of_part
 from ...rules.core import (
@@ -324,19 +327,82 @@ def logdet_block_cyclic(a: BlockBanded) -> Array:
     return algorithms.parallel_slogdet(a)[1]
 
 
+def _selected_block_query(query):
+    if not isinstance(query.operator, Inverse):
+        return False
+    if isinstance(query, Entries):
+        return (
+            _is_block_tridiagonal_inverse(query.operator) and query.static_coordinates is not None
+        )
+    a = query.operator.operand
+    return (
+        isinstance(a, BlockBanded)
+        and a.blocks[0] == a.blocks[1] > 0
+        and a.bands[0].shape[1] == a.bands[0].shape[2]
+        and query.span()[2] > 0
+    )
+
+
+def _gather_inverse_blocks(a, rows, cols):
+    width = int(a.bands[0].shape[1])
+    n = int(a.shape[0])
+    envelope = max(map(abs, a.offsets))
+    groups = {}
+    for position, (i, j) in enumerate(zip(rows, cols, strict=True)):
+        bi, ri = divmod(i, width)
+        bj, rj = divmod(j, width)
+        offset = bj - bi
+        if not (0 <= i < n and 0 <= j < n and abs(offset) <= envelope):
+            raise Unsupported("requested inverse entries exceed the selected block envelope")
+        slot = (min(bi, bj) * width + ri) * width + rj
+        groups.setdefault(offset, []).append((position, slot))
+
+    gathered, order = [], []
+    for offset, group in groups.items():
+        positions, slots = zip(*group, strict=True)
+        blocks = ask(InverseBlocks(operator=a, offset=offset))
+        flat = k.reshape(blocks, shape=(-1,))
+        gathered.append(k.gather(flat, k.constant(flat, value=slots, dtype="index")))
+        order.extend(positions)
+    if len(gathered) == 1:
+        return gathered[0]
+    values = k.concatenate(tuple(gathered))
+    return k.gather(
+        values, k.inverse_permutation(k.constant(values, value=tuple(order), dtype="index"))
+    )
+
+
 @reduction(
-    DiagonalEntries,
-    where=lambda a: (
-        isinstance(a.operand, BlockBanded)
-        and a.operand.blocks[0] == a.operand.blocks[1] > 0
-        and a.operand.bands[0].shape[1] == a.operand.bands[0].shape[2]
-    ),
+    (DiagonalEntries, Entries),
+    where=_selected_block_query,
     proof="Structax.BandedSpectral.block_cyclic_selected",
     reference=_SELECTED,
 )
-def selected_inverse_block_cyclic(a: Inverse, offset: int) -> Array:
-    """Extract scalar diagonals within the selected inverse block envelope."""
-    return algorithms.parallel_selected_diagonal(a.operand, offset)
+def selected_inverse_block_cyclic(query: DiagonalEntries | Entries) -> Array:
+    """Read scalar entries inside the selected inverse block envelope."""
+    a = query.operator.operand
+    statuses = ()
+    if isinstance(query, Entries):
+        rows, cols = query.static_coordinates
+        if not len(rows) == len(cols) == query.rows.shape[0] > 0:
+            raise Unsupported("selected inverse entries require nonempty static coordinates")
+        statuses = (
+            require(
+                k.all(k.eq(query.rows, k.constant(query.rows, value=rows, dtype=query.rows.dtype)))
+                & k.all(
+                    k.eq(query.cols, k.constant(query.cols, value=cols, dtype=query.cols.dtype))
+                ),
+                Status.VIOLATED,
+            ),
+        )
+    elif _is_tridiagonal(a):
+        row, col, size = map(int, query.span())
+        rows, cols = range(row, row + size), range(col, col + size)
+    else:
+        return algorithms.parallel_selected_diagonal(a, query.offset)
+    return guard(
+        as_original(_gather_inverse_blocks(a, rows, cols), entry_dtype(query.operator)), *statuses
+    )
 
 
 @reduction(

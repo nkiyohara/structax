@@ -14,12 +14,12 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels as k
 from structax import preconditioning as pc
+from structax import randomized
 from structax.backends import canonical_dtype
 from structax.ir import Builder, Value
 from structax.methods import Method
 from structax.operators import BlockDiagonal, Leaf, Orthonormal, Product
 from structax.planner import preconditioners as planned
-from structax.rules import randnla
 
 
 @dataclass(frozen=True)
@@ -197,10 +197,10 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
 @pytest.mark.parametrize(
     "builder",
     [
-        randnla.randomized_svd_operator,
-        randnla.nystrom_operator,
-        randnla.interpolative_decomposition,
-        randnla.cur_decomposition,
+        randomized.randomized_svd_operator,
+        randomized.nystrom_operator,
+        randomized.interpolative_decomposition,
+        randomized.cur_decomposition,
     ],
 )
 def test_randomized_builders_exact_lowrank(backend, builder):
@@ -214,7 +214,7 @@ def test_randomized_builders_exact_lowrank(backend, builder):
     np.testing.assert_allclose(
         to_host_array(approximate.matvec(array(rhs))), full @ rhs, rtol=2e-9, atol=2e-9
     )
-    if builder is randnla.randomized_svd_operator:
+    if builder is randomized.randomized_svd_operator:
         assert isinstance(approximate, Product)
         assert any(isinstance(f, Orthonormal) for f in approximate.factors)
 
@@ -223,10 +223,10 @@ def test_randomized_builders_exact_lowrank(backend, builder):
 @pytest.mark.parametrize(
     "builder",
     [
-        randnla.randomized_svd_operator,
-        randnla.nystrom_operator,
-        randnla.interpolative_decomposition,
-        randnla.cur_decomposition,
+        randomized.randomized_svd_operator,
+        randomized.nystrom_operator,
+        randomized.interpolative_decomposition,
+        randomized.cur_decomposition,
     ],
 )
 def test_randomized_builders_decaying_spectrum(backend, builder):
@@ -374,10 +374,10 @@ def test_trace_log_and_logdet_share_projection(backend):
 @pytest.mark.parametrize(
     "builder",
     [
-        randnla.randomized_svd_operator,
-        randnla.nystrom_operator,
-        randnla.interpolative_decomposition,
-        randnla.cur_decomposition,
+        randomized.randomized_svd_operator,
+        randomized.nystrom_operator,
+        randomized.interpolative_decomposition,
+        randomized.cur_decomposition,
     ],
 )
 def test_zero_sketches_and_invalid_settings(backend, builder):
@@ -432,9 +432,9 @@ def test_trace_log_slq_jax_derivative():
 @pytest.mark.parametrize(
     "builder",
     [
-        randnla.randomized_svd_operator,
-        randnla.interpolative_decomposition,
-        randnla.cur_decomposition,
+        randomized.randomized_svd_operator,
+        randomized.interpolative_decomposition,
+        randomized.cur_decomposition,
     ],
 )
 def test_rectangular_lowrank_builders(backend, shape, builder):
@@ -576,7 +576,7 @@ def test_joint_probe_gradients_match_separate(exchangeable):
 def test_id_interpolates_selected_columns_even_when_rank_deficient(backend):
     array, key = backend.array, backend.key
     full = np.outer(np.arange(1.0, 13.0), np.arange(1.0, 15.0))
-    approximation = randnla.interpolative_decomposition(
+    approximation = randomized.interpolative_decomposition(
         matrix_free(array(full)), 3, key=key(0), oversampling=2
     )
     columns = to_host_array(approximation.factors[0].matrix)
@@ -617,10 +617,10 @@ def test_torch_factories_infer_backend_without_context():
     data = torch.diag(torch.arange(1.0, 13.0, dtype=torch.float64))
     a = stx.dense(data, stx.positive_definite)
     for builder in (
-        randnla.randomized_svd_operator,
-        randnla.nystrom_operator,
-        randnla.interpolative_decomposition,
-        randnla.cur_decomposition,
+        randomized.randomized_svd_operator,
+        randomized.nystrom_operator,
+        randomized.interpolative_decomposition,
+        randomized.cur_decomposition,
     ):
         result = builder(a, 3, key=torch.tensor(2), oversampling=2)
         assert isinstance(result.matvec(torch.ones(12, dtype=torch.float64)), torch.Tensor)
@@ -652,10 +652,10 @@ def test_gmres_lowrank_preconditioner_resolution_smoke(backend, factory):
         (
             "builder",
             [
-                randnla.randomized_svd_operator,
-                randnla.nystrom_operator,
-                randnla.interpolative_decomposition,
-                randnla.cur_decomposition,
+                randomized.randomized_svd_operator,
+                randomized.nystrom_operator,
+                randomized.interpolative_decomposition,
+                randomized.cur_decomposition,
             ],
         )
     )
@@ -669,10 +669,10 @@ def test_randomized_builders_exact_lowrank_smoke(backend, builder):
         (
             "builder",
             [
-                randnla.randomized_svd_operator,
-                randnla.nystrom_operator,
-                randnla.interpolative_decomposition,
-                randnla.cur_decomposition,
+                randomized.randomized_svd_operator,
+                randomized.nystrom_operator,
+                randomized.interpolative_decomposition,
+                randomized.cur_decomposition,
             ],
         )
     )
@@ -696,10 +696,10 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference_smoke(mode):
         (
             "builder",
             [
-                randnla.randomized_svd_operator,
-                randnla.nystrom_operator,
-                randnla.interpolative_decomposition,
-                randnla.cur_decomposition,
+                randomized.randomized_svd_operator,
+                randomized.nystrom_operator,
+                randomized.interpolative_decomposition,
+                randomized.cur_decomposition,
             ],
         )
     )
@@ -713,9 +713,9 @@ def test_zero_sketches_and_invalid_settings_smoke(backend, builder):
         (
             "builder",
             [
-                randnla.randomized_svd_operator,
-                randnla.interpolative_decomposition,
-                randnla.cur_decomposition,
+                randomized.randomized_svd_operator,
+                randomized.interpolative_decomposition,
+                randomized.cur_decomposition,
             ],
         ),
         ("shape", [(15, 21), (21, 15)]),

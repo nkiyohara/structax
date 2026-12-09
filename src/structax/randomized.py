@@ -1,12 +1,12 @@
 """Randomized approximations of operators from matrix-free products, and random sketches."""
 
-from .rules.randnla import (
+from .structures.hierarchical.operators import hodlr_compress, hss_compress
+from .structures.randomized_ops import (
     cur_decomposition,
     interpolative_decomposition,
     nystrom_operator,
     randomized_svd_operator,
 )
-from .structures.hierarchical.operators import hodlr_compress, hss_compress
 from .structures.sketch import sparse_sketch
 
 __all__ = [

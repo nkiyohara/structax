@@ -1,24 +1,28 @@
 """Exact matrix product operators and their contractions."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import reduce
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from math import prod
 from operator import mul
 from typing import Any, ClassVar
 
+import numpy as np
+
 from .. import kernels
 from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from ..errors import Unsupported
-from ..ir import ask
+from ..fields import literal_one
 from ..operators import Array, Leaf, Product, Sum
 from ..operators.expressions import column_norm_product
 from ..operators.helpers import array_input, promote_dtypes, static_size
+from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import Property, assume
-from ..queries import Apply, DiagonalEntries, Query, Trace
+from ..queries import Apply, DiagonalEntries, Norm, Query, Trace, real_dtype, working_precision
 from ..rules import shapes
 from ..rules.core import factorization, properties_of, reduction
+from ..rules.forwarding import forward_query
 
 _REFERENCE = (
     "I. V. Oseledets, Tensor-Train Decomposition, SIAM J. Sci. Comput. 33 (2011), §4; "
@@ -203,22 +207,30 @@ def diagonal_tensor_train(a: TensorTrain, offset: int) -> Array:
 
 
 def tensor_train_add(a: TensorTrain, b: TensorTrain) -> TensorTrain:
-    """Form the exact sum, adding the two ranks at each interior bond."""
-    if len(a.cores) != len(b.cores) or any(
-        a._size(x.shape[1:3]) != b._size(y.shape[1:3])
-        for x, y in zip(a.cores, b.cores, strict=True)
-    ):
+    """Form the exact sum, adding the two ranks at each interior bond.
+
+    Use ``a + b`` to let the planner choose how to evaluate the sum.
+    """
+    if _train_modes(a) != _train_modes(b):
         raise ValueError("tensor_train_add needs matching row and column sizes at every mode")
     dtype = promote_dtypes(a.dtype, b.dtype)
+    return TensorTrain(_add_cores(_oriented_cores(a, dtype), _oriented_cores(b, dtype)))
+
+
+def _oriented_cores(a, dtype):
+    return tuple(_cast(a.oriented(core), dtype) for core in a.cores)
+
+
+def _add_cores(left, right):
     cores = []
-    last = len(a.cores) - 1
-    for i, (x, y) in enumerate(zip(a.cores, b.cores, strict=True)):
-        x, y = _cast(a.oriented(x), dtype), _cast(b.oriented(y), dtype)
+    last = len(left) - 1
+    for i, (x, y) in enumerate(zip(left, right, strict=True)):
         if last == 0:
             core = kernels.add(x, y)
         elif i == 0 or i == last:
             core = kernels.concatenate((x, y), axis=3 if i == 0 else 0)
         else:
+            dtype = canonical_dtype(x)
             xl, m, n, xr = x.shape
             yl, _, _, yr = y.shape
             top = kernels.concatenate(
@@ -229,20 +241,23 @@ def tensor_train_add(a: TensorTrain, b: TensorTrain) -> TensorTrain:
             )
             core = kernels.concatenate((top, bottom), axis=0)
         cores.append(core)
-    return TensorTrain(tuple(cores))
+    return tuple(cores)
 
 
 def tensor_train_matmul(a: TensorTrain, b: TensorTrain) -> TensorTrain:
-    """Form the exact product, multiplying the two ranks at each interior bond."""
-    if len(a.cores) != len(b.cores) or any(
-        a._size(x.shape[1:3])[1] != b._size(y.shape[1:3])[0]
-        for x, y in zip(a.cores, b.cores, strict=True)
-    ):
+    """Form the exact product, multiplying the two ranks at each interior bond.
+
+    Use ``a @ b`` to let the planner choose how to evaluate the product.
+    """
+    if not _contracted_modes_match(_train_modes(a), _train_modes(b)):
         raise ValueError("tensor_train_matmul needs matching contracted sizes at every mode")
     dtype = promote_dtypes(a.dtype, b.dtype)
+    return TensorTrain(_multiply_cores(_oriented_cores(a, dtype), _oriented_cores(b, dtype)))
+
+
+def _multiply_cores(left_cores, right_cores):
     cores = []
-    for x, y in zip(a.cores, b.cores, strict=True):
-        x, y = _cast(a.oriented(x), dtype), _cast(b.oriented(y), dtype)
+    for x, y in zip(left_cores, right_cores, strict=True):
         xl, m, shared, xr = x.shape
         yl, _, n, yr = y.shape
         left = kernels.reshape(
@@ -254,37 +269,85 @@ def tensor_train_matmul(a: TensorTrain, b: TensorTrain) -> TensorTrain:
         product = kernels.reshape(kernels.matmul(left, right), shape=(xl, m, xr, yl, n, yr))
         paired = kernels.moveaxis(product, source=(3, 2), destination=(1, 4))
         cores.append(kernels.reshape(paired, shape=(xl * yl, m, n, xr * yr)))
-    return TensorTrain(tuple(cores))
+    return tuple(cores)
 
 
-def _matching_trains(a):
-    parts = a.terms if isinstance(a, Sum) else a.factors
-    if not all(isinstance(t, TensorTrain) for t in parts):
-        return False
-    if len({len(t.cores) for t in parts}) != 1:
-        return False
-    modes = [tuple(t._size(c.shape[1:3]) for c in t.cores) for t in parts]
-    if isinstance(a, Sum):
-        return all(m == modes[0] for m in modes)
-    return all(
-        all(x[1] == y[0] for x, y in zip(xs, ys, strict=True)) for xs, ys in zip(modes, modes[1:])
+def _contracted_modes_match(left, right):
+    return len(left) == len(right) and all(
+        n == m for (_, n), (m, _) in zip(left, right, strict=True)
     )
 
 
-@factorization(shapes.leaf, where=_matching_trains, proof="Structax.TensorTrain.add")
-def combine_tensor_train_terms(a: Sum) -> TensorTrain:
+def _train_modes(a):
+    if isinstance(a, TensorTrain):
+        return tuple(a._size(core.shape[1:3]) for core in a.cores)
+    if isinstance(a, Sum):
+        first = _train_modes(a.terms[0])
+        if first is not None and all(_train_modes(term) == first for term in a.terms[1:]):
+            return first
+    elif isinstance(a, Product):
+        modes = tuple(map(_train_modes, a.factors))
+        if all(mode is not None for mode in modes) and all(
+            _contracted_modes_match(left, right) for left, right in pairwise(modes)
+        ):
+            return tuple((m, n) for (m, _), (_, n) in zip(modes[0], modes[-1], strict=True))
+    return None
+
+
+def _matching_trains(a):
+    return _train_modes(a) is not None
+
+
+def _train_part_requests(a):
+    parts = a.terms if isinstance(a, Sum) else a.factors
+    return tuple(
+        shapes.Request(part, shapes.leaf) for part in parts if not isinstance(part, TensorTrain)
+    )
+
+
+def _train_parts(parts, forms, dtype):
+    formed = iter(forms)
+    for part in parts:
+        train = part if isinstance(part, TensorTrain) else next(formed)
+        if not isinstance(train, TensorTrain):
+            raise Unsupported("the mode-aligned closure needs a tensor-train form")
+        yield _oriented_cores(train, dtype)
+
+
+@factorization(
+    shapes.leaf,
+    where=_matching_trains,
+    forms=_train_part_requests,
+    proof="Structax.TensorTrain.add",
+)
+def combine_tensor_train_terms(a: Sum, forms=()) -> TensorTrain:
     """A weighted tensor-train sum is an exact direct sum of its bond spaces."""
+    dtype = a.dtype
     terms = []
-    for weight, term in zip(a.weights, a.terms, strict=True):
-        cores = tuple(_cast(term.oriented(c), a.dtype) for c in term.cores)
-        terms.append(TensorTrain((weight * cores[0], *cores[1:])))
-    return replace(reduce(tensor_train_add, terms), properties=properties_of(a))
+    for weight, cores in zip(a.weights, _train_parts(a.terms, forms, dtype), strict=True):
+        if not literal_one(weight):
+            if isinstance(weight, PositiveScalar):
+                weight = checked_positive(weight, dtype=dtype)
+            scalar = (
+                _cast(weight, dtype)
+                if hasattr(weight, "dtype")
+                else kernels.constant(cores[0], value=weight, dtype=dtype)
+            )
+            cores = (kernels.mul(scalar, cores[0]), *cores[1:])
+        terms.append(cores)
+    return TensorTrain(reduce(_add_cores, terms), properties=properties_of(a))
 
 
-@factorization(shapes.leaf, where=_matching_trains, proof="Structax.TensorTrain.matmul")
-def multiply_tensor_train_terms(a: Product) -> TensorTrain:
+@factorization(
+    shapes.leaf,
+    where=_matching_trains,
+    forms=_train_part_requests,
+    proof="Structax.TensorTrain.matmul",
+)
+def multiply_tensor_train_terms(a: Product, forms=()) -> TensorTrain:
     """Multiply matching tensor-train modes exactly, pairing their bond spaces."""
-    return replace(reduce(tensor_train_matmul, a.factors), properties=properties_of(a))
+    cores = reduce(_multiply_cores, _train_parts(a.factors, forms, a.dtype))
+    return TensorTrain(cores, properties=properties_of(a))
 
 
 def _tt_closure_requests(a):
@@ -294,27 +357,59 @@ def _tt_closure_requests(a):
 
 
 @reduction(
-    (Apply, DiagonalEntries, Trace),
+    (Apply, DiagonalEntries, Trace, Norm),
     batchable=True,
     forms=_tt_closure_requests,
-    where=lambda q: bool(_tt_closure_requests(q.operator)),
+    where=lambda q: (
+        (not isinstance(q, Norm) or q.ord == "fro") and bool(_tt_closure_requests(q.operator))
+    ),
     proof="Structax.Closure.through_a_form",
 )
 def through_tensor_train_closure(query: Query, forms: Any) -> Array:
     """Contract an exact tensor-train closure when cheaper than its separate actions."""
-    return ask(replace(query, operator=forms[0]), columns=True)
+    (train,) = forms
+    if not isinstance(train, TensorTrain):
+        raise Unsupported("the mode-aligned closure needs a tensor-train form")
+    return forward_query(query, train)
+
+
+def _scaled_core(core):
+    _, exponent = kernels.frexp(kernels.max(kernels.component_abs(core)))
+    return kernels.ldexp(core, -exponent), exponent
+
+
+@reduction(
+    Norm,
+    where=lambda q: isinstance(q.operator, TensorTrain) and q.ord == "fro",
+    proof="Structax.SelectionLowRank.qr_root",
+)
+def norm_tensor_train(query: Norm) -> Array:
+    """Thin QR preserves the Gram at each bond and leaves the Frobenius norm in the final core."""
+    a = query.operator
+    dtype = working_precision(a)
+    result_dtype = real_dtype(a)
+    if 0 in a.shape:
+        return kernels.zeros((), dtype=result_dtype, like=a.cores[0])
+    if dtype == np.dtype(np.float16):
+        dtype = np.dtype(np.float32)
+    first, exponent = _scaled_core(_cast(a.cores[0], dtype))
+    front = kernels.reshape(first, shape=(prod(first.shape[:-1]), first.shape[-1]))
+    for raw_core in a.cores[1:]:
+        _, transfer = kernels.qr(front)
+        core, power = _scaled_core(_cast(raw_core, dtype))
+        left, m, n, right = core.shape
+        joined = kernels.matmul(transfer, kernels.reshape(core, shape=(left, m * n * right)))
+        joined, shift = _scaled_core(joined)
+        exponent = exponent + power + shift
+        front = kernels.reshape(joined, shape=(transfer.shape[0] * m * n, right))
+    return _cast(column_norm_product((front[:, 0],), exponent=exponent), result_dtype)
 
 
 def _trace_pair(a):
-    return (
-        len(a.factors) == 2
-        and _matching_trains(a)
-        and all(
-            x._size(cx.shape[1:3])[0] == y._size(cy.shape[1:3])[1]
-            for x, y in (a.factors,)
-            for cx, cy in zip(x.cores, y.cores, strict=True)
-        )
-    )
+    if len(a.factors) != 2 or not all(isinstance(part, TensorTrain) for part in a.factors):
+        return False
+    left, right = map(_train_modes, a.factors)
+    return _contracted_modes_match(left, right) and _contracted_modes_match(right, left)
 
 
 @reduction(Trace, where=_trace_pair, proof="Structax.TensorTrain.trace_product")
@@ -353,8 +448,6 @@ def tensor_train_round(
     """
     import math
     from operator import index
-
-    import numpy as np
 
     if not isinstance(a, TensorTrain):
         raise TypeError("tensor_train_round expects a TensorTrain")
@@ -415,6 +508,7 @@ rules = (
     multiply_tensor_train_terms,
     trace_tensor_train_product,
     through_tensor_train_closure,
+    norm_tensor_train,
 )
 
 # Also register the leaf when this module is loaded after the package's initial registration.

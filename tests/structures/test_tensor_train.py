@@ -9,6 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.ir import Builder, Value
+from structax.operators import Product, Sum
 from structax.structures import tensor_train, tensor_train_add, tensor_train_matmul
 from structax.structures.tensor_trains import TensorTrain
 
@@ -256,6 +257,91 @@ def test_sum_and_product_are_recordable_as_building_blocks():
         )
     assert [result.value.shape for result in program.results] == [(1, 2, 3, 1), (1, 2, 2, 1)]
     assert sum(instruction.work.flops for instruction in program.body) == 6 + 2 * 3 * 2
+
+
+def test_declarative_sum_and_product_compute_without_dense_formation():
+    rng = np.random.default_rng(420)
+    a_cores = tuple(
+        random_array(rng, shape, np.complex128)
+        for shape in ((1, 2, 3, 2), (2, 3, 2, 3), (3, 2, 2, 1))
+    )
+    b_cores = tuple(
+        random_array(rng, shape, np.float64) for shape in ((1, 2, 3, 3), (3, 3, 2, 2), (2, 2, 2, 1))
+    )
+    a, b = tensor_train(a_cores), tensor_train(b_cores)
+    weight = np.array(-0.7 + 0.35j)
+    total = a + weight * b
+    product = total.H @ b
+    combined = product + a.H @ a
+    assert isinstance(total, Sum)
+    assert isinstance(product, Product)
+    assert isinstance(combined, Sum)
+
+    a_dense, b_dense = dense_reference(a_cores), dense_reference(b_cores)
+    expected = (a_dense + weight * b_dense).conj().T @ b_dense + a_dense.conj().T @ a_dense
+    rhs = random_array(rng, (combined.shape[1], 2), np.complex128)
+    queries = combined @ rhs, stx.trace(combined), stx.norm(combined)
+    limits = stx.Limits(max_dense_entries=0)
+    actual = stx.compute(queries, limits=limits, errors="raise")
+    for value, reference in zip(
+        actual, (expected @ rhs, np.trace(expected), np.linalg.norm(expected)), strict=True
+    ):
+        assert_same_dtype_and_values(value, reference)
+    norm_plan = stx.plan(queries[-1], limits=limits)
+    assert {r.name for r in norm_plan.rules_used} == {
+        "through_tensor_train_closure",
+        "combine_tensor_train_terms",
+        "multiply_tensor_train_terms",
+        "norm_tensor_train",
+    }
+
+
+def test_declarative_apply_falls_back_for_incompatible_modes():
+    rng = np.random.default_rng(930)
+    a_cores = (
+        rng.normal(size=(1, 2, 3, 2)),
+        rng.normal(size=(2, 3, 2, 1)),
+    )
+    b_cores = (rng.normal(size=(1, 6, 6, 1)),)
+    a, b = tensor_train(a_cores), tensor_train(b_cores)
+    a_dense, b_dense = dense_reference(a_cores), dense_reference(b_cores)
+    rhs = rng.normal(size=6)
+    limits = stx.Limits(max_dense_entries=0)
+    for expression, matrix in ((a + b, a_dense + b_dense), (a @ b, a_dense @ b_dense)):
+        query = expression @ rhs
+        plan = stx.plan(query, limits=limits)
+        assert "through_tensor_train_closure" not in {r.name for r in plan.rules_used}
+        assert_same_dtype_and_values(plan(query), matrix @ rhs)
+
+
+def test_frobenius_norm_scales_wide_bonds_and_empty_modes():
+    first = np.arange(5.0).reshape(1, 1, 1, 5)
+    second = np.arange(20.0).reshape(5, 2, 2, 1)
+    train = tensor_train((first * 1e200, second * 1e-200))
+    empty = tensor_train((first[:, :, :0, :], second))
+    actual = stx.compute(
+        (stx.norm(train.H), stx.norm(empty)),
+        limits=stx.Limits(max_dense_entries=0),
+        errors="raise",
+    )
+    assert_same_dtype_and_values(actual[0], np.linalg.norm(dense_reference((first, second))))
+    assert_same_dtype_and_values(actual[1], np.float64(0))
+
+
+def test_frobenius_norm_differentiates_through_a_rank_deficient_bond():
+    first = jnp.array([1.0, 0.0, 0.0, 0.0]).reshape(1, 2, 1, 2)
+    second = jnp.eye(2).reshape(2, 2, 1, 1)
+    limits = stx.Limits(max_dense_entries=0)
+
+    def observed(t):
+        a = tensor_train((first, t * second))
+        line = a.H @ a
+        return stx.compute(stx.norm(line), limits=limits, errors="raise")
+
+    point, tangent = jnp.array(2.0), jnp.array(1.0)
+    value, variation = jax.jvp(observed, (point,), (tangent,))
+    for actual in (value, variation, jax.grad(observed)(point)):
+        assert_same_dtype_and_values(actual, np.float64(4))
 
 
 def test_integral_and_mixed_core_dtypes():

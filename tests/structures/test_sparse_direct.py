@@ -5,6 +5,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy.sparse import diags
+from scipy.sparse.linalg import splu
 from support.cases import representative_cases
 
 import structax as stx
@@ -670,17 +672,24 @@ def test_general_sparse_lu_selected_entries_and_shift_reuse():
 
 @pytest.mark.usefixtures("sparse_solvable_shape")
 def test_sparse_lu_distinct_row_and_column_permutations():
-    matrix = np.array([[0, 2j, 0], [0, 0, 3], [4, 0, 0]], dtype=np.complex64)
-    a = _reference(matrix, ordering="natural")
-    rows, cols = (0, 1, 2), (2, 0, 1)
+    a = static_sparse(
+        np.array([2j, 3, 4], dtype=np.complex64), (0, 1, 2), (1, 2, 0), (3, 3), ordering="natural"
+    )
+    rows, cols = (2, 0, 1, 2), (1, 2, 0, 1)
     rhs = jnp.arange(1.0, 4.0)
-    queries = stx.solve(a, rhs), selected_inverse_entries(a, rows, cols)
-    p = _plan(queries)
+    queries = (
+        stx.solve(a, rhs),
+        selected_inverse_entries(a, rows, cols),
+        stx.entries(stx.inv(a), rows, cols),
+    )
+    p = _plan(queries, stx.Limits(max_dense_entries=0, max_column_loops=0))
     assert "sparse_lu" in p.explain()
-    solution, entries = p.results(queries)
-    assert solution.ok and entries.ok
-    np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=2e-7)
-    np.testing.assert_allclose(entries.value, np.linalg.inv(matrix)[rows, cols], atol=2e-7)
+    assert sum(instr.op == "_sparse_selected" for instr in p._program.body) == 1
+    solution, explicit, declarative = p.results(queries)
+    assert solution.ok and explicit.ok and declarative.ok
+    np.testing.assert_allclose(solution.value, [0.75, -0.5j, 2 / 3], atol=2e-7)
+    for result in (explicit, declarative):
+        np.testing.assert_allclose(result.value, [1 / 3, 0.25, -0.5j, 1 / 3], atol=2e-7)
 
 
 @pytest.mark.usefixtures("sparse_solvable_shape")
@@ -713,18 +722,60 @@ def test_sparse_inverse_block_variations():
 @pytest.mark.usefixtures("sparse_solvable_shape")
 @pytest.mark.parametrize("unit", [False, True])
 def test_selected_inverse_from_supplied_triangular_root(unit):
-    lower = SparseTriangular(
-        jnp.array([2j, 0.4 + 0.3j, -3j]), (0, 1, 1), (0, 0, 1), (2, 2), unit=unit
+    b = 0.4 + 0.3j
+    lower = SparseTriangular(jnp.array([2j, b, -3j]), (0, 1, 1), (0, 0, 1), (2, 2), unit=unit)
+    d0, d1 = (1, 1) if unit else (2j, -3j)
+    below = -b / (d0 * abs(d1) ** 2)
+    main = [1 / abs(d0) ** 2 + abs(b / (d0 * d1)) ** 2, 1 / abs(d1) ** 2]
+    a = lower @ lower.H
+    inv_a = stx.inv(a)
+    rows, cols = (0, 1, 1, 0), (1, 0, 1, 1)
+    queries = (
+        selected_inverse_entries(a, rows, cols),
+        stx.entries(inv_a, rows, cols),
+        stx.diagonal(inv_a),
+        stx.diagonal(inv_a, -1),
     )
-    diagonal = [1, 1] if unit else [2j, -3j]
-    matrix = np.array([[diagonal[0], 0], [0.4 + 0.3j, diagonal[1]]])
-    rows, cols = (0, 1, 1), (1, 0, 1)
-    q = selected_inverse_entries(lower @ lower.H, rows, cols)
-    answer = _answer(q)
-    assert answer.ok
-    np.testing.assert_allclose(
-        answer.value, np.linalg.inv(matrix @ matrix.conj().T)[rows, cols], atol=3e-7
+    p = _plan(queries, stx.Limits(max_dense_entries=0, max_column_loops=0))
+    assert sum(instr.op == "_sparse_selected" for instr in p._program.body) == 1
+    paired = [below.conjugate(), below, main[1], below.conjugate()]
+    for result, expected in zip(p.results(queries), (paired, paired, main, [below]), strict=True):
+        assert result.ok
+        np.testing.assert_allclose(result.value, expected, atol=3e-7)
+
+
+def test_inverse_entries_outside_fill_and_runtime_indices():
+    n = 6
+    reference = diags((-1.0, 4.0, -1.0), (-1, 0, 1), shape=(n, n), format="csc")
+    stored = reference.tocoo()
+    a = static_sparse(
+        stored.data, stored.row, stored.col, (n, n), stx.positive_definite, ordering="natural"
     )
+    inv_a = stx.inv(a)
+    rows, cols = (1, 0, 0), (1, 5, 5)
+    factor = splu(reference)
+    rhs = np.zeros(n)
+    expected = []
+    for i, j in zip(rows, cols, strict=True):
+        rhs[j] = 1
+        expected.append(factor.solve(rhs)[i])
+        rhs[j] = 0
+    for indices in ((rows, cols), (np.array(rows), np.array(cols))):
+        query = stx.entries(inv_a, *indices)
+        planned = _plan(query)
+        assert "entries_apply" in planned.explain()
+        result = planned.results(query)
+        assert result.ok
+        np.testing.assert_allclose(result.value, expected, rtol=2e-6)
+        rebound = replace(query, rows=np.array(rows[::-1]), cols=np.array(cols[::-1]))
+        result = planned.results(rebound)
+        assert result.ok
+        np.testing.assert_allclose(result.value, expected[::-1], rtol=2e-6)
+        for invalid in (-1, n):
+            rebound = replace(query, rows=np.array([invalid, 0, 0]))
+            result = planned.results(rebound)
+            assert result.status == stx.Status.VIOLATED
+            assert np.isnan(result.value).all()
 
 
 @pytest.mark.usefixtures("sparse_solvable_shape")

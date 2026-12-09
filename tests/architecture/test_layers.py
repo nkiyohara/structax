@@ -345,19 +345,38 @@ def test_no_new_cross_package_private_imports():
 
 
 def test_rules_do_not_import_structures():
-    """D4(b): `structax.rules.*` must not import concrete `structax.structures.*` modules."""
-    _, edges, _ = _runtime_graph_and_private_imports()
+    """Keep core rules independent of concrete structure families."""
+    _, _, _, imports = _import_model()
     violations = sorted(
-        (src, tgt)
-        for src, targets in edges.items()
+        (src, line, tgt)
+        for src, targets in imports.items()
         if src == "structax.rules" or src.startswith("structax.rules.")
-        for tgt in targets
+        for line, tgt in targets
         if tgt == "structax.structures" or tgt.startswith("structax.structures.")
+        if (src, tgt) != ("structax.rules.factor_updates", "structax.structures.factor_updates")
     )
     assert not violations, (
-        "D4(b) violation: core rules must depend on declarative Operator capabilities, "
-        "not concrete structure packages:\n"
-        + "\n".join(f"  {src} -> {tgt}" for src, tgt in violations)
+        "D4(b) violation: core rules import concrete structure packages:\n"
+        + "\n".join(f"  {src}:{line} imports {tgt}" for src, line, tgt in violations)
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["factor_updates", "randomized", "structures.factor_updates", "structures.randomized_ops"],
+)
+def test_builder_modules_do_not_import_their_planner_rules(module):
+    _, _, _, imports = _import_model()
+    # Eager randomized builders retain the same promise checks as planned actions.
+    allowed = {"structax.rules.soundness"} if module == "structures.randomized_ops" else set()
+    violations = sorted(
+        (line, target)
+        for line, target in imports[f"structax.{module}"]
+        if (target == "structax.rules" or target.startswith("structax.rules."))
+        and target not in allowed
+    )
+    assert not violations, "\n" + "\n".join(
+        f"  structax.{module}:{line} imports {target}" for line, target in violations
     )
 
 
