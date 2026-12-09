@@ -1,6 +1,7 @@
 """Multi-axis linear maps as canonical contractions of typed generators."""
 
 from ..backends import register_kinds
+from .diff import hvp_hypergraph, jvp_hypergraph, punch_hole, vjp_hypergraph, wire_vjp
 from .einsum import as_operator, einsum, sum_axes
 from .evaluate import evaluate_dense
 from .generators import Factor, Spider
@@ -40,11 +41,16 @@ __all__ = [
     "einsum",
     "evaluate_dense",
     "hadamard",
+    "hvp_hypergraph",
+    "jvp_hypergraph",
     "norm_bound",
     "partial_trace",
+    "punch_hole",
     "rowwise_kron",
     "spider",
     "sum_axes",
     "tensor",
     "trace",
+    "vjp_hypergraph",
+    "wire_vjp",
 ]

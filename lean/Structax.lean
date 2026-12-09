@@ -23,6 +23,7 @@ public import Structax.Functions
 public import Structax.Frechet
 public import Structax.Hierarchical
 public import Structax.HierarchicalSelected
+public import Structax.Hypergraph
 public import Structax.InverseCancellation
 public import Structax.Kron
 public import Structax.KronBlock
