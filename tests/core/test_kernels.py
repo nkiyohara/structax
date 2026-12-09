@@ -346,7 +346,8 @@ def test_zero_input_constants_and_static_operations():
         y = k.where(k.gt(rhs, zero), k.matmul(unit, rhs), zero)
         out = y + k.transpose(a)[1, ::-1]
         result = builder.finish(out)
-    assert [op.op for op in result.body][:3] == ["eye", "ones", "zeros"]
+    assert [op.op for op in builder.body][:3] == ["eye", "ones", "zeros"]
+    assert not any(op.op == "eye" for op in result.body)
     h = np.arange(16.0).reshape(4, 4)
     (actual,) = ir.run(result, (h,), backend_of(h))
     np.testing.assert_array_equal(actual.value, 1 + h.T[1, ::-1])

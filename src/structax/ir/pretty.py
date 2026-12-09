@@ -1,0 +1,363 @@
+"""Canonical SSA text for executable programs and their nested regions."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from itertools import count
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ..kernels import Poly
+from ..kernels.declare import SymbolicValue
+from ..result import Status
+
+if TYPE_CHECKING:
+    from .program import Instruction, Program, Region
+
+_SLOT = re.compile(r"\$\d+\.\d+")
+_DIMS = ("n", "k", "m", "p", "q", "r", "s", "t")
+_SUPER = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def _dtype(dtype):
+    if dtype == "key":
+        return "key"
+    dtype = np.dtype(dtype)
+    return "bool" if dtype.kind == "b" else f"{dtype.kind}{dtype.itemsize * 8}"
+
+
+def _values(v):
+    return v if isinstance(v, tuple) else (v,)
+
+
+def _unique(xs):
+    return tuple(dict.fromkeys(xs))
+
+
+class _View:
+    """Choose the numerical slice of a block and associate hidden checks with values."""
+
+    def __init__(self, body, results, diagnostics, verbose, enclosing=None):
+        self.visible = set()
+        self.body = body
+        self.verbose = verbose
+        self.defs = dict(enclosing or ())
+        self.defs.update((v, ins) for ins in body for v in ins.outputs)
+        self.regions = {}
+        self.aliases = {}
+        self.notes = {}
+        self.needed = {v for v, _ in results}
+        self.labels = {}
+        self.diagnostics = diagnostics
+        self.statuses = {s for _, s in results if s is not None}
+        if not verbose:
+            for v, status in results:
+                if status is not None:
+                    inherited = {label for g in v.guards for label in self.checks(g)}
+                    extra = (label for label in self.checks(status) if label not in inherited)
+                    self.notes[v] = _unique((*self.notes.get(v, ()), *extra))
+        for ins in reversed(body):
+            if self.statuses.intersection(ins.outputs) and ins.op in ("reshape", "max", "guard"):
+                self.statuses.add(ins.inputs[0])
+
+        for ins in reversed(body):
+            if not verbose and self.needed.isdisjoint(ins.outputs):
+                continue
+            self.visible.update(ins.outputs if verbose else self.needed.intersection(ins.outputs))
+            self.needed.difference_update(ins.outputs)
+            if not verbose:
+                if ins.op == "guard":
+                    x, *statuses = ins.inputs
+                    self.alias(ins, x, (s for s in statuses if s not in x.guards))
+                    continue
+                if ins.op == "where":
+                    condition, x, invalid = ins.inputs
+                    test = self.defs.get(condition)
+                    if test and test.op == "eq" and self.invalid(invalid):
+                        status, zero = test.inputs
+                        if status in self.statuses and self.literal(zero) == 0:
+                            self.alias(ins, x, (status,))
+                            continue
+            for arg in ins.inputs:
+                if isinstance(arg, SymbolicValue):
+                    self.needed.add(arg)
+                else:
+                    view = _View(
+                        arg.body, [(v, arg.status) for v in arg.results], {}, verbose, self.defs
+                    )
+                    for v in arg.captures:
+                        if v in view.notes:
+                            self.notes[v] = _unique((*self.notes.get(v, ()), *view.notes[v]))
+                    self.regions[id(arg)] = view
+                    self.needed.update(
+                        arg.captures if verbose else view.needed.difference(arg.params)
+                    )
+
+    def literal(self, v):
+        ins = self.defs.get(v)
+        if ins and ins.op == "constant" and not v.shape:
+            return dict(ins.static)["value"]
+        return None
+
+    def invalid(self, v):
+        value = self.literal(v)
+        return (value is not None and (value == 0 or np.isnan(value))) or (
+            v in self.defs and self.defs[v].op == "zeros"
+        )
+
+    def condition(self, v, fallback):
+        # Finiteness checks may reduce axes and be conditional on an earlier status.
+        while (ins := self.defs.get(v)) is not None:
+            if ins.op == "isfinite":
+                return "finite"
+            if ins.op == "all":
+                v = ins.inputs[0]
+            elif ins.op == "logical_and" and self.literal(ins.inputs[0]) == 1:
+                v = ins.inputs[1]
+            elif ins.op == "where" and self.literal(ins.inputs[2]) == 1:
+                v = ins.inputs[1]
+            elif ins.op in ("lt", "le") and ins.inputs[0] in self.diagnostics:
+                return self.diagnostics[ins.inputs[0]]
+            else:
+                break
+        return fallback
+
+    def checks(self, status):
+        # Status DAGs can be long and shared. Compute labels in postorder once.
+        stack = [status]
+        while stack:
+            v = stack[-1]
+            if v in self.labels:
+                stack.pop()
+                continue
+            ins = self.defs.get(v)
+            labels = ("status",)
+            if ins:
+                if ins.op in ("maximum", "max", "reshape", "guard"):
+                    args = ins.inputs if ins.op == "maximum" else ins.inputs[:1]
+                    missing = [a for a in args if a not in self.labels]
+                    if missing:
+                        stack.extend(missing)
+                        continue
+                    labels = _unique(label for a in args for label in self.labels[a])
+                elif ins.op == "verify":
+                    labels = (str(dict(ins.static)["property"]),)
+                elif ins.op == "check":
+                    failure = Status(dict(ins.static)["otherwise"]).name.lower()
+                    labels = (self.condition(ins.inputs[0], failure),)
+                elif ins.op == "constant" and self.literal(v) == 0:
+                    labels = ()
+                elif ins.op == "mul":
+                    # Network checks encode their failure code as int(~holds) * code.
+                    cast = self.defs.get(ins.inputs[0])
+                    code = self.literal(ins.inputs[1])
+                    if cast and cast.op == "astype" and code in tuple(Status):
+                        test = self.defs.get(cast.inputs[0])
+                        if test and test.op == "logical_not":
+                            labels = (self.condition(test.inputs[0], Status(code).name.lower()),)
+            self.labels[v] = labels
+        return self.labels[status]
+
+    def alias(self, ins, x, statuses):
+        (v,) = ins.outputs
+        self.aliases[v] = x
+        self.needed.add(x)
+        labels = (label for status in statuses for label in self.checks(status))
+        self.notes[x] = _unique((*self.notes.get(x, ()), *self.notes.pop(v, ()), *labels))
+
+
+def _dimension_groups(body):
+    """Slot axes constrained to agree in this shape specialization."""
+    parent = {}
+
+    def root(name):
+        while name in parent:
+            name = parent[name]
+        return name
+
+    def match(left, right):
+        a, b = str(left), str(right)
+        if left == right and _SLOT.fullmatch(a) and _SLOT.fullmatch(b):
+            a, b = root(a), root(b)
+            if a != b:
+                parent[b] = a
+
+    def visit(body):
+        for ins in body:
+            if ins.op == "matmul":
+                left, right = ins.inputs
+                match(left.shape[-1], right.shape[-2 if right.ndim > 1 else -1])
+            elif ins.op in ("add", "sub", "mul", "div", "maximum"):
+                left, right = ins.inputs
+                for a, b in zip(reversed(left.shape), reversed(right.shape)):
+                    if int(a) != 1:  # Singleton axes may only be broadcasting.
+                        match(a, b)
+            for arg in ins.inputs:
+                if not isinstance(arg, SymbolicValue):
+                    visit(arg.body)
+
+    visit(body)
+    return {name: root(name) for name in parent}
+
+
+class _Printer:
+    def __init__(self, inputs, names=None, body=()):
+        self.variables = {v: f"x{i}" for i, v in enumerate(inputs)}
+        self.ids = count()
+        self.params = count()
+        self.dims = {}
+        self.sizes = {}
+        custom = iter(names or ())
+        groups = _dimension_groups(body)
+        aliases = {}
+        defaults = (name for name in _DIMS if name not in (names or ()))
+        for v in inputs:
+            for dim in v.shape:
+                for atom in _SLOT.findall(str(dim)):
+                    if atom not in self.dims:
+                        group = groups.get(atom, atom)
+                        if group not in aliases:
+                            name = next(custom, None)
+                            aliases[group] = (
+                                name if name is not None else next(defaults, f"d{len(aliases)}")
+                            )
+                        self.dims[atom] = aliases[group]
+                        if str(dim) == atom:
+                            self.sizes[aliases[group]] = int(dim)
+
+    def polynomial(self, poly):
+        text = _SLOT.sub(lambda m: self.dims.get(m[0], m[0]), str(poly))
+        text = re.sub(r"\^(\d+)", lambda m: m[1].translate(_SUPER), text)
+        return re.sub(r"(?<=\w) (?=\w)", "·", text)
+
+    def typed(self, v, view):
+        shape = ", ".join(self.polynomial(n) for n in v.shape)
+        spec = f"{self.variables[v]}: {_dtype(v.dtype)}" + (f"[{shape}]" if v.shape else "")
+        return spec + self.note(view.notes.get(v, ()))
+
+    def static(self, v):
+        if isinstance(v, Poly):
+            return self.polynomial(v)
+        if isinstance(v, np.dtype):
+            return _dtype(v)
+        if isinstance(v, (tuple, list)):
+            items = [self.static(x) for x in v[:12]]
+            if len(v) > 12:
+                items.append("…")
+            return "(" + ", ".join(items) + ("," if len(v) == 1 else "") + ")"
+        if isinstance(v, np.generic):
+            v = v.item()
+        if isinstance(v, (bool, int, float, complex, str)) or v is None or v is Ellipsis:
+            text = repr(v)
+            return text if len(text) <= 100 else text[:97] + "…"
+        if hasattr(v, "dtype") and hasattr(v, "shape"):
+            if isinstance(v, np.ndarray) and not v.shape:
+                return self.static(v.item())
+            return f"{_dtype(v.dtype)}[{', '.join(map(str, v.shape))}]"
+        return getattr(v, "__qualname__", type(v).__qualname__)
+
+    def index(self, part):
+        if isinstance(part, tuple) and part[0] == "slice":
+            bounds = ["" if x is None else self.static(x) for x in part[1:]]
+            return ":".join(bounds[:2] if part[-1] is None else bounds)
+        return "..." if part is Ellipsis else self.static(part)
+
+    def value(self, v):
+        if isinstance(v, tuple):
+            return "(" + ", ".join(map(self.value, v)) + ("," if len(v) == 1 else "") + ")"
+        return self.variables[v]
+
+    @staticmethod
+    def note(labels):
+        return ("  ! " + ", ".join(_unique(labels))) if labels else ""
+
+    def body(self, view, indent):
+        lines = []
+        for ins in view.body:
+            if ins.outputs[0] in view.aliases:
+                self.variables[ins.outputs[0]] = self.value(view.aliases[ins.outputs[0]])
+                continue
+            if view.visible.isdisjoint(ins.outputs):
+                continue
+            for v in ins.outputs:
+                if v in view.visible:
+                    self.variables[v] = f"%{next(self.ids)}"
+            lhs = ", ".join(self.variables.get(v, "_") for v in ins.outputs)
+            args = []
+            for v in ins.inputs:
+                if isinstance(v, SymbolicValue):
+                    args.append(self.value(v))
+                else:
+                    args.append(self.region(v, view.regions[id(v)], indent))
+            args.extend(f"{k}={self.static(v)}" for k, v in ins.static)
+            notes = _unique(s for v in ins.outputs for s in view.notes.get(v, ()))
+            expression = f"{ins.op}({', '.join(args)})"
+            if ins.op == "getitem" and not view.verbose:
+                indices = ", ".join(map(self.index, dict(ins.static)["index"]))
+                expression = f"{args[0]}[{indices}]"
+            line = f"{indent}{lhs} = {expression}" + self.note(notes)
+            if ins.work.flops.terms:
+                cost = self.polynomial(ins.work.flops)
+                if len(cost) > 64:
+                    cost = f"{float(ins.work.flops):.3g} FLOPs"
+                line += f"  # {cost}"
+            lines.append(line)
+        return lines
+
+    def region(self, region, view, indent=""):
+        for v in region.params:
+            self.variables[v] = f"p{next(self.params)}"
+        params = ", ".join(self.typed(v, view) for v in region.params)
+        lines = [f"region({params}) {{", *self.body(view, indent + "  ")]
+        values = self.value(region.results)
+        if view.verbose:
+            values += f" status={self.value(region.status)}"
+        lines.extend([f"{indent}  return {values}", indent + "}"])
+        return "\n".join(lines)
+
+
+def format_program(
+    program: Program, *, names: Sequence[str] | None = None, show_checks: bool = False
+) -> str:
+    """Format numerical SSA, or include every check, diagnostic and region status.
+
+    Optional names label symbolic input dimensions in order of first appearance.
+    Axes tied by a contraction or a non-broadcast elementwise operation share a name.
+    """
+    printer = _Printer(program.inputs, names, program.body)
+    results = [(v, r.status) for r in program.results for v in _values(r.value)]
+    diagnostics = {
+        v: "residual" for r in program.results for k, v in r.diagnostics if k == "backward_error"
+    }
+    view = _View(program.body, results, diagnostics, show_checks)
+    params = ", ".join(printer.typed(v, view) for v in program.inputs)
+    header = f"program({params}) {{"
+    if printer.sizes:
+        header += "  # " + ", ".join(f"{k}={v}" for k, v in printer.sizes.items())
+    lines = [header, *printer.body(view, "  ")]
+    results = []
+    for r in program.results:
+        result = printer.value(r.value)
+        if show_checks:
+            fields = [f"status={printer.value(r.status)}"]
+            fields.extend(f"{k}={printer.value(v)}" for k, v in r.diagnostics)
+            result = f"output({result}, {', '.join(fields)})"
+        results.append(result)
+    lines.extend(["  return (" + ", ".join(results) + ")", "}"])
+    return "\n".join(lines)
+
+
+def format_region(region: Region) -> str:
+    printer = _Printer((*region.captures, *region.params), body=region.body)
+    view = _View(region.body, [(v, region.status) for v in region.results], {}, False)
+    return printer.region(region, view)
+
+
+def format_instruction(ins: Instruction) -> str:
+    inputs = _unique(
+        v for a in ins.inputs for v in ((a,) if isinstance(a, SymbolicValue) else a.captures)
+    )
+    printer = _Printer(inputs)
+    return "\n".join(printer.body(_View((ins,), [(v, None) for v in ins.outputs], {}, True), ""))

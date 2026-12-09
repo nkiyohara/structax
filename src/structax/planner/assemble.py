@@ -196,7 +196,7 @@ def precision_boundary(assembled):
         for record in records[: len(queries)]:
             results.extend(Output(v, record.status) for v in components(record.value))
         program = builder.finish(results)
-    checks = (*internal_checks, *builder.body[start_checks:])
+    check_ids = {id(ins) for ins in (*internal_checks, *builder.body[start_checks:])}
     originals = dict(zip(graph.inputs, original, strict=True))
     forms = {
         form: Form(
@@ -217,7 +217,7 @@ def precision_boundary(assembled):
         program=program,
         forms={forms[form]: value for form, value in assembled.forms.items()},
         requested_forms=frozenset(forms[form] for form in assembled.requested_forms),
-        checks=tuple(ins for ins in checks if ins in program.body),
+        checks=tuple(ins for ins in program.body if id(builder.rewrite.origin(ins)) in check_ids),
         working=assembled,
     )
 
@@ -371,7 +371,7 @@ class Fragments:
             results.append(result)
         forms = {}
         positions = {}
-        primal = self.builder.finish(results)
+        primal = self.builder.raw_program(results)
         live = {out for ins in primal.body for out in ins.outputs}
         live.update(v for result in primal.results for v in components(result.value))
         for goal, form in self.forms.items():
@@ -385,14 +385,14 @@ class Fragments:
             forms[goal] = structure, tuple(positions[v] for v in leaves)
         held = self._retained(roots, positions, results)
         program = self.builder.finish(results)
-        live_checks = set(checked)
+        check_ids = {id(ins) for ins in checked}
         return Assembled(
             self.graph,
             self.choice,
             program,
             forms,
             frozenset(self.requested_forms.intersection(forms)),
-            tuple(ins for ins in program.body if ins in live_checks),
+            tuple(ins for ins in program.body if id(self.builder.rewrite.origin(ins)) in check_ids),
             held,
         )
 

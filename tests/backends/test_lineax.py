@@ -389,11 +389,14 @@ def test_lineax_forms_through_the_shorter_side_and_transposes_without_conjugatio
     _, to_lineax = convert()
     a = jnp.array([[1j, 2, -1], [3, 4j, 2]])
     b = jnp.array([2j, 3, 4])
-    matrix = a * b
+    # With scaling on both sides, materialization still needs the shorter basis.
+    rows = jnp.array([2, -3])
+    operator = stx.diag(rows) @ stx.dense(a) @ stx.diag(b)
+    matrix = rows[:, None] * a * b
     dense = to_lineax(stx.dense(matrix).H, limits=stx.Limits(form=0))
     np.testing.assert_array_equal(dense.as_matrix(), matrix.conj().T)
 
-    op = to_lineax(stx.dense(a) @ stx.diag(b), limits=stx.Limits(form=6))
+    op = to_lineax(operator, limits=stx.Limits(form=6))
     sizes = []
     eye = jnp.eye
 
@@ -405,7 +408,7 @@ def test_lineax_forms_through_the_shorter_side_and_transposes_without_conjugatio
     np.testing.assert_allclose(op.as_matrix(), matrix)
     np.testing.assert_allclose(op.T.as_matrix(), matrix.T)
     assert sizes == [2, 2]
-    unformed = to_lineax(stx.dense(a) @ stx.diag(b), limits=stx.Limits(form=0))
+    unformed = to_lineax(operator, limits=stx.Limits(form=0))
     adjoint = lx.conj(unformed).T
     np.testing.assert_allclose(adjoint.mv(y[:2]), matrix.conj().T @ y[:2])
     with pytest.raises(stx.PlanningError, match="6 entries.*limit is 0"):

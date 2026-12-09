@@ -7,6 +7,7 @@ from .. import kernels
 from ..errors import Unsupported
 from ..kernels.cost import Poly, Work
 from ..kernels.declare import SymbolicValue
+from .pretty import format_instruction, format_program, format_region
 
 
 @dataclass(frozen=True, eq=False)
@@ -148,6 +149,9 @@ class Instruction:
     outputs: tuple[Value, ...]
     work: Work
 
+    def __str__(self):
+        return format_instruction(self)
+
 
 @dataclass(frozen=True)
 class Region:
@@ -167,6 +171,9 @@ class Region:
     results: tuple[Value, ...]
     status: Value
 
+    def __str__(self):
+        return format_region(self)
+
 
 @dataclass(frozen=True)
 class Output:
@@ -175,6 +182,12 @@ class Output:
     value: Value | tuple[Value, ...]
     status: Value
     diagnostics: tuple[tuple[str, Value], ...] = ()
+
+    def leaves(self):
+        """All SSA values retained at this result boundary."""
+        yield from self.value if isinstance(self.value, tuple) else (self.value,)
+        yield self.status
+        yield from (v for _, v in self.diagnostics)
 
 
 @dataclass(frozen=True)
@@ -188,6 +201,15 @@ class Program:
     inputs: tuple[Value, ...]
     body: tuple[Instruction, ...]
     results: tuple[Output, ...]
+
+    def __str__(self):
+        return format_program(self)
+
+    def __repr__(self):
+        return (
+            f"Program(inputs={len(self.inputs)}, instructions={len(self.body)}, "
+            f"results={len(self.results)})"
+        )
 
     @property
     def work(self) -> Work:
@@ -208,3 +230,27 @@ def column_loops(program: Program | Region) -> int:
         + sum(column_loops(v) for v in ins.inputs if isinstance(v, Region))
         for ins in program.body
     )
+
+
+def dependencies(operands):
+    """The enclosing SSA values read by array and region operands."""
+    return tuple(
+        v for part in operands for v in (part.captures if isinstance(part, Region) else (part,))
+    )
+
+
+def live(body, results, params=(), *, values_only=False):
+    """The live instructions and captures, optionally following only the value of a guard."""
+    needed = dict.fromkeys(results)
+    live = []
+    for instruction in reversed(body):
+        if any(v in needed for v in instruction.outputs):
+            guard = values_only and instruction.op == "guard"
+            if not guard:
+                live.append(instruction)
+            for v in instruction.outputs:
+                needed.pop(v, None)
+            needed.update(
+                dict.fromkeys(dependencies(instruction.inputs[:1] if guard else instruction.inputs))
+            )
+    return tuple(reversed(live)), tuple(v for v in needed if v not in params)

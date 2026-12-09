@@ -359,8 +359,10 @@ def test_to_dense_preserves_numpy_storage_precision_and_obeys_explicit_backend()
 def test_to_dense_checks_the_budget_and_uses_the_shorter_side(monkeypatch):
     a = jnp.array([[1j, 2, -1], [3, 4j, 2]])
     b = jnp.array([2j, 3, 4])
-    matrix = a * b
-    operator = stx.dense(a) @ stx.diag(b)
+    # With scaling on both sides, materialization still needs the shorter basis.
+    rows = jnp.array([2, -3])
+    operator = stx.diag(rows) @ stx.dense(a) @ stx.diag(b)
+    matrix = rows[:, None] * a * b
     eye = jnp.eye
     sizes = []
 

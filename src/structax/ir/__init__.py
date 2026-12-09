@@ -15,6 +15,8 @@ symbolic values, and what it does is recorded as instructions. It is never calle
 again, so there is nothing to replay and no state outside the program.
 """
 
+from .optimize import optimize_program
+from .pretty import format_program
 from .program import Instruction, Output, Program, Region, Value
 from .runtime import run
 from .trace import Builder, ask, guard, hold, measure, norm_witness, require, verify_promise
@@ -27,6 +29,8 @@ __all__ = [
     "Region",
     "Value",
     "ask",
+    "format_program",
+    "optimize_program",
     "require",
     "guard",
     "hold",

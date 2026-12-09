@@ -3,6 +3,8 @@
 from functools import lru_cache
 from typing import Any
 
+import numpy as np
+
 from ..backends import Backend
 from .program import Output, Program, Region
 
@@ -16,7 +18,6 @@ def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, 
     use scalar slices, preserving all checks and diagnostics without changing IR.
     Empty batches allocate from IR types and execute no numerical instructions.
     """
-    import numpy as np
 
     def execute(ins):
         if count == 0:
@@ -44,15 +45,7 @@ def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, 
         return tuple(np.stack(parts) for parts in zip(*outputs, strict=True))
 
     values = dict(zip(program.inputs, arrays, strict=True))
-    retained = tuple(
-        v
-        for result in program.results
-        for v in (
-            *(result.value if isinstance(result.value, tuple) else (result.value,)),
-            result.status,
-            *(v for _, v in result.diagnostics),
-        )
-    )
+    retained = tuple(v for result in program.results for v in result.leaves())
     with np.errstate(all="ignore"):
         for ins, release in zip(program.body, _last_uses(program.body, retained), strict=True):
             result = execute(ins)
@@ -84,15 +77,14 @@ def run(
     kernels directly by setting `native_autodiff=False`.
     """
     values = dict(zip(program.inputs, arrays, strict=True))
-    retained = tuple(
-        v
-        for result in program.results
-        for v in (
-            *(result.value if isinstance(result.value, tuple) else (result.value,)),
-            result.status,
-            *(v for _, v in result.diagnostics),
-        )
-    )
+    if getattr(backend, "name", None) == "jax":
+        # An identity fold may pass a host array straight to a device-aware
+        # kernel or return it directly. Bind it to the same backend as computed SSA.
+        for slot, array in values.items():
+            if isinstance(array, (np.ndarray, np.generic)):
+                dtype = array.dtype if slot.dtype == "key" else slot.dtype
+                values[slot] = backend.kernels["astype"](array, dtype=dtype)
+    retained = tuple(v for result in program.results for v in result.leaves())
     _execute(program.body, values, backend, retained, native_autodiff=native_autodiff)
 
     def read(result):

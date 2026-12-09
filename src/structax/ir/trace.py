@@ -21,7 +21,17 @@ from ..operators import Operator
 from ..properties import Property
 from ..queries import Query
 from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
-from .program import Instruction, Output, Program, Region, Value, deepest_repeats
+from .optimize import Rewrite
+from .program import (
+    Instruction,
+    Output,
+    Program,
+    Region,
+    Value,
+    deepest_repeats,
+    dependencies,
+    live,
+)
 
 
 class Builder:
@@ -252,7 +262,7 @@ class Builder:
             )[0]
         return status
 
-    def finish(self, results: Any) -> Program:
+    def raw_program(self, results: Any) -> Program:
         """The program computing `results`, without instructions they do not need."""
         if isinstance(results, (Value, Output)):
             results = (results,)
@@ -262,50 +272,22 @@ class Builder:
             if not isinstance(item, Output):
                 item = self.result(item)
             records.append(item)
-            needed.update(item.value if isinstance(item.value, tuple) else (item.value,))
-            needed.add(item.status)
-            needed.update(v for _, v in item.diagnostics)
+            needed.update(item.leaves())
         body, _ = live(self.body, needed, self.inputs)
         return Program(self.inputs, body, tuple(records))
 
-
-def dependencies(operands):
-    """The enclosing SSA values read by array and region operands."""
-    return tuple(
-        v for part in operands for v in (part.captures if isinstance(part, Region) else (part,))
-    )
+    def finish(self, results: Any) -> Program:
+        """Finalize executable IR, retaining substitutions for planner bookkeeping."""
+        self.rewrite = Rewrite()
+        return self.rewrite.program(self.raw_program(results))
 
 
 def project(program, results):
     """The instructions and original input slots required by these results."""
-    outputs = tuple(
-        v
-        for r in results
-        for v in (
-            *(r.value if isinstance(r.value, tuple) else (r.value,)),
-            r.status,
-            *(v for _, v in r.diagnostics),
-        )
-    )
+    results = tuple(results)
+    outputs = (v for r in results for v in r.leaves())
     body, required = live(program.body, outputs, ())
-    return Program(tuple(v for v in program.inputs if v in required), body, tuple(results))
-
-
-def live(body, results, params=(), *, values_only=False):
-    """The live instructions and captures, optionally following only the value of a guard."""
-    needed = dict.fromkeys(results)
-    live = []
-    for instruction in reversed(body):
-        if any(v in needed for v in instruction.outputs):
-            guard = values_only and instruction.op == "guard"
-            if not guard:
-                live.append(instruction)
-            for v in instruction.outputs:
-                needed.pop(v, None)
-            needed.update(
-                dict.fromkeys(dependencies(instruction.inputs[:1] if guard else instruction.inputs))
-            )
-    return tuple(reversed(live)), tuple(v for v in needed if v not in params)
+    return Program(tuple(v for v in program.inputs if v in required), body, results)
 
 
 def operand_bytes(value):

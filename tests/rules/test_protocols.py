@@ -315,8 +315,11 @@ def test_coalesced_products_cost_less_than_repeated_terms():
         cost = stx.cost(stx.apply(op, x))
         return sum(float(w.flops) for w in (cost.factor, *cost.queries.values(), cost.checks))
 
-    repeated = flops(Sum((1, 1), (b @ c, b @ c)))
-    for op in (b @ c + b @ c, b @ (c + c), (b + b) @ c):
+    # Unit coefficients disappear in SSA. Non-unit coefficients still cost
+    # two multiplies when the operator sum has deliberately bypassed coalescing.
+    unit_terms = Sum((1, 1), (b @ c, b @ c))
+    repeated = flops(Sum((3, -1), (b @ c, b @ c)))
+    for op in (unit_terms, b @ c + b @ c, b @ (c + c), (b + b) @ c):
         assert flops(op) <= flops(2 * (b @ c)) < repeated
         np.testing.assert_allclose(stx.compute(stx.apply(op, x)), 1600)
 

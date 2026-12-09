@@ -58,10 +58,12 @@ class Reverse:
         self._partition = lru_cache(maxsize=16)(self._split_fixed)
         self._project = lru_cache(maxsize=16)(self._build_contributions)
 
-    def _checked(self, program, varied, permissions):
+    def _checked(self, program, varied, permissions, rewrite):
         for result, (rule, recomputed) in zip(program.results, permissions, strict=True):
             part = project(program, (result,))
-            _, forbidden = variation(part.body, varied, recomputed=recomputed)
+            _, forbidden = variation(
+                part.body, varied, recomputed=tuple(map(rewrite.resolve, recomputed))
+            )
             if forbidden:
                 detail = f"varied inputs reach {', '.join(sorted(forbidden))} in {rule.name}"
                 raise Unsupported(detail)
@@ -132,7 +134,9 @@ class Reverse:
                 permissions.append((rule, recomputed))
         primals = self.program.results[: self.count]
         if not builder.holes:
-            return self._checked(finish_derivatives(builder, scalars, primals), varied, permissions)
+            return self._checked(
+                finish_derivatives(builder, scalars, primals), varied, permissions, builder.rewrite
+            )
         output = Builder(inputs, default_dtype=self.graph.default_dtype, check=self.graph.check)
         with output:
             resolve = plan_asked(
@@ -145,7 +149,9 @@ class Reverse:
             )
             results = tuple(resolve(value) for value in scalars)
             permissions = [(rule, {resolve(v) for v in accepted}) for rule, accepted in permissions]
-            return self._checked(finish_derivatives(output, results, primals), varied, permissions)
+            return self._checked(
+                finish_derivatives(output, results, primals), varied, permissions, output.rewrite
+            )
 
     @property
     def work(self):
