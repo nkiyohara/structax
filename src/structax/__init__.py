@@ -264,7 +264,7 @@ from .structures.wavelet import wavelet
 try:
     __version__ = _version("structax")
 except _PackageNotFoundError:
-    __version__ = "0.2.0"
+    __version__ = "0.2.1"
 
 
 # Register after every kind is defined so operators, queries and answers cross backend

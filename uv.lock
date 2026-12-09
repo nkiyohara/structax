@@ -3118,7 +3118,7 @@ wheels = [
 
 [[package]]
 name = "structax"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "array-api-compat" },

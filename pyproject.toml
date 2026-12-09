@@ -1,6 +1,6 @@
 [project]
 name = "structax"
-version = "0.2.0"
+version = "0.2.1"
 description = "Structured linear algebra, planned from the structure of the problem"
 readme = "README.md"
 license = "Apache-2.0"
