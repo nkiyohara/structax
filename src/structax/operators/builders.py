@@ -25,7 +25,7 @@ from ..properties import (
     symmetric,
     unitary,
 )
-from .base import Entrywise, Operator, same
+from .base import Entrywise, Operator, same, tensor_view
 from .expressions import (
     Block,
     BlockDiagonal,
@@ -104,6 +104,11 @@ def diag(values: Array, *properties: Property) -> Operator:
     Returns:
         The n × n operator diag(values).
     """
+    if isinstance(values, Operator):
+        graph = tensor_view(values)
+        if len(graph.signature.axes) != 1:
+            raise ValueError("diagonal entries need a one-dimensional tensor")
+        return assume(graph.repartition((0,), ()).batch_diagonal(), *properties)
     return assume(Diagonal(array_input(values, 1)), *properties)
 
 

@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from ..algebra import Factor, Spider
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
@@ -397,7 +398,7 @@ def path(structure: Structure, operator: Any) -> str:
 def _key(tree):
     if is_structure(tree):
         return literal_key(tree)
-    if isinstance(tree, (Operator, Query, Method, _Factory)):
+    if isinstance(tree, (Operator, Query, Method, _Factory, Factor, Spider)):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else _key)(getattr(tree, f.name))
             for f in dataclass_fields(type(tree))

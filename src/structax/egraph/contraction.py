@@ -13,7 +13,7 @@ from ..algebra import OpenHypergraph
 from ..errors import PlanningError
 from ..kernels.cost import Work
 from ..limits import Limits
-from .graph import EGraph, _leaf, _network_node
+from .graph import EGraph, _network_node, add_leaf
 
 
 @dataclass(frozen=True)
@@ -177,7 +177,7 @@ def contraction_paths(
     """
     if isinstance(network, OpenHypergraph):
         g = EGraph()
-        atoms = [next(iter(g[_leaf(g, f)].nodes)) for f in network.factors]
+        atoms = [next(iter(g[add_leaf(g, f)].nodes)) for f in network.factors]
         operands = tuple((a.signature, _atom_value(a)) for a in atoms)
         if form_limit is None and limits.form is None:
             form_limit = max(

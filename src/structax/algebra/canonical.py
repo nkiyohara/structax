@@ -5,7 +5,7 @@ from itertools import chain
 
 from ..operators import same
 from .generators import Factor, Spider
-from .space import Signature
+from .space import Signature, Space
 from .topology import Partition, components
 
 
@@ -171,7 +171,18 @@ def canonicalize(factors, wires, cod, dom, joins, scalar):
             if wire.weight is None:
                 scalar *= wire.axis.size
             else:
-                factors += (Factor(wire.entries().sum(), Signature(), ()),)
+                # Keep the reduction in the incidence table so planning and
+                # differentiation see the original vector rather than its sum.
+                factors += (
+                    Factor(
+                        wire.weight,
+                        Signature(cod=Space((wire.axis,))),
+                        (i,),
+                        conjugated=wire.conjugated,
+                    ),
+                )
+                wires = (*wires[:i], Spider(wire.axis), *wires[i + 1 :])
+                used.add(i)
     if scalar == 0:
         return canonicalize((), wires, cod, dom, (), scalar)
     parts = [

@@ -30,6 +30,7 @@ from importlib import import_module as _import_module
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _version
 
+from .algebra import Axis, OpenHypergraph, Signature, Space, as_operator, einsum, mean, sum
 from .answers import Diagnostics, Result, Status, ok, status
 from .api import (
     Batch,
@@ -272,6 +273,15 @@ except _PackageNotFoundError:
 register_kinds(Operator, Query, Method, Result, Diagnostics, Batch)
 
 __all__ = [
+    "Axis",
+    "OpenHypergraph",
+    "Signature",
+    "Space",
+    "as_operator",
+    "einsum",
+    "sum",
+    "mean",
+    "Gaussian",
     # Operators and builders
     "hankel",
     "loewner",
@@ -517,6 +527,8 @@ _LAZY_MODULES = frozenset(
 
 
 def __getattr__(name: str):
+    if name == "Gaussian":
+        return _import_module(f"{__name__}.distributions").Gaussian
     if name in _LAZY_MODULES:
         module = _import_module(f"{__name__}.{name}")
         globals()[name] = module

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from functools import singledispatch
 from numbers import Number
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, overload
 
@@ -49,6 +50,12 @@ class _ArrayOperand(Protocol):
 
     @property
     def dtype(self) -> Any: ...
+
+
+@singledispatch
+def tensor_view(operand):
+    """Lift an operator into its registered tensor representation."""
+    raise TypeError(f"No tensor representation for {type(operand).__name__}")
 
 
 @dataclass(frozen=True, repr=False, eq=False, kw_only=True)
@@ -172,6 +179,18 @@ class Operator(Structured):
             return self
         return self._transform(False)
 
+    def sum(self, axis=None):
+        """Sum the selected tensor axes."""
+        return tensor_view(self).sum(axis)
+
+    def mean(self, axis=None):
+        """Average the selected tensor axes."""
+        return tensor_view(self).mean(axis)
+
+    def transpose(self, axes=None):
+        """Transpose the operator or permute its tensor axes."""
+        return self.T if axes is None else tensor_view(self).transpose(axes)
+
     def conj(self) -> "Operator":
         """Entrywise conjugation, distributed through the expression to its leaves."""
         from .expressions import is_real
@@ -222,7 +241,9 @@ class Operator(Structured):
     def __mul__(self, scalar: Array) -> "Operator":
         from .expressions import Sum, _summands
 
-        if isinstance(scalar, Operator) or getattr(scalar, "shape", ()) != ():
+        if isinstance(scalar, Operator):
+            return NotImplemented
+        if getattr(scalar, "shape", ()) != ():
             raise TypeError("operator scaling needs a scalar")
         if not hasattr(scalar, "dtype") and not isinstance(scalar, Number):
             return NotImplemented

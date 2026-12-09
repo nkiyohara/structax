@@ -132,9 +132,9 @@ _PLAN_VERSION = 1
 
 
 def _plan_cls():
-    from ..api.plan import Plan
+    from ..api.plan import RulePlan
 
-    return Plan
+    return RulePlan
 
 
 def _plan_rules(rules):

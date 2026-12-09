@@ -9,7 +9,7 @@ from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
 from ..backends import backend_of, canonical_dtype
-from ..fields import is_structure
+from ..fields import Structured, is_structure
 from .base import Operator
 from .expressions import Factored
 from .helpers import (
@@ -115,6 +115,15 @@ def _convert_operator(operator, device, dtype):
                 if result is not child:
                     changes[item.name] = result
             return replace(value, **changes) if changes else value
+        if isinstance(value, Structured):
+            return replace(
+                value,
+                **{
+                    f.name: move(getattr(value, f.name), target, promised)
+                    for f in fields(value)
+                    if not f.metadata.get("static")
+                },
+            )
         if isinstance(value, (tuple, list)):
             return type(value)(move(item, target, promised) for item in value)
         if isinstance(value, dict):

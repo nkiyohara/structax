@@ -10,6 +10,7 @@ from math import prod
 from types import MappingProxyType
 from typing import Any, Literal, overload
 
+from ..algebra import OpenHypergraph
 from ..answers import Diagnostics, Result
 from ..backends import by_name
 from ..backends.base import Backend
@@ -65,7 +66,7 @@ def _compile(structure, rules, limits, check, default_dtype):
         explained = report.with_key_options(graph, error)
         explained._graph = graph
         raise explained from None
-    return Plan(structure, assembled, rules, limits)
+    return RulePlan(structure, assembled, rules, limits)
 
 
 @contextmanager
@@ -85,8 +86,65 @@ def _pack(template, leaves):
     return map_container(template, lambda _, child: _pack(child, leaves))
 
 
-@dataclass(frozen=True, repr=False, eq=False)
 class Plan:
+    """A reusable, value-independent plan for a tree of checked answers."""
+
+    backend: Backend
+    structure: Structure
+    limits: Limits
+
+    @overload
+    def __call__(self, queries: Query | OpenHypergraph) -> Result[Any]: ...
+
+    @overload
+    def __call__(self, queries: tuple[Query, Query]) -> tuple[Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(
+        self, queries: tuple[Query, Query, Query]
+    ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(
+        self, queries: tuple[Query, Query, Query, Query]
+    ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: tuple[Query, ...]) -> tuple[Result[Any], ...]: ...
+
+    @overload
+    def __call__(self, queries: list[_Q]) -> list[Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: Mapping[_K, Query]) -> dict[_K, Result[Any]]: ...
+
+    @overload
+    def __call__(self, queries: _QueryRoot[_Tree]) -> Results: ...
+
+    def __call__(self, queries: _QueryRoot[_Tree]) -> Results:
+        raise NotImplementedError
+
+    def explain(self, *, brief=False, derivative=None) -> str:
+        raise NotImplementedError
+
+    def cost(self, *, paths=None, derivative=None) -> Cost:
+        raise NotImplementedError
+
+    def compile(self, **kwargs):
+        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
+        if self.backend.name == "jax":
+            import jax
+
+            return jax.jit(self, **kwargs)
+        if self.backend.name == "torch":
+            import torch
+
+            return torch.compile(self, **kwargs)
+        return self
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class RulePlan(Plan):
     """A way to answer queries of one structure, made without looking at values.
 
     Call it with queries of that structure to run it. A plan is static: it can be
@@ -251,34 +309,6 @@ class Plan:
 
         return restore(records)
 
-    @overload
-    def __call__(self, queries: Query) -> Result[Any]: ...
-
-    @overload
-    def __call__(self, queries: tuple[Query, Query]) -> tuple[Result[Any], Result[Any]]: ...
-
-    @overload
-    def __call__(
-        self, queries: tuple[Query, Query, Query]
-    ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
-
-    @overload
-    def __call__(
-        self, queries: tuple[Query, Query, Query, Query]
-    ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
-
-    @overload
-    def __call__(self, queries: tuple[Query, ...]) -> tuple[Result[Any], ...]: ...
-
-    @overload
-    def __call__(self, queries: list[_Q]) -> list[Result[Any]]: ...
-
-    @overload
-    def __call__(self, queries: Mapping[_K, Query]) -> dict[_K, Result[Any]]: ...
-
-    @overload
-    def __call__(self, queries: _QueryRoot[_Tree]) -> Results: ...
-
     def __call__(self, queries: _QueryRoot[_Tree]) -> Results:
         """Answer `queries`, which must have the structure the plan was made for."""
         structure, arrays = split(queries)
@@ -320,18 +350,6 @@ class Plan:
             )
         template = self.structure.tree if isinstance(queries, Batch) else queries
         return _pack(template, iter(answers))
-
-    def compile(self, **kwargs):
-        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
-        if self.backend.name == "jax":
-            import jax
-
-            return jax.jit(self, **kwargs)
-        if self.backend.name == "torch":
-            import torch
-
-            return torch.compile(self, **kwargs)
-        return self
 
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None

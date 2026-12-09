@@ -2,21 +2,52 @@
 
 from collections import defaultdict
 from dataclasses import replace
-from operator import index
+from functools import reduce
 from string import ascii_letters
 
-from ..operators import Diagonal, Identity, Orthonormal
-from .hypergraph import OpenHypergraph, diag, spider
+from ..operators import (
+    Applied,
+    Component,
+    Diagonal,
+    Identity,
+    Inverse,
+    Kronecker,
+    Operator,
+    Orthonormal,
+    Product,
+    Sum,
+)
+from ..operators.base import tensor_view
+from .hypergraph import OpenHypergraph, axis_positions, diag, spider
 from .space import Axis, Signature, Space
 from .topology import Partition
 
 
+def tensor_signature(op):
+    """Preserve tensor coordinates across ordinary operator arithmetic."""
+    if isinstance(op, OpenHypergraph):
+        return op.signature
+    if isinstance(op, (Applied, Component, Inverse)):
+        sig = tensor_signature(op.operand)
+        return sig.T if isinstance(op, Inverse) else sig
+    if isinstance(op, Sum):
+        signatures = [tensor_signature(term) for term in op.terms]
+        return next((s for s in signatures if len(s.cod) != 1 or len(s.dom) != 1), signatures[0])
+    if isinstance(op, Product):
+        return Signature(tensor_signature(op.factors[-1]).dom, tensor_signature(op.factors[0]).cod)
+    m, n = op.shape
+    return Signature(Space((Axis(n),)), Space((Axis(m),)))
+
+
+@tensor_view.register(Operator)
 def _graph(x):
     if isinstance(x, OpenHypergraph):
         return x
     if isinstance(x, Identity):
         return spider(Axis(x.n))
     if isinstance(x, Diagonal):
+        if x.properties:
+            return OpenHypergraph.atom(x)
         g = diag(x.values)
         return g.H if x.orientation in ("adjoint", "conjugate") else g
     if isinstance(x, Orthonormal) and x.orientation != "plain":
@@ -26,49 +57,24 @@ def _graph(x):
         if x.orientation == "transpose":
             return OpenHypergraph.atom(x.T).T
         return OpenHypergraph.atom(replace(x, orientation="plain")).H.T
-    return OpenHypergraph.atom(x)
+    return OpenHypergraph.atom(x, tensor_signature(x) if isinstance(x, Operator) else None)
 
 
-def _positions(axes, rank):
-    try:
-        items = (index(axes),)
-    except TypeError:
-        items = axes
-    try:
-        return tuple(range(rank)[index(i)] for i in items)
-    except (TypeError, IndexError) as e:
-        raise ValueError(f"expected axis positions within rank {rank}, got {axes!r}") from e
-
-
-def as_operator(x, *, rows, cols):
+def as_operator(x, *, out_axes, in_axes) -> OpenHypergraph:
     """View x with the specified codomain and domain positions, sharing its storage."""
     graph = _graph(x)
-    rank = len(graph.cod_ports) + len(graph.dom_ports)
-    return graph.repartition(_positions(rows, rank), _positions(cols, rank))
+    rank = len(graph.signature.axes)
+    return graph.repartition(axis_positions(out_axes, rank), axis_positions(in_axes, rank))
 
 
-def sum_axes(operand, axes):
-    """Sum axes at codomain-first positions (negative positions allowed).
+def sum(operand, axis=None) -> OpenHypergraph:
+    """Sum free axes at codomain-first positions, closing shared batch wires."""
+    return _graph(operand).sum(axis)
 
-    Selecting a shared batch wire removes both its row and column boundary ports.
-    All other ports retain their order and side of the cut.
-    """
-    graph = _graph(operand)
-    ports = graph.cod_ports + graph.dom_ports
-    positions = _positions(axes, len(ports))
-    if len(set(positions)) != len(positions):
-        raise ValueError("sum_axes requires distinct axis positions")
-    shared = set(graph.cod_ports).intersection(graph.dom_ports, (ports[i] for i in positions))
-    cut = len(graph.cod_ports)
-    return replace(
-        graph,
-        cod_ports=tuple(
-            w for i, w in enumerate(graph.cod_ports) if i not in positions and w not in shared
-        ),
-        dom_ports=tuple(
-            w for i, w in enumerate(graph.dom_ports, cut) if i not in positions and w not in shared
-        ),
-    )
+
+def mean(operand, axis=None) -> OpenHypergraph:
+    """Average over the specified free axes, or over all axes by default."""
+    return _graph(operand).mean(axis)
 
 
 def _labels(term, *, rank=None, batch=()):
@@ -94,7 +100,7 @@ def _cut(output, batch, out_axes, in_axes):
             items = tuple(axes)
         except TypeError:
             items = (axes,)
-        return _positions(
+        return axis_positions(
             (output.index(a) if isinstance(a, str) else a for a in items), len(output)
         )
 
@@ -170,7 +176,7 @@ def _unify_types(factors, wires, joins):
     return typed, wires
 
 
-def einsum(subscripts, *operands, out_axes=None, in_axes=None):
+def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> OpenHypergraph:
     """Build a canonical contraction, splicing graph operands at their open ports.
 
     Explicit outputs may separate rows and columns with `|` (e.g. `ia,jb->ij|ab`).
@@ -189,7 +195,10 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None):
     factors, wires, occurrences = [], [], defaultdict(list)
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
-        g = _graph(operand)
+        if isinstance(operand, Kronecker) and len(term.replace("...", "")) > 2:
+            g = reduce(OpenHypergraph.tensor, map(_graph, operand.factors))
+        else:
+            g = _graph(operand)
         ports = g.cod_ports + g.dom_ports
         labels = _labels(term, rank=len(ports))
         offset = len(wires)

@@ -442,6 +442,7 @@ def _bound_cases(large, small):
         large,
         (
             op.Dense(m),
+            stx.einsum("ij->ij", m),
             d,
             tiled._PeriodicSpectrum(x),
             op.Triangular(m),

@@ -51,13 +51,16 @@ class Factor(Structured):
 
     def __post_init__(self):
         axes = self.signature.axes
-        if tuple(self.value.shape) != tuple(a.size for a in axes) or len(self.ports) != len(axes):
+        if isinstance(self.value, Operator):
+            if self.value.shape != (self.signature.cod.size, self.signature.dom.size):
+                raise ValueError("operator generator shape disagrees with its matrix cut")
+        elif tuple(self.value.shape) != tuple(a.size for a in axes):
+            raise ValueError("generator shape and ports must agree with its signature")
+        if len(self.ports) != len(axes):
             raise ValueError("generator shape and ports must agree with its signature")
         object.__setattr__(self, "ports", tuple(self.ports))
         props = {getattr(p, "name", p) for p in self.properties}
         if isinstance(self.value, Operator):
-            if len(self.signature.cod) != 1 or len(self.signature.dom) != 1:
-                raise ValueError("an operator generator needs one input and one output axis")
             props.update(p.name for p in implied(self.value.properties))
             if isinstance(self.value, Identity):
                 props.add("identity")
@@ -120,4 +123,5 @@ class Factor(Structured):
             n = x.shape[1]
             indices = kernels.arange(source, n=n)
             x = x.matvec(kernels.one_hot(indices, n=n, dtype=x.dtype or "real"))
+            x = x.reshape(self.signature.cod.shape + self.signature.dom.shape)
         return x.conj() if self.conjugated else x

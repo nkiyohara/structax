@@ -3,20 +3,41 @@
 from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, replace
+from math import prod
+from numbers import Number
 from operator import index
 from typing import ClassVar
 
-from ..fields import Structured, static
-from ..operators import Operator
+import numpy as np
+
+from ..backends import backend_of, canonical_dtype
+from ..fields import array_leaves, static
+from ..operators import Component, Operator
+from ..operators.base import tensor_view
+from ..operators.helpers import promote_dtypes, weight_dtype
 from .canonical import canonicalize
+from .evaluate import evaluate_dense
 from .generators import Factor, Spider
 from .norms import norm_bound
 from .space import Axis, Signature, Space
 from .topology import connectivity
 
 
+def axis_positions(axes, rank):
+    if axes is None:
+        return tuple(range(rank))
+    try:
+        items = (index(axes),)
+    except TypeError:
+        items = axes
+    try:
+        return tuple(range(rank)[index(i)] for i in items)
+    except (TypeError, IndexError) as e:
+        raise ValueError(f"expected axis positions within rank {rank}, got {axes!r}") from e
+
+
 @dataclass(frozen=True, eq=False)
-class OpenHypergraph(Structured):
+class OpenHypergraph(Operator):
     """A canonical contraction with ordered boundary ports and storage-backed generators."""
 
     _preserve_sharing: ClassVar[bool] = True
@@ -25,17 +46,19 @@ class OpenHypergraph(Structured):
     wires: tuple[Spider, ...]
     cod_ports: tuple[int, ...] = static()
     dom_ports: tuple[int, ...] = static()
-    scalar: int = static(default=1)
+    scalar: Number = static(default=1)
     joins: InitVar[tuple[tuple[int, int], ...]] = ()
 
     def __post_init__(self, joins):
+        if not isinstance(self.scalar, Number):
+            raise TypeError("a static graph coefficient must be a number")
         blocks = canonicalize(
             tuple(self.factors),
             tuple(self.wires),
             tuple(self.cod_ports),
             tuple(self.dom_ports),
             tuple(joins),
-            index(self.scalar),
+            self.scalar,
         )
         for name, value in zip(
             ("factors", "wires", "cod_ports", "dom_ports", "scalar"), blocks, strict=True
@@ -88,7 +111,46 @@ class OpenHypergraph(Structured):
             tuple(zip(self.dom_ports, rows, strict=True)),
         )
 
-    __matmul__ = compose
+    def __matmul__(self, other):
+        if isinstance(other, OpenHypergraph):
+            return self.compose(other)
+        return super().__matmul__(other)
+
+    @property
+    def shape(self):
+        """Matrix dimensions with each side of the cut flattened in C order."""
+        return self.cod.size, self.dom.size
+
+    @property
+    def dtype(self):
+        return promote_dtypes(
+            *(
+                f.value.dtype if isinstance(f.value, Operator) else canonical_dtype(f.value)
+                for f in self.factors
+            ),
+            *(canonical_dtype(w.weight) for w in self.wires if w.weight is not None),
+            weight_dtype(self.scalar),
+        )
+
+    def __mul__(self, scalar):
+        if isinstance(scalar, Operator):
+            if not self.signature.axes:
+                return self.tensor(tensor_view(scalar))
+            if isinstance(scalar, OpenHypergraph) and not scalar.signature.axes:
+                return self.tensor(scalar)
+            return NotImplemented
+        if type(scalar) in (int, float, complex):
+            return replace(self, scalar=self.scalar * scalar, properties=frozenset())
+        if getattr(scalar, "shape", None) == () and hasattr(scalar, "dtype"):
+            return self.tensor(OpenHypergraph.atom(scalar))
+        return super().__mul__(scalar)
+
+    def matvec(self, x):
+        columns = Space(tuple(Axis(n) for n in x.shape[1:]))
+        rhs = OpenHypergraph.atom(
+            x.reshape((*self.dom.shape, *columns.shape)), Signature(columns, self.dom)
+        )
+        return evaluate_dense(self.compose(rhs)).reshape((self.cod.size, *columns.shape))
 
     def _union(self, other):
         offset = len(self.wires)
@@ -111,11 +173,26 @@ class OpenHypergraph(Structured):
         (self.cod * self.dom).split_cut(rows, cols)
         ports = self.cod_ports + self.dom_ports
         return replace(
-            self, cod_ports=tuple(ports[i] for i in rows), dom_ports=tuple(ports[i] for i in cols)
+            self,
+            cod_ports=tuple(ports[i] for i in rows),
+            dom_ports=tuple(ports[i] for i in cols),
+            properties=frozenset(),
         )
 
-    def transpose(self):
-        return replace(self, cod_ports=self.dom_ports, dom_ports=self.cod_ports)
+    def transpose(self, axes=None):
+        if axes is None:
+            return replace(self, cod_ports=self.dom_ports, dom_ports=self.cod_ports)
+        axes = axis_positions(axes, len(self.signature.axes))
+        cut = len(self.cod_ports)
+        return self.repartition(axes[:cut], axes[cut:])
+
+    @property
+    def imag(self):
+        # Retain the tensor cut even when every entry is real.
+        return Component(self, True)
+
+    def _transform(self, adjoint):
+        return self.H if adjoint else self.T
 
     def adjoint(self):
         return OpenHypergraph(
@@ -123,11 +200,52 @@ class OpenHypergraph(Structured):
             tuple(w.conj() for w in self.wires),
             self.dom_ports,
             self.cod_ports,
-            self.scalar,
+            self.scalar.conjugate(),
         )
 
     T = property(transpose)
     H = property(adjoint)
+
+    def _reduction(self, axis):
+        ports = self.cod_ports + self.dom_ports
+        positions = axis_positions(axis, len(ports))
+        if len(set(positions)) != len(positions):
+            raise ValueError("reduction requires distinct axis positions")
+        selected = {ports[i] for i in positions}
+        shared = selected.intersection(self.cod_ports, self.dom_ports) if len(ports) > 2 else set()
+        rows, cols = (
+            tuple(w for i, w in enumerate(side, start) if i not in positions and w not in shared)
+            for side, start in ((self.cod_ports, 0), (self.dom_ports, len(self.cod_ports)))
+        )
+        if not self.dom_ports and len(rows) == 2 and positions:
+            rows, cols = rows[:1], rows[1:]
+        size = prod(self.wires[ports[i]].axis.size for i in positions)
+        return replace(self, cod_ports=rows, dom_ports=cols, properties=frozenset()), size
+
+    def sum(self, axis=None):
+        operand = self
+        if getattr(self.dtype, "kind", None) in ("i", "u", "b"):
+            backend = backend_of(*array_leaves(self))
+            dtype = np.dtype(
+                "uint64" if self.dtype.kind == "u" and backend.name != "torch" else "int64"
+            )
+            if backend.name == "jax":
+                dtype = canonical_dtype(np.empty((), dtype=dtype))
+            if dtype != self.dtype:
+                operand = self.astype(dtype)
+        return operand._reduction(axis)[0]
+
+    def mean(self, axis=None):
+        operand = self
+        if getattr(self.dtype, "kind", None) in ("i", "u", "b"):
+            dtype = (
+                "float64"
+                if backend_of(*array_leaves(self)).name == "numpy" or self.dtype.itemsize >= 8
+                else "float32"
+            )
+            operand = self.astype(dtype)
+        graph, size = operand._reduction(axis)
+        return graph * (1 / size if size else float("nan"))
 
     def axis_sum(self, axis):
         """Sum out a free index at its position in the codomain-first boundary."""

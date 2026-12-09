@@ -171,7 +171,37 @@ class _Search:
 
     def factored(self, node, f, args, s, sigs, choose):
         m, n = s.cod.size, s.dom.size
-        if f in ("cholesky", "lu", "qr", "schur", "eigh"):
+        if f == "sample_update":
+            if not args[0].diagonal or len(args) != 4:
+                return
+            u, v = (_materialize(args[j], sigs[j], self.limits) for j in (1, 2))
+            if u is None or v is None:
+                return
+            rank = sigs[1].dom.size
+            thin = m * rank
+            yield choose(
+                f,
+                _dense(m, n),
+                u
+                + v
+                + _step(
+                    5 * thin * rank + 3 * thin * n,
+                    4 * thin + rank * rank + m * n,
+                    4 * thin,
+                    form=max(thin, rank * rank),
+                ),
+            )
+        elif f == "scale":
+            yield choose(f, _Value(args[1].apply + _step(m, m, m)))
+        elif f == "reshape":
+            yield choose(f, args[0])
+        elif f in ("real", "imag"):
+            prep = _materialize(args[0], sigs[0], self.limits)
+            if prep is not None:
+                yield choose(f, _dense(m, n), prep + _step(m * n, m * n, m * n, form=m * n))
+        elif f == "quadratic":
+            yield choose(f, _dense(m, n), _step(sigs[0].cod.size * n, n, sigs[0].cod.size * n))
+        elif f in ("cholesky", "lu", "qr", "schur", "eigh"):
             prep = _materialize(args[0], s, self.limits)
             if prep is None:
                 return
@@ -343,7 +373,7 @@ class _Search:
             return
         if k == "contract":
             yield choose(k, result, prep)
-        elif k in ("trace", "diagonal"):
+        elif k in ("trace", "diagonal", "offset_diagonal"):
             yield choose(k, result, prep + _step(n, s.cod.size, n))
         elif k in ("logdet", "slogdet", "eigvals", "sample"):
             yield choose(k, result, prep + _step(n**3, n * n, n * n, form=n * n))
@@ -390,7 +420,14 @@ def extract(egraph, roots, limits=Limits(), target=None):
         (max(egraph[i].signature.cod.size, egraph[i].signature.dom.size) for i in operators),
         default=0,
     )
-    form = limits.form if limits.form is not None else max([dimension, *stored])
+    # A contract root explicitly requests every output entry. The implicit
+    # formation allowance includes this output; an explicit limit still wins.
+    requested = [
+        egraph[i].signature.cod.size * egraph[i].signature.dom.size
+        for i in roots
+        if any(isinstance(n, QueryNode) and n.kind == "contract" for n in egraph[i].nodes)
+    ]
+    form = limits.form if limits.form is not None else max([dimension, *stored, *requested])
     search = _Search(egraph, limits, target, form)
     best = None
     visited = 0

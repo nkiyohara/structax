@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property, reduce
 from math import prod
 from operator import mul
@@ -302,6 +302,8 @@ def _atom(node, bindings, like):
     sig, kind, key = node.signature, node.kind, node.key
     n = sig.dom.size
     xp = array_namespace(like)
+    if kind == "key":
+        return bindings[key]
     if kind == "axis_order":
         return key
     if kind == "scalar":
@@ -695,6 +697,46 @@ def _factored(node, parts, strategy, like):
     if form == "kron_parts" and not parts:
         return _diag(sig, k.ones((1,), like=like, dtype=canonical_dtype(like)))
     a = parts[0]
+    if form == "sample_update":
+        # In whitened coordinates the covariance differs from identity only
+        # on range(U). Factor its restriction there and check the complement.
+        base, left, right, key = parts
+        key = key.tensor if isinstance(key, _Map) else key
+        d = k.sqrt(k.real(base.diagonal))
+        q, r = k.qr(left.matrix / d[:, None])
+        update = r @ (right.matrix / d[None, :])
+        small = update @ q
+        tol = checks.tolerance(len(d), d.dtype)
+        symmetric = _magnitude(update - small @ _h(q)) <= tol * (1 + _magnitude(update))
+        chol = _factor(
+            "cholesky", _dense(Signature(left.sig.dom, left.sig.dom), _eye(small) + small)
+        )
+        z = k.normal(
+            key,
+            shape=(len(d), *sig.dom.shape),
+            dtype=working_dtype(
+                canonical_dtype(left.like), canonical_dtype(right.like), canonical_dtype(d)
+            ),
+        ).reshape((len(d), sig.dom.size))
+        thin = _h(q) @ z
+        draw = _dense(sig, d[:, None] * (z + q @ (chol.cholesky @ thin - thin)))
+        draw.status = k.maximum(chol.status, _status(symmetric, Status.VIOLATED))
+        return draw
+    if form == "scale":
+        scale, op = a.tensor, parts[1]
+        return _Map(sig, op.like, lambda x: scale * op.action(x))
+    if form == "reshape":
+        return replace(a, sig=sig)
+    if form in ("real", "imag"):
+        component = k.real if form == "real" else k.imag
+        return _dense(sig, component(a.matrix))
+    if form == "quadratic":
+        rhs, image = parts
+        v = _dense(sig, k.sum(rhs.matrix.conj() * image.matrix, axis=0))
+        v.per_column = True
+        v.error = image.error
+        v.iterations = image.iterations
+        return v
     if form in ("lu", "qr", "cholesky", "schur", "eigh"):
         v = _factor(form, a)
         v.norm_bound = a.norm_bound
@@ -865,6 +907,9 @@ def _query(node, parts, strategy, check):
             _verify(v, forward(x), b, bound)
             v.equation = (op if kind == "solve" else _Map(op.sig, op.like, forward), rhs)
         return v
+    if kind == "offset_diagonal":
+        d = array_namespace(op.like).diagonal(op.matrix, offset=node.parameter)
+        return _dense(Signature(cod=Space((Axis(d.shape[0]),))), d)
     if kind == "contract":
         return _dense(sig, op.matrix)
     if kind in ("trace", "diagonal", "eigvals"):
@@ -891,15 +936,18 @@ def _query(node, parts, strategy, check):
     if kind == "sample":
         a = _factor("cholesky", op)
         if len(parts) == 2:
-            key = parts[1].tensor
+            key = parts[1].tensor if isinstance(parts[1], _Map) else parts[1]
         elif backend_of(op.like).name == "jax":
             from jax.random import key as make_key
 
             key = make_key(0)
         else:
             key = k.zeros((), like=op.like, dtype=np.int32)
-        z = k.normal(key, shape=(sig.cod.size,), dtype=working_dtype(canonical_dtype(op.like)))
-        v = _dense(Signature(cod=sig.cod), k.matmul(a.cholesky, z))
+        columns = Space((Axis(node.parameter),)) if node.parameter is not None else Space()
+        z = k.normal(
+            key, shape=(sig.cod.size, *columns.shape), dtype=working_dtype(canonical_dtype(op.like))
+        )
+        v = _dense(Signature(columns, sig.cod), k.matmul(a.cholesky, z))
         v.status = a.status
         return v
     raise ValueError(f"Unknown query {kind!r}")

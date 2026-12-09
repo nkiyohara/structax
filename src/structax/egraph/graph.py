@@ -44,7 +44,7 @@ class _Ports:
 class HypergraphNode:
     """A contraction of child maps. Incidences use each child's stored axis order.
 
-    topology_key contains (integer scalar, ordered factor ports, conjugation bits).
+    topology_key contains (scalar coefficient, ordered factor ports, conjugation bits).
     Weighted wires carry (storage key, conjugation bit), or None.
     """
 
@@ -157,6 +157,7 @@ class QueryNode:
     kind: str
     operands: tuple[int, ...]
     method: str | None = None
+    parameter: int | None = None
 
 
 ENode = (
@@ -194,6 +195,22 @@ def _check_factorization(node, sigs):
     """Check matrix cuts for forms whose parts are themselves linear maps."""
     s = node.signature
     match node.form:
+        case "reshape":
+            valid = len(sigs) == 1 and (sigs[0].cod.size, sigs[0].dom.size) == (
+                s.cod.size,
+                s.dom.size,
+            )
+        case "scale":
+            valid = sigs == [Signature(), s]
+        case "real" | "imag":
+            valid = sigs == [s]
+        case "quadratic":
+            valid = len(sigs) == 2 and sigs[0] == sigs[1] and s == Signature(dom=sigs[0].dom)
+        case "sample_update":
+            valid = len(sigs) in (3, 4) and (
+                sigs[0].dom == sigs[0].cod == s.cod == sigs[1].cod == sigs[2].dom
+                and sigs[1].dom == sigs[2].cod
+            )
         case "lu" | "cholesky" | "qr" | "eigh" | "schur":
             valid = sigs == [s] and (node.form == "qr" or s.dom == s.cod)
         case "basis" | "fft_diag":
@@ -261,7 +278,8 @@ class EGraph:
     Call rebuild after a batch of unions. Saturation and extraction rebuild on entry.
     """
 
-    def __init__(self):
+    def __init__(self, *, storage_key=id):
+        self.storage_key = storage_key
         self.classes: dict[int, EClass] = {}
         self._parent: list[int] = []
         self._intern: dict[ENode, int] = {}
@@ -392,7 +410,14 @@ class EGraph:
                 if k == "sample":
                     if len(sigs) > 2 or op.dom != op.cod:
                         raise ValueError("sample requires a square covariance and an optional key")
-                    return Signature(cod=op.cod)
+                    return Signature(
+                        Space((Axis(node.parameter),)) if node.parameter is not None else Space(),
+                        op.cod,
+                    )
+                if k == "offset_diagonal":
+                    offset = node.parameter
+                    length = min(op.cod.size - max(0, -offset), op.dom.size - max(0, offset))
+                    return Signature(cod=Space((Axis(max(length, 0)),)))
                 if op.dom != op.cod:
                     raise ValueError(f"{k} requires an endomorphism")
                 if k in ("trace", "logdet"):
@@ -554,7 +579,7 @@ class EGraph:
         return ClassFacts()
 
     def bind(self, value):
-        key = id(value)
+        key = self.storage_key(value)
         self.storage[key] = value
         return key
 
@@ -621,7 +646,7 @@ def _product_facts(facts):
     )
 
 
-def _leaf(graph, f):
+def add_leaf(graph, f):
     value = f.value
     kind = f.color[0][1].lower() if f.color[0][0] else "dense"
     attrs = dict.fromkeys(f.properties, True)
@@ -648,10 +673,10 @@ def _network_node(h, ids, weight_key):
     )
 
 
-def add_hypergraph(graph: EGraph, h: OpenHypergraph):
+def add_hypergraph(graph: EGraph, h: OpenHypergraph, *, lift=add_leaf):
     """Bind storage by identity. Equal shapes or colors never equate unrelated arrays."""
     return add_network(
-        graph, _network_node(h, tuple(_leaf(graph, f) for f in h.factors), graph.bind)
+        graph, _network_node(h, tuple(lift(graph, f) for f in h.factors), graph.bind)
     )
 
 

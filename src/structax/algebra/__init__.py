@@ -2,7 +2,7 @@
 
 from ..backends import register_kinds
 from .diff import hvp_hypergraph, jvp_hypergraph, punch_hole, vjp_hypergraph, wire_vjp
-from .einsum import as_operator, einsum, sum_axes
+from .einsum import as_operator, einsum, mean, sum
 from .evaluate import evaluate_dense
 from .generators import Factor, Spider
 from .hypergraph import OpenHypergraph, diag, spider
@@ -48,7 +48,8 @@ __all__ = [
     "punch_hole",
     "rowwise_kron",
     "spider",
-    "sum_axes",
+    "mean",
+    "sum",
     "tensor",
     "trace",
     "vjp_hypergraph",

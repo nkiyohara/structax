@@ -20,7 +20,7 @@ import numpy as np
 from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
 from .fields import Structured, array_leaves, key_field, static
 from .methods import CG, Approx, HagerHigham, Method
-from .operators import Component, Leaf, Operator, Sum, identity, inv
+from .operators import Component, Inverse, Leaf, Operator, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
 from .properties import Property, assume, hermitian, positive_definite
 
@@ -87,9 +87,8 @@ class Apply(Query):
     vector: Array
 
     def result(self, properties: frozenset[Property]):
-        return (self.operator.shape[0], *self.vector.shape[1:]), action_dtype(
-            self.operator, self.vector
-        )
+        rows, columns = action_shape(self.operator, self.vector)
+        return (*rows, *columns), action_dtype(self.operator, self.vector)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -501,12 +500,28 @@ def _require_array(b):
         raise TypeError(f"expected an array vector or matrix, got {type(b).__name__}")
 
 
+def action_shape(a, b):
+    """Output coordinates and trailing RHS axes for a matrix or a typed map."""
+    operator = a.operand if isinstance(a, Inverse) else a
+    sig = getattr(operator, "signature", None)
+    if sig is not None and isinstance(a, Inverse):
+        sig = sig.T
+    rhs = getattr(b, "signature", None)
+    shape = tuple(ax.size for ax in rhs.axes) if rhs is not None else b.shape
+    if sig is not None and len(sig.dom) > 1 and shape[: len(sig.dom)] == sig.dom.shape:
+        columns = shape[len(sig.dom) :]
+        if len(columns) <= 1:
+            return sig.cod.shape, columns
+    if len(shape) not in (1, 2) or int(shape[0]) != int(a.shape[1]):
+        raise ValueError(f"expected a vector or matrix with {a.shape[1]} rows, got {shape}")
+    return (a.shape[0],), shape[1:]
+
+
 def vector_shape(a, b):
     """Validate an arithmetic vector or matrix with one row per operator column."""
     _require_array(b)
     arithmetic_dtype(b)
-    if len(b.shape) not in (1, 2) or int(b.shape[0]) != int(a.shape[1]):
-        raise ValueError(f"expected a vector or matrix with {a.shape[1]} rows, got {b.shape}")
+    action_shape(a, b)
 
 
 def is_square(a):

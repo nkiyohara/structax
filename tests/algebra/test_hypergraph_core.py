@@ -198,7 +198,7 @@ def test_spider_reduction():
         fusion = diag(d).H @ diag(e)
         assert len(fusion.wires) == 1 and not fusion.factors
         np.testing.assert_allclose(fusion.wires[0].weight, d.conj() * e)
-        assert not fusion.trace().wires
+        assert fusion.trace().factors[0].value is fusion.wires[0].weight
         np.testing.assert_allclose(evaluate_dense(fusion.trace()), d.conj() @ e)
         for left, right in (
             (spider(ax, 2, 1) @ spider(ax, 1, 3), spider(ax, 2, 3)),

@@ -198,7 +198,7 @@ def woodbury(g, i, node):
     if not inverse and not (
         isinstance(node, QueryNode)
         and node.method is None
-        and node.kind in ("solve", "logdet", "slogdet")
+        and node.kind in ("solve", "logdet", "slogdet", "sample")
     ):
         return
     op = node.operand if inverse else node.operands[0]
@@ -219,6 +219,22 @@ def woodbury(g, i, node):
                     # Assign each cut weight once, on the left side.
                     u = subnetwork(g, h, left, h.cod_ports, bond.wires, scalar=h.scalar)
                     v = subnetwork(g, h, r, bond.wires, h.dom_ports, unweight=bond.wires)
+                    if not inverse and node.kind == "sample":
+                        if (
+                            g[d].facts.bandwidth == (0, 0)
+                            and g[d].facts.positive_definite
+                            and a == 1
+                        ):
+                            _equate(
+                                g,
+                                i,
+                                FactoredNode(
+                                    g[i].signature,
+                                    "sample_update",
+                                    (d, _scaled(g, u, b), v, *node.operands[1:]),
+                                ),
+                            )
+                        continue
                     base = _solver(g, _scaled(g, d, a))
                     u = _scaled(g, u, b)
                     x = _factor(g, g[u].signature, "solve_columns", base, u)

@@ -1,0 +1,194 @@
+"""The public tensor API, including mixed operator trees and native transforms."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+
+
+def checked(result, reference, tol=2e-5):
+    assert isinstance(result, stx.Result)
+    np.testing.assert_array_equal(result.status, np.zeros_like(result.status))
+    np.testing.assert_allclose(result.value, reference, atol=tol, rtol=tol)
+
+
+def fixture():
+    rng = np.random.default_rng(51)
+    u, v = (rng.normal(size=(2, 8, 1)).astype("f") * 0.1 for _ in range(2))
+    return u, v, np.linspace(1, 2, 8, dtype="f"), rng.normal(size=8).astype("f")
+
+
+def queries(u, v, d, y):
+    covariance = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
+    return stx.solve(covariance, y), stx.logdet(covariance)
+
+
+def reference(u, v, d, y, xp=np):
+    a = xp.diag(d) + xp.einsum("bir,bjr->ij", u, v)
+    return xp.linalg.solve(a, y), xp.linalg.slogdet(a)[1]
+
+
+def run(u, v, d, y):
+    return stx.compute(queries(u, v, d, y), limits=stx.Limits(form=16))
+
+
+def test_shared_plan_and_rebinding():
+    args = fixture()
+    with stx.use_backend("numpy"):
+        q = queries(*args)
+        plan = stx.plan(q, limits=stx.Limits(form=16))
+        assert isinstance(plan, stx.Plan)
+        assert "woodbury" in plan.explain() and "lu(" in plan.explain()
+        assert "[shared]" in stx.explain(q, limits=stx.Limits(form=16))
+        assert plan.cost() == stx.cost(q, limits=stx.Limits(form=16))
+        for c in (1, 2):
+            data = (args[0] * c, *args[1:])
+            for r, expected in zip(plan(queries(*data)), reference(*data), strict=True):
+                checked(r, expected)
+        checked_result = plan(q)[0]
+        assert checked_result.diagnostics.backward_error < 1e-5
+        unchecked = stx.compute(q, check=False, limits=stx.Limits(form=16))
+        assert np.isnan(unchecked[0].diagnostics.backward_error)
+        iterative = stx.compute(q[0], limits=stx.Limits(form=0))
+        checked(iterative, reference(*args)[0])
+        assert iterative.diagnostics.iterations > 0
+
+
+def test_jax_jit_vmap_grad():
+    u, v, d, y = map(jnp.asarray, fixture())
+
+    def loss(t):
+        answers = run(t, v, d, y)
+        return answers[1].value, answers
+
+    evaluate = jax.jit(jax.vmap(jax.value_and_grad(loss, has_aux=True)))
+    (_, (x, ld)), grad = evaluate(jnp.stack((u, 2 * u)))
+    for i, t in enumerate((np.asarray(u), 2 * np.asarray(u))):
+        solution, log = reference(t, v, d, y)
+        np.testing.assert_allclose(x.value[i], solution, rtol=2e-5)
+        np.testing.assert_allclose(ld.value[i], log, rtol=2e-5)
+        a = np.diag(d) + np.einsum("bir,bjr->ij", t, v)
+        derivative = np.linalg.inv(a).T
+        np.testing.assert_allclose(grad[i], np.einsum("ij,bjr->bir", derivative, v), atol=2e-6)
+    assert np.all(x.status == 0) and np.all(ld.status == 0)
+
+
+def test_torch_vmap():
+    torch = pytest.importorskip("torch")
+    args = fixture()
+    with stx.use_backend("torch"):
+        u, v, d, y = map(torch.from_numpy, args)
+        x, ld = torch.vmap(run, in_dims=(0, None, None, None))(torch.stack((u, 2 * u)), v, d, y)
+        refs = [reference(t * args[0], *args[1:]) for t in (1, 2)]
+        checked(x, np.stack([r[0] for r in refs]))
+        checked(ld, np.stack([r[1] for r in refs]))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_reductions_and_views(dtype):
+    with stx.use_backend("numpy"):
+        for rank in (1, 2, 3, 4):
+            a = np.arange(3**rank, dtype=dtype).reshape((3,) * rank)
+            t = stx.einsum("abcd"[:rank] + "->" + "abcd"[:rank], a)
+            for axis in (None, -1, (0, -1) if rank > 1 else ()):
+                for fn, method, ref in [(stx.sum, t.sum, a.sum), (stx.mean, t.mean, a.mean)]:
+                    first, second = stx.compute((fn(a, axis=axis), method(axis=axis)))
+                    checked(first, ref(axis=axis))
+                    checked(second, ref(axis=axis))
+                    assert first.value.dtype == second.value.dtype == dtype
+            axes = tuple(reversed(range(rank)))
+            checked(stx.compute(t.transpose(axes)), a.transpose(axes))
+        integers = np.array([100, 100, 100], dtype=np.int8)
+        checked(stx.compute(stx.sum(integers)), np.sum(integers))
+        checked(stx.compute(stx.mean(integers)), np.mean(integers))
+        a = np.stack((2 * np.eye(3), 3 * np.eye(3))).astype(dtype)
+        op = stx.as_operator(stx.mean(a, axis=0), out_axes=(0,), in_axes=(-1,))
+        k = op + stx.diag(np.ones(3, dtype=dtype))
+        x, ld = stx.compute((stx.solve(k, np.ones(3, dtype=dtype)), stx.logdet(k)))
+        checked(x, np.ones(3) / 3.5)
+        checked(ld, 3 * np.log(3.5))
+        dense = stx.dense(a[0])
+        checked(stx.compute(dense.mean(axis=1)), a[0].mean(axis=1))
+        checked(stx.compute(dense.sum()), a[0].sum())
+        checked(stx.compute(dense.transpose((1, 0))), a[0].T)
+    with jax.enable_x64():
+        z = jnp.arange(9, dtype=dtype).reshape((3, 3))
+        result = jax.jit(lambda a: stx.compute(stx.mean(a, axis=-1)))(z)
+        checked(result, jnp.mean(z, axis=-1))
+        assert result.value.dtype == dtype
+
+
+def test_tucker_inverse_and_kron_solve():
+    rng = np.random.default_rng(12)
+    a = np.array([[2.0, 0.3], [0.3, 1.0]])
+    b = np.diag([4.0, 2.0, 3.0])
+    u, v = rng.normal(size=(2, 2)), rng.normal(size=(3, 2))
+    core = rng.normal(size=(2, 2, 2))
+    with stx.use_backend("numpy"):
+        k1, k2 = stx.dense(a), stx.dense(b)
+        t = stx.einsum("abc,ia,jb->ijc", core, u, v)
+        inverse = stx.inv(stx.kron(k1, k2))
+        z = stx.einsum("ijab,abc->ijc", inverse, t)
+        tensor = np.einsum("abc,ia,jb->ijc", core, u, v)
+        k = np.kron(a, b)
+        checked(stx.compute(z), np.linalg.solve(k, tensor.reshape(6, 2)).reshape(2, 3, 2))
+        op = stx.einsum("ia,jb->ij|ab", k1, k2)
+        for y in (tensor.ravel()[:6], tensor[:, :, 0]):
+            x, ld = stx.compute((stx.solve(op, y), stx.logdet(op)))
+            checked(x, np.linalg.solve(k, y.ravel()).reshape(y.shape))
+            checked(ld, np.linalg.slogdet(k)[1])
+
+
+def test_trace_diagonal_and_operator_arithmetic():
+    with stx.use_backend("numpy"):
+        a = np.array([[2.0, 0.2], [0.2, 3.0]])
+        y = np.array([1.0, 2.0])
+        t = stx.einsum("ij->ij", a)
+        tr = stx.einsum("ii->", t)
+        d = stx.einsum("ii->i", t)
+        qs = (
+            stx.trace(t),
+            stx.diagonal(t),
+            stx.apply(stx.diag(d), y),
+            tr * t,
+            stx.inv(t),
+            (t - t.T / 2) @ y,
+            stx.slogdet(t),
+            stx.eigvals(t),
+        )
+        for r, ref in zip(
+            stx.compute(qs),
+            (
+                a.trace(),
+                a.diagonal(),
+                a.diagonal() * y,
+                a.trace() * a,
+                np.linalg.inv(a),
+                a @ y / 2,
+                np.linalg.slogdet(a),
+                np.linalg.eigvalsh(a)[::-1],
+            ),
+            strict=True,
+        ):
+            checked(r, ref)
+
+
+def test_gaussian():
+    u, _, d, y = fixture()
+    with stx.use_backend("numpy"):
+        cov = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, u)
+        prior = stx.Gaussian.from_covariance(cov)
+        a = np.diag(d) + np.einsum("bir,bjr->ij", u, u)
+        checked(prior.mean(), np.zeros_like(y))
+        quad = y @ np.linalg.solve(a, y)
+        checked(
+            prior.log_prob(y), -(quad + np.linalg.slogdet(a)[1] + len(y) * np.log(2 * np.pi)) / 2
+        )
+        h = np.eye(len(y), dtype="f")[:2]
+        post = prior.condition(stx.dense(h), y[:2], noise=stx.identity(2))
+        checked(post.mean(), a @ h.T @ np.linalg.solve(h @ a @ h.T + np.eye(2), y[:2]))
+        draw = prior.sample(73, count=3)
+        assert draw.value.shape == (len(y), 3)
+        checked(draw, prior.sample(73, count=3).value)

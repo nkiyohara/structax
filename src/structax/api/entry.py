@@ -1,14 +1,16 @@
 """Build, plan and execute query trees."""
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from math import prod
 from pathlib import Path
 from typing import Any, Literal, overload
 
+from ..algebra import OpenHypergraph
 from ..answers import Result
 from ..answers import unwrap as unwrap_results
 from ..backends import by_name, storage_backend
-from ..errors import PlanningError
+from ..errors import PlanningError, Unsupported
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
@@ -28,6 +30,7 @@ from ._types import _K, _Q, Results, _QueryRoot, _Tree
 from .calibrate import calibrate_target
 from .plan import Plan, _compile, _named_paths
 from .registry import default_rules
+from .relational import RelationalPlan, contains_contraction, named_sizes, relational_plan
 
 
 def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
@@ -53,7 +56,7 @@ def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) ->
 
 @overload
 def compute(
-    queries: Query,
+    queries: Query | OpenHypergraph,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
@@ -180,6 +183,13 @@ def plan(
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
+    if contains_contraction(queries):
+        if tune or cache is not None:
+            raise Unsupported("Relational plans support static in-memory planning")
+        structure, _ = split(queries)
+        return relational_plan(
+            structure, rules, limits, check, by_name(structure.backend).default_dtype
+        )
     if not isinstance(queries, (Batch, Mapping, tuple, list)):
         require_query(queries)
     structure, arrays = split(queries)
@@ -257,6 +267,12 @@ def explain(
     `derivative` compiles reverse or forward derivative IR without numerical execution.
     """
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
+    if isinstance(planned, RelationalPlan):
+        text = planned.explain(brief=brief, derivative=derivative)
+        if names:
+            labels = named_sizes(queries, names)
+            text += "\n" + ", ".join(f"{name} = {size}" for name, size in labels.items())
+        return text
     if isinstance(queries, Batch):
         paths = _named_paths(planned.assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
@@ -291,6 +307,9 @@ def cost(
     Reverse work uses the same three-times AD estimate as forward directional regions.
     """
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
+    if isinstance(planned, RelationalPlan):
+        result = planned.cost(derivative=derivative)
+        return replace(result, sizes=named_sizes(queries, names)) if names else result
     paths = _named_paths(planned.assembled.graph, split(queries)[1], names) if names else None
     result = planned.cost(paths=paths, derivative=derivative)
     return (

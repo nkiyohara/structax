@@ -1,7 +1,7 @@
 """A contraction bound from generator Frobenius norms and wire degrees."""
 
 from collections import Counter
-from math import sqrt
+from math import frexp, sqrt
 
 from array_api_compat import array_namespace
 
@@ -19,7 +19,11 @@ def norm_bound(graph):
     A free wire without a generator contributes the norm of its copy map.
     """
     columns = []
-    dimension = graph.scalar**2
+    if isinstance(graph.scalar, int):
+        dimension, scale, shift = graph.scalar**2, 1, 0
+    else:
+        scale, shift = frexp(abs(graph.scalar))
+        dimension = 1
     incidence = Counter()
     for f in graph.factors:
         incidence.update(set(f.ports))
@@ -42,7 +46,8 @@ def norm_bound(graph):
             dimension *= w.axis.size
     # Keep dimension products exact, even when they exceed the working dtype.
     exponent = max(0, (dimension.bit_length() - 1) // 2)
-    mantissa = sqrt(dimension / (1 << (2 * exponent)))
+    mantissa = scale * sqrt(dimension / (1 << (2 * exponent)))
+    exponent += shift
     if not columns:
         return kernels.ldexp(kernels.constant(value=mantissa, dtype="real"), exponent)
     if mantissa != 1:

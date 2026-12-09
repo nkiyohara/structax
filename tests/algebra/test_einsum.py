@@ -14,7 +14,9 @@ from structax.algebra import (
     einsum,
     evaluate_dense,
     spider,
-    sum_axes,
+)
+from structax.algebra import (
+    sum as tensor_sum,
 )
 from structax.structures.lti_ssm import lti_ssm
 
@@ -99,8 +101,8 @@ def test_cuts_and_views_share_storage():
     assert mat.cod.shape == (2,) and mat.dom.shape == (4,)
     ref = einsum("abc->ca|b", x)
     for g in (
-        as_operator(x, rows=(2, 0), cols=(1,)),
-        as_operator(tensor, rows=(2, 0), cols=(1,)),
+        as_operator(x, out_axes=(2, 0), in_axes=(1,)),
+        as_operator(tensor, out_axes=(2, 0), in_axes=(1,)),
         einsum("abc->abc", x, out_axes="ca", in_axes="b"),
         einsum("abc", x, out_axes=(2, 0)),
         einsum("abc->cab", x, in_axes=(-1,)),
@@ -108,11 +110,11 @@ def test_cuts_and_views_share_storage():
     ):
         assert g.factors[0].value is x and g.structural_key == ref.structural_key
         np.testing.assert_array_equal(evaluate_dense(g), x.transpose(2, 0, 1))
-    np.testing.assert_array_equal(evaluate_dense(sum_axes(x, (0, -1))), x.sum((0, 2)))
+    np.testing.assert_array_equal(evaluate_dense(tensor_sum(x, (0, -1))), x.sum((0, 2)))
     with stx.use_backend("numpy"):
-        np.testing.assert_array_equal(evaluate_dense(sum_axes(stx.dense(x[0]), 1)), x[0].sum(1))
-        copied = as_operator(stx.diag(x[0, 0]), rows=(0, 1), cols=())
-        np.testing.assert_array_equal(evaluate_dense(sum_axes(copied, 0)), x[0, 0])
+        np.testing.assert_array_equal(evaluate_dense(tensor_sum(stx.dense(x[0]), 1)), x[0].sum(1))
+        copied = as_operator(stx.diag(x[0, 0]), out_axes=(0, 1), in_axes=())
+        np.testing.assert_array_equal(evaluate_dense(tensor_sum(copied, 0)), x[0, 0])
 
 
 def test_batch_sum_has_the_same_compound_bond():
@@ -122,11 +124,11 @@ def test_batch_sum_has_the_same_compound_bond():
     U = OpenHypergraph.atom(u, Signature(cod=Space((b, i, r))))
     V = OpenHypergraph.atom(v, Signature(cod=Space((b, j, r))))
     direct = einsum("bir,bjr->ij", U, V)
-    U, V = (as_operator(g, rows=(0, 1), cols=(2,)).batch_diagonal() for g in (U, V))
+    U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).batch_diagonal() for g in (U, V))
     batched = U @ V.T
     assert batched.cod_ports[0] == batched.dom_ports[0]
     for axes in (0, 2, (0, 2)):
-        summed = sum_axes(batched, axes)
+        summed = tensor_sum(batched, axes)
         assert direct.structural_key == summed.structural_key
     (bond,) = direct.connected_components().bonds
     assert bond.space == Space((b, r)) and len(bond.wires) == 2
@@ -182,7 +184,7 @@ def test_operator_expressions_remain_lazy():
             stx.circulant(d),
             lti_ssm(stx.diag(d[:1]), d[1:2], d[2:], length=3),
         ):
-            g = as_operator(op, rows=(1,), cols=(0,))
+            g = as_operator(op, out_axes=(1,), in_axes=(0,))
             contracted = einsum("ij,j->i", g, d)
             assert any(f.value is op for f in contracted.factors)
         np.testing.assert_allclose(evaluate_dense(einsum("ij,j->i", a + a, d)), 2 * d**2)
@@ -242,8 +244,8 @@ def test_invalid_equations(eq, shapes, kwargs, error):
 def test_invalid_axis_positions():
     x = np.empty((2, 3))
     with pytest.raises(ValueError, match="partition"):
-        as_operator(x, rows=(0, 1), cols=(0,))
+        as_operator(x, out_axes=(0, 1), in_axes=(0,))
     with pytest.raises(ValueError, match="distinct"):
-        sum_axes(x, (0, -2))
+        tensor_sum(x, (0, -2))
     with pytest.raises(ValueError, match="rank 2"):
-        sum_axes(x, 2)
+        tensor_sum(x, 2)
