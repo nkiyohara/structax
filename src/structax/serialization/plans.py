@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..errors import Unsupported
 from ..ir.program import Region
@@ -17,9 +18,11 @@ from .operators import (
     _VERSION,
     _array_dtype,
     _atomic_write,
+    _decode_scalar,
     _encode,
     _json,
     _library_version,
+    _restore_tensor_network,
     _type_name,
 )
 
@@ -138,6 +141,7 @@ def save_plan_metadata(plan, path) -> None:
 
 
 _PLAN_VERSION = 1
+_GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
 def _plan_rules(rules):
@@ -323,10 +327,17 @@ class _PlanCodec:
                 "items": [[self.encode(k), self.encode(v)] for k, v in value.items()],
             }
         elif is_dataclass(value) and _type_name(type(value)) in self.symbols:
+            name = _type_name(type(value))
             record = {
-                "record": _type_name(type(value)),
+                "record": name,
                 "fields": {
-                    f.name: self.encode(getattr(value, f.name)) for f in fields(value) if f.init
+                    f.name: (
+                        None
+                        if name == _GOAL_GRAPH and f.name == "operator_egraph"
+                        else self.encode(getattr(value, f.name))
+                    )
+                    for f in fields(value)
+                    if f.init
                 },
             }
         else:
@@ -355,9 +366,7 @@ class _PlanCodec:
         if tag == "fraction":
             return Fraction(*data)
         if tag == "scalar":
-            return np.frombuffer(bytes.fromhex(data[1]), dtype=_array_dtype(data[0])).reshape(())[
-                ()
-            ]
+            return _decode_scalar(data)
         if tag == "ellipsis" and data is True:
             return Ellipsis
         if tag == "enum":
@@ -388,9 +397,20 @@ class _PlanCodec:
             kind = self.symbols[record["record"]]
             if not isinstance(kind, type) or not is_dataclass(kind):
                 raise ValueError("Invalid plan record")
-            if set(record["fields"]) != {f.name for f in fields(kind) if f.init}:
+            name = _type_name(kind)
+            parts = record["fields"]
+            names = {f.name for f in fields(kind) if f.init}
+            if not isinstance(parts, dict) or parts.keys() != names:
                 raise ValueError("Invalid plan record fields")
-            result = kind(**{k: self.decode(v) for k, v in record["fields"].items()})
+            if name == _GOAL_GRAPH and parts.get("operator_egraph") is not None:
+                raise ValueError("Invalid plan operator e-graph")
+            decoded = {k: self.decode(v) for k, v in parts.items()}
+            if kind is TensorNetwork:
+                result = _restore_tensor_network(
+                    decoded, self.symbols["structax.algebra.nodes._Coefficient"]
+                )
+            else:
+                result = kind(**decoded)
         else:
             raise ValueError("Invalid plan object")
         self.decoded[data] = result
@@ -402,19 +422,18 @@ def save_plan(plan, path):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
-    compiled instructions, selected candidates and derivative metadata; loading
-    neither explores candidates nor repeats planner search.
+    compiled instructions, selected candidates, rewrite proofs and derivative
+    metadata. The live operator e-graph is transient search state. Loading
+    restores the recorded program and policy without running planner search.
     """
-    from ..api.network_plan import is_network_plan
     from ..api.plans import Plan
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
+    assembled = getattr(plan, "_assembled", None)
     root = codec.encode(
-        plan
-        if is_network_plan(plan)
-        else (plan.structure, plan._assembled, plan.limits, plan.tuning)
+        (plan.structure, assembled, plan.limits, plan.tuning) if assembled is not None else plan
     )
     payload = {"root": root, "objects": codec.objects}
     document = {
@@ -431,8 +450,7 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
-    from ..api.network_plan import is_network_plan
-    from ..api.plans import restore_rule_plan
+    from ..api.plans import Plan, restore_rule_plan
     from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
@@ -455,7 +473,8 @@ def load_plan(path, *, rules=None):
         codec = _PlanCodec(rules)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
-        if is_network_plan(root):
+        if isinstance(root, Plan):
+            # Legacy composite plans were saved as a single record.
             if (
                 not isinstance(root._program, Program)
                 or not isinstance(root.structure, InputLayout)
@@ -475,7 +494,12 @@ def load_plan(path, *, rules=None):
         if len(root) == 3:
             root = (*root, None)
         structure, assembled, limits, tuning = root
-        if not isinstance(structure, InputLayout) or not isinstance(assembled, Assembled):
+        if (
+            not isinstance(structure, InputLayout)
+            or not isinstance(assembled, Assembled)
+            or not isinstance(assembled.program, Program)
+            or assembled.graph.rules is not rules
+        ):
             raise ValueError("Invalid executable plan")
         if structure != assembled.graph.structure or structure.backend != document["backend"]:
             raise ValueError("Inconsistent plan structure/backend")

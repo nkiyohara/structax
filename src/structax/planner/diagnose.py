@@ -3,9 +3,10 @@
 from collections import deque
 from dataclasses import dataclass, fields, replace
 from inspect import signature
-from math import ceil
+from math import ceil, prod
 
 from .. import backends, properties
+from ..algebra import TensorNetwork, TensorNode
 from ..errors import PlanningError, Unsupported
 from ..fields import map_nodes
 from ..ir import Builder, Value
@@ -23,9 +24,9 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import assume
-from ..queries import Apply, LogDet, Query
+from ..queries import Apply, Contract, LogDet, Query
 from . import report
-from .goals import Answer, Form, operand
+from .goals import Answer, Form, Refusal, operand
 from .search import search
 from .structure import bind_inputs, separate_inputs
 from .trials import failed_trial
@@ -107,11 +108,16 @@ def _causes(graph, root, *, delegated=False):
 def _settings(limits, **changes):
     limits = replace(limits, **changes)
     text = ", ".join(
-        f"{f.name}={getattr(limits, f.name)}"
+        f"{f.name}={getattr(limits, f.name)!r}"
         for f in fields(limits)
         if getattr(limits, f.name) != f.default
     )
     return f"limits=stx.Limits({text})", limits
+
+
+def _dense_limit(graph):
+    dimension = max(int(n) for goal, _ in graph.roots for n in goal.operator.structure.tree.shape)
+    return graph.limits.dense_entry_limit(graph.inputs, dimension=dimension)
 
 
 def _public_property(prop):
@@ -255,7 +261,9 @@ def _remedies(graph, index, paths, operators, question):
             groups.setdefault(_at_paths(refusal.missing, paths), []).append(refusal)
     for group, repaired in groups.items():
         if not group or any(
-            properties.shape_conflict(operators[path].shape, ps) for path, ps in group
+            not isinstance(part := operators[path], Operator)
+            or properties.shape_conflict(part.shape, ps)
+            for path, ps in group
         ):
             continue
         if try_plan(graph.limits, group) is None:
@@ -271,10 +279,20 @@ def _remedies(graph, index, paths, operators, question):
             and try_plan(graph.limits, method=CG(), positive_weights=True) is None
         ):
             yield f"{guidance} and use method=stx.CG()", ()
-    for entries in sorted({r.entries for r in failures if r.entries is not None}):
+    formations = [r for r in failures if r.entries is not None]
+    # A contraction can reject all paths before any form producer reports a size.
+    # Probe its output size under the other limits before offering that setting.
+    limit = _dense_limit(graph)
+    for goal, candidates in graph.candidates.items():
+        if not candidates and isinstance(goal, Answer) and goal.query is Contract:
+            tensor = goal.operator.structure.tree
+            if isinstance(tensor, TensorNetwork) and (entries := prod(tensor.tensor_shape)) > limit:
+                reason = f"the tensor has {entries} entries; the formation limit is {limit}"
+                formations.append(Refusal(goal, None, reason, entries=entries))
+    for entries in sorted({r.entries for r in formations}):
         text, limits = _settings(graph.limits, max_dense_entries=entries)
         if try_plan(limits) is None:
-            yield text, [r for r in failures if r.entries is not None and r.entries <= entries]
+            yield text, [r for r in formations if r.entries <= entries]
 
     providers = {
         candidate.name: candidate
@@ -381,6 +399,7 @@ def trial_program(graph, compile_program):
 def planning_error(graph, *, work=None):
     """Describe the failed goal or the exceeded cost, with remedies that actually fit."""
     questions = tuple(report.questions(graph))
+    outputs = report.output_keys(graph.structure.tree)
     operators = report.locations(graph)
     backend = graph.structure.backend
     paths = {operand(a, backend): path for path, a in reversed(operators.items())}
@@ -417,6 +436,7 @@ def planning_error(graph, *, work=None):
                 exceeded=exceeded,
                 required_limits=changes,
                 options=[option],
+                **({"outputs": list(outputs)} if any(k is not None for k in outputs) else {}),
             ),
         )
 
@@ -450,6 +470,7 @@ def planning_error(graph, *, work=None):
             rule=r.rule.name if r.rule else None,
             reason=r.reason,
             **({"choice": label_of(r)} if r.choice_label is not None else {}),
+            **({"entries": r.entries} if r.entries is not None else {}),
         )
         for g in parents
         for r in graph.refusals.get(g, ())
@@ -481,30 +502,53 @@ def planning_error(graph, *, work=None):
     if not reasons:
         name = goal.shape.name + " form" if isinstance(goal, Form) else goal.query.__name__
         reasons.append(f"no rule supplies the {name}")
-    details = [
-        dict(
-            path=p,
-            kind=type(a).__name__,
-            shape=list(map(int, a.shape)),
-            dtype=str(a.dtype),
-            promises=sorted(prop.name for prop in a.properties),
-        )
-        for p, a in operators.items()
-    ]
+    task = dict(
+        query=label,
+        where=where,
+        backend=backend,
+        operators=[_describe_location(path, part) for path, part in operators.items()],
+        attempts=attempts,
+        options=options,
+    )
+    if outputs[index] is not None:
+        task["output"] = outputs[index]
+    dense_entries = min(
+        (
+            max(entries)
+            for _, repaired in remedies
+            if (entries := [r.entries for r in repaired if r.entries is not None])
+        ),
+        default=None,
+    )
+    if dense_entries is not None:
+        limit = _dense_limit(graph)
+        task["required_limits"] = {"max_dense_entries": dense_entries}
+        task["exceeded"] = {
+            "dense_entries": dict(formula=str(dense_entries), value=dense_entries, limit=limit)
+        }
     return PlanningError(
         label,
         where,
         reasons,
         options,
-        task=dict(
-            query=label,
-            where=where,
-            backend=backend,
-            operators=details,
-            attempts=attempts,
-            options=options,
-        ),
+        task=task,
     )
+
+
+def _describe_location(path, part):
+    tensor = isinstance(part, TensorNode)
+    shape = tuple(a.size for a in part.signature.axes) if tensor else part.shape
+    dtype = part.value.dtype if tensor else part.dtype
+    details = dict(
+        path=path,
+        kind=type(part).__name__,
+        shape=list(map(int, shape)),
+        dtype=str(dtype),
+        promises=sorted(prop.name for prop in part.properties),
+    )
+    if isinstance(part, TensorNetwork):
+        details["tensor_shape"] = list(part.tensor_shape)
+    return details
 
 
 def _ancestors(goal, parents):

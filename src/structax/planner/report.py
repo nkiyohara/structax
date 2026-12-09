@@ -8,7 +8,7 @@ from functools import partial
 from itertools import chain
 from numbers import Number
 
-from ..algebra import TensorNode
+from ..algebra import TensorNetwork, TensorNode
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder
 from ..ir.trace import project
@@ -33,6 +33,7 @@ from ..properties import Property, implied
 from ..queries import (
     Apply,
     ConditionNumber,
+    Contract,
     DenseEntries,
     DetPolynomial,
     DiagonalEntries,
@@ -50,6 +51,7 @@ from .internal_queries import JointQuery
 from .structure import InputSlot
 
 _QUERY_NAMES = {
+    Contract: "contract",
     QuadraticForm: "quadratic_form",
     DenseEntries: "dense_entries",
     SqrtFactor: "sqrt_factor",
@@ -61,6 +63,41 @@ _QUERY_NAMES = {
     LeastSquares: "lstsq",
     SelectedInverseEntries: "selected_inverse_entries",
 }
+
+
+def _available_label(name, taken):
+    if name not in taken:
+        return name
+    index = 2
+    while (label := f"{name} [{index}]") in taken:
+        index += 1
+    return label
+
+
+def output_keys(tree):
+    """Mapping keys, including their container paths, in query-leaf order."""
+
+    def walk(tree, path="", named=False):
+        if isinstance(tree, Mapping):
+            for key, child in tree.items():
+                part = str(key)
+                yield from walk(child, f"{path}.{part}" if path else part, named=True)
+        elif isinstance(tree, (list, tuple)):
+            for index, child in enumerate(tree):
+                yield from walk(child, f"{path}[{index}]", named)
+        else:
+            yield path if named else None
+
+    names = tuple(walk(tree))
+    reserved, used = set(names), set()
+    labels = []
+    for name in names:
+        if name is not None:
+            if name in used:
+                name = _available_label(name, reserved | used)
+            used.add(name)
+        labels.append(name)
+    return tuple(labels)
 
 
 def right_hand_sides(graph):
@@ -133,8 +170,8 @@ def _walk(value, path, blocks=None):
             yield from _walk(part, f"{path}[{index}]", blocks)
 
 
-def locations(graph: GoalGraph) -> dict[str, Operator]:
-    """The operator at each path in the user's queries, with symbolic input leaves."""
+def locations(graph: GoalGraph) -> dict[str, Operator | TensorNode]:
+    """Operators and tensor generators at the paths in the user's queries."""
     return dict(_locations(graph))
 
 
@@ -431,7 +468,10 @@ class _ReportedPlanningError(PlanningError):
 
 def with_key_options(graph, error):
     """Keep missing keys actionable when the diagnosis follows a failed exact route."""
-    limited_roots = {goal for goal, _ in graph.roots} if "exceeded" in error.task() else set()
+    resources = error.task().get("exceeded", {})
+    limited_roots = (
+        {goal for goal, _ in graph.roots} if {"memory", "flops"} & resources.keys() else set()
+    )
     keys = tuple(
         dict.fromkeys(
             refusal.option
@@ -475,7 +515,10 @@ def named_error(graph, error, names):
         if isinstance(value, list):
             return [rename(part) for part in value]
         if isinstance(value, dict):
-            return {key: rename(part) for key, part in value.items()}
+            return {
+                key: part if key in {"output", "outputs"} else rename(part)
+                for key, part in value.items()
+            }
         return value
 
     return type(error)(
@@ -490,9 +533,8 @@ def named_error(graph, error, names):
 def _legend(assembled, facts):
     rules = {}
     for step in selected_steps(assembled):
+        rules.update(dict.fromkeys(rewrite.rule for rewrite in step.rewrites))
         if step.rule:
-            for rewrite in step.rewrites:
-                rules[rewrite.rule] = None
             rules[step.rule] = None
     rules.update(dict.fromkeys(rule for rule in assembled.graph.rules if rule in facts))
     return tuple(rules)
@@ -539,8 +581,10 @@ def explain(
         for operator, paths in choice_paths(graph, places).items()
     }
     roots = [
-        (label, _display_path(path, names), root)
-        for (_, _, path, label), (root, _) in zip(questions(graph, names), graph.roots, strict=True)
+        (f"{key} = {label}" if key is not None else label, _display_path(path, names), root)
+        for key, (_, _, path, label), (root, _) in zip(
+            output_keys(graph.structure.tree), questions(graph, names), graph.roots, strict=True
+        )
     ]
     for (i, adjoint), goal in graph.residuals.items():
         label, path, _ = roots[i]
@@ -572,28 +616,37 @@ def explain(
                 if original is not None:
                     here = path_of(operand(original, graph.structure.backend), paths)
             location = here or (parent if goal == root else f"within {parent}")
-            if step.rule and goal in shown:
-                lines.append(f"{'  ' * depth}{step.rule.name}  ({location})  [shared]")
+            if goal in shown:
+                rule = step.rule or step.rewrites[0].rule
+                lines.append(f"{'  ' * depth}{rule.name}  ({location})  [shared]")
                 continue
-            if step.rule and goal in seen:
+            if goal in seen:
                 continue
             seen.add(goal)
             forms.locate(step, graph)
+            for rewrite in step.rewrites:
+                source = operand(rewrite.source, graph.structure.backend)
+                origin = forms.location(source) or location
+                text = f"{'  ' * depth}{rewrite.rule.name}  ({origin})"
+                if rewrite.label is not None:
+                    text += f"  [{choice_text(rewrite.label, originals, paths, origin)}]"
+                if rewrite.backwards:
+                    text += "  [reverse equality]"
+                lines.append(text)
+                depth += 1
             if step.rule:
-                rules_and_labels = (
-                    *((rewrite.rule, rewrite.label) for rewrite in step.rewrites),
-                    (step.rule, step.choice_label),
-                )
-                for rule, label_part in rules_and_labels:
-                    text = f"{'  ' * depth}{rule.name}  ({location})"
-                    if label_part is not None:
-                        text += f"  [{choice_text(label_part, originals, paths, here or parent)}]"
-                    if rule is step.rule and step.settings is not None and uses_auto_method(goal):
-                        text += f"  [{step.settings.read().describe()}]"
-                    if rule is step.rule and len(owners.get(goal, ())) > 1:
-                        text += f"  [shared by {', '.join(owners[goal])}]"
-                    lines.append(text)
-                    depth += 1
+                text = f"{'  ' * depth}{step.rule.name}  ({location})"
+                if step.choice_label is not None:
+                    text += (
+                        f"  [{choice_text(step.choice_label, originals, paths, here or parent)}]"
+                    )
+                if step.settings is not None and uses_auto_method(goal):
+                    text += f"  [{step.settings.read().describe()}]"
+                if len(owners.get(goal, ())) > 1:
+                    text += f"  [shared by {', '.join(owners[goal])}]"
+                lines.append(text)
+                depth += 1
+            if step.rule or step.rewrites:
                 if goal in owners:
                     shown.add(goal)
                 lines.extend(
@@ -684,17 +737,23 @@ def _promise_report(assembled):
     graph, choice = assembled.graph, assembled.choice
     paths = _plan_paths(assembled, locations(graph))
     backend = graph.structure.backend
-    rewrites = ((_subject(g), c.operator) for g, c in choice.items())
+    selected = tuple(selected_steps(assembled))
+    rewrites = ((_subject(step.goal), step.operator) for step in selected)
+    equalities = (
+        (operand(step.source, backend), operand(step.result, backend))
+        for candidate in selected
+        for step in candidate.rewrites
+    )
     forms = ((operand(a, backend), operand(b, backend)) for a, b in _forms(choice))
-    _propagate(paths, chain(rewrites, forms))
+    _propagate(paths, chain(rewrites, equalities, forms))
 
     def ordered(records):
         return tuple(sorted(records, key=lambda pair: (pair[0], pair[1].name)))
 
-    checked = {pair for step in choice.values() for pair in step.verified}
+    checked = {pair for step in selected for pair in step.verified}
     verified = {(path, prop) for sub, prop in checked if (path := path_of(sub, paths))}
     requirements = defaultdict(set)
-    for step in choice.values():
+    for step in selected:
         for sub, prop in step.relied_on:
             requirements[sub].add(prop)
 
@@ -757,6 +816,23 @@ def _atom(size):
             return None
 
 
+def _tensor_dimensions(network, ports):
+    """Storage dimensions that measure the given boundary of a tensor network."""
+    for node in network.nodes:
+        if isinstance(node.value, Operator):
+            for cut, size in zip(
+                (node.output_ports, node.input_ports), node.value.shape, strict=True
+            ):
+                if cut and set(cut) == set(ports) and len(cut) == len(set(cut)):
+                    yield size
+        elif len(ports) == 1:
+            for wire, size in zip(node.ports, node.value.shape, strict=True):
+                if wire == ports[0]:
+                    yield size
+    if len(ports) == 1 and (weight := network.wires[ports[0]].weight) is not None:
+        yield weight.shape[0]
+
+
 def _axis_names(graph, choice, places, names):
     axes = {atom: int(n) for value in graph.inputs for n in value.shape if (atom := _atom(n))}
     sizes, named = {}, {}
@@ -765,7 +841,9 @@ def _axis_names(graph, choice, places, names):
     stored = {
         p
         for p, a in places.items()
-        if isinstance(a, Leaf) and (_atom(a.shape[0]) or isinstance(a, Toeplitz))
+        if isinstance(a, TensorNetwork)
+        or isinstance(a, Leaf)
+        and (_atom(a.shape[0]) or isinstance(a, Toeplitz))
     }
     toeplitz = {}
     for path, name in names.items():
@@ -781,11 +859,19 @@ def _axis_names(graph, choice, places, names):
             raise ValueError(
                 f"{path} has no stored size of its own. Name its stored leaves: {options}"
             )
-        rows, columns = places[path].shape
-        if sizes.setdefault(name, int(rows)) != int(rows):
-            raise ValueError(f"The size {name!r} has different values at {path}")
         operator = places[path]
-        if isinstance(operator, Toeplitz):
+        rows, columns = operator.shape
+        size = max(int(rows), int(columns)) if isinstance(operator, TensorNetwork) else int(rows)
+        if sizes.setdefault(name, size) != size:
+            raise ValueError(f"The size {name!r} has different values at {path}")
+        if isinstance(operator, TensorNetwork):
+            dimensions = (
+                n
+                for boundary in (operator.output_ports, operator.input_ports)
+                for n in _tensor_dimensions(operator, boundary)
+                if int(n) == size
+            )
+        elif isinstance(operator, Toeplitz):
             toeplitz[operand(operator, graph.structure.backend)] = name
             dimensions = (
                 v.shape[0]
@@ -872,9 +958,13 @@ def cost(
     factor = instructions(factor_results) - checks
     paid = factor | checks
     quantities = {}
-    for i, ((root, _), (_, _, _, label)) in enumerate(
-        zip(graph.roots, questions(graph, labels), strict=True)
+    keys = output_keys(graph.structure.tree)
+    used_labels = {*keys, "retained intermediates"}
+    for i, (key, (root, _), (_, _, _, label)) in enumerate(
+        zip(keys, graph.roots, questions(graph, labels), strict=True)
     ):
+        label = key if key is not None else _available_label(label, used_labels)
+        used_labels.add(label)
         # Charge each retained intermediate to the query that asked for it.
         positions = {i}
         for goal in _reachable(assembled.choice, root):
@@ -884,7 +974,7 @@ def cost(
         paid.update(needed)
     retained = {id(ins) for ins in program.body} - paid - checks
     if retained:
-        quantities["retained intermediates"] = work(retained)
+        quantities[_available_label("retained intermediates", quantities)] = work(retained)
     if derivative is not None:
         amount = derivative.work if derivative_work is None else derivative_work
         label = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"

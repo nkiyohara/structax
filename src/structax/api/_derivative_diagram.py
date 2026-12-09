@@ -4,103 +4,173 @@ import numpy as np
 
 from ..ir import Instruction, Output, Program, Region, Value
 from ..kernels.cost import Work
-
-
-def _parts(value):
-    return value if isinstance(value, tuple) else (value,)
-
-
-def _active(value):
-    return value.dtype != "key" and np.dtype(value.dtype).kind in "fc"
+from ..planner import report
+from ..planner.assemble import components
+from ..planner.differential import differentiable
 
 
 def _fresh(value):
     return Value(value.shape, value.dtype)
 
 
+def _values(records):
+    return tuple(dict.fromkeys(v for r in records for v in components(r.value)))
+
+
+def _scope(program, bindings):
+    """Show which enclosing values supply the inputs of a stage's program."""
+    setup = tuple(
+        Instruction(label, () if value is None else (value,), (), (parameter,), Work())
+        for parameter, (label, value) in zip(program.inputs, bindings, strict=True)
+        if parameter is not value
+    )
+    return Region(
+        (),
+        tuple(dict.fromkeys(value for _, value in bindings if value is not None)),
+        (*setup, *program.body),
+        _values(program.results),
+        program.results[0].status,
+    )
+
+
+def _analytical_scope(plan, program, args, records, directions, body, reverse):
+    # The execution boundary may retain unrounded answers after the forms.
+    working = plan.forward.assembled
+    roots, held = records[: plan._root_count], records[plan._root_count :]
+    count = len(working.program.results) - len(roots)
+    answers = tuple(v for r in roots for v in components(r.value))
+    primals = answers if len(held) == count else tuple(r.value for r in held[count:])
+    retained = {
+        index: f"retained primal factor: {form.shape.name}"
+        for form, (_, positions) in working.forms.items()
+        for index in positions
+    }
+    for group in working.held:
+        for _, residuals in group.values():
+            for name, index in residuals.items():
+                retained.setdefault(index, f"retained primal contraction: {name}")
+    bindings = [
+        *(("primal argument", v) for v in args),
+        *((retained[i], r.value) for i, r in enumerate(held[:count], len(roots))),
+        *(("primal answer", v) for v in primals),
+    ]
+    if reverse:
+        weights, masks = [], []
+        for record in roots:
+            seeds = tuple(directions.get(v) for v in components(record.value))
+            weights.extend(seeds)
+            mask = Value(record.status.shape, np.dtype(bool))
+            inputs = (record.status, *(v for v in seeds if v is not None))
+            body.append(Instruction("cotangent mask", inputs, (), (mask,), Work()))
+            masks.append(mask)
+        bindings.extend(
+            ("cotangent seed" if v is not None else "zero cotangent", v) for v in weights
+        )
+        bindings.extend(("active cotangent", v) for v in masks)
+        bindings.extend(("varied input", v) for v in args)
+    else:
+        bindings.extend(("tangent seed", directions.get(v)) for v in args if differentiable(v))
+    return _scope(program, bindings)
+
+
 def derivative_graph(plan, mode, names):
     if mode not in ("forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
-    # Primal nodes retain independent statuses and the rule program's saved factors.
+    reverse = mode == "reverse"
     stages, body = [], []
     inputs = plan._program.inputs
 
-    def stage(label, primal, derivative, args, count, work):
-        def record(r):
-            parts = tuple(map(_fresh, _parts(r.value)))
-            return Output(parts if isinstance(r.value, tuple) else parts[0], _fresh(r.status))
+    def primal(label, program, args):
+        records = tuple(
+            Output(
+                tuple(map(_fresh, r.value)) if isinstance(r.value, tuple) else _fresh(r.value),
+                _fresh(r.status),
+            )
+            for r in program.results
+        )
+        if records:
+            # Keep the primal stage compact; its detailed graph is available on its own.
+            retained = tuple(v for r in records for v in r.leaves())
+            body.append(Instruction(label + " primal", args, (), retained, program.work))
+        return records
 
-        records = tuple(map(record, primal.results))
-        retained = tuple(v for r in records for v in r.leaves())
-        body.append(Instruction(label + " primal", args, (), retained, primal.work))
-        values = tuple(v for r in records[:count] for v in _parts(r.value) if _active(v))
-        stages.append((label, derivative, args, retained, values, work))
-        return records[:count]
-
-    if hasattr(plan, "_network"):
-        network = plan._network
-        records = stage("network", network, network, inputs, len(network.results), Work())
-        args = plan._arguments(inputs, tuple((r.value, r.status) for r in records))
+    network = getattr(plan, "_network", None)
+    if network is not None:
+        network_records = primal("network", network, inputs)
+        stages.append((None, network, inputs, network_records))
+        args = plan._arguments(inputs, tuple((r.value, r.status) for r in network_records))
         rules = plan.stage
     else:
-        records, args, rules = (), inputs, plan
+        args, rules = inputs, plan
 
-    if rules:
-        program = rules._derivative_program(mode)
-        work = rules.reverse.work if mode == "reverse" else program.work
-        results = stage("rule", rules._program, program, args, rules._root_count, work)
+    if rules is not None:
+        records = primal("rule", rules._program, args)
+        stages.append((rules, rules._derivative_program(mode), args, records))
+        results = records[: rules._root_count]
     else:
         results = ()
-    outputs = plan._select(records, results) if hasattr(plan, "_network") else results
-    primals = [(v, f"input {i}") for i, v in enumerate(inputs) if _active(v)]
+
+    outputs = plan._select(network_records, results) if network is not None else results
+    names = [
+        key if key is not None else name
+        for key, name in zip(report.output_keys(plan.structure.tree), names, strict=True)
+    ]
+    primals = [(v, f"input {i}") for i, v in enumerate(inputs) if differentiable(v)]
     answers = [
         (v, name if not isinstance(r.value, tuple) else f"{name}[{i}]")
         for name, r in zip(names, outputs, strict=True)
-        for i, v in enumerate(_parts(r.value))
-        if _active(v)
+        for i, v in enumerate(components(r.value))
+        if differentiable(v)
     ]
-    reverse = mode == "reverse"
     domain, images = (answers, primals) if reverse else (primals, answers)
     seeds = tuple(_fresh(v) for v, _ in domain)
     directions = dict(zip((v for v, _ in domain), seeds, strict=True))
+    statuses = {}
 
-    def accumulate(v, dv):
-        if v in directions:
-            total = _fresh(v)
-            body.append(Instruction("add", (directions[v], dv), (), (total,), Work()))
-            dv = total
-        directions[v] = dv
-
-    for label, program, args, retained, values, work in reversed(stages) if reverse else stages:
+    for rules, program, args, records in reversed(stages) if reverse else stages:
         if not program.results:
             continue
-        active = tuple(v for v in args if _active(v))
+        roots = records if rules is None else records[: rules._root_count]
+        active = tuple(v for v in args if differentiable(v))
+        values = tuple(v for r in roots for v in components(r.value) if differentiable(v))
         points, targets = (values, active) if reverse else (active, values)
-        deltas = tuple(_fresh(v) for v in targets)
-        carried = tuple(directions[v] for v in points if v in directions)
-        # A native derivative encloses its primal. A rule VJP differentiates
-        # the analytical scalar contributions with its retained factors fixed.
-        scope = Region(
-            program.inputs,
-            (),
-            program.body,
-            tuple(v for r in program.results for v in (*_parts(r.value), r.status)),
-            program.results[0].status,
-        )
-        operation = ("backend_" if label == "network" else "analytical_") + (
-            "vjp" if reverse else "jvp"
-        )
+        deltas = tuple(map(_fresh, targets))
+        if rules is None:
+            scope = Region(
+                program.inputs,
+                (),
+                program.body,
+                _values(program.results),
+                program.results[0].status,
+            )
+            retained = tuple(v for r in records for v in r.leaves())
+            carried = tuple(directions[v] for v in points if v in directions)
+            operation = "backend_vjp" if reverse else "backend_jvp"
+            arguments = (scope, *args, *retained, *carried)
+            work = Work()
+        else:
+            scope = _analytical_scope(rules, program, args, records, directions, body, reverse)
+            operation = "analytical_vjp" if reverse else "analytical_jvp"
+            arguments = (scope,)
+            work = rules.reverse.work if reverse else program.work
         code = Value((), np.dtype("int32"))
-        body.append(
-            Instruction(operation, (scope, *args, *retained, *carried), (), (*deltas, code), work)
-        )
-        for v, dv in zip(targets, deltas, strict=True):
-            accumulate(v, dv)
+        body.append(Instruction(operation, arguments, (), (*deltas, code), work))
+        for v, delta in zip(targets, deltas, strict=True):
+            status = code
+            if v in directions:
+                total = _fresh(v)
+                body.append(Instruction("add", (directions[v], delta), (), (total,), Work()))
+                delta = total
+                if v in statuses:
+                    status = _fresh(code)
+                    body.append(Instruction("maximum", (statuses[v], code), (), (status,), Work()))
+            directions[v] = delta
+            statuses[v] = status
 
-    result = tuple(Output(directions[v], code) for v, _ in images if v in directions)
+    result = tuple(Output(directions[v], statuses[v]) for v, _ in images if v in statuses)
     role = "cotangent" if reverse else "tangent"
     return (
         Program((*inputs, *seeds), tuple(body), result),
         [*(f"primal input {i}" for i in range(len(inputs))), *(f"{role} {n}" for _, n in domain)],
-        [f"{role} {n}" for v, n in images if v in directions],
+        [f"{role} {n}" for v, n in images if v in statuses],
     )
