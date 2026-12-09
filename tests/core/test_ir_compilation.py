@@ -39,7 +39,7 @@ def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
         args = tuple(map(jnp.asarray, (d, u, y)))
         plan = stx.plan(_woodbury(*args))
         program = plan._program
-        assert 5_000_000 < float(program.work.flops) < 6_200_000
+        assert 5_000_000 < float(program.work.flops) <= 6_058_657
         eyes = {v for ins in program.body if ins.op == "eye" for v in ins.outputs}
         # The determinant lemma still needs the additive I in the small core.
         for eye in eyes:
@@ -70,11 +70,16 @@ def test_identities_dce_and_casts_preserve_values_and_statuses():
     x = ir.Value((3, 3), np.dtype("float32"))
     integer = ir.Value((3, 3), np.dtype("int32"))
     with ir.Builder((x, integer)) as b:
-        eye = k.eye(n=3, dtype=x.dtype)
-        a = k.reshape(k.astype((eye @ (x @ eye)).T.T, dtype=x.dtype), shape=x.shape)
+        eye = k.eye(n=3, dtype=integer.dtype)
+        a = k.reshape(k.astype(x.T.T, dtype=x.dtype), shape=x.shape)
         hi = k.constant(value=1, dtype=np.float64)
         promoted = ((hi * a) * 1) / 1
-        result = (abs(abs(promoted)), -(-a.conj().conj()), (integer + 0) - 0, 0 + integer)
+        result = (
+            abs(abs(promoted)),
+            -(-a.conj().conj()),
+            (integer @ eye + 0) - 0,
+            0 + eye @ integer,
+        )
         status = ir.require(k.all(x >= 0))
         merged = k.maximum(k.maximum(0, status), k.maximum(status, status))
         guarded = b.emit("guard", result[0], merged, merged)[0]
@@ -111,7 +116,7 @@ def test_identities_dce_and_casts_preserve_values_and_statuses():
 @pytest.mark.parametrize("code", [stx.Status.VIOLATED, stx.Status.UNRESOLVED])
 @pytest.mark.parametrize("op", ["matmul", "mul", "add"])
 def test_eliminated_checked_operand_keeps_failed_status_and_nan(code, op):
-    x = ir.Value((2, 2), np.dtype("float64"))
+    x = ir.Value((2, 2), np.dtype("int32" if op == "matmul" else "float64"))
     with ir.Builder((x,)) as b:
         s = ir.require(k.all(x > 0), code)
         identity = (
@@ -120,12 +125,12 @@ def test_eliminated_checked_operand_keeps_failed_status_and_nan(code, op):
         guarded = ir.guard(identity, s)
         value = k.declaration(op)(x, guarded)
         result = b.result(value)
-        masked = k.where(k.eq(result.status, 0), value, np.nan)
+        masked = k.where(k.eq(result.status, 0), k.astype(value, dtype=np.float64), np.nan)
         program = b.finish(replace(result, value=masked, diagnostics=(("raw", value),)))
     assert not any(ins.op == op for ins in program.body)
     preserved = dict(program.results[0].diagnostics)["raw"]
     assert preserved.guards == (s,) and program.results[0].status is s
-    x_data = np.array([[1.0, -2.0], [3.0, 4.0]])
+    x_data = np.array([[1, -2], [3, 4]], dtype=x.dtype)
     (out,) = ir.run(program, (x_data,), by_name("numpy"))
     assert out.status == code and np.all(np.isnan(out.value))
 
@@ -149,13 +154,13 @@ def test_broadcast_signed_zero_nonfinite_and_signed_integer_clamps():
 def test_recursive_dce_rewrites_captures_results_diagnostics_and_map_work():
     x = ir.Value((4, 3), np.dtype("float64"))
     with ir.Builder((x,)) as b:
-        rows = k.map(lambda p: abs(abs(p @ k.eye(n=3, dtype=x.dtype))), x, count=4)
+        rows = k.map(lambda p: abs(abs(p / 1)), x, count=4)
         program = b.finish(rows)
     (ins,) = (ins for ins in program.body if ins.op == "map")
     region = ins.inputs[0]
     assert [i.op for i in region.body] == ["abs"]
     assert int(ins.work.flops) == 12
-    assert "eye" not in [i.op for i in program.body]
+    assert region.captures == (region.status,)
     a = np.arange(-6.0, 6.0).reshape(4, 3)
     (actual,) = ir.run(program, (a,), by_name("numpy"))
     np.testing.assert_array_equal(actual.value, abs(a))
@@ -193,8 +198,8 @@ def test_kronecker_solve_and_tensor_network_text():
         assert str(kron).count("cholesky(") == 2
         assert "= cholesky(x0)  ! positive_definite  # 1/3·n³" in str(kron)
         assert str(network).splitlines()[-3:] == [
-            "  %4 = matmul(%2, %3)  ! finite  # 12",
-            "  return (%4)",
+            "  %0 = matmul(x0, x1)  ! finite  # 12",
+            "  return (%0)",
             "}",
         ]
         for program, other in zip((kron, network), programs(), strict=True):
@@ -216,7 +221,7 @@ def test_nested_unary_identities_preserve_explicit_guard_scope():
     first, second, third = program.results
     assert first.value.guards == (whole,) and first.status is whole
     assert second.value is x
-    assert sum(i.op == "real" for i in program.body) == 1 and third.value.dtype == x.dtype
+    assert third.value is x and not any(i.op == "real" for i in program.body)
     assert not any(i.op == "neg" for i in program.body)
     answers = ir.run(program, (np.array([1.0, -2.0]),), by_name("numpy"))
     assert [r.status for r in answers] == [stx.Status.UNRESOLVED, stx.Status.OK, stx.Status.OK]
@@ -286,3 +291,115 @@ def test_identity_plan_binds_host_arrays_to_the_selected_jax_backend():
     (actual,) = ir.run(program, (data,), by_name("jax"))
     assert isinstance(actual.value, jax.Array)
     np.testing.assert_array_equal(actual.value, data)
+
+
+@pytest.mark.parametrize("left_eye", [True, False], ids=["eye_left", "eye_right"])
+def test_dense_eye_preserves_ieee_values_and_guards(left_eye):
+    x = ir.Value((2,), np.dtype("float64"))
+    with ir.Builder((x,)) as b:
+        eye = k.eye(n=2, dtype=x.dtype)
+        v = eye @ x if left_eye else x @ eye
+        raw = b.raw_program((v, ir.guard(v[1], ir.require(k.isfinite(v[1])))))
+    optimized = ir.optimize_program(raw)
+    for data, status in (([np.inf, 2.0], stx.Status.UNRESOLVED), ([-0.0, 3.0], stx.Status.OK)):
+        with np.errstate(invalid="ignore"):
+            expected, actual = (
+                ir.run(program, (np.array(data),), by_name("numpy")) for program in (raw, optimized)
+            )
+        assert actual[1].status == expected[1].status == status
+        for before, after in zip(expected, actual, strict=True):
+            np.testing.assert_array_equal(after.value, before.value, strict=True)
+            np.testing.assert_array_equal(np.signbit(after.value), np.signbit(before.value))
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.int32, np.bool_])
+@pytest.mark.parametrize("backend", ["jax", "numpy"])
+def test_real_and_conjugate_identity_preserve_values_and_dtype(dtype, backend):
+    x = ir.Value((2,), np.dtype(dtype))
+    with ir.Builder((x,)) as b:
+        raw = b.raw_program((k.real(x), k.conj(x)))
+    optimized = ir.optimize_program(raw)
+    assert all(r.value is x for r in optimized.results)
+    data = np.array([-0.0, 3.0], dtype=dtype)
+    before, after = (ir.run(p, (data,), by_name(backend)) for p in (raw, optimized))
+    for reference, answer in zip(before, after, strict=True):
+        np.testing.assert_array_equal(answer.value, reference.value, strict=True)
+
+
+@pytest.mark.parametrize(
+    ("op", "left", "right"), [(k.mul, 2, 0), (k.add, 2, 3), (k.sub, -0.0, 0.0)]
+)
+def test_scalar_constant_arithmetic_matches_raw_program(op, left, right):
+    with ir.Builder() as b:
+        raw = b.raw_program(op(b.constant(left), b.constant(right)))
+    optimized = ir.optimize_program(raw)
+    assert {i.op for i in optimized.body} == {"constant"}
+    (expected,), (answer,) = (ir.run(p, (), by_name("numpy")) for p in (raw, optimized))
+    np.testing.assert_array_equal(answer.value, expected.value, strict=True)
+    assert np.signbit(answer.value) == np.signbit(expected.value)
+
+
+@pytest.mark.parametrize(("left", "right"), [(2e-40, 2.0), (1e-32, 1e-7)])
+def test_constant_products_preserve_backend_subnormal_arithmetic(left, right):
+    with ir.Builder() as b:
+        raw = b.raw_program(
+            k.constant(value=left, dtype=np.float32) * k.constant(value=right, dtype=np.float32)
+        )
+    optimized = ir.optimize_program(raw)
+    for backend in ("numpy", "jax"):
+        (reference,), (answer,) = (ir.run(p, (), by_name(backend)) for p in (raw, optimized))
+        np.testing.assert_array_equal(answer.value, reference.value, strict=True)
+
+
+def test_fused_reshape_preserves_order_and_guard():
+    x = ir.Value((6,), np.dtype("float64"))
+    with ir.Builder((x,)) as b:
+        checked = ir.guard(x, ir.require(k.all(k.isfinite(x))))
+        raw = b.raw_program(checked.reshape((3, 2)).reshape((2, 3)))
+    optimized = ir.optimize_program(raw)
+    (reshape,) = (i for i in optimized.body if i.op == "reshape")
+    assert reshape.inputs == (checked,)
+    for bad in (False, True):
+        data = np.array([-0.0, 1.0, 2.0, 3.0, 4.0, np.inf if bad else 5.0])
+        (before,), (after,) = (ir.run(p, (data,), by_name("numpy")) for p in (raw, optimized))
+        assert after.status == before.status == (stx.Status.UNRESOLVED if bad else stx.Status.OK)
+        np.testing.assert_array_equal(after.value, before.value, strict=True)
+        np.testing.assert_array_equal(np.signbit(after.value), np.signbit(before.value))
+
+
+def test_square_solve_dimensions_without_residual_matmul():
+    with stx.use_backend("numpy"):
+        matrix = stx.dense(np.eye(6), stx.positive_definite)
+        plan = stx.plan(stx.solve(matrix, np.ones(6)), verify_residuals=False)
+    assert str(plan._program).startswith("program(x0: f64[n, n], x1: f64[n]) {  # n=6\n")
+
+
+@pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
+def test_fullgraph_compute_specializes_distinct_matrix_shapes():
+    torch = pytest.importorskip("torch")
+
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute
+    def spd_system(a, rhs):
+        return stx.solve(stx.dense(a, stx.positive_definite), rhs)
+
+    for n in (5, 3):
+        a = torch.diag(torch.arange(1, n + 1, dtype=torch.float64))
+        rhs = torch.ones(n, dtype=a.dtype)
+        torch.testing.assert_close(spd_system(a, rhs), torch.linalg.solve(a, rhs))
+
+
+@pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
+def test_fullgraph_plan_runs_with_changed_tensor_values():
+    torch = pytest.importorskip("torch")
+    rhs = torch.arange(4, dtype=torch.float64)
+
+    def query(a):
+        return stx.einsum("ij,j->i", a, rhs), stx.solve(stx.diag(rhs + 1), rhs)
+
+    matrix = torch.eye(4, dtype=rhs.dtype)
+    compiled = stx.plan(query(matrix)).compile(backend="aot_eager", fullgraph=True)
+    for a in (matrix, -matrix):
+        product, solution = compiled(query(a))
+        torch.testing.assert_close(product, a @ rhs)
+        torch.testing.assert_close(solution, rhs / (rhs + 1))

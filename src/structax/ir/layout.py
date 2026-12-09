@@ -93,7 +93,8 @@ def separate_storage(tree, *, backend=None):
             identity = (id(value), key)
             if identity not in slots_by_identity:
                 dtype = canonical_dtype(value, key=key)
-                slots_by_identity[identity] = InputSlot(len(arrays), tuple(value.shape), dtype)
+                shape = tuple(None if d is None else int(d) for d in value.shape)
+                slots_by_identity[identity] = InputSlot(len(arrays), shape, dtype)
                 arrays.append(value)
             return slots_by_identity[identity]
         return value

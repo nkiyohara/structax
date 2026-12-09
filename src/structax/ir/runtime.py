@@ -1,6 +1,5 @@
 """Running a program on a backend."""
 
-from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -40,14 +39,13 @@ def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, 
                 for arg in ins.inputs
                 for v in (arg.captures if isinstance(arg, Region) else (arg,))
             }
-            _execute((ins,), local, backend, ins.outputs)
+            _execute((ins,), local, backend, ((),))
             outputs.append(tuple(local[v] for v in ins.outputs))
         return tuple(np.stack(parts) for parts in zip(*outputs, strict=True))
 
     values = dict(zip(program.inputs, arrays, strict=True))
-    retained = tuple(v for result in program.results for v in result.leaves())
     with np.errstate(all="ignore"):
-        for ins, release in zip(program.body, _last_uses(program.body, retained), strict=True):
+        for ins, release in zip(program.body, program.releases, strict=True):
             result = execute(ins)
             values.update(zip(ins.outputs, _leaves(result), strict=True))
             del result
@@ -84,8 +82,7 @@ def run(
             if isinstance(array, (np.ndarray, np.generic)):
                 dtype = array.dtype if slot.dtype == "key" else slot.dtype
                 values[slot] = backend.kernels["astype"](array, dtype=dtype)
-    retained = tuple(v for result in program.results for v in result.leaves())
-    _execute(program.body, values, backend, retained, native_autodiff=native_autodiff)
+    _execute(program.body, values, backend, program.releases, native_autodiff=native_autodiff)
 
     def read(result):
         value = result.value
@@ -97,36 +94,6 @@ def run(
         )
 
     return tuple(read(result) for result in program.results)
-
-
-def _last_uses(body, retained):
-    """Static release schedule, including captures consumed by nested regions."""
-    edges = tuple(
-        (
-            ins.outputs,
-            tuple(
-                v
-                for arg in ins.inputs
-                for v in (arg.captures if isinstance(arg, Region) else (arg,))
-            ),
-        )
-        for ins in body
-    )
-    return _release_schedule(edges, retained)
-
-
-@lru_cache(maxsize=256)
-def _release_schedule(edges, retained):
-    keep = frozenset(retained)
-    last = {}
-    for index, (outputs, dependencies) in enumerate(edges):
-        for value in (*outputs, *dependencies):
-            if value not in keep:
-                last[value] = index
-    releases = [[] for _ in edges]
-    for value, index in last.items():
-        releases[index].append(value)
-    return tuple(tuple(values) for values in releases)
 
 
 def _jax_krylov(backend, routine, operands, options):
@@ -170,7 +137,7 @@ def _jax_krylov(backend, routine, operands, options):
     return values.T, info
 
 
-def _execute(body, values, backend, retained, *, native_autodiff=False):
+def _execute(body, values, backend, releases, *, native_autodiff=False):
     def function(region):
         captures = {v: values[v] for v in region.captures}
 
@@ -180,7 +147,7 @@ def _execute(body, values, backend, retained, *, native_autodiff=False):
                 region.body,
                 local,
                 backend,
-                (*region.results, region.status),
+                region.releases,
                 native_autodiff=native_autodiff,
             )
             values = tuple(local[v] for v in region.results)
@@ -198,7 +165,7 @@ def _execute(body, values, backend, retained, *, native_autodiff=False):
         call.empty_mapped = empty_mapped
         return call
 
-    for ins, release in zip(body, _last_uses(body, retained), strict=True):
+    for ins, release in zip(body, releases, strict=True):
         operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
         routine = backend.kernels[ins.op]
         options = dict(ins.static)

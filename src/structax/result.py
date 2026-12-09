@@ -1,8 +1,8 @@
 """What a computation returns: a value, its status, and what was measured.
 
-The contract is short. A value whose status is not `OK` is NaN, so a wrong number never
-looks right; an exact integer value, which cannot hold NaN, is zero instead, and its
-status is what says it failed. `OK` means:
+With `errors="nan"`, failed floating-point and complex values are masked with NaN.
+A failed integer or boolean answer raises `NumericalError`. Use `stx.results(...)`
+to inspect the status array alongside the value. `OK` means:
 
 - for a direct solve `inv(K) @ b`: the backward error ‖b − K x‖ / (‖K‖ ‖x‖ + ‖b‖) is
   at the level of rounding, with K applied by its own definition as you wrote it, not
@@ -340,73 +340,71 @@ def worst_status(tree, /):
 
 def values(results, /, *, errors: Literal["nan", "raise"] = "nan"):
     """Project a tree of checked results onto backend-native values."""
-    if errors == "raise":
-        return _map_results(results, lambda result: result.unwrap())
-    if errors != "nan":
+    if errors not in ("nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
-    return _map_results(results, _nan_value)
+    return _map_results(results, errors)
 
 
-def _nan_value(result):
+def _nan_leaf(value, result):
     from array_api_compat import array_namespace, is_torch_array
 
     status = result.status
-    if isinstance(status, (int, np.integer)) and status == 0:
-        return result.value
+    if not hasattr(value, "dtype") and not isinstance(value, (float, int, complex)):
+        return value
+    kind = (
+        ("f" if value.dtype.is_floating_point or value.dtype.is_complex else "i")
+        if is_torch_array(value)
+        else _dtype(value).kind
+    )
+    if kind in "biu":
+        if is_torch_array(status):
+            import torch
 
-    def project(value):
-        if isinstance(value, (tuple, list, Mapping)):
-            return map_container(value, lambda _, child: project(child))
-        if not hasattr(value, "dtype") and not isinstance(value, (float, int, complex)):
-            return value
-        kind = (
-            ("f" if value.dtype.is_floating_point or value.dtype.is_complex else "i")
-            if is_torch_array(value)
-            else _dtype(value).kind
-        )
-        if kind in "biu":
-            if is_torch_array(status):
-                import torch
-
-                if torch.compiler.is_compiling():
-                    result.unwrap(mode="assert")
-                    return value
-            result.unwrap()
-            return value
-        if result._masked or kind not in "fc":
-            return value
-        arrays = [v for v in (value, status) if hasattr(v, "shape")]
-        xp = array_namespace(*arrays) if arrays else np
-        ok = xp.asarray(status == 0, device=getattr(value, "device", None))
-        # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
-        if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
-            shape = tuple(value.shape)
-            if shape[: ok.ndim - 1] == tuple(ok.shape[:-1]) and shape[-1] == ok.shape[-1]:
-                ok = xp.reshape(ok, (*ok.shape[:-1], *(1,) * (len(shape) - ok.ndim), ok.shape[-1]))
-            else:
-                ok = xp.reshape(ok, (*ok.shape, *(1,) * (len(shape) - ok.ndim)))
-        return xp.where(ok, value, float("nan"))
-
-    return project(result.value)
+            if torch.compiler.is_compiling():
+                result.unwrap(mode="assert")
+                return value
+        result.unwrap()
+        return value
+    if result._masked or kind not in "fc":
+        return value
+    arrays = [v for v in (value, status) if hasattr(v, "shape")]
+    xp = array_namespace(*arrays) if arrays else np
+    ok = xp.asarray(status == 0, device=getattr(value, "device", None))
+    # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
+    if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
+        shape = tuple(value.shape)
+        if shape[: ok.ndim - 1] == tuple(ok.shape[:-1]) and shape[-1] == ok.shape[-1]:
+            ok = xp.reshape(ok, (*ok.shape[:-1], *(1,) * (len(shape) - ok.ndim), ok.shape[-1]))
+        else:
+            ok = xp.reshape(ok, (*ok.shape, *(1,) * (len(shape) - ok.ndim)))
+    return xp.where(ok, value, float("nan"))
 
 
 def _unchecked_values(tree):
     """Extract values without consulting any status."""
-    return _map_results(tree, lambda result: result.value)
+    return _map_results(tree, None)
 
 
-def _map_results(tree, extract):
+def _map_results(tree, errors):
     memo = {}
 
-    def visit(node):
-        key = id(node)
+    def visit(node, masks=()):
+        # Shared leaves can occur under different failure statuses. Retain each
+        # source for as long as its id is a key in this traversal.
+        key = (id(node), *map(id, masks))
         if key not in memo:
-            memo[key] = transform(node)
-        return memo[key]
+            memo[key] = (node, transform(node, masks))
+        return memo[key][1]
 
-    def transform(node):
+    def transform(node, masks):
         if isinstance(node, Result):
-            return visit(extract(node))
+            if errors == "raise":
+                return visit(node.unwrap())
+            if errors == "nan" and not (
+                isinstance(node.status, (int, np.integer)) and node.status == 0
+            ):
+                masks = (*masks, node)
+            return visit(node.value, masks)
         if getattr(type(node), "_result_tree_leaf", False):
             return node
         if isinstance(node, Structured):
@@ -415,7 +413,7 @@ def _map_results(tree, extract):
                 if field.metadata.get("static"):
                     continue
                 old = getattr(node, field.name)
-                new = visit(old)
+                new = visit(old, masks)
                 if new is not old:
                     if result is node:
                         result = copy_structure(node)
@@ -423,9 +421,9 @@ def _map_results(tree, extract):
             return result
         if isinstance(node, (tuple, list, Mapping)):
             children = node.values() if isinstance(node, Mapping) else node
-            if all(visit(child) is child for child in children):
+            if all(visit(child, masks) is child for child in children):
                 return node
-            return map_container(node, lambda _, child: visit(child))
+            return map_container(node, lambda _, child: visit(child, masks))
         if not is_structure(node) and not hasattr(node, "shape"):
             try:
                 from jax.tree_util import tree_flatten, tree_unflatten
@@ -433,9 +431,16 @@ def _map_results(tree, extract):
                 if error.name not in {"jax", "jaxlib"}:
                     raise
                 return node
-            leaves, definition = tree_flatten(node, is_leaf=lambda value: isinstance(value, Result))
-            if any(leaf is not node and visit(leaf) is not leaf for leaf in leaves):
-                return tree_unflatten(definition, [visit(leaf) for leaf in leaves])
+            leaves, definition = tree_flatten(
+                node,
+                is_leaf=lambda v: (
+                    isinstance(v, Structured) or getattr(type(v), "_result_tree_leaf", False)
+                ),
+            )
+            if any(leaf is not node and visit(leaf, masks) is not leaf for leaf in leaves):
+                return tree_unflatten(definition, [visit(leaf, masks) for leaf in leaves])
+        for result in reversed(masks):
+            node = _nan_leaf(node, result)
         return node
 
     return visit(tree)

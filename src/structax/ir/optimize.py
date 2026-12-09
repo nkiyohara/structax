@@ -8,6 +8,11 @@ from .. import kernels
 from .program import Instruction, Program, Region, live
 
 
+def _subnormal(value):
+    # Some backends flush subnormal inputs and results to zero during arithmetic.
+    return value.dtype.kind == "f" and 0 < abs(value) < np.finfo(value.dtype).smallest_normal
+
+
 class Rewrite:
     """Keep SSA substitutions and instruction origins for the planner's retained metadata."""
 
@@ -41,7 +46,7 @@ class Rewrite:
         if producer is None:
             return False
         if op == "matmul":
-            return producer.op == "eye"
+            return producer.op == "eye" and np.result_type(x.dtype, other.dtype).kind in "biu"
         if producer.op != "constant" or other.shape:
             return False
         literal = np.asarray(dict(producer.static)["value"], dtype=other.dtype)
@@ -91,6 +96,8 @@ class Rewrite:
                 ):
                     return inner.inputs[0]
         elif op in ("abs", "real", "conj", "neg", "transpose"):
+            if op in ("real", "conj") and np.dtype(x.dtype).kind != "c":
+                return x
             inner = self.definition(x)
             if inner is not None and inner.op == op:
                 return x if op in ("abs", "real") else inner.inputs[0]
@@ -103,6 +110,35 @@ class Rewrite:
             if op not in ("sub", "div") and self.identity(op, y, x):
                 return y
         return None
+
+    def constant_arithmetic(self, op, args, out):
+        if out.shape or out.dtype.kind not in "biuf":
+            return None
+        literals = []
+        for v in args:
+            ins = self.definitions.get(v)
+            if ins is None or ins.op != "constant" or v.shape or v.dtype.kind not in "biuf":
+                return None
+            literal = np.asarray(dict(ins.static)["value"], dtype=v.dtype)
+            if (
+                not np.isfinite(literal)
+                or _subnormal(literal)
+                or (op == "sub" and v.dtype.kind == "b")
+            ):
+                return None
+            literals.append(literal)
+        # A constant's optional operand determines its device and carries its guards.
+        left, right = (self.definitions[v] for v in args)
+        if left.inputs != right.inputs:
+            return None
+        operation = {"add": np.add, "sub": np.subtract, "mul": np.multiply}[op]
+        with np.errstate(all="ignore"):
+            result = operation(*literals, dtype=out.dtype)
+        if _subnormal(result):
+            return None
+        options = {"dtype": out.dtype, "value": result.item()}
+        _, work = kernels.describe("constant", *left.inputs, **options)
+        return Instruction("constant", left.inputs, tuple(options.items()), (out,), work)
 
     def record(self, body, ins, original):
         body.append(ins)
@@ -188,6 +224,10 @@ class Rewrite:
             if ins.op == "guard":
                 args = (args[0], *dict.fromkeys(args[1:]))
             outs = tuple(map(self.metadata, ins.outputs))
+            if ins.op == "reshape":
+                inner = self.definitions.get(args[0])
+                if inner is not None and inner.op == "reshape":
+                    args = inner.inputs
             kept = self.replacement(ins, args)
             if kept is not None and kept.shape == outs[0].shape:
                 self.fold(body, ins, outs[0], kept, args)
@@ -199,6 +239,10 @@ class Rewrite:
             rewritten = ins
             if args != ins.inputs or outs != ins.outputs:
                 rewritten = replace(ins, inputs=args, outputs=outs, work=work)
+            if ins.op in ("add", "sub", "mul"):
+                constant = self.constant_arithmetic(ins.op, args, outs[0])
+                if constant is not None:
+                    rewritten = constant
             self.record(body, rewritten, ins)
             self.aliases.update(
                 (old, new) for old, new in zip(ins.outputs, outs, strict=True) if new is not old

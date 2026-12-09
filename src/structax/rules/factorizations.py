@@ -52,6 +52,7 @@ from ..properties import (
 from ..queries import SqrtFactor, apply, entry_dtype, working_precision
 from . import core, shapes
 from .core import factorization, reduction
+from .lowrank import capacitance_entries
 
 working_dense = shapes.Shape(
     "dense in working precision",
@@ -575,6 +576,8 @@ def form_working_matrix(a: Operator) -> Operator:
 
 
 def _form_matrix(a, dtype):
+    if (entries := capacitance_entries(a, dtype)) is not None:
+        return dense(entries, *a.properties)
     action = matrix_action(a, dtype)
     return dense(matrix_orientation(a, ask(action)), *a.properties)
 

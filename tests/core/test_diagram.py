@@ -22,6 +22,8 @@ def test_plan_diagram_preserves_labels_checks_and_edges():
         plan = terms.plan(*args)
         graph = terms.diagram(*args, input_names=["d", "y"])
         assert isinstance(graph, ir.Diagram)
+        node_count = sum('["' in line for line in graph.to_mermaid().splitlines())
+        assert repr(graph) == f"Diagram(format='mermaid', nodes={node_count})"
         assert str(graph) == graph.source == graph.to_mermaid()
         assert "flowchart LR" in graph.source
         assert "d: f64[n]" in graph.source
@@ -51,6 +53,10 @@ def test_diagram_renders_derivative_programs(derivative, network):
         if network or derivative == "forward":
             assert "subgraph cluster_" in graph.to_dot()
             assert "subgraph region" in graph.to_mermaid()
+        if network:
+            lines = graph.to_mermaid().splitlines()
+            parameter = next(line.strip().split("[")[0] for line in lines if '["p0: ' in line)
+            assert f"  v0 --> {parameter}" in lines
 
 
 def test_diagram_formats_match_pretty_input_and_output_names():
@@ -77,6 +83,13 @@ def test_expensive_instruction_has_hotspot_styling():
         assert "fillcolor=" in graph.to_dot()
 
 
+def test_folded_woodbury_diagram_highlights_the_visible_gram_product():
+    with stx.use_backend("numpy"):
+        matrix = stx.diag(np.ones(10), stx.positive_definite) + stx.low_rank(np.ones((10, 3)))
+        graph = stx.plan((stx.solve(matrix, np.ones(10)), stx.logdet(matrix))).diagram()
+    assert '["matmul<br/>n·k² FLOPs"]:::hot' in graph.to_mermaid()
+
+
 def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):
     with stx.use_backend("numpy"):
         graph = terms.diagram(np.ones(3), np.arange(3.0))
@@ -87,15 +100,25 @@ def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):
             graph.to_dot() if suffix in ("gv", "dot") else graph.to_mermaid()
         )
     monkeypatch.setattr(ir.diagram.shutil, "which", lambda _: "/bin/dot")
+    rendered = []
 
     def run(command, *, input, capture_output):
         assert command[0] == "dot" and input.decode() == graph.to_dot() and capture_output
         fmt = command[1][2:]
+        rendered.append(fmt)
         return subprocess.CompletedProcess(
             command, 0, b"<svg></svg>" if fmt == "svg" else fmt.encode()
         )
 
     monkeypatch.setattr(ir.diagram.subprocess, "run", run)
+    assert graph._repr_mimebundle_(include={"text/vnd.mermaid"}) == {
+        "text/vnd.mermaid": graph.to_mermaid()
+    }
+    assert not rendered
+    bundle = graph._repr_mimebundle_()
+    assert bundle["image/svg+xml"] == bundle["text/html"] == "<svg></svg>"
+    assert bundle["text/plain"] == repr(graph)
+    assert rendered == ["svg"]
     assert graph._repr_svg_() == graph._repr_html_() == graph.to_svg() == "<svg></svg>"
     assert graph.to_pdf() == b"pdf" and graph.to_png() == b"png"
     for fmt in ("svg", "pdf", "png"):
@@ -105,6 +128,8 @@ def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):
     assert isinstance(data, Path) and data.read_bytes() == b"png"
     with pytest.raises(ValueError, match="format"):
         graph.save(tmp_path / "diagram.other")
+    with pytest.raises(ValueError, match="Add a file suffix or pass format="):
+        graph.save(tmp_path / "diagram")
 
 
 def test_notebook_falls_back_without_graphviz(monkeypatch):
@@ -112,6 +137,8 @@ def test_notebook_falls_back_without_graphviz(monkeypatch):
         graph = terms.diagram(np.ones(3), np.arange(3.0))
     monkeypatch.setattr(ir.diagram.shutil, "which", lambda _: None)
     assert graph._repr_svg_() is None and '<pre class="mermaid">' in graph._repr_html_()
+    bundle = graph._repr_mimebundle_()
+    assert bundle["text/vnd.mermaid"] == graph.to_mermaid() and "image/svg+xml" not in bundle
     for export in (graph.to_svg, graph.to_png, graph.to_pdf):
         with pytest.raises(stx.Unsupported, match="Graphviz"):
             export()

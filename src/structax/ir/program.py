@@ -170,6 +170,12 @@ class Region:
     body: tuple[Instruction, ...]
     results: tuple[Value, ...]
     status: Value
+    releases: tuple[tuple[Value, ...], ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(
+            self, "releases", _release_schedule(self.body, (*self.results, self.status))
+        )
 
     def __str__(self):
         return format_region(self)
@@ -201,6 +207,11 @@ class Program:
     inputs: tuple[Value, ...]
     body: tuple[Instruction, ...]
     results: tuple[Output, ...]
+    releases: tuple[tuple[Value, ...], ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        retained = (v for result in self.results for v in result.leaves())
+        object.__setattr__(self, "releases", _release_schedule(self.body, retained))
 
     def __str__(self):
         return format_program(self)
@@ -237,6 +248,20 @@ def dependencies(operands):
     return tuple(
         v for part in operands for v in (part.captures if isinstance(part, Region) else (part,))
     )
+
+
+def _release_schedule(body, retained):
+    """Release each temporary after its last read, including reads by nested regions."""
+    keep = set(retained)
+    last = {}
+    for index, ins in enumerate(body):
+        for value in (*ins.outputs, *dependencies(ins.inputs)):
+            if value not in keep:
+                last[value] = index
+    releases = [[] for _ in body]
+    for value, index in last.items():
+        releases[index].append(value)
+    return tuple(map(tuple, releases))
 
 
 def live(body, results, params=(), *, values_only=False):

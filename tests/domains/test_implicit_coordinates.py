@@ -177,6 +177,23 @@ def test_leading_batch_minimize(arrays):
     np.testing.assert_allclose(to_host_array(result.value), to_host_array(p))
 
 
+def test_square_batch_root_keeps_every_coordinate_in_the_successful_lane(arrays):
+    _, array = arrays
+    initial = array(np.ones((2, 2)))
+    targets = array([[1.0, 2.0], [np.nan, np.nan]])
+
+    def residual(x, target):
+        return x - target
+
+    args = residual, initial, targets
+    checked = find_root.results(*args, ndims=1, in_axes=0)
+    np.testing.assert_array_equal(
+        to_host_array(checked.status), [stx.Status.OK, stx.Status.UNRESOLVED]
+    )
+    actual = find_root(*args, ndims=1, in_axes=0)
+    np.testing.assert_allclose(to_host_array(actual), [[1.0, 2.0], [np.nan, np.nan]])
+
+
 def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
     xp, array = arrays
     initial = {"a": array(np.zeros((1, 2))), "b": array(0.0)}

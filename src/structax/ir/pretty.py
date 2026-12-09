@@ -189,6 +189,11 @@ def _dimension_groups(body):
             if ins.op == "matmul":
                 left, right = ins.inputs
                 match(left.shape[-1], right.shape[-2 if right.ndim > 1 else -1])
+            elif ins.op in ("cholesky", "solve_triangular", "lu", "eigh", "eigvalsh", "qr", "svd"):
+                matrix = ins.inputs[0]
+                match(matrix.shape[0], matrix.shape[1])
+                if ins.op == "solve_triangular":
+                    match(matrix.shape[0], ins.inputs[1].shape[0])
             elif ins.op in ("add", "sub", "mul", "div", "maximum"):
                 left, right = ins.inputs
                 for a, b in zip(reversed(left.shape), reversed(right.shape)):

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from html import escape
 from itertools import count
 from pathlib import Path
@@ -20,9 +21,10 @@ from .program import Program, Region
 _Format = Literal["mermaid", "dot"]
 _Checks = Literal["fold", "show"]
 _MERMAID_LIMIT = 200
+_NATIVE_AD = {"backend_vjp", "backend_jvp"}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Diagram:
     """An immutable graph with reusable Mermaid and Graphviz representations."""
 
@@ -37,6 +39,9 @@ class Diagram:
 
     def __str__(self) -> str:
         return self.source
+
+    def __repr__(self) -> str:
+        return f"Diagram(format={self.format!r}, nodes={self._node_count})"
 
     def to_mermaid(self) -> str:
         if self._node_count > _MERMAID_LIMIT:
@@ -71,6 +76,8 @@ class Diagram:
     ) -> Path:
         dest = Path(path)
         suffix = dest.suffix.lower().lstrip(".")
+        if format is None and not suffix:
+            raise ValueError("Add a file suffix or pass format=...")
         fmt = {"mmd": "mermaid", "gv": "dot"}.get(suffix, suffix) if format is None else format
         if fmt not in {"mermaid", "dot", "svg", "png", "pdf"}:
             raise ValueError(f"Unknown diagram format {fmt!r}")
@@ -81,8 +88,12 @@ class Diagram:
             dest.write_bytes(data)
         return dest
 
+    @cached_property
+    def _notebook_svg(self) -> str:
+        return self.to_svg()
+
     def _repr_svg_(self) -> str | None:
-        return self.to_svg() if shutil.which("dot") else None
+        return self._notebook_svg if shutil.which("dot") else None
 
     def _repr_html_(self) -> str:
         if svg := self._repr_svg_():
@@ -90,6 +101,22 @@ class Diagram:
         if self._node_count > _MERMAID_LIMIT:
             return f"<pre>{escape(self._dot)}</pre>"
         return f'<pre class="mermaid">{escape(self._mermaid)}</pre>'
+
+    def _repr_mimebundle_(self, include=None, exclude=None):
+        formats = {"text/plain", "text/html", "image/svg+xml", "text/vnd.mermaid"}
+        if include is not None:
+            formats.intersection_update(include)
+        formats.difference_update(exclude or ())
+        bundle = {}
+        if "text/plain" in formats:
+            bundle["text/plain"] = repr(self)
+        if "text/vnd.mermaid" in formats and self._node_count <= _MERMAID_LIMIT:
+            bundle["text/vnd.mermaid"] = self.to_mermaid()
+        if "image/svg+xml" in formats and (svg := self._repr_svg_()):
+            bundle["image/svg+xml"] = svg
+        if "text/html" in formats:
+            bundle["text/html"] = self._repr_html_()
+        return bundle
 
 
 def render_diagram(
@@ -113,7 +140,6 @@ def render_diagram(
     nodes = {}
     ids, regions = count(), count()
     indent = "  "
-    total = float(program.work.flops)
 
     def node(label, sources=(), hot=False):
         name = f"v{next(ids)}"
@@ -130,6 +156,13 @@ def render_diagram(
 
     def body(scope):
         nonlocal indent
+        total = sum(
+            float(ins.work.flops)
+            for ins in scope.body
+            if ins.op not in _NATIVE_AD
+            and ins.outputs[0] not in scope.aliases
+            and not scope.visible.isdisjoint(ins.outputs)
+        )
         for ins in scope.body:
             if ins.outputs[0] in scope.aliases:
                 nodes[ins.outputs[0]] = nodes[scope.aliases[ins.outputs[0]]]
@@ -148,6 +181,7 @@ def render_diagram(
                     enclosing = nodes.copy()
                     for i, value in enumerate(arg.params):
                         input_node(value, f"p{i}", nested)
+                        # Native AD regions reuse the enclosing primal inputs as parameters.
                         if value in enclosing:
                             edges.append((enclosing[value], nodes[value]))
                     body(nested)
@@ -165,7 +199,7 @@ def render_diagram(
             if ins.op == "constant":
                 labels.append(printer.static(dict(ins.static)["value"]))
             flops = float(ins.work.flops)
-            native_ad = ins.op in {"backend_vjp", "backend_jvp"}
+            native_ad = ins.op in _NATIVE_AD
             if native_ad:
                 labels.append("backend-dependent FLOPs")
             elif flops:

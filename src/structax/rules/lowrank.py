@@ -4,6 +4,7 @@ from typing import Any
 
 from .. import kernels as k
 from ..errors import Unsupported
+from ..fields import literal_one
 from ..ir import ask, guard, require, verify_promise
 from ..methods import QRCholesky
 from ..operators import (
@@ -27,6 +28,7 @@ from ..operators import (
     same,
     triangular,
 )
+from ..operators.helpers import weight_value
 from ..operators.positive_scalars import checked_positive
 from ..properties import (
     full_column_rank,
@@ -76,6 +78,24 @@ def thin_parts(a: Operator) -> tuple[Operator, Operator] | None:
 
 
 lowrank = shapes.Shape("low-rank", thin_parts, part_names=("left factor", "right factor"))
+
+
+def capacitance_entries(a, dtype):
+    """Form a Woodbury core I + w P U directly from the stored thin columns U."""
+    if not isinstance(a, Sum) or len(a.terms) != 2:
+        return None
+    unit, product = a.terms
+    shift, weight = a.weights
+    if not isinstance(unit, Identity) or not literal_one(shift) or not isinstance(product, Product):
+        return None
+    basis = product.factors[-1]
+    if not isinstance(basis, Dense) or basis.shape[1] >= basis.shape[0]:
+        return None
+    columns = as_original(basis.oriented(basis.matrix), dtype)
+    projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
+    if not literal_one(weight):
+        projected = weight_value(weight, dtype) * projected
+    return k.eye(n=unit.shape[0], dtype=dtype) + projected
 
 
 def thin_requests(a: Product) -> tuple[shapes.Request, shapes.Request]:

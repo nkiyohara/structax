@@ -454,7 +454,7 @@ class NumPy(Backend):
         "mul": partial(_common, np.multiply),
         "div": _floating(np.true_divide),
         "neg": np.negative,
-        "conj": np.conj,
+        "conj": lambda x: np.conj(x) if np.iscomplexobj(x) else np.real(x),
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
         "component_abs": _floating(partial(component_abs, np)),

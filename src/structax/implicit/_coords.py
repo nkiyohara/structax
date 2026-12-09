@@ -157,4 +157,5 @@ def coordinate_solve(
         value = (space.unpack(value[0]), value[1])
     else:
         value = space.unpack(value)
-    return replace(result, value=value)
+    # Each flat solver has already masked its failed coordinates before unpacking.
+    return replace(result, value=value, _masked=True)
