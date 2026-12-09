@@ -229,3 +229,8 @@ theorem Structax.Algebra.nonnegative_function {𝕜 n : Type*} [RCLike 𝕜]
     (U * Matrix.diagonal (fun i ↦ (f (d i) : 𝕜)) * Uᴴ).PosSemidef := by
   exact (Matrix.PosSemidef.diagonal (fun i ↦
     RCLike.ofReal_nonneg.mpr (hf i))).mul_mul_conjTranspose_same U
+
+/-- Over the real field, conjugate transpose and transpose coincide. -/
+theorem Structax.Algebra.real_hermitian_iff_symmetric {n : Type*} (A : Matrix n n ℝ) :
+    A.IsHermitian ↔ A.IsSymm :=
+  Matrix.isHermitian_iff_isSymm

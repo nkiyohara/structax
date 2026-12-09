@@ -251,3 +251,69 @@ def test_jax_plan_preserves_device_placement():
         os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=2"
     )
     subprocess.run([sys.executable, "-c", source], check=True, env=env)
+
+
+def test_compiled_plan_binds_a_shared_operator_before_jax_tracing():
+    def queries(d, y):
+        k = stx.diag(d, stx.positive_definite)
+        return stx.solve(k, y), stx.logdet(k)
+
+    d, y = jnp.array([2.0, 4.0]), jnp.array([6.0, 8.0])
+    compiled = stx.plan(queries(d, y)).compile()
+    for q, expected in (
+        (queries(d, y), y / d),
+        (
+            stx.batch(queries, jnp.stack((d, 2 * d)), y, ndims=(1, 0)),
+            jnp.stack((y / d, y / (2 * d))),
+        ),
+    ):
+        x, ld = compiled(q, errors="raise")
+        np.testing.assert_allclose(x, expected)
+        np.testing.assert_allclose(ld, stx.compute(q)[1])
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_materialized_rule_operand_preserves_status_and_derivatives(backend):
+    xp = jnp if backend == "jax" else pytest.importorskip("torch")
+    a = xp.asarray([[2.0, 0.0], [0.0, 3.0]])
+
+    def loss(x):
+        op = stx.assume(stx.einsum("ij->ij", x), stx.hermitian)
+        q = stx.eigenpairs(op)
+        return stx.compute(q)[0].sum()
+
+    if backend == "torch":
+        a.requires_grad_(True)
+        (gradient,) = xp.autograd.grad(loss(a), (a,))
+        np.testing.assert_allclose(gradient.detach(), np.eye(2))
+    else:
+        np.testing.assert_allclose(jax.grad(loss)(a), np.eye(2))
+        _, tangent = jax.jvp(loss, (a,), (a,))
+        np.testing.assert_allclose(tangent, 5.0)
+    assert np.isnan(float(loss(xp.asarray([[float("nan"), 0.0], [0.0, 1.0]]))))
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_batch_broadcasts_a_constant_rule_alongside_a_network(backend):
+    xp = {"jax": jnp, "numpy": np}.get(backend) or pytest.importorskip("torch")
+
+    def queries(x):
+        return stx.einsum("i->", x), stx.trace(stx.identity(2))
+
+    with stx.use_backend(backend):
+        arrays = xp.arange(6.0).reshape(2, 3)
+        sums, traces = stx.compute(stx.batch(queries, arrays, ndims=(1,)))
+    np.testing.assert_array_equal(sums, [3.0, 12.0])
+    np.testing.assert_array_equal(traces, [2.0, 2.0])
+
+
+def test_public_query_roots_are_validated_before_planning():
+    a = np.eye(2)
+    op = stx.dense(a)
+    for q in (op, [op], (op, stx.einsum("ii->", a))):
+        with pytest.raises(TypeError, match="Expected a query"):
+            stx.compute(q)
+    with pytest.raises(TypeError, match="stx.to_dense"):
+        np.asarray(op)
+    with pytest.raises(TypeError, match="stx.dense"):
+        stx.factor(a)

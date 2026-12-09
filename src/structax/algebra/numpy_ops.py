@@ -26,7 +26,7 @@ def as_dimension_tuple(value):
 def distinct_axis_positions(axis, rank):
     result = normalize_axis_positions(axis, rank)
     if len(set(result)) != len(result):
-        raise ValueError("axis distinct_axis_positions must be distinct")
+        raise ValueError("axes must be distinct")
     return result
 
 
@@ -118,7 +118,7 @@ def broadcast_to(a, shape):
     old = g.signature.axes
     extra = len(shape) - len(old)
     if extra < 0:
-        raise ValueError("broadcast target has fewer as_dimension_tuple than the operand")
+        raise ValueError("broadcast target has fewer dimensions than the operand")
     wires, ports = list(g.wires), []
     for i, n in enumerate(shape):
         j = i - extra
@@ -170,7 +170,7 @@ def squeeze(a, axis=None):
 
 
 def expand_dims(a, axis):
-    """Insert singleton axes at distinct_axis_positions in the output tensor."""
+    """Insert singleton axes at the requested positions in the output tensor."""
     g, axes = as_tensor_network(a), as_dimension_tuple(axis)
     rank = len(g.signature.axes) + len(axes)
     added = distinct_axis_positions(axes, rank)

@@ -135,7 +135,11 @@ class Operator(Structured):
     @property
     def H(self) -> "Operator":
         """The adjoint (conjugate transpose)."""
-        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)):
+        from .expressions import is_real
+
+        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)) or (
+            symmetric in self.properties and is_real(self.dtype)
+        ):
             return self
         if skew_hermitian in self.properties:
             return -self
@@ -144,7 +148,12 @@ class Operator(Structured):
     @property
     def T(self) -> "Operator":
         """The transpose."""
-        if symmetric in self.properties:
+        from .expressions import is_real
+
+        if symmetric in self.properties or (
+            self.properties.intersection((hermitian, positive_definite, positive_semidefinite))
+            and is_real(self.dtype)
+        ):
             return self
         return self._transform(False)
 
@@ -305,6 +314,10 @@ class Operator(Structured):
         return result
 
     __array_priority__ = 1000
+    __array_ufunc__ = None
+
+    def __array__(self, dtype=None, copy=None):
+        raise TypeError("Cannot convert Operator directly to an array; use stx.to_dense(op).")
 
     def _transform(self, adjoint):
         raise Unsupported(f"{type(self).__name__} has no orientation rule")

@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from operator import index as integer_index
 from types import CellType, FunctionType, ModuleType
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import numpy as np
 
@@ -55,29 +56,55 @@ class _Factory(Structured):
         return self.function.__name__
 
     def __call__(self, *args, **kwargs):
-        fn = self.function
-        namespace = fn.__globals__
-        cells = list(fn.__closure__ or ())
-        defaults, keywords = fn.__defaults__, fn.__kwdefaults__
-        for kind, key, value in self.bindings:
-            if kind == "cell":
-                cells[key] = CellType(value)
-            elif kind == "global":
-                if namespace is fn.__globals__:
-                    namespace = dict(namespace)
-                namespace[key] = value
-            elif kind == "defaults":
-                defaults = value
-            else:
-                keywords = value
-        bound = FunctionType(fn.__code__, namespace, fn.__name__, defaults, tuple(cells) or None)
-        bound.__kwdefaults__ = keywords
-        return bound(*args, **kwargs)
+        return _rebind(self.function, self.bindings)(*args, **kwargs)
+
+
+def _rebind(fn, bindings):
+    namespace = fn.__globals__
+    cells = list(fn.__closure__ or ())
+    defaults, keywords = fn.__defaults__, fn.__kwdefaults__
+    for kind, key, value in bindings:
+        if kind == "cell":
+            cells[key] = CellType(value)
+        elif kind == "global":
+            if namespace is fn.__globals__:
+                namespace = dict(namespace)
+            namespace[key] = value
+        elif kind == "defaults":
+            defaults = value
+        else:
+            keywords = value
+    bound = FunctionType(fn.__code__, namespace, fn.__name__, defaults, tuple(cells) or None)
+    bound.__kwdefaults__ = keywords
+    return bound
 
 
 def bind_factory(function, bindings):
     """Bind explicit inputs to the captured variables of a Python query factory."""
     return _Factory(function, tuple(bindings))
+
+
+_templates = WeakKeyDictionary()
+
+
+def _static_template(fn, bindings):
+    # Repeated binding of one builder must preserve its structural identity.
+    # Keeping the original function here would keep its captured tracers alive.
+    slots = tuple((kind, key) for kind, key, _ in bindings)
+    templates = _templates.setdefault(fn, {})
+    if slots not in templates:
+        template = _rebind(fn, [(kind, key, None) for kind, key in slots])
+        namespace = {
+            k: template.__globals__[k]
+            for k in (*fn.__code__.co_names, "__builtins__")
+            if k in template.__globals__
+        }
+        static_fn = FunctionType(
+            fn.__code__, namespace, fn.__name__, template.__defaults__, template.__closure__
+        )
+        static_fn.__kwdefaults__ = template.__kwdefaults__
+        templates[slots] = static_fn
+    return templates[slots]
 
 
 def _capture_factory(node):
@@ -106,7 +133,9 @@ def _capture_factory(node):
             capture("global", name, fn.__globals__[name])
     capture("defaults", None, fn.__defaults__)
     capture("keywords", None, fn.__kwdefaults__)
-    return replace(node, preconditioner=bind_factory(fn, bindings)) if bindings else node
+    if not bindings:
+        return node
+    return replace(node, preconditioner=bind_factory(_static_template(fn, bindings), bindings))
 
 
 def _capture_methods(tree):

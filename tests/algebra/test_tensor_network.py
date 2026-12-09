@@ -437,3 +437,21 @@ def test_storage_roundtrip(backend):
         if backend == "torch":
             run = torch.compile(evaluate_dense, backend="eager", fullgraph=True)
             np.testing.assert_allclose(run(rebuilt), np.diag([1.0, 2.0]))
+
+
+def test_transformed_isometries_and_consumed_premises():
+    with stx.use_backend("numpy"):
+        q = stx.assume(matrix(np.eye(3, 2)), stx.isometry)
+        for transpose in (q.T, q.H):
+            assert stx.full_row_rank in transpose.properties
+            assert stx.isometry not in transpose.properties
+        u = stx.assume(matrix(np.eye(2)), stx.unitary)
+        assert all(stx.unitary in transposed.properties for transposed in (u.T, u.H))
+        operand = matrix(np.eye(3, 2), properties=(stx.isometry,))
+        product = operand.H @ operand
+        plan = stx.plan(product)
+        np.testing.assert_allclose(plan(product), np.eye(2))
+        assert any(prop == stx.isometry for _, prop in plan.relied_on)
+        assert any(
+            step.rule.proof == "Structax.Hypergraph.isometry_cancel" for step in plan.rewrite_steps
+        )

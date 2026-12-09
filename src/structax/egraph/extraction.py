@@ -156,6 +156,9 @@ class _Search:
             case LeafNode():
                 yield choose(node.kind, _leaf_value(node))
             case NetworkNode():
+                if not m or not n:
+                    yield choose("empty tensor", _dense(m, n))
+                    return
                 if node.as_axis_permutation is not None:
                     step = _step(0, m, m)
                     yield choose(

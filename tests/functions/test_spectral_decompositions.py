@@ -472,3 +472,63 @@ def test_randomized_triplets_share_the_keyed_projection_smoke(autodiff_backend, 
 )
 def test_iterative_vector_derivatives_are_refused_smoke(method):
     test_iterative_vector_derivatives_are_refused(method)
+
+
+@pytest.mark.parametrize("query", [stx.eigenpairs, stx.singular_triplets])
+@pytest.mark.parametrize("gap", [1.0, 1e-15])
+def test_spectral_derivatives_are_invariant_under_query_composition(query, gap):
+    with jax.enable_x64():
+        a = jnp.diag(jnp.array([2.0, 2.0 + gap, 5.0]))
+        direction = jnp.ones_like(a)
+
+        def calculate(x, mixed):
+            q = query(stx.dense(x, stx.hermitian))
+            return stx.compute((q, stx.einsum("ii->", x)))[0] if mixed else stx.compute(q)
+
+        def derivatives(mixed):
+            def f(x):
+                return calculate(x, mixed)
+
+            primal, jvp = jax.jvp(f, (a,), (direction,))
+            vjp = jax.grad(lambda x: sum(v.sum() for v in f(x)))(a)
+            return (*primal, *jvp, vjp)
+
+        single, mixed = derivatives(False), derivatives(True)
+        for expected, actual in zip(single, mixed, strict=True):
+            np.testing.assert_allclose(actual, expected, equal_nan=True)
+        assert np.isnan(mixed[-1]).all() if gap < 1e-10 else np.isfinite(mixed[-1]).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_symmetry_implies_hermitian_exactly_over_real_scalars(dtype):
+    from structax.rules import infer
+
+    with stx.use_backend("numpy"):
+        a = np.diag(np.array([2, -4, 1], dtype=dtype))
+        if np.issubdtype(dtype, np.complexfloating):
+            a[0, 0] += 1j
+        for op in (stx.dense(a), stx.einsum("ij->ij", a)):
+            symmetric = stx.assume(op, stx.symmetric)
+            p = stx.plan(stx.eigvals(symmetric))
+            vals = p(stx.eigvals(symmetric))
+            real = np.issubdtype(dtype, np.floating)
+            assert (stx.hermitian in infer(symmetric, stx.default_rules)) == real
+            assert (
+                stx.symmetric in infer(stx.assume(op, stx.hermitian), stx.default_rules)
+            ) == real
+            assert np.isrealobj(vals) == real
+            if real:
+                np.testing.assert_allclose(vals, [-4, 1, 2])
+                assert stx.symmetric in {prop for _, prop in (*p.verified, *p.relied_on)}
+            else:
+                np.testing.assert_allclose(vals, [-4, 2 + 1j, 1])
+
+
+@pytest.mark.parametrize("which", ["smallest", "largest"])
+@pytest.mark.parametrize("k", [None, 2])
+def test_spectrum_order_is_independent_of_representation(which, k):
+    with stx.use_backend("numpy"):
+        a = np.diag([2.0, -4.0, 1.0])
+        expected = ([1, 2] if k and which == "smallest" else [-4, 2, 1])[:k]
+        for op in (stx.dense(a), stx.einsum("ij->ij", a)):
+            np.testing.assert_allclose(stx.compute(stx.eigvals(op, k=k, which=which)), expected)

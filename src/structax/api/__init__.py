@@ -1,5 +1,6 @@
 """Public entry points and compiled execution plans."""
 
+from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
@@ -30,6 +31,7 @@ from .recording import record_plans as record_plans
 
 __all__ = [
     "Plan",
+    "Diagram",
     "ComputeFunction",
     "Batch",
     "clear_plan_caches",

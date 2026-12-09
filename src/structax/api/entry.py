@@ -4,8 +4,10 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
+from inspect import signature
 from math import prod
 from pathlib import Path
+from types import FunctionType
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
@@ -17,7 +19,6 @@ from ..limits import Limits
 from ..operators import Dense, Operator
 from ..planner import report
 from ..planner.autotune import tune_plan
-from ..planner.goals import require_query
 from ..planner.structure import (
     Batch,
     batch_queries,
@@ -32,6 +33,7 @@ from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
 from .network_plan import (
     _compile_network_plan,
+    _map_roots,
     _NetworkPlan,
     contains_network,
     named_sizes,
@@ -66,7 +68,7 @@ _P = ParamSpec("_P")
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class ComputeFunction(Generic[_P]):
+class _ComputePolicy(Generic[_P]):
     """A query builder with a reusable execution policy."""
 
     build_queries: Callable[_P, Any]
@@ -89,24 +91,24 @@ class ComputeFunction(Generic[_P]):
                 object.__setattr__(self, name, getattr(function, name))
         object.__setattr__(self, "__wrapped__", function)
 
-    def __get__(self, instance, owner=None):
-        if instance is None:
-            return self
-        return type(self)(
-            self.build_queries.__get__(instance, owner),
-            errors=self.errors,
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
-        )
+    def __repr__(self):
+        return f"<compute function {self.__name__}{signature(self.build_queries)}>"
 
-    def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+    def _call_method(self, instance, /, *args, **kwargs):
+        from ._torch import compiled_compute, prepare_compute
+
+        prepare_compute(self)
+        return compiled_compute(self, args, kwargs, instance)
+
+    def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         compiler = sys.modules.get("torch.compiler")
         if compiler is not None and compiler.is_compiling():
             from ._torch import compiled_compute, prepare_compute
 
-            if prepare_compute(self):
-                return compiled_compute(self, args, kwargs)
+            if hasattr(self, "_unbound"):
+                return self._unbound._call_method(self.build_queries.__self__, *args, **kwargs)
+            prepare_compute(self)
+            return compiled_compute(self, args, kwargs)
         return values(self.results(*args, **kwargs), errors=self.errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
@@ -144,24 +146,86 @@ class ComputeFunction(Generic[_P]):
             limits=self.limits,
         )
 
-    def diagram(
-        self,
-        /,
-        *args,
-        format: Literal["mermaid", "dot"] = "mermaid",
-        checks: Literal["fold", "show"] = "fold",
-        derivative: Literal["reverse", "forward"] | None = None,
-        input_names: Sequence[str] | None = None,
-        output_names: Sequence[str] | None = None,
-        **kwargs,
-    ) -> Diagram:
-        return self.plan(*args, **kwargs).diagram(
-            format=format,
-            checks=checks,
-            derivative=derivative,
-            input_names=input_names,
-            output_names=output_names,
+    def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
+        """Draw the builder's plan, naming input slots from its arguments."""
+        sig = signature(self.build_queries)
+        # Older callers supplied input_names to the renderer. A builder that
+        # accepts that keyword always gets it.
+        if "input_names" in kwargs:
+            try:
+                sig.bind(*args, **kwargs)
+            except TypeError:
+                labels = kwargs.pop("input_names")
+                return self.plan(*args, **kwargs).diagram(input_names=labels)
+        query = self.build_queries(*args, **kwargs)
+        planned = plan(
+            query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits
         )
+        labels = {id(v): k for k, v in sig.bind(*args, **kwargs).arguments.items()}
+        slots = separate_inputs(query)[1]
+        names = [labels[id(v)] for v in slots] if all(id(v) in labels for v in slots) else None
+        return planned.diagram(input_names=names)
+
+
+class _ComputeMethod:
+    def __init__(self, computed):
+        self.computed = computed
+        self.policy = computed._policy
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self.computed
+        compiler = sys.modules.get("torch.compiler")
+        if compiler is not None and compiler.is_compiling():
+            return partial(self.policy._call_method, instance)
+        cache = getattr(instance, "__dict__", None)
+        key = f"_structax_bound_{id(self)}"
+        if cache is not None and key in cache:
+            return cache[key]
+        bound = ComputeFunction(
+            self.computed.build_queries.__get__(instance, owner),
+            errors=self.computed.errors,
+            verify_residuals=self.computed.verify_residuals,
+            rules=self.computed.rules,
+            limits=self.computed.limits,
+        )
+        object.__setattr__(bound._policy, "_unbound", self.computed._policy)
+        if cache is not None:
+            cache[key] = bound
+        return bound
+
+
+@dataclass(frozen=True, eq=False, init=False, repr=False)
+class ComputeFunction(partial, _ComputePolicy[_P]):
+    """A function descriptor exposing the builder's execution and inspection methods."""
+
+    def __new__(cls, function, **options):
+        policy = _ComputePolicy(function, **options)
+
+        def entry(*args, **kwargs):
+            return policy._execute(*args, **kwargs)
+
+        entry.__code__ = entry.__code__.replace()
+        self = partial.__new__(cls, entry)
+        object.__setattr__(self, "_policy", policy)
+        self.__dict__.update(policy.__dict__)
+        for name in ("__code__", "__closure__", "__globals__", "__defaults__", "__kwdefaults__"):
+            object.__setattr__(self, name, getattr(entry, name))
+        return self
+
+    def __init__(self, function, **options):
+        pass
+
+    def __repr__(self):
+        return _ComputePolicy.__repr__(self)
+
+    def __set_name__(self, owner, name):
+        setattr(owner, name, _ComputeMethod(self))
+
+    @property
+    def __class__(self):
+        # Like a function proxy, expose the concrete entry to inspect and Dynamo.
+        return FunctionType
 
 
 @overload
@@ -360,9 +424,10 @@ def plan(
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
-    network = contains_network(queries.layout.tree if isinstance(queries, Batch) else queries)
-    if not network and not isinstance(queries, (Batch, Mapping, tuple, list)):
-        require_query(queries)
+    tree = queries.layout.tree if isinstance(queries, Batch) else queries
+    roots = []
+    _map_roots(tree, roots.append)
+    network = any(map(contains_network, roots))
     compile_plan = _compile_network_plan if network else _compile_rule_plan
     structure, arrays = separate_inputs(queries)
 
@@ -468,7 +533,9 @@ def explain(
             text = f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
             if not brief:
                 text += "\n" + str(
-                    _batch_cost(planned.cost(), queries.shape, queries.layout.backend)
+                    _batch_cost(
+                        planned.cost(derivative=derivative), queries.shape, queries.layout.backend
+                    )
                 )
         if names:
             labels = named_sizes(queries, names)

@@ -1,8 +1,9 @@
 """Batch scaling for shared API reports."""
 
+from dataclasses import replace
 from math import prod
 
-from ..kernels.cost import Cost, Work
+from ..kernels.cost import Work
 
 
 def _batch_work(work, count, *, sequential=False):
@@ -18,9 +19,9 @@ def _batch_cost(cost, shape, backend):
     def scale(work):
         return _batch_work(work, prod(shape), sequential=backend == "numpy")
 
-    return Cost(
-        scale(cost.factor),
-        {name: scale(work) for name, work in cost.queries.items()},
-        scale(cost.checks),
-        cost.sizes,
+    return replace(
+        cost,
+        factor=scale(cost.factor),
+        queries={name: scale(work) for name, work in cost.queries.items()},
+        checks=scale(cost.checks),
     )

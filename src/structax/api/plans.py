@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Any, Literal, overload
 
 from ..algebra import TensorNetwork
+from ..algebra.canonical import canonicalize
 from ..backends import by_name
 from ..backends.base import Backend
 from ..backends.batching import batch_implicit
@@ -23,6 +24,7 @@ from ..kernels.cost import Cost
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator
+from ..operators.expressions import is_real, operators_in
 from ..planner import report
 from ..planner.assemble import Assembled, LimitExceeded
 from ..planner.autotune import (
@@ -42,12 +44,14 @@ from ..planner.structure import (
     separate_inputs,
     separated_slots,
     strong_arrays,
+    torch_input_binding,
 )
-from ..properties import Property
+from ..properties import Property, hermitian, symmetric
 from ..queries import Query
 from ..result import Diagnostics, Result, values
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
+from ._derivative_diagram import derivative_graph
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
 
@@ -98,9 +102,28 @@ def _diagnose_limits(graph):
 
 
 def _pack(template, leaves):
-    if isinstance(template, (Query, Operator)):
+    if isinstance(template, (Query, TensorNetwork)):
         return next(leaves)
     return map_container(template, lambda _, child: _pack(child, leaves))
+
+
+def _records(outputs):
+    return tuple((r.value, r.status, tuple(v for _, v in r.diagnostics)) for r in outputs)
+
+
+def _output_labels(tree):
+    def labels(value, prefix):
+        if isinstance(value, Mapping):
+            return [
+                label
+                for k, v in value.items()
+                for label in labels(v, f"{prefix}.{k}" if prefix else str(k))
+            ]
+        if isinstance(value, (tuple, list)):
+            return [label for i, v in enumerate(value) for label in labels(v, f"{prefix}[{i}]")]
+        return [prefix]
+
+    return labels(tree, "")
 
 
 class Plan(abc.ABC):
@@ -216,35 +239,58 @@ class _ProgramPlan(Plan):
 
     _native_autodiff = False
 
+    @cached_property
+    def _cancellations(self):
+        records = []
+        for op in operators_in(self.structure.tree):
+            if isinstance(op, TensorNetwork):
+                for coeff in op._coefficients:
+                    for prop, side in coeff.cancellations:
+                        rows = side == "rows"
+                        rule = Rule(
+                            kind="rewrite",
+                            name=f"{prop.name}_cancel",
+                            body=canonicalize,
+                            statement="Contract orthonormal rows."
+                            if rows
+                            else "Contract orthonormal columns.",
+                            proof=f"Structax.Hypergraph.{prop.name}_cancel",
+                            when=prop,
+                        )
+                        path = f"cancelled generator[{len(records)}]"
+                        source = "A @ A.H" if rows else "A.H @ A"
+                        records.append(((path, prop), RewriteStep(rule, None, None, source, "I")))
+        return tuple(records)
+
+    def __repr__(self) -> str:
+        queries, rules = self._root_count, len(self.rules_used)
+        counts = f"{queries} {'query' if queries == 1 else 'queries'}, "
+        counts += f"{rules} {'rule' if rules == 1 else 'rules'}"
+        methods = ", ".join(method.__name__ for method in self.methods)
+        mode = f"methods=({methods})" if methods else "exact"
+        return f"Plan({counts}, {mode})"
+
     def compile(self, **kwargs):
-        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
+        """Compile flat numerical calls while binding shared query inputs on the host."""
         if self.backend.name == "jax":
-            import jax
-
-            static = kwargs.pop("static_argnames", ()) or ()
-            if isinstance(static, str):
-                static = (static,)
-            return jax.jit(self, static_argnames=(*static, "errors"), **kwargs)
-        if self.backend.name == "torch":
-            import torch
-
-            # Static query binding includes Python dataclass traversal. Compile the
-            # numerical entry points on flat arrays, including the whole batch map.
-            return partial(
-                self._compiled_values,
-                call=torch.compile(self.call, **kwargs),
-                batch_call=torch.compile(self._batch_records, **kwargs),
-            )
-        return self
+            from jax import jit as compile_call
+        elif self.backend.name == "torch":
+            from torch import compile as compile_call
+        else:
+            return self
+        return partial(
+            self._compiled_values,
+            call=compile_call(self.call, **kwargs),
+            batch_call=partial(
+                self._batch_records, flat_call=compile_call(self._batch_call, **kwargs)
+            ),
+        )
 
     def _primal(self, *arrays):
         """Run the plan: each answer's value, status and diagnostics, then the arrays of
         the forms it chose, which the derivatives hold."""
         records = run(self._program, arrays, self.backend, native_autodiff=self._native_autodiff)
-        answers = tuple(
-            (r.value, r.status, tuple(v for _, v in r.diagnostics))
-            for r in records[: self._root_count]
-        )
+        answers = _records(records[: self._root_count])
         return answers, tuple(r.value for r in records[self._root_count :])
 
     def _empty_batch(self, *arrays):
@@ -275,7 +321,7 @@ class _ProgramPlan(Plan):
             if limit is not None and measured > limit:
                 raise LimitExceeded(self, work=_batch_work(work, count))
 
-    def _batch_records(self, queries, arrays):
+    def _batch_records(self, queries, arrays, *, flat_call=None):
         count = prod(queries.shape)
         self._check_batch_work(count)
         table = self.backend.kernels
@@ -287,13 +333,9 @@ class _ProgramPlan(Plan):
             for a, n in zip(arrays, queries.ndims, strict=True)
         )
         if self.backend.name == "numpy":
-            outputs = run_batch(self._program, prepared, self.backend, count=count)
-            records = tuple(
-                (r.value, r.status, tuple(v for _, v in r.diagnostics))
-                for r in outputs[: self._root_count]
-            )
+            records = self._numpy_batch(prepared, count)
         else:
-            records, _ = self._batch_call(*prepared)
+            records, _ = (flat_call or self._batch_call)(*prepared)
 
         def restore(value):
             if isinstance(value, tuple):
@@ -301,6 +343,10 @@ class _ProgramPlan(Plan):
             return table["reshape"](value, shape=queries.shape + tuple(value.shape[1:]))
 
         return restore(records)
+
+    def _numpy_batch(self, arrays, count):
+        outputs = run_batch(self._program, arrays, self.backend, count=count)
+        return _records(outputs[: self._root_count])
 
     def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
         return values(self.results(queries), errors=errors)
@@ -324,30 +370,20 @@ class _ProgramPlan(Plan):
     ) -> Diagram:
         from ..ir import render_diagram
 
-        program = self._derivative_program(derivative) if derivative is not None else None
-        if program is None:
+        tree = self.structure.tree
+        names = (
+            _output_labels(tree)
+            if isinstance(tree, Mapping)
+            else [f"output {i}" for i in range(self._root_count)]
+        )
+        if derivative is None:
             program = replace(self._program, results=self._program.results[: self._root_count])
-            tree = self.structure.tree
             if output_names is None and isinstance(tree, Mapping):
-
-                def labels(value, prefix):
-                    if isinstance(value, Mapping):
-                        return [
-                            label
-                            for key, child in value.items()
-                            for label in labels(child, f"{prefix}.{key}")
-                        ]
-                    if isinstance(value, (tuple, list)):
-                        return [
-                            label
-                            for i, child in enumerate(value)
-                            for label in labels(child, f"{prefix}[{i}]")
-                        ]
-                    return [prefix]
-
-                output_names = [
-                    label for key, value in tree.items() for label in labels(value, str(key))
-                ]
+                output_names = names
+        else:
+            program, inputs, outputs = derivative_graph(self, derivative, names)
+            input_names = inputs if input_names is None else input_names
+            output_names = outputs if output_names is None else output_names
         return render_diagram(
             program,
             format=format,
@@ -356,7 +392,19 @@ class _ProgramPlan(Plan):
             output_names=output_names,
         )
 
+    def _prepare_binding(self):
+        if self.structure.backend == "torch":
+            from ._torch import trace_flat_call
+
+            object.__setattr__(self, "_bind_tensors", torch_input_binding(self.structure))
+            object.__setattr__(self, "call", trace_flat_call(self.call))
+
     def _bind_queries(self, queries):
+        if self.structure.backend == "torch" and not isinstance(queries, Batch):
+            from torch.compiler import is_compiling
+
+            if is_compiling():
+                return self.structure, self._bind_tensors(queries)
         return separate_inputs(queries)
 
     def _answer_queries(self, queries, *, call, batch_call):
@@ -446,6 +494,7 @@ class _RulePlan(_ProgramPlan):
         object.__setattr__(
             self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
         )
+        self._prepare_binding()
 
     def _backward(self, *args):
         with _diagnose_limits(self._assembled.graph):
@@ -473,14 +522,6 @@ class _RulePlan(_ProgramPlan):
     def _choice(self) -> Mapping[Goal, Candidate]:
         """A read-only mapping with independent candidate metadata."""
         return MappingProxyType(_snapshot(self._assembled.choice))
-
-    def __repr__(self) -> str:
-        queries, rules = len(self._assembled.graph.roots), len(self.rules_used)
-        counts = f"{queries} {'query' if queries == 1 else 'queries'}, "
-        counts += f"{rules} {'rule' if rules == 1 else 'rules'}"
-        methods = ", ".join(method.__name__ for method in self.methods)
-        mode = f"methods=({methods})" if methods else "exact"
-        return f"Plan({counts}, {mode})"
 
     @property
     def _root_count(self):
@@ -607,10 +648,7 @@ class _RulePlan(_ProgramPlan):
         if paths is not None and (
             not isinstance(paths, Mapping) or any(not isinstance(path, str) for path in paths)
         ):
-            raise TypeError(
-                "Plan.cost names sizes by path, such as paths={'K': 'n'}. "
-                "To name an operator, use stx.cost(queries, names={A: 'm'})."
-            )
+            raise TypeError("To name operands, use stx.cost(queries, names={A: 'm'}).")
         program = self._derivative_program(derivative)
         return report.cost(
             self._assembled,
@@ -624,7 +662,7 @@ class _RulePlan(_ProgramPlan):
     def relied_on(self) -> tuple[tuple[str, Property], ...]:
         """The promises the plan uses without verifying them, as `(path, property)`
         pairs such as `("K.terms[0].factors[1]", positive_definite)`."""
-        return report.promises(self._assembled)[1]
+        return (*report.promises(self._assembled)[1], *(pair for pair, _ in self._cancellations))
 
     @property
     def exact(self) -> bool:
@@ -640,17 +678,28 @@ class _RulePlan(_ProgramPlan):
     def rules_used(self) -> tuple[Rule, ...]:
         """The rules the plan uses, each once, in the order `explain` lists them, the
         facts behind the properties it relies on last, in the order of the rule set."""
-        return self._rules_used
+        return (*self._rules_used, *(s.rule for _, s in self._cancellations))
 
     @property
     def rewrite_steps(self) -> tuple[RewriteStep, ...]:
         """The selected rewrite applications, with symbolic operands and their choices."""
-        return report.rewrite_steps(self._assembled)
+        return (*report.rewrite_steps(self._assembled), *(s for _, s in self._cancellations))
 
     @property
     def verified(self) -> tuple[tuple[str, Property], ...]:
         """The promises the plan verifies at run time, reported as `VIOLATED` when false."""
-        return report.promises(self._assembled)[0]
+        verified = report.promises(self._assembled)[0]
+        locations = report.locations(self._assembled.graph)
+        declared = []
+        for path, prop in verified:
+            op = locations.get(path)
+            if op is not None and is_real(op.dtype):
+                if prop == hermitian and symmetric in op.properties:
+                    prop = symmetric
+                elif prop == symmetric and hermitian in op.properties:
+                    prop = hermitian
+            declared.append((path, prop))
+        return tuple(declared)
 
 
 def restore_rule_plan(layout, assembled, rules, limits, tuning=None):

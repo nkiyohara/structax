@@ -25,7 +25,7 @@ def _apply_axis(g, axis, make, *args):
     arrays = array_leaves(g)
     with use_backend(backend_of(*arrays).name):
         op = make(g.signature.axes[axis].size, *args, like=next(iter(arrays), None))
-    if op.dtype is None and isinstance(g.dtype, np.dtype):
+    if op.dtype is None and isinstance(g.dtype, np.dtype) and g.dtype.kind != "b":
         op = op.astype(g.dtype)
     axes = g.signature.axes
     other = tuple(i for i in range(len(axes)) if i != axis)
@@ -221,7 +221,7 @@ def prefix_sum(n, *, dtype=None):
     return prefix_sum_kernel(Axis(n).size, dtype=dtype)
 
 
-def cumsum(a, axis=-1, *, dtype=None):
+def cumsum(a, axis=None, *, dtype=None):
     """Inclusive prefix sums along a tensor axis."""
     g = _array_network(a, "prefix_sum")
     if axis is None:

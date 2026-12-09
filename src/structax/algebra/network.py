@@ -15,7 +15,7 @@ from ..errors import Unsupported
 from ..fields import array_leaves, static
 from ..operators import Dense, ImagPart, Operator, same
 from ..operators.base import as_tensor_network
-from ..operators.helpers import promote_dtypes, weight_dtype
+from ..operators.helpers import promote_dtypes, transposed_properties, weight_dtype
 from .canonical import canonicalize
 from .evaluate import evaluate_dense, permute_action
 from .nodes import TensorNode, Wire, _Coefficient, operator_entries
@@ -326,7 +326,12 @@ class TensorNetwork(Operator):
 
     def transpose(self, axes=None):
         if axes is None:
-            return replace(self, output_ports=self.input_ports, input_ports=self.output_ports)
+            return replace(
+                self,
+                output_ports=self.input_ports,
+                input_ports=self.output_ports,
+                properties=transposed_properties(self.properties),
+            )
         axes = normalize_axis_positions(axes, len(self.signature.axes))
         cut = len(self.output_ports)
         return self._recut(axes[:cut], axes[cut:])
@@ -346,6 +351,7 @@ class TensorNetwork(Operator):
             self.input_ports,
             self.output_ports,
             self.coefficient.conjugate(),
+            properties=transposed_properties(self.properties),
         )
 
     T = property(transpose)

@@ -1,4 +1,4 @@
-"""Compatibility facade for structural query rules.
+"""Lazy registry of structural query rules.
 
 Structure providers import lightweight helpers while registering their own forms.
 Load the consuming rules on demand, after those providers have initialized, to

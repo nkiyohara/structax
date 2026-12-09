@@ -120,6 +120,13 @@ def plan_summary(plan) -> dict:
         },
         "explanation": plan.explain(),
     }
+    if getattr(plan, "stage", None) is not None:
+        core["stages"] = {
+            "network": sha256(_json(_program_signature(plan._network)).encode("ascii")).hexdigest(),
+            "rules": plan_summary(plan.stage)["fingerprint"],
+            "stage_inputs": list(plan._stage_inputs),
+            "outputs": [list(binding) for binding in plan._outputs],
+        }
     fingerprint = sha256(_json(core).encode("ascii")).hexdigest()
     return {**core, "backend": plan.backend.name, "fingerprint": fingerprint}
 
@@ -454,6 +461,13 @@ def load_plan(path, *, rules=None):
                 or not isinstance(root.structure, InputLayout)
                 or root.structure.backend != document["backend"]
                 or root.rules is not rules
+                or (
+                    root.stage is not None
+                    and (
+                        root.stage.structure.backend != root.structure.backend
+                        or root.stage.rules is not rules
+                    )
+                )
             ):
                 raise ValueError("Inconsistent executable network plan")
             check_limits(root, root._program)

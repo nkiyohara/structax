@@ -181,7 +181,7 @@ def test_trace_diagonal_and_operator_arithmetic():
             stx.diagonal(t),
             stx.apply(stx.diag(d), y),
             tr * t,
-            stx.inv(t),
+            stx.dense_entries(stx.inv(t)),
             (t - t.T / 2) @ y,
             stx.slogdet(t),
             stx.eigvals(t),
@@ -341,10 +341,12 @@ def test_square_queries_on_differently_factored_boundaries(permutation):
         rhs = np.arange(6.0)
         np.testing.assert_allclose(stx.compute(stx.solve(op, rhs)), np.linalg.solve(matrix, rhs))
         np.testing.assert_allclose(
-            stx.compute(stx.inv(op)).reshape(6, 6), np.linalg.inv(matrix), atol=1e-12
+            stx.compute(stx.dense_entries(stx.inv(op))).reshape(6, 6),
+            np.linalg.inv(matrix),
+            atol=1e-12,
         )
         np.testing.assert_allclose(
-            stx.compute(stx.expm(op)).reshape(6, 6), expm(matrix), atol=1e-10
+            stx.compute(stx.dense_entries(stx.expm(op))).reshape(6, 6), expm(matrix), atol=1e-10
         )
 
 

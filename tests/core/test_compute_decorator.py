@@ -386,8 +386,9 @@ def test_domain_method_policy_is_bound_to_the_receiver():
     method = gaussian.log_prob
     with stx.use_backend("numpy"):
         model = gaussian.from_covariance(stx.diag(np.ones(1)), errors="raise")
-        assert "errors" not in inspect.signature(method).parameters
-        assert "errors" not in inspect.signature(model.log_prob).parameters
+        assert inspect.signature(method).parameters["errors"].default is None
+        assert inspect.signature(model.log_prob).parameters["errors"].default is None
+        assert "errors" not in inspect.signature(model.log_prob.results).parameters
         assert "errors" in inspect.signature(stx.state_space.van_loan_step).parameters
         assert "errors" not in inspect.signature(stx.state_space.van_loan_step.results).parameters
         with pytest.raises(stx.NumericalError):
@@ -402,3 +403,65 @@ def test_values_projects_an_unmasked_result_by_column():
     assert np.isnan(projected[:, 1]).all()
     with pytest.raises(stx.NumericalError):
         stx.values(result, errors="raise")
+
+
+def _positive_diagonal(d):
+    return stx.diag(d, stx.positive_definite)
+
+
+def test_torch_fullgraph_compute_entry_points():
+    import warnings
+
+    torch = pytest.importorskip("torch")
+    x = torch.tensor([2.0, 3.0])
+
+    def build(offset):
+        @torch.compile(fullgraph=True, backend="eager")
+        @stx.compute
+        def f(d):
+            return _positive_diagonal(d + offset) @ d
+
+        return f
+
+    class Plain:
+        def __init__(self):
+            self.d = x
+
+        @stx.compute
+        def apply(self, y):
+            return _positive_diagonal(self.d) @ y
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.d = torch.nn.Parameter(x.clone())
+
+        @stx.compute
+        def forward(self, y):
+            return _positive_diagonal(self.d) @ y
+
+    with warnings.catch_warnings(record=True) as seen:
+        for offset, fn in enumerate([build(i) for i in range(10)]):
+            torch.testing.assert_close(fn(x), x * (x + offset))
+        plain, model = Plain(), Model()
+        for fn in (lambda y: plain.apply(y), plain.apply, model):
+            compiled = torch.compile(fn, backend="aot_eager", fullgraph=True)
+            for y in (x, x + 1):
+                torch.testing.assert_close(compiled(y), x * y)
+        plan = plain.apply.plan(x)
+        compiled = torch.compile(plan, fullgraph=True, backend="aot_eager")
+        torch.testing.assert_close(compiled(plain.apply.build_queries(x)), x * x)
+    assert not [
+        w for w in seen if "Dynamo" in str(w.message) and "/src/structax/" in str(w.message)
+    ]
+
+
+def test_compute_diagram_forwards_builder_keywords():
+    @stx.compute
+    def build(*, checks, format):
+        return stx.diag(checks) @ format
+
+    with stx.use_backend("numpy"):
+        graph = build.diagram(checks=np.ones(2), format=np.zeros(2)).source
+        assert "checks: " in graph and "format: " in graph
+        assert repr(build) == "<compute function build(*, checks, format)>"

@@ -6,6 +6,7 @@ import importlib
 import inspect
 import keyword
 import pkgutil
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -349,6 +350,7 @@ TOP_LEVEL = [
 CURATED = {
     "api": [
         "Plan",
+        "Diagram",
         "ComputeFunction",
         "Batch",
         "clear_plan_caches",
@@ -679,7 +681,11 @@ def test_extension_modules_do_not_list_documented_names():
         "functions.spectral",
         *("structures." + family for family in families),
     ):
-        assert names.isdisjoint(getattr(namespace(name), "__all__", ())), name
+        exported = set(getattr(namespace(name), "__all__", ()))
+        if name == "ir":
+            assert stx.api.Diagram is stx.ir.Diagram
+            exported.discard("Diagram")
+        assert names.isdisjoint(exported), name
 
 
 def test_dir_lists_exactly_the_public_names():
@@ -765,22 +771,6 @@ RETIRED_IDENTIFIERS = set(
 )
 
 
-# These result methods build IR values, describe kernel outputs or render Lean matrices.
-# Only these receivers in these modules have those meanings.
-IR_RESULT_RECEIVERS = {
-    "src/structax/ir/trace.py": {"self", "child"},
-    "src/structax/interop/lean.py": {"matrices"},
-    "src/structax/kernels/array.py": {"operation"},
-    "src/structax/kernels/declare.py": {"declared"},
-    "src/structax/planner/assemble.py": {"builder", "self.builder"},
-    "src/structax/planner/search.py": {"builder"},
-    "src/structax/rules/named.py": {"current()"},
-    "src/structax/rules/randnla.py": {"builder"},
-    "tests/core/test_ir_compilation.py": {"b"},
-    "tests/core/test_kernels.py": {"builder"},
-}
-
-
 def vocabulary_violations(source, path):
     tree = ast.parse(source)
     imports = {}
@@ -800,30 +790,31 @@ def vocabulary_violations(source, path):
         return ""
 
     for node in ast.walk(tree):
-        names = ()
-        if isinstance(node, ast.Name):
-            names = (node.id,)
-        elif isinstance(node, ast.Attribute):
-            names = (node.attr,)
-            if qualified(node.value) in {"stx", "structax"} and node.attr in RETIRED:
-                yield node.lineno, f"stx.{node.attr}"
-        elif isinstance(node, ast.ImportFrom):
-            names = (node.module or "").split(".")
-            if node.module == "structax":
-                for alias in node.names:
-                    if alias.name in RETIRED:
-                        yield node.lineno, f"structax.{alias.name}"
-        elif isinstance(node, ast.alias):
-            names = node.name.split(".")
-        elif isinstance(node, ast.arg):
-            names = (node.arg,)
-        elif isinstance(node, ast.keyword):
-            names = (node.arg,)
-        elif isinstance(node, (ast.ClassDef, ast.FunctionDef)):
-            names = (node.name,)
-        for name in names:
-            if name in RETIRED_IDENTIFIERS:
-                yield node.lineno, name
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if (
+                    node.module == "structax"
+                    and alias.name in RETIRED
+                    or node.module.startswith("structax.")
+                    and alias.name in RETIRED_IDENTIFIERS
+                ):
+                    yield node.lineno, f"{node.module}.{alias.name}"
+        if isinstance(node, ast.Attribute):
+            owner = qualified(node.value)
+            if (
+                (owner in {"stx", "structax"} and node.attr in RETIRED)
+                or owner.startswith(("structax.", "stx."))
+                and node.attr in RETIRED_IDENTIFIERS
+            ):
+                yield node.lineno, qualified(node)
+        if path.startswith("src/") and isinstance(
+            node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            for prefix, name in re.findall(r"`+(stx\.)?(\w+)`+", ast.get_docstring(node) or ""):
+                if name in (
+                    RETIRED if prefix else {"fourier", "sine", "cosine"} | RETIRED_IDENTIFIERS
+                ):
+                    yield getattr(node, "lineno", 1), name
 
         if isinstance(node, ast.Call):
             target = qualified(node.func)
@@ -848,10 +839,8 @@ def vocabulary_violations(source, path):
                     )
                 ):
                     yield kw.lineno, f"{target}({kw.arg}=...)"
-            if isinstance(node.func, ast.Attribute) and name == "result":
-                receiver = ast.unparse(node.func.value)
-                if receiver not in IR_RESULT_RECEIVERS.get(path, ()):
-                    yield node.lineno, f"{receiver}.result()"
+            if target == "plan.result" or target in {"stx.result", "structax.result"}:
+                yield node.lineno, target
 
 
 @pytest.mark.parametrize(
@@ -863,7 +852,7 @@ def vocabulary_violations(source, path):
         "stx.compute(q, check=True)",
         "stx.Limits(form=4)",
         "stx.sample(op, key, count=2)",
-        "class FrobeniusWire: pass",
+        "from structax.algebra import FrobeniusWire",
     ],
     ids=[
         "retired-import",
@@ -886,6 +875,8 @@ import subprocess
 register_kinds()
 result.unwrap()
 subprocess.run(args, check=True)
+Factor = 1
+future.result()
 helper(count=2, form="normal")
 # Hadamard is the mathematical name of an entrywise product.
 """

@@ -61,6 +61,10 @@ def factor(
     down or a promise was refuted, and every later answer inherits it; solves on `F`
     still measure their backward error against `a` as written.
     """
+    if not isinstance(a, Operator):
+        raise TypeError(
+            f"Expected an operator, got {type(a).__name__}. Wrap arrays with stx.dense(...)."
+        )
     if for_queries is None:
         functions = (solve, sample) if positive_definite in infer(a, rules) else (solve,)
     else:

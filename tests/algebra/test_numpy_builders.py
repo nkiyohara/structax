@@ -334,3 +334,29 @@ def test_axis_buffers_on_second_jax_cpu_device():
         os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=2"
     )
     subprocess.run([sys.executable, "-c", script], check=True, env=env)
+
+
+@pytest.mark.parametrize("shape", [(2, 0), (0, 3), (2, 0, 3)])
+def test_empty_multi_axis_builders_use_default_limits(shape):
+    with stx.use_backend("numpy"):
+        for name in ("zeros", "ones", "zeros_like", "ones_like"):
+            arg = np.empty(shape, dtype=np.float32) if name.endswith("_like") else shape
+            q = getattr(stx, name)(arg)
+            np.testing.assert_array_equal(stx.compute(q), getattr(np, name)(arg))
+        a = np.ones((2, 3), dtype=np.int32)
+        np.testing.assert_array_equal(
+            stx.compute(stx.tile(a, (0, 2))), np.tile(a, (0, 2)), strict=True
+        )
+
+
+def test_default_prefix_sum_and_boolean_coordinates_match_numpy():
+    with stx.use_backend("numpy"):
+        x = np.array([[1, 0, 1], [0, 1, 0]])
+        np.testing.assert_array_equal(stx.compute(stx.cumsum(x)), np.cumsum(x))
+        mask = x.astype(bool)
+        for name, args in (("flip", (0,)), ("roll", (2,)), ("pad", (1,))):
+            np.testing.assert_array_equal(
+                stx.compute(getattr(stx, name)(mask, *args)),
+                getattr(np, name)(mask, *args),
+                strict=True,
+            )

@@ -400,7 +400,7 @@ def test_weighted_dense_reader_is_shared_and_structural():
     assert weighted_dense_parts(original + other) is None
 
 
-def test_compatibility_exports_and_registration():
+def test_registry_exports_and_registration():
     from structax.rules import closure, lowrank, norms, selection
     from structax.rules.closure_parts import determinant_of_part
     from structax.rules.forwarding import as_original
@@ -418,7 +418,7 @@ def test_compatibility_exports_and_registration():
     "first",
     ["structax.structures.hierarchical", "structax.rules.closure", "structax.rules.norms"],
 )
-def test_fresh_imports_resolve_compatibility_facades(first):
+def test_fresh_imports_resolve_lazy_rule_registry(first):
     code = f"""
 import importlib
 importlib.import_module({first!r})

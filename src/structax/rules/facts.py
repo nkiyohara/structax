@@ -21,6 +21,7 @@ from ..operators import (
     Sum,
     Toeplitz,
 )
+from ..operators.expressions import is_real
 from ..properties import (
     full_column_rank,
     full_row_rank,
@@ -318,7 +319,31 @@ def positive_semidefinite_sqrt(a: Applied) -> tuple[Operator, ...]:
     return (a.operand,)
 
 
+@fact(
+    hermitian,
+    when=symmetric,
+    where=lambda a: is_real(a.dtype),
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_symmetric_is_hermitian(a: Operator) -> tuple[Operator, ...]:
+    """A real symmetric matrix equals its conjugate transpose."""
+    return (a,)
+
+
+@fact(
+    symmetric,
+    when=hermitian,
+    where=lambda a: is_real(a.dtype),
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_hermitian_is_symmetric(a: Operator) -> tuple[Operator, ...]:
+    """A real Hermitian matrix equals its transpose."""
+    return (a,)
+
+
 rules = (
+    real_symmetric_is_hermitian,
+    real_hermitian_is_symmetric,
     positive_hermitian_function,
     positive_definite_function,
     positive_semidefinite_sqrt,

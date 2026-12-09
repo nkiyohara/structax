@@ -497,7 +497,7 @@ def multiply(a: Operator, b: Operator) -> Operator:
 
 
 def circulant(column: Array, *properties: Property) -> Operator:
-    """The circulant matrix with this first column, diagonalized by `fourier`.
+    """The circulant matrix with this first column, diagonalized by `dft`.
 
     Args:
         column: A nonempty one-dimensional array c, so that entry (i, j) is
@@ -571,7 +571,7 @@ def tridiagonal_toeplitz(
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
 
     The defaults give the second-difference matrix with Dirichlet boundaries,
-    diagonalized by `sine`.
+    diagonalized by `dst`.
 
     Args:
         n: The static order.
@@ -842,7 +842,7 @@ def reflective_tridiagonal(
     """The symmetric tridiagonal stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.
 
     The defaults give the second-difference matrix with Neumann boundaries,
-    diagonalized by `cosine`.
+    diagonalized by `dct`.
 
     Args:
         n: The static order.

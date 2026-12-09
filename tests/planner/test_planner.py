@@ -1270,3 +1270,16 @@ def test_captured_preconditioners_compute_plan_jit_and_grad_smoke(kind):
 @pytest.mark.parametrize(*representative_cases(("kind", ["diagonal", "update", "scale"])))
 def test_block_queries_match_dense_and_bound_search_smoke(kind):
     test_block_queries_match_dense_and_bound_search(kind)
+
+
+@pytest.mark.parametrize("kind", ["array", "operator", "default"])
+def test_compiled_preconditioner_does_not_retain_tracers(kind):
+    with jax.checking_leaks():
+
+        @jax.jit
+        def solve(d):
+            return stx.compute(factory_query(d, jnp.ones_like(d), kind))
+
+        for size in (2, 3):
+            d = jnp.arange(size, dtype=float) + 2
+            np.testing.assert_allclose(solve(d), 1 / d, rtol=1e-6)

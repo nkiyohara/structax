@@ -57,7 +57,13 @@ def _cancellation(nodes, wires, boundary):
             key = f.signature, side, inner
             for j, other in candidates[key, not f.conjugated]:
                 if same(f.value, nodes[j].value):
-                    return (i, j), inner, tuple(zip(outer, other, strict=True))
+                    premise = unitary if side == "rows" else isometry
+                    if unitary in getattr(f.value, "properties", ()) or (
+                        unitary in f.properties
+                        and isometry not in getattr(f.value, "properties", ())
+                    ):
+                        premise = unitary
+                    return (i, j), inner, tuple(zip(outer, other, strict=True)), (premise, side)
             candidates[key, f.conjugated].append((i, outer))
     return None
 
@@ -141,7 +147,7 @@ def _label_component(fs, ws, nodes, wires, output_ports, input_ports):
     return search(f0, w0)
 
 
-def _coefficient(nodes, weights=(), retained=(), *, zero=False):
+def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()):
     values = [v for v in (*(f.value for f in nodes), *weights) if hasattr(v, "dtype")]
     dtype = promote_dtypes(
         *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in values)
@@ -150,9 +156,13 @@ def _coefficient(nodes, weights=(), retained=(), *, zero=False):
     for f in nodes:
         if isinstance(f, _Coefficient):
             statuses.update((id(code), code) for code in f._statuses)
-    if dtype is None and not statuses:
+    cancellations = (
+        *cancellations,
+        *(c for f in nodes if isinstance(f, _Coefficient) for c in f.cancellations),
+    )
+    if dtype is None and not statuses and not cancellations:
         return ()
-    if retained and not statuses:
+    if retained and not statuses and not cancellations:
         remaining = [f.value for f in retained]
         existing = promote_dtypes(
             *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in remaining)
@@ -161,7 +171,11 @@ def _coefficient(nodes, weights=(), retained=(), *, zero=False):
             return ()
     like = next(iter(array_leaves(values)), None)
     unit = (kernels.zeros if zero else kernels.ones)((), dtype=dtype or "real", like=like)
-    return (_Coefficient(unit, Signature(), (), _statuses=tuple(statuses.values())),)
+    return (
+        _Coefficient(
+            unit, Signature(), (), _statuses=tuple(statuses.values()), cancellations=cancellations
+        ),
+    )
 
 
 def canonicalize(nodes, wires, output_ports, input_ports, joins, coefficient):
@@ -194,10 +208,10 @@ def canonicalize(nodes, wires, output_ports, input_ports, joins, coefficient):
     nodes += _coefficient(identities, retained=nodes) if identities else ()
     nodes, wires, output_ports, input_ports = _fuse(nodes, wires, output_ports, input_ports, joins)
     while match := _cancellation(nodes, wires, output_ports + input_ports):
-        removed, consumed, joins = match
+        removed, consumed, joins, law = match
         cancelled = tuple(nodes[i] for i in removed)
         nodes = tuple(f for i, f in enumerate(nodes) if i not in removed)
-        nodes += _coefficient(cancelled, retained=nodes)
+        nodes += _coefficient(cancelled, retained=nodes, cancellations=(law,))
         # Each consumed index has already been summed by the isometry law.
         keep = [w for w in range(len(wires)) if w not in consumed]
         labels = {w: i for i, w in enumerate(keep)}

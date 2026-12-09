@@ -319,7 +319,23 @@ def _emit_network(plan, bindings, default_dtype, working, verify_residuals):
             case LeafNode():
                 v = _leaf(node, bindings, like)
             case NetworkNode():
-                if strategy == "boundary permutation":
+                if strategy == "empty tensor":
+                    empty_dtype = _storage_dtype(
+                        node,
+                        [canonical_dtype(part.like) for part in args],
+                        bindings,
+                        dtype,
+                        strategy,
+                    )
+                    v = _dense(
+                        node.signature,
+                        k.zeros(
+                            (*node.signature.outputs.shape, *node.signature.inputs.shape),
+                            dtype=empty_dtype,
+                            like=like,
+                        ),
+                    )
+                elif strategy == "boundary permutation":
                     v = _permutation(node, like)
                 elif strategy == "wire action":
                     v = _wire_map(node, args, bindings, like)

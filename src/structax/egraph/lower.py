@@ -15,6 +15,8 @@ from ..operators import (
     RealPart,
     Sum,
 )
+from ..operators.expressions import is_real
+from ..properties import hermitian, symmetric
 from ..queries import (
     Apply,
     DenseEntries,
@@ -158,6 +160,11 @@ def lower_operator(graph, op):
     if op.properties:
         graph.promise_sources[id(op)] = node
         graph[node].facts = merge_facts(graph[node].facts, EClassFacts(properties=op.properties))
+    facts = graph[node].facts
+    if is_real(op.dtype) and (facts.symmetric or facts.hermitian):
+        graph[node].facts = merge_facts(
+            facts, EClassFacts(properties=frozenset({symmetric, hermitian}))
+        )
     return node
 
 

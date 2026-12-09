@@ -133,3 +133,4 @@ class _Coefficient(TensorNode):
     """A scalar unit or zero retaining the field and device of an erased generator."""
 
     _statuses: tuple = ()
+    cancellations: tuple = static(default=())
