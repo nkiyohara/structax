@@ -26,7 +26,8 @@ LAYERS = (
         ),
         ("ir", "checks"),
     ),
-    (("planner",), ("rules",)),
+    (("egraph",), ("algebra", "ir", "checks")),
+    (("planner",), ("rules", "egraph")),
     (("api", "diagnostics", "serialization", "structax"), ("planner",)),
     (
         (
