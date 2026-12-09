@@ -250,7 +250,7 @@ def closure_differentials(function_differentials):
                     kind,
                     where=predicate,
                     specializes=general,
-                    proof=producer.proof,
+                    proof=producer.proof + "_differential",
                 )(body)
                 yield replace(rule, name=f"{producer.name}_{name}")
 
@@ -264,7 +264,7 @@ def _trace_child(q):
     producers=(logabsdet_exp,),
     specializes=tangents.logabsdet_tangent,
     via=_trace_child,
-    proof=_PREFIX + "logabsdet_exp",
+    proof=_PREFIX + "logabsdet_exp_differential",
 )
 def logabsdet_exp_tangent(query, value, d, *, delegate):
     """Differentiate Re tr(A) with the trace plan's retained operands."""
@@ -276,7 +276,7 @@ def logabsdet_exp_tangent(query, value, d, *, delegate):
     producers=(logabsdet_exp,),
     specializes=derivatives.logabsdet_pullback,
     via=_trace_child,
-    proof=_PREFIX + "logabsdet_exp",
+    proof=_PREFIX + "logabsdet_exp_differential",
 )
 def logabsdet_exp_pullback(query, value, cotangent, *, delegate):
     """Pair the trace differential with the real scalar cotangent."""

@@ -247,7 +247,7 @@ def _chain_form(a):
         and isinstance(q.operator.operand, Applied)
     ),
     forms=_chain_form,
-    proof="Structax.Derivatives.function_chain",
+    proof="Structax.Derivatives.normal_function_chain",
 )
 def normal_function_chain(query: Query, forms: Any) -> Array:
     """A chain of scalar matrix functions maps the eigenvalues in one unitary basis."""
@@ -274,7 +274,7 @@ def _single_function_index(a):
     Trace,
     where=lambda a: _single_function_index(a) is not None,
     forms=lambda a: _chain_form(a.factors[_single_function_index(a)]),
-    proof="Structax.Derivatives.trace_function_product",
+    proof="Structax.Derivatives.trace_cyclic_function_product",
 )
 def trace_normal_product(a: Product, forms: Any) -> Array:
     """Contract a single matrix function in a cyclic product in its unitary eigenbasis."""
@@ -503,7 +503,7 @@ def fixed_solve_operator(a):
 @derivative(
     Apply,
     where=lambda query: not isinstance(query.operator, (Applied, NullSpace, Pseudoinverse)),
-    proof="Structax.Derivatives.nested_apply",
+    proof="Structax.Derivatives.apply_pullback",
 )
 def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     """For y = A b: b̄ = Aᴴ ȳ, and the operator's cotangent is the gradient of Re⟨ȳ, A b⟩.
@@ -534,7 +534,7 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     return Pullback({"vector": adjoint}, scalar)
 
 
-@derivative(QuadraticForm, proof="Structax.Derivatives.quad")
+@derivative(QuadraticForm, proof="Structax.Derivatives.quad_pullback")
 def quad_pullback(query: QuadraticForm, value: Array, cotangent: Array, *, held) -> Pullback:
     """For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the
     scalar is Re(conj(q̄) bᴴ A b). For A = K⁻¹ the scalar is −Re(conj(q̄) zᴴ K x).
@@ -575,7 +575,7 @@ def matrix_subquery(query):
     return None
 
 
-@derivative(DenseEntries, via=matrix_subquery, proof="Matrix.ext_iff")
+@derivative(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
 def matrix_pullback(query: DenseEntries, value: Array, cotangent: Array, *, delegate) -> Pullback:
     """Pair the incoming matrix cotangent with dA in the Frobenius inner product."""
     a = query.operator
@@ -587,7 +587,7 @@ def matrix_pullback(query: DenseEntries, value: Array, cotangent: Array, *, dele
     return Pullback({}, lambda op: back.scalar(matrix_orientation(a, op)))
 
 
-@derivative(DiagonalEntries, proof="Structax.Derivatives.diag")
+@derivative(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
 def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
     """Pair each cotangent with its entry of dA at the query's offset. For a square
     main diagonal, use Re tr(diag(d̄)ᴴ dA), which reaches the factors of a low-rank term without
@@ -626,7 +626,7 @@ def _is_nested_trace(query):
 
 
 @derivative(
-    Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace"
+    Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
 )
 def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """For t = tr A, the scalar is Re(t̄ tr A). For A = K⁻¹ it is −Re(t̄ tr(K₀⁻¹ K₀⁻¹ K)),
@@ -640,7 +640,7 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     return Pullback({}, _trace_scalar(query.operator, None, kernels.conj(cotangent)))
 
 
-@derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.nested_trace")
+@derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """Contract the composed entrywise variation of a trace containing an inverse or function."""
     differentials.require_apply(query.operator)
@@ -747,7 +747,7 @@ def sketch_pullback(query, cotangent, held):
     Trace,
     producers=(trace_hutchpp, trace_xtrace),
     specializes=trace_pullback,
-    proof="Structax.Derivatives.trace",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
 def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held) -> Pullback:
@@ -759,7 +759,7 @@ def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held)
     DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_pullback,
-    proof="Structax.Derivatives.diag",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
 def sketch_diagonal_pullback(

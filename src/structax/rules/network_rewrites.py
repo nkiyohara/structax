@@ -84,7 +84,7 @@ def circulant_diagonalization(g, i, node):
 
 @network_rewrite(
     statement="Combine maps expressed in a common isometric basis.",
-    proof="Structax.Algebra.hermitian_congruence",
+    proof="Structax.AlgebraExtra.shared_basis",
 )
 def shared_basis_congruence(g, i, node):
     if isinstance(node, SumNode):
@@ -161,7 +161,7 @@ def shared_basis_congruence(g, i, node):
 
 @network_rewrite(
     statement="Independent tensor components form a Kronecker product.",
-    proof="Structax.Hypergraph.monoidal_interchange",
+    proof="Structax.Hypergraph.network_kronecker",
 )
 def kronecker_factorization(g, i, node):
     if isinstance(node, NetworkNode) and node.signature.inputs == node.signature.outputs:
@@ -265,7 +265,7 @@ def _solver(g, i):
 
 @network_rewrite(
     statement="Solve a low-rank update through its smaller capacitance matrix.",
-    proof="Structax.Updates.woodbury",
+    proof="Structax.Hypergraph.network_woodbury",
 )
 def woodbury_inverse(g, i, node):
     inverse = isinstance(node, InverseNode)
@@ -352,7 +352,7 @@ def woodbury_inverse(g, i, node):
 
 @network_rewrite(
     statement="Reduce a Kronecker sum in the Schur bases of its factors.",
-    proof="Structax.Schur.solve_sylvester_schur",
+    proof="Structax.Hypergraph.network_schur",
 )
 def sylvester_schur(g, i, node):
     if not isinstance(node, SumNode) or len(node.terms) < 2:
@@ -406,7 +406,7 @@ def sylvester_schur(g, i, node):
 
 @network_rewrite(
     statement="Reuse a factorization across solves and determinant queries.",
-    proof="Structax.Closure.inv_diagonal",
+    proof="Structax.Hypergraph.network_factored_queries",
 )
 def query_lowering(g, i, node):
     if not isinstance(node, QueryNode) or node.method:
@@ -432,7 +432,7 @@ def query_lowering(g, i, node):
 
 @network_rewrite(
     statement="Apply a tensor product in the smaller coordinates of the Tucker core.",
-    proof="Structax.TensorOps.tucker_mode_product",
+    proof="Structax.Hypergraph.network_tucker",
 )
 def tucker_action(g, i, node):
     """Push each Kronecker mode into the corresponding Tucker factor matrix."""
@@ -483,7 +483,7 @@ def tucker_action(g, i, node):
 
 @network_rewrite(
     statement="Cancel inverse factors while retaining their validity checks.",
-    proof="Structax.InverseCancellation.cancel_inverse_product",
+    proof="Structax.Hypergraph.network_inverse_cancellation",
 )
 def inverse_product_cancellation(g, i, node):
     """Cancel inverse pairs and selection embeddings, retaining their validity checks."""
@@ -519,7 +519,7 @@ def inverse_product_cancellation(g, i, node):
 
 @network_rewrite(
     statement="A wire connecting matching boundaries represents a diagonal map.",
-    proof="Structax.Hypergraph.weighted_spider_fuse",
+    proof="Structax.Hypergraph.network_diagonal_wire",
 )
 def diagonal_wire_fusion(g, i, node):
     if (
@@ -610,7 +610,7 @@ def _adjoints(g, left, right):
 
 @network_rewrite(
     statement="Contract a star and its adjoint in rank coordinates.",
-    proof="Structax.TensorOps.cp_gram",
+    proof="Structax.Hypergraph.network_wire_gram",
 )
 def wire_gram(g, i, node):
     if (
@@ -636,7 +636,7 @@ def wire_gram(g, i, node):
 
 @network_rewrite(
     statement="Compute a weighted Gram diagonal from the squared star factors.",
-    proof="Structax.PushThrough.khatri_rao_diagonal",
+    proof="Structax.Hypergraph.network_wire_variance",
 )
 def wire_variance(g, i, node):
     if not isinstance(node, QueryNode) or node.kind is not QueryKind.DIAGONAL:

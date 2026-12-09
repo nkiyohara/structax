@@ -163,7 +163,7 @@ def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
         and isinstance(q.operator.factors[0], Permutation)
         and shapes.adjoint_pair(q.operator.factors[0], q.operator.factors[-1])
     ),
-    proof="Structax.Closure.diag_selected_principal",
+    proof="Structax.Closure.diagonal_permutation_conjugate",
 )
 def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
     """A permutation conjugation permutes the diagonal in the same orientation."""
@@ -187,7 +187,7 @@ def trace_from_eigen(a: Operator, forms: Any) -> Array:
     return as_original(kernels.sum(ask(diagonal(middle))), trace(a).output_spec(frozenset())[1])
 
 
-@reduction(DiagonalEntries, proof="Matrix.diag_apply")
+@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_stored")
 def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: int) -> Array:
     """The diagonal of a stored matrix is read off."""
     if offset or isinstance(a, Zero):
@@ -210,7 +210,7 @@ def diagonal_stored(a: Dense | Diagonal | Identity | Triangular | Zero, offset: 
     return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
 
 
-@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_selection")
+@reduction(DiagonalEntries, proof="Structax.Closure.selection_entry")
 def diagonal_selection(a: Selection | Permutation, offset: int) -> Array:
     """An entry is 1 when the stored index at its row equals its column."""
     (size,), dtype = diagonal(a, offset).output_spec(frozenset())
@@ -239,7 +239,7 @@ def diagonal_selection(a: Selection | Permutation, offset: int) -> Array:
 
 
 @reduction(
-    DiagonalEntries, where=_selected_principal, proof="Structax.Closure.diag_selected_principal"
+    DiagonalEntries, where=_selected_principal, proof="Structax.Closure.selected_principal_entry"
 )
 def diagonal_selected_principal(a: Product, offset: int) -> Array:
     """Read the paired entries of A at the picks of R A Rᴴ, including repeats."""
@@ -270,7 +270,7 @@ def _selected_kron_diagonal(a):
 
 
 @reduction(
-    DiagonalEntries, where=_selected_kron_diagonal, proof="Structax.Closure.diag_selected_kron"
+    DiagonalEntries, where=_selected_kron_diagonal, proof="Structax.Closure.selected_kron_entry"
 )
 def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
     """Multiply the axis entries at each paired pick. For a principal selection of
@@ -310,7 +310,7 @@ def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
     return as_original(reduce(mul, entries, first), dtype)
 
 
-@reduction(DiagonalEntries, proof="Structax.Closure.diag_add")
+@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_weighted_sum")
 def diagonal_sum(a: Sum, offset: int) -> Array:
     """A diagonal of a weighted sum is the weighted sum of those diagonals."""
     dtype = diagonal(a, offset).output_spec(frozenset())[1]
@@ -719,7 +719,7 @@ def trace_at_narrowest(a: Product) -> Array:
     return ask(trace(reduce(matmul, a.factors[cut:] + a.factors[:cut])))
 
 
-@reduction(DiagonalEntries, proof="Structax.Closure.diagonal_sparse")
+@reduction(DiagonalEntries, proof="Structax.Closure.sparse_entry")
 def diagonal_sparse(a: Sparse, offset: int) -> Array:
     """Sum the stored entries whose column minus row equals the offset."""
     if offset:

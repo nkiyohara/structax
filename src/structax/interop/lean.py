@@ -1,4 +1,4 @@
-"""Export theorem references and equality goals for selected plan steps."""
+"""Export algebraic proof obligations and numerical specifications for a plan."""
 
 import re
 from dataclasses import dataclass, replace
@@ -8,7 +8,11 @@ from pathlib import Path
 from ..api import Plan
 from ..errors import Unsupported
 from ..fields import literal_one
+from ..functions import probing
+from ..functions.compatible import iterative_kernel_solve
+from ..functions.matrix_functions.taylor import phi_action_pullback, phi_action_tangent
 from ..ir import Value
+from ..methods import Method
 from ..operators import (
     Block,
     BlockDiagonal,
@@ -24,10 +28,12 @@ from ..operators import (
     inv,
     same,
 )
-from ..planner.goals import Answer, RewriteStep
+from ..planner.goals import Answer, RewriteStep, concrete_method, uses_auto_method
 from ..planner.report import selected_steps
+from ..preconditioning import adi_pullback
 from ..properties import unitary
-from ..rules import Rule
+from ..rules import Rule, derivatives, randnla, shifted_spectral, tangents
+from ..structures.block_bands.rules import solve_cyclic_reduction
 
 
 @dataclass(frozen=True)
@@ -70,11 +76,41 @@ class Unvalidated:
 
 
 @dataclass(frozen=True)
+class Obligation:
+    """An exact rule and the theorem available to discharge its algebraic obligation.
+
+    Instantiation on the selected inputs and discharge of the theorem's premises
+    are tracked separately in `Proof.validations` and `Proof.unvalidated`.
+    """
+
+    rule: Rule
+    theorem: str | None
+
+
+@dataclass(frozen=True)
+class NumericalSpec:
+    """A numerical algorithm. Its rule carries the statement and literature reference.
+
+    A supporting theorem can describe a recurrence, projection, or estimator.
+    Accuracy of the computed answer depends on the method's numerical specification.
+    Native network algorithms have a method but no registered rule.
+    Methods can be empty when a specialized rule takes its settings from query fields.
+    """
+
+    rule: Rule | None
+    methods: tuple[type[Method], ...]
+    supporting_theorem: str | None
+
+
+@dataclass(frozen=True)
 class Proof:
     """Lean source and its coverage. Compile the source to check the goals.
 
-    `theorems` lists referenced library declarations. `missing` lists rules without
-    a declaration. `validations` gives the instantiated goals and their premises.
+    `obligations` records every selected exact rule, including rules sharing a theorem.
+    `theorems` lists their distinct resolved declarations and `missing` names exact
+    rules with unresolved references. A Lean `#check` exposes the general theorem type.
+    `validations` gives the separately instantiated goals and their premises.
+    `numerical` records algorithms whose accuracy depends on a numerical specification.
     `compositions` gives equalities from consecutive steps, including lifts through
     inverse and any inverse normalization needed to reach the next expression.
     `unvalidated` lists applications without emitted goals, and `trusted` records
@@ -94,19 +130,21 @@ class Proof:
         "Numerical kernels and runtime status checks",
     )
     compositions: tuple[Composition, ...] = ()
+    obligations: tuple[Obligation, ...] = ()
+    numerical: tuple[NumericalSpec, ...] = ()
 
 
 _source_tokens = re.compile(
     r'/-|--[^\n]*|"(?:\\.|[^"\\])*"'
     r"|^[ \t]*namespace\s+([\w'.]+)"
     r"|^[ \t]*end\s+([\w'.]+)"
-    r"|^[ \t]*theorem\s+([\w'.]+)",
+    r"|^[ \t]*(theorem|lemma)\s+([\w'.]+)",
     re.MULTILINE,
 )
 _comment_tokens = re.compile(r"/-|-/")
 
 
-def _declared(source):
+def _declared(source, *, include_lemmas):
     depth = position = 0
     namespaces: list[str] = []
     while match := (_comment_tokens if depth else _source_tokens).search(source, position):
@@ -120,17 +158,122 @@ def _declared(source):
         elif match[2]:
             if namespaces and namespaces[-1] == match[2]:
                 namespaces.pop()
-        elif match[3]:
-            name = match[3]
+        elif match[3] == "theorem" or (match[3] == "lemma" and include_lemmas):
+            name = match[4]
             full = name if name.startswith("Structax.") else ".".join((*namespaces, name))
             if full.startswith("Structax."):
                 yield full
 
 
-def theorems(root: Path) -> frozenset[str]:
-    """The full names of the theorems declared in the Lean library at `root`."""
+def _library_declarations(root, *, include_lemmas):
     paths = (root / "Structax.lean", *(root / "Structax").rglob("*.lean"))
-    return frozenset(name for path in paths for name in _declared(path.read_text(encoding="utf-8")))
+    return frozenset(
+        name
+        for path in paths
+        for name in _declared(path.read_text(encoding="utf-8"), include_lemmas=include_lemmas)
+    )
+
+
+def theorems(root: Path) -> frozenset[str]:
+    """Library contracts introduced by `theorem`. Proofs may also use auxiliary lemmas."""
+    return _library_declarations(root, include_lemmas=False)
+
+
+# Direct imports checked in Lean alongside the Structax theorems in the axiom audit.
+_MATHLIB_THEOREMS = frozenset(
+    {
+        "Matrix.dotProduct_mulVec",
+        "Matrix.diag_apply",
+        "Matrix.hadamard_apply",
+        "Matrix.kronecker_apply",
+        "Matrix.blockDiagonal'_apply",
+        "Matrix.mul_apply",
+        "Matrix.mulVec_single_one",
+        "Matrix.posDef_iff_dotProduct_mulVec",
+        "Matrix.blockDiagonal_apply",
+        "Matrix.IsHermitian.hadamard",
+    }
+)
+
+
+# These algorithms get their settings from query fields or specialized dispatch
+# predicates instead of declaring a concrete method on the rule.
+_NUMERICAL_RULES = frozenset(
+    {
+        iterative_kernel_solve,
+        shifted_spectral.shared_shifted_lanczos,
+        shifted_spectral.read_shifted_lanczos,
+        shifted_spectral.shifted_solve_tangent,
+        shifted_spectral.shifted_solve_pullback,
+        randnla.shared_lanczos,
+        randnla.trace_log_slq_pullback,
+        randnla.trace_log_slq_tangent,
+        derivatives.slq_quadrature_pullback,
+        tangents.slq_quadrature_tangent,
+        phi_action_pullback,
+        phi_action_tangent,
+        probing.inverse_graph_pullback,
+        probing.inverse_graph_tangent,
+        adi_pullback,
+    }
+)
+
+
+def _numerical(rule):
+    if rule in _NUMERICAL_RULES:
+        return True
+    # Direct coloring recovers entries under a sparsity promise. Odd-even block
+    # elimination runs to completion. Both rules have exact algebraic contracts.
+    if rule in (probing.diagonal_graph, solve_cyclic_reduction):
+        return False
+    if rule.method not in (None, Method):
+        return not rule.method.exact
+    # Method itself delegates to another query. That query has its own obligation.
+    # A fusion or specialized differential may inherit its numerical producers.
+    return any(_numerical(producer) for producer in rule.producers)
+
+
+def _coverage(plan, declared, candidates, assembled, rewrites):
+    # A joint producer has no method on its own goal. Projection edges carry
+    # the methods of the queries it actually answered, including for custom fusions.
+    methods = {}
+    for step in candidates:
+        if (
+            step.rule is None
+            and not uses_auto_method(step.goal)
+            and (method := concrete_method(step))
+            and not method.exact
+        ):
+            for goal in step.needs:
+                producer = assembled.choice[goal].rule
+                if producer is not None and producer.groups is not None:
+                    methods.setdefault(producer, {})[method] = None
+        elif (
+            step.rule in _NUMERICAL_RULES
+            and isinstance(step.goal, Answer)
+            and step.goal.method is not None
+            and not uses_auto_method(step.goal)
+        ):
+            method = type(step.goal.method.structure.tree)
+            methods.setdefault(step.rule, {})[method] = None
+
+    obligations, numerical = [], []
+    rules = dict.fromkeys(plan.rules_used)
+    rules.update(dict.fromkeys(step.rule for step in rewrites))
+    for rule in rules:
+        theorem = rule.proof if rule.proof in declared else None
+        if rule in methods or _numerical(rule):
+            declared_methods = (rule.method,) if rule.method not in (None, Method) else ()
+            numerical.append(
+                NumericalSpec(rule, tuple(methods.get(rule, declared_methods)), theorem)
+            )
+        else:
+            obligations.append(Obligation(rule, theorem))
+    # A network extraction may itself perform a Krylov solve outside the rule planner.
+    extracted = getattr(plan, "_extracted", None)
+    if extracted is not None:
+        numerical.extend(NumericalSpec(None, (m,), None) for m in extracted.methods if not m.exact)
+    return tuple(obligations), tuple(numerical)
 
 
 def _matrix(shape):
@@ -584,26 +727,38 @@ _generators = {
 
 
 def proof(plan: Plan, root: Path) -> Proof:
-    """Export supported selected rewrite equalities and the plan's theorem references."""
-    declared = theorems(root)
-    checked, missing = {}, {}
-    rules = plan.rules_used
-    for rule in rules:
-        if rule.proof in declared:
-            checked[rule.proof] = None
-        else:
-            missing[rule.name] = None
-    source = "import Structax\n" + "".join(f"#check @{name}\n" for name in checked)
+    """Export rule-level obligations, numerical specifications and supported rewrite goals."""
+    declared = _library_declarations(root, include_lemmas=True) | _MATHLIB_THEOREMS
+    stage = getattr(plan, "stage", plan)
+    assembled = getattr(stage, "_assembled", None)
+    candidates = tuple(selected_steps(assembled)) if assembled is not None else ()
+    rewrites = plan.rewrite_steps
+    obligations, numerical = _coverage(plan, declared, candidates, assembled, rewrites)
+    uses = {}
+    for o in obligations:
+        if o.theorem is not None:
+            uses.setdefault(o.theorem, []).append(" ".join(o.rule.name.splitlines()))
+    missing = tuple(o.rule.name for o in obligations if o.theorem is None)
+    source = "import Structax\n" + "".join(
+        f"-- Algebraic obligation for {', '.join(names)}\n#check @{theorem}\n"
+        for theorem, names in uses.items()
+    )
+    for spec in numerical:
+        methods = ", ".join(" ".join(method.__name__.splitlines()) for method in spec.methods)
+        label = spec.rule.name if spec.rule is not None else methods
+        source += f"-- Numerical specification for {' '.join(label.splitlines())}\n"
+        if spec.rule is not None:
+            if methods:
+                source += f"-- Method: {methods}\n"
+            for detail in (spec.rule.statement, spec.rule.reference):
+                if detail:
+                    source += f"-- {' '.join(detail.splitlines())}\n"
+    for name in missing:
+        source += f"-- Unresolved theorem for {' '.join(name.splitlines())}\n"
     validations, goals, unvalidated, compositions = [], [], [], []
-    rewrite_rules = set()
+    # RewriteStep equality omits the source and result, so track application identity.
+    considered_steps = set()
     index = 0
-    if hasattr(plan, "_assembled"):
-        candidates = selected_steps(plan._assembled)
-    else:
-        candidates = ()
-        for step in plan.rewrite_steps:
-            unvalidated.append(Unvalidated(step.rule, "no instantiated network equality", step))
-            rewrite_rules.add(step.rule)
     for candidate in candidates:
         names, chain = {}, []
         if not candidate.rewrites:
@@ -619,7 +774,7 @@ def proof(plan: Plan, root: Path) -> Proof:
             current = step.result
             index += 1
             rule = step.rule
-            rewrite_rules.add(rule)
+            considered_steps.add(id(step))
             generate = _generators.get(rule.proof)
             equality = None
             try:
@@ -648,8 +803,9 @@ def proof(plan: Plan, root: Path) -> Proof:
                                 inverse_simplifiers=simplifiers,
                             )
                 except Unsupported as exc:
+                    if equality is not None:
+                        unvalidated.append(Unvalidated(rule, str(exc), step))
                     equality = None
-                    unvalidated.append(Unvalidated(rule, str(exc), step))
 
             if chain and (
                 not (direct or under_inverse)
@@ -669,18 +825,27 @@ def proof(plan: Plan, root: Path) -> Proof:
             composition, goal = _compose(chain)
             compositions.append(composition)
             goals.append(goal)
+    # Normalization and native network rewrites can sit outside assembled candidates.
+    for step in rewrites:
+        if id(step) not in considered_steps:
+            unvalidated.append(Unvalidated(step.rule, "no instantiated equality", step))
+    rewrite_rules = {step.rule for step in rewrites}
     unvalidated.extend(
-        Unvalidated(rule, "no instantiated goal") for rule in rules if rule not in rewrite_rules
+        Unvalidated(o.rule, "no instantiated goal")
+        for o in obligations
+        if o.rule not in rewrite_rules
     )
     if goals:
         source += "\nopen scoped Matrix\n" + "".join(goals)
     return Proof(
-        tuple(checked),
-        tuple(missing),
+        tuple(uses),
+        missing,
         source,
         tuple(validations),
         tuple(unvalidated),
         compositions=tuple(compositions),
+        obligations=obligations,
+        numerical=numerical,
     )
 
 

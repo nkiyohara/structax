@@ -395,7 +395,7 @@ def updated_qr(a: Sum):
     LeastSquares,
     batchable=True,
     where=lambda a: _qr_parts(a) is not None and isinstance(_qr_parts(a)[1], Banded),
-    proof="Structax.FactorUpdates.banded_qr_lstsq",
+    proof="Structax.FactorUpdates.banded_qr_lstsq_residual",
 )
 def banded_qr_lstsq(a: Product, vector: Any, rtol: float | None, rank: int | None):
     """An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b."""
@@ -406,7 +406,7 @@ def banded_qr_lstsq(a: Product, vector: Any, rtol: float | None, rank: int | Non
     return ask(solve(r, projected), columns=True)
 
 
-@reduction(DenseEntries, proof="Matrix.ext_iff")
+@reduction(DenseEntries, proof="Structax.FactorUpdates.matrix_triangular")
 def matrix_triangular(a: Triangular):
     """Read a stored triangle, including its orientation and unit diagonal."""
     return a.entries()

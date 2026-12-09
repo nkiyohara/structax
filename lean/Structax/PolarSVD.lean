@@ -39,6 +39,33 @@ theorem square_unitary [Fintype n] [DecidableEq n] (U V : Matrix n n 𝕜)
   obtain ⟨_, h₁, h₂⟩ := compact_polar U V 1 hu hv
   exact ⟨h₁.trans (mul_eq_one_comm.mp hv), h₂.trans (mul_eq_one_comm.mp hu)⟩
 
+section Readouts
+
+variable [Fintype r] [DecidableEq r]
+
+/-- Gather a row of each of the paired singular bases and contract with the mapped weights. -/
+theorem singular_entry (U : Matrix m r 𝕜) (V : Matrix n r 𝕜) (w : r → 𝕜)
+    (i : m) (j : n) :
+    (U * Matrix.diagonal w * Vᴴ) i j = ∑ k, U i k * w k * star (V j k) := by
+  rw [Matrix.mul_apply]
+  simp only [Matrix.mul_diagonal, Matrix.conjTranspose_apply]
+
+/-- Trace contracts paired basis entries at the same row. -/
+theorem singular_trace [Fintype n] (U V : Matrix n r 𝕜) (w : r → 𝕜) :
+    (U * Matrix.diagonal w * Vᴴ).trace = ∑ i, ∑ k, U i k * w k * star (V i k) := by
+  unfold Matrix.trace Matrix.diag
+  simp only [singular_entry]
+
+/-- The quadratic form projects the vector into the right basis, weights each
+coordinate, lifts through the left basis, and pairs with the original vector. -/
+theorem singular_quad [Fintype n] (U V : Matrix n r 𝕜) (w : r → 𝕜) (b : n → 𝕜) :
+    star b ⬝ᵥ ((U * Matrix.diagonal w * Vᴴ) *ᵥ b) =
+      star b ⬝ᵥ (U *ᵥ (fun j ↦ w j * (Vᴴ *ᵥ b) j)) := by
+  simp only [← Matrix.mulVec_mulVec]
+  exact congrArg (fun x ↦ star b ⬝ᵥ (U *ᵥ x)) (funext (Matrix.mulVec_diagonal w (Vᴴ *ᵥ b)))
+
+end Readouts
+
 /-- A common unitary rotation inside equal-value blocks commutes with the
 mapped diagonal. Independent choices on the null spaces contribute zero. -/
 theorem singular_function {z : Type*} [Fintype r] [DecidableEq r] [Fintype z] [DecidableEq z]

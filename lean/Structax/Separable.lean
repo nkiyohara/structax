@@ -64,6 +64,15 @@ theorem Structax.Separable.separate_repeated {ι : Type*}
   intro j
   exact h (f j)
 
+/-- A unitary diagonalizing basis also represents every scalar identity. -/
+theorem Structax.Separable.separate_with_identity (X : Matrix m m R) (w : R)
+    (hX : X * Xᴴ = 1) :
+    X * Matrix.diagonal (fun _ ↦ w) * Xᴴ = w • (1 : Matrix m m R) := by
+  have hd : Matrix.diagonal (fun _ : m ↦ w) = w • (1 : Matrix m m R) := by
+    ext i j
+    by_cases h : i = j <;> simp [h]
+  rw [hd, Matrix.mul_smul, Matrix.mul_one, Matrix.smul_mul, hX]
+
 omit [DecidableEq m] in
 /-- A root of the middle gives a root of its congruence. -/
 theorem Structax.Separable.root_congruence (X D S : Matrix m m R)

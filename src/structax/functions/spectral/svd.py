@@ -32,7 +32,11 @@ from .queries import SingularTriplets, _MetricMap, singular_triplets
 _HALKO = "N. Halko, P.-G. Martinsson and J. A. Tropp, SIAM Rev. 53 (2011), Algs. 4.4 and 5.1"
 
 
-@fact(_positive_metric, when=positive_definite, proof="Structax.PolarSVD.metric_equivalence")
+@fact(
+    _positive_metric,
+    when=positive_definite,
+    proof="Structax.SpectralExtra.positive_singular_metrics",
+)
 def positive_singular_metrics(a: _MetricMap):
     """Both inner products must be positive definite."""
     return a.left, a.right
@@ -220,7 +224,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
     SingularTriplets,
     where=lambda a: not isinstance(a, _MetricMap),
     method=RandomizedSVD,
-    proof="Structax.Dense.svd",
+    proof="Structax.RandNLA.randomized_svd_projection",
     reference=_HALKO,
 )
 def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key: Array):

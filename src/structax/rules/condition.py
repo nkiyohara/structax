@@ -34,7 +34,7 @@ def _answer(value, reciprocal):
     return k.where(k.eq(value, float("inf")), 0, 1 / value) if reciprocal else value
 
 
-@reduction(ConditionNumber, proof=PROOF + "cond_diagonal")
+@reduction(ConditionNumber, proof=PROOF + "cond_diagonal_norms")
 def cond_diagonal(a: Diagonal, ord: int, reciprocal: bool) -> Any:
     """A diagonal's condition number is its largest magnitude divided by its smallest."""
     values = k.abs(k.astype(a.checked_values(), dtype=working_precision(a)))
@@ -123,7 +123,7 @@ def cond_hager_higham_hermitian(a: Operator, ord: int, reciprocal: bool) -> Any:
     return _hager(a, a, ord, reciprocal)
 
 
-@reduction(ConditionNumber, proof=PROOF + "cond_diagonal")
+@reduction(ConditionNumber, proof=PROOF + "cond_spectral")
 def cond_spectral(a: Operator, ord: int, reciprocal: bool) -> Any:
     """The spectral condition number is the ratio of extreme singular values."""
     if ord != 2:

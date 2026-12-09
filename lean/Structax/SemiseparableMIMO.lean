@@ -17,13 +17,39 @@ variable {R n r p q : Type*} [CommRing R]
 variable [Fintype n] [Fintype r] [Fintype p] [Fintype q]
 
 /-- Eliminating the two auxiliary generator states recovers the original system. -/
-theorem augmented_solve (D : Matrix n n R) (U : Matrix n r R) (P : Matrix n p R)
+lemma augmented_solve (D : Matrix n n R) (U : Matrix n r R) (P : Matrix n p R)
     (L : Matrix r n R) (H : Matrix p n R) (x b : n → R) (l : r → R) (h : p → R)
     (hl : l = L *ᵥ x) (hh : h = H *ᵥ x)
     (hb : D *ᵥ x + U *ᵥ l + P *ᵥ h = b) :
     (D + U * L + P * H) *ᵥ x = b := by
   simpa [Matrix.add_mulVec, Matrix.mulVec_mulVec, hl, hh] using hb
 
+/-- A solve in the rotated band returns the solution of the scalar Schur
+system after discarding the auxiliary coordinates. -/
+theorem augmented_qr_solve [DecidableEq n] [DecidableEq r]
+    (D : Matrix n n R) (U : Matrix n r R) (L : Matrix r n R)
+    (E E_inv : Matrix r r R) (S Q T : Matrix (n ⊕ r) (n ⊕ r) R)
+    (x b : n → R) (y : r → R) (hE : E_inv * E = 1) (hQ : S * Q = 1)
+    (hrot : Q * Matrix.fromBlocks D U L E = T)
+    (hx : T *ᵥ Sum.elim x y = Q *ᵥ Sum.elim b 0) :
+    (D - U * E_inv * L) *ᵥ x = b := by
+  have hs : Matrix.fromBlocks D U L E *ᵥ Sum.elim x y = Sum.elim b 0 := by
+    have ht := congrArg (fun v ↦ S *ᵥ v) hx
+    rwa [← hrot, Matrix.mulVec_mulVec, Matrix.mulVec_mulVec, ← Matrix.mul_assoc, hQ,
+      Matrix.one_mul, Matrix.one_mulVec] at ht
+  rw [Matrix.fromBlocks_mulVec] at hs
+  have h₁ := congrArg (fun v : n ⊕ r → R ↦ v ∘ Sum.inl) hs
+  have h₂ := congrArg (fun v : n ⊕ r → R ↦ v ∘ Sum.inr) hs
+  change D *ᵥ x + U *ᵥ y = b at h₁
+  change L *ᵥ x + E *ᵥ y = 0 at h₂
+  have hstate : E *ᵥ y = -(L *ᵥ x) := by
+    calc
+      _ = (L *ᵥ x + E *ᵥ y) - L *ᵥ x := by abel
+      _ = _ := by rw [h₂, zero_sub]
+  have hy : y = -(E_inv *ᵥ (L *ᵥ x)) := by
+    rw [← Matrix.mulVec_neg, ← hstate, Matrix.mulVec_mulVec, hE, Matrix.one_mulVec]
+  rw [Matrix.sub_mulVec, sub_eq_add_neg]
+  simpa only [hy, Matrix.mulVec_neg, Matrix.mulVec_mulVec, Matrix.mul_assoc] using h₁
 
 /-- Introducing a unit state block preserves the scalar Schur determinant. -/
 lemma augmented_determinant [DecidableEq n] [DecidableEq r]
@@ -36,6 +62,19 @@ theorem orthogonal_determinant [DecidableEq n]
     (Q U M : Matrix n n R) (h : Q * M = U) (hQ : Q.det = 1) :
     M.det = U.det := by
   rw [← h, Matrix.det_mul, hQ, one_mul]
+
+/-- Eliminating the unit-determinant state equations recovers the scalar
+Schur complement. Interleaving the states and applying determinant-one row
+rotations leaves its determinant equal to the product of the upper pivots. -/
+theorem augmented_qr_determinant {a : Type*} [Fintype a] [LinearOrder a]
+    [DecidableEq n] [DecidableEq r] (e : n ⊕ r ≃ a)
+    (D : Matrix n n R) (U : Matrix n r R) (L : Matrix r n R)
+    (E : Matrix r r R) [Invertible E] (Q T : Matrix a a R)
+    (hE : E.det = 1) (hQ : Q.det = 1) (hT : T.IsUpperTriangular)
+    (hrot : Q * Matrix.reindex e e (Matrix.fromBlocks D U L E) = T) :
+    (D - U * ⅟E * L).det = ∏ i, T i i := by
+  rw [← Matrix.det_of_isUpperTriangular hT, ← orthogonal_determinant _ _ _ hrot hQ,
+    Matrix.det_reindex_self, Matrix.det_fromBlocks₂₂, hE, one_mul]
 
 /-- The diagonal of an inverse is read from coordinate solves. -/
 theorem inverse_diagonal [DecidableEq n] (M : Matrix n n R) (i : n) :

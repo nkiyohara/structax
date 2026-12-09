@@ -27,13 +27,13 @@ from ._common import (
 from .queries import Eigenpairs, End, _Pencil
 
 
-@fact(hermitian, when=hermitian, proof="Structax.SpectralExtra.pencil")
+@fact(hermitian, when=hermitian, proof="Structax.SpectralExtra.hermitian_pencil")
 def hermitian_pencil(a: _Pencil):
     """Both members of a Hermitian pencil are Hermitian."""
     return a.a, a.b
 
 
-@fact(_positive_metric, when=positive_definite, proof="Structax.SpectralExtra.pencil")
+@fact(_positive_metric, when=positive_definite, proof="Matrix.posDef_iff_dotProduct_mulVec")
 def positive_pencil_metric(a: _Pencil):
     """A definite pencil has a positive definite metric."""
     return (a.b,)

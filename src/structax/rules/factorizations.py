@@ -76,7 +76,7 @@ def _stored(a: Operator) -> Any:
 @reduction(
     SqrtFactor,
     where=lambda a: isinstance(shapes.gram_factor(a), Dense),
-    proof="Structax.SelectionLowRank.root_read",
+    proof="Structax.SelectionLowRank.stored_gram_root",
 )
 def root_stored_gram(a: Product):
     """Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint."""
@@ -278,7 +278,7 @@ def _non_identity_eigen(operators):
     shapes.separated,
     where=_identity_family,
     forms=_non_identity_eigen,
-    proof="Structax.Dense.pencil",
+    proof="Structax.Separable.separate_with_identity",
 )
 def separate_with_identity(operators: tuple[Operator, ...], forms: Any) -> tuple[Operator, ...]:
     """A unitary eigenbasis also diagonalizes scalar identities and repeats of its operator."""

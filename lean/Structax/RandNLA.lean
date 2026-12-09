@@ -10,6 +10,29 @@ open scoped Matrix
 
 namespace Structax.RandNLA
 
+/-- The SVD of the sampled adjoint action gives the Gram spectrum of the
+projected approximation. A lifted triplet satisfies its adjoint equation
+exactly, and its other residual is the component outside the sampled range. -/
+theorem randomized_svd_projection {𝕜 m n k : Type*} [CommRing 𝕜] [StarRing 𝕜]
+    [Fintype m] [Fintype n] [Fintype k] [DecidableEq m] [DecidableEq k]
+    (A : Matrix m n 𝕜) (Q : Matrix m k 𝕜) (hQ : Qᴴ * Q = 1)
+    (v : n → 𝕜) (w : k → 𝕜) (s : 𝕜) :
+    let B := Aᴴ * Q
+    (Q * Bᴴ)ᴴ * (Q * Bᴴ) = B * Bᴴ ∧
+    (B *ᵥ w = s • v → Aᴴ *ᵥ (Q *ᵥ w) = s • v) ∧
+    (Bᴴ *ᵥ v = s • w →
+      A *ᵥ v - s • (Q *ᵥ w) = (1 - Q * Qᴴ) *ᵥ (A *ᵥ v)) := by
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose]
+    rw [Matrix.mul_assoc, ← Matrix.mul_assoc Qᴴ Q, hQ, Matrix.one_mul]
+  · rw [Matrix.mulVec_mulVec]
+    exact id
+  · intro h
+    simp only [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose,
+      ← Matrix.mulVec_mulVec] at h
+    rw [Matrix.sub_mulVec, Matrix.one_mulVec, ← Matrix.mulVec_mulVec, h, Matrix.mulVec_smul]
+
 variable {R m n r s : Type*} [Field R]
 
 /-- On the range A = C D, a sketch whose cross Gram has a right inverse

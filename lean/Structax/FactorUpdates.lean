@@ -71,9 +71,35 @@ lemma downdate_pivot (d t : ℝ) (hd : 0 < d) (ht : 0 ≤ t) :
     0 < d ^ 2 - t ^ 2 ↔ t < d := by
   constructor <;> intro h <;> nlinarith
 
+omit [Fintype m] in
+/-- Rotating the update coordinates together with the old core puts the
+outer product in the rotated rows while preserving the represented matrix. -/
+lemma qr_update_rotation [DecidableEq n]
+    (Q : Matrix m n 𝕜) (R G : Matrix n n 𝕜)
+    (W : Matrix n k 𝕜) (V : Matrix n k 𝕜) (hG : Gᴴ * G = 1) :
+    (Q * Gᴴ) * (G * R + (G * W) * Vᴴ) = Q * R + (Q * W) * Vᴴ := by
+  rw [Matrix.mul_assoc G, ← Matrix.mul_add, rotation_product Q _ G hG, Matrix.mul_add,
+    Matrix.mul_assoc Q]
+
+/-- The signed Cholesky sweep preserves each entry of the weighted Gram
+matrix. The two column equations are the kernel's update and tail equations
+after multiplying the update by its real pivot scale. -/
+lemma cholesky_update_step (w c s a b x y u v : 𝕜)
+    (hw : star w = w) (hc : star c = c)
+    (hmetric : c * c - w * s * star s = 1)
+    (hu : c * u = a + w * star s * x) (hv : c * v = b + w * star s * y) :
+    u * star v + w * (c * x - s * u) * star (c * y - s * v) =
+      a * star b + w * x * star y := by
+  have hb := congrArg star hv
+  simp only [star_mul, star_add, star_star, hw, hc] at hb
+  rw [show a = c * u - w * star s * x by linear_combination -hu,
+    show star b = c * star v - w * s * star y by linear_combination -hb,
+    star_sub, star_mul, star_mul, hc]
+  linear_combination (w * x * star y - u * star v) * hmetric
+
 /-- Solving the banded upper core after projection gives a left inverse and
  satisfies the least-squares normal equation. Bandwidth does not affect the identity. -/
-theorem banded_qr_lstsq [DecidableEq n]
+lemma banded_qr_lstsq [DecidableEq n]
     (Q : Matrix m n 𝕜) (R : Matrix n n 𝕜)
     (hQ : Qᴴ * Q = 1) (hR : IsUnit R) :
     (R⁻¹ * Qᴴ) * (Q * R) = 1 ∧
@@ -86,5 +112,32 @@ theorem banded_qr_lstsq [DecidableEq n]
   · simp only [Matrix.conjTranspose_mul, Matrix.mul_assoc]
     rw [← Matrix.mul_assoc R R⁻¹, hright, Matrix.one_mul,
       ← Matrix.mul_assoc Qᴴ Q, hQ, Matrix.one_mul]
+
+/-- Projecting a right-hand side and solving the upper core leaves a residual
+orthogonal to every column of the represented matrix. -/
+theorem banded_qr_lstsq_residual [DecidableEq n]
+    (Q : Matrix m n 𝕜) (R : Matrix n n 𝕜) (b : m → 𝕜)
+    (hQ : Qᴴ * Q = 1) (hR : IsUnit R) :
+    let x := R⁻¹ *ᵥ (Qᴴ *ᵥ b)
+    (Q * R)ᴴ *ᵥ ((Q * R) *ᵥ x - b) = 0 := by
+  dsimp only
+  have h := (banded_qr_lstsq Q R hQ hR).2
+  simp only [Matrix.mulVec_sub, Matrix.mulVec_mulVec, Matrix.mul_assoc] at *
+  rw [h, sub_self]
+
+omit [Fintype n] in
+/-- Expand triangular storage by masking the unused half and replacing the
+stored diagonal with ones when the triangular leaf is declared unit. -/
+theorem matrix_triangular [LinearOrder n] (A : Matrix n n 𝕜) (lower unit : Bool) :
+    let B := Matrix.of fun i j ↦
+      if (if lower then j < i else i < j) ∨ (unit = false ∧ i = j) then A i j else 0
+    (if unit then B + 1 else B) = Matrix.of fun i j ↦
+      if i = j then (if unit then 1 else A i i)
+      else if (if lower then j < i else i < j) then A i j else 0 := by
+  ext i j
+  by_cases h : i = j
+  · subst j
+    cases lower <;> cases unit <;> simp
+  · cases lower <;> cases unit <;> simp [h]
 
 end Structax.FactorUpdates

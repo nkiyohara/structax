@@ -2,6 +2,7 @@ module
 
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 public import Mathlib.LinearAlgebra.Matrix.SchurComplement
+public import Mathlib.LinearAlgebra.Matrix.PosDef
 public import Mathlib.LinearAlgebra.Matrix.Block
 public import Mathlib.Algebra.Polynomial.Coeff
 public import Mathlib.Tactic
@@ -24,6 +25,32 @@ theorem Structax.SpectralExtra.projection {R n k : Type*} [Ring R] [StarRing R]
   · abel
   · rw [Matrix.mul_sub, ← Matrix.mul_assoc, hQ, Matrix.one_mul, sub_self]
 
+section
+open scoped ComplexOrder
+
+/-- A pencil with Hermitian coefficients is Hermitian at every real shift.
+The shifts zero and one recover the two coefficient conditions. -/
+theorem Structax.SpectralExtra.hermitian_pencil {n 𝕜 : Type*} [RCLike 𝕜]
+    (A B : Matrix n n 𝕜) :
+    (A.IsHermitian ∧ B.IsHermitian) ↔ ∀ t : ℝ, (A - t • B).IsHermitian := by
+  constructor
+  · rintro ⟨hA, hB⟩ t
+    exact hA.sub (hB.smul (IsSelfAdjoint.all t))
+  · intro h
+    have hA : A.IsHermitian := by simpa using h 0
+    have hAB : (A - B).IsHermitian := by simpa using h 1
+    exact ⟨hA, by simpa using hA.sub hAB⟩
+
+/-- Positive definite left and right metrics give positive squared lengths in both spaces. -/
+theorem Structax.SpectralExtra.positive_singular_metrics {m n 𝕜 : Type*} [RCLike 𝕜]
+    [Fintype m] [Fintype n] {L : Matrix m m 𝕜} {R : Matrix n n 𝕜} :
+    (L.PosDef ∧ R.PosDef) ↔
+      (L.IsHermitian ∧ ∀ x : m → 𝕜, x ≠ 0 → 0 < star x ⬝ᵥ (L *ᵥ x)) ∧
+      (R.IsHermitian ∧ ∀ y : n → 𝕜, y ≠ 0 → 0 < star y ⬝ᵥ (R *ᵥ y)) := by
+  simp only [Matrix.posDef_iff_dotProduct_mulVec]
+
+end
+
 /-- The inverse adjoint of the congruence basis gives the generalized eigenvectors. -/
 theorem Structax.SpectralExtra.pencil {R n : Type*} [Ring R] [StarRing R]
     [Fintype n] [DecidableEq n] (X V D : Matrix n n R)
@@ -45,11 +72,37 @@ theorem Structax.SpectralExtra.shifted_projection {R n k : Type*} [CommRing R]
   rw [Matrix.add_mul, Matrix.smul_mul, Matrix.one_mul, h, Matrix.mul_add, Matrix.mul_smul, Matrix.mul_one]
   abel
 
-/-- The Chebyshev recurrence commutes with polynomial evaluation. -/
+/-- The Chebyshev recurrence commutes with polynomial evaluation, including
+evaluation on upper triangular blocks carrying the first variation. -/
 theorem Structax.SpectralExtra.chebyshev {R S : Type*} [CommRing R] [Ring S]
     (f : R[X] →+* S) (u v : R[X]) :
     f (2 * X * v - u) = 2 * f X * f v - f u := by
   simp [show (2 : R[X]) = 1 + 1 by norm_num, show (1 : S) + 1 = 2 by norm_num]
+
+namespace Structax.SpectralExtra
+/-- Evaluating the same recurrence on upper triangular blocks propagates the
+polynomial in the diagonal and its first variation in the upper right block. -/
+lemma chebyshev_variation {𝕜 n : Type*} [CommRing 𝕜] [Fintype n] [DecidableEq n]
+    (f : 𝕜[X] →+* Matrix (n ⊕ n) (n ⊕ n) 𝕜) (u v : 𝕜[X])
+    (A dA U dU V dV : Matrix n n 𝕜)
+    (hA : f X = Matrix.fromBlocks A dA 0 A)
+    (hU : f u = Matrix.fromBlocks U dU 0 U)
+    (hV : f v = Matrix.fromBlocks V dV 0 V) :
+    (f (2 * X * v - u)).toBlocks₁₂ = (2 : ℕ) • (A * dV + dA * V) - dU := by
+  rw [two_nsmul, chebyshev, hA, hU, hV, mul_assoc, two_mul, Matrix.fromBlocks_multiply]
+  ext i j
+  simp [Matrix.toBlocks₁₂]
+/-- The adjoint of a weighted Chebyshev action conjugates every coefficient
+and applies the adjoints of the same basis matrices to the output seed. -/
+lemma chebyshev_pullback {𝕜 k n : Type*} [RCLike 𝕜] [Fintype k] [Fintype n]
+    (c : k → 𝕜) (T : k → Matrix n n 𝕜) (z v : n → 𝕜) :
+    star z ⬝ᵥ ((∑ i, c i • T i) *ᵥ v) =
+      star ((∑ i, star (c i) • (T i)ᴴ) *ᵥ z) ⬝ᵥ v := by
+  rw [Matrix.star_mulVec, Matrix.dotProduct_mulVec]
+  simp only [Matrix.conjTranspose_sum, Matrix.conjTranspose_smul, star_star,
+    Matrix.conjTranspose_conjTranspose]
+
+end Structax.SpectralExtra
 
 /-- A scaled Taylor action multiplies the current term by the scaled operator. -/
 theorem Structax.SpectralExtra.exp_action {R n : Type*} [Field R] [Fintype n] [DecidableEq n]

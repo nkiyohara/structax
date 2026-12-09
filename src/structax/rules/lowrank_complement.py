@@ -89,7 +89,12 @@ def _inner_inverse(a):
     return next(term for term in a.terms if isinstance(term, Inverse))
 
 
-@tangent(Apply, specializes=tangents.apply_tangent, where=is_lowrank_complement, proof=_COMPLEMENT)
+@tangent(
+    Apply,
+    specializes=tangents.apply_tangent,
+    where=is_lowrank_complement,
+    proof="Structax.AlgebraExtra.lowrank_complement_apply_differential",
+)
 def lowrank_complement_tangent(query: Apply, value, d):
     """d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹."""
     a = _inner_inverse(query.operator)
@@ -100,7 +105,10 @@ def lowrank_complement_tangent(query: Apply, value, d):
 
 
 @derivative(
-    Apply, specializes=derivatives.apply_pullback, where=is_lowrank_complement, proof=_COMPLEMENT
+    Apply,
+    specializes=derivatives.apply_pullback,
+    where=is_lowrank_complement,
+    proof="Structax.AlgebraExtra.lowrank_complement_apply_differential",
 )
 def lowrank_complement_pullback(query: Apply, value, cotangent):
     """Pair dA with the two inverse actions, using the complement for the RHS."""
@@ -120,7 +128,7 @@ def lowrank_complement_pullback(query: Apply, value, cotangent):
     DiagonalEntries,
     specializes=tangents.diagonal_tangent,
     where=is_lowrank_complement,
-    proof=_COMPLEMENT,
+    proof="Structax.AlgebraExtra.lowrank_complement_diagonal_differential",
 )
 def lowrank_complement_diagonal_tangent(query: DiagonalEntries, value, d):
     """The identity contributes zero to the diagonal tangent."""
@@ -134,7 +142,7 @@ def lowrank_complement_diagonal_tangent(query: DiagonalEntries, value, d):
     DiagonalEntries,
     specializes=derivatives.diagonal_pullback,
     where=is_lowrank_complement,
-    proof=_COMPLEMENT,
+    proof="Structax.AlgebraExtra.lowrank_complement_diagonal_differential",
 )
 def lowrank_complement_diagonal_pullback(query: DiagonalEntries, value, cotangent):
     """Send the negated diagonal cotangent to the inverse."""

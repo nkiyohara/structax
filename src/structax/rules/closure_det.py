@@ -74,7 +74,7 @@ def slogdet_congruent(a: Product) -> tuple[Array, Array]:
 
 
 @reduction(
-    SLogDet, where=lambda a: a.shape[0] == a.shape[1], proof="Structax.Closure.logabsdet_unitary"
+    SLogDet, where=lambda a: a.shape[0] == a.shape[1], proof="Structax.Closure.slogdet_unitary"
 )
 def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     """A square matrix with orthonormal columns has |det| = 1 exactly; its phase is that
@@ -89,7 +89,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     when=unitary,
     where=lambda a: not isinstance(a, Identity) and not array_leaves(a),
     forms=lambda a: (shapes.Request(a, shapes.dense),),
-    proof="Structax.Closure.logabsdet_unitary",
+    proof="Structax.Closure.slogdet_unitary",
 )
 def slogdet_unitary_form(a: Leaf, forms):
     """Read the phase of a storage-free unitary transform from its budgeted dense form."""

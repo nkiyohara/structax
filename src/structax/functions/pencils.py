@@ -147,7 +147,7 @@ def pencil_vectors(s, t):
 @reduction(
     GeneralizedSchur,
     where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
-    proof=_PROOF,
+    proof="Structax.CompatibleQZ.diagonal_qz",
 )
 def diagonal_qz(a: _Pencil):
     """A diagonal pencil is already in triangular coordinates."""
@@ -163,7 +163,7 @@ def diagonal_qz(a: _Pencil):
 @reduction(
     GeneralizedSchur,
     forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.a, a.b)),
-    proof=_PROOF,
+    proof="Structax.CompatibleQZ.qz_reconstruction",
     reference=_QZ,
 )
 def dense_qz(a: _Pencil, forms):
@@ -190,7 +190,7 @@ def dense_qz(a: _Pencil, forms):
 @reduction(
     PencilEigenpairs,
     where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
-    proof=_PROOF,
+    proof="Structax.CompatibleQZ.diagonal_eigenpairs",
 )
 def diagonal_pencil_eigenpairs(a: _Pencil):
     """The stored homogeneous diagonal pairs already have coordinate eigenvectors."""

@@ -33,7 +33,7 @@ _DISPLACEMENT = "T. Kailath, S.-Y. Kung and M. Morf, J. Math. Anal. Appl. 68 (19
 _GKO = "I. Gohberg, T. Kailath and V. Olshevsky, Math. Comp. 64 (1995), 1557–1576"
 
 
-@reduction(DiagonalEntries, proof="Structax.Displacement.cauchy_diagonal", reference=_DISPLACEMENT)
+@reduction(DiagonalEntries, proof="Structax.Displacement.cauchy_entry", reference=_DISPLACEMENT)
 def diagonal_cauchy_like(a: CauchyLike, offset: int) -> Array:
     """Evaluate the displacement formula at the requested pairs of nodes."""
     i, j, count = diagonal(a, offset).span()
@@ -63,7 +63,7 @@ def heinig_toeplitz(a: Toeplitz):
     yield assume(_heinig_product(a, cauchy, phase), *a.properties)
 
 
-@reduction(SLogDet, proof="Structax.Displacement.fourier_det")
+@reduction(SLogDet, proof="Structax.Displacement.fourier_phase")
 def slogdet_fourier(a: DFT) -> tuple[Array, Array]:
     """The unitary DFT determinant is the phase of its Vandermonde product."""
     n = int(a.n)

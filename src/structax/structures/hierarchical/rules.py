@@ -327,7 +327,7 @@ def sum_hss_diagonal(a: Sum) -> Operator:
     (shapes.solvable, shapes.root, shapes.congruence),
     where=lambda a: _hodlr_sum(a) or _diagonal_sum(a, HODLR) or _diagonal_sum(a, HSS),
     forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
-    proof="Structax.Structured.through_combined_leaf",
+    proof="Structax.Closure.factor_through_form",
 )
 def shifted_hierarchy_form(a: Sum, forms: Any) -> Operator:
     """A combined hierarchy inherits the hierarchy's exact forms."""

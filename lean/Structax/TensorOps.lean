@@ -1,7 +1,9 @@
 module
 
 public import Mathlib.LinearAlgebra.Matrix.Kronecker
+public import Mathlib.LinearAlgebra.Matrix.Permutation
 public import Mathlib.LinearAlgebra.Matrix.PosDef
+public import Mathlib.LinearAlgebra.Matrix.Trace
 
 public section
 
@@ -61,6 +63,12 @@ theorem partialTrace_eq_sum [AddCommMonoid R] [Fintype J]
   ext i j
   simp [partialTrace, Matrix.sum_apply]
 
+/-- Taking the trace over the remaining coordinates completes the full trace. -/
+theorem partialTrace_trace [AddCommMonoid R] [Fintype I] [Fintype J]
+    (A : Matrix (I × J) (I × J) R) :
+    (partialTrace A).trace = A.trace := by
+  simp [Matrix.trace, Matrix.diag, partialTrace, Fintype.sum_prod_type]
+
 /-- Each same-coordinate compression is positive semidefinite, and their sum is too. -/
 lemma partialTrace_posSemidef [CommRing R] [PartialOrder R] [StarRing R] [AddLeftMono R]
     [Fintype J] (A : Matrix (I × J) (I × J) R) (h : A.PosSemidef) :
@@ -78,7 +86,7 @@ lemma partialTrace_posDef [CommRing R] [PartialOrder R] [StarRing R] [AddLeftMon
 
 /-- The Frobenius pairing with a reduced matrix equals the pairing with that
 matrix tensored with the identity on the traced space. -/
-theorem partialTrace_adjoint [CommSemiring R] [StarRing R]
+lemma partialTrace_adjoint [CommSemiring R] [StarRing R]
     [Fintype I] [Fintype J] [DecidableEq J]
     (A : Matrix (I × J) (I × J) R) (B : Matrix I I R) :
     (∑ i, ∑ j, star (B i j) * partialTrace A i j) =
@@ -102,7 +110,7 @@ lemma partialTrace_bond [Semiring R] [Fintype J] [Fintype K]
 
 /-- After projecting the column modes of a CP tensor onto each rank coordinate,
 the weighted row-mode expansion gives its unfolded action. -/
-theorem cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
+lemma cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
     (U : Matrix I K R) (V : Matrix J K R) (w : K → R) (x : J → R) (i : I) :
     (Matrix.of (fun a b ↦ ∑ r, U a r * w r * V b r)).mulVec x i =
       ∑ r, U i r * (w r * ∑ j, V j r * x j) := by
@@ -114,9 +122,18 @@ theorem cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
   funext j
   ac_rfl
 
+/-- A single weighted rank wire contracts in rank space. A bare permutation
+of the boundary coordinates acts by reindexing. -/
+theorem spider_action [CommRing R] [Fintype J] [Fintype K] [DecidableEq J]
+    (U : Matrix I K R) (V : Matrix J K R) (w : K → R) (x : J → R) :
+    (∀ i, (Matrix.of (fun a b ↦ ∑ r, U a r * w r * V b r)).mulVec x i =
+      ∑ r, U i r * (w r * ∑ j, V j r * x j)) ∧
+    (∀ σ : Equiv.Perm J, (σ.permMatrix R).mulVec x = x ∘ σ) :=
+  ⟨cp_unfold U V w x, fun σ ↦ Matrix.permMatrix_mulVec σ⟩
+
 /-- The Gram matrix of paired mode columns is the entrywise product of their
 Grams. Iterating this identity gives the CP rank-space Gram. -/
-theorem cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
+lemma cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
     (U : Matrix I K R) (V : Matrix J K R) (r s : K) :
     (∑ i : I × J, star (U i.1 r * V i.2 r) * (U i.1 s * V i.2 s)) =
       (Uᴴ * U) r s * (Vᴴ * V) r s := by

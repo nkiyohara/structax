@@ -37,7 +37,7 @@ from .forwarding import as_original
 from .lowrank import push_through_choices, thin_parts
 
 
-@reduction(ResidualAction, proof="Matrix.mulVec")
+@reduction(ResidualAction, proof="Structax.Closure.apply_leaf")
 def original_action(a: Operator, vector: Array) -> Array:
     """Apply the original expression by definition, solving its inverse parts separately."""
 
@@ -330,7 +330,7 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
     batchable=True,
     method=Method,
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),
-    proof="Matrix.dotProduct_mulVec",
+    proof="Structax.Closure.quad_from_apply",
 )
 def quad_from_apply(a: Operator, vector: Array, method: Method | None, key: Array | None) -> Array:
     """bᴴ A b = bᴴ (A b)."""

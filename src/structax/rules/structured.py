@@ -281,7 +281,7 @@ def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     )
 
 
-@reduction(SLogDet, proof="Structax.Structured.banded_lu_det")
+@reduction(SLogDet, proof="Structax.Structured.pivoted_banded_lu_det")
 def slogdet_banded_lu(a: BandedLU) -> tuple[Array, Array]:
     """det A is the product of the diagonal of U, with the sign of the row swaps."""
     diagonal = a.factors[a.lower + a.upper]
@@ -347,7 +347,7 @@ def selected_inversion(query: DiagonalEntries) -> Array:
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
-@reduction(DiagonalEntries, proof="Matrix.of_apply")
+@reduction(DiagonalEntries, proof="Structax.Structured.stored_diagonal")
 def diagonal_structured(a: Circulant | Toeplitz | Banded, offset: int) -> Array:
     """Read the stored band or repeat the entry of a constant diagonal."""
     if offset:

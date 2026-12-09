@@ -135,7 +135,7 @@ lemma shifted_determinant (U : Matrix n r K) (hU : Uᴴ * U = 1)
   rw [h, Matrix.det_diagonal]
 
 /-- The weighted feature Gram diagonal of a row-wise tensor product separates. -/
-theorem khatri_rao_diagonal {p q : Type*} [Fintype p] [Fintype q]
+lemma khatri_rao_diagonal {p q : Type*} [Fintype p] [Fintype q]
     (L : Matrix n p K) (R : Matrix n q K) (w : n → K) (a : p) (b : q) :
     let T : Matrix n (p × q) K := fun i j ↦ L i j.1 * R i j.2
     (Tᴴ * Matrix.diagonal w * T) (a, b) (a, b) =

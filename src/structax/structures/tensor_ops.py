@@ -224,7 +224,7 @@ def contract_partial_trace(a: TensorNetwork):
 @reduction(
     Trace,
     where=lambda a: a.traced_generator is not None,
-    proof="Structax.TensorOps.partialTrace_adjoint",
+    proof="Structax.TensorOps.partialTrace_trace",
 )
 def trace_partial_trace(a: TensorNetwork) -> Array:
     """Tracing the retained coordinates completes the original trace."""
@@ -445,7 +445,7 @@ def _adjoint(x):
     Apply,
     where=lambda a: a.star_incidence() is not None or a.as_axis_permutation() is not None,
     batchable=True,
-    proof="Structax.TensorOps.cp_unfold",
+    proof="Structax.TensorOps.spider_action",
 )
 def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
     """Apply a permutation or a single-wire map directly to batched inputs."""

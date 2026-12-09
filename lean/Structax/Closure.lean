@@ -137,8 +137,16 @@ section Diagonal
 
 variable {R m n ι : Type*}
 
-/-- Taking the diagonal commutes with a weighted sum. -/
-theorem Structax.Closure.diag_add [Semiring R]
+/-- A weighted sum distributes over any paired row and column picks. -/
+theorem Structax.Closure.diagonal_weighted_sum [Semiring R] {k : Type*}
+    (s : Finset ι) (w : ι → R) (A : ι → Matrix m n R) (row : k → m) (col : k → n) :
+    (fun j ↦ (∑ i ∈ s, w i • A i) (row j) (col j)) =
+      fun j ↦ ∑ i ∈ s, w i * A i (row j) (col j) := by
+  funext j
+  simp only [Matrix.sum_apply, Matrix.smul_apply, smul_eq_mul]
+
+/-- Taking the main diagonal commutes with a weighted sum. -/
+lemma Structax.Closure.diag_add [Semiring R]
     (s : Finset ι) (w : ι → R) (A : ι → Matrix n n R) :
     (∑ i ∈ s, w i • A i).diag = ∑ i ∈ s, w i • (A i).diag := by
   simp only [Matrix.diag_sum, Matrix.diag_smul]
@@ -215,8 +223,16 @@ theorem Structax.Closure.hadamard_mulVec [NonUnitalNonAssocSemiring R] [Fintype 
     (A ⊙ B) *ᵥ x = fun i ↦ ∑ j, A i j * B i j * x j :=
   rfl
 
-/-- A selection has a one on the diagonal at each index it fixes. -/
-theorem Structax.Closure.diagonal_selection {m n : ℕ} [Zero R] [One R]
+/-- Each entry of a selection matrix tests whether its row picks its column.
+Transposing a selection swaps the two coordinates before that test. -/
+theorem Structax.Closure.selection_entry [Zero R] [One R] [DecidableEq n]
+    (f : m → n) (i : m) (j : n) :
+    (Structax.selectionMatrix f : Matrix m n R) i j = (if f i = j then 1 else 0) ∧
+    (Structax.selectionMatrix f : Matrix m n R)ᵀ j i = (if f i = j then 1 else 0) :=
+  ⟨rfl, rfl⟩
+
+/-- A selection has ones at the fixed indices on its main diagonal. -/
+lemma Structax.Closure.diagonal_selection {m n : ℕ} [Zero R] [One R]
     (f : Fin m → Fin n) :
     (fun i : Fin (min m n) ↦
       (fun (j : Fin m) (k : Fin n) ↦ if f j = k then (1 : R) else 0)
@@ -225,22 +241,36 @@ theorem Structax.Closure.diagonal_selection {m n : ℕ} [Zero R] [One R]
   funext i
   simp only [Fin.ext_iff, Fin.val_castLE]
 
-/-- A principal selection reads the original diagonal at the picked indices. -/
-theorem Structax.Closure.diag_selected_principal {R k n : Type*} [Semiring R]
+/-- A principal selection reads entries at the paired picks, including repeats. -/
+theorem Structax.Closure.selected_principal_entry {R k n : Type*} [Semiring R]
+    [Fintype n] [DecidableEq n] (f : k → n) (A : Matrix n n R) (i j : k) :
+    (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ : Matrix k k R) i j =
+      A (f i) (f j) := by
+  simp [Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+
+/-- The main diagonal of a principal selection reads the same picked diagonal coordinates. -/
+lemma Structax.Closure.diag_selected_principal {R k n : Type*} [Semiring R]
     [Fintype n] [DecidableEq n] (f : k → n) (A : Matrix n n R) :
-    (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ).diag = A.diag ∘ f := by
-  funext i
-  simp [Matrix.diag, Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+    (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ).diag = A.diag ∘ f :=
+  funext fun i ↦ Structax.Closure.selected_principal_entry f A i i
 
 /-- The diagonal of a selected Kronecker product reads a pair of axis entries at each pick. -/
-theorem Structax.Closure.diag_selected_kron {R k l m n p : Type*} [CommSemiring R]
+theorem Structax.Closure.selected_kron_entry {R k s l m n p : Type*} [CommSemiring R]
+    [Fintype m] [Fintype p] [DecidableEq m] [DecidableEq p]
+    [Fintype l] [Fintype n] [DecidableEq l] [DecidableEq n]
+    (A : Matrix l m R) (B : Matrix n p R) (f : k → l × n) (g : s → m × p) (i : k) (j : s) :
+    (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ : Matrix k s R) i j =
+      A (f i).1 (g j).1 * B (f i).2 (g j).2 := by
+  simp [Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+
+/-- On the main diagonal, the left and right selections share a picked position. -/
+lemma Structax.Closure.diag_selected_kron {R k l m n p : Type*} [CommSemiring R]
     [Fintype m] [Fintype p] [DecidableEq m] [DecidableEq p]
     [Fintype l] [Fintype n] [DecidableEq l] [DecidableEq n]
     (A : Matrix l m R) (B : Matrix n p R) (f : k → l × n) (g : k → m × p) :
     (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ).diag =
-      fun i ↦ A (f i).1 (g i).1 * B (f i).2 (g i).2 := by
-  funext i
-  simp [Matrix.diag, Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
+      fun i ↦ A (f i).1 (g i).1 * B (f i).2 (g i).2 :=
+  funext fun i ↦ Structax.Closure.selected_kron_entry A B f g i i
 
 /-- A selected Kronecker application sums over the picked columns, counting repeats. -/
 theorem Structax.Closure.selected_kron_mulVec {R k s l m n p : Type*} [CommSemiring R]
@@ -253,8 +283,17 @@ theorem Structax.Closure.selected_kron_mulVec {R k s l m n p : Type*} [CommSemir
   simp [Matrix.mulVec, dotProduct, Matrix.mul_apply, Structax.selectionMatrix, ite_mul,
     mul_ite, eq_comm]
 
-/-- A sparse diagonal entry sums every stored value at that coordinate. -/
-theorem Structax.Closure.diagonal_sparse [AddCommMonoid R] [Fintype ι] [DecidableEq n]
+/-- Sparse storage sums all coordinates matching a picked row and column,
+even for rectangular matrices or offset diagonals. -/
+theorem Structax.Closure.sparse_entry [AddCommMonoid R] [Fintype ι]
+    [DecidableEq m] [DecidableEq n] (row : ι → m) (col : ι → n) (v : ι → R)
+    (i : m) (j : n) :
+    (∑ k, Matrix.of (fun a b ↦ if row k = a ∧ col k = b then v k else 0)) i j =
+      ∑ k ∈ Finset.univ.filter (fun k ↦ row k = i ∧ col k = j), v k := by
+  simp only [Matrix.sum_apply, Matrix.of_apply, Finset.sum_filter]
+
+/-- On the main diagonal, matching indices must have the same row and column. -/
+lemma Structax.Closure.diagonal_sparse [AddCommMonoid R] [Fintype ι] [DecidableEq n]
     (row col : ι → n) (v : ι → R) :
     Matrix.diag (∑ k, Matrix.of (fun i j ↦ if row k = i ∧ col k = j then v k else 0)) =
       fun i ↦ ∑ k, if row k = col k ∧ row k = i then v k else 0 := by
@@ -295,13 +334,22 @@ theorem Structax.Closure.logabsdet_slogdet (A : Matrix n n R) :
       R × WithBot ℝ).2 = (if A.det = 0 then ⊥ else ↑(Real.log ‖A.det‖)) := by
   split <;> rfl
 
-/-- A unitary determinant has norm one and log-magnitude zero. -/
-theorem Structax.Closure.logabsdet_unitary (A : Matrix n n R) (hA : A ∈ Matrix.unitaryGroup n R) :
-    Real.log ‖A.det‖ = 0 := by
+private lemma unitary_det_norm (A : Matrix n n R) (hA : A ∈ Matrix.unitaryGroup n R) :
+    ‖A.det‖ = 1 := by
   have h := (Matrix.det_of_mem_unitary hA).1
   rw [RCLike.star_def, RCLike.conj_mul] at h
   have hs : ‖A.det‖ ^ 2 = 1 := by exact_mod_cast h
-  rw [show ‖A.det‖ = 1 by nlinarith [norm_nonneg A.det], Real.log_one]
+  nlinarith [norm_nonneg A.det]
+
+/-- A unitary determinant has norm one and log-magnitude zero. -/
+theorem Structax.Closure.logabsdet_unitary (A : Matrix n n R) (hA : A ∈ Matrix.unitaryGroup n R) :
+    Real.log ‖A.det‖ = 0 := by
+  rw [unitary_det_norm A hA, Real.log_one]
+
+/-- The phase of a unitary determinant is the determinant itself. -/
+theorem Structax.Closure.slogdet_unitary (A : Matrix n n R) (hA : A ∈ Matrix.unitaryGroup n R) :
+    (A.det / (‖A.det‖ : R), Real.log ‖A.det‖) = (A.det, 0) := by
+  rw [unitary_det_norm A hA, RCLike.ofReal_one, div_one, Real.log_one]
 
 /-- The log-magnitude of a block-diagonal determinant adds over its blocks. -/
 theorem Structax.Closure.logdet_blockDiag (A : Matrix m m R) (B : Matrix n n R)
@@ -376,6 +424,44 @@ theorem Structax.Closure.eigvals_direct_sum [CommRing R] (X : Matrix m m R) (Y :
 
 end Inverse
 
+/-- The whitened Woodbury correction uses the inverse of the Hermitian core.
+The reciprocal of the Gram root is needed only on the support of the update. -/
+theorem Structax.Closure.solve_whitened_update {𝕜 n r : Type*} [Field 𝕜] [StarRing 𝕜]
+    [Fintype n] [DecidableEq n] [Fintype r] [DecidableEq r]
+    (A : Matrix n n 𝕜) (U : Matrix n r 𝕜) (C H P : Matrix r r 𝕜)
+    (hA : IsUnit A.det) (hH : H * H = Uᴴ * A⁻¹ * U) (hP : H * P * Uᴴ = Uᴴ)
+    (hK : IsUnit (1 + H * C * H).det) :
+    let K := 1 + H * C * H
+    (A + U * C * Uᴴ)⁻¹ = A⁻¹ - A⁻¹ * U * C * H * K⁻¹ * P * Uᴴ * A⁻¹ := by
+  let K := 1 + H * C * H
+  let B := A + U * C * Uᴴ
+  change B⁻¹ = A⁻¹ - A⁻¹ * U * C * H * K⁻¹ * P * Uᴴ * A⁻¹
+  apply Matrix.inv_eq_right_inv
+  have hAA := Matrix.mul_nonsing_inv A hA
+  have hKK := Matrix.mul_nonsing_inv K hK
+  have hbase : B * A⁻¹ = 1 + U * C * Uᴴ * A⁻¹ := by
+    dsimp only [B]
+    rw [Matrix.add_mul, hAA]
+  have hpush : B * (A⁻¹ * U * C * H) = U * C * H * K := by
+    calc
+      _ = (B * A⁻¹) * U * C * H := by simp only [Matrix.mul_assoc]
+      _ = U * C * H + U * C * (Uᴴ * A⁻¹ * U) * C * H := by
+        simp only [hbase, Matrix.add_mul, Matrix.one_mul, Matrix.mul_assoc]
+      _ = U * C * H * K := by
+        simp only [K, ← hH, Matrix.mul_add, Matrix.mul_one, Matrix.mul_assoc]
+  have hcorrection :
+      B * (A⁻¹ * U * C * H * K⁻¹ * P * Uᴴ * A⁻¹) = U * C * Uᴴ * A⁻¹ := by
+    calc
+      _ = (B * (A⁻¹ * U * C * H)) * K⁻¹ * P * Uᴴ * A⁻¹ := by
+        simp only [Matrix.mul_assoc]
+      _ = U * C * H * (K * K⁻¹) * P * Uᴴ * A⁻¹ := by
+        rw [hpush]
+        simp only [Matrix.mul_assoc]
+      _ = U * C * Uᴴ * A⁻¹ := by
+        rw [hKK, Matrix.mul_one]
+        simpa only [Matrix.mul_assoc] using congrArg (fun X ↦ U * C * X * A⁻¹) hP
+  rw [Matrix.mul_sub, hbase, hcorrection, add_sub_cancel_right]
+
 section BasicQueries
 
 variable {𝕜 m n p ι : Type*} [RCLike 𝕜]
@@ -394,6 +480,25 @@ theorem Structax.Closure.add_mulVec [Fintype n]
 theorem Structax.Closure.mul_mulVec [Fintype n] [Fintype p]
     (A : Matrix m n 𝕜) (B : Matrix n p 𝕜) (x : p → 𝕜) :
     (A * B) *ᵥ x = A *ᵥ (B *ᵥ x) := (Matrix.mulVec_mulVec x A B).symm
+
+/-- The four dense storage orientations read the corresponding stored entries. -/
+theorem Structax.Closure.matrix_from_dense (A : Matrix m n 𝕜) (i : m) (j : n) :
+    (Matrix.of (fun a b ↦ A a b)) i j = A i j ∧ Aᵀ j i = A i j ∧
+    Aᴴ j i = star (A i j) ∧ (Aᴴ)ᵀ i j = star (A i j) :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+omit [RCLike 𝕜] in
+/-- A diagonal query reads entries at paired rows and columns. This includes
+offset diagonals and rectangular storage. -/
+theorem Structax.Closure.diagonal_stored (A : Matrix m n 𝕜)
+    (row : ι → m) (col : ι → n) :
+    (A.submatrix row col).diag = fun i ↦ A (row i) (col i) := rfl
+
+/-- For a quadratic form the left contraction uses the conjugate of the input. -/
+theorem Structax.Closure.quad_from_apply [Fintype n] (A : Matrix n n 𝕜) (b : n → 𝕜) :
+    (star b ᵥ* A) ⬝ᵥ b = ∑ i, star (b i) * (A *ᵥ b) i := by
+  rw [← Matrix.dotProduct_mulVec]
+  rfl
 
 /-- An invertible diagonal solves by dividing each coordinate by its pivot. -/
 theorem Structax.Closure.inv_diagonal [Fintype n] [DecidableEq n]
@@ -415,6 +520,12 @@ theorem Structax.Closure.through_a_form {V : Type*}
     (query : Matrix m n 𝕜 → V) {A B : Matrix m n 𝕜} (h : A = B) :
     query A = query B := congrArg query h
 
+omit [RCLike 𝕜] in
+/-- An operator inherits a factorization found through an equal intermediate form. -/
+theorem Structax.Closure.factor_through_form {A B F : Matrix m n 𝕜}
+    (hForm : A = B) (hFactor : B = F) : A = F :=
+  hForm.trans hFactor
+
 /-- Trace is the sum of the diagonal entries. -/
 theorem Structax.Closure.trace_from_diagonal [Fintype n] (A : Matrix n n 𝕜) :
     A.trace = ∑ i, A.diag i := rfl
@@ -427,6 +538,15 @@ theorem Structax.Closure.solve_permutation [Fintype n] [DecidableEq n]
   apply Matrix.inv_eq_left_inv
   rw [Matrix.conjTranspose_permMatrix, ← Matrix.permMatrix_mul, mul_inv_cancel,
     Matrix.permMatrix_one]
+
+/-- Permuting both matrix axes permutes the main diagonal by the same action. -/
+theorem Structax.Closure.diagonal_permutation_conjugate [Fintype n] [DecidableEq n]
+    (σ : Equiv.Perm n) (A : Matrix n n 𝕜) :
+    (σ.permMatrix 𝕜 * A * (σ.permMatrix 𝕜)ᴴ).diag =
+      σ.permMatrix 𝕜 *ᵥ A.diag := by
+  funext i
+  simp [Matrix.diag, Matrix.mulVec, dotProduct, Matrix.mul_apply,
+    ite_mul, mul_ite, eq_comm, Equiv.eq_symm_apply]
 
 /-- Determinants multiply; the phase multiplies and the finite log-magnitude adds. -/
 theorem Structax.Closure.det_mul [Fintype n] [DecidableEq n]

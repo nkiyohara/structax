@@ -70,7 +70,7 @@ def _stored_norm_candidate(a):
 @reduction(
     Norm,
     where=_stored_norm_candidate,
-    proof=PROOF + "frobenius_entries",
+    proof=PROOF + "frobenius_stored",
 )
 def norm_stored(a: Operator, ord: str | int) -> Any:
     """The Frobenius norm sums the squared magnitudes of actual entries with multiplicity."""
@@ -233,7 +233,7 @@ def _leading_singular(query):
     return svdvals(query.operator, k=1) if min(map(int, query.operator.shape)) else None
 
 
-@reduction(Norm, proof=PROOF + "frobenius_singular")
+@reduction(Norm, proof=PROOF + "spectral_leading")
 def norm_spectral(a: Operator, ord: str | int) -> Any:
     """The spectral norm is the largest singular value, zero for an empty operator."""
     if ord != 2:

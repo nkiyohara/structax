@@ -463,7 +463,7 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
     SingularValues,
     method=RandomizedSVD,
     offer=lambda q: RandomizedSVD() if _partial_spectrum(q) else None,
-    proof="Structax.Dense.svd",
+    proof="Structax.RandNLA.randomized_svd_projection",
     reference=(
         "N. Halko, P.-G. Martinsson and J. A. Tropp, SIAM Rev. 53 (2011), Algorithms 4.4 and 5.1"
     ),

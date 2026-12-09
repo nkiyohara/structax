@@ -76,7 +76,7 @@ Differential = Any  # d(f): the derivative of f along the input tangents
 @tangent(
     Apply,
     where=lambda query: not isinstance(query.operator, (Applied, NullSpace, Pseudoinverse)),
-    proof="Structax.Derivatives.nested_apply",
+    proof="Structax.Derivatives.apply_variation",
 )
 def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
     """d(A b) = dA b + A db. For A = K⁻¹, dx = K₀⁻¹ (db − dK x), solved with K₀'s factors
@@ -134,7 +134,7 @@ def quad_tangent(query: QuadraticForm, value: Array, d: Differential, *, held) -
     return d(form)
 
 
-@tangent(DenseEntries, via=matrix_subquery, proof="Matrix.ext_iff")
+@tangent(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
 def matrix_tangent(query: DenseEntries, value: Array, d: Differential, *, delegate) -> Array:
     """Take the directional derivative of every entry of the matrix."""
     a = query.operator
@@ -147,7 +147,7 @@ def matrix_tangent(query: DenseEntries, value: Array, d: Differential, *, delega
     return matrix_orientation(a, delegate(matrix_orientation(a, value), vary))
 
 
-@tangent(DiagonalEntries, proof="Structax.Derivatives.diag")
+@tangent(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
 def diagonal_tangent(query: DiagonalEntries, value: Array, d: Differential) -> Array:
     """Take the same diagonal of dA. For A = K⁻¹, dA = −K₀⁻¹ dK K₀⁻¹ with K₀'s factors held.
     A named estimator takes the same estimate on the probes it drew."""
@@ -156,14 +156,16 @@ def diagonal_tangent(query: DiagonalEntries, value: Array, d: Differential) -> A
     return _trace_or_diagonal_tangent(query, d)
 
 
-@tangent(Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace")
+@tangent(
+    Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
+)
 def trace_tangent(query: Trace, value: Array, d: Differential) -> Array:
     """d tr A = tr dA, with dA as for the diagonal. A named estimator takes the same
     estimate of tr dA, on the probes it drew."""
     return _trace_or_diagonal_tangent(query, d)
 
 
-@tangent(Trace, where=_is_nested_trace, proof="Structax.Derivatives.nested_trace")
+@tangent(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_tangent(query: Trace, value: Array, d: Differential) -> Array:
     """d tr A for an expression containing a nested inverse or matrix function."""
     differentials.require_apply(query.operator)
@@ -233,7 +235,7 @@ def sketch_action_tangent(fixed, get_operator, d, vector, method):
     Trace,
     producers=(trace_hutchpp, trace_xtrace),
     specializes=trace_tangent,
-    proof="Structax.Derivatives.trace",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
 def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -> Array:
@@ -262,7 +264,7 @@ def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -
     DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_tangent,
-    proof="Structax.Derivatives.diag",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
 def sketch_diagonal_tangent(

@@ -180,7 +180,10 @@ def exponential_kron_residual(a: Applied, forms, vector):
 
 
 @tangent(
-    Apply, specializes=matrix_function_tangent, producers=(exponential_kronecker_sum,), proof=_EXP
+    Apply,
+    specializes=matrix_function_tangent,
+    producers=(exponential_kronecker_sum,),
+    proof=_EXP + "_apply_differential",
 )
 def kronecker_exponential_tangent(query: Apply, value, d, *, held):
     """Differentiate each exponential on its own axis and apply the product rule."""
@@ -193,7 +196,10 @@ def kronecker_exponential_tangent(query: Apply, value, d, *, held):
 
 
 @derivative(
-    Apply, specializes=matrix_function_pullback, producers=(exponential_kronecker_sum,), proof=_EXP
+    Apply,
+    specializes=matrix_function_pullback,
+    producers=(exponential_kronecker_sum,),
+    proof=_EXP + "_apply_differential",
 )
 def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
     """Transpose the product rule using the saved exponential factors."""
@@ -252,7 +258,10 @@ def _entry_differentials():
                 if rule.name == f"matrix_function_{name}_{suffix}"
             )
             rule = decorator(
-                query, specializes=parent, producers=(query_exponential_kron_multi,), proof=_EXP
+                query,
+                specializes=parent,
+                producers=(query_exponential_kron_multi,),
+                proof=f"{_EXP}_{name}_differential",
             )(body)
             yield replace(rule, name=f"kronecker_exponential_{name}_{suffix}")
 

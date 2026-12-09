@@ -514,21 +514,23 @@ def _fixed_data(query, held):
     return {"u": u, "sigma": s, "vh": v.conj().T, "weights": w}
 
 
-@reduction(QuadraticForm, forms=_singular_forms, batchable=True, proof="Matrix.dotProduct_mulVec")
+@reduction(
+    QuadraticForm, forms=_singular_forms, batchable=True, proof="Structax.PolarSVD.singular_quad"
+)
 def quad_singular_map(a: SingularValueMap, forms, vector):
     """Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases."""
     u, _, vh, w = _map_data(a, forms)
     return kernels.sum(vector.conj() * ((u * w) @ (vh @ vector)), axis=0)
 
 
-@reduction(Trace, forms=_singular_forms, proof="Structax.PolarSVD.singular_function")
+@reduction(Trace, forms=_singular_forms, proof="Structax.PolarSVD.singular_trace")
 def trace_singular_map(a: SingularValueMap, forms):
     """Contract paired columns to read the trace in singular coordinates."""
     u, _, vh, w = _map_data(a, forms)
     return kernels.sum((u * w) * vh.T)
 
 
-@reduction(Entries, forms=_singular_forms, proof="Structax.Protocols.entries_product")
+@reduction(Entries, forms=_singular_forms, proof="Structax.PolarSVD.singular_entry")
 def entries_singular_map(a: SingularValueMap, forms, rows, cols):
     """Gather the requested basis rows and contract their singular coordinates."""
     u, _, vh, w = _map_data(a, forms)

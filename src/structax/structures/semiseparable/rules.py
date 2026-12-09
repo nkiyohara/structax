@@ -376,7 +376,7 @@ def sum_semiseparable_diagonal(a: Sum) -> Operator:
     (shapes.solvable, shapes.root, shapes.congruence),
     where=_semiseparable_shift,
     forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
-    proof="Structax.Structured.through_combined_leaf",
+    proof="Structax.Closure.factor_through_form",
 )
 def shifted_semiseparable_form(a: Sum, forms: Any) -> Operator:
     """A semiseparable matrix with its diagonal shift absorbed retains its exact forms."""
@@ -429,7 +429,7 @@ def _qr_request(a):
 @factorization(
     (shapes.solvable, _qr_shape),
     where=lambda a: int(a.shape[0]) > 0,
-    proof="Structax.SemiseparableMIMO.augmented_solve",
+    proof="Structax.SemiseparableMIMO.augmented_qr_solve",
     reference="G. H. Golub and C. F. Van Loan, Matrix Computations, 4th ed., section 5.1",
 )
 def factor_semiseparable_general(a: Semiseparable) -> Operator:
@@ -462,7 +462,7 @@ def _solve_qr(a, vector):
     where=lambda a: isinstance(a.operand, Semiseparable),
     forms=_qr_request,
     batchable=True,
-    proof="Structax.SemiseparableMIMO.augmented_solve",
+    proof="Structax.SemiseparableMIMO.augmented_qr_solve",
 )
 def solve_semiseparable_general(a: Inverse, forms: Any, vector: Array) -> Array:
     """Solve with orthogonal factors without assuming positive leading pivots."""
@@ -477,7 +477,7 @@ def solve_semiseparable_general(a: Inverse, forms: Any, vector: Array) -> Array:
     Apply,
     where=lambda a: isinstance(a.operand, SemiseparableQR),
     batchable=True,
-    proof="Structax.SemiseparableMIMO.augmented_solve",
+    proof="Structax.SemiseparableMIMO.augmented_qr_solve",
 )
 def solve_semiseparable_qr(a: Inverse, vector: Array) -> Array:
     """Reuse saved rotations for any transpose or adjoint of the factorization."""
@@ -495,7 +495,7 @@ def slogdet_semiseparable_qr(a: SemiseparableQR) -> tuple[Array, Array]:
     return guard(k.prod(pivots / absolute), status), guard(k.sum(k.log(absolute)), status)
 
 
-@reduction(SLogDet, forms=_qr_request, proof="Structax.SemiseparableMIMO.orthogonal_determinant")
+@reduction(SLogDet, forms=_qr_request, proof="Structax.SemiseparableMIMO.augmented_qr_determinant")
 def slogdet_semiseparable_general(a: Semiseparable, forms: Any) -> tuple[Array, Array]:
     """The augmented band has the same determinant as its scalar Schur complement."""
     if forms:
@@ -634,7 +634,7 @@ def _combined_request(a):
     (shapes.solvable, shapes.root, shapes.congruence),
     where=_generator_sum,
     forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
-    proof="Structax.SemiseparableMIMO.through_generators",
+    proof="Structax.Closure.factor_through_form",
 )
 def combined_semiseparable_form(a: Sum, forms: Any) -> Operator:
     """A combined semiseparable sum retains the exact forms of its generator representation."""

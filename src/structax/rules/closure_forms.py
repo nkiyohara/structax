@@ -33,7 +33,11 @@ from .forwarding import as_original, forward_query
 from .schur_values import magnitude_order
 
 
-@reduction(DenseEntries, forms=lambda a: (shapes.Request(a, shapes.dense),), proof="Matrix.ext_iff")
+@reduction(
+    DenseEntries,
+    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    proof="Structax.Closure.matrix_from_dense",
+)
 def matrix_from_dense(a: Operator, forms: Any) -> Array:
     """A stored matrix gives all entries in its declared orientation."""
     (stored,) = forms

@@ -88,7 +88,12 @@ def _standard_inverse(a):
 
 
 # The scan combines callback statuses across RHS columns for implicit transitions.
-@reduction(Apply, batchable=False, where=_standard_inverse, proof=_RECURRENCE)
+@reduction(
+    Apply,
+    batchable=False,
+    where=_standard_inverse,
+    proof="Structax.SemiseparableMIMO.inverse_recurrence",
+)
 def solve_lti_scan(a: Inverse, vector: Array) -> Array:
     """Solve the triangular recurrence by dividing by its constant pivot."""
     return _scan_action(a.operand, vector, _planned, inverse=True)

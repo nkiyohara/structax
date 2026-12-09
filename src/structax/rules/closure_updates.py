@@ -168,7 +168,7 @@ def _selection_update(a, choice):
     batchable=True,
     when=positive_definite,
     choices=lambda a: _selection_update_choices(a.operand),
-    proof="Structax.Updates.woodbury",
+    proof="Structax.Closure.solve_whitened_update",
     reference=_HAYNSWORTH,
 )
 def solve_whitened_update(a: Inverse, vector: Array, *, choice: int) -> Array:

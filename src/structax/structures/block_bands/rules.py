@@ -422,7 +422,7 @@ def _selected_inverse_slice(a):
 @reduction(
     DenseEntries,
     where=_selected_inverse_slice,
-    proof="Structax.BandedSpectral.block_cyclic_selected",
+    proof="Structax.AxisPerm.select_dense",
     reference=_SELECTED,
 )
 def selected_inverse_entries(a: Product) -> Array:
@@ -737,7 +737,7 @@ def through_block_closure(query: Query, forms: Any) -> Any:
     forms=lambda a, *, shape: tuple(
         (shapes.Request(option[0], shape),) for option in _block_closure_requests(a)
     ),
-    proof="Structax.Structured.through_combined_leaf",
+    proof="Structax.Closure.factor_through_form",
 )
 def block_closure_form(a: Sum | Product, forms: Any) -> Operator:
     """An exact block closure inherits every factorization of the resulting operator."""
