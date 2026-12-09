@@ -62,7 +62,7 @@ def test_every_answer_is_right_or_refused(seed):
 @pytest.mark.parametrize(
     "seed", [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS]
 )
-def test_new_structures_against_dense(seed):
+def test_structured_queries_match_dense_references(seed):
     sample = structured_sample(seed)
     _compare_answers(sample, stx.Limits(max_dense_entries=sample.dense.size), require_ok=True)
 
@@ -367,5 +367,5 @@ def test_every_answer_is_right_or_refused_smoke(seed):
         )
     )
 )
-def test_new_structures_against_dense_smoke(seed):
-    test_new_structures_against_dense(seed)
+def test_structured_queries_match_dense_references_smoke(seed):
+    test_structured_queries_match_dense_references(seed)

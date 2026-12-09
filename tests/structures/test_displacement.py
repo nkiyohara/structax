@@ -414,8 +414,7 @@ FAMILIES = ("displacement", "lti_state_space")
 def test_direct_structure_imports(family):
     package = import_module(f"structax.structures.{family}")
     assert Path(package.__file__).parent == ROOT / family
-    for name in package.__all__:
-        assert getattr(package, name) is not None
+    assert set(package.__all__) <= set(dir(package))
     assert all(rule.body.__module__.endswith(f".{family}.rules") for rule in package.rules.rules)
 
 

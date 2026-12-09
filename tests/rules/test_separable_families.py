@@ -15,9 +15,9 @@ LIMITS = stx.Limits(max_dense_entries=0)
 
 
 def stencil(kind, n, shift):
-    if kind == "sine":
+    if kind == "dst":
         return stx.tridiagonal_toeplitz(n, shift, -0.2)
-    if kind == "cosine":
+    if kind == "dct":
         return stx.reflective_tridiagonal(n, shift, -0.2)
     if kind == "circulant":
         return stx.circulant(jnp.full(n, -0.2).at[0].set(shift), stx.hermitian)
@@ -25,7 +25,7 @@ def stencil(kind, n, shift):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("kind", ("sine", "cosine", "circulant", "dense"))
+@pytest.mark.parametrize("kind", ("dst", "dct", "circulant", "dense"))
 @pytest.mark.parametrize(
     "sizes",
     [
@@ -107,7 +107,7 @@ def test_joint_weighted_identities_and_repeated_pencil():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("kind", ("sine", "cosine", "circulant", "dense"))
+@pytest.mark.parametrize("kind", ("dst", "dct", "circulant", "dense"))
 def test_separable_differentials(kind):
     sizes = (2, 3, 2)
 
@@ -197,7 +197,7 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("kind", ("sine", "cosine", "circulant"))
+@pytest.mark.parametrize("kind", ("dst", "dct", "circulant"))
 def test_distinct_stencils_share_one_family(kind):
     a, b = stencil(kind, 3, 2.0), stencil(kind, 3, 3.0)
     c, d = stencil(kind, 4, 4.0), stencil(kind, 4, 5.0)
@@ -215,7 +215,7 @@ def test_distinct_stencils_share_one_family(kind):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("kind", ("sine", "circulant"))
+@pytest.mark.parametrize("kind", ("dst", "circulant"))
 def test_separable_sample_covariance_and_derivative(kind):
     def operator(theta):
         return stx.assume(
@@ -290,23 +290,23 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
                 pytest.param((2, 2, 2, 2), marks=pytest.mark.slow),
             ],
         ),
-        ("kind", ("sine", "cosine", "circulant", "dense")),
+        ("kind", ("dst", "dct", "circulant", "dense")),
     )
 )
 def test_shifted_kronecker_sum_queries_smoke(kind, sizes):
     test_shifted_kronecker_sum_queries(kind, sizes)
 
 
-@pytest.mark.parametrize(*representative_cases(("kind", ("sine", "cosine", "circulant", "dense"))))
+@pytest.mark.parametrize(*representative_cases(("kind", ("dst", "dct", "circulant", "dense"))))
 def test_separable_differentials_smoke(kind):
     test_separable_differentials(kind)
 
 
-@pytest.mark.parametrize(*representative_cases(("kind", ("sine", "cosine", "circulant"))))
+@pytest.mark.parametrize(*representative_cases(("kind", ("dst", "dct", "circulant"))))
 def test_distinct_stencils_share_one_family_smoke(kind):
     test_distinct_stencils_share_one_family(kind)
 
 
-@pytest.mark.parametrize(*representative_cases(("kind", ("sine", "circulant"))))
+@pytest.mark.parametrize(*representative_cases(("kind", ("dst", "circulant"))))
 def test_separable_sample_covariance_and_derivative_smoke(kind):
     test_separable_sample_covariance_and_derivative(kind)

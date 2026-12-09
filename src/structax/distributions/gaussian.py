@@ -5,13 +5,13 @@ from dataclasses import dataclass, field, replace
 from functools import reduce
 from math import log, pi
 from numbers import Real
-from operator import matmul
+from operator import index, matmul
 from typing import Any, Literal, Self
 
 import numpy as np
 
 from .. import kernels
-from .._domain import domain_function
+from .._domain import domain_function, validate_errors
 from ..api import factor
 from ..api import results as execute_results
 from ..api.registry import default_rules
@@ -100,7 +100,7 @@ def _checked_stored(operator, evaluate, *, semidefinite=False):
     else:
         query = sqrt_factor(dense(safe, positive_definite))
     status = kernels.maximum(status, evaluate(query).status)
-    return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status
+    return replace(operator, matrix=kernels.where(status == int(Status.OK), values, eye)), status
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -109,6 +109,8 @@ class Gaussian(Structured):
 
     `from_covariance` and `from_precision` promise positive definiteness.
     `from_low_rank` specifies a covariance factor and its static rank.
+    Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
+    Samples always have the event axis first.
     """
 
     # A model encapsulates its checked parameters across transformations.
@@ -124,13 +126,19 @@ class Gaussian(Structured):
     errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
     verify_residuals: bool = static(default=True)
     method: Method | Mapping[type[Query], Method] | None = None
-    event_axis: int | None = static(default=None)
+    event_axis: int = static(default=0)
     _support: Operator | None = None
     _rank: int | None = static(default=None)
 
     def __init__(self):
         raise TypeError(
             "construct a Gaussian with from_covariance(), from_precision(), or from_low_rank()"
+        )
+
+    def __repr__(self):
+        return (
+            f"Gaussian({self._form}={self.operator!r}, "
+            f"event_axis={self.event_axis}, errors={self.errors!r})"
         )
 
     @classmethod
@@ -145,8 +153,9 @@ class Gaussian(Structured):
         errors="nan",
         verify_residuals=True,
         method=None,
-        event_axis=None,
+        event_axis: int = 0,
     ):
+        validate_errors(errors)
         _validate_method(method)
         result = object.__new__(cls)
         for name, value in {
@@ -158,7 +167,7 @@ class Gaussian(Structured):
             "errors": errors,
             "verify_residuals": verify_residuals,
             "method": method,
-            "event_axis": event_axis,
+            "event_axis": index(event_axis),
             "_support": None,
             "_rank": None,
         }.items():
@@ -176,15 +185,16 @@ class Gaussian(Structured):
         verify_residuals=True,
         working_dtype=None,
         method=None,
-        event_axis=None,
+        event_axis: int = 0,
         rules=None,
     ) -> "Gaussian":
         """Construct from a covariance; the mean defaults to zero."""
         if working_dtype is not None:
             limits = replace(limits, working_dtype=working_dtype)
+        cov = _positive_operator(cov)
         parameter = None if mean is None else _vector(mean, cov.shape[0])
         return cls._create(
-            _positive_operator(cov),
+            cov,
             parameter,
             "covariance",
             limits,
@@ -207,7 +217,7 @@ class Gaussian(Structured):
         verify_residuals=True,
         working_dtype=None,
         method=None,
-        event_axis=None,
+        event_axis: int = 0,
         rules=None,
     ) -> "Gaussian":
         """Construct from a precision and either a linear term or a mean."""
@@ -215,11 +225,12 @@ class Gaussian(Structured):
             raise ValueError("pass at most one of linear and mean")
         if working_dtype is not None:
             limits = replace(limits, working_dtype=working_dtype)
+        precision = _positive_operator(precision)
         parameter = mean if linear is None else linear
         if parameter is not None:
             parameter = _vector(parameter, precision.shape[0])
         return cls._create(
-            _positive_operator(precision),
+            precision,
             parameter,
             "precision" if linear is None else "canonical",
             limits,
@@ -241,7 +252,7 @@ class Gaussian(Structured):
         errors="nan",
         verify_residuals=True,
         working_dtype=None,
-        event_axis=None,
+        event_axis: int = 0,
         rules=None,
     ) -> "Gaussian":
         """Construct the law of `mean + factor @ z` for standard normal `z`.
@@ -388,22 +399,20 @@ class Gaussian(Structured):
         return solve(self.operator, parameter.value)
 
     @domain_function
-    def mean(self) -> Any:
+    def mean(self) -> Result[Any]:
         """Return the mean, solving against the precision for a linear term."""
         parameter = self._parameter_result()
         if self._form == "canonical":
             answer = self._compute(self._mean_query(parameter))
-            answer = _result(answer.value, answer, parameter)
-            return answer
+            return _result(answer.value, answer, parameter)
         status = parameter.status
         for operator in operators_in(self.operator):
             if isinstance(operator, Factored):
                 status = kernels.maximum(status, operator.status)
-        answer = _result(parameter.value, parameter, status=status)
-        return answer
+        return _result(parameter.value, parameter, status=status)
 
     @domain_function
-    def variance(self, *, key=None) -> Any:
+    def variance(self, *, key=None) -> Result[Any]:
         """Return the marginal variances."""
         model, stored_status = self._checked_prior()
         answer = model._compute(diagonal(model._covariance), key=key)
@@ -417,13 +426,12 @@ class Gaussian(Structured):
         if stored_status is not None:
             status = kernels.maximum(status, stored_status)
         parts = (self._parameter,) if isinstance(self._parameter, Result) else ()
-        answer = _result(kernels.real(answer.value), answer, *parts, status=status)
-        return answer
+        return _result(kernels.real(answer.value), answer, *parts, status=status)
 
     @domain_function
     def expected_quadratic_form(
         self, quadratic, *, linear=None, offset=None, key=None, method=None
-    ) -> Any:
+    ) -> Result[Any]:
         """E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.
 
         The expectation is (A μ − b)ᴴ Q (A μ − b) + tr(Q A Σ Aᴴ). Multiple mean
@@ -480,8 +488,7 @@ class Gaussian(Structured):
             centered, image = centered - shift, image - weighted_shift
             parts += (offset_result,)
         value = kernels.sum(kernels.conj(centered) * image, axis=0) + spread.value
-        answer = _result(value, *parts)
-        return answer
+        return _result(value, *parts)
 
     def _density_queries(self, x, parameter, batch):
         determinant = logdet(self.operator)
@@ -490,7 +497,7 @@ class Gaussian(Structured):
         centered = x - _shift_columns(parameter.value, x, batch)
         return quadratic_form(self._precision, centered), determinant
 
-    def log_prob_terms(self, x, *, event_axis=None, key=None) -> tuple[Query, ...]:
+    def log_prob_terms(self, x, *, event_axis: int | None = None, key=None) -> tuple[Query, ...]:
         """Queries for column events; an explicit event axis overrides the default."""
         x, batch = _columns(
             x, self.operator.shape[0], self.event_axis if event_axis is None else event_axis
@@ -519,22 +526,22 @@ class Gaussian(Structured):
         return working_precision(self.operator, self._parameter_result().value, *values).kind == "c"
 
     @domain_function
-    def log_prob(self, x, *, event_axis=None, key=None) -> Any:
+    def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
         """Return each event's real or circularly symmetric complex log density."""
         quadratic, magnitude, parts, batch = self._density_terms(x, event_axis, key=key)
         complex_ = self._complex(x)
         value = -(1 if complex_ else 0.5) * (
             quadratic + magnitude + self.operator.shape[0] * log(pi if complex_ else 2 * pi)
         )
-        answer = _density_result(value, parts, batch, 1 if complex_ else 0.5)
-        return answer
+        return _density_result(value, parts, batch, 1 if complex_ else 0.5)
 
     @domain_function
-    def sample(self, key, *, num_samples: int | None = None, method: Method | None = None) -> Any:
+    def sample(
+        self, key, *, num_samples: int | None = None, method: Method | None = None
+    ) -> Result[Any]:
         """Draw (n,), (n, num_samples), (n, D), or (n, D, num_samples), respectively."""
         mean, draw, parts = self._sample(key, num_samples, method)
-        answer = self._sample_result(mean, draw, parts, num_samples)
-        return answer
+        return self._sample_result(mean, draw, parts, num_samples)
 
     def _checked_prior(self):
         if self._support is None:
@@ -776,27 +783,27 @@ class Gaussian(Structured):
         return conditioning.cross_covariance(self, left, right)
 
     @domain_function
-    def density_product(self, other: Self, *, key=None) -> tuple[Self, Any]:
+    def density_product(self, other: Self, *, key=None) -> Result[tuple[Self, Any]]:
         """Fuse two densities and return their log normalization constant."""
         return conditioning.density_product(self, other, key=key)
 
     @domain_function
-    def whiten(self, x, *, event_axis=None) -> Any:
+    def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
         """Map observations to unit covariance coordinates."""
         return geometry.whiten(self, x, event_axis=event_axis)
 
     @domain_function
-    def unwhiten(self, z, *, event_axis=None) -> Any:
+    def unwhiten(self, z, *, event_axis: int | None = None) -> Result[Any]:
         """Map unit covariance coordinates to observations."""
         return geometry.unwhiten(self, z, event_axis=event_axis)
 
     @domain_function
-    def kl_divergence(self, other: Self, *, key=None) -> Any:
+    def kl_divergence(self, other: Self, *, key=None) -> Result[Any]:
         """KL(self || other), per channel for multi-output means."""
         return geometry.kl_divergence(self, other, key=key)
 
     @domain_function
-    def wasserstein2_squared(self, other: Self) -> Any:
+    def wasserstein2_squared(self, other: Self) -> Result[Any]:
         """The squared 2-Wasserstein (Bures–Wasserstein) distance to another Gaussian.
 
         For real laws N(μ₁, Σ₁) and N(μ₂, Σ₂) this is

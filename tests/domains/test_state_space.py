@@ -109,6 +109,7 @@ def test_dense_conditioning_and_causal_prefixes(backend, complex, missing):
     with stx.use_backend(backend):
         model = LinearGaussianStateSpace(*map(array, args), limits=stx.Limits(max_dense_entries=0))
         smooth = model.smooth.results(array(y), mask=None if mask is None else array(mask))
+        assert smooth.status.dtype == np.int32
         assert smooth.ok, smooth
         for actual, expected in zip(jax.tree.leaves(smooth.value), reference[:4], strict=True):
             np.testing.assert_allclose(actual, expected, rtol=0, atol=8e-13)
@@ -116,6 +117,7 @@ def test_dense_conditioning_and_causal_prefixes(backend, complex, missing):
             result = model.filter.results(
                 array(y), mask=None if mask is None else array(mask), parallel=parallel
             )
+            assert result.status.dtype == np.int32
             assert result.ok, result
             np.testing.assert_allclose(
                 result.value.log_likelihood, reference[3], atol=8e-13, rtol=0
@@ -134,6 +136,7 @@ def test_dense_conditioning_and_causal_prefixes(backend, complex, missing):
                     result.value.covariances[t], expected[1][-1], atol=8e-13, rtol=0
                 )
         ll = model.log_likelihood.results(array(y), mask=None if mask is None else array(mask))
+        assert ll.status.dtype == np.int32
         assert ll.ok
         np.testing.assert_allclose(ll.value, reference[3], atol=8e-13, rtol=0)
         if not missing:
@@ -335,7 +338,10 @@ def test_invalid_inputs_return_status_and_nan(method):
 def test_singleton_invariant_operators_and_validation():
     with stx.use_backend("numpy"):
         args, y = problem(n=1)
+        with pytest.raises(ValueError, match="errors"):
+            LinearGaussianStateSpace(*args, errors="typo")
         model = LinearGaussianStateSpace(*args)
+        assert "state_dim=2" in repr(model) and "array(" not in repr(model)
         for result in (
             model.smooth.results(y),
             model.filter.results(y),

@@ -15,14 +15,21 @@ are marginalized, including when the observation noise has correlations.
 from dataclasses import dataclass
 from math import log, pi
 from operator import index
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
 from . import kernels as k
 from ._domain import adjoint as _adjoint
-from ._domain import domain_function, equation_operator, eye_like, pd_status, stability_status
+from ._domain import (
+    domain_function,
+    equation_operator,
+    eye_like,
+    pd_status,
+    stability_status,
+    validate_errors,
+)
 from ._domain import stop_gradient as _stop
 from .api import batch
 from .api import results as execute_results
@@ -175,17 +182,18 @@ def _discretize(drift, diffusion, intervals):
     step = van_loan_step.results(drift, diffusion, intervals)
     xp = array_namespace(drift)
     if isinstance(step, Result):
-        codes = _asarray(xp, step.status, drift)
+        codes = _asarray(xp, step.status, drift, xp.int32)
         if 0 not in codes.shape:
             return step.value, xp.max(codes)
         step = step.value
-    return step, _asarray(xp, int(Status.OK), drift)
+    return step, _asarray(xp, int(Status.OK), drift, xp.int32)
 
 
 def _result(value, status, *, diagnostics=None):
     leaves = array_leaves(value)
     xp = array_namespace(leaves[0])
     finite = xp.all(xp.stack(tuple(xp.all(xp.isfinite(x)) for x in leaves)))
+    status = xp.astype(status, xp.int32)
     status = xp.where((status == 0) & ~finite, int(Status.UNRESOLVED), status)
     value = map_leaves(value, lambda _, x: xp.where(status == 0, x, float("nan")))
     return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
@@ -414,6 +422,8 @@ class LinearGaussianStateSpace(Structured):
         rules: The rules every constituent plan may use.
     """
 
+    _result_tree_leaf = True
+
     transitions: Any
     process_noise: Any
     observation_matrices: Any
@@ -441,6 +451,7 @@ class LinearGaussianStateSpace(Structured):
         errors="nan",
         verify_residuals=True,
     ):
+        validate_errors(errors)
         limits = Limits() if limits is None else limits
         rules = default_rules if rules is None else rules
         values = []
@@ -540,9 +551,18 @@ class LinearGaussianStateSpace(Structured):
             "errors": errors,
             "verify_residuals": verify_residuals,
             "_length": length,
-            "_time_status": xp.max(xp.stack(statuses)) if statuses else _asarray(xp, 0, f),
+            "_time_status": _asarray(
+                xp, xp.max(xp.stack(statuses)) if statuses else 0, f, xp.int32
+            ),
         }.items():
             object.__setattr__(self, name, value)
+
+    def __repr__(self):
+        return (
+            f"LinearGaussianStateSpace(state_dim={self.transitions.shape[-1]}, "
+            f"observation_dim={self.observation_matrices.shape[-2]}, "
+            f"length={self._length}, errors={self.errors!r})"
+        )
 
     @domain_function
     @classmethod
@@ -560,7 +580,7 @@ class LinearGaussianStateSpace(Structured):
         rules=None,
         errors="nan",
         verify_residuals=True,
-    ):
+    ) -> Result[Self]:
         """Sample the continuous SDE dx = A x dt + dβ at the given observation times.
 
         Each transition and process noise is the exact `stx.state_space.van_loan_step` over
@@ -580,6 +600,7 @@ class LinearGaussianStateSpace(Structured):
         Returns:
             A `LinearGaussianStateSpace` on the T observation times.
         """
+        validate_errors(errors)
         if backend_of(drift, diffusion, times).name == "jax":
             import jax.numpy as jnp
 
@@ -633,7 +654,7 @@ class LinearGaussianStateSpace(Structured):
             limits=limits,
             rules=rules,
         )
-        status = xp.maximum(model._time_status, status)
+        status = xp.astype(xp.maximum(model._time_status, status), xp.int32)
         object.__setattr__(model, "_time_status", status)
         return Result(model, status, Diagnostics())
 
@@ -722,7 +743,7 @@ class LinearGaussianStateSpace(Structured):
         return f, q, h, r, mean, p, y, mask, status
 
     @domain_function
-    def smooth(self, y, *, mask=None):
+    def smooth(self, y, *, mask=None) -> Result[SmoothingState]:
         """Exact smoothed moments and log p(y), from one joint precision plan.
 
         The states' joint precision given y is block tridiagonal, so one planned
@@ -800,7 +821,7 @@ class LinearGaussianStateSpace(Structured):
         )
 
     @domain_function
-    def log_likelihood(self, y, *, mask=None):
+    def log_likelihood(self, y, *, mask=None) -> Result[Any]:
         """The exact marginal log density log p(y), with linear-time derivatives.
 
         Args:
@@ -815,7 +836,7 @@ class LinearGaussianStateSpace(Structured):
         return Result(result.value.log_likelihood, result.status, result.diagnostics)
 
     @domain_function
-    def filter(self, y, *, mask=None, parallel=False):
+    def filter(self, y, *, mask=None, parallel=False) -> Result[FilteringState]:
         """Kalman filter moments, by Joseph-form updates or an associative scan.
 
         The log likelihood is computed from the causal innovations.
@@ -898,7 +919,7 @@ class LinearGaussianStateSpace(Structured):
     @domain_function
     def bridge(
         self, start, end, *, length=None, start_noise=None, end_noise=None, key=None, num_samples=1
-    ):
+    ) -> Result[BridgeState]:
         """Condition the latent trajectory on independent start and end measurements.
 
         The starting prior is the model's initial Gaussian, and the measurements
@@ -1041,7 +1062,7 @@ class LinearGaussianStateSpace(Structured):
         return _result(BridgeState(mean, cov, cross, draws), status)
 
     @domain_function
-    def sample(self, key, *, num_samples=None):
+    def sample(self, key, *, num_samples=None) -> Result[tuple[Any, Any]]:
         """Draw states and observations from the model.
 
         Args:

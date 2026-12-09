@@ -141,11 +141,12 @@ def test_global_cutoff(registered_backend, structure):
     np.testing.assert_allclose(
         result.value, np.linalg.lstsq(matrix, rhs, rcond=cutoff)[0], atol=1e-12
     )
-    result = stx.results(
+    pseudoinverse = stx.compute(
         stx.apply(stx.pinv(op, rtol=cutoff), registered_backend.array(np.eye(matrix.shape[0]))),
         limits=stx.Limits(max_dense_entries=6),
+        errors="raise",
     )
-    np.testing.assert_allclose(result.value, np.linalg.pinv(matrix, rcond=cutoff), atol=1e-12)
+    np.testing.assert_allclose(pseudoinverse, np.linalg.pinv(matrix, rcond=cutoff), atol=1e-12)
 
 
 @pytest.mark.parametrize("product", (False, True))
@@ -383,14 +384,15 @@ def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
     np.testing.assert_allclose(
         result.value, np.linalg.lstsq(matrix, rhs, rcond=cutoff)[0], atol=2e-11
     )
-    result = stx.results(
+    pseudoinverse = stx.compute(
         stx.apply(
             stx.pinv(op, rtol=cutoff),
             registered_backend.array(np.eye(matrix.shape[0], dtype=complex)),
         ),
         limits=stx.Limits(max_dense_entries=limit),
+        errors="raise",
     )
-    np.testing.assert_allclose(result.value, np.linalg.pinv(matrix, rcond=cutoff), atol=2e-11)
+    np.testing.assert_allclose(pseudoinverse, np.linalg.pinv(matrix, rcond=cutoff), atol=2e-11)
 
 
 def test_mixed_precision_correction():

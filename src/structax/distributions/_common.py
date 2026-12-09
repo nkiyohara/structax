@@ -13,7 +13,7 @@ from ..backends import backend_of, canonical_dtype, working_dtype
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
-from ..operators import selection
+from ..operators import Operator, selection
 from ..properties import assume, positive_definite
 from ..queries import Apply, DiagonalEntries, LogDet, QuadraticForm, Sample, Trace
 from ..result import Diagnostics, Result, Status
@@ -81,9 +81,10 @@ def _density_result(value, parts, batch, scale, *, status=None):
 
 
 def _positive_operator(operator):
-    rows, cols = operator.shape
-    if rows != cols:
-        raise ValueError(f"expected a square operator, got {operator.shape}")
+    if not isinstance(operator, Operator):
+        raise TypeError("expected a square operator, wrap a matrix with stx.dense(...)")
+    if len(operator.shape) != 2 or operator.shape[0] != operator.shape[1]:
+        raise ValueError(f"expected a 2D square operator, got shape {operator.shape}")
     if positive_definite in infer(operator, default_rules):
         return operator
     return assume(operator, positive_definite)
@@ -109,16 +110,20 @@ def _vector(value, size):
 
 
 def _event_axis(x, size, event_axis):
-    if not x.ndim:
-        raise ValueError(f"expected observations with event size {size}, got {x.shape}")
-    if event_axis is None:
-        event_axis = 0 if x.shape[0] == size else x.ndim - 1
-    if not -x.ndim <= event_axis < x.ndim or x.shape[event_axis] != size:
-        raise ValueError(f"expected observations with event size {size}, got {x.shape}")
-    return event_axis % x.ndim
+    if not -x.ndim <= event_axis < x.ndim:
+        raise ValueError(
+            f"event axis {event_axis} is out of range for observations of shape {x.shape}"
+        )
+    axis = event_axis % x.ndim
+    if x.shape[axis] != size:
+        message = f"expected event size {size} on axis {axis}, got {x.shape}"
+        if axis == 0 and x.ndim >= 2 and x.shape[-1] == size:
+            message += ". pass event_axis=-1 for (..., n) row events"
+        raise ValueError(message)
+    return axis
 
 
-def _columns(x, size, event_axis=None):
+def _columns(x, size, event_axis):
     """Move the selected event axis first and flatten the remaining batch axes."""
     x = _array(x)
     axis = _event_axis(x, size, event_axis)
@@ -183,7 +188,11 @@ def _hermitian_storage(operator):
     rounding = tolerance(values.shape[0], canonical_dtype(values)) * kernels.max(kernels.abs(safe))
     symmetric = kernels.all(kernels.abs(safe - _adjoint(safe)) <= rounding)
     status = _promise_status(finite, symmetric)
-    return replace(operator, matrix=kernels.where(status == Status.OK, values, eye)), status, eye
+    return (
+        replace(operator, matrix=kernels.where(status == int(Status.OK), values, eye)),
+        status,
+        eye,
+    )
 
 
 def _residual_result(
@@ -208,7 +217,7 @@ def _residual_result(
         error, residual, rhs = map(_worst, (error, residual, rhs))
     status = _promise_status(kernels.isfinite(error), error <= rtol, failure=outside)
     diagnostics = Diagnostics(error, residual_norm=residual, rhs_norm=rhs, origin=origin)
-    return Result(kernels.where(status == Status.OK, error, float("nan")), status, diagnostics)
+    return Result(kernels.where(status == int(Status.OK), error, float("nan")), status, diagnostics)
 
 
 def _worst(value):
@@ -271,7 +280,7 @@ def _merge_measurements(a, b):
     )
 
 
-def _result(value, *parts, status=None, batch=None):
+def _result(value, *parts, status=None, batch=None, event_shape=()):
     """Keep the worst status and the largest available diagnostic in each field."""
     if status is None:
         status = kernels.zeros((), dtype=np.int32, like=value)
@@ -305,12 +314,14 @@ def _result(value, *parts, status=None, batch=None):
         finite = kernels.all(finite, axis=0)
         if not status.ndim:
             finite = kernels.all(finite)
-    unresolved = (status == Status.OK) & ~finite
-    status = kernels.where(unresolved, int(Status.UNRESOLVED), status)
+    unresolved = (status == int(Status.OK)) & ~finite
+    status = kernels.astype(
+        kernels.where(unresolved, int(Status.UNRESOLVED), status), dtype=np.int32
+    )
     fill = 0 if canonical_dtype(value).kind in "iu" else float("nan")
-    value = kernels.where(status == Status.OK, value, fill)
+    value = kernels.where(status == int(Status.OK), value, fill)
     if batch is not None:
-        value = _restore_batch(value, batch)
+        value = _restore_batch(value, (*event_shape, *batch))
         status = _restore_batch(status, batch)
         diagnostics = Diagnostics(
             *(

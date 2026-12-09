@@ -17,6 +17,7 @@ from .._domain import domain_function
 from ..limits import Limits as Limits
 from ..methods import Method as Method
 from ..operators import Operator as Operator
+from ..result import Result
 from ..rules import Rules as Rules
 from ._coords import batch_solve, coordinate_solve
 from ._solvers import BFGS, LBFGS, _anderson, _derivative_method, _vector_minimize, _vector_root
@@ -38,7 +39,7 @@ def find_root(
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-) -> Any:
+) -> Result[Any]:
     """Solve ``residual(x, *args) = 0`` by damped Newton iteration.
 
     States may be scalars, ND arrays or PyTrees of inexact arrays. The residual
@@ -83,7 +84,7 @@ def find_root(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
     )
-    answer = batch_solve(
+    return batch_solve(
         lambda initial, *params: coordinate_solve(
             _vector_root,
             residual,
@@ -99,7 +100,6 @@ def find_root(
         ndims,
         in_axes,
     )
-    return answer
 
 
 @domain_function
@@ -120,7 +120,7 @@ def minimize(
     derivative_rtol: float | None = None,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-) -> Any:
+) -> Result[Any]:
     """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
     States may be arrays or PyTrees, with the batching controls of `find_root`.
@@ -156,7 +156,7 @@ def minimize(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
     )
-    answer = batch_solve(
+    return batch_solve(
         lambda initial, *params: coordinate_solve(
             _vector_minimize, objective, initial, params, hessian, True, options
         ),
@@ -165,7 +165,6 @@ def minimize(
         ndims,
         in_axes,
     )
-    return answer
 
 
 @domain_function
@@ -186,7 +185,7 @@ def fixed_point(
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
-) -> Any:
+) -> Result[Any]:
     """Solve ``x = function(x, *args)`` with Anderson acceleration.
 
     Coordinates and batches follow `find_root`. ``history_size=0`` selects
@@ -233,7 +232,7 @@ def fixed_point(
         origin="fixed_point",
     )
 
-    answer = batch_solve(
+    return batch_solve(
         lambda initial, *params: coordinate_solve(
             _vector_root,
             function,
@@ -250,7 +249,6 @@ def fixed_point(
         ndims,
         in_axes,
     )
-    return answer
 
 
 __all__ = ["find_root", "minimize", "fixed_point", "BFGS", "LBFGS"]

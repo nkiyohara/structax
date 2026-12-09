@@ -65,16 +65,23 @@ if TYPE_CHECKING:
     from .gaussian import Gaussian
 
 
-def _root_operator(model):
+def _root_operator(model, like):
+    diagonal = _geometry_diagonal(model, like)
+    if diagonal is not None:
+        entries = kernels.broadcast_to(diagonal.value, shape=(model.operator.shape[0],))
+        return diag(entries), diagonal.status
+
     saved = model.factor()
     parts = shapes.root.parts(saved.operator.factorization)
     if parts is not None:
-        return parts[0], saved.operator.status
-    answer = model._compute(sqrt_factor(model.operator))
-    return dense(answer.value), answer.status
+        root, status = parts[0], saved.operator.status
+    else:
+        answer = model._compute(sqrt_factor(model.operator))
+        root, status = dense(answer.value), answer.status
+    return (root if model._form == "covariance" else inv(root.H)), status
 
 
-def _transform(model, x, event_axis, inverse):
+def _transform(model, x, event_axis, inverse, *, df_status=None):
     if model._support is not None:
         raise ValueError("ambient whitening requires a positive definite covariance")
     axis = _event_axis(
@@ -90,8 +97,7 @@ def _transform(model, x, event_axis, inverse):
         transform = fractional_matrix_power(model.operator, exponent if inverse else -exponent)
         action_method = model._lanczos_method(policy)
     else:
-        L, status = _root_operator(model)
-        transform = L if model._form == "covariance" else inv(L.H)
+        transform, status = _root_operator(model, mean.value)
     if inverse:
         answer = model._compute(apply(transform, columns, method=action_method))
         value = answer.value + _shift_columns(mean.value, columns, batch)
@@ -107,13 +113,13 @@ def _transform(model, x, event_axis, inverse):
     # A retained root works in its saved precision; only the final public
     # coordinates adopt the dtype of the distribution and observations.
     value = kernels.astype(value, dtype=working_precision(model.operator, x, mean.value))
-    answer = _result(value, mean, answer, status=status)
-    value = kernels.moveaxis(
-        kernels.reshape(answer.value, shape=(model.operator.shape[0], *batch)),
-        source=0,
-        destination=axis,
+    if df_status is not None:
+        status = kernels.maximum(status, df_status)
+    answer = _result(
+        value, mean, answer, status=status, batch=batch, event_shape=(columns.shape[0],)
     )
-    return Result(value, answer.status, answer.diagnostics)
+    value = kernels.moveaxis(answer.value, source=0, destination=axis)
+    return replace(answer, value=value)
 
 
 def _checked_entries(values, *, semidefinite=False):
@@ -123,7 +129,7 @@ def _checked_entries(values, *, semidefinite=False):
     status = _promise_status(
         kernels.all(kernels.isfinite(values)), kernels.all(sign & (kernels.imag(values) == 0))
     )
-    return kernels.where(status == Status.OK, values, 1), status
+    return kernels.where(status == int(Status.OK), values, 1), status
 
 
 def _scaled_identity(operator):
@@ -343,14 +349,12 @@ def _transport_pairs(model: Gaussian, other, left_like, right_like):
     return [(left, aligned.value)], (*left_parts, *right_parts, aligned)
 
 
-def whiten(model: Gaussian, x, *, event_axis=None) -> Any:
-    answer = _transform(model, x, event_axis, False)
-    return answer
+def whiten(model: Gaussian, x, *, event_axis: int | None = None) -> Result[Any]:
+    return _transform(model, x, event_axis, False)
 
 
-def unwhiten(model: Gaussian, z, *, event_axis=None) -> Any:
-    answer = _transform(model, z, event_axis, True)
-    return answer
+def unwhiten(model: Gaussian, z, *, event_axis: int | None = None) -> Result[Any]:
+    return _transform(model, z, event_axis, True)
 
 
 def kl_divergence(model: Gaussian, other: Gaussian, *, key=None) -> Any:
@@ -374,14 +378,13 @@ def kl_divergence(model: Gaussian, other: Gaussian, *, key=None) -> Any:
     scale = 1 if model._complex() else 0.5
     answer = _result(value * scale, first, second, tr, quadratic, ld1, ld2)
     error = answer.diagnostics.standard_error
-    answer = replace(
+    return replace(
         answer,
         diagnostics=replace(
             answer.diagnostics,
             standard_error=error if _unmeasured(error) else scale * error,
         ),
     )
-    return answer
 
 
 def wasserstein2_squared(model: Gaussian, other: Gaussian) -> Any:
@@ -402,8 +405,7 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian) -> Any:
     translation = kernels.sum((left - right) ** 2, axis=0)
     n = model.operator.shape[0]
     if not n:
-        answer = _result(translation, first, second)
-        return answer
+        return _result(translation, first, second)
     form = Limits().dense_entry_limit(array_leaves((model.operator, other.operator)), dimension=n)
 
     def with_joint_default(model):
@@ -416,5 +418,4 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian) -> Any:
     )
     residual = _tensor_residual(pairs)
     status = kernels.where(residual < 0, int(Status.UNRESOLVED), int(Status.OK))
-    answer = _result(translation + residual, first, second, *parts, status=status)
-    return answer
+    return _result(translation + residual, first, second, *parts, status=status)

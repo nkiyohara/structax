@@ -433,7 +433,7 @@ def test_curvature_with_retained_factors(backend):
 
 
 @pytest.mark.parametrize(
-    "kind", ("diagonal", "multiply", "kron", "block", "selection", "permutation", "fourier", "sine")
+    "kind", ("diagonal", "multiply", "kron", "block", "selection", "permutation", "dft", "dst")
 )
 @pytest.mark.parametrize("dtype", ("float32", "complex64"))
 @pytest.mark.slow
@@ -457,14 +457,14 @@ def test_weak_weight_compositions(backend, kind, dtype):
         transform = stx.selection(indices, 2) if kind == "selection" else stx.permutation(indices)
         op = transform @ scaled @ transform.H
         matrix = matrix[::-1, ::-1]
-    elif kind in ("fourier", "sine"):
-        transform = stx.dft(2) if kind == "fourier" else stx.dst(2)
+    elif kind in ("dft", "dst"):
+        transform = stx.dft(2) if kind == "dft" else stx.dst(2)
         op = transform @ scaled @ transform.H
         transform_dense = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
         matrix = transform_dense @ matrix @ transform_dense.T
     else:
         op = scaled
-    expected_dtype = "complex64" if dtype == "complex64" or kind == "fourier" else "float32"
+    expected_dtype = "complex64" if dtype == "complex64" or kind == "dft" else "float32"
     b = array(np.ones(op.shape[0], dtype=dtype))
     for query, expected in (
         (stx.apply(op, b), matrix @ to_host_array(b)),
@@ -572,7 +572,7 @@ def test_curvature_with_retained_factors_smoke(backend):
     test_curvature_with_retained_factors(backend)
 
 
-@pytest.mark.parametrize("kind", ("diagonal", "fourier", "sine"))
+@pytest.mark.parametrize("kind", ("diagonal", "dft", "dst"))
 def test_weak_weight_compositions_smoke(backend, kind):
     test_weak_weight_compositions(backend, kind=kind, dtype="float32")
 

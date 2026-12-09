@@ -1,6 +1,8 @@
 """Distributions use core plans and propagate their answers."""
 
 from dataclasses import FrozenInstanceError
+from inspect import signature
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -56,17 +58,17 @@ def test_gaussian_density_moments_and_batches(form):
         reference.logpdf(positions[0]),
     )
     np.testing.assert_allclose(
-        distribution.log_prob.results(positions[0]).unwrap(),
+        distribution.log_prob.results(positions[0], event_axis=-1).unwrap(),
         reference.logpdf(positions[0]),
     )
 
     with stx.record_plans() as inspection:
-        density = distribution.log_prob.results(positions)
+        density = distribution.log_prob.results(positions, event_axis=-1)
     np.testing.assert_allclose(density.unwrap(), reference.logpdf(positions))
     assert len(_factorizations(inspection)) == 1
     if form == "canonical":
         assert np.isfinite(density.diagnostics.backward_error)
-    queries = distribution.log_prob_terms(positions)
+    queries = distribution.log_prob_terms(positions, event_axis=-1)
     plan = stx.plan(queries, limits=limits)
     assert plan.cost() and "logdet" in plan.explain()
 
@@ -146,6 +148,113 @@ def test_gaussian_uses_the_selected_numpy_backend():
         )
         assert isinstance(answer.value, (np.ndarray, np.generic))
         assert isinstance(model.sample.results(np.array(45), num_samples=3).unwrap(), np.ndarray)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "student"])
+def test_square_sample_batches_follow_the_configured_event_axis(family):
+    with stx.use_backend("numpy"):
+        operator = stx.dense(K, stx.positive_definite)
+        if family == "gaussian":
+            model = Gaussian.from_covariance(operator, MU)
+            rows = Gaussian.from_covariance(operator, MU, event_axis=-1)
+            reference = multivariate_normal(mean=MU, cov=K)
+        else:
+            model = StudentT.from_scale(5, operator, loc=MU)
+            rows = StudentT.from_scale(5, operator, loc=MU, event_axis=-1)
+            reference = multivariate_t(loc=MU, shape=K, df=5)
+
+        draws = model.sample(17, num_samples=len(MU))
+        assert draws.shape == (len(MU), len(MU))
+        columns = reference.logpdf(draws.T)
+        assert not np.allclose(columns, reference.logpdf(draws))
+        np.testing.assert_allclose(model.log_prob(draws), columns)
+        np.testing.assert_allclose(model.log_prob(draws, event_axis=-1), reference.logpdf(draws))
+        np.testing.assert_allclose(rows.log_prob(draws), reference.logpdf(draws))
+        np.testing.assert_allclose(rows.log_prob(draws, event_axis=0), columns)
+        np.testing.assert_allclose(model.unwhiten(model.whiten(draws)), draws)
+        np.testing.assert_allclose(rows.whiten(draws), model.whiten(draws.T).T)
+        np.testing.assert_allclose(rows.unwhiten(rows.whiten(draws)), draws)
+
+        for a, b in zip(
+            stx.compute(rows.log_prob_terms(draws), errors="raise"),
+            stx.compute(model.log_prob_terms(draws.T), errors="raise"),
+            strict=True,
+        ):
+            np.testing.assert_allclose(a, b)
+
+        for method in (model.log_prob, model.log_prob_terms, model.whiten, model.unwhiten):
+            with pytest.raises(
+                ValueError, match=r"pass event_axis=-1 for \(\.\.\., n\) row events"
+            ):
+                method(draws[:2])
+
+
+def test_whitening_preserves_row_batches_and_failure_lanes():
+    with stx.use_backend("numpy"):
+        scale = stx.diag(np.array([4.0, 9.0]), stx.positive_definite)
+        model = StudentT.from_scale(3, scale, event_axis=-1)
+        rows = np.arange(12.0).reshape(2, 3, 2)
+        rows[1, 1] = np.nan
+        checked = model.whiten.results(rows)
+        assert checked.status.dtype == np.int32
+        expected_status = np.zeros((2, 3), dtype=np.int32)
+        expected_status[1, 1] = stx.Status.UNRESOLVED
+        np.testing.assert_array_equal(checked.status, expected_status)
+        np.testing.assert_allclose(model.whiten(rows), rows / [2, 3])
+        np.testing.assert_allclose(model.unwhiten(checked.value), rows)
+
+
+def test_compiled_torch_gaussian_density():
+    torch = pytest.importorskip("torch")
+
+    def density(matrix, x):
+        return Gaussian.from_covariance(stx.dense(matrix, stx.positive_definite)).log_prob(x)
+
+    with stx.use_backend("torch"):
+        compiled = torch.compile(density, backend="aot_eager")
+        x = torch.tensor([0.25, -1.0], dtype=torch.float64)
+        for scale in (1, 2):
+            cov = scale * torch.tensor([[2.0, 0.3], [0.3, 1.5]], dtype=x.dtype)
+            np.testing.assert_allclose(compiled(cov, x), multivariate_normal.logpdf(x, cov=cov))
+        assert torch.isnan(compiled(-cov, x))
+
+
+def test_domain_signatures_and_error_policy():
+    step = stx.state_space.van_loan_step
+    assert signature(step).return_annotation == tuple[Any, Any]
+    assert signature(step.results).return_annotation == stx.Result[tuple[Any, Any]]
+    with stx.use_backend("numpy"):
+        op = stx.diag(np.ones(2))
+        for factory in (
+            lambda **kw: Gaussian.from_covariance(op, **kw),
+            lambda **kw: StudentT.from_scale(5, op, **kw),
+        ):
+            with pytest.raises(ValueError, match="errors"):
+                factory(errors="typo")
+            model = factory(errors="raise")
+            assert signature(model.log_prob).parameters["errors"].default is None
+            assert signature(model.log_prob).return_annotation is Any
+            assert signature(model.log_prob.results).return_annotation == stx.Result[Any]
+            assert "errors" not in signature(model.log_prob.results).parameters
+            assert (
+                repr(model.log_prob)
+                == f"<domain function {type(model).__module__}.{type(model).__name__}.log_prob>"
+            )
+            assert "event_axis=0" in repr(model) and "Rules(" not in repr(model)
+            with pytest.raises(ValueError, match="errors"):
+                model.log_prob(np.zeros(4), errors="typo")
+            bad = np.full(2, np.nan)
+            with pytest.raises(stx.NumericalError):
+                model.log_prob(bad)
+            assert np.isnan(model.log_prob(bad, errors="nan"))
+            with pytest.raises(stx.NumericalError):
+                factory().log_prob(bad, errors="raise")
+        with pytest.raises(ValueError, match="errors"):
+            step(None, None, None, errors="typo")
+        with pytest.raises(TypeError, match=r"stx\.dense"):
+            Gaussian.from_covariance(np.ones(2))
+        with pytest.raises(ValueError, match="2D square operator"):
+            Gaussian.from_precision(stx.dense(np.ones((3, 2))))
 
 
 def test_gaussian_statuses_and_input_validation():
@@ -259,10 +368,14 @@ def test_student_t_matches_dense_density_and_variance(form, shifted):
         student = build(df, K, limits=limits)
     reference = multivariate_t(loc=loc, shape=scale, df=df)
     x = jnp.arange(24.0).reshape(4, 6) / 11
-    np.testing.assert_allclose(student.log_prob.results(x).unwrap(), reference.logpdf(x))
+    np.testing.assert_allclose(
+        student.log_prob.results(x, event_axis=-1).unwrap(), reference.logpdf(x)
+    )
     np.testing.assert_allclose(student.mean.results().unwrap(), reference.loc)
     np.testing.assert_allclose(student.variance.results().unwrap(), df / (df - 2) * np.diag(scale))
-    np.testing.assert_allclose(student.factor().log_prob.results(x).unwrap(), reference.logpdf(x))
+    np.testing.assert_allclose(
+        student.factor().log_prob.results(x, event_axis=-1).unwrap(), reference.logpdf(x)
+    )
 
 
 def test_student_t_sample_uses_one_independent_chi_square_per_event():
@@ -335,7 +448,7 @@ def test_distributions_are_pytrees_under_jit_grad_and_vmap(distribution):
     assert all(np.isfinite(leaf).all() for leaf in jax.tree.leaves(gradient))
     positions = jnp.stack((x, x + 0.5, x - 1.0))
     batched = jax.jit(jax.vmap(log_prob, in_axes=(None, 0)))(model, positions)
-    np.testing.assert_allclose(batched, log_prob(model, positions))
+    np.testing.assert_allclose(batched, model.log_prob(positions, event_axis=-1))
     keys = jax.random.split(key, 3)
     draws = jax.jit(jax.vmap(lambda k: model.sample(k)))(keys)
     np.testing.assert_allclose(draws, jnp.stack([model.sample.results(k).unwrap() for k in keys]))

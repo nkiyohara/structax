@@ -36,8 +36,13 @@ class _ScalarFunction(MatrixFunction):
             raise TypeError("derivative and taylor must be callable")
         if not callable(self.declared_domain) and self.declared_domain not in _DOMAINS:
             raise ValueError(f"unknown scalar function domain {self.declared_domain!r}")
+        object.__setattr__(self, "__name__", self.name)
+        object.__setattr__(self, "__doc__", f"Construct {self.name}(A) for a square operator A.")
         # The expression stores this descriptor as static pytree data.
         hash(self)
+
+    def __repr__(self):
+        return f"<matrix function {self.__name__}>"
 
     @property
     def domain(self):
@@ -167,6 +172,18 @@ inv_sqrtm = matrix_function(
     derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
     domain="positive",
 )
+
+
+for _function, _name, _description in (
+    (sinm, "sinm", "The matrix sine of a square operator."),
+    (cosm, "cosm", "The matrix cosine of a square operator."),
+    (sinhm, "sinhm", "The hyperbolic matrix sine of a square operator."),
+    (coshm, "coshm", "The hyperbolic matrix cosine of a square operator."),
+    (tanhm, "tanhm", "The hyperbolic matrix tangent of a square operator."),
+    (inv_sqrtm, "inv_sqrtm", "The inverse square root of an operator with positive real spectrum."),
+):
+    object.__setattr__(_function, "__name__", _name)
+    object.__setattr__(_function, "__doc__", _description)
 
 
 BUILTIN_SCALAR_FUNCTIONS = MappingProxyType(

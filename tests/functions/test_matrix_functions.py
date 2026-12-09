@@ -459,6 +459,11 @@ def test_direct_exports_and_rule_identity():
     assert cosm is mf.cosm is functions.cosm is stx.cosm
     assert eigenpairs is spectral.eigenpairs is functions.eigenpairs is stx.eigenpairs
     assert singular_triplets is functions.singular_triplets is stx.singular_triplets
+    for name in ("sinm", "cosm", "sinhm", "coshm", "tanhm", "inv_sqrtm"):
+        function = getattr(stx, name)
+        assert function.__name__ == name
+        assert "operator" in function.__doc__
+        assert repr(function) == f"<matrix function {name}>"
     assert cosm.__module__ == f"{PACKAGE}.matrix_functions.scalar"
     assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral.queries"
     assert mf.LanczosFunction.__module__ == "structax.methods"
@@ -469,8 +474,7 @@ def test_direct_exports_and_rule_identity():
     assert len(functions.rules) == 110
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
-    for name in functions.__all__:
-        assert getattr(functions, name) is not None
+    assert set(functions.__all__) <= set(dir(functions))
     for name in MATRIX_MODULES:
         module = importlib.import_module(f"{PACKAGE}.matrix_functions.{name}")
         assert module.__name__ == f"{PACKAGE}.matrix_functions.{name}"

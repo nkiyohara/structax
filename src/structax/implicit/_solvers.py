@@ -201,7 +201,7 @@ def _backtrack(evaluate, point, direction, atol):
 def _newton(evaluate, step, x0, atol, max_iterations):
     def more(state):
         point, iterations, status = state
-        return (status == Status.OK) & (point.norm > atol) & (iterations < max_iterations)
+        return (status == int(Status.OK)) & (point.norm > atol) & (iterations < max_iterations)
 
     def advance(state):
         point, iterations, _ = state
@@ -211,7 +211,9 @@ def _newton(evaluate, step, x0, atol, max_iterations):
             candidate, accepted = _backtrack(
                 evaluate, point, direction.value.astype(x0.dtype), atol
             )
-            status = jnp.where(accepted, Status.OK, Status.NOT_CONVERGED).astype(jnp.int32)
+            status = jnp.where(accepted, int(Status.OK), int(Status.NOT_CONVERGED)).astype(
+                jnp.int32
+            )
             status = jnp.where(candidate.status != 0, candidate.status, status)
             next_point = jax.tree.map(
                 lambda new, old: jnp.where(accepted, new, old), candidate, point
@@ -229,7 +231,7 @@ def _newton(evaluate, step, x0, atol, max_iterations):
         jax.lax.while_loop(more, advance, state) if max_iterations else state
     )
     status = jnp.where(
-        (status == Status.OK) & (point.norm > atol), jnp.int32(Status.NOT_CONVERGED), status
+        (status == int(Status.OK)) & (point.norm > atol), jnp.int32(Status.NOT_CONVERGED), status
     )
     return point.x, status, iterations, point.norm
 
@@ -251,7 +253,7 @@ def _operator_at(derivative, function, args):
 
 def _torch_newton(evaluate, step, x, atol, max_iterations):
     if not x.isfinite().all():
-        return x, Status.UNRESOLVED, 0, x.real.new_full((), float("nan"))
+        return x, int(Status.UNRESOLVED), 0, x.real.new_full((), float("nan"))
 
     result = evaluate(x)
     residual = result.value if isinstance(result, Result) else result
@@ -259,7 +261,7 @@ def _torch_newton(evaluate, step, x, atol, max_iterations):
     if isinstance(result, Result) and not result.ok:
         return x, int(result.status), 0, norm
     if not norm.isfinite():
-        return x, Status.UNRESOLVED, 0, norm
+        return x, int(Status.UNRESOLVED), 0, norm
 
     iterations = 0
     while norm > atol and iterations < max_iterations:
@@ -364,14 +366,14 @@ def _torch_root(
                 )
             else:
                 x, status, iterations, norm = primal_solver(initial, restore(params))
-            if status == Status.OK and certify is not None:
+            if status == int(Status.OK) and certify is not None:
                 status = int(certify(x, restore(params)))
             saved = (
                 _save_linear(operator_at(x, *params), derivative_method, limits, rules)
                 if x.numel()
                 else ()
             )
-            if status != Status.OK:
+            if status != int(Status.OK):
                 x = torch.full_like(x, float("nan"))
         return (
             x,
@@ -387,7 +389,7 @@ def _torch_root(
         bar, _, _, _, _ = cotangents
         if bar is None:
             return None, (None,) * len(params)
-        if status == Status.OK:
+        if status == int(Status.OK):
             if not x.numel():
                 return None, tuple(torch.zeros_like(p) if p.requires_grad else None for p in params)
             dual = solve(saved.operator.H, bar, derivative_method)
@@ -403,7 +405,7 @@ def _torch_root(
         _, dparams = directions
         x, status, _, _, saved = result
         zeros = _no_tangent(saved)
-        if status == Status.OK:
+        if status == int(Status.OK):
             if not x.numel():
                 return torch.zeros_like(x), None, None, None, zeros
             from torch.autograd import forward_ad
@@ -538,9 +540,11 @@ def _vector_root(
         else:
             x, status, iterations, norm = primal_solver(initial, params)
         if certify is not None:
-            status = jax.lax.cond(status == Status.OK, lambda: certify(x, params), lambda: status)
+            status = jax.lax.cond(
+                status == int(Status.OK), lambda: certify(x, params), lambda: status
+            )
         saved = _save_linear(jacobian(x, *params), derivative_method, limits, rules)
-        return jnp.where(status == Status.OK, x, jnp.nan), status, iterations, norm, saved
+        return jnp.where(status == int(Status.OK), x, jnp.nan), status, iterations, norm, saved
 
     def tangent(inputs, directions, result):
         _, params = inputs
@@ -551,7 +555,9 @@ def _vector_root(
             _, df = jax.jvp(lambda p: residual_value(x, *p), (params,), (dparams,))
             return solve(saved.operator, -df, derivative_method).value.astype(x.dtype)
 
-        dx = jax.lax.cond(status == Status.OK, differentiate, lambda: jnp.full_like(x, jnp.nan))
+        dx = jax.lax.cond(
+            status == int(Status.OK), differentiate, lambda: jnp.full_like(x, jnp.nan)
+        )
         return dx, None, None, None, _no_tangent(saved)
 
     def pullback(inputs, result, cotangents):
@@ -581,7 +587,7 @@ def _vector_root(
 
             return jax.tree.map(invalid, params)
 
-        return None, jax.lax.cond(status == Status.OK, differentiate, failed)
+        return None, jax.lax.cond(status == int(Status.OK), differentiate, failed)
 
     initial = jax.lax.stop_gradient(x0)
     if initial.size:
@@ -660,17 +666,17 @@ def _quasi_newton(
         point = tuple(
             xp.where(accepted, new, old) for new, old in zip(candidate, point, strict=True)
         )
-        status = xp.astype(xp.where(accepted, Status.OK, Status.NOT_CONVERGED), xp.int32)
+        status = xp.astype(xp.where(accepted, int(Status.OK), int(Status.NOT_CONVERGED)), xp.int32)
         status = xp.maximum(status, direction.status)
         return point, steps, changes, iterations + 1, status
 
     point = evaluate(initial)
-    status = xp.astype(xp.where(finite(point), Status.OK, Status.UNRESOLVED), xp.int32)
+    status = xp.astype(xp.where(finite(point), int(Status.OK), int(Status.UNRESOLVED)), xp.int32)
     iterations = xp.astype(xp.zeros_like(point[2]), xp.int32)
     point, _, _, iterations, status = (
         _loop(
             lambda state: (
-                (state[4] == Status.OK) & (state[0][2] > atol) & (state[3] < max_iterations)
+                (state[4] == int(Status.OK)) & (state[0][2] > atol) & (state[3] < max_iterations)
             ),
             advance,
             (point, history, history, iterations, status),
@@ -681,13 +687,13 @@ def _quasi_newton(
     )
     status = xp.astype(
         xp.where(
-            (status == Status.OK) & (point[2] > atol),
-            Status.NOT_CONVERGED,
+            (status == int(Status.OK)) & (point[2] > atol),
+            int(Status.NOT_CONVERGED),
             status,
         ),
         xp.int32,
     )
-    return xp.where(status == Status.OK, point[0], float("nan")), status, iterations, point[2]
+    return xp.where(status == int(Status.OK), point[0], float("nan")), status, iterations, point[2]
 
 
 def _minimum_certificate(operator, positive, negative, limits, rules):
@@ -722,14 +728,14 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
         status = counts.status
     code = xp.where(
         z > 0,
-        Status.UNRESOLVED,
+        int(Status.UNRESOLVED),
         xp.where(
             (p == positive) & (n == negative),
-            Status.OK,
-            Status.VIOLATED,
+            int(Status.OK),
+            int(Status.VIOLATED),
         ),
     )
-    return xp.astype(xp.where(status == Status.OK, code, status), xp.int32)
+    return xp.astype(xp.where(status == int(Status.OK), code, status), xp.int32)
 
 
 def _objective_hessian(objective, args, torch_mode):
@@ -975,8 +981,8 @@ def _anderson(
     point, iterations, _, _ = jax.lax.while_loop(more, advance, state) if max_iterations else state
     status = jnp.where(
         ~point.finite(),
-        Status.UNRESOLVED,
-        jnp.where(point.norm <= atol, Status.OK, Status.NOT_CONVERGED),
+        int(Status.UNRESOLVED),
+        jnp.where(point.norm <= atol, int(Status.OK), int(Status.NOT_CONVERGED)),
     ).astype(jnp.int32)
     return point.x, status, iterations, point.norm
 

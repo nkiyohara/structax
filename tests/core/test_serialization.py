@@ -359,7 +359,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert public_operators == {kind for kind in concrete if kind.serializable}
 
 
-def test_new_operator_record_is_discovered_without_registration(tmp_path, monkeypatch):
+def test_operator_subclass_roundtrips_without_registration(tmp_path, monkeypatch):
     from dataclasses import dataclass
 
     @dataclass(frozen=True, repr=False, eq=False)

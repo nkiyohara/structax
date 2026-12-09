@@ -239,7 +239,7 @@ def test_nonlinear_preconditioner_kernel(backend, solver):
     np.testing.assert_allclose(value, np.linalg.solve(*system()), atol=1e-9)
 
 
-def test_new_rules_cite_declared_theorems():
+def test_krylov_rules_cite_declared_theorems():
     root = Path(__file__).resolve().parents[2]
     rules = (root / "src/structax/rules/named.py").read_text()
     proofs = (root / "lean/Structax/KrylovSolvers.lean").read_text()

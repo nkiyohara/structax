@@ -106,7 +106,7 @@ def test_integer_condition_accumulates_in_floating_precision(backend):
         observation, backend.array(np.array([100000], dtype=np.int32)), noise=1.0
     )
     np.testing.assert_allclose(
-        posterior.mean.results().unwrap(), [(200000.0 + 1e10) / (2 + 1e10)], rtol=2e-6
+        posterior.mean(errors="raise"), [(200000.0 + 1e10) / (2 + 1e10)], rtol=2e-6
     )
 
 
@@ -116,11 +116,13 @@ def test_integer_student_t_before_subtraction(backend, inverse):
     loc = backend.array(np.array([-100000], dtype=np.int32))
     factory = StudentT.from_inverse_scale if inverse else StudentT.from_scale
     distribution = factory(5.0, operator, loc=loc)
-    answer = distribution.log_prob.results(backend.array(np.array([100000], dtype=np.int32)))
+    answer = distribution.log_prob(
+        backend.array(np.array([100000], dtype=np.int32)), errors="raise"
+    )
     reference = multivariate_t(loc=[-100000], shape=[[0.5 if inverse else 2.0]], df=5).logpdf(
         [100000]
     )
-    np.testing.assert_allclose(answer.unwrap(), reference, rtol=2e-6)
+    np.testing.assert_allclose(answer, reference, rtol=2e-6)
 
 
 @pytest.mark.parametrize(
@@ -134,10 +136,10 @@ def test_integer_student_t_before_subtraction(backend, inverse):
 def test_general_eigvals_from_schur(backend, entries):
     entries = np.asarray(entries)
     a = stx.dense(backend.array(entries))
-    answer = stx.results(stx.eigvals(a))
+    answer = stx.compute(stx.eigvals(a), errors="raise")
     expected = np.linalg.eigvals(entries).astype(complex)
     order = np.lexsort((-expected.imag, -expected.real, -np.abs(expected)))
-    np.testing.assert_allclose(answer.unwrap(), expected[order], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(answer, expected[order], rtol=1e-10, atol=1e-10)
     assert "eigvals_from_schur" in str(stx.explain(stx.eigvals(a)))
 
 
@@ -236,11 +238,13 @@ def test_operator_components_and_conjugation(backend, kind):
         np.testing.assert_allclose(
             operator.matvec(backend.array(vector)), reference @ vector, atol=1e-10
         )
-        answer = stx.results(
-            stx.dense_entries(operator), limits=stx.Limits(max_dense_entries=expected.size)
+        answer = stx.compute(
+            stx.dense_entries(operator),
+            limits=stx.Limits(max_dense_entries=expected.size),
+            errors="raise",
         )
-        np.testing.assert_allclose(answer.unwrap(), reference, atol=1e-10)
-    assert a.real.real is not None
+        np.testing.assert_allclose(answer, reference, atol=1e-10)
+    assert same(a.real.real, a.real)
     assert same(a.real.conj(), a.real)
 
 
@@ -268,18 +272,19 @@ def test_diagonal_congruence_and_root_thin_solves(backend, normalized):
     )
     expression = basis.H @ stx.inv(covariance) @ basis
     expected = b.conj().T @ np.linalg.solve(k, b)
-    answer = stx.results(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
-    np.testing.assert_allclose(answer.unwrap(), expected, rtol=1e-10, atol=1e-10)
+    answer = stx.compute(
+        stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r), errors="raise"
+    )
+    np.testing.assert_allclose(answer, expected, rtol=1e-10, atol=1e-10)
     assert "congruence_through_root" in str(
         stx.explain(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
     )
-    diagonal = stx.results(
+    diagonal = stx.compute(
         stx.diagonal(basis.H @ (root @ root.H) @ basis),
+        errors="raise",
         limits=stx.Limits(max_dense_entries=0),
     )
-    np.testing.assert_allclose(
-        diagonal.unwrap(), np.diag(b.conj().T @ k @ b), rtol=1e-10, atol=1e-10
-    )
+    np.testing.assert_allclose(diagonal, np.diag(b.conj().T @ k @ b), rtol=1e-10, atol=1e-10)
     cost = stx.cost(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
     assert (
         int(cost.factor.flops + sum(w.flops for w in cost.queries.values()) + cost.checks.flops)
@@ -344,17 +349,19 @@ def test_components_keep_structured_entry_queries(backend, query):
     a = stx.banded((backend.array(entries), backend.array(off)), (0, 1))
     for component, values in ((a.real, entries.real), (a.imag, entries.imag)):
         expected = values if query == "diagonal" else values.sum()
-        answer = stx.results(getattr(stx, query)(component), limits=stx.Limits(max_dense_entries=0))
-        np.testing.assert_allclose(answer.unwrap(), expected)
+        answer = stx.compute(
+            getattr(stx, query)(component), limits=stx.Limits(max_dense_entries=0), errors="raise"
+        )
+        np.testing.assert_allclose(answer, expected)
 
 
 def test_weak_complex_dtype_components_are_real(backend):
     fourier = stx.dft(3)
     matrix = np.exp(-2j * np.pi * np.arange(3)[:, None] * np.arange(3) / 3) / np.sqrt(3)
     for a, expected in ((fourier.real, matrix.real), (fourier.imag, matrix.imag)):
-        answer = stx.results(a @ backend.array(np.ones(3)))
-        assert canonical_dtype(answer.value).kind == "f"
-        np.testing.assert_allclose(answer.unwrap(), expected @ np.ones(3), atol=1e-10)
+        answer = stx.compute(a @ backend.array(np.ones(3)), errors="raise")
+        assert canonical_dtype(answer).kind == "f"
+        np.testing.assert_allclose(answer, expected @ np.ones(3), atol=1e-10)
 
 
 def test_components_jit_and_derivatives():
@@ -370,9 +377,9 @@ def test_components_jit_and_derivatives():
 
 def test_integer_query_keeps_integer_dtype(backend):
     a = stx.dense(backend.array(np.eye(2, dtype=np.int32)))
-    answer = stx.results(stx.dense_entries(a))
-    assert canonical_dtype(answer.value).kind in "iu"
-    np.testing.assert_array_equal(answer.unwrap(), np.eye(2, dtype=np.int32))
+    answer = stx.compute(stx.dense_entries(a), errors="raise")
+    assert canonical_dtype(answer).kind in "iu"
+    np.testing.assert_array_equal(answer, np.eye(2, dtype=np.int32))
 
 
 def test_sparse_dominance_coalesces_before_absolute_values(backend):
@@ -384,8 +391,8 @@ def test_sparse_dominance_coalesces_before_absolute_values(backend):
         (2, 2),
         stx.diagonally_dominant,
     )
-    answer = stx.results(a @ backend.array(np.ones(2)))
-    np.testing.assert_allclose(answer.unwrap(), [2.0, 3.0])
+    answer = stx.compute(a @ backend.array(np.ones(2)), errors="raise")
+    np.testing.assert_allclose(answer, [2.0, 3.0])
     assert a.conj() is a
 
 

@@ -323,7 +323,7 @@ _STRUCTURED = (
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("build", _STRUCTURED, ids=[build.__name__[1:] for build in _STRUCTURED])
-def test_new_operator_matrix(cpu, dtype, build):
+def test_structured_operators_across_backends_and_dtypes(cpu, dtype, build):
     def array(values):
         return cpu.array(values, dtype)
 
@@ -513,8 +513,8 @@ def test_jax_and_torch_transform_matrix(dtype, request):
 
 
 @pytest.mark.parametrize(*representative_cases(("build", _STRUCTURED), ("dtype", DTYPES)))
-def test_new_operator_matrix_smoke(cpu, dtype, build):
-    test_new_operator_matrix(cpu, dtype, build)
+def test_structured_operators_across_backends_and_dtypes_smoke(cpu, dtype, build):
+    test_structured_operators_across_backends_and_dtypes(cpu, dtype, build)
 
 
 @pytest.mark.parametrize(

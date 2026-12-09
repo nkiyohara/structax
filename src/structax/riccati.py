@@ -195,7 +195,7 @@ def solve_continuous_are(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     rules: Rules | None = None,
-) -> Any:
+) -> Result[Any]:
     """Solve AᴴX + XA − XBR⁻¹BᴴX + Q = 0 by damped Newton–Kleinman.
 
     Q must be Hermitian positive semidefinite and R positive definite. ``x0``
@@ -232,7 +232,7 @@ def solve_continuous_are(
     Returns:
         The stabilizing solution X, or its checked `Result` with `.results(...)`.
     """
-    answer = _solve(
+    return _solve(
         a,
         b,
         q,
@@ -248,7 +248,6 @@ def solve_continuous_are(
         limits=limits,
         rules=rules,
     )
-    return answer
 
 
 @domain_function
@@ -267,7 +266,7 @@ def solve_discrete_are(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     rules: Rules | None = None,
-) -> Any:
+) -> Result[Any]:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
     The input, differentiation and residual contracts are those of `solve_continuous_are`.
@@ -275,7 +274,7 @@ def solve_discrete_are(
     inside the unit disk. The Newton and implicit tangent equations are Stein
     equations. A nonzero stabilizing ``x0`` is required when A is unstable.
     """
-    answer = _solve(
+    return _solve(
         a,
         b,
         q,
@@ -291,7 +290,6 @@ def solve_discrete_are(
         limits=limits,
         rules=rules,
     )
-    return answer
 
 
 def _unit(x):
@@ -565,7 +563,7 @@ def solve_lyapunov_factor(
     max_iterations: int = 100,
     limits: Limits | None = None,
     rules: Rules | None = None,
-) -> Any:
+) -> Result[Any]:
     """A factor Z of the Gramian P = Z Zᴴ of a Lyapunov or Stein equation.
 
     Solves A P + P Aᴴ + B Bᴴ = 0 for continuous time, or P − A P Aᴴ = B Bᴴ for
@@ -729,7 +727,7 @@ def finite_horizon_lqr(
     horizon=None,
     limits=None,
     rules=None,
-) -> FiniteHorizonLQR | Result:
+) -> Result[FiniteHorizonLQR]:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 
     The stage cost is xᴴqx + uᴴru + 2 Re(xᴴsu + linear_stateᴴx + linear_controlᴴu).

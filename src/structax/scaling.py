@@ -117,6 +117,8 @@ class ScalingSolution(Structured):
     use the combined log entries. Residuals are relative infinity norms.
     """
 
+    _result_tree_leaf = True
+
     log_u: Array
     log_v: Array
     operator: Operator
@@ -192,7 +194,7 @@ class ScalingSolution(Structured):
         discrepancy = xp.abs(xp.sum(dr) - xp.sum(dc))
         magnitude = xp.maximum(xp.sum(xp.abs(dr)), xp.sum(xp.abs(dc)))
         allowed = tolerance(max(len(dr), len(dc)), self.log_u.dtype) * magnitude
-        status = xp.where(discrepancy <= allowed, Status.OK, Status.VIOLATED)
+        status = xp.where(discrepancy <= allowed, int(Status.OK), int(Status.VIOLATED))
         Result(
             None, status, Diagnostics(origin="marginal directions must have equal total mass")
         ).unwrap()
@@ -342,10 +344,10 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
         valid,
         xp.where(
             xp.isfinite(err),
-            xp.where(err <= rtol, Status.OK, Status.NOT_CONVERGED),
-            Status.UNRESOLVED,
+            xp.where(err <= rtol, int(Status.OK), int(Status.NOT_CONVERGED)),
+            int(Status.UNRESOLVED),
         ),
-        Status.VIOLATED,
+        int(Status.VIOLATED),
     )
     return (
         count,
@@ -391,7 +393,7 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
         (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))), limits=limits, rules=rules
     )
     rhs = xp.concat((rows - ar, (cols - ac)[1:]))
-    point = xp.where(status == Status.OK, xp.concat((f, g[1:])), float("nan"))
+    point = xp.where(status == int(Status.OK), xp.concat((f, g[1:])), float("nan"))
     system = _anchored_jacobian(plan, ar, ac)
     if backend.name == "torch":
         from torch.utils._pytree import tree_flatten
@@ -405,7 +407,7 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     def sensitivity(inputs, direction):
         _, _, code, *arrays = inputs
         return _sensitivity(
-            tree.unflatten(arrays), direction, method, code == Status.OK, limits, rules
+            tree.unflatten(arrays), direction, method, code == int(Status.OK), limits, rules
         )
 
     def tangent(inputs, directions, result):
@@ -416,7 +418,7 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
 
     attach = backend.implicit(lambda point, rhs, status, *arrays: point, jvp=tangent, vjp=pullback)
     point = attach(point, rhs, status, *leaves)
-    anchor = xp.where(status == Status.OK, xp.zeros_like(g[:1]), float("nan"))
+    anchor = xp.where(status == int(Status.OK), xp.zeros_like(g[:1]), float("nan"))
     return point[: len(f)], xp.concat((anchor, point[len(f) :]))
 
 
@@ -435,7 +437,7 @@ def matrix_scaling(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     tile_size: int = 64,
-) -> ScalingSolution | Result[ScalingSolution]:
+) -> Result[ScalingSolution]:
     """Balance a positive real kernel to positive row and column sums of equal mass.
 
     Supply a structured operator, a matrix of finite log entries, or a callable
@@ -608,8 +610,8 @@ def matrix_scaling(
             kernel, logs, f, g, rows, cols, status, method, backend, limits, rules
         )
     else:
-        f = xp.where(status == Status.OK, f, float("nan"))
-        g = xp.where(status == Status.OK, g, float("nan"))
+        f = xp.where(status == int(Status.OK), f, float("nan"))
+        g = xp.where(status == int(Status.OK), g, float("nan"))
     solution = ScalingSolution(
         f,
         g,

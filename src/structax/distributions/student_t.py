@@ -4,12 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import log, pi
 from numbers import Real
+from operator import index
 from typing import Any, Literal
 
 import numpy as np
 
 from .. import kernels
-from .._domain import domain_function
+from .._domain import domain_function, validate_errors
 from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import Structured, array_leaves, static
@@ -20,6 +21,7 @@ from ..operators.positive_scalars import positive_scalar
 from ..queries import Query, apply, quadratic_form, working_precision
 from ..result import Result, Status
 from ..rules import Rules
+from . import geometry
 from ._common import (
     _array,
     _density_result,
@@ -57,6 +59,8 @@ class StudentT(Structured):
 
     The operator holds the scale matrix or its inverse, as named by `form`, and is
     promised positive definite. Densities and draws use the input backend.
+    Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
+    Samples always have the event axis first.
     """
 
     # A model encapsulates its checked parameters across transformations.
@@ -71,13 +75,16 @@ class StudentT(Structured):
     errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
     verify_residuals: bool = static(kw_only=True, default=True)
     method: Method | Mapping[type[Query], Method] | None = None
-    event_axis: int | None = static(kw_only=True, default=None)
+    event_axis: int = static(kw_only=True, default=0)
 
     def __post_init__(self):
+        validate_errors(self.errors)
+        object.__setattr__(self, "event_axis", index(self.event_axis))
         _validate_method(self.method)
         object.__setattr__(self, "rules", default_rules if self.rules is None else self.rules)
         if self.form not in ("scale", "inverse_scale"):
             raise ValueError("form must be 'scale' or 'inverse_scale'")
+        object.__setattr__(self, "operator", _positive_operator(self.operator))
         dtype = working_precision(self.operator)
         if dtype == "complex" or getattr(dtype, "kind", None) == "c":
             raise TypeError("StudentT requires a real scale")
@@ -101,7 +108,12 @@ class StudentT(Structured):
             if canonical_dtype(location).kind == "c":
                 raise TypeError("StudentT requires a real location")
         object.__setattr__(self, "df", df)
-        object.__setattr__(self, "operator", _positive_operator(self.operator))
+
+    def __repr__(self):
+        return (
+            f"StudentT({self.form}={self.operator!r}, "
+            f"event_axis={self.event_axis}, errors={self.errors!r})"
+        )
 
     @classmethod
     def from_scale(
@@ -115,7 +127,7 @@ class StudentT(Structured):
         verify_residuals=True,
         working_dtype=None,
         method=None,
-        event_axis=None,
+        event_axis: int = 0,
         rules=None,
     ) -> "StudentT":
         """Construct from a scale matrix. The location defaults to zero."""
@@ -145,7 +157,7 @@ class StudentT(Structured):
         verify_residuals=True,
         working_dtype=None,
         method=None,
-        event_axis=None,
+        event_axis: int = 0,
         rules=None,
     ) -> "StudentT":
         """Construct from an inverse scale matrix. The location defaults to zero."""
@@ -189,37 +201,35 @@ class StudentT(Structured):
         return replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
 
     @domain_function
-    def mean(self) -> Any:
+    def mean(self) -> Result[Any]:
         """Return the mean, which exists when `df > 1`."""
         answer = self._gaussian().mean.results()
         _, status = self._degrees(1)
         value = kernels.astype(answer.value, dtype=working_precision(self.operator, answer.value))
-        answer = _result(value, answer, status=status)
-        return answer
+        return _result(value, answer, status=status)
 
     @domain_function
-    def variance(self, *, key=None) -> Any:
+    def variance(self, *, key=None) -> Result[Any]:
         """Return the marginal variances, which exist when `df > 2`."""
         answer = self._gaussian().variance.results(key=key)
         df, status = self._degrees(2)
         scale = df / (df - 2)
         result = _result(scale * answer.value, answer, status=status)
         error = answer.diagnostics.standard_error
-        answer = replace(
+        return replace(
             result,
             diagnostics=replace(
                 result.diagnostics,
                 standard_error=error if _unmeasured(error) else scale * error,
             ),
         )
-        return answer
 
-    def log_prob_terms(self, x, *, event_axis=None, key=None) -> tuple[Query, ...]:
+    def log_prob_terms(self, x, *, event_axis: int | None = None, key=None) -> tuple[Query, ...]:
         """Build the centered quadratic and log determinant queries."""
         return self._gaussian().log_prob_terms(x, event_axis=event_axis, key=key)
 
     @domain_function
-    def log_prob(self, x, *, event_axis=None, key=None) -> Any:
+    def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
         """Return the multivariate Student-t log density of each event."""
         quadratic, magnitude, parts, batch = self._gaussian()._density_terms(x, event_axis, key=key)
         df, status = self._degrees()
@@ -228,11 +238,22 @@ class StudentT(Structured):
         normalizer = _special("gammaln", (df + n) / 2) - _special("gammaln", df / 2)
         value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
         value = value - ((df + n) / 2) * _special("log1p", quadratic / df)
-        answer = _density_result(value, parts, batch, 0.5, status=status)
-        return answer
+        return _density_result(value, parts, batch, 0.5, status=status)
 
     @domain_function
-    def sample(self, key, *, num_samples: int | None = None) -> Any:
+    def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
+        """Map observations to a centered Student-t with identity scale."""
+        _, status = self._degrees()
+        return geometry._transform(self._gaussian(), x, event_axis, inverse=False, df_status=status)
+
+    @domain_function
+    def unwhiten(self, z, *, event_axis: int | None = None) -> Result[Any]:
+        """Map identity-scale Student-t coordinates to observations."""
+        _, status = self._degrees()
+        return geometry._transform(self._gaussian(), z, event_axis, inverse=True, df_status=status)
+
+    @domain_function
+    def sample(self, key, *, num_samples: int | None = None) -> Result[Any]:
         """Draw independent normal/gamma mixtures on the selected backend."""
         gaussian = self._gaussian()
         like = gaussian._parameter_result().value
@@ -258,8 +279,7 @@ class StudentT(Structured):
 
             chi_square = 2 * random.gamma(mixing, df / 2, shape=shape, dtype=df.dtype)
         scaled = _result(draw.value / kernels.sqrt(chi_square / df), draw, status=status)
-        answer = gaussian._sample_result(loc, scaled, parts, num_samples, status)
-        return answer
+        return gaussian._sample_result(loc, scaled, parts, num_samples, status)
 
     def marginal(self, indices) -> "StudentT":
         """Exact coordinate marginal, with unchanged degrees of freedom."""
@@ -308,7 +328,7 @@ class StudentT(Structured):
         multiplier = positive_scalar((df + kernels.real(delta.value)) / (df + len(observed)))
         schur = _positive_operator(aa - ab @ inv(bb) @ ab.H)
         # Keep invalid df in the resulting law so all subsequent queries inherit it.
-        updated_df = kernels.where(status == Status.OK, df + len(observed), self.df)
+        updated_df = kernels.where(status == int(Status.OK), df + len(observed), self.df)
         return replace(
             self, df=updated_df, loc=updated_loc, operator=multiplier * schur, form="scale"
         )
