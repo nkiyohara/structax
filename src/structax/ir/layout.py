@@ -81,6 +81,33 @@ class InputLayout:
         return self.backend == other.backend and self._tree_key == other._tree_key
 
 
+@dataclass(frozen=True, eq=False)
+class Operand:
+    """A structural layout bound to storage or SSA values by identity."""
+
+    structure: InputLayout
+    values: tuple[Any, ...]
+
+    @cached_property
+    def _key(self):
+        return self.structure, tuple(map(id, self.values))
+
+    @cached_property
+    def _hash(self):
+        return hash(self._key)
+
+    def __eq__(self, other):
+        if not isinstance(other, Operand):
+            return NotImplemented
+        return self is other or self._hash == other._hash and self._key == other._key
+
+    def __hash__(self):
+        return self._hash
+
+    def read(self):
+        return bind_inputs(self.structure, self.values)
+
+
 def separate_storage(tree, *, backend=None):
     """Bind each distinct array or key to a shape- and dtype-checked program input."""
     arrays = []

@@ -48,6 +48,7 @@ from ..planner.structure import (
 from ..properties import hermitian, implied, symmetric
 from ..queries import (
     Apply,
+    Contract,
     DenseEntries,
     DiagonalEntries,
     Eigenvalues,
@@ -541,6 +542,11 @@ def _network_candidates(structure, rules, limits, verify_residuals, default_dtyp
         )
 
     def lower(q):
+        if isinstance(q, Contract):
+            # Contract reductions match the original generator and boundary structure.
+            output_bindings.append((False, len(fallback)))
+            fallback.append(q)
+            return
         if isinstance(q, Operator) or (
             contains_network(q) and rules.network_rewrites and not _uses_rule_kernels(q)
         ):

@@ -53,6 +53,7 @@ class Builder:
         self.body = []
         self.holes = []
         self.verified = []
+        self.certificates = []
         self.diagnostics = {}
         self.held = {}
         self.norm_direction = None
@@ -203,6 +204,7 @@ class Builder:
         body, captures = live(child.body, needed, defined)
         self.holes.extend((q, v, cols, n * times) for q, v, cols, n in child.holes)
         self.verified.extend(child.verified)
+        self.certificates.extend(child.certificates)
         return Region(params, captures, body, values, status)
 
     def descriptions(self, query):
@@ -475,13 +477,15 @@ def verify_promise(property: Property, of: Operator, holds: Value, *, per_column
     `of`. The plan lists the property as verified instead of relied on."""
     builder = current()
     builder.verified.append((of, property))
-    return builder.emit(
+    status = builder.emit(
         "verify",
         holds,
         property=property.name,
         otherwise=int(Status.VIOLATED),
         per_column=per_column,
     )[0]
+    builder.certificates.append((of, property, status))
+    return status
 
 
 def guard(value: Value, *statuses: Value, per_column=False) -> Value:

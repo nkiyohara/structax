@@ -134,6 +134,16 @@ class DenseEntries(Query):
         return self.operator.shape, entry_dtype(self.operator)
 
 
+@dataclass(frozen=True, repr=False)
+class Contract(Query):
+    """The entries of the operator in its tensor coordinates."""
+
+    operator: Operator
+
+    def output_spec(self, properties: frozenset[Property]):
+        return self.operator.tensor_shape, entry_dtype(self.operator)
+
+
 @dataclass(frozen=True, repr=False, kw_only=True)
 class Trace(Query):
     """The trace of `operator`."""

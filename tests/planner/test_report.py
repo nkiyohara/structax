@@ -419,14 +419,15 @@ def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_
     symbolic = Value(column.shape, column.dtype)
     with Builder((symbolic,)) as b:
         m = chan(stx.toeplitz(symbolic, stx.positive_definite))
-        instructions, _ = live(b.body, (m.column,))
+        column_program = b.finish(m.column)
+        instructions, _ = live(column_program.body, (column_program.results[0].value,))
     preparation = sum((i.work for i in instructions), kernels.Work())
     n = len(column)
     # The tolerance uses abs/max over the full column and a scalar multiply.
-    # Off-diagonal verification conjugates, subtracts, takes absolute values,
-    # compares and reduces; the leading entry and combined guard are scalar.
+    # The real column needs no conjugation. Off-diagonal verification subtracts
+    # the reversed tail, takes absolute values, compares and reduces.
     # The tolerance constant replaces the plain factor's constant OK status.
-    hermitian_check = kernels.Work(7 * n + 1, 6 * n + 3)
+    hermitian_check = kernels.Work(6 * n + 2, 5 * n + 4)
     real_spectrum = kernels.Work(n, n)
     expected = plain.work + hermitian_check + real_spectrum
     assert verified.work.flops == expected.flops

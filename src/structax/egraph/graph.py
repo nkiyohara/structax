@@ -853,7 +853,7 @@ def add_leaf(graph, f):
     value = f.value
     kind = f.sort_key[0][1].lower() if f.sort_key[0][0] else "dense"
     kind = LeafKind.__members__.get(kind.upper(), LeafKind.OPERATOR)
-    attrs = {"properties": f.properties}
+    attrs = {"properties": f.known_properties}
     sizes = [prod(a.shape) for a in array_leaves(value) if hasattr(a, "shape")]
     attrs["storage_entries"] = max(sizes, default=0)
     if kind == "selection" and value.interval is not None:

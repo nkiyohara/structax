@@ -8,6 +8,7 @@ from functools import partial
 from itertools import chain
 from numbers import Number
 
+from ..algebra import TensorNode
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder
 from ..ir.trace import project
@@ -114,8 +115,8 @@ def questions(graph, names=None):
 
 
 def _walk(value, path, blocks=None):
-    if isinstance(value, (Operator, Method)):
-        if isinstance(value, Operator):
+    if isinstance(value, (Operator, Method, TensorNode)):
+        if isinstance(value, (Operator, TensorNode)):
             yield path, value
         if isinstance(value, Factored):
             yield from _walk(value.operator, f"{path}.operator", blocks)

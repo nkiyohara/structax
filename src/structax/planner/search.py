@@ -12,12 +12,14 @@ from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import lru_cache
 from inspect import signature
-from itertools import product
+from itertools import chain, product
 from math import prod
 from typing import get_args, get_origin, get_type_hints
 
 from .. import kernels, operators
+from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..egraph.operator_egraph import saturate_operators
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
 from ..ir import Builder, Output, Region, Value, guard
@@ -35,6 +37,7 @@ from ..operators import Dense, Factored, Guarded, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
+    Contract,
     LeastSquares,
     Norm,
     Query,
@@ -144,10 +147,13 @@ def search(
             (int(n) for q in query_leaves(structure.tree) for n in q.operator.shape), default=0
         ),
     )
-    roots = tuple(
-        answer_call(q, structure.backend) for q in query_leaves(bind_inputs(structure, inputs))
-    )
+    queries = tuple(query_leaves(bind_inputs(structure, inputs)))
+    roots = tuple(answer_call(q, structure.backend) for q in queries)
     with engine.context:
+        query_ops = tuple(operators.operators_in(queries))
+        if any(isinstance(op, TensorNetwork) for op in query_ops):
+            engine.egraph = saturate_operators(query_ops, rules, limits, backend=structure.backend)
+            engine.complete = engine.egraph.complete
         for goal, _ in roots:
             engine.expand(goal)
         residuals = engine.residuals(roots) if verify_residuals else {}
@@ -165,6 +171,7 @@ def search(
         default_dtype,
         frozenset(engine.saved_inputs),
         residuals,
+        engine.egraph,
     )
     if varied is None and graph.complete and len(roots) > 1:
         graph = engine.fuse(graph)
@@ -211,12 +218,12 @@ def _gives(rule):
     return rule.gives if isinstance(rule.gives, tuple) else (rule.gives,)
 
 
-def _kernel_names(body):
+def _instructions(body):
     for instruction in body:
-        yield instruction.op
+        yield instruction
         for argument in instruction.inputs:
             if isinstance(argument, Region):
-                yield from _kernel_names(argument.body)
+                yield from _instructions(argument.body)
 
 
 def _kernel_requirement(body, backend):
@@ -278,12 +285,15 @@ class _Search:
         self.refusals = {}
         self.active = set()
         self.complete = True
+        self.egraph = None
         self.available = by_name(backend).kernels
         inferred = {}
         inference_memo = {}
 
         @lru_cache(maxsize=None)
         def properties(a):
+            if self.egraph is not None:
+                return self.egraph.properties(a)
             structure, _ = separate_inputs(a, backend=backend)
             if structure not in inferred:
                 inferred[structure] = infer(a, rules, memo=inference_memo)
@@ -453,12 +463,12 @@ class _Search:
             self.default_dtype,
             self.limits.cost_model,
         )
-        if any(op not in self.available for op in _kernel_names(body)):
+        if any(ins.op not in self.available for ins in _instructions(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
         if reason := _kernel_requirement(body, by_name(self.backend)):
             raise Unsupported(reason)
-        verified = tuple((operand(a, self.backend), p) for a, p in builder.verified)
-        relied_on = tuple((operand(a, self.backend), p) for a, p in premises(rule, operator))
+        verified = self._verified((), builder.certificates, body)
+        relied_on = self._assumptions((), premises(rule, operator))
         joint = Candidate(
             shared,
             rule,
@@ -501,6 +511,10 @@ class _Search:
         return joint, projections
 
     def expand(self, goal):
+        if self.egraph is not None and not self.egraph.complete:
+            self.candidates[goal] = ()
+            self.refusals[goal] = ()
+            return ()
         if goal in self.active:
             return ()
         if goal in self.candidates:
@@ -569,6 +583,19 @@ class _Search:
             choices.append(((role, operand(part, self.backend)), value))
         return choices
 
+    def _equivalents(self, operator):
+        """Representations of a single operand or of the operands of a joint form."""
+        if self.egraph is None:
+            yield operator, ()
+        elif isinstance(operator, tuple):
+            for parts in product(*(self._equivalents(op) for op in operator)):
+                yield (
+                    tuple(op for op, _ in parts),
+                    tuple(step for _, path in parts for step in path),
+                )
+        else:
+            yield from self.egraph.equivalents(operator)
+
     def _expressions(self, goal, operator, *, original=False):
         seen = set()
         with self.builder() as initial:
@@ -586,20 +613,31 @@ class _Search:
                 queue.append((other, (), tuple(stored.body), True))
         while queue:
             current, rewrites, prefix, from_saved_form = queue.popleft()
-            if rewrites:
-                if not seen:
+            if rewrites or self.egraph is not None:
+                if not seen and rewrites:
                     seen.add(operand(start, self.backend))
                 key = operand(current, self.backend)
                 if key in seen:
                     continue
                 seen.add(key)
             yield current, rewrites, prefix, from_saved_form
+            if self.egraph is not None:
+                for other, path in self._equivalents(current):
+                    if path:
+                        queue.append((other, rewrites + path, prefix, from_saved_form))
             targets = [(current, False)]
             if isinstance(current, Inverse):
                 targets.append((current.operand, True))
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
-                    if not self._matches(rule, subject):
+                    if (
+                        self.egraph is not None
+                        and not put_back
+                        and isinstance(subject, Operator)
+                        and self.egraph.handles(subject, rule)
+                    ):
+                        continue
+                    if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
                         continue
                     for index, (label, value) in enumerate(self._choices(rule, subject)):
                         args = {"choice": value} if label is not None else {}
@@ -610,7 +648,15 @@ class _Search:
                                     rewritten = inv(other) if put_back else other
                                     arrays = operand(rewritten, self.backend).values
                                     body, _ = live((*prefix, *branch.body), arrays)
-                                    step = RewriteStep(rule, label, value, subject, other, index)
+                                    step = RewriteStep(
+                                        rule,
+                                        label,
+                                        value,
+                                        subject,
+                                        other,
+                                        index,
+                                        certificates=tuple(branch.certificates),
+                                    )
                                     queue.append(
                                         (rewritten, (*rewrites, step), body, from_saved_form)
                                     )
@@ -751,20 +797,39 @@ class _Search:
         template = self._entry_template(goal, original)
         if template is not None:
             self.placeholders[goal] = template
-        if form.parts(original) is not None:
+        if form.parts(original) is not None and not any(
+            path for _, path in self._equivalents(original)
+        ):
             yield Candidate(goal, None, goal.operators, (), (), params, (), (), original)
             return
         if form.element is not None:
             yield from self._mapped_form(goal, original)
+            for other, path in self._equivalents(original):
+                if path and isinstance(other, operators.MappedDirectSum):
+                    subject = operand(other, self.backend)
+                    need = Form(subject, form)
+                    for pair in self._form_options(need, self.expand(need)):
+                        yield Candidate(
+                            goal,
+                            None,
+                            subject,
+                            path,
+                            (pair,),
+                            params,
+                            (),
+                            (),
+                            self._form_template(pair),
+                            relied_on=self._assumptions(path, ()),
+                        )
             return
         for operator, rewrites, prefix, _ in self._expressions(goal, original):
-            if self.saved_forms and form.parts(operator) is not None:
+            if (self.egraph is not None or self.saved_forms) and form.parts(operator) is not None:
                 with self.builder() as stored:
-                    result = (
-                        _in_entry_template(operator, template, "stored form")
-                        if template
-                        else operator
-                    )
+                    result = operator
+                    if template is not None and not operators.same(original, operator):
+                        result = _in_entry_template(operator, template, "stored form")
+                body = (*prefix, *stored.body)
+                verified = self._verified(rewrites, (), body)
                 yield Candidate(
                     goal,
                     None,
@@ -773,8 +838,12 @@ class _Search:
                     (),
                     params,
                     (),
-                    (*prefix, *stored.body),
+                    body,
                     result,
+                    verified=verified,
+                    relied_on=tuple(
+                        p for p in self._assumptions(rewrites, ()) if p not in verified
+                    ),
                 )
                 continue
             matching = {}
@@ -1071,7 +1140,8 @@ class _Search:
         reductions = []
         for rule in self.rules.reductions_for(type(query)):
             if rule.method is Method and query.method is not None:
-                yield from trials(rule, query)
+                for op, path in self._equivalents(query.operator):
+                    yield from trials(rule, replace(query, operator=op) if path else query, path)
             elif rule.method in (Method, method_kind):
                 reductions.append(rule)
         if not reductions:
@@ -1110,7 +1180,7 @@ class _Search:
         expressions = (
             self._expressions(goal, matrix, original=original)
             if query.method is None
-            else ((matrix, (), (), False),)
+            else ((op, path, (), False) for op, path in self._equivalents(matrix))
         )
         for operator, rewrites, prefix, from_saved_form in expressions:
             rewritten = replace(query, operator=operator)
@@ -1322,6 +1392,15 @@ class _Search:
                                 for v, (_, dtype) in zip(parts, expected, strict=True)
                             )
                             result = parts if isinstance(result, tuple) else parts[0]
+                        if (
+                            isinstance(query, Contract)
+                            and rewrites
+                            and len(parts) == 1
+                            and parts[0].shape == operator.tensor_shape
+                            and parts[0].shape != expected[0][0]
+                        ):
+                            result = kernels.reshape(parts[0], shape=expected[0][0])
+                            parts = (result,)
                         actual = tuple((v.shape, v.dtype) for v in parts)
                         if actual != expected:
                             raise ValueError(f"{rule.name} returned {actual}; expected {expected}")
@@ -1380,7 +1459,7 @@ class _Search:
                     self.limits.cost_model,
                 )
                 unavailable = next(
-                    (op for op in _kernel_names(body) if op not in self.available), None
+                    (ins.op for ins in _instructions(body) if ins.op not in self.available), None
                 )
                 if unavailable:
                     reason = f"missing kernel {unavailable} on the {self.backend} backend"
@@ -1402,14 +1481,14 @@ class _Search:
                         why = "varied inputs reach " + ", ".join(sorted(forbidden))
                         self.refusals[goal].append(Refusal(goal, rule, why))
                         continue
-                verified = tuple((operand(a, self.backend), p) for a, p in builder.verified)
+                verified = self._verified(rewrites, builder.certificates, body)
                 assumptions = premises(rule, operator)
                 requirement = factory.requires if factory else None
                 if requirement is not None and requirement not in implied(
                     p for _, p in assumptions
                 ):
                     assumptions += ((operator, requirement),)
-                assumed = ((operand(a, self.backend), p) for a, p in assumptions)
+                assumed = self._assumptions(rewrites, assumptions)
                 if source is None:
                     source = operand(operator, self.backend)
                 yield Candidate(
@@ -1438,3 +1517,37 @@ class _Search:
                     settings=settings,
                     norm_direction=builder.norm_direction,
                 )
+
+    def _assumptions(self, rewrites, premises_used):
+        """Retain the source of each conditional equality and each reduction premise."""
+        required = [pair for step in rewrites for pair in premises(step.rule, step.premise_subject)]
+        required.extend(premises_used)
+        records = {}
+        seen = set()
+        for op, prop in required:
+            if (op, prop) in seen:
+                continue
+            seen.add((op, prop))
+            source = self.egraph.property_source(op, prop) if self.egraph is not None else op
+            if source is not op:
+                path = dict(self.egraph.equivalents(op))[source]
+                required.extend(
+                    pair for step in path for pair in premises(step.rule, step.premise_subject)
+                )
+            records[operand(source, self.backend), prop] = None
+        return tuple(records)
+
+    def _verified(self, rewrites, certificates, body):
+        if not certificates and not any(step.certificates for step in rewrites):
+            return ()
+        live_statuses = {
+            out for ins in _instructions(body) if ins.op == "verify" for out in ins.outputs
+        }
+        prior = chain.from_iterable(step.certificates for step in rewrites)
+        return tuple(
+            dict.fromkeys(
+                (operand(a, self.backend), p)
+                for a, p, status in chain(prior, certificates)
+                if status in live_statuses
+            )
+        )

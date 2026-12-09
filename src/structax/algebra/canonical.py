@@ -44,10 +44,10 @@ def _cancellation(nodes, wires, boundary):
     degree = Counter(chain(boundary, *(f.ports for f in nodes)))
     candidates = defaultdict(list)
     for i, f in enumerate(nodes):
-        if isometry not in f.properties:
+        if isometry not in f.known_properties:
             continue
         legs = [(f.output_ports, f.input_ports, "columns")]
-        if unitary in f.properties:
+        if unitary in f.known_properties:
             legs.append((f.input_ports, f.output_ports, "rows"))
         for inner, outer, side in legs:
             if len(set(inner)) != len(inner) or any(
@@ -59,7 +59,7 @@ def _cancellation(nodes, wires, boundary):
                 if same(f.value, nodes[j].value):
                     premise = unitary if side == "rows" else isometry
                     if unitary in getattr(f.value, "properties", ()) or (
-                        unitary in f.properties
+                        unitary in f.known_properties
                         and isometry not in getattr(f.value, "properties", ())
                     ):
                         premise = unitary
@@ -80,7 +80,9 @@ def _orbit_order(labeling, nodes, wires):
     return encoding, tuple(id(nodes[i].value) for i in fs), tuple(id(wires[i].weight) for i in ws)
 
 
-def _label_component(fs, ws, nodes, wires, output_ports, input_ports):
+def _label_component(
+    fs, ws, nodes, wires, output_ports, input_ports, *, node_colors=None, wire_colors=None
+):
     """Individualize unresolved factor colors until incidence has an exact encoding."""
     fn = {i: n for n, i in enumerate(fs)}
     wn = {i: n for n, i in enumerate(ws)}
@@ -93,8 +95,13 @@ def _label_component(fs, ws, nodes, wires, output_ports, input_ports):
     for p, w in enumerate(output_ports + input_ports):
         if w in wn:
             boundary[wn[w]].append(p)
-    f0 = _sort_keys([nodes[i].sort_key for i in fs])
-    w0 = _sort_keys([(wires[i].sort_key, tuple(b)) for i, b in zip(ws, boundary, strict=True)])
+    node_keys = [nodes[i].sort_key if node_colors is None else node_colors[i] for i in fs]
+    wire_keys = [
+        (wires[i].sort_key if wire_colors is None else wire_colors[i], tuple(b))
+        for i, b in zip(ws, boundary, strict=True)
+    ]
+    f0 = _sort_keys(node_keys)
+    w0 = _sort_keys(wire_keys)
 
     def search(fc, wc):
         while True:
@@ -139,12 +146,33 @@ def _label_component(fs, ws, nodes, wires, output_ports, input_ports):
         )
         labels = {w: i for i, w in enumerate(ordered_wires)}
         key = (
-            tuple((wires[w].sort_key, tuple(boundary[wn[w]])) for w in ordered_wires),
-            tuple((nodes[i].sort_key, tuple(labels[w] for w in nodes[i].ports)) for i in order),
+            tuple(wire_keys[wn[w]] for w in ordered_wires),
+            tuple((node_keys[fn[i]], tuple(labels[w] for w in nodes[i].ports)) for i in order),
         )
         return key, order, ordered_wires
 
     return search(f0, w0)
+
+
+def incidence_order(network, node_colors, wire_colors):
+    """Return the colored incidence encoding and its order of generator indices."""
+    nodes, wires = network._generators, network.wires
+    output_ports, input_ports = network.output_ports, network.input_ports
+    parts = [
+        _label_component(
+            c.nodes,
+            c.wires,
+            nodes,
+            wires,
+            output_ports,
+            input_ports,
+            node_colors=node_colors,
+            wire_colors=wire_colors,
+        )
+        for c in components(nodes, len(wires), output_ports, input_ports)
+    ]
+    parts.sort(key=lambda result: _orbit_order(result, nodes, wires))
+    return tuple(key for key, _, _ in parts), tuple(i for _, fs, _ in parts for i in fs)
 
 
 def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()):

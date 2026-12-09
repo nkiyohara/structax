@@ -163,7 +163,7 @@ def _unify_types(factors, wires, joins):
     for a, b in joins:
         types.join(a, b)
     for f in factors:
-        if hermitian in f.properties:
+        if hermitian in f.known_properties:
             for a, b in zip(f.output_ports, f.input_ports, strict=True):
                 types.join(a, b)
     axes = {}

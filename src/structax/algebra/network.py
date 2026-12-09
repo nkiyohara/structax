@@ -126,6 +126,10 @@ class TensorNetwork(Operator):
         return self.outputs.size, self.inputs.size
 
     @property
+    def tensor_shape(self):
+        return self.outputs.shape + self.inputs.shape
+
+    @property
     def dtype(self):
         return promote_dtypes(
             *(

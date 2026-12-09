@@ -26,12 +26,14 @@ collects them.
 """
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from inspect import signature
 from typing import Any, Literal, get_origin, get_type_hints
 
 from ..errors import Unsupported
+from ..ir.layout import Operand
+from ..ir.program import Value
 from ..ir.trace import current
 from ..methods import Auto, Method
 from ..operators import Guarded, Operator
@@ -40,7 +42,14 @@ from ..properties import Property, implied
 from ..queries import Query
 
 RuleKind = Literal[
-    "network_rewrite", "rewrite", "factorization", "reduction", "fact", "derivative", "tangent"
+    "network_rewrite",
+    "equivalence",
+    "rewrite",
+    "factorization",
+    "reduction",
+    "fact",
+    "derivative",
+    "tangent",
 ]
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
@@ -98,6 +107,14 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
                     continue
                 required, some, required_set, some_set, conclusions = fact._fact_properties
                 parts = fact.body(operator)
+                if fact.preserves:
+                    (part,) = parts
+                    preserved = visit(part)
+                    if provenance is not None:
+                        for p in preserved - result:
+                            provenance[operator, p] = fact, ((part, p),)
+                    result |= preserved
+                    continue
                 if provenance is not None:
                     parts = tuple(parts)
                 children = tuple(visit(part) for part in parts)
@@ -167,6 +184,7 @@ class Rule:
     producers: tuple["Rule", ...] = ()
     verifies: tuple[Property, ...] = ()
     implies: tuple[Property, ...] = ()
+    preserves: bool = False
     proof: str | None = None
     reference: str | None = None
     batchable: bool = False
@@ -191,6 +209,27 @@ class Rule:
         return f"Rule({self.kind!r}, {self.name!r})"
 
 
+@dataclass(frozen=True)
+class RewriteStep:
+    """A rule application, retaining the choice and original direction of its proof."""
+
+    rule: Rule
+    label: tuple[str, Operand] | None
+    choice: Any = field(compare=False)
+    source: Operator = field(compare=False)
+    result: Operator = field(compare=False)
+    choice_index: int = field(default=0, compare=False)
+    backwards: bool = False
+    certificates: tuple[tuple[Operator, Property, Value], ...] = field(default=(), compare=False)
+
+    def reverse(self) -> "RewriteStep":
+        return replace(self, source=self.result, result=self.source, backwards=not self.backwards)
+
+    @property
+    def premise_subject(self) -> Operator:
+        return self.result if self.backwards else self.source
+
+
 def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     def declare(body: Callable) -> Rule:
         statement = (body.__doc__ or "").strip().split("\n\n")[0]
@@ -199,12 +238,31 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     return declare
 
 
-def network_rewrite(*, statement: str, proof: str):
-    """Declare an equality between typed network representations."""
+def network_rewrite(*, statement: str, proof: str, when: Properties = (), where=None):
+    """Declare an equality between typed network representations.
+
+    An operator rule takes one annotated operator and yields equivalent operators
+    built from its storage. The legacy incidence rules take (graph, class_id, node).
+    """
 
     def declare(body):
+        arity = len(signature(body).parameters)
+        if arity == 1:
+            kind = "equivalence"
+        elif arity == 3 and not when and where is None:
+            kind = "network_rewrite"
+        else:
+            raise TypeError(
+                "use an operator rule for when/where, or accept (graph, class_id, node)"
+            )
         return Rule(
-            kind="network_rewrite", name=body.__name__, statement=statement, body=body, proof=proof
+            kind=kind,
+            name=body.__name__,
+            statement=statement,
+            body=body,
+            proof=proof,
+            when=when,
+            where=where,
         )
 
     return declare
@@ -361,11 +419,20 @@ def fact(
     some: Properties = (),
     where: Callable[..., bool] | None = None,
     proof: str | None = None,
+    preserves: bool = False,
 ) -> Callable[[Callable], Rule]:
     """A property that an operator has when the parts returned by the body all have the
     properties in `when`, and at least one of them has those in `some`. An empty tuple of
-    parts means the property holds unconditionally."""
-    return _declare("fact", implies=implies, when=when, some=some, where=where, proof=proof)
+    parts means the property holds unconditionally.
+
+    With `preserves=True`, the body returns one equivalent part and the fact forwards
+    every property of that part, including properties supplied by callers.
+    """
+    if preserves and (implies or when or some):
+        raise ValueError("property forwarding requires one equivalent part and no conditions")
+    return _declare(
+        "fact", implies=implies, when=when, some=some, where=where, proof=proof, preserves=preserves
+    )
 
 
 def derivative(
@@ -532,6 +599,15 @@ class Rules:
     def rewrites_for(self, operator_type, *other_types):
         """Rewrites for any supplied operand type, keeping rule order across targets."""
         return self._typed("rewrite", (operator_type, *other_types))
+
+    def equivalences_for(self, operator_type):
+        """All structural equality rules for this operand, in registration order."""
+        key = "operator equalities", operator_type
+        if key not in self._dispatch:
+            matches = set(self._typed("equivalence", (operator_type,)))
+            matches.update(self.rewrites_for(operator_type))
+            self._dispatch[key] = tuple(r for r in self.rules if r in matches)
+        return self._dispatch[key]
 
     def factorizations_for(self, shape, operator_type):
         """Form producers matching the outer operand type, including joint tuples.

@@ -100,6 +100,11 @@ class Operator(Structured):
         raise NotImplementedError
 
     @property
+    def tensor_shape(self) -> tuple[int, ...]:
+        """Shape of the explicit entries, retaining the axes of a tensor boundary."""
+        return self.shape
+
+    @property
     def dtype(self) -> DType:
         """The result type of the scalars the operator holds, `None` when it holds no scalars,
         as a permutation does, and the token `"complex"` when its scalars are complex at the

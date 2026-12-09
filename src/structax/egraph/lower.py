@@ -87,7 +87,7 @@ def _factor(graph, factor):
     ) or (isinstance(factor.value, Operator) and factor.value.known_inverse() is not None):
         node = reshape(graph, lower_operator(graph, factor.value), factor.signature)
         graph[node].facts = merge_facts(
-            graph[node].facts, EClassFacts(properties=factor.properties)
+            graph[node].facts, EClassFacts(properties=factor.known_properties)
         )
         return node
     node = add_leaf(graph, factor)

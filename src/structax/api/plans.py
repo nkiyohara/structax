@@ -34,7 +34,7 @@ from ..planner.autotune import (
 from ..planner.diagnose import planning_error
 from ..planner.extract import NoPlan, assemble_feasible, extract
 from ..planner.forward import Forward
-from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand
+from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand, require_query
 from ..planner.pullback import Reverse
 from ..planner.search import search
 from ..planner.structure import (
@@ -102,9 +102,10 @@ def _diagnose_limits(graph):
 
 
 def _pack(template, leaves):
-    if isinstance(template, (Query, TensorNetwork)):
-        return next(leaves)
-    return map_container(template, lambda _, child: _pack(child, leaves))
+    if isinstance(template, (Mapping, list, tuple)):
+        return map_container(template, lambda _, child: _pack(child, leaves))
+    require_query(template)
+    return next(leaves)
 
 
 def _records(outputs):

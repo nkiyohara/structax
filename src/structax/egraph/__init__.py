@@ -29,6 +29,7 @@ from .graph import (
     SumNode,
     add_network,
 )
+from .operator_egraph import OperatorClass, OperatorEGraph, saturate_operators
 from .properties import EClassFacts, merge_facts
 from .saturation import Saturation, saturate
 
@@ -42,6 +43,8 @@ __all__ = [
     "ENode",
     "ExtractedPlan",
     "Op",
+    "OperatorClass",
+    "OperatorEGraph",
     "QueryKind",
     "Factorization",
     "LeafKind",
@@ -62,4 +65,5 @@ __all__ = [
     "merge_facts",
     "optimize_contraction",
     "saturate",
+    "saturate_operators",
 ]

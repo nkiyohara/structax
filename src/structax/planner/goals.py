@@ -5,20 +5,24 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
+from ..algebra import TensorNetwork
 from ..fields import LiteralFields, dataclass_fields
 from ..ir import Instruction, Region, Value
+from ..ir.layout import Operand as Operand
 from ..kernels import Poly, Work
 from ..limits import Limits
 from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Query
+from ..queries import Contract, Query
 from ..rules import Rule, Rules
+from ..rules.core import RewriteStep as RewriteStep
 from ..rules.shapes import Shape
 from .preconditioners import PreconditionerChoice
 from .structure import InputLayout, InputSlot, bind_inputs, separate_inputs
 
 if TYPE_CHECKING:
+    from ..egraph.operator_egraph import OperatorEGraph
     from .fusion import ColumnAgreement
 
 
@@ -76,18 +80,6 @@ class Form(_CachedGoal):
 
 
 Goal = Answer | Form
-
-
-@dataclass(frozen=True)
-class RewriteStep:
-    """The symbolic input, choice and result of one rewrite application."""
-
-    rule: Rule
-    label: tuple[str, "Operand"] | None
-    choice: Any = field(compare=False)
-    source: Operator = field(compare=False)
-    result: Operator = field(compare=False)
-    choice_index: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -211,17 +203,7 @@ class GoalGraph:
     default_dtype: Any
     saved_inputs: frozenset[Value] = frozenset()
     residuals: dict[tuple[int, bool | None], Answer] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, eq=False)
-class Operand(_CachedGoal):
-    """The structure of an operator and its symbolic operands in this graph."""
-
-    structure: InputLayout
-    values: tuple[Value, ...]
-
-    def read(self):
-        return bind_inputs(self.structure, self.values)
+    operator_egraph: "OperatorEGraph | None" = field(default=None, repr=False, compare=False)
 
 
 def operand(operator, backend):
@@ -230,6 +212,9 @@ def operand(operator, backend):
 
 
 def require_query(tree):
+    """Return a query, interpreting a bare tensor network as a contraction."""
+    if isinstance(tree, TensorNetwork):
+        return Contract(operator=tree)
     if not isinstance(tree, Query):
         array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
         given = "an array" if array else type(tree).__name__
@@ -242,7 +227,7 @@ def require_query(tree):
 
 def query_leaves(tree):
     """The queries of a container in traversal order."""
-    if isinstance(tree, dict):
+    if isinstance(tree, Mapping):
         for child in tree.values():
             yield from query_leaves(child)
     elif isinstance(tree, (tuple, list)):
@@ -254,6 +239,7 @@ def query_leaves(tree):
 
 def answer_call(query, backend):
     """A reusable answer goal and the actual SSA operands of this call."""
+    query = require_query(query)
     subject = operand(query.operator, backend)
     inputs = list(subject.values)
     method = operand(query.method, backend) if query.method is not None else None

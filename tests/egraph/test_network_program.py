@@ -27,6 +27,7 @@ def data():
 
 def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
     a, b = data()
+    a, b = a.astype(np.int32), b.astype(np.float32)
     with stx.use_backend("numpy"):
         plan = stx.plan(queries(a, b))
         assert isinstance(plan._program, ir.Program)
@@ -40,14 +41,17 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
         monkeypatch.setattr(execution, "_emit_network", no_emission)
         monkeypatch.setattr(array_api_compat, "array_namespace", no_emission)
         monkeypatch.setattr(declare, "backend_of", no_emission)
-        # By the time the independent trace starts, the contraction's two reshaped
-        # inputs have passed their last use. Weak references observe their lifetime.
+        # Mixed input dtypes force the contraction to create promoted arrays.
+        # By the time the independent trace starts, those arrays have passed their last use.
         kernels = by_name("numpy").kernels
         einsum, reduce_sum = kernels["einsum"], kernels["sum"]
         operands = []
+        scaled_a = 2 * a
 
         def contract(*arrays, **kwargs):
-            operands.extend(ref(array) for array in arrays)
+            operands.extend(
+                ref(array) for array in arrays if array is not scaled_a and array is not b
+            )
             return einsum(*arrays, **kwargs)
 
         def trace(*args, **kwargs):
@@ -56,7 +60,7 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
 
         monkeypatch.setitem(kernels, "einsum", contract)
         monkeypatch.setitem(kernels, "sum", trace)
-        result, trace = plan.results(queries(2 * a, b))
+        result, trace = plan.results(queries(scaled_a, b))
         np.testing.assert_allclose(result.unwrap(), (2 * a) @ b)
         np.testing.assert_allclose(trace.unwrap(), b.sum())
 

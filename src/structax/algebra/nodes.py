@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import singledispatch
+from functools import cached_property, singledispatch
 from typing import Any
 
 from .. import kernels
@@ -51,6 +51,7 @@ class TensorNode(Structured):
 
     Transposition exchanges the graph's boundaries. Adjoint additionally toggles
     conjugation on the stored generator, so both views share the array storage.
+    Properties declared on the node are separate from those of its stored value.
     """
 
     value: Any
@@ -69,18 +70,11 @@ class TensorNode(Structured):
         if len(self.ports) != len(axes):
             raise ValueError("generator shape and ports must agree with its signature")
         object.__setattr__(self, "ports", tuple(self.ports))
-        props = set(self.properties)
-        if not all(isinstance(p, Property) for p in props):
+        declared = frozenset(self.properties)
+        if not all(isinstance(p, Property) for p in declared):
             raise TypeError("tensor node properties must be Property objects")
-        if isinstance(self.value, Operator):
-            props.update(self.value.properties)
-        if isinstance(self.value, Orthonormal):
-            m, n = self.value.shape
-            if m >= n:
-                props.add(isometry)
-            if m == n:
-                props.add(unitary)
-        props = implied(props)
+        object.__setattr__(self, "properties", declared)
+        props = self.known_properties
         if (
             hermitian in props or isinstance(self.value, Identity)
         ) and self.signature.outputs != self.signature.inputs:
@@ -89,7 +83,20 @@ class TensorNode(Structured):
             raise ValueError("unitary needs equally sized spaces")
         if isometry in props and self.signature.outputs.size < self.signature.inputs.size:
             raise ValueError("an isometry needs at least as many rows as columns")
-        object.__setattr__(self, "properties", props)
+
+    @cached_property
+    def known_properties(self):
+        """Properties available during incidence canonicalization."""
+        props = set(self.properties)
+        if isinstance(self.value, Operator):
+            props.update(self.value.properties)
+        if isinstance(self.value, Orthonormal):
+            m, n = self.value.shape
+            if m >= n:
+                props.add(isometry)
+            if m == n:
+                props.add(unitary)
+        return implied(props)
 
     @property
     def output_ports(self):
@@ -111,7 +118,7 @@ class TensorNode(Structured):
             symbol,
             tuple(a.key for a in self.signature.axes),
             len(self.signature.outputs),
-            tuple(sorted(p.name for p in self.properties)),
+            tuple(sorted(p.name for p in self.known_properties)),
             self.conjugated,
         )
 
