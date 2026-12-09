@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import ClassVar
 
 import jax
 import jax.numpy as jnp
@@ -17,6 +16,11 @@ from structax import kernels
 from structax.backends import canonical_dtype, register_kinds, use_backend
 from structax.ir import guard, require
 from structax.operators import Array, Inverse, Leaf, Sum, Zero, same
+from structax.operators.capabilities import (
+    is_directly_solvable,
+    is_scalar_triangular,
+    stored_frobenius_parts,
+)
 from structax.queries import Apply
 from structax.rules import default_rules, protocols, reduction, shapes
 
@@ -429,7 +433,6 @@ class CustomDiagonal(Leaf):
     """An extension supplies its structure and solve without a core type list."""
 
     values: Array
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -442,6 +445,26 @@ class CustomDiagonal(Leaf):
     def matvec(self, vector):
         values = self.oriented(self.values)
         return (values if vector.ndim == 1 else values[:, None]) * vector
+
+
+@is_directly_solvable.register
+def _custom_diagonal_solve(op: CustomDiagonal) -> bool:
+    return True
+
+
+@stored_frobenius_parts.register
+def _custom_diagonal_parts(op: CustomDiagonal):
+    return (op.values,) if op.orientation == "plain" else None
+
+
+def test_optional_stored_frobenius_parts_respect_formation_limits():
+    register_kinds()
+    with use_backend("numpy"):
+        custom = CustomDiagonal(np.array([3.0, 4.0]))
+        np.testing.assert_allclose(compute(stx.norm(custom)).value, 5.0)
+        with pytest.raises(stx.PlanningError):
+            compute(stx.norm(custom.H))
+        np.testing.assert_allclose(compute(stx.norm(custom.H), form=4).value, 5.0)
 
 
 @reduction(
@@ -494,8 +517,8 @@ def test_custom_leaf_capability_supports_composite_solve():
 def test_capabilities_respect_static_structure(factory, solvable, triangular):
     with use_backend("numpy"):
         operator = factory()
-        assert operator.is_directly_solvable() is solvable
-        assert operator.is_scalar_triangular() is triangular
+        assert is_directly_solvable(operator) is solvable
+        assert is_scalar_triangular(operator) is triangular
         assert (shapes.solvable.parts(operator) is not None) is solvable
 
 

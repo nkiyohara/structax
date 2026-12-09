@@ -577,14 +577,18 @@ class JAX(Backend):
         check(status)
 
     def register(self, kind, data, static):
+        from ..fields import PyTreeLayoutCache, get_pytree_cache, set_pytree_cache
+
         if kind in _registered:
             return
 
         def flatten(node):
-            literals = getattr(node, "_jax_literals", None)
+            layout = get_pytree_cache(node, "jax")
 
             def encode(name, path, value):
-                static_leaf = is_structure(value) and (literals is None or (name, path) in literals)
+                static_leaf = is_structure(value) and (
+                    layout is None or (name, path) in layout.literal_indices
+                )
                 return _Literal(value) if static_leaf else value
 
             children = tuple(
@@ -597,13 +601,14 @@ class JAX(Backend):
             metadata = tuple(_Literal(getattr(node, name)) for name in static)
             if getattr(kind, "_preserve_sharing", False):
                 values = tuple(value for _, value in children)
-                tree = getattr(node, "_jax_tree", None)
-                if tree is None:
+                if layout is None:
                     leaves, tree = jax.tree.flatten(values, is_leaf=lambda value: value is None)
+                    indices = None
                 else:
                     # A dynamic slot can now contain a PyTree itself (including None).
+                    tree = layout.tree_spec
                     leaves = tree.flatten_up_to(values)
-                indices = getattr(node, "_sharing", None) if literals is not None else None
+                    indices = layout.sharing_indices
                 leaves, indices = shared_leaves(leaves, indices)
                 children = tuple(
                     (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
@@ -615,12 +620,11 @@ class JAX(Backend):
             # Transforms can put arbitrary placeholders in array fields. Keep only the
             # original literals static and leave constructors to callers building operators.
             node = object.__new__(kind)
+            tree = indices = None
             if getattr(kind, "_preserve_sharing", False):
                 metadata, tree, indices = metadata
                 leaves = tuple(children)
                 children = tree.unflatten([leaves[i] for i in indices])
-                object.__setattr__(node, "_jax_tree", tree)
-                object.__setattr__(node, "_sharing", indices)
             literals = set()
 
             def decode(name, path, value):
@@ -634,7 +638,7 @@ class JAX(Backend):
             for name, child in zip(data, children, strict=True):
                 value = _map_field(lambda path, v: decode(name, path, v), child)
                 object.__setattr__(node, name, value)
-            object.__setattr__(node, "_jax_literals", frozenset(literals))
+            set_pytree_cache(node, "jax", PyTreeLayoutCache(tree, frozenset(literals), indices))
             return node
 
         jax.tree_util.register_pytree_with_keys(kind, flatten, unflatten)

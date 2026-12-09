@@ -14,6 +14,12 @@ from ...fields import static
 from ...ir import guard
 from ...kernels.scans import length
 from ...operators import Array, Banded, Leaf, Operator, Zero, banded, dense, identity, select
+from ...operators.capabilities import (
+    has_specialized_apply,
+    is_directly_solvable,
+    is_scalar_triangular,
+    slice_principal,
+)
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, invertible
 from ...queries import Query, apply, working_precision
@@ -34,7 +40,6 @@ class Semiseparable(Leaf):
     """A diagonal and two strict triangles stored in generator form."""
 
     serializable: ClassVar[bool] = True
-    supports_principal_slice: ClassVar[bool] = True
 
     diagonal: Array
     u: Array
@@ -77,33 +82,37 @@ class Semiseparable(Leaf):
     def matvec(self, x):
         return _apply(self, x)
 
-    def has_specialized_apply(self) -> bool:
-        return (
-            isinstance(self.transitions, DiagonalLowRank)
-            or _diagonal_steps(self.transitions)
-            or (self.upper_u is not None and _diagonal_steps(self.upper_transitions))
-        )
-
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
         lower = _side_bound(self._lower(), False, dtype)
         upper = lower if self.upper_u is None else _side_bound(self._upper_storage(), True, dtype)
         return length(_cast(self.diagonal, dtype)) + lower + upper
 
-    def slice_principal(self, start: int, stop: int, valid):
-        def sliced(x, lo=start, hi=stop):
-            return transition_map(lambda a: guard(a[lo:hi], valid), x)
 
-        return replace(
-            self,
-            diagonal=sliced(self.diagonal),
-            u=sliced(self.u),
-            v=sliced(self.v),
-            transitions=sliced(self.transitions, start, max(start, stop - 1)),
-            upper_u=sliced(self.upper_u),
-            upper_v=sliced(self.upper_v),
-            upper_transitions=sliced(self.upper_transitions, start, max(start, stop - 1)),
-        )
+@has_specialized_apply.register
+def _specialized_semiseparable_apply(op: Semiseparable) -> bool:
+    return (
+        isinstance(op.transitions, DiagonalLowRank)
+        or _diagonal_steps(op.transitions)
+        or (op.upper_u is not None and _diagonal_steps(op.upper_transitions))
+    )
+
+
+@slice_principal.register
+def _slice_semiseparable(op: Semiseparable, start: int, stop: int, valid):
+    def sliced(x, lo=start, hi=stop):
+        return transition_map(lambda a: guard(a[lo:hi], valid), x)
+
+    return replace(
+        op,
+        diagonal=sliced(op.diagonal),
+        u=sliced(op.u),
+        v=sliced(op.v),
+        transitions=sliced(op.transitions, start, max(start, stop - 1)),
+        upper_u=sliced(op.upper_u),
+        upper_v=sliced(op.upper_v),
+        upper_transitions=sliced(op.upper_transitions, start, max(start, stop - 1)),
+    )
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -123,11 +132,6 @@ class SemiseparableTriangular(Leaf):
     # A lower bidiagonal inverse is equivalently a rank-one recurrence. Retain
     # its source so inversion and a PyTree round trip preserve the exact factor.
     inverse_bands: Banded | None = None
-
-    directly_solvable: ClassVar[bool] = True
-
-    def is_scalar_triangular(self) -> bool:
-        return True
 
     def __post_init__(self):
         if not isinstance(self.lower, (bool, np.bool_)):
@@ -198,14 +202,21 @@ class SemiseparableTriangular(Leaf):
     def matvec(self, x):
         return _apply(self, x)
 
-    def has_specialized_apply(self) -> bool:
-        return isinstance(self.transitions, DiagonalLowRank) or _diagonal_steps(self.transitions)
-
     def norm_bound(self):
         dtype = working_dtype(self.dtype)
         return length(_cast(self.diagonal_entries(), dtype)) + _side_bound(
             self._stored(), not self.lower, dtype
         )
+
+
+@is_scalar_triangular.register
+def _scalar_semiseparable_triangle(op: SemiseparableTriangular) -> bool:
+    return True
+
+
+@has_specialized_apply.register
+def _specialized_triangular_apply(op: SemiseparableTriangular) -> bool:
+    return isinstance(op.transitions, DiagonalLowRank) or _diagonal_steps(op.transitions)
 
 
 @cumsum.register(Integral)
@@ -431,9 +442,6 @@ class BlockSemiseparable(Leaf):
     def dtype(self):
         return _dtype(self.transitions, self.b, self.c, self.d)
 
-    def is_directly_solvable(self):
-        return self.b.shape[2] == self.c.shape[1]
-
     def matvec(self, x):
         from .algorithms import block_action
 
@@ -464,6 +472,11 @@ class BlockSemiseparable(Leaf):
             return None
         growth = k.power(k.maximum(transition, 1), exponent=n - 1)
         return n * growth * bound(self.b) * bound(self.c) + direct
+
+
+@is_directly_solvable.register
+def _square_instantaneous_blocks(op: BlockSemiseparable) -> bool:
+    return op.b.shape[2] == op.c.shape[1]
 
 
 def block_causal_ssm(a, b, c, d=None) -> BlockSemiseparable:
@@ -508,7 +521,6 @@ class SemiseparableQR(Leaf):
     cosine: Array
     sine: Array
     stride: int = static()
-    directly_solvable: ClassVar[bool] = True
     serializable: ClassVar[bool] = True
 
     @property
@@ -524,6 +536,11 @@ class SemiseparableQR(Leaf):
 
     def norm_bound(self):
         return self.source.norm_bound()
+
+
+@is_directly_solvable.register
+def _semiseparable_solve(op: SemiseparableTriangular | SemiseparableQR) -> bool:
+    return True
 
 
 def recurrence_layout(a):

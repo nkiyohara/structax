@@ -46,6 +46,7 @@ from ..operators import (
     same,
     sine,
 )
+from ..operators.capabilities import inverse_diagonal_guards, is_scalar_triangular
 from ..properties import assume, hermitian, positive_definite, unitary
 from ..queries import (
     Apply,
@@ -785,7 +786,7 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     where=lambda q: (
         isinstance(q.operator, Inverse)
         and not q.offset
-        and q.operator.operand.is_scalar_triangular()
+        and is_scalar_triangular(q.operator.operand)
     ),
     proof="Structax.Closure.diagonal_inverse_triangular",
 )
@@ -796,7 +797,7 @@ def diagonal_inverse_triangular(query: Diag) -> Array:
     a = query.operator.operand
     values = ask(diagonal(a))
     result = _checked_reciprocal(a, values)
-    for valid in a.inverse_diagonal_guards(values, rtol=tolerance(1, values.dtype)):
+    for valid in inverse_diagonal_guards(a, values, rtol=tolerance(1, values.dtype)):
         result = guard(result, require(valid))
     return result
 

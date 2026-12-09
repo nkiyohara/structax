@@ -86,14 +86,34 @@ class Structured:
     answers. Every other value is a leaf."""
 
 
+@dataclass(frozen=True, slots=True)
+class PyTreeLayoutCache:
+    """The layout used to reconstruct one backend's logical PyTree slots.
+
+    Literal indices identify static values among dynamic fields. Sharing indices
+    map unpacked leaf positions to the distinct children supplied to unflatten.
+    """
+
+    tree_spec: Any
+    literal_indices: frozenset[Any]
+    sharing_indices: tuple[int, ...] | None
+
+
+def get_pytree_cache(node: Structured, backend: str) -> PyTreeLayoutCache | None:
+    """Read the layout recorded when this backend reconstructed the node."""
+    cache = node.__dict__.get("_pytree_cache")
+    return None if cache is None else cache.get(backend)
+
+
+def set_pytree_cache(node: Structured, backend: str, entry: PyTreeLayoutCache) -> None:
+    """Record a layout on the reconstructed instance."""
+    node.__dict__.setdefault("_pytree_cache", {})[backend] = entry
+
+
 def copy_structure(node):
     """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
     result = copy(node)
-    result.__dict__.pop("_jax_literals", None)
-    result.__dict__.pop("_jax_tree", None)
-    result.__dict__.pop("_torch_literals", None)
-    result.__dict__.pop("_torch_tree", None)
-    result.__dict__.pop("_sharing", None)
+    result.__dict__.pop("_pytree_cache", None)
     return result
 
 

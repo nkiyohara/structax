@@ -21,6 +21,7 @@ from ..operators import (
     product,
     same,
 )
+from ..operators.capabilities import slice_principal, supports_principal_slice
 from ..properties import (
     hermitian,
     positive_definite,
@@ -88,7 +89,7 @@ def _slice(a):
     return (
         _principal(a)
         and a.factors[0].interval is not None
-        and (isinstance(a.factors[1], (Banded, Toeplitz)) or a.factors[1].supports_principal_slice)
+        and (isinstance(a.factors[1], (Banded, Toeplitz)) or supports_principal_slice(a.factors[1]))
     )
 
 
@@ -122,7 +123,7 @@ def select_contiguous(a: Product) -> Operator:
             return diag(guard(k.zeros((size,), dtype=middle.dtype), valid))
         offsets, bands = zip(*pairs, strict=True)
         return replace(middle, offsets=offsets, bands=bands)
-    return middle.slice_principal(start, stop, valid)
+    return slice_principal(middle, start, stop, valid)
 
 
 @reduction(

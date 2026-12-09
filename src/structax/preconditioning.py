@@ -36,6 +36,7 @@ from .operators import (
     identity,
     inv,
 )
+from .operators.capabilities import slice_principal, supports_principal_slice
 from .properties import (
     assume,
     hermitian,
@@ -563,8 +564,8 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
         parts = []
         for start in range(0, n, block_size):
             stop = min(n, start + block_size)
-            if a.supports_principal_slice and _builder() is not None:
-                part = a.slice_principal(start, stop, kernels.constant(value=0, dtype="index"))
+            if supports_principal_slice(a) and _builder() is not None:
+                part = slice_principal(a, start, stop, kernels.constant(value=0, dtype="index"))
             else:
                 units = kernels.transpose(
                     kernels.one_hot(indices[start:stop], n=n, dtype=working_precision(a))

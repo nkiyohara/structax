@@ -8,6 +8,7 @@ from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import Structured, static
 from ...operators import Array, Leaf
+from ...operators.capabilities import is_directly_solvable
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian, implied
 
@@ -430,8 +431,6 @@ class HODLRFactor(Leaf):
 
     tree: tuple
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return (_root_size(self.tree),) * 2
@@ -537,8 +536,6 @@ class HSSULV(Leaf):
     phase: Array
     magnitude: Array
     inverse_tree: tuple = ()
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -650,7 +647,6 @@ class HSSRoot(Leaf):
     """A symmetric HSS elimination root in postorder noise coordinates."""
 
     serializable: ClassVar[bool] = True
-    directly_solvable: ClassVar[bool] = True
     node: _SymmetricNode
     root: Array
     phase: Array
@@ -674,6 +670,11 @@ class HSSRoot(Leaf):
             return local
 
         return bound(self.node) * k.maximum(1, _matrix_bound(self.root))
+
+
+@is_directly_solvable.register
+def _hierarchical_factor_solve(op: HODLRFactor | HSSULV | HSSRoot) -> bool:
+    return True
 
 
 register_kinds(_SymmetricNode)

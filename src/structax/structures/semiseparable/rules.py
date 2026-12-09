@@ -22,6 +22,7 @@ from ...operators import (
     inv,
     same,
 )
+from ...operators.capabilities import is_directly_solvable
 from ...properties import hermitian, positive_definite
 from ...queries import (
     Apply,
@@ -677,7 +678,7 @@ def apply_block_semiseparable(a: BlockSemiseparable, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: isinstance(a.operand, BlockSemiseparable) and a.operand.is_directly_solvable(),
+    where=lambda a: isinstance(a.operand, BlockSemiseparable) and is_directly_solvable(a.operand),
     proof="Structax.SemiseparableMIMO.inverse_recurrence",
 )
 def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
@@ -687,7 +688,7 @@ def solve_block_semiseparable(a: Inverse, vector: Array) -> Array:
 
 @reduction(
     SLogDet,
-    where=lambda a: a.is_directly_solvable(),
+    where=lambda a: is_directly_solvable(a),
     proof="Structax.SemiseparableMIMO.block_determinant",
 )
 def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
@@ -705,7 +706,7 @@ def slogdet_block_semiseparable(a: BlockSemiseparable) -> tuple[Array, Array]:
     where=lambda q: (
         q.offset == 0
         and isinstance(q.operator, BlockSemiseparable)
-        and q.operator.is_directly_solvable()
+        and is_directly_solvable(q.operator)
     ),
     proof="Structax.SemiseparableMIMO.block_diagonal",
 )
@@ -722,7 +723,7 @@ def diagonal_block_semiseparable(query: Diag) -> Array:
         q.offset == 0
         and isinstance(q.operator, Inverse)
         and isinstance(q.operator.operand, BlockSemiseparable)
-        and q.operator.operand.is_directly_solvable()
+        and is_directly_solvable(q.operator.operand)
     ),
     proof="Structax.SemiseparableMIMO.block_inverse_diagonal",
 )
@@ -776,7 +777,7 @@ rules += (solve_semiseparable_parallel,)
 @reduction(
     LogDet,
     when=(hermitian, positive_definite),
-    where=lambda a: a.is_directly_solvable(),
+    where=lambda a: is_directly_solvable(a),
     proof="Structax.SemiseparableMIMO.block_logdet",
 )
 def logdet_block_semiseparable(a: BlockSemiseparable) -> Array:

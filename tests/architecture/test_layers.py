@@ -356,6 +356,30 @@ def test_rules_do_not_import_structures():
     )
 
 
+def test_structure_capabilities_live_outside_operator():
+    from structax.operators import Operator
+
+    capability_names = {
+        "directly_solvable",
+        "is_directly_solvable",
+        "is_structured_block_bidiagonal",
+        "has_specialized_apply",
+        "is_scalar_triangular",
+        "inverse_diagonal_guards",
+        "supports_principal_slice",
+        "slice_principal",
+        "has_stored_frobenius_parts",
+        "stored_frobenius_parts",
+    }
+    assert capability_names.isdisjoint(vars(Operator))
+
+
+def test_fields_has_no_backend_specific_cache_keys():
+    path, _ = _structax_modules()["structax.fields"]
+    source = path.read_text(encoding="utf-8")
+    assert "_jax_" not in source and "_torch_" not in source
+
+
 def test_structures_form_an_acyclic_dag():
     """D4(b): Structure families under `structax.structures.*` must form an acyclic DAG."""
     modules, edges, _ = _runtime_graph_and_private_imports()

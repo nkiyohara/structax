@@ -25,6 +25,7 @@ from ..operators import (
     Triangular,
     selected_kronecker_positions,
 )
+from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import weight_value
 from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
@@ -72,7 +73,7 @@ def original_action(a: Operator, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: not a.has_specialized_apply(),
+    where=lambda a: not has_specialized_apply(a),
     proof="Structax.Closure.apply_leaf",
 )
 def apply_leaf(a: Leaf, vector: Array) -> Array:

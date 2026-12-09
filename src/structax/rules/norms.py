@@ -26,9 +26,11 @@ from ..operators import (
     Triangular,
     Zero,
 )
+from ..operators.capabilities import stored_frobenius_parts
 from ..operators.helpers import weight_value
 from ..queries import (
     Norm,
+    matrix,
     norm,
     svdvals,
     trace,
@@ -59,9 +61,16 @@ def _lengths(values):
 _STORED_NORM_TYPES = (Dense, Diagonal, Triangular, Banded, Toeplitz, Circulant)
 
 
+def _stored_norm_candidate(a):
+    # Computing the parts can run kernels (e.g. to coalesce sparse entries).
+    # Only the rule body reads entries.
+    dispatch = stored_frobenius_parts.dispatch
+    return isinstance(a, _STORED_NORM_TYPES) or dispatch(type(a)) is not dispatch(object)
+
+
 @reduction(
     Norm,
-    where=lambda a: isinstance(a, _STORED_NORM_TYPES) or a.has_stored_frobenius_parts,
+    where=_stored_norm_candidate,
     proof=PROOF + "frobenius_entries",
 )
 def norm_stored(a: Operator, ord: str | int) -> Any:
@@ -76,11 +85,15 @@ def norm_stored(a: Operator, ord: str | int) -> Any:
         return _length(a.entries())
     if isinstance(a, Banded):
         return _lengths(tuple(_length(band) for band in a.bands))
-    if a.has_stored_frobenius_parts:
-        parts = a.stored_frobenius_parts()
+    if (parts := stored_frobenius_parts(a)) is not None:
+        if not parts:
+            return k.constant(value=0, dtype=Norm(operator=a).result(frozenset())[1])
         return _length(parts[0]) if len(parts) == 1 else _lengths(tuple(_length(p) for p in parts))
     if isinstance(a, Circulant):
         return _length(a.column) * int(a.shape[0]) ** 0.5
+    if not isinstance(a, Toeplitz):
+        # A registered provider can decline a particular instance.
+        return _length(ask(matrix(a)))
     n = int(a.n)
     upper = k.conj(a.column) if a.row is None else a.row
     dtype = Norm(operator=a).result(frozenset())[1]
@@ -151,10 +164,10 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
     Norm,
     forms=lambda a: (shapes.Request(a, shapes.dense),),
     where=lambda a: (
-        not isinstance(
+        not _stored_norm_candidate(a)
+        and not isinstance(
             a,
             (
-                *_STORED_NORM_TYPES,
                 Permutation,
                 Selection,
                 Identity,
@@ -165,7 +178,6 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
                 Kronecker,
             ),
         )
-        and not a.has_stored_frobenius_parts
         and not (isinstance(a, Sum) and len(a.terms) == 1)
     ),
     proof=PROOF + "frobenius_entries",

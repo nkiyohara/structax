@@ -18,6 +18,7 @@ from ..kernels.array import check, guard
 from ..properties import Property, unitary
 from ..result import Status
 from .base import Leaf, Operator
+from .capabilities import inverse_diagonal_guards, is_directly_solvable, is_scalar_triangular
 from .helpers import (
     Array,
     DType,
@@ -69,8 +70,6 @@ class Diagonal(Leaf):
 
     values: Array
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return (self.values.shape[0], self.values.shape[0])
@@ -108,8 +107,6 @@ class Identity(Leaf):
     n: int = static()
     scalar_type: DType = static(default=None)
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return (self.n, self.n)
@@ -139,20 +136,6 @@ class Triangular(Leaf):
     matrix: Array
     lower: bool = static(default=True)
     unit: bool = static(default=False)
-
-    directly_solvable: ClassVar[bool] = True
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        if self.unit or not int(self.shape[0]):
-            return ()
-        stored = kernels.tril(self.matrix) if self.lower else kernels.triu(self.matrix)
-        scale = kernels.max(
-            kernels.abs(stored), axis=0 if self.orientation in ("adjoint", "transpose") else 1
-        )
-        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
-
-    def is_scalar_triangular(self) -> bool:
-        return True
 
     @property
     def shape(self):
@@ -184,6 +167,22 @@ class Triangular(Leaf):
         return result + x if self.unit else result
 
 
+@inverse_diagonal_guards.register
+def _triangular_inverse_diagonal_guards(op: Triangular, values, *, rtol):
+    if op.unit or not int(op.shape[0]):
+        return ()
+    stored = kernels.tril(op.matrix) if op.lower else kernels.triu(op.matrix)
+    scale = kernels.max(
+        kernels.abs(stored), axis=0 if op.orientation in ("adjoint", "transpose") else 1
+    )
+    return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
+
+
+@is_scalar_triangular.register
+def _scalar_triangle(op: Triangular) -> bool:
+    return True
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Orthonormal(Leaf):
     """A matrix with orthonormal columns: unitary when square, an isometry when tall."""
@@ -191,9 +190,6 @@ class Orthonormal(Leaf):
     serializable: ClassVar[bool] = True
 
     matrix: Array
-
-    def is_directly_solvable(self) -> bool:
-        return self.shape[0] == self.shape[1]
 
     @property
     def shape(self):
@@ -210,6 +206,11 @@ class Orthonormal(Leaf):
         return kernels.matmul(self.oriented(self.matrix), x)
 
 
+@is_directly_solvable.register
+def _square_orthonormal(op: Orthonormal) -> bool:
+    return op.shape[0] == op.shape[1]
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Permutation(Leaf):
     """`x ↦ x[indices]`. The indices are an array, since a pivoted factorization
@@ -219,8 +220,6 @@ class Permutation(Leaf):
 
     indices: Array = field(metadata={"coordinate": lambda op: op.indices.shape[0]})
     scalar_type: DType = static(default=None, kw_only=True)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -556,18 +555,6 @@ class Banded(Leaf):
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
 
-    def is_directly_solvable(self) -> bool:
-        return self.is_scalar_triangular()
-
-    def is_scalar_triangular(self) -> bool:
-        return min(self.offsets) >= 0 or max(self.offsets) <= 0
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        if not int(self.shape[0]):
-            return ()
-        scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in self.bands))
-        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
-
     @property
     def shape(self):
         n = self.bands[0].shape[0] + abs(self.offsets[0])
@@ -610,6 +597,22 @@ class Banded(Leaf):
         return reduce(add, pieces)
 
 
+is_directly_solvable.register(Banded, is_scalar_triangular)
+
+
+@is_scalar_triangular.register
+def _one_sided_bands(op: Banded) -> bool:
+    return min(op.offsets) >= 0 or max(op.offsets) <= 0
+
+
+@inverse_diagonal_guards.register
+def _banded_inverse_diagonal_guards(op: Banded, values, *, rtol):
+    if not int(op.shape[0]):
+        return ()
+    scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in op.bands))
+    return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class ToeplitzLevinson(Leaf):
     """A Hermitian positive definite Toeplitz matrix held as its Levinson–Durbin
@@ -622,8 +625,6 @@ class ToeplitzLevinson(Leaf):
     bounded = False
     last: Array
     variances: Array
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -650,8 +651,6 @@ class BandedLU(Leaf):
     lower: int = static()
     upper: int = static()
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return (self.factors.shape[1],) * 2
@@ -669,8 +668,6 @@ class Fourier(Leaf):
 
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -709,8 +706,6 @@ class Sine(Leaf):
     n: int = static()
     scalar_type: DType = static(default=None, kw_only=True)
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return self.n, self.n
@@ -727,6 +722,20 @@ class Sine(Leaf):
 
     def _transform(self, adjoint):
         return self
+
+
+@is_directly_solvable.register
+def _direct_leaf_solve(
+    op: Diagonal
+    | Identity
+    | Triangular
+    | Permutation
+    | ToeplitzLevinson
+    | BandedLU
+    | Fourier
+    | Sine,
+) -> bool:
+    return True
 
 
 @dataclass(frozen=True, repr=False, eq=False)

@@ -33,6 +33,7 @@ from ...operators import (
     Toeplitz,
     bounded,
 )
+from ...operators.capabilities import is_directly_solvable, is_scalar_triangular
 from ...operators.expressions import column_norm_product
 from ...operators.helpers import (
     array_input,
@@ -64,12 +65,6 @@ class LTIStateSpace(Operator):
     truncated: bool = static(default=False)
     orientation: Orientation = static(default="plain")
     bound_fields = ()
-
-    def is_directly_solvable(self) -> bool:
-        return not self.truncated
-
-    def is_scalar_triangular(self) -> bool:
-        return not self.truncated
 
     def __post_init__(self):
         if not isinstance(self.transition, Operator):
@@ -156,6 +151,12 @@ class LTIStateSpace(Operator):
             if power:
                 base = unit * unit
         return column_norm_product(factors, exponent=exponent) + k.abs(_feedthrough(self, dtype))
+
+
+@is_directly_solvable.register
+@is_scalar_triangular.register
+def _full_causal_recurrence(op: LTIStateSpace) -> bool:
+    return not op.truncated
 
 
 def lti_ssm(transition: Operator, b, c=None, *, length: int, d=None, c_tilde=None) -> Operator:

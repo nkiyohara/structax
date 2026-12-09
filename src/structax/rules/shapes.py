@@ -70,6 +70,7 @@ from ..operators import (
 from ..operators import (
     sqrt as operator_sqrt,
 )
+from ..operators.capabilities import is_directly_solvable, is_structured_block_bidiagonal
 from ..properties import (
     Property,
     assume,
@@ -122,13 +123,13 @@ class Request:
 
 
 def structured_block_bidiagonal(a):
-    return a.is_structured_block_bidiagonal()
+    return is_structured_block_bidiagonal(a)
 
 
 def _solvable(a: Operator) -> tuple[Operator, ...] | None:
     if _square(a) and unitary in implied(a.properties):
         return (a,)
-    if a.is_directly_solvable():
+    if is_directly_solvable(a):
         return (a,)
     if isinstance(a, MappedDirectSum) and _solvable(a.bind_block()):
         return (a,)

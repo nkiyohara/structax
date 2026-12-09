@@ -13,6 +13,12 @@ from ...errors import Unsupported
 from ...fields import static
 from ...kernels.declare import inexact
 from ...operators import Array, Leaf, sparse
+from ...operators.capabilities import (
+    inverse_diagonal_guards,
+    is_directly_solvable,
+    is_scalar_triangular,
+    stored_frobenius_parts,
+)
 from ...operators.helpers import array_input, static_size
 from ...properties import Property, assume
 from ...queries import (
@@ -103,7 +109,6 @@ class StaticSparse(Leaf):
     """A COO matrix with static, sorted, unique coordinates and dynamic values."""
 
     serializable: ClassVar[bool] = True
-    has_stored_frobenius_parts: ClassVar[bool] = True
 
     values: Array
     rows: tuple[int, ...] = static()
@@ -116,9 +121,6 @@ class StaticSparse(Leaf):
     @property
     def shape(self):
         return self._size(self.size)
-
-    def stored_frobenius_parts(self):
-        return (stored_values(self, dtype=working_precision(self)),)
 
     @property
     def dtype(self):
@@ -155,6 +157,11 @@ class StaticSparse(Leaf):
         return sparse(
             values, _indices(rows, values), _indices(cols, values), self.shape, *self.properties
         )
+
+
+@stored_frobenius_parts.register
+def _coalesced_frobenius_parts(op: StaticSparse):
+    return (stored_values(op, dtype=working_precision(op)),)
 
 
 def static_sparse(
@@ -207,20 +214,6 @@ class SparseTriangular(Leaf):
     lower: bool = static(default=True)
     unit: bool = static(default=False)
 
-    directly_solvable: ClassVar[bool] = True
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        entries = stored_values(self)
-        guards = (k.all(k.isfinite(entries)),)
-        if self.unit:
-            return guards
-        rows, _ = _pattern(self)
-        pivots = k.gather(values, _indices(rows, entries))
-        return (*guards, k.all(k.abs(pivots) > rtol * k.abs(entries)))
-
-    def is_scalar_triangular(self) -> bool:
-        return True
-
     @property
     def shape(self):
         return self.size
@@ -235,6 +228,23 @@ class SparseTriangular(Leaf):
     def matvec(self, x):
         value = _matvec(self, x)
         return k.add(value, x) if self.unit else value
+
+
+@inverse_diagonal_guards.register
+def _sparse_triangular_inverse_diagonal_guards(op: SparseTriangular, values, *, rtol):
+    entries = stored_values(op)
+    guards = (k.all(k.isfinite(entries)),)
+    if op.unit:
+        return guards
+    rows, _ = _pattern(op)
+    pivots = k.gather(values, _indices(rows, entries))
+    return (*guards, k.all(k.abs(pivots) > rtol * k.abs(entries)))
+
+
+@is_scalar_triangular.register
+@is_directly_solvable.register
+def _has_scalar_triangular_solve(op: SparseTriangular) -> bool:
+    return True
 
 
 @reduction(Diag, proof="Structax.Sparse.diagonal")

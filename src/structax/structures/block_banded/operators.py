@@ -25,6 +25,12 @@ from ...operators import (
     identity,
     select,
 )
+from ...operators.capabilities import (
+    is_directly_solvable,
+    is_structured_block_bidiagonal,
+    slice_principal,
+    stored_frobenius_parts,
+)
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian
 from ...queries import Query, working_precision
@@ -80,8 +86,6 @@ class BlockBanded(Leaf):
     """Block diagonals, with positive offsets above the main block diagonal."""
 
     serializable: ClassVar[bool] = True
-    supports_principal_slice: ClassVar[bool] = True
-    has_stored_frobenius_parts: ClassVar[bool] = True
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
@@ -117,24 +121,28 @@ class BlockBanded(Leaf):
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         return _band_action(self._bands(), rows, columns, p, q, x, dtype)
 
-    def slice_principal(self, start: int, stop: int, valid):
-        p, q = map(int, self.bands[0].shape[1:])
-        if p != q or start % p or stop % p:
-            raise Unsupported("block-banded slices must align with square block boundaries")
-        lo, hi = start // p, stop // p
-        size = stop - start
-        pairs = [
-            (offset, guard(band[lo : hi - abs(offset)], valid))
-            for offset, band in zip(self.offsets, self.bands, strict=True)
-            if abs(offset) < hi - lo
-        ]
-        if not pairs:
-            return diag(guard(k.zeros((size,), dtype=self.dtype), valid))
-        offsets, bands = zip(*pairs, strict=True)
-        return replace(self, bands=bands, offsets=offsets, blocks=(hi - lo, hi - lo))
 
-    def stored_frobenius_parts(self):
-        return self.bands
+@slice_principal.register
+def _slice_block_banded(op: BlockBanded, start: int, stop: int, valid):
+    p, q = map(int, op.bands[0].shape[1:])
+    if p != q or start % p or stop % p:
+        raise Unsupported("block-banded slices must align with square block boundaries")
+    lo, hi = start // p, stop // p
+    size = stop - start
+    pairs = [
+        (offset, guard(band[lo : hi - abs(offset)], valid))
+        for offset, band in zip(op.offsets, op.bands, strict=True)
+        if abs(offset) < hi - lo
+    ]
+    if not pairs:
+        return diag(guard(k.zeros((size,), dtype=op.dtype), valid))
+    offsets, bands = zip(*pairs, strict=True)
+    return replace(op, bands=bands, offsets=offsets, blocks=(hi - lo, hi - lo))
+
+
+@stored_frobenius_parts.register
+def _block_bands(op: BlockBanded):
+    return op.bands
 
 
 def block_banded(
@@ -211,11 +219,6 @@ class BlockBidiagonal(Leaf):
     diagonal: Array | tuple[Operator, ...] | MappedDirectSum
     off_diagonal: Array | tuple[Operator, ...] | MappedDirectSum
     lower: bool = static(default=True)
-
-    directly_solvable: ClassVar[bool] = True
-
-    def is_structured_block_bidiagonal(self) -> bool:
-        return self.structured
 
     def __post_init__(self):
         if isinstance(self.diagonal, (Sequence, MappedDirectSum, BlockDiagonal)):
@@ -343,6 +346,16 @@ class BlockBidiagonal(Leaf):
         items = ((0, diagonal), (-1 if lower else 1, off))
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         return _band_action(items, count, count, width, width, x, dtype)
+
+
+@is_structured_block_bidiagonal.register
+def _has_structured_blocks(op: BlockBidiagonal) -> bool:
+    return op.structured
+
+
+@is_directly_solvable.register
+def _block_bidiagonal_solve(op: BlockBidiagonal) -> bool:
+    return True
 
 
 def block_bidiagonal(diagonal, off_diagonal, *properties: Property, lower: bool = True) -> Operator:

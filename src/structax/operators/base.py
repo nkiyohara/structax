@@ -70,8 +70,6 @@ class Operator(Structured):
 
     serializable: ClassVar[bool] = True
 
-    directly_solvable: ClassVar[bool] = False
-
     @property
     def _stored_statuses(self):
         return ()
@@ -79,43 +77,6 @@ class Operator(Structured):
     def known_inverse(self):
         """An exact inverse already available in this representation, if any."""
         return None
-
-    def is_directly_solvable(self) -> bool:
-        """Whether this structure has a direct solve rule without factorization."""
-        return self.directly_solvable
-
-    def is_structured_block_bidiagonal(self) -> bool:
-        """Whether block bidiagonal rules should preserve the blocks' structure."""
-        return False
-
-    def has_specialized_apply(self) -> bool:
-        """Whether a dedicated structure-specific apply rule replaces `apply_leaf`."""
-        return self.is_structured_block_bidiagonal()
-
-    def is_scalar_triangular(self) -> bool:
-        """Whether scalar triangular identities apply to this operator."""
-        return False
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        """Additional Boolean checks for reciprocal triangular pivots.
-
-        The caller checks the pivots themselves. Implementations check stored
-        entries and pivot scales using the supplied one-entry relative tolerance.
-        Return an iterable of scalar predicates, computed only with kernels.
-        """
-        return ()
-
-    supports_principal_slice: ClassVar[bool] = False
-
-    def slice_principal(self, start: int, stop: int, valid) -> "Operator":
-        """Extract the contiguous principal submatrix `[start:stop, start:stop]`."""
-        raise Unsupported(f"{type(self).__name__} does not support contiguous principal slicing")
-
-    has_stored_frobenius_parts: ClassVar[bool] = False
-
-    def stored_frobenius_parts(self) -> tuple[Any, ...]:
-        """Disjoint stored entry arrays whose squared magnitudes sum to ‖A‖_F²."""
-        raise Unsupported(f"{type(self).__name__} does not expose stored Frobenius parts")
 
     bounded: ClassVar[bool] = True
     bound_fields: ClassVar[tuple[str, ...] | None] = None

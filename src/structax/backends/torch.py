@@ -933,27 +933,30 @@ class Torch(Backend):
         super().check_traced_status(status, fail)
 
     def register(self, kind, data, static):
+        from ..fields import PyTreeLayoutCache, get_pytree_cache, set_pytree_cache
+
         if kind in _registered:
             return
 
         def flatten(node):
             values = tuple(getattr(node, name) for name in data)
-            literals = getattr(node, "_torch_literals", None)
-            structure = getattr(node, "_torch_tree", None)
-            if structure is None:
+            layout = get_pytree_cache(node, "torch")
+            if layout is None:
                 leaves, structure = tree_flatten(values)
             else:
+                structure = layout.tree_spec
                 leaves = structure.flatten_up_to(values)
             fixed, dynamic = [], []
             for i, value in enumerate(leaves):
-                if is_structure(value) and (literals is None or i in literals):
+                if is_structure(value) and (layout is None or i in layout.literal_indices):
                     fixed.append((i, value))
                 else:
                     dynamic.append(value)
             indices = None
             if getattr(kind, "_preserve_sharing", False):
-                indices = getattr(node, "_sharing", None) if literals is not None else None
-                dynamic, indices = shared_leaves(dynamic, indices)
+                dynamic, indices = shared_leaves(
+                    dynamic, layout.sharing_indices if layout is not None else None
+                )
             return dynamic, (
                 tuple(getattr(node, name) for name in static),
                 structure,
@@ -973,10 +976,8 @@ class Torch(Backend):
             node = object.__new__(kind)
             for name, value in zip((*static, *data), (*constants, *nested), strict=True):
                 object.__setattr__(node, name, value)
-            object.__setattr__(node, "_torch_tree", structure)
-            object.__setattr__(node, "_torch_literals", frozenset(i for i, _ in fixed))
-            if indices is not None:
-                object.__setattr__(node, "_sharing", indices)
+            layout = PyTreeLayoutCache(structure, frozenset(i for i, _ in fixed), indices)
+            set_pytree_cache(node, "torch", layout)
             return node
 
         register_pytree_node(kind, flatten, unflatten)

@@ -15,6 +15,7 @@ from ...operators import (
     Leaf,
     Operator,
 )
+from ...operators.capabilities import is_directly_solvable
 from ...operators.expressions import column_norm_product
 from ...operators.helpers import array_input
 from ...properties import Property, assume
@@ -139,8 +140,6 @@ class GKOFactor(Leaf):
     right_pivots: Array
     pivots: Array
 
-    directly_solvable: ClassVar[bool] = True
-
     @property
     def shape(self):
         return self.source.shape
@@ -154,6 +153,11 @@ class GKOFactor(Leaf):
 
     def norm_bound(self):
         return self.source.norm_bound()
+
+
+@is_directly_solvable.register
+def _gko_factor_solve(op: GKOFactor) -> bool:
+    return True
 
 
 register_kinds()
