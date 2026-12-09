@@ -80,7 +80,7 @@ def test_apply_in_every_orientation(shapes, dtype):
         queries = stx.apply(a, rhs[:, 0]), stx.apply(a, rhs)
         plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
         assert not plan.forms
-        for query, result in zip(queries, plan(queries), strict=True):
+        for query, result in zip(queries, plan(queries, return_result=True), strict=True):
             expected = matrix @ query.vector
             assert result.ok
             assert_close(result.value, expected)
@@ -109,7 +109,10 @@ def test_rank_one_matches_kronecker_product():
     b = stx.kron(*(stx.dense(matrix) for matrix in matrices))
     rhs = rng.normal(size=(a.shape[1], 2))
     answers = stx.compute(
-        (stx.apply(a, rhs), stx.apply(b, rhs)), rules=RULES, limits=stx.Limits(form=0)
+        (stx.apply(a, rhs), stx.apply(b, rhs)),
+        rules=RULES,
+        limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert all(answer.ok for answer in answers)
     assert_close(answers[0].value, answers[1].value)
@@ -134,7 +137,7 @@ def test_trace_and_diagonal_in_every_orientation(dtype):
             plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
             assert not plan.forms and plan.exact
             assert rule in {r.name for r in plan.rules_used}
-            answer = plan(query)
+            answer = plan(query, return_result=True)
             assert answer.ok
             assert_close(answer.value, expected)
 
@@ -149,7 +152,7 @@ def test_diagonal_fallback(modes, offset):
     a = tensor_train(cores)
     query = stx.diagonal(a, offset)
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     assert_close(answer.value, np.diag(dense_reference(cores), k=offset))
     chosen = {r.name for r in plan.rules_used}
@@ -169,7 +172,9 @@ def test_empty_physical_modes_and_rhs():
         stx.diagonal(b),
     )
     expected = (np.empty(0), np.zeros((2, 3)), np.empty((2, 0)), np.empty((0, 0)), 0, np.empty(0))
-    for answer, value in zip(stx.compute(queries, rules=RULES), expected, strict=True):
+    for answer, value in zip(
+        stx.compute(queries, rules=RULES, return_result=True), expected, strict=True
+    ):
         assert answer.ok
         np.testing.assert_array_equal(answer.value, value)
     assert a.norm_bound() == 0
@@ -214,7 +219,7 @@ def test_large_train_stays_matrix_free():
         assert not plan.forms
         assert plan.program.work.memory < prod(a.shape)
         assert rule in {r.name for r in plan.rules_used}
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok
         assert_close(answer.value, value)
 
@@ -224,7 +229,9 @@ def test_direct_solve_checks_the_original_train():
     matrix = np.array([[3.0, 0.25], [0.25, 4.0]])
     a = tensor_train((np.eye(2)[None, :, :, None], matrix[None, :, :, None]))
     rhs = np.arange(1.0, 5.0)
-    answer = stx.compute(stx.solve(a, rhs), rules=RULES, limits=stx.Limits(form=16))
+    answer = stx.compute(
+        stx.solve(a, rhs), rules=RULES, limits=stx.Limits(form=16), return_result=True
+    )
     assert answer.ok
     assert answer.diagnostics.backward_error < 1e-14
     assert_close(answer.value, np.linalg.solve(np.kron(np.eye(2), matrix), rhs))
@@ -253,7 +260,7 @@ def test_exact_sum_and_product_and_rank_growth(d):
         assert tuple(core.shape[3] for core in operator.cores) == (rank,) * (d - 1) + (1,)
         rhs = random_array(rng, (operator.shape[1], 2), np.complex128)
         query = stx.apply(operator, rhs)
-        answer = stx.compute(query, rules=RULES, limits=stx.Limits(form=0))
+        answer = stx.compute(query, rules=RULES, limits=stx.Limits(form=0), return_result=True)
         assert answer.ok
         assert_close(answer.value, dense @ rhs)
 
@@ -283,7 +290,9 @@ def test_integral_and_mixed_core_dtypes():
         vector = np.arange(4, dtype=dtype)
         queries = stx.apply(a, vector), stx.diagonal(a), stx.trace(a)
         expected = (matrix @ vector, np.diag(matrix), np.trace(matrix, dtype=dtype))
-        for answer, value in zip(stx.compute(queries, rules=RULES), expected, strict=True):
+        for answer, value in zip(
+            stx.compute(queries, rules=RULES, return_result=True), expected, strict=True
+        ):
             assert answer.ok
             assert_close(answer.value, value)
 
@@ -302,7 +311,10 @@ def test_jax_grad_jvp_and_transpose_consistency():
         a = tensor_train(cores)
         queries = stx.apply(a.H, rhs), stx.diagonal(a.conj()), stx.trace(a.T)
         return tuple(
-            answer.value for answer in stx.compute(queries, rules=RULES, limits=stx.Limits(form=0))
+            answer.value
+            for answer in stx.compute(
+                queries, rules=RULES, limits=stx.Limits(form=0), return_result=True
+            )
         )
 
     def expected(cores, rhs):
@@ -345,7 +357,7 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
 
     @jax.jit
     def action(operator, rhs):
-        return jax.vmap(lambda b: stx.compute(stx.apply(operator, b), rules=RULES).value)(rhs)
+        return jax.vmap(lambda b: stx.compute(stx.apply(operator, b), rules=RULES))(rhs)
 
     assert_close(action(a, rhs), rhs @ dense_reference(cores).T)
 
@@ -363,7 +375,7 @@ def test_torch_execution_and_autograd():
     a = tensor_train(cores)
     dense = torch.einsum("aijb,bklc->ikjl", *cores).reshape(6, 6)
     queries = stx.apply(a.H, rhs), stx.trace(a), stx.diagonal(a.conj())
-    answers = stx.compute(queries, rules=RULES, limits=stx.Limits(form=0))
+    answers = stx.compute(queries, rules=RULES, limits=stx.Limits(form=0), return_result=True)
     expected = dense.mH @ rhs, torch.trace(dense), dense.conj().diagonal()
     for answer, value in zip(answers, expected, strict=True):
         assert answer.ok
@@ -436,12 +448,12 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
 
     rows, cols = [0, 3, 7, 15], [1, 4, 9]
     x = jnp.asarray(rng.standard_normal(3))
-    sub = stx.compute(a[rows, cols] @ x, limits=stx.Limits(form=0))
+    sub = stx.compute(a[rows, cols] @ x, limits=stx.Limits(form=0), return_result=True)
     assert sub.ok
     np.testing.assert_allclose(sub.value, dense[np.ix_(rows, cols)] @ np.asarray(x), atol=1e-12)
 
     v = jnp.asarray(rng.standard_normal(16))
-    left = stx.compute(v @ a, limits=stx.Limits(form=0))
+    left = stx.compute(v @ a, limits=stx.Limits(form=0), return_result=True)
     assert left.ok
     np.testing.assert_allclose(left.value, np.asarray(v) @ dense, atol=1e-12)
 
@@ -450,6 +462,7 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
     s = stx.compute(
         stx.svdvals(a, k=3, method=stx.RandomizedSVD(oversampling=4), key=key),
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert s.ok
     expected_s = np.linalg.svd(dense, compute_uv=False)[:3]
@@ -459,6 +472,7 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
     sol = stx.compute(
         stx.solve(spd, v, method=stx.CG(rtol=1e-10, preconditioner=stx.Nystrom(6, key=key))),
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert sol.ok
     np.testing.assert_allclose(
@@ -473,7 +487,9 @@ def test_tensor_train_apply_and_trace():
     assert type(operator).__module__ == "structax.structures.tensor_train"
     matrix = np.kron(left, right)
     rhs = np.arange(4, dtype=np.float64)
-    answers = stx.compute((operator @ rhs, stx.trace(operator)), limits=stx.Limits(form=0))
+    answers = stx.compute(
+        (operator @ rhs, stx.trace(operator)), limits=stx.Limits(form=0), return_result=True
+    )
     assert all(answer.ok for answer in answers)
     np.testing.assert_allclose(answers[0].value, matrix @ rhs)
     np.testing.assert_allclose(answers[1].value, np.trace(matrix))

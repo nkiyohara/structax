@@ -182,7 +182,10 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
             else:
                 errors = None
                 if difference_unit == "standard_errors":
-                    errors = [a.diagnostics.standard_error for a in plan(built.queries)]
+                    errors = [
+                        a.diagnostics.standard_error
+                        for a in plan(built.queries, return_result=True)
+                    ]
                 difference = _difference(values, expected, errors)
         torch_run = None
         if torch and n <= 2000:
@@ -191,7 +194,7 @@ def measure(case: Case, n: int, *, repeat: int, seed: int = 0, dense_mib=512, to
             torch_run = _torch_time(built, repeat, values if deterministic else None)
         iterations = None
         if case.name in ("gauss_newton", "sparse_laplacian"):
-            (answer,) = plan(built.queries)
+            (answer,) = plan(built.queries, return_result=True)
             iterations = int(answer.diagnostics.iterations)
         return Row(
             case.name,

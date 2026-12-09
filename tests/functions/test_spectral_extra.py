@@ -37,7 +37,7 @@ def double_precision():
 
 
 def compute(query, *, limits=NO_FORM, rules=stx.rules.default_rules):
-    return stx.compute(query, rules=rules, limits=limits)
+    return stx.compute(query, rules=rules, limits=limits, return_result=True)
 
 
 def test_shifted_solves_share_actions_and_keep_independent_budgets():
@@ -58,7 +58,9 @@ def test_shifted_solves_share_actions_and_keep_independent_budgets():
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" in plan.explain()
     assert sum(step.op == "shifted_lanczos" for step in plan.program.body) == 1
-    solved, failed, quick = jax.jit(lambda a, b: plan(questions(a, b)))(entries, b)
+    solved, failed, quick = jax.jit(lambda a, b: plan(questions(a, b), return_result=True))(
+        entries, b
+    )
     np.testing.assert_allclose(solved.unwrap(), 1 / (entries + 0.5), rtol=1e-12)
     assert failed.status == stx.Status.NOT_CONVERGED and np.isnan(failed.value).all()
     assert quick.ok and quick.diagnostics.iterations < solved.diagnostics.iterations
@@ -73,7 +75,7 @@ def test_shifted_incompatible_method_uses_independent_solve():
     queries = shifted_solves(a, b, (0.5, 2.0), method=(cg, preconditioned))
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" not in plan.explain()
-    for result, shift in zip(plan(queries), (0.5, 2.0), strict=True):
+    for result, shift in zip(plan(queries, return_result=True), (0.5, 2.0), strict=True):
         np.testing.assert_allclose(result.unwrap(), 1 / (np.arange(1.0, 4.0) + shift))
 
 
@@ -188,7 +190,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
     assert sum(step.op == "matmul" for step in stream.inputs[0].body) == 1
     scaled = np.asarray(matrix) - 2 * np.eye(2)
     nodes, v = np.linalg.eigh(scaled)
-    for ans, row in zip(plan(queries), coefficients, strict=True):
+    for ans, row in zip(plan(queries, return_result=True), coefficients, strict=True):
         reference = v @ (np.polynomial.chebyshev.chebval(nodes, row) * (v.T @ b))
         np.testing.assert_allclose(ans.unwrap(), reference, atol=1e-13)
 
@@ -202,7 +204,7 @@ def test_chebyshev_family_shares_degree_and_differentiates():
         )
 
     def planned(a, b):
-        return jnp.sum(plan(family(a, b))[2].value)
+        return jnp.sum(plan(family(a, b))[2])
 
     np.testing.assert_allclose(
         jax.jit(jax.grad(planned))(matrix, b), jax.grad(exact)(matrix, b), atol=2e-13

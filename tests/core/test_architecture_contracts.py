@@ -20,7 +20,7 @@ def test_plan_inspection_snapshots_cannot_change_cached_execution():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.dense(np.array([[3.0, 1.0], [1.0, 2.0]])), np.ones(2))
         plan = stx.plan(query)
-        before = plan(query).value.copy()
+        before = plan(query).copy()
         with pytest.raises(TypeError):
             plan.forms[object()] = None
         with pytest.raises(TypeError):
@@ -38,7 +38,7 @@ def test_plan_inspection_snapshots_cannot_change_cached_execution():
             candidate.rule is None or candidate.rule in plan.rules_used
             for candidate in plan.choice.values()
         )
-        np.testing.assert_array_equal(plan(query).value, before)
+        np.testing.assert_array_equal(plan(query), before)
         assert plan.explain()
 
 
@@ -66,7 +66,7 @@ def test_explicit_factor_query_adapter_uses_the_selected_space():
         retained = stx.factor(stx.dense(a), serve=QueryFactory(least_squares, "codomain"))
         answer = stx.compute(stx.lstsq(retained, np.ones(3)))
     assert calls == [(3,)]
-    np.testing.assert_allclose(answer.value, np.linalg.lstsq(a, np.ones(3), rcond=None)[0])
+    np.testing.assert_allclose(answer, np.linalg.lstsq(a, np.ones(3), rcond=None)[0])
 
 
 def test_installed_fingerprint_does_not_reread_sources_or_rules(monkeypatch):

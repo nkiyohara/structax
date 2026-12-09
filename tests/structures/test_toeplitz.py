@@ -60,7 +60,7 @@ def backend(request):
 
 
 def compute(q, **kwargs):
-    return stx.compute(q, limits=LIMITS, rules=RULES, **kwargs)
+    return stx.compute(q, limits=LIMITS, rules=RULES, **kwargs, return_result=True)
 
 
 def array(x):
@@ -306,7 +306,10 @@ def test_jax_jit_grad_vmap():
     )
     q = stx.diagonal(stx.inv(stx.toeplitz(c, stx.positive_definite)))
     plan = stx.plan(q, rules=RULES, limits=LIMITS)
-    close(jax.jit(plan)(q), np.diag(np.linalg.inv(dense_toeplitz(np.asarray(c)))))
+    close(
+        jax.jit(lambda q: plan(q, return_result=True))(q),
+        np.diag(np.linalg.inv(dense_toeplitz(np.asarray(c)))),
+    )
 
 
 def test_torch_autograd():
@@ -378,7 +381,10 @@ def test_zero_endpoint_singular_and_nonfinite(backend):
     _, convert, key = backend
     a = stx.toeplitz(convert(np.array([0.0, 1.0])), row=convert(np.array([0.0, 1.0])))
     answer = stx.compute(
-        stx.diagonal(stx.inv(a)), rules=RULES.without("diagonal_by_columns"), limits=LIMITS
+        stx.diagonal(stx.inv(a)),
+        rules=RULES.without("diagonal_by_columns"),
+        limits=LIMITS,
+        return_result=True,
     )
     assert int(array(answer.status)) == int(stx.Status.UNRESOLVED)
     assert np.isnan(array(answer.value)).all()
@@ -407,7 +413,12 @@ def test_planned_gradients_and_dense_fallback():
         r = c * 0.3
         a = block_toeplitz(c, row=r)
         dense = dense_grid(np.concatenate((r[:0:-1], c)), (2,), False)
-        result = stx.compute(stx.solve(a, np.arange(4.0)), rules=RULES, limits=stx.Limits(form=16))
+        result = stx.compute(
+            stx.solve(a, np.arange(4.0)),
+            rules=RULES,
+            limits=stx.Limits(form=16),
+            return_result=True,
+        )
         close(result, np.linalg.solve(dense, np.arange(4.0)))
 
 
@@ -427,7 +438,7 @@ def test_explicit_embedding_jit():
         method=CirculantEmbedding(),
     )
     plan = stx.plan(q, rules=RULES, limits=LIMITS)
-    close(jax.jit(plan)(q), array(plan(q).value))
+    close(jax.jit(lambda q: plan(q, return_result=True))(q), array(plan(q)))
 
 
 @pytest.mark.parametrize(*representative_cases(("complex_entries", [False, True])))

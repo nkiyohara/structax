@@ -52,12 +52,12 @@ def test_numpy_dispatch_is_explicit():
         operator = stx.diag(values)
         plan = stx.plan(stx.solve(operator, values))
         assert plan.backend is backend
-        result = plan(stx.solve(operator, values))
+        result = plan(stx.solve(operator, values), return_result=True)
         assert result.ok
         assert isinstance(result.value, np.ndarray) and result.value.dtype == values.dtype
     assert backend_of(values).name == "jax"
     assert by_name("numpy") not in providing("matmul")
-    assert isinstance(stx.compute(stx.apply(stx.diag(values), values)).value, jax.Array)
+    assert isinstance(stx.compute(stx.apply(stx.diag(values), values)), jax.Array)
 
 
 def test_numpy_runs_with_no_jax_or_torch_imports():
@@ -77,7 +77,7 @@ sys.meta_path.insert(0, WithoutJaxOrTorch())
 import numpy as np
 import structax as stx
 a = stx.dense(np.array([[3., 1.], [1., 2.]]), stx.positive_definite)
-result = stx.compute(stx.solve(a, np.array([1., 2.])))
+result = stx.compute(stx.solve(a, np.array([1., 2.])), return_result=True)
 assert result.ok and isinstance(result.value, np.ndarray)
 np.testing.assert_allclose(result.value, [0, 1], atol=1e-15)
 """,
@@ -95,7 +95,7 @@ def test_numpy_explicit_ad_refusals(numpy_cpu):
         with pytest.raises(stx.Unsupported, match="eager-only.*no automatic differentiation"):
             operation(lambda x: x, vector, vector)
     with pytest.raises(stx.Unsupported, match="eager-only"):
-        jax.jit(lambda x: stx.compute(stx.apply(stx.diag(x), x)).value)(jnp.asarray(vector))
+        jax.jit(lambda x: stx.compute(stx.apply(stx.diag(x), x)))(jnp.asarray(vector))
     a = stx.linear(lambda x: x, (2, 2), vector.dtype)
     with pytest.raises(stx.Unsupported, match="explicit adjoint"):
         stx.compute(stx.apply(a.H, vector))
@@ -123,7 +123,7 @@ _CORE = (
 @pytest.mark.parametrize(("case", "form"), _CORE, ids=[case for case, _ in _CORE])
 def test_numpy_core_solves(numpy_cpu, dtype, case, form):
     query, matrix, rhs = _problem(numpy_cpu, dtype, case)
-    result = stx.compute(query, limits=stx.Limits(form=form))
+    result = stx.compute(query, limits=stx.Limits(form=form), return_result=True)
     assert result.ok
     assert result.value.dtype == np.dtype(dtype)
     _close(result.value, np.linalg.solve(matrix, rhs), dtype)
@@ -153,7 +153,7 @@ def _check_solve(query, result, matrix, rhs, dtype, *, host=np.asarray):
 def test_failed_solves_agree(cpu, dtype, entries, properties, status):
     matrix = stx.dense(cpu.array(entries, dtype), *properties)
     rhs = cpu.array([[1, 2], [3, -1]], dtype)
-    result = stx.compute(stx.solve(matrix, rhs))
+    result = stx.compute(stx.solve(matrix, rhs), return_result=True)
     assert np.all(cpu.host(result.status) == status)
     assert np.isnan(cpu.host(result.value)).all()
     assert cpu.host(result.value).dtype == np.dtype(dtype)
@@ -163,7 +163,7 @@ def test_iteration_budget_status_agrees(cpu):
     a = stx.diag(cpu.array([2, 4], "float64"), stx.positive_definite)
     rhs = cpu.array([1, 2], "float64")
     method = stx.CG(max_iterations=0, preconditioner=None)
-    result = stx.compute(stx.solve(a, rhs, method=method))
+    result = stx.compute(stx.solve(a, rhs, method=method), return_result=True)
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(cpu.host(result.value)).all()
 
@@ -173,7 +173,9 @@ def test_scipy_coo_converts_to_a_numpy_plan(numpy_cpu):
 
     coo = coo_array(([1.0, 2.0, 4.0], ([0, 0, 1], [0, 0, 1])), shape=(2, 2))
     operator = from_scipy(coo, stx.positive_definite, asarray=np.asarray, static_pattern=True)
-    result = stx.compute(stx.solve(operator, np.array([6.0, 8.0])), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.solve(operator, np.array([6.0, 8.0])), limits=stx.Limits(form=0), return_result=True
+    )
     assert result.ok and isinstance(result.value, np.ndarray)
     np.testing.assert_allclose(result.value, [2, 2])
 
@@ -345,7 +347,7 @@ def test_new_operator_matrix(cpu, dtype, build):
     plan = stx.plan(query, limits=stx.Limits(form=case.form))
     if build is _sylvester:
         assert "schur" in {ins.op for ins in plan.program.body}
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok, result
     value = cpu.host(result.value)
     expected_dtype = (
@@ -374,7 +376,9 @@ def test_eigenpair_residuals(cpu, dtype, method):
             "key": cpu.key(7),
         }
     )
-    result = stx.compute(stx.eigenpairs(a, **options), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.eigenpairs(a, **options), limits=stx.Limits(form=0), return_result=True
+    )
     assert result.ok, result
     observed, vectors = map(cpu.host, result.value)
     expected = values if method == "exact" else values[::-1][:2]
@@ -389,7 +393,7 @@ def test_singular_triplets_reconstruct(cpu, dtype):
     if np.iscomplexobj(matrix):
         matrix[0, 2] += 0.5j
     a = stx.dense(cpu.array(matrix, dtype))
-    result = stx.compute(stx.singular_triplets(a))
+    result = stx.compute(stx.singular_triplets(a), return_result=True)
     assert result.ok
     u, s, v = map(cpu.host, result.value)
     _close(s, np.linalg.svd(matrix, compute_uv=False), dtype)
@@ -413,18 +417,18 @@ def test_keyed_preconditioners(cpu, dtype, preconditioner):
     )
     query = stx.solve(a, rhs, method=method)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     _close(cpu.host(answer.value), np.linalg.solve(matrix, vector), dtype)
     _check_solve(query, answer, matrix, vector, dtype, host=cpu.host)
-    np.testing.assert_array_equal(cpu.host(answer.value), cpu.host(plan(query).value))
+    np.testing.assert_array_equal(cpu.host(answer.value), cpu.host(plan(query)))
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     matrix = np.array([[3, 0], [0, 5], [0, 0]], dtype=dtype)
     b = np.array([1, -2, 3], dtype=dtype)
-    answer = stx.compute(stx.lstsq(stx.dense(matrix), b, method=stx.LSMR()))
+    answer = stx.compute(stx.lstsq(stx.dense(matrix), b, method=stx.LSMR()), return_result=True)
     assert answer.ok
     _close(answer.value, np.linalg.lstsq(matrix, b, rcond=None)[0], dtype)
 
@@ -432,7 +436,9 @@ def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     a = stx.diag(d.astype(dtype), stx.positive_definite)
     key = numpy_cpu.key(11)
     for solve in (None, stx.CG(preconditioner=None)):
-        answer = stx.compute(stx.logdet(a, method=stx.SLQ(3, steps=len(d), solve=solve), key=key))
+        answer = stx.compute(
+            stx.logdet(a, method=stx.SLQ(3, steps=len(d), solve=solve), key=key), return_result=True
+        )
         assert answer.ok
         _close(answer.value, np.log(d).sum(), dtype)
 
@@ -451,7 +457,7 @@ def test_numpy_random_keys_are_pure(numpy_cpu, dtype):
 def test_numpy_reduced_precision(numpy_cpu):
     d = numpy_cpu.array([3, 5], "float16")
     rhs = numpy_cpu.array([1, -2], "float16")
-    result = stx.compute(stx.solve(stx.diag(d), rhs))
+    result = stx.compute(stx.solve(stx.diag(d), rhs), return_result=True)
     assert result.ok and result.value.dtype == np.float16
     _close(result.value, rhs.astype(float) / d.astype(float), "float16", eps_multiple=1)
     a = numpy_cpu.array([[4, 1], [1, 3]], "float16")
@@ -470,7 +476,7 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     jd, jb = jax_cpu.array(d, dtype), jax_cpu.array(b, dtype)
 
     def solve(d, b):
-        return stx.compute(stx.solve(stx.diag(d), b)).value
+        return stx.compute(stx.solve(stx.diag(d), b))
 
     jitted = jax.jit(solve)
     _close(jitted(jd, jb), np.divide(b, d), dtype)

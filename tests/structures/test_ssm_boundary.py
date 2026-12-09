@@ -69,12 +69,12 @@ def _response(kind, data, split=False):
     p = data[1].shape[-1] if "mimo" in kind else 1
     if split:
         first = stx.state_response(_build(kind, data, 0, 2), u[: 2 * p], initial_state=h)
-        y1, mid = stx.compute(first, limits=LIMITS).value
+        y1, mid = stx.compute(first, limits=LIMITS)
         second = stx.state_response(_build(kind, data, 2, n), u[2 * p :], initial_state=mid)
-        y2, end = stx.compute(second, limits=LIMITS).value
+        y2, end = stx.compute(second, limits=LIMITS)
         return stx.kernels.concatenate((y1, y2, end))
     query = stx.state_response(_build(kind, data, 0, n), u, initial_state=h)
-    y, end = stx.compute(query, limits=LIMITS).value
+    y, end = stx.compute(query, limits=LIMITS)
     return stx.kernels.concatenate((y, end))
 
 
@@ -130,9 +130,7 @@ def test_streaming_primal_and_reference(backend, kind):
         _close(_response(kind, arrays, True), full)
         zero = (*arrays[:5], arrays[5] * 0, *arrays[6:])
         y = _response(kind, zero)[: data[4].shape[0]]
-        _close(
-            y, stx.compute(stx.apply(_build(kind, arrays, 0, 5), arrays[4]), limits=LIMITS).value
-        )
+        _close(y, stx.compute(stx.apply(_build(kind, arrays, 0, 5), arrays[4]), limits=LIMITS))
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -224,7 +222,7 @@ def test_empty_and_singleton(kind, columns):
         if columns == 1:
             u, h = u[:, 0], h[:, 0]
         query = stx.state_response(op, u, initial_state=h)
-        y, terminal = stx.compute(query, limits=LIMITS).value
+        y, terminal = stx.compute(query, limits=LIMITS)
         assert y.shape == u.shape
         if not n:
             _close(terminal, h)
@@ -302,10 +300,13 @@ def test_zero_default_boundary_and_block_final_transition():
     with pytest.raises(ValueError, match="all T transitions"):
         stx.state_response(op, jnp.ones(3))
     _close(
-        stx.compute(stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS).unwrap(), [2, 5, 8.5]
+        stx.compute(
+            stx.apply(op, jnp.array([1.0, 2.0, 3.0])), limits=LIMITS, return_result=True
+        ).unwrap(),
+        [2, 5, 8.5],
     )
     scalar = stx.causal_ssm(None, b[:, :, 0], c[:, 0, :])
-    y, h = stx.compute(stx.state_response(scalar, jnp.ones(3)), limits=LIMITS).value
+    y, h = stx.compute(stx.state_response(scalar, jnp.ones(3)), limits=LIMITS)
     _close(y, [2, 4, 6])
     _close(h, [3, 3])
 
@@ -323,7 +324,9 @@ def test_explicit_channel_preserves_state_timing(stationary):
             block = stx.causal_ssm(a, b[:, :, None], c[:, None, :], d[:, None, None])
 
         def response(op):
-            return stx.compute(stx.state_response(op, u, initial_state=h), limits=LIMITS).unwrap()
+            return stx.compute(
+                stx.state_response(op, u, initial_state=h), limits=LIMITS, return_result=True
+            ).unwrap()
 
         for x, y in zip(response(scalar), response(block), strict=True):
             _close(x, y)
@@ -354,7 +357,9 @@ def test_stationary_actions_preserve_implicit_operators():
             h = a @ h + b @ u
             rows.append(c @ h + d @ u)
         query = stx.state_response(op, x, initial_state=np.ones(3))
-        y, terminal = stx.compute(query, limits=stx.Limits(form=0, column_loops=0)).unwrap()
+        y, terminal = stx.compute(
+            query, limits=stx.Limits(form=0, column_loops=0), return_result=True
+        ).unwrap()
         _close(y, np.concatenate(rows))
         _close(terminal, h)
 
@@ -371,5 +376,7 @@ def test_stationary_diagonal_feedthrough_solve():
         diag = np.diag([3.0, 2.0])
         matrix = np.block([[diag, np.zeros((2, 2))], [np.diag([0.3, -0.25]), diag]])
         rhs = np.arange(4.0)
-        result = stx.compute(stx.solve(a, rhs), limits=stx.Limits(form=0, column_loops=0))
+        result = stx.compute(
+            stx.solve(a, rhs), limits=stx.Limits(form=0, column_loops=0), return_result=True
+        )
         _close(result.unwrap(), np.linalg.solve(matrix, rhs))

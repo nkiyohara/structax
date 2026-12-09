@@ -48,20 +48,25 @@ def test_gaussian_density_moments_and_batches(form):
 
     reference = multivariate_normal(mean=mean, cov=covariance)
     positions = jnp.arange(30.0).reshape(2, 3, 5) / 11
-    np.testing.assert_allclose(distribution.mean().unwrap(), mean)
-    np.testing.assert_allclose(distribution.variance().unwrap(), np.diag(covariance))
+    np.testing.assert_allclose(distribution.mean(return_result=True).unwrap(), mean)
     np.testing.assert_allclose(
-        distribution.log_prob(positions[0, 0]).unwrap(), reference.logpdf(positions[0, 0])
+        distribution.variance(return_result=True).unwrap(), np.diag(covariance)
     )
     np.testing.assert_allclose(
-        distribution.log_prob(positions[0].T).unwrap(), reference.logpdf(positions[0])
+        distribution.log_prob(positions[0, 0], return_result=True).unwrap(),
+        reference.logpdf(positions[0, 0]),
     )
     np.testing.assert_allclose(
-        distribution.log_prob(positions[0]).unwrap(), reference.logpdf(positions[0])
+        distribution.log_prob(positions[0].T, return_result=True).unwrap(),
+        reference.logpdf(positions[0]),
+    )
+    np.testing.assert_allclose(
+        distribution.log_prob(positions[0], return_result=True).unwrap(),
+        reference.logpdf(positions[0]),
     )
 
     with stx.inspect() as inspection:
-        density = distribution.log_prob(positions)
+        density = distribution.log_prob(positions, return_result=True)
     np.testing.assert_allclose(density.unwrap(), reference.logpdf(positions))
     assert len(_factorizations(inspection)) == 1
     if form == "canonical":
@@ -91,12 +96,12 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
         saved.limits = stx.Limits()
     key = jax.random.key(23)
     with stx.inspect() as reused:
-        mean = saved.mean().unwrap()
-        variance = saved.variance().unwrap()
-        log_prob = saved.log_prob(linear).unwrap()
-        draw = saved.sample(key).unwrap()
-        draws = saved.sample(key, count=4).unwrap()
-        again = saved.sample(key, count=4).unwrap()
+        mean = saved.mean(return_result=True).unwrap()
+        variance = saved.variance(return_result=True).unwrap()
+        log_prob = saved.log_prob(linear, return_result=True).unwrap()
+        draw = saved.sample(key, return_result=True).unwrap()
+        draws = saved.sample(key, count=4, return_result=True).unwrap()
+        again = saved.sample(key, count=4, return_result=True).unwrap()
     assert _factorizations(reused) == []
     covariance = matrix if form == "covariance" else np.linalg.inv(matrix)
     np.testing.assert_allclose(variance, np.diag(covariance))
@@ -107,7 +112,7 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
     np.testing.assert_allclose(draw, mean + expected)
     np.testing.assert_array_equal(draws, again)
     assert draws.shape == (2, 4)
-    assert saved.sample(key, count=0).unwrap().shape == (2, 0)
+    assert saved.sample(key, count=0, return_result=True).unwrap().shape == (2, 0)
 
 
 def test_structured_factor_reuse_under_a_zero_form_limit():
@@ -123,10 +128,10 @@ def test_structured_factor_reuse_under_a_zero_form_limit():
     x = jnp.arange(6.0) / 4
     key = jax.random.key(5)
     with stx.inspect() as reused:
-        variance = saved.variance().unwrap()
-        value = saved.log_prob(x).unwrap()
-        draws = saved.sample(key, count=3).unwrap()
-        repeated = saved.sample(key, count=3).unwrap()
+        variance = saved.variance(return_result=True).unwrap()
+        value = saved.log_prob(x, return_result=True).unwrap()
+        draws = saved.sample(key, count=3, return_result=True).unwrap()
+        repeated = saved.sample(key, count=3, return_result=True).unwrap()
     scale = np.linalg.inv(np.kron(block.matrix, np.diag(diagonal.values)))
     np.testing.assert_allclose(variance, 5 / 3 * np.diag(scale))
     np.testing.assert_allclose(value, multivariate_t.logpdf(x, shape=scale, df=5.0))
@@ -140,12 +145,14 @@ def test_gaussian_uses_the_selected_numpy_backend():
         mean = np.array([0.5, -1.0])
         model = Gaussian.from_covariance(covariance, mean, limits=stx.Limits(form=0))
         x = np.ones(2)
-        answer = model.log_prob(x)
+        answer = model.log_prob(x, return_result=True)
         np.testing.assert_allclose(
             answer.unwrap(), multivariate_normal.logpdf(x, mean, np.diag([2.0, 3.0]))
         )
         assert isinstance(answer.value, (np.ndarray, np.generic))
-        assert isinstance(model.sample(np.array(45), count=3).unwrap(), np.ndarray)
+        assert isinstance(
+            model.sample(np.array(45), count=3, return_result=True).unwrap(), np.ndarray
+        )
 
 
 def test_gaussian_statuses_and_input_validation():
@@ -153,11 +160,11 @@ def test_gaussian_statuses_and_input_validation():
     distribution = Gaussian.from_covariance(bad, jnp.zeros(2))
     failed_factor = distribution.factor()
     for answer in (
-        distribution.log_prob(jnp.ones(2)),
-        failed_factor.mean(),
-        failed_factor.variance(),
-        failed_factor.log_prob(jnp.ones(2)),
-        failed_factor.sample(jax.random.key(1)),
+        distribution.log_prob(jnp.ones(2), return_result=True),
+        failed_factor.mean(return_result=True),
+        failed_factor.variance(return_result=True),
+        failed_factor.log_prob(jnp.ones(2), return_result=True),
+        failed_factor.sample(jax.random.key(1), return_result=True),
     ):
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
@@ -165,8 +172,10 @@ def test_gaussian_statuses_and_input_validation():
     d = jnp.array([1.0, 2.0, 4.0])
     precision = stx.diag(d, stx.positive_definite) + stx.low_rank(jnp.ones((3, 1)))
     distribution = Gaussian.from_precision(precision, limits=stx.Limits(form=0))
-    np.testing.assert_array_equal(distribution.mean().unwrap(), np.zeros(3))
-    fit = distribution.sample(jax.random.key(1), method=stx.CG(rtol=1e-12, max_iterations=1))
+    np.testing.assert_array_equal(distribution.mean(return_result=True).unwrap(), np.zeros(3))
+    fit = distribution.sample(
+        jax.random.key(1), method=stx.CG(rtol=1e-12, max_iterations=1), return_result=True
+    )
     assert fit.status == stx.Status.NOT_CONVERGED and np.isnan(fit.value).all()
 
     with pytest.raises(ValueError, match="at most one"):
@@ -203,12 +212,16 @@ def test_condition_matches_dense_gaussian_posterior_under_a_small_form_limit(for
     expected_mean = mean + gain @ (data - coefficients @ mean)
     expected_covariance = covariance - gain @ coefficients @ covariance
     posterior = prior.condition(H, data, noise=noise)
-    np.testing.assert_allclose(posterior.mean().unwrap(), expected_mean)
-    np.testing.assert_allclose(posterior.variance().unwrap(), np.diag(expected_covariance))
+    np.testing.assert_allclose(posterior.mean(return_result=True).unwrap(), expected_mean)
+    np.testing.assert_allclose(
+        posterior.variance(return_result=True).unwrap(), np.diag(expected_covariance)
+    )
     x = jnp.arange(5.0) / 4
     expected = multivariate_normal.logpdf(x, expected_mean, expected_covariance)
-    np.testing.assert_allclose(posterior.log_prob(x).unwrap(), expected)
-    observed_precision = stx.compute(stx.apply(posterior.operator, x), limits=limits).unwrap()
+    np.testing.assert_allclose(posterior.log_prob(x, return_result=True).unwrap(), expected)
+    observed_precision = stx.compute(
+        stx.apply(posterior.operator, x), limits=limits, return_result=True
+    ).unwrap()
     np.testing.assert_allclose(observed_precision, np.linalg.solve(expected_covariance, x))
 
 
@@ -223,7 +236,7 @@ def test_condition_checks_a_dynamic_scalar_noise_variance():
     @jax.jit
     def update(noise):
         posterior = prior.condition(H, jnp.ones(2), noise=noise)
-        return posterior.mean(), posterior.variance()
+        return posterior.mean(return_result=True), posterior.variance(return_result=True)
 
     mean, variance = update(jnp.array(2.0))
     np.testing.assert_allclose(mean.unwrap(), [1 / 3, 1 / 3])
@@ -255,10 +268,16 @@ def test_student_t_matches_dense_density_and_variance(form, shifted):
         student = build(df, K, limits=limits)
     reference = multivariate_t(loc=loc, shape=scale, df=df)
     x = jnp.arange(24.0).reshape(4, 6) / 11
-    np.testing.assert_allclose(student.log_prob(x).unwrap(), reference.logpdf(x))
-    np.testing.assert_allclose(student.mean().unwrap(), reference.loc)
-    np.testing.assert_allclose(student.variance().unwrap(), df / (df - 2) * np.diag(scale))
-    np.testing.assert_allclose(student.factor().log_prob(x).unwrap(), reference.logpdf(x))
+    np.testing.assert_allclose(
+        student.log_prob(x, return_result=True).unwrap(), reference.logpdf(x)
+    )
+    np.testing.assert_allclose(student.mean(return_result=True).unwrap(), reference.loc)
+    np.testing.assert_allclose(
+        student.variance(return_result=True).unwrap(), df / (df - 2) * np.diag(scale)
+    )
+    np.testing.assert_allclose(
+        student.factor().log_prob(x, return_result=True).unwrap(), reference.logpdf(x)
+    )
 
 
 def test_student_t_sample_uses_one_independent_chi_square_per_event():
@@ -270,13 +289,15 @@ def test_student_t_sample_uses_one_independent_chi_square_per_event():
     normal, mixing = jax.random.split(key)
     gaussian = Gaussian.from_covariance(K, jnp.zeros(2))
     for count in (None, 4, 0):
-        centered = gaussian.sample(normal, count=count).unwrap()
+        centered = gaussian.sample(normal, count=count, return_result=True).unwrap()
         chi_square = 2 * jax.random.gamma(mixing, df / 2, shape=centered.shape[1:])
         shift = loc if count is None else loc[:, None]
         expected = shift + centered / np.sqrt(chi_square / df)
-        value = student.sample(key, count=count).unwrap()
+        value = student.sample(key, count=count, return_result=True).unwrap()
         np.testing.assert_allclose(value, expected)
-        np.testing.assert_array_equal(student.sample(key, count=count).unwrap(), value)
+        np.testing.assert_array_equal(
+            student.sample(key, count=count, return_result=True).unwrap(), value
+        )
 
 
 def test_student_t_dynamic_degrees_of_freedom_and_undefined_moments():
@@ -289,7 +310,12 @@ def test_student_t_dynamic_degrees_of_freedom_and_undefined_moments():
     @jax.jit
     def evaluate(df):
         student = StudentT.from_scale(df, scale, loc=jnp.ones(2, dtype=int))
-        return student.mean(), student.variance(), student.log_prob(x), student.sample(key)
+        return (
+            student.mean(return_result=True),
+            student.variance(return_result=True),
+            student.log_prob(x, return_result=True),
+            student.sample(key, return_result=True),
+        )
 
     for df, expected in ((-1.0, (3, 3, 3, 3)), (1.0, (3, 3, 0, 0)), (2.0, (0, 3, 0, 0))):
         for answer, status in zip(evaluate(df), expected, strict=True):
@@ -315,7 +341,7 @@ def test_distributions_are_pytrees_under_jit_grad_and_vmap(distribution):
         return StudentT.from_scale(5, K, loc=mean, limits=limits)
 
     def log_prob(model, position):
-        return model.log_prob(position).value
+        return model.log_prob(position)
 
     entries = jnp.array([1.25, 1.75])
     model = build(entries)
@@ -326,8 +352,10 @@ def test_distributions_are_pytrees_under_jit_grad_and_vmap(distribution):
     batched = jax.jit(jax.vmap(log_prob, in_axes=(None, 0)))(model, positions)
     np.testing.assert_allclose(batched, log_prob(model, positions))
     keys = jax.random.split(key, 3)
-    draws = jax.jit(jax.vmap(lambda k: model.sample(k).value))(keys)
-    np.testing.assert_allclose(draws, jnp.stack([model.sample(k).unwrap() for k in keys]))
+    draws = jax.jit(jax.vmap(lambda k: model.sample(k)))(keys)
+    np.testing.assert_allclose(
+        draws, jnp.stack([model.sample(k, return_result=True).unwrap() for k in keys])
+    )
 
     def density(entries):
         return log_prob(build(entries), x)
@@ -358,7 +386,7 @@ def test_variance_refutes_nonpositive_marginals(inverse, student):
                 if student
                 else Gaussian.from_covariance(parameter, mean)
             )
-        return distribution.variance()
+        return distribution.variance(return_result=True)
 
     for result in (variance(jnp.array([-1.0, 2.0])), jax.jit(variance)(jnp.array([-1.0, 2.0]))):
         assert result.status == stx.Status.VIOLATED
@@ -409,30 +437,35 @@ def test_algebra_three_backends(backend, precision):
         else Gaussian.from_covariance(stx.dense(a(K)), a(MU))
     )
     x = a(np.array([0.2, 0.7, -0.5]))
-    equal(g.mean().unwrap(), MU)
-    equal(g.variance().unwrap(), np.diag(K))
-    equal(g.log_prob(x).unwrap(), multivariate_normal.logpdf(host(x), MU, K))
+    equal(g.mean(return_result=True).unwrap(), MU)
+    equal(g.variance(return_result=True).unwrap(), np.diag(K))
+    equal(g.log_prob(x, return_result=True).unwrap(), multivariate_normal.logpdf(host(x), MU, K))
     A = stx.dense(a(H))
     mapped = g.pushforward(A, a([0.2, -0.3]))
-    equal(mapped.mean().unwrap(), H @ MU + [0.2, -0.3])
-    equal(mapped.variance().unwrap(), np.diag(H @ K @ H.T))
+    equal(mapped.mean(return_result=True).unwrap(), H @ MU + [0.2, -0.3])
+    equal(mapped.variance(return_result=True).unwrap(), np.diag(H @ K @ H.T))
     marginal = g.marginal([2, 0])
-    equal(marginal.mean().unwrap(), MU[[2, 0]])
-    equal(marginal.variance().unwrap(), np.diag(K)[[2, 0]])
-    equal(stx.compute(stx.matrix(g.cross_covariance(A))).unwrap(), H @ K)
-    equal(stx.compute(stx.matrix(g.cross_covariance(A, A))).unwrap(), H @ K @ H.T)
+    equal(marginal.mean(return_result=True).unwrap(), MU[[2, 0]])
+    equal(marginal.variance(return_result=True).unwrap(), np.diag(K)[[2, 0]])
+    equal(stx.compute(stx.matrix(g.cross_covariance(A)), return_result=True).unwrap(), H @ K)
+    equal(
+        stx.compute(stx.matrix(g.cross_covariance(A, A)), return_result=True).unwrap(), H @ K @ H.T
+    )
     for kw in ({"noise": stx.positive(a(0.4))}, {"noise_precision": a(2.5)}):
         prediction = g.predict(A, offset=a([0.1, 0.2]), **kw)
-        equal(prediction.mean().unwrap(), H @ MU + [0.1, 0.2])
-        equal(prediction.variance().unwrap(), np.diag(H @ K @ H.T) + 0.4)
+        equal(prediction.mean(return_result=True).unwrap(), H @ MU + [0.1, 0.2])
+        equal(prediction.variance(return_result=True).unwrap(), np.diag(H @ K @ H.T) + 0.4)
         posterior = g.condition(A, a([0.8, -0.1]), **kw)
         covariance = np.linalg.inv(np.linalg.inv(K) + H.T @ H / 0.4)
         mean = covariance @ (np.linalg.solve(K, MU) + H.T @ np.array([0.8, -0.1]) / 0.4)
-        equal(posterior.mean().unwrap(), mean)
-        equal(posterior.variance().unwrap(), np.diag(covariance))
-        equal(posterior.log_prob(x).unwrap(), multivariate_normal.logpdf(host(x), mean, covariance))
-    z = g.whiten(x).unwrap()
-    equal(g.unwhiten(z).unwrap(), host(x))
+        equal(posterior.mean(return_result=True).unwrap(), mean)
+        equal(posterior.variance(return_result=True).unwrap(), np.diag(covariance))
+        equal(
+            posterior.log_prob(x, return_result=True).unwrap(),
+            multivariate_normal.logpdf(host(x), mean, covariance),
+        )
+    z = g.whiten(x, return_result=True).unwrap()
+    equal(g.unwhiten(z, return_result=True).unwrap(), host(x))
     equal(np.vdot(host(z), host(z)), (host(x) - MU) @ np.linalg.solve(K, host(x) - MU))
     other = Gaussian.from_covariance(stx.diag(a([1.1, 2.2, 1.7])), a(-MU))
     C = np.diag([1.1, 2.2, 1.7])
@@ -443,15 +476,18 @@ def test_algebra_three_backends(backend, precision):
         + np.linalg.slogdet(C)[1]
         - np.linalg.slogdet(K)[1]
     )
-    equal(g.kl_divergence(other).unwrap(), expected_kl)
-    fused, log_z = g.multiply(other)
+    equal(g.kl_divergence(other, return_result=True).unwrap(), expected_kl)
+    fused, log_z = g.multiply(other, return_result=True)
     cov = np.linalg.inv(np.linalg.inv(K) + np.linalg.inv(C))
-    equal(fused.mean().unwrap(), cov @ (np.linalg.solve(K, MU) - np.linalg.solve(C, MU)))
-    equal(fused.variance().unwrap(), np.diag(cov))
+    equal(
+        fused.mean(return_result=True).unwrap(),
+        cov @ (np.linalg.solve(K, MU) - np.linalg.solve(C, MU)),
+    )
+    equal(fused.variance(return_result=True).unwrap(), np.diag(cov))
     equal(log_z.unwrap(), multivariate_normal.logpdf(MU, -MU, K + C))
     equal(
-        g.log_prob(x).unwrap() + other.log_prob(x).unwrap(),
-        log_z.value + fused.log_prob(x).unwrap(),
+        g.log_prob(x, return_result=True).unwrap() + other.log_prob(x, return_result=True).unwrap(),
+        log_z.value + fused.log_prob(x, return_result=True).unwrap(),
     )
 
 
@@ -465,31 +501,45 @@ def test_multioutput_and_event_axes(backend, canonical):
         if canonical
         else Gaussian.from_covariance(stx.dense(a(K)), a(mu))
     )
-    equal(g.mean().unwrap(), mu)
+    equal(g.mean(return_result=True).unwrap(), mu)
     x = a(mu + 0.3)
     equal(
-        g.log_prob(x).unwrap(),
+        g.log_prob(x, return_result=True).unwrap(),
         [multivariate_normal.logpdf(host(x)[:, i], mu[:, i], K) for i in range(2)],
     )
-    draws = g.sample(32, count=4).unwrap()
+    draws = g.sample(32, count=4, return_result=True).unwrap()
     assert draws.shape == (3, 2, 4)
-    assert g.sample(32).unwrap().shape == (3, 2)
-    assert g.sample(32, count=0).unwrap().shape == (3, 2, 0)
-    density = g.log_prob(draws).unwrap()
+    assert g.sample(32, return_result=True).unwrap().shape == (3, 2)
+    assert g.sample(32, count=0, return_result=True).unwrap().shape == (3, 2, 0)
+    density = g.log_prob(draws, return_result=True).unwrap()
     assert density.shape == (2, 4)
-    equal(g.unwhiten(g.whiten(draws).unwrap()).unwrap(), host(draws))
+    equal(
+        g.unwhiten(g.whiten(draws, return_result=True).unwrap(), return_result=True).unwrap(),
+        host(draws),
+    )
     observed = np.array([[0.5, 0.8], [-0.4, 0.2]])
     posterior = g.condition(stx.dense(a(H)), a(observed), noise=0.3)
     cov = np.linalg.inv(np.linalg.inv(K) + H.T @ H / 0.3)
-    equal(posterior.mean().unwrap(), cov @ (np.linalg.solve(K, mu) + H.T @ observed / 0.3))
+    equal(
+        posterior.mean(return_result=True).unwrap(),
+        cov @ (np.linalg.solve(K, mu) + H.T @ observed / 0.3),
+    )
     square = np.arange(9.0).reshape(3, 3) / 10
     single = Gaussian.from_covariance(stx.dense(a(K)), a(MU), event_axis=1)
-    equal(single.log_prob(a(square)).unwrap(), multivariate_normal.logpdf(square, MU, K))
     equal(
-        single.log_prob(a(square), event_axis=0).unwrap(),
+        single.log_prob(a(square), return_result=True).unwrap(),
+        multivariate_normal.logpdf(square, MU, K),
+    )
+    equal(
+        single.log_prob(a(square), event_axis=0, return_result=True).unwrap(),
         multivariate_normal.logpdf(square.T, MU, K),
     )
-    equal(single.unwhiten(single.whiten(a(square)).unwrap()).unwrap(), square)
+    equal(
+        single.unwhiten(
+            single.whiten(a(square), return_result=True).unwrap(), return_result=True
+        ).unwrap(),
+        square,
+    )
 
 
 @pytest.mark.slow
@@ -511,22 +561,22 @@ def test_complex_circular_normal(backend, real_covariance):
         - np.linalg.slogdet(C)[1]
         - np.vdot(delta, np.linalg.solve(C, delta)).real
     )
-    equal(g.log_prob(a(x)).unwrap(), expected)
-    draws = host(g.sample(42, count=24000).unwrap()) - mu[:, None]
+    equal(g.log_prob(a(x), return_result=True).unwrap(), expected)
+    draws = host(g.sample(42, count=24000, return_result=True).unwrap()) - mu[:, None]
     equal(draws @ draws.conj().T / draws.shape[1], C, atol=0.06, rtol=0)
     equal(draws @ draws.T / draws.shape[1], np.zeros((3, 3)), atol=0.06, rtol=0)
-    equal(g.unwhiten(g.whiten(a(x)).unwrap()).unwrap(), x)
+    equal(g.unwhiten(g.whiten(a(x), return_result=True).unwrap(), return_result=True).unwrap(), x)
     other = Gaussian.from_covariance(stx.dense(a(2 * C)), a(-mu))
     expected_kl = 1.5 - 3 + np.vdot(2 * mu, np.linalg.solve(2 * C, 2 * mu)).real + 3 * np.log(2)
-    equal(g.kl_divergence(other).unwrap(), expected_kl)
+    equal(g.kl_divergence(other, return_result=True).unwrap(), expected_kl)
     A = H + 0.1j
     posterior = g.condition(
         stx.dense(a(A)), a([0.4 + 0.2j, -0.2j]), noise_precision=stx.positive(2.0)
     )
     cov = np.linalg.inv(np.linalg.inv(C) + 2 * A.conj().T @ A)
     mean = cov @ (np.linalg.solve(C, mu) + 2 * A.conj().T @ np.array([0.4 + 0.2j, -0.2j]))
-    equal(posterior.mean().unwrap(), mean)
-    equal(posterior.variance().unwrap(), np.diag(cov).real)
+    equal(posterior.mean(return_result=True).unwrap(), mean)
+    equal(posterior.variance(return_result=True).unwrap(), np.diag(cov).real)
 
 
 def test_factored_whitened_conditioning_and_mask(backend):
@@ -536,10 +586,18 @@ def test_factored_whitened_conditioning_and_mask(backend):
     posterior = g.condition(stx.dense(a(H)), a([0.4, 100.0]), noise_precision=weight)
     C = np.linalg.inv(np.linalg.inv(K) + H.T @ np.diag([2.0, 0.0]) @ H)
     mu = C @ (np.linalg.solve(K, MU) + H.T @ np.array([0.8, 0.0]))
-    equal(posterior.mean().unwrap(), mu)
-    equal(posterior.variance().unwrap(), np.diag(C))
-    equal(posterior.log_prob(a(MU)).unwrap(), multivariate_normal.logpdf(MU, mu, C))
-    equal(np.cov(host(posterior.sample(3, count=16000).unwrap())), C, atol=0.07, rtol=0)
+    equal(posterior.mean(return_result=True).unwrap(), mu)
+    equal(posterior.variance(return_result=True).unwrap(), np.diag(C))
+    equal(
+        posterior.log_prob(a(MU), return_result=True).unwrap(),
+        multivariate_normal.logpdf(MU, mu, C),
+    )
+    equal(
+        np.cov(host(posterior.sample(3, count=16000, return_result=True).unwrap())),
+        C,
+        atol=0.07,
+        rtol=0,
+    )
 
 
 def test_fixed_structure_scan_and_grad():
@@ -556,11 +614,11 @@ def test_fixed_structure_scan_and_grad():
                 stx.dense(row), observed, noise=stx.positive(jnp.array(0.4))
             )
             assert jax.tree.structure(updated) == jax.tree.structure(initial)
-            return updated, updated.mean().value
+            return updated, updated.mean()
 
         final, means = jax.lax.scan(step, initial, (h, y))
         batch = initial.condition(stx.dense(h[:, 0]), y[:, 0], noise=0.4)
-        return final.mean().value, final.variance().value, batch.mean().value, means
+        return final.mean(), final.variance(), batch.mean(), means
 
     mean, variance, reference, means = jax.jit(run)(1.0)
     equal(mean, reference)
@@ -575,19 +633,19 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
     build = StudentT.from_inverse_scale if inverse else StudentT.from_scale
     g = build(7.0, stx.dense(a(np.linalg.inv(K) if inverse else K)), loc=a(MU), check=False)
     x = np.array([0.8, -0.3, 0.2])
-    equal(g.log_prob(a(x)).unwrap(), multivariate_t.logpdf(x, MU, K, 7))
-    equal(g.variance().unwrap(), 7 / 5 * np.diag(K))
+    equal(g.log_prob(a(x), return_result=True).unwrap(), multivariate_t.logpdf(x, MU, K, 7))
+    equal(g.variance(return_result=True).unwrap(), 7 / 5 * np.diag(K))
     key = np.random.default_rng(31) if name == "numpy" else 31
     if name == "torch":
         torch = pytest.importorskip("torch")
 
         key = torch.Generator().manual_seed(31)
-    draws = host(g.sample(key, count=24000).unwrap())
+    draws = host(g.sample(key, count=24000, return_result=True).unwrap())
     equal(draws.mean(axis=1), MU, atol=0.04, rtol=0)
     equal(np.cov(draws), 7 / 5 * K, atol=0.12, rtol=0)
     marginal = g.marginal([2, 0])
     equal(
-        marginal.log_prob(a(x[[2, 0]])).unwrap(),
+        marginal.log_prob(a(x[[2, 0]]), return_result=True).unwrap(),
         multivariate_t.logpdf(x[[2, 0]], MU[[2, 0]], K[np.ix_([2, 0], [2, 0])], 7),
     )
     conditional = g.condition_on([1], a([0.6]))
@@ -596,10 +654,10 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
     schur = K[np.ix_(remaining, remaining)] - np.outer(K[remaining, 1], K[1, remaining]) / K[1, 1]
     expected_scale = (7 + (0.6 - MU[1]) ** 2 / K[1, 1]) / 8 * schur
     equal(conditional.df, 8)
-    equal(conditional.mean().unwrap(), expected_mu)
-    equal(conditional.variance().unwrap(), 8 / 6 * np.diag(expected_scale))
+    equal(conditional.mean(return_result=True).unwrap(), expected_mu)
+    equal(conditional.variance(return_result=True).unwrap(), 8 / 6 * np.diag(expected_scale))
     equal(
-        conditional.log_prob(a(x[remaining])).unwrap(),
+        conditional.log_prob(a(x[remaining]), return_result=True).unwrap(),
         multivariate_t.logpdf(x[remaining], expected_mu, expected_scale, 8),
     )
 
@@ -608,7 +666,7 @@ def test_method_configuration_precision_and_statuses(backend):
     _, a = backend
     operator = stx.diag(a(np.array([1e-5, 1.0, 2.0], dtype=np.float32)))
     model = Gaussian.from_covariance(operator, check=False, working_dtype="float64")
-    result = model.log_prob(a(np.ones(3, dtype=np.float32)))
+    result = model.log_prob(a(np.ones(3, dtype=np.float32)), return_result=True)
     assert model.limits.working_dtype == "float64"
     assert host(result.value).dtype == np.float32
     equal(
@@ -619,17 +677,17 @@ def test_method_configuration_precision_and_statuses(backend):
     methods = {Apply: stx.CG(rtol=1e-10), LogDet: stx.SLQ(16, steps=3), Diag: stx.XDiag(8)}
     model = Gaussian.from_covariance(stx.diag(a([1.0, 2.0, 3.0])), method=methods, check=False)
     equal(
-        model.log_prob(a([1.0, 1.0, 1.0]), key=0).unwrap(),
+        model.log_prob(a([1.0, 1.0, 1.0]), key=0, return_result=True).unwrap(),
         multivariate_normal.logpdf(np.ones(3), cov=np.diag([1.0, 2.0, 3.0])),
         atol=1e-7,
     )
-    estimate = model.variance(key=0)
+    estimate = model.variance(key=0, return_result=True)
     assert np.isfinite(host(estimate.diagnostics.standard_error)).all()
     equal(estimate.unwrap(), [1.0, 2.0, 3.0], atol=1.0)
     cg = Gaussian.from_precision(
         stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.CG(rtol=1e-10)
     )
-    equal(cg.mean().unwrap(), [1.0, 0.5, 1 / 3])
+    equal(cg.mean(return_result=True).unwrap(), [1.0, 0.5, 1 / 3])
     with pytest.raises(ValueError, match="exactly one"):
         model.condition(stx.identity(3), a([1.0, 1.0, 1.0]), noise=1.0, noise_precision=1.0)
 
@@ -640,7 +698,12 @@ def test_jit_promises_and_student_condition_gradient():
         g = Gaussian.from_covariance(stx.diag(jnp.ones(3)), check=False)
         p = g.condition(stx.identity(3), jnp.ones(3), noise_precision=stx.positive(weight))
         t = StudentT.from_scale(df, stx.dense(jnp.asarray(K))).condition_on([1], jnp.array([0.3]))
-        return p.mean(), p.variance(), t.log_prob(jnp.zeros(2)), t.sample(4)
+        return (
+            p.mean(return_result=True),
+            p.variance(return_result=True),
+            t.log_prob(jnp.zeros(2), return_result=True),
+            t.sample(4, return_result=True),
+        )
 
     for result in evaluate(-1.0, -1.0):
         assert np.all(result.status == stx.Status.VIOLATED)
@@ -663,9 +726,9 @@ def test_torch_autograd():
             limits=stx.Limits(form=9),
         )
         value = (
-            gaussian.log_prob(x).unwrap()
-            + student.condition_on([1], x[1:2]).log_prob(x[[0, 2]]).unwrap()
-            + student.sample(17, count=2).unwrap().sum()
+            gaussian.log_prob(x, return_result=True).unwrap()
+            + student.condition_on([1], x[1:2]).log_prob(x[[0, 2]], return_result=True).unwrap()
+            + student.sample(17, count=2, return_result=True).unwrap().sum()
         )
         value.backward()
         assert torch.isfinite(entries.grad).all()
@@ -678,13 +741,13 @@ def test_factored_diagonal_zero_form_and_default_sample_reuse():
     posterior = g.condition(
         stx.identity(3), jnp.ones(3), noise_precision=stx.diag(jnp.array([2.0, 0.0, 1.0]))
     )
-    equal(posterior.mean().unwrap(), [1 / 3 * 2, 0.0, 3 / 4])
-    equal(posterior.variance().unwrap(), [1 / 3, 2.0, 3 / 4])
-    assert posterior.sample(3).unwrap().shape == (3,)
+    equal(posterior.mean(return_result=True).unwrap(), [1 / 3 * 2, 0.0, 3 / 4])
+    equal(posterior.variance(return_result=True).unwrap(), [1 / 3, 2.0, 3 / 4])
+    assert posterior.sample(3, return_result=True).unwrap().shape == (3,)
     dense = Gaussian.from_covariance(stx.dense(jnp.asarray(K)), limits=stx.Limits(form=0)).factor()
     with stx.inspect() as report:
-        dense.sample(12).unwrap()
-        dense.log_prob(jnp.ones(3)).unwrap()
+        dense.sample(12, return_result=True).unwrap()
+        dense.log_prob(jnp.ones(3), return_result=True).unwrap()
     assert not report.duplicate_factorizations
 
 
@@ -702,17 +765,21 @@ def test_lanczos_sampling_and_whitening(backend, precision):
         limits=stx.Limits(form=0),
     )
     x = a(np.array([0.5, -0.8, 0.3]))
-    equal(g.unwhiten(g.whiten(x).unwrap()).unwrap(), host(x), atol=1e-8)
-    draws = g.sample(73, count=5).unwrap()
+    equal(
+        g.unwhiten(g.whiten(x, return_result=True).unwrap(), return_result=True).unwrap(),
+        host(x),
+        atol=1e-8,
+    )
+    draws = g.sample(73, count=5, return_result=True).unwrap()
     assert draws.shape == (3, 5) and np.isfinite(host(draws)).all()
-    equal(g.sample(73, count=5).unwrap(), host(draws))
+    equal(g.sample(73, count=5, return_result=True).unwrap(), host(draws))
     short = build(
         operator,
         **kwargs,
         method=stx.Lanczos(rtol=1e-14, max_iterations=1),
         limits=stx.Limits(form=0),
     )
-    failed = short.sample(73)
+    failed = short.sample(73, return_result=True)
     assert np.all(host(failed.status) != stx.Status.OK)
     assert np.isnan(host(failed.value)).all()
 
@@ -726,7 +793,7 @@ def test_masked_condition_jit_gradient_and_fixed_failure_status():
         ).factor()
         weight = stx.diag(jnp.array([1.0, 0.0]) / stx.positive(variance))
         posterior = prior.condition(H, jnp.array([0.4, 8.0]), noise_precision=weight)
-        return posterior.log_prob(jnp.asarray(MU)).value
+        return posterior.log_prob(jnp.asarray(MU))
 
     derivative = jax.jit(jax.grad(loss))(0.5)
     step = 1e-5
@@ -735,9 +802,9 @@ def test_masked_condition_jit_gradient_and_fixed_failure_status():
 
     @jax.jit
     def failed(noise):
-        return initial.condition_step(
-            stx.identity(3), jnp.ones(3), noise=stx.positive(noise)
-        ).mean()
+        return initial.condition_step(stx.identity(3), jnp.ones(3), noise=stx.positive(noise)).mean(
+            return_result=True
+        )
 
     result = failed(-1.0)
     assert np.all(result.status == stx.Status.VIOLATED) and np.isnan(result.value).all()
@@ -749,7 +816,7 @@ def test_jit_method_mapping_and_single_estimator():
     @jax.jit
     def evaluate(diagonal):
         g = Gaussian.from_precision(stx.diag(diagonal), jnp.ones(3), method=method, check=False)
-        return g.log_prob(jnp.zeros(3), key=jax.random.key(0))
+        return g.log_prob(jnp.zeros(3), key=jax.random.key(0), return_result=True)
 
     equal(
         evaluate(jnp.array([1.0, 2.0, 3.0])).unwrap(),
@@ -757,7 +824,7 @@ def test_jit_method_mapping_and_single_estimator():
     )
     g = Gaussian.from_covariance(stx.diag(jnp.array([1.0, 2.0, 3.0])), method=stx.SLQ(8, steps=3))
     equal(
-        g.log_prob(jnp.ones(3), key=jax.random.key(0)).unwrap(),
+        g.log_prob(jnp.ones(3), key=jax.random.key(0), return_result=True).unwrap(),
         multivariate_normal.logpdf(np.ones(3), cov=np.diag([1.0, 2.0, 3.0])),
     )
 
@@ -777,10 +844,10 @@ def test_student_multioutput_configuration_and_invalid_solves(backend):
             working_dtype="float64",
             event_axis=0,
         )
-        equal(student.mean().unwrap(), loc)
-        assert student.sample(9, count=4).unwrap().shape == (3, 2, 4)
+        equal(student.mean(return_result=True).unwrap(), loc)
+        assert student.sample(9, count=4, return_result=True).unwrap().shape == (3, 2, 4)
         equal(
-            student.log_prob(a(loc)).unwrap(),
+            student.log_prob(a(loc), return_result=True).unwrap(),
             [multivariate_t.logpdf(loc[:, i], loc[:, i], K, 6.0) for i in range(2)],
         )
         assert student.marginal([0, 2]).check is False
@@ -788,10 +855,10 @@ def test_student_multioutput_configuration_and_invalid_solves(backend):
     bad = StudentT.from_scale(a(-1.0), stx.dense(a(K)))
     conditional = bad.condition_on([1], a([0.2]))
     for answer in (
-        conditional.mean(),
-        conditional.variance(),
-        conditional.log_prob(a([0.0, 0.0])),
-        conditional.sample(2),
+        conditional.mean(return_result=True),
+        conditional.variance(return_result=True),
+        conditional.log_prob(a([0.0, 0.0]), return_result=True),
+        conditional.sample(2, return_result=True),
     ):
         assert np.all(host(answer.status) == stx.Status.VIOLATED)
         assert np.isnan(host(answer.value)).all()
@@ -807,16 +874,21 @@ def test_complex_precision_and_product(backend):
     for kwargs in ({"mean": a(mu)}, {"linear": a(np.linalg.solve(C, mu))}):
         precision = Gaussian.from_precision(stx.dense(a(np.linalg.inv(C))), **kwargs)
         equal(
-            precision.log_prob(a(mu + 0.2j)).unwrap(),
-            host(covariance.log_prob(a(mu + 0.2j)).unwrap()),
+            precision.log_prob(a(mu + 0.2j), return_result=True).unwrap(),
+            host(covariance.log_prob(a(mu + 0.2j), return_result=True).unwrap()),
         )
-        equal(precision.unwhiten(precision.whiten(a(mu + 0.2j)).unwrap()).unwrap(), mu + 0.2j)
-        fused, normalizer = covariance.multiply(precision)
-        equal(fused.mean().unwrap(), mu)
-        equal(fused.variance().unwrap(), np.diag(C).real / 2)
         equal(
-            normalizer.unwrap() + fused.log_prob(a(mu)).unwrap(),
-            host(2 * covariance.log_prob(a(mu)).unwrap()),
+            precision.unwhiten(
+                precision.whiten(a(mu + 0.2j), return_result=True).unwrap(), return_result=True
+            ).unwrap(),
+            mu + 0.2j,
+        )
+        fused, normalizer = covariance.multiply(precision, return_result=True)
+        equal(fused.mean(return_result=True).unwrap(), mu)
+        equal(fused.variance(return_result=True).unwrap(), np.diag(C).real / 2)
+        equal(
+            normalizer.unwrap() + fused.log_prob(a(mu), return_result=True).unwrap(),
+            host(2 * covariance.log_prob(a(mu), return_result=True).unwrap()),
         )
 
 
@@ -828,7 +900,7 @@ def test_structured_pushforward_no_dense_formation():
     g = Gaussian.from_covariance(
         stx.diag(diagonal, stx.positive_definite) + stx.low_rank(basis), limits=stx.Limits(form=0)
     )
-    value = g.pushforward(stx.dense(observation)).variance().unwrap()
+    value = g.pushforward(stx.dense(observation)).variance(return_result=True).unwrap()
     expected = np.sum(
         np.asarray(observation) ** 2 * np.asarray(diagonal)[None, :], axis=1
     ) + np.sum(np.asarray(observation @ basis) ** 2, axis=1)
@@ -839,10 +911,17 @@ def test_fusion_and_kl_monte_carlo():
     with stx.use_backend("numpy"):
         first = Gaussian.from_covariance(stx.dense(K), MU)
         second = Gaussian.from_covariance(stx.diag(np.array([1.1, 2.2, 1.7])), -MU)
-        _, log_z = first.multiply(second)
-        draws = first.sample(313, count=24000).unwrap()
-        log_p, log_q = first.log_prob(draws).unwrap(), second.log_prob(draws).unwrap()
-        equal((log_p - log_q).mean(), first.kl_divergence(second).unwrap(), atol=0.04)
+        _, log_z = first.multiply(second, return_result=True)
+        draws = first.sample(313, count=24000, return_result=True).unwrap()
+        log_p, log_q = (
+            first.log_prob(draws, return_result=True).unwrap(),
+            second.log_prob(draws, return_result=True).unwrap(),
+        )
+        equal(
+            (log_p - log_q).mean(),
+            first.kl_divergence(second, return_result=True).unwrap(),
+            atol=0.04,
+        )
         equal(np.exp(log_q).mean(), np.exp(log_z.unwrap()), atol=0.0004)
 
 
@@ -854,11 +933,11 @@ def test_large_scale_methods_without_formation():
             stx.diag(np.full(n, 2.0)), method=methods, limits=stx.Limits(form=0)
         )
         equal(
-            model.log_prob(np.ones(n), key=0).unwrap(),
+            model.log_prob(np.ones(n), key=0, return_result=True).unwrap(),
             -0.5 * n * (0.5 + np.log(4 * np.pi)),
             rtol=1e-9,
         )
-        estimate = model.variance(key=0)
+        estimate = model.variance(key=0, return_result=True)
         assert np.all(estimate.ok) and estimate.value.shape == (n,)
         equal(estimate.value.mean(), 2.0, atol=0.001)
 
@@ -870,21 +949,22 @@ def test_factored_multioutput_with_zero_prior(backend):
     posterior = prior.condition(stx.dense(a(H)), a(y), noise=0.4)
     C = np.linalg.inv(np.linalg.inv(K) + H.T @ H / 0.4)
     mu = C @ H.T @ y / 0.4
-    equal(posterior.mean().unwrap(), mu)
+    equal(posterior.mean(return_result=True).unwrap(), mu)
     equal(
-        posterior.log_prob(a(mu)).unwrap(),
+        posterior.log_prob(a(mu), return_result=True).unwrap(),
         [multivariate_normal.logpdf(mu[:, i], mu[:, i], C) for i in range(2)],
     )
-    assert posterior.sample(11, count=3).unwrap().shape == (3, 2, 3)
+    assert posterior.sample(11, count=3, return_result=True).unwrap().shape == (3, 2, 3)
     independent = Gaussian.from_covariance(stx.dense(a(K)))
     shifted = Gaussian.from_covariance(stx.dense(a(K)), a(mu))
-    fused, log_z = independent.multiply(shifted)
-    equal(fused.mean().unwrap(), mu / 2)
+    fused, log_z = independent.multiply(shifted, return_result=True)
+    equal(fused.mean(return_result=True).unwrap(), mu / 2)
     equal(
         log_z.unwrap(), [multivariate_normal.logpdf(mu[:, i], np.zeros(3), 2 * K) for i in range(2)]
     )
     equal(
-        independent.kl_divergence(shifted).unwrap(), np.sum(mu * np.linalg.solve(K, mu), axis=0) / 2
+        independent.kl_divergence(shifted, return_result=True).unwrap(),
+        np.sum(mu * np.linalg.solve(K, mu), axis=0) / 2,
     )
 
 
@@ -893,10 +973,10 @@ def test_student_condition_failed_solve_is_not_a_valid_law(backend):
     student = StudentT.from_scale(6.0, stx.diag(a([1.0, -1.0, 2.0])), limits=stx.Limits(form=4))
     conditional = student.condition_on([1], a([0.5]))
     for answer in (
-        conditional.mean(),
-        conditional.variance(),
-        conditional.log_prob(a([0.2, 0.3])),
-        conditional.sample(7),
+        conditional.mean(return_result=True),
+        conditional.variance(return_result=True),
+        conditional.log_prob(a([0.2, 0.3]), return_result=True),
+        conditional.sample(7, return_result=True),
     ):
         assert np.all(host(answer.status) == stx.Status.VIOLATED)
         assert np.isnan(host(answer.value)).all()
@@ -920,9 +1000,9 @@ def test_precision_sampling_preserves_the_draw_and_solve(check):
     assert "sample_precision" in plan.explain()
     # This exact draw/solve uses binary scaling only for its independent residual check.
     assert any(ins.op == "frexp" for ins in plan.program.body) == check
-    rhs = stx.compute(stx.sample(precision, key, count=2), rules=rules).unwrap()
+    rhs = stx.compute(stx.sample(precision, key, count=2), rules=rules, return_result=True).unwrap()
     matrix = np.diag(diagonal) + np.ones((4, 4))
-    np.testing.assert_allclose(matrix @ plan(query).unwrap(), rhs, atol=1e-12)
+    np.testing.assert_allclose(matrix @ plan(query, return_result=True).unwrap(), rhs, atol=1e-12)
 
 
 @pytest.mark.parametrize(*representative_cases(("form", ["covariance", "precision", "canonical"])))
@@ -1001,7 +1081,9 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
         observation = stx.dense(cross) @ stx.inv(prior.operator)
         weights = jnp.pad(jnp.ones(7, dtype=cross.dtype), (0, padding))
         observed = jnp.pad(y, ((0, padding), (0, 0)))
-        answer = prior.condition(observation, observed, noise_precision=stx.diag(weights)).mean()
+        answer = prior.condition(observation, observed, noise_precision=stx.diag(weights)).mean(
+            return_result=True
+        )
         assert answer.value.dtype == jnp.float32
         np.testing.assert_array_equal(answer.status, np.zeros(4))
         accuracy = 1e-6 if working_dtype else 3e-4
@@ -1032,11 +1114,11 @@ def test_nested_vmap_factored_condition_and_distribution_queries():
 
     def queries(g):
         return (
-            g.mean().value,
-            g.variance().value,
-            g.sample(key).value,
-            g.log_prob(point).value,
-            g.expected_quad(stx.identity(3)).value,
+            g.mean(),
+            g.variance(),
+            g.sample(key),
+            g.log_prob(point),
+            g.expected_quad(stx.identity(3)),
         )
 
     mean, variance, samples, density, quadratic = jax.jit(jax.vmap(jax.vmap(queries)))(post)
@@ -1052,11 +1134,11 @@ def test_nested_vmap_factored_condition_and_distribution_queries():
     for i, j in np.ndindex(2, 2):
         equal(density[i, j], multivariate_normal.logpdf(point, expected[i, j], cov[i, j]))
         prior = jax.tree.map(lambda leaf: leaf[j], priors)
-        equal(samples[i, j], condition(prior, cross[i, j], y[i, j], weights[i]).sample(key).value)
+        equal(samples[i, j], condition(prior, cross[i, j], y[i, j], weights[i]).sample(key))
 
     def loss(observed):
         models = condition_all(priors, cross, observed, weights)
-        return jax.vmap(jax.vmap(lambda g: g.mean().value))(models).sum()
+        return jax.vmap(jax.vmap(lambda g: g.mean()))(models).sum()
 
     equal(jax.jit(jax.grad(loss))(y), (cov @ gain).sum(-2))
 
@@ -1073,10 +1155,10 @@ def test_nested_vmap_student_condition_and_factor():
 
     def read(model):
         return (
-            model.mean().value,
-            model.variance().value,
-            model.sample(7).value,
-            model.log_prob(jnp.ones(2)).value,
+            model.mean(),
+            model.variance(),
+            model.sample(7),
+            model.log_prob(jnp.ones(2)),
         )
 
     def score(y):
@@ -1110,9 +1192,7 @@ def test_torch_nested_vmap_factored_gaussian_tree():
             return Gaussian.from_covariance(stx.diag(x), mean=x).factor()
 
         models = torch.vmap(torch.vmap(build))(entries)
-        torch.testing.assert_close(
-            torch.vmap(torch.vmap(lambda p: p.mean().value))(models), entries
-        )
+        torch.testing.assert_close(torch.vmap(torch.vmap(lambda p: p.mean()))(models), entries)
 
 
 @pytest.mark.parametrize("check", [False, True])
@@ -1127,7 +1207,9 @@ def test_condition_dense_noise_internal_status_stays_in_working_precision(check)
     gain = design.T @ np.asarray(weight)
     reference = np.linalg.solve(precision + gain @ design, gain @ np.asarray(y))
     for observed in (y, jnp.stack((y, y * jnp.nan, -y), axis=1)):
-        answer = prior.condition(stx.dense(h), observed, noise_precision=stx.dense(weight)).mean()
+        answer = prior.condition(stx.dense(h), observed, noise_precision=stx.dense(weight)).mean(
+            return_result=True
+        )
         assert answer.value.dtype == k.dtype
         if observed.ndim == 1:
             assert answer.status.shape == () and answer.status == stx.Status.OK
@@ -1155,20 +1237,22 @@ def test_singular_precision_preserves_gaussian_update(backend, check):
     dense = stx.dense(array(v @ v.T))
     for g in (prior, saved):
         for w in (gram, dense):
-            answer = g.condition(observation, array(y), noise_precision=w).mean()
+            answer = g.condition(observation, array(y), noise_precision=w).mean(return_result=True)
             equal(answer.unwrap(), [1.5, 1.5, 1.5, 0], atol=2e-6)
     padded = saved.condition(
         stx.dense(array(eye)),
         array(np.append(y, np.float32(4))),
         noise_precision=stx.low_rank(array(np.pad(v, ((0, 1), (0, 0))))),
     )
-    equal(padded.mean().unwrap(), [1.5, 1.5, 1.5, 0], atol=2e-6)
+    equal(padded.mean(return_result=True).unwrap(), [1.5, 1.5, 1.5, 0], atol=2e-6)
     # The rectangular factor only needs a 1×1 solve even for a complex weight.
     v = np.array([[1], [1j], [-1]], dtype=np.complex64)
     narrow = Gaussian.from_covariance(
         stx.dense(array(eye)), check=check, limits=stx.Limits(form=1)
     ).factor()
-    answer = narrow.condition(observation, array(y), noise_precision=stx.low_rank(array(v))).mean()
+    answer = narrow.condition(observation, array(y), noise_precision=stx.low_rank(array(v))).mean(
+        return_result=True
+    )
     gain = eye[:3].T @ v @ v.conj().T
     reference = np.linalg.solve(np.eye(4) + gain @ eye[:3], gain @ y)
     equal(answer.unwrap(), reference, atol=2e-6)
@@ -1183,8 +1267,8 @@ def test_scalar_zero_precision_ignores_observation(backend, check):
     zero = array(np.float32(0))
     for w in (0.0, zero, stx.diag(array(np.zeros(1, dtype=np.float32)))):
         posterior = prior.condition(h, y, noise_precision=w)
-        equal(posterior.mean().unwrap(), eye[1])
-        equal(posterior.variance().unwrap(), [1, 1])
+        equal(posterior.mean(return_result=True).unwrap(), eye[1])
+        equal(posterior.variance(return_result=True).unwrap(), [1, 1])
     with pytest.raises(ValueError, match="nonnegative"):
         prior.condition(h, y, noise_precision=-1.0)
     assert (
@@ -1210,7 +1294,7 @@ def test_exact_condition_large_prior_mean(backend, check, h, mu, y, rank):
     prior = Gaussian.from_covariance(
         stx.dense(array(np.eye(mu.size, dtype=np.float32))), array(mu), check=check
     )
-    answer = prior.condition(stx.dense(array(h)), array(y), rank=rank).mean()
+    answer = prior.condition(stx.dense(array(h)), array(y), rank=rank).mean(return_result=True)
     gain = np.linalg.pinv(h.astype(np.float64))
     reference = mu + gain @ (y - h.astype(np.float64) @ mu)
     equal(answer.unwrap(), reference, atol=2e-6)
@@ -1244,7 +1328,7 @@ def test_exact_condition_large_correlated_mean(backend, check):
     posterior = prior.condition(stx.dense(array(h)), array(y))
     # The prior mean lies in the gain's range, so only the observation contributes.
     reference = cross @ np.linalg.solve((h @ cross).astype(float), y)
-    equal(posterior.mean().unwrap(), reference, atol=2e-6)
+    equal(posterior.mean(return_result=True).unwrap(), reference, atol=2e-6)
     assert posterior.rank == 1
 
 
@@ -1254,7 +1338,7 @@ def test_jitted_scalar_precision_accepts_zero_and_rejects_negative():
 
     @jax.jit
     def update(weight):
-        return prior.condition(h, jnp.ones(1), noise_precision=weight).mean()
+        return prior.condition(h, jnp.ones(1), noise_precision=weight).mean(return_result=True)
 
     equal(update(jnp.array(0.0)).unwrap(), [0, 0])
     assert update(jnp.array(-1.0)).status == stx.Status.VIOLATED
@@ -1266,7 +1350,9 @@ def test_dense_root_psd_tolerance_tracks_spectral_scale(backend):
         for negative, expected in ((1e-8, stx.Status.OK), (1e-3, stx.Status.VIOLATED)):
             values = np.array([-negative, 1], dtype=np.float32) * scale
             root = stx.sqrt(stx.dense(array(np.diag(values)), stx.positive_semidefinite))
-            answer = stx.compute(stx.apply(root, array(np.ones(2, dtype=np.float32))))
+            answer = stx.compute(
+                stx.apply(root, array(np.ones(2, dtype=np.float32))), return_result=True
+            )
             assert answer.status == expected
             if expected == stx.Status.OK:
                 equal(answer.value, [0, np.sqrt(values[1])], rtol=2e-6)

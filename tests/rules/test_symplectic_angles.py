@@ -58,7 +58,7 @@ def test_symplectic_form(backend, m):
         (stx.solve(j, array(rhs)), _form(m).T @ rhs),
         (j @ j @ array(rhs), -rhs),
     ):
-        answer = stx.compute(query, limits=LIMITS)
+        answer = stx.compute(query, limits=LIMITS, return_result=True)
         assert np.asarray(answer.ok).all()
         np.testing.assert_array_equal(answer.value, expected)
 
@@ -78,12 +78,14 @@ def test_symplectic_closures_and_checked_reductions(backend):
         assert not plan.forms
         assert not {"lu", "cholesky", "qr", "svd"} & {ins.op for ins in plan.program.body}
         assert "verified" in plan.explain() and "symplectic" in plan.explain()
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert np.asarray(answer.ok).all()
         np.testing.assert_allclose(answer.value, np.linalg.solve(entries, rhs), atol=1e-13)
 
     for expr in (a, a.T, stx.inv(a), a @ a, stx.symplectic_form(2)):
-        log, signed = stx.compute((stx.logabsdet(expr), stx.slogdet(expr)), limits=LIMITS)
+        log, signed = stx.compute(
+            (stx.logabsdet(expr), stx.slogdet(expr)), limits=LIMITS, return_result=True
+        )
         assert log.ok and signed.ok
         assert log.value == 0
         np.testing.assert_array_equal(signed.value, (1, 0))
@@ -96,7 +98,7 @@ def test_symplectic_dense_violation(backend):
     op = stx.dense(array(entries), stx.symplectic)
     rhs = array(np.zeros(4))
     for query in (stx.solve(op, rhs), stx.logabsdet(op), stx.slogdet(op)):
-        assert stx.compute(query, limits=LIMITS).status == stx.Status.VIOLATED
+        assert stx.compute(query, limits=LIMITS, return_result=True).status == stx.Status.VIOLATED
 
 
 def test_symplectic_rejects_odd_rectangular_and_complex_promises():
@@ -113,16 +115,19 @@ def test_hamiltonian_exponential(backend):
     a = stx.exp(stx.symplectic_form(1) @ stx.dense(array(h), stx.hermitian))
     for op in (a, a.T, a.H, stx.inv(a)):
         assert stx.symplectic in _infer(op)
-        result = stx.compute(stx.slogdet(op), limits=LIMITS)
+        result = stx.compute(stx.slogdet(op), limits=LIMITS, return_result=True)
         assert result.ok
         np.testing.assert_array_equal(result.value, (1, 0))
     rhs = np.arange(2, dtype=float)
-    result = stx.compute(a @ array(rhs))
+    result = stx.compute(a @ array(rhs), return_result=True)
     assert result.ok
     np.testing.assert_allclose(result.value, expm(_form(1) @ h) @ rhs, atol=1e-13)
     assert stx.symplectic in _infer(stx.exp(stx.symplectic_form(1)))
     invalid = stx.exp(stx.symplectic_form(1) @ stx.dense(array(np.triu(h)), stx.hermitian))
-    assert stx.compute(stx.slogdet(invalid), limits=LIMITS).status == stx.Status.VIOLATED
+    assert (
+        stx.compute(stx.slogdet(invalid), limits=LIMITS, return_result=True).status
+        == stx.Status.VIOLATED
+    )
 
 
 @pytest.mark.parametrize("complex_frames", [False, True])
@@ -136,7 +141,9 @@ def test_principal_angles_tiny_and_unequal_frames(backend, complex_frames):
         phase = np.exp(1j * np.arange(9))[:, None]
         u, v = u * phase, v * phase * np.exp(1j * np.arange(4))
     for first, second in ((u, v), (v, u)):
-        result = stx.compute(stx.principal_angles(stx.orthonormal(array(first)), array(second)))
+        result = stx.compute(
+            stx.principal_angles(stx.orthonormal(array(first)), array(second)), return_result=True
+        )
         assert result.ok
         np.testing.assert_allclose(result.value, angles, atol=1e-15, rtol=0)
 
@@ -145,10 +152,10 @@ def test_principal_angles_endpoints_and_invalid_frames(backend):
     _, array = backend
     u = np.eye(4)[:, :2]
     v = np.eye(4)[:, [0, 2]]
-    result = stx.compute(stx.principal_angles(array(u), array(v)))
+    result = stx.compute(stx.principal_angles(array(u), array(v)), return_result=True)
     assert result.ok
     np.testing.assert_allclose(result.value, [0, np.pi / 2], atol=1e-15, rtol=0)
-    empty = stx.compute(stx.principal_angles(array(u), array(v[:, :0])))
+    empty = stx.compute(stx.principal_angles(array(u), array(v[:, :0])), return_result=True)
     assert empty.ok and empty.value.shape == (0,)
     for first, second in (
         (2 * u, v),
@@ -157,7 +164,9 @@ def test_principal_angles_endpoints_and_invalid_frames(backend):
         (np.ones_like(u) * 1e200, v),
         (np.ones((4, 5)), v),
     ):
-        invalid = stx.compute(stx.principal_angles(array(first), stx.dense(array(second))))
+        invalid = stx.compute(
+            stx.principal_angles(array(first), stx.dense(array(second))), return_result=True
+        )
         assert invalid.status == stx.Status.VIOLATED
     with pytest.raises(ValueError, match="same number of rows"):
         stx.principal_angles(array(u), array(v[:3]))
@@ -206,7 +215,7 @@ def test_symplectic_solve_derivatives(backend):
             xp = np if name == "numpy" else jnp
             sine, cosine = xp.sin(offset), xp.cos(offset)
         op = stx.dense(cosine * array(entries) + sine * array(direction), stx.symplectic)
-        return stx.compute(stx.solve(op, array(vector)), limits=LIMITS).value
+        return stx.compute(stx.solve(op, array(vector)), limits=LIMITS)
 
     changed = _derivatives(
         name, array, action, (np.array(0.0), rhs), (np.array(1.0), drhs), rhs + 1
@@ -232,7 +241,7 @@ def test_principal_angles_derivatives(backend, complex_frames):
         return array(first) * c + array(second) * s
 
     def f(x, y):
-        return stx.compute(stx.principal_angles(frames(array(x)), frames(array(y)))).value
+        return stx.compute(stx.principal_angles(frames(array(x)), frames(array(y))))
 
     x, y = np.array([0.11, 0.32, -0.07]), np.array([0.25, 1.34, 0.39])
     dx, dy = np.array([0.7, -0.2, 0.9]), np.array([-0.3, 0.6, 0.1])
@@ -243,19 +252,23 @@ def test_principal_angles_derivatives(backend, complex_frames):
 def test_full_space_angles_and_nonfinite_frames(backend):
     _, array = backend
     wavelet = stx.wavelet(8)
-    answer = stx.compute(stx.principal_angles(u=wavelet, v=stx.identity(8)), limits=LIMITS)
+    answer = stx.compute(
+        stx.principal_angles(u=wavelet, v=stx.identity(8)), limits=LIMITS, return_result=True
+    )
     np.testing.assert_array_equal(answer.unwrap(), np.zeros(8))
     for entry, status in [(np.nan, stx.Status.UNRESOLVED), (2.0, stx.Status.VIOLATED)]:
         frame = np.eye(8, 2)
         frame[0, 0] = entry
         assert (
             stx.compute(
-                stx.principal_angles(wavelet, stx.orthonormal(array(frame))), limits=LIMITS
+                stx.principal_angles(wavelet, stx.orthonormal(array(frame))),
+                limits=LIMITS,
+                return_result=True,
             ).status
             == status
         )
         ordinary = stx.principal_angles(array(frame), array(np.eye(8, 2)))
-        assert stx.compute(ordinary).status == status
+        assert stx.compute(ordinary, return_result=True).status == status
     structured = stx.diag(array(np.ones(8)))
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.principal_angles(structured, structured), limits=LIMITS)

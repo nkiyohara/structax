@@ -60,7 +60,7 @@ class Query(Structured):
     __array_priority__ = 1000
 
     def _arithmetic(self, *args):
-        raise TypeError("A query is lazy. Use stx.compute(query).value for arithmetic.")
+        raise TypeError("A query is lazy. Use stx.compute(query) for arithmetic.")
 
     __add__ = __radd__ = __sub__ = __rsub__ = _arithmetic
     __mul__ = __rmul__ = __truediv__ = __rtruediv__ = _arithmetic

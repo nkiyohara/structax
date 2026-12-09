@@ -45,7 +45,7 @@ REFUSALS = (stx.PlanningError, stx.Unsupported, stx.SearchBudgetExceeded)
 def answer_or_refusal(query, **options):
     """The answer, or None for a refusal that states a reason. Any other exception fails."""
     try:
-        return stx.compute(query, **options)
+        return stx.compute(query, **options, return_result=True)
     except REFUSALS as refusal:
         assert str(refusal).strip(), "a refusal must say why"
         return None
@@ -74,7 +74,7 @@ def _compare_answers(sample, limits, *, require_ok=False):
         try:
             query = ask(sample.operator)
             if require_ok:
-                answer = stx.compute(query, limits=limits)
+                answer = stx.compute(query, limits=limits, return_result=True)
             else:
                 answer = answer_or_refusal(query, limits=limits)
         except Exception as error:
@@ -183,12 +183,12 @@ def test_forward_and_reverse_mode_are_transposes(seed):
         values = list(slots)
         for i, x in zip(floating, inputs, strict=True):
             values[i] = x
-        return stx.compute(join(structure, values)).value
+        return stx.compute(join(structure, values))
 
     directions = tuple(map(draw, points))
     where = f"{name} of {sample.describe()}"
     try:
-        answer = stx.compute(query)
+        answer = stx.compute(query, return_result=True)
     except REFUSALS as err:
         assert str(err).strip(), where
         return
@@ -260,7 +260,7 @@ def _sampled_compositions(sample, limits):
             if draw is None or not draw.ok:
                 break
         else:
-            draw = stx.compute(stx.sample(covariance, key), limits=limits)
+            draw = stx.compute(stx.sample(covariance, key), limits=limits, return_result=True)
             assert draw.ok, (sample.describe(), covariance, draw.status)
             yield kind
 
@@ -337,7 +337,7 @@ def test_a_broken_requirement_is_never_ok(seed):
             "stx.compute(q, limits=stx.Limits(form=0))"
         )
         plan = stx.plan(query, limits=stx.Limits(form=0))
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         value = np.asarray(answer.value)
         assert np.all(np.asarray(answer.status) != stx.Status.OK), where
         assert value.dtype == plan.program.results[0].value.dtype, where

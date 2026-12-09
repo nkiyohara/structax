@@ -234,7 +234,7 @@ def _check_packed_equals_independent(
         rhs = rng.normal(size=(op.shape[0] if kind in ("solve", "lstsq") else op.shape[1], width))
         query = _query(kind, op, backend(rhs))
         plan = stx.plan(query, limits=limits)
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert np.asarray(result.value).shape[-1:] == (width,)
         assert np.asarray(result.status).shape == (width,)
         if not width:
@@ -244,10 +244,10 @@ def _check_packed_equals_independent(
             data = rhs.copy()
             if invalid is not None:
                 data[0, -1] = invalid
-            packed = plan(_query(kind, op, backend(data)))
+            packed = plan(_query(kind, op, backend(data)), return_result=True)
             queries = tuple(_query(kind, op, backend(data[:, j])) for j in range(width))
-            independent = tuple(stx.compute(q, limits=limits) for q in queries)
-            joint = stx.plan(queries, limits=limits)(queries)
+            independent = tuple(stx.compute(q, limits=limits, return_result=True) for q in queries)
+            joint = stx.plan(queries, limits=limits)(queries, return_result=True)
             for j, (single, together) in enumerate(zip(independent, joint, strict=True)):
                 _compare(together, single)
                 np.testing.assert_allclose(
@@ -332,9 +332,9 @@ def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
 
     assert count(plan) == 1 < sum(count(p) for p in independent)
     assert "batched_conjugate_gradient" in {i.op for i in plan.program.body}
-    results = plan(queries)
+    results = plan(queries, return_result=True)
     for result, single, query in zip(results, independent, queries, strict=True):
-        _compare(result, single(query))
+        _compare(result, single(query, return_result=True))
     assert int(results[0].status) == int(results[1].status) == stx.Status.OK
     assert int(results[2].status) == stx.Status.NOT_CONVERGED
     assert int(results[3].status) != stx.Status.OK
@@ -489,10 +489,12 @@ def _check_specialized_rule_columns(
             data = rhs.copy()
             if invalid is not None:
                 data[0, -1] = invalid
-            packed = plan(query(data))
+            packed = plan(query(data), return_result=True)
             assert np.asarray(packed.status).shape == (width,)
             for j in range(width):
-                independent = stx.compute(query(data[:, j]), rules=rules, limits=limits)
+                independent = stx.compute(
+                    query(data[:, j]), rules=rules, limits=limits, return_result=True
+                )
                 np.testing.assert_allclose(
                     np.asarray(packed.value)[..., j],
                     independent.value,

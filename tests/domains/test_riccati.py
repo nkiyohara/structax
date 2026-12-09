@@ -36,7 +36,7 @@ def test_jax_reference(discrete, complex):
     args = problem(discrete, complex)
     solver = dare if discrete else care
     reference = solve_discrete_are if discrete else solve_continuous_are
-    result = jax.jit(solver)(*map(jnp.asarray, args))
+    result = jax.jit(lambda *args: solver(*args, return_result=True))(*map(jnp.asarray, args))
     assert result.ok, result
     assert result.diagnostics.residual_norm < 1e-10
     assert result.diagnostics.stability_margin > 0
@@ -55,7 +55,7 @@ def test_jax_implicit_derivatives(discrete, complex):
         directions = [x + 0.1j * rng.normal(size=x.shape) for x in directions]
     directions[2:] = [(x + x.conj().T) / 2 for x in directions[2:]]
     inputs, tangents = tuple(map(jnp.asarray, args)), tuple(map(jnp.asarray, directions))
-    run = jax.jit(lambda *p: solver(*p).value)
+    run = jax.jit(lambda *p: solver(*p))
     _, dx = jax.jvp(run, inputs, tangents)
     step = 1e-5
     plus = reference(*(x + step * d for x, d in zip(args, directions, strict=True)))
@@ -76,7 +76,7 @@ def test_torch_reference_autograd(discrete, complex):
     reference = solve_discrete_are if discrete else solve_continuous_are
     tensors = tuple(torch.tensor(x, requires_grad=True) for x in args)
     with stx.use_backend("torch"):
-        result = solver(*tensors)
+        result = solver(*tensors, return_result=True)
         assert result.ok, result
         np.testing.assert_allclose(result.value.detach().numpy(), reference(*args), atol=2e-10)
         gradients = torch.autograd.grad(result.value.real.sum(), tensors)
@@ -98,15 +98,15 @@ def test_torch_reference_autograd(discrete, complex):
 def test_stabilizing_branch_and_invalid_promises(solver):
     one = jnp.ones((1, 1))
     a = one * (1.0 if solver is care else 1.2)
-    result = solver(a, one, one, one, x0=2 * one)
+    result = solver(a, one, one, one, x0=2 * one, return_result=True)
     assert result.ok
     reference = solve_continuous_are if solver is care else solve_discrete_are
     np.testing.assert_allclose(result.value, reference(a, one, one, one), atol=1e-10)
     for result in (
-        solver(a, one, one, one),
-        solver(-one * 0.5, one, -one, one),
-        solver(-one * 0.5, one, one, -one),
-        solver(-one * 0.5, one, one, 0 * one),
+        solver(a, one, one, one, return_result=True),
+        solver(-one * 0.5, one, -one, one, return_result=True),
+        solver(-one * 0.5, one, one, -one, return_result=True),
+        solver(-one * 0.5, one, one, 0 * one, return_result=True),
     ):
         assert not result.ok
         assert np.isnan(result.value).all()
@@ -115,11 +115,11 @@ def test_stabilizing_branch_and_invalid_promises(solver):
 def test_zero_residual_is_not_a_stability_certificate():
     zero, one = jnp.zeros((1, 1)), jnp.ones((1, 1))
     for solver, a in ((care, one), (dare, 2 * one)):
-        result = jax.jit(solver)(a, zero, zero, one)
+        result = jax.jit(lambda *args: solver(*args, return_result=True))(a, zero, zero, one)
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
     for solver, a in ((care, -1e-16 * one), (dare, one)):
-        result = solver(a, zero, zero, one)
+        result = solver(a, zero, zero, one, return_result=True)
         assert result.status == stx.Status.UNRESOLVED
 
 
@@ -139,14 +139,14 @@ def test_tangent_plan_is_one_matrix_equation():
 def test_failure_status_and_derivative(solver):
     one = jnp.ones((1, 1))
     a = -0.5 * one
-    result = solver(a, one, one, one, max_iterations=0)
+    result = solver(a, one, one, one, max_iterations=0, return_result=True)
     assert result.status == stx.Status.NOT_CONVERGED
     assert result.diagnostics.residual_norm > 0
     assert np.isnan(result.value).all()
-    gradient = jax.grad(lambda t: solver(a, one, t * one, one, max_iterations=0).value.sum())(1.0)
+    gradient = jax.grad(lambda t: solver(a, one, t * one, one, max_iterations=0).sum())(1.0)
     assert np.isnan(gradient)
     for q, r in ((one * jnp.nan, one), (one, one * jnp.nan)):
-        result = solver(a, one, q, r)
+        result = solver(a, one, q, r, return_result=True)
         assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
 
@@ -155,19 +155,17 @@ def test_failure_status_and_derivative(solver):
 def test_single_precision_and_initial_guess_derivative(solver):
     one = jnp.ones((2, 2), dtype=jnp.float32)
     a, q, r = -0.5 * jnp.eye(2, dtype=jnp.float32), one, jnp.eye(2, dtype=jnp.float32)
-    result = solver(a, one * 0.1, q, r)
+    result = solver(a, one * 0.1, q, r, return_result=True)
     assert result.ok
     assert result.value.dtype == jnp.float32
-    derivative = jax.grad(lambda t: solver(a, one * 0.1, q, r, x0=t * q, atol=1e-5).value.sum())(
-        0.1
-    )
+    derivative = jax.grad(lambda t: solver(a, one * 0.1, q, r, x0=t * q, atol=1e-5).sum())(0.1)
     assert derivative == 0
 
 
 def test_nonhermitian_input_is_not_silently_changed():
     a, b, q, r = problem()
     q[0, 1] += 1
-    result = care(*map(jnp.asarray, (a, b, q, r)))
+    result = care(*map(jnp.asarray, (a, b, q, r)), return_result=True)
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
@@ -178,7 +176,7 @@ def test_torch_invalid_input(solver):
     one = torch.ones((1, 1), dtype=torch.float64)
     with stx.use_backend("torch"):
         for q, r in ((one, -one), (one, one * 0), (one * float("nan"), one)):
-            result = solver(-0.5 * one, one, q, r)
+            result = solver(-0.5 * one, one, q, r, return_result=True)
             assert not result.ok
             assert torch.isnan(result.value).all()
 
@@ -187,7 +185,7 @@ def test_final_stability_rejection_invalidates_derivatives():
     one = jnp.ones((1, 1))
 
     def solve(q):
-        return care(-one, one, q * one, one, x0=10 * one, stability_margin=2.0)
+        return care(-one, one, q * one, one, x0=10 * one, stability_margin=2.0, return_result=True)
 
     assert solve(1.0).status == stx.Status.UNRESOLVED
     assert np.isnan(jax.grad(lambda q: solve(q).value.sum())(1.0))
@@ -196,7 +194,7 @@ def test_final_stability_rejection_invalidates_derivatives():
 def test_unresolved_definite_input_is_distinct_from_false_promise():
     eye = jnp.eye(2)
     for solver in (care, dare):
-        result = solver(-0.5 * eye, eye, eye, jnp.diag(jnp.array([1.0, 1e-16])))
+        result = solver(-0.5 * eye, eye, eye, jnp.diag(jnp.array([1.0, 1e-16])), return_result=True)
         assert result.status == stx.Status.UNRESOLVED
 
 
@@ -213,7 +211,7 @@ def test_split_riccati_derivative_controls(solver):
             one,
             derivative_method=method,
             derivative_rtol=1e-12 if method != "direct" else None,
-        ).value.sum()
+        ).sum()
 
     direct = jax.grad(lambda q: solve(q, "direct"))(1.0)
     iterative = jax.grad(lambda q: solve(q, stx.GMRES(preconditioner=None)))(1.0)

@@ -53,7 +53,9 @@ def test_rounded_hermitian_circulant_solve(backend, scale):
     lam = 1 + rng.uniform(0, 1, n)
     lam = (lam + np.roll(lam[::-1], 1)) / 2
     c = np.real(np.fft.ifft(lam)) * scale
-    result = stx.compute(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))))
+    result = stx.compute(
+        stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))), return_result=True
+    )
     assert result.ok
     np.testing.assert_allclose(
         array(result.value), np.linalg.solve(circulant_dense(c), np.ones(n)), rtol=3e-14
@@ -69,7 +71,9 @@ def test_circulant_rejects_genuine_hermitian_violations(backend, complex_column)
         c[0] += 1e-3j
     else:
         c[1] += 1e-3
-    result = stx.compute(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))))
+    result = stx.compute(
+        stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))), return_result=True
+    )
     assert result.status == stx.Status.VIOLATED
 
 
@@ -78,7 +82,9 @@ def test_complex_hermitian_circulant_retains_complex_actions(backend):
     eigenvalues = 1 + np.random.default_rng(4).uniform(size=9)
     column = np.fft.ifft(eigenvalues)
     rhs = np.arange(1.0, 10.0)
-    result = stx.compute(stx.solve(stx.circulant(convert(column), PD), convert(rhs)))
+    result = stx.compute(
+        stx.solve(stx.circulant(convert(column), PD), convert(rhs)), return_result=True
+    )
     assert result.ok and array(result.value).dtype.kind == "c"
     np.testing.assert_allclose(
         array(result.value), np.linalg.solve(circulant_dense(column), rhs), rtol=3e-14, atol=3e-14
@@ -102,7 +108,7 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
             + stx.low_rank(convert(u))
         )
         query = stx.logdet(a) if kind == "logdet" else stx.trace(stx.inv(a))
-        return stx.compute(query).value
+        return stx.compute(query)
 
     s = convert(0.7)
     inverse = np.linalg.inv(base + 0.7 * np.eye(n))
@@ -206,9 +212,7 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
     np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
 
     def f(s):
-        return stx.compute(
-            stx.sample(covariance(s), key, count=3), limits=stx.Limits(form=0)
-        ).value.sum()
+        return stx.compute(stx.sample(covariance(s), key, count=3), limits=stx.Limits(form=0)).sum()
 
     s = convert(0.7)
     difference = (array(f(s + 1e-5)) - array(f(s - 1e-5))) / 2e-5
@@ -224,7 +228,7 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         derivative = (f(s + 2e-5) - f(s - 2e-5)) / 4e-5
     np.testing.assert_allclose(array(derivative), difference, rtol=2e-8, atol=2e-9)
     for bad in (0.0, -0.1, np.nan, np.inf):
-        failed = plan(stx.sample(covariance(convert(bad)), key, count=64))
+        failed = plan(stx.sample(covariance(convert(bad)), key, count=64), return_result=True)
         assert failed.status == stx.Status.VIOLATED
         assert np.isnan(array(failed.value)).all()
 
@@ -243,12 +247,14 @@ def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
     # The only extra work is the fixed-size runtime scalar promise check.
     assert promised.program.work.flops.value == literal.program.work.flops.value + 6
     np.testing.assert_allclose(
-        array(promised(query).value),
-        array(literal(stx.diagonal(stx.inv(2.0 * base))).value),
+        array(promised(query)),
+        array(literal(stx.diagonal(stx.inv(2.0 * base)))),
         rtol=3e-14,
     )
     for bad in (0.0, -1.0, np.nan, np.inf):
-        failed = promised(stx.diagonal(stx.inv(stx.positive(convert(bad)) * base)))
+        failed = promised(
+            stx.diagonal(stx.inv(stx.positive(convert(bad)) * base)), return_result=True
+        )
         assert failed.status == stx.Status.VIOLATED
         assert np.isnan(array(failed.value)).all()
 
@@ -265,7 +271,7 @@ def test_scaled_inverse_diagonal_offsets_and_derivative(offset):
     expected = np.diagonal(np.linalg.inv(dense), offset=offset).sum()
 
     def f(s):
-        return stx.compute(stx.diagonal(stx.inv(stx.positive(s) * base), offset=offset)).value.sum()
+        return stx.compute(stx.diagonal(stx.inv(stx.positive(s) * base), offset=offset)).sum()
 
     np.testing.assert_allclose(f(jnp.asarray(2.0)), expected / 2, rtol=3e-14, atol=1e-15)
     np.testing.assert_allclose(jax.grad(f)(jnp.asarray(2.0)), -expected / 4, rtol=3e-14, atol=1e-15)
@@ -282,7 +288,9 @@ def test_unconstrained_array_shift_gets_positive_guidance():
     constrained = a + stx.positive(jnp.asarray(0.7)) * stx.identity(5)
     assert PD in infer(constrained, stx.rules.default_rules)
     assert stx.compute(
-        stx.solve(constrained, jnp.ones(5), method=stx.CG()), limits=stx.Limits(form=0)
+        stx.solve(constrained, jnp.ones(5), method=stx.CG()),
+        limits=stx.Limits(form=0),
+        return_result=True,
     ).ok
 
 
@@ -298,6 +306,7 @@ def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
     assert stx.compute(
         stx.solve(a, jnp.ones(5), method=stx.CG(preconditioner=preconditioner)),
         limits=stx.Limits(form=0),
+        return_result=True,
     ).ok
 
 

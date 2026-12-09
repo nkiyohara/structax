@@ -49,7 +49,7 @@ def storage(cost):
 
 
 def value(query):
-    return stx.unwrap(stx.compute(query, limits=LIMITS))
+    return stx.unwrap(stx.compute(query, limits=LIMITS, return_result=True))
 
 
 def derivatives(name, function, point, direction):

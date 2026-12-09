@@ -39,7 +39,7 @@ def double_precision():
 
 
 def _compute(queries, *, rules=RULES):
-    return stx.compute(queries, limits=LIMITS, rules=rules)
+    return stx.compute(queries, limits=LIMITS, rules=rules, return_result=True)
 
 
 def _toeplitz_matrix(column, row=None, *, n=None, xp=np):
@@ -83,7 +83,7 @@ def test_generalized_schur_solve_and_logdet(n, complex_entries):
     assert [r.name for r in plan.rules_used].count("superfast_toeplitz") == 1
     assert sum(i.op == "_generalized_schur" for i in plan.program.body) == 1
     assert {p.name for _, p in plan.verified} >= {"positive_definite", "hermitian"}
-    solved, determinant = plan(queries)
+    solved, determinant = plan(queries, return_result=True)
     matrix = _toeplitz_matrix(column, n=n)
     _assert_solve(solved, matrix, rhs)
     assert determinant.ok
@@ -206,11 +206,13 @@ def test_cauchy_queries_guard_coincident_nodes_on_the_same_plan():
         disjoint = queries(np.array([3.0, 2.0]))
         plan = stx.plan(coincident, limits=LIMITS)
         assert stx.plan(disjoint, limits=LIMITS) is plan
-        for result in plan(coincident):
+        for result in plan(coincident, return_result=True):
             assert result.status == stx.Status.UNRESOLVED
             assert np.isnan(result.value).all()
         for result, expected in zip(
-            plan(disjoint), ([-5 / 6, -3 / 2], [-1 / 3, -1], -4 / 3), strict=True
+            plan(disjoint, return_result=True),
+            ([-5 / 6, -3 / 2], [-1 / 3, -1], -4 / 3),
+            strict=True,
         ):
             assert result.ok
             np.testing.assert_allclose(result.value, expected)
@@ -283,7 +285,7 @@ def test_gko_partial_pivoting_and_saved_factor_orientations():
         queries = stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)
         plan = stx.plan(queries, limits=LIMITS, rules=RULES)
         assert "gko_lu" not in {r.name for r in plan.rules_used}
-        solved, determinant, magnitude = plan(queries)
+        solved, determinant, magnitude = plan(queries, return_result=True)
         _assert_solve(solved, target, rhs)
         assert determinant.ok and magnitude.ok
         np.testing.assert_allclose(determinant.value, np.linalg.slogdet(target), atol=2e-13)
@@ -305,7 +307,7 @@ def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko(complex_entries):
     queries = stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a)
     plan = stx.plan(queries, limits=LIMITS, rules=RULES)
     assert "gko_lu" in {r.name for r in plan.rules_used}
-    solved, determinant, magnitude = plan(queries)
+    solved, determinant, magnitude = plan(queries, return_result=True)
     _assert_solve(solved, matrix, rhs)
     assert determinant.ok and magnitude.ok
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-13)
@@ -484,7 +486,7 @@ def test_direct_builders_solve_and_logdet_against_numpy(kind, orientation):
             "lti_resolvent": "lti_diagonal_to_toeplitz",
         }[kind]
         assert expected_rule in names
-        solved, determinant, magnitude = plan(queries)
+        solved, determinant, magnitude = plan(queries, return_result=True)
         assert np.all(solved.ok) and determinant.ok and magnitude.ok
         np.testing.assert_allclose(solved.value, np.linalg.solve(matrix, rhs), rtol=2e-12)
         np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-12)

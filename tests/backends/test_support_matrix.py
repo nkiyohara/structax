@@ -52,7 +52,7 @@ def test_solve_matrix(backend, dtype, case, rule, form):
     query, matrix, rhs = _problem(backend, dtype, case)
     plan = stx.plan(query, limits=stx.Limits(form=form))
     assert rule in {selected.name for selected in plan.rules_used}
-    result = plan(query)
+    result = plan(query, return_result=True)
     solution = _value(result, backend, dtype)
     _close(solution, np.linalg.solve(matrix, rhs), dtype)
     residual = np.linalg.norm(rhs - matrix @ solution)
@@ -88,7 +88,7 @@ def test_queries(backend, dtype):
         eigenvalues=stx.eigvals(spd),
         singular_values=stx.svdvals(rect_op),
     )
-    results = stx.compute(queries)
+    results = stx.compute(queries, return_result=True)
     a, general, rect, rhs = map(_wide, (hermitian, general, rect, rhs))
     real_dtype = np.empty((), dtype).real.dtype
     expected = dict(
@@ -120,12 +120,12 @@ def test_sample_matches_the_chosen_root(backend, dtype):
     query = stx.sample(operator, key, count=3)
     plan = stx.plan(query)
     assert "cholesky" in plan.explain()
-    draws = _value(plan(query), backend, dtype)
+    draws = _value(plan(query, return_result=True), backend, dtype)
     noise = backend.host(backend.normal(key, draws.shape, dtype))
     _close(draws, np.linalg.cholesky(_wide(matrix)) @ _wide(noise), dtype)
-    np.testing.assert_array_equal(draws, _value(plan(query), backend, dtype))
+    np.testing.assert_array_equal(draws, _value(plan(query, return_result=True), backend, dtype))
     rekeyed = stx.sample(operator, backend.key(124), count=3)
-    assert not np.array_equal(draws, _value(plan(rekeyed), backend, dtype))
+    assert not np.array_equal(draws, _value(plan(rekeyed, return_result=True), backend, dtype))
 
 
 @pytest.mark.parametrize(
@@ -165,7 +165,7 @@ def test_failed_solves_mask_every_rhs(backend, dtype, case, expected):
     plan = stx.plan(query)
     if case == "violated_hermitian":
         assert stx.hermitian in {prop for _, prop in plan.verified}
-    result = plan(query)
+    result = plan(query, return_result=True)
     np.testing.assert_array_equal(backend.host(result.status), [expected, expected])
     value = backend.host(result.value)
     assert value.dtype == np.dtype(dtype)
@@ -186,7 +186,7 @@ def test_jax_transforms(jax_cpu, dtype, case):
     scale, rhs = inputs
 
     def run(a, b):
-        return plan(request(a, b))
+        return plan(request(a, b), return_result=True)
 
     eager = run(*inputs)
     eager_value = _value(eager, jax_cpu, dtype)
@@ -229,7 +229,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     torch = torch_cpu.torch
     query = request(*inputs)
     _, arrays = split(query)
-    eager = plan(query)
+    eager = plan(query, return_result=True)
     eager_value = _value(eager, torch_cpu, dtype)
     compiled = torch_compile(plan.call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*arrays)
@@ -240,7 +240,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     differentiable = tuple(x.requires_grad_() for x in inputs)
     result = plan(request(*differentiable))
     weight = torch_cpu.array(weight, dtype)
-    loss = torch.vdot(weight, result.value).real
+    loss = torch.vdot(weight, result).real
     bars = torch.autograd.grad(loss, differentiable)
     for actual, exact in zip(bars, expected_bars, strict=True):
         _close(torch_cpu.host(actual), exact, dtype)
@@ -252,7 +252,7 @@ def test_torch_refuses_unsupported_whole_plan_transforms(torch_cpu, transform):
     request, plan, inputs, _, _ = _transform_problem(torch_cpu, "float64", "dense_lu")
 
     def value(a, b):
-        return plan(request(a, b)).value
+        return plan(request(a, b))
 
     if transform == "vmap":
         with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
@@ -282,11 +282,15 @@ def test_pickle_and_plan_reuse(backend, dtype):
     plan = stx.plan(first, limits=limits)
     assert stx.plan(second, limits=limits) is stx.plan(singular, limits=limits) is plan
     assert first.vector is not second.vector
-    _close(_value(plan(first), backend, dtype), np.linalg.solve(_wide(matrix), _wide(rhs)), dtype)
-    second_result = plan(second)
+    _close(
+        _value(plan(first, return_result=True), backend, dtype),
+        np.linalg.solve(_wide(matrix), _wide(rhs)),
+        dtype,
+    )
+    second_result = plan(second, return_result=True)
     solution = _value(second_result, backend, dtype)
     _close(solution, np.linalg.solve(2 * _wide(matrix), -_wide(rhs)), dtype)
-    failure = plan(singular)
+    failure = plan(singular, return_result=True)
     assert failure.status == stx.Status.UNRESOLVED
     assert np.isnan(backend.host(failure.value)).all()
 
@@ -334,7 +338,7 @@ def test_jax_export_bytes(jax_cpu, dtype):
 def test_float16_diagonal_solve(backend):
     d = backend.array([3, 5, 7], "float16")
     b = backend.array([1, -2, 1], "float16")
-    result = stx.compute(stx.solve(stx.diag(d), b))
+    result = stx.compute(stx.solve(stx.diag(d), b), return_result=True)
     solution = _value(result, backend, "float16")
     expected = _wide(backend.host(b)) / _wide(backend.host(d))
     _close(solution, expected, "float16", eps_multiple=1)

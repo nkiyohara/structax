@@ -34,7 +34,7 @@ def test_positive_tensor_power(backend, function):
                 if distributed
                 else _power(stx.kron(a, b), function)
             )
-            return stx.compute(operator @ rhs, limits=stx.Limits(form=4)).value.sum()
+            return stx.compute(operator @ rhs, limits=stx.Limits(form=4)).sum()
 
         def reference(t):
             a = np.array([[2.0, 0.2], [0.2, 3.0]]) + t * np.eye(2)

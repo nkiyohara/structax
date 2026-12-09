@@ -56,6 +56,8 @@ def test_planning_error_names_operands_in_the_message_and_task():
     error = failed.value
     assert (error.query, error.where) == ("solve(P, b)", "P")
     assert "stx.solve(P, b, method=stx.GMRES())" in error.options
+    assert str(error).count("stx.solve(P, b, method=") == 1
+    assert "BiCGSTAB" in str(error) and "FlexibleGMRES" in str(error)
     assert error.task()["query"] == "solve(P, b)"
     assert error.task()["operators"][0]["path"] == "P"
 
@@ -76,7 +78,9 @@ def test_selected_inverse_entries_label():
 
 
 def test_a_concrete_scalar_jax_status_has_a_readable_name():
-    result = jax.jit(lambda x: stx.compute(stx.trace(stx.dense(x))))(jax.numpy.eye(2))
+    result = jax.jit(lambda x: stx.compute(stx.trace(stx.dense(x)), return_result=True))(
+        jax.numpy.eye(2)
+    )
     assert isinstance(result.status, jax.Array)
     assert result.status_name == "OK"
     assert "status=OK" in repr(result)

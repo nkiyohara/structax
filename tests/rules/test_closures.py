@@ -36,7 +36,7 @@ def backend(request):
 
 def value(query, expected, *, limits=0):
     p = stx.plan(query, limits=stx.Limits(form=limits))
-    result = p(query)
+    result = p(query, return_result=True)
     assert result.ok, result
     np.testing.assert_allclose(np.asarray(result.value), expected, rtol=2e-10, atol=2e-10)
     return p
@@ -74,7 +74,7 @@ def test_diagonal_inverse(backend, orientation, n):
 def test_inverse_guards(backend, entries, properties, status):
     a = stx.diag(backend(entries), *properties)
     for offset in (0, 1):
-        result = stx.compute(stx.diagonal(stx.inv(a), offset))
+        result = stx.compute(stx.diagonal(stx.inv(a), offset), return_result=True)
         assert result.status == status
 
 
@@ -239,7 +239,7 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
 
     def actual(d, u):
         q, det = p(queries(d, u))
-        return q.value + det.value
+        return q + det
 
     def expected(d, u):
         k = jnp.diag(d) + u @ u.T
@@ -267,7 +267,7 @@ def test_torch_gp_nll_forward_and_reverse():
     def actual(d, u):
         k = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
         q, det = stx.compute((stx.quad(stx.inv(k), y), stx.logdet(k)))
-        return q.value + det.value
+        return q + det
 
     def expected(d, u):
         k = torch.diag(d) + u @ u.T
@@ -289,7 +289,7 @@ def test_torch_gp_nll_forward_and_reverse():
 def test_integer_power_determinant(backend, exponent):
     d = np.array([2.0 + 0.3j, -3.0 + 0.2j])
     query = stx.slogdet(stx.power(stx.diag(backend(d)), exponent))
-    result = stx.compute(query)
+    result = stx.compute(query, return_result=True)
     assert result.ok
     expected = np.linalg.slogdet(np.diag(d**exponent))
     for a, b in zip(result.value, expected, strict=True):
@@ -334,10 +334,10 @@ def test_scaled_solve_shares_factorization_and_dynamic_weight_guards(backend):
     p = stx.plan(queries)
     assert sum(i.op == "cholesky" for i in p.program.body) == 1
     first, second = p(queries)
-    np.testing.assert_allclose(first.value, 2 * np.asarray(second.value))
+    np.testing.assert_allclose(first, 2 * np.asarray(second))
     for weight in (0.0, np.inf, np.nan):
         query = stx.solve(backend(np.array(weight)) * a, rhs)
-        assert stx.compute(query).status != stx.Status.OK
+        assert stx.compute(query, return_result=True).status != stx.Status.OK
 
 
 @pytest.mark.usefixtures("precision")
@@ -346,7 +346,7 @@ def test_triangular_pivot_checks(backend, bad):
     a = stx.triangular(backend(np.array([[2.0, 0.0], [1.0, bad]])))
     sparse = SparseTriangular(backend(np.array([2.0, 1.0, bad])), (0, 1, 1), (0, 0, 1), (2, 2))
     for operator in (a, sparse):
-        result = stx.compute(stx.diagonal(stx.inv(operator)))
+        result = stx.compute(stx.diagonal(stx.inv(operator)), return_result=True)
         assert result.status != stx.Status.OK
 
 
@@ -393,7 +393,7 @@ def test_unitary_eigen_singular_values_retain_derivative_bases(name):
     direction = np.array([0.1 + 0.2j, -0.1j, 0.2 - 0.1j])
 
     def actual(c):
-        return stx.compute(stx.svdvals(stx.circulant(c)), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.svdvals(stx.circulant(c)), limits=stx.Limits(form=0))
 
     if name == "jax":
         c, dc = jnp.asarray(entries), jnp.asarray(direction)
@@ -485,7 +485,7 @@ def _audit_leaf_projection(query):
 
     assert operations(direct) == operations(projected)
     assert _flops(direct) == _flops(projected)
-    expected, answer = direct(query), projected(query)
+    expected, answer = direct(query, return_result=True), projected(query, return_result=True)
     np.testing.assert_equal(np.asarray(answer.value), np.asarray(expected.value))
     np.testing.assert_array_equal(answer.status, expected.status)
     return projected, answer
@@ -530,7 +530,7 @@ def test_leaf_magnitude_projection(_prune_closure_backend, kind, complex_, edge,
     else:
         assert answer.status == stx.Status.OK
         np.testing.assert_allclose(answer.value, np.linalg.slogdet(matrix)[1], atol=1e-12)
-    signed = stx.compute(stx.slogdet(a), limits=stx.Limits(form=0))
+    signed = stx.compute(stx.slogdet(a), limits=stx.Limits(form=0), return_result=True)
     np.testing.assert_equal(np.asarray(answer.value), np.asarray(signed.value[1]))
     np.testing.assert_array_equal(answer.status, signed.status)
 
@@ -578,7 +578,7 @@ def test_leaf_derivatives_after_projection(_prune_closure_backend, kind, complex
             stx.logabsdet(_leaf(x, kind).H),
             rules=stx.rules.default_rules.without("logabsdet_leaf"),
             limits=stx.Limits(form=0),
-        ).value
+        )
 
     def reference(x):
         matrix = np.diag(x) if kind == "diagonal" else np.tril(x).copy()
@@ -625,8 +625,8 @@ def test_magnitude_composition_preserves_unitary_shortcuts(_prune_closure_backen
     query = stx.logabsdet(a)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert {rule, "logabsdet_unitary"} <= _names(plan)
-    assert plan(query).ok
-    np.testing.assert_allclose(plan(query).value, (2 if kind == "kron" else 1) * np.log(6))
+    assert plan(query, return_result=True).ok
+    np.testing.assert_allclose(plan(query), (2 if kind == "kron" else 1) * np.log(6))
     with pytest.raises(stx.PlanningError):
         stx.plan(query, rules=stx.rules.default_rules.without(rule), limits=stx.Limits(form=0))
 
@@ -643,7 +643,7 @@ def test_inverse_magnitude_avoids_live_phase_checks(_prune_closure_backend):
     assert _flops(direct) < _flops(generic)
     assert "prod" not in {i.op for i in direct.program.body}
     assert "prod" in {i.op for i in generic.program.body}
-    np.testing.assert_allclose(direct(query).value, generic(query).value)
+    np.testing.assert_allclose(direct(query), generic(query))
 
 
 @pytest.mark.usefixtures("_prune_closure_precision")
@@ -656,7 +656,7 @@ def test_unitary_magnitude_stays_constant(_prune_closure_backend, orthonormal):
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "logabsdet_unitary" in _names(plan)
     assert not {"matmul", "slogdet", "qr", "cholesky"} & {i.op for i in plan.program.body}
-    assert plan(query).ok and plan(query).value == 0
+    assert plan(query, return_result=True).ok and plan(query) == 0
 
 
 @pytest.mark.usefixtures("_prune_closure_precision")
@@ -667,13 +667,13 @@ def test_congruence_and_positive_logdet_keep_specialized_paths(_prune_closure_ba
     query = stx.logabsdet(x @ d @ x.H)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "logabsdet_congruent" in _names(plan)
-    np.testing.assert_allclose(plan(query).value, np.log(24))
+    np.testing.assert_allclose(plan(query), np.log(24))
     for lower, status in [(4.0, stx.Status.OK), (-4.0, stx.Status.VIOLATED)]:
         matrix = np.array([[3.0, 0.2], [0.2, lower]])
         query = stx.logdet(stx.dense(array(matrix), stx.positive_definite))
         plan = stx.plan(query)
         assert {"logdet_congruent", "cholesky"} <= _names(plan)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.status == status
         if status == stx.Status.OK:
             np.testing.assert_allclose(answer.value, np.linalg.slogdet(matrix)[1], atol=1e-12)
@@ -700,8 +700,8 @@ def test_cheaper_trace_contractions_remain(_prune_closure_backend, kind, complex
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert rule in _names(plan)
     assert not {"kron", "matmul", "map"} & {i.op for i in plan.program.body}
-    assert plan(query).ok
-    np.testing.assert_allclose(plan(query).value, np.trace(matrix), atol=1e-12)
+    assert plan(query, return_result=True).ok
+    np.testing.assert_allclose(plan(query), np.trace(matrix), atol=1e-12)
 
 
 @pytest.mark.usefixtures("_prune_closure_precision")
@@ -719,7 +719,7 @@ def test_leaf_rule_preserves_shared_goal_selection_budget():
     # Removing the leaf rule makes this query exceed the default selection budget.
     plan = stx.plan(queries)
     assert "logabsdet_leaf" in _names(plan)
-    solution, magnitude = plan(queries)
+    solution, magnitude = plan(queries, return_result=True)
     assert solution.ok and magnitude.ok
     matrix = np.diag(diagonal) + factors @ factors.T
     np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=1e-12)

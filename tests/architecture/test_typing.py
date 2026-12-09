@@ -15,7 +15,7 @@ import structax as stx
 def _assert_same_tree(queries, answers):
     if isinstance(queries, stx.Query):
         assert isinstance(answers, stx.Result)
-        np.testing.assert_array_equal(answers.value, stx.compute(queries).value)
+        np.testing.assert_array_equal(answers.value, stx.compute(queries))
         return
     assert type(queries) is type(answers)
     if isinstance(queries, dict):
@@ -40,8 +40,8 @@ def test_queries_keep_their_runtime_tree():
         {"nested": [(solve, {"determinant": determinant})], "empty": []},
     )
     for queries in shapes:
-        _assert_same_tree(queries, stx.compute(queries))
-        _assert_same_tree(queries, stx.plan(queries)(queries))
+        _assert_same_tree(queries, stx.compute(queries, return_result=True))
+        _assert_same_tree(queries, stx.plan(queries)(queries, return_result=True))
 
 
 @pytest.mark.parametrize("tool", ["mypy", "pyright"])
@@ -72,40 +72,44 @@ def test_consumer_static_result_types(tmp_path, tool):
 
         stx.linear(lambda x, scale: scale * x, (2, 2), b.dtype, inputs=(b,))
         rhs, determinant = stx.solve(K, b), stx.logdet(K)
-        answer = stx.compute(rhs)
+        answer = stx.compute(rhs, return_result=True)
         assert_type(answer, stx.Result[Any])
         answer.value
         answer.status
         answer.unwrap()
 
         pair = rhs, determinant
-        left, right = stx.compute(pair)
+        left, right = stx.compute(pair, return_result=True)
         assert_type(left, stx.Result[Any])
         assert_type(right, stx.Result[Any])
-        assert_type(stx.compute((rhs, rhs, rhs)),
+        assert_type(stx.compute((rhs, rhs, rhs), return_result=True),
                     tuple[stx.Result[Any], stx.Result[Any], stx.Result[Any]])
-        assert_type(stx.compute((rhs, rhs, rhs, rhs)),
+        assert_type(stx.compute((rhs, rhs, rhs, rhs), return_result=True),
                     tuple[stx.Result[Any], stx.Result[Any], stx.Result[Any], stx.Result[Any]])
         homogeneous = [rhs, rhs]
-        assert_type(stx.compute(homogeneous), list[stx.Result[Any]])
+        assert_type(stx.compute(homogeneous, return_result=True), list[stx.Result[Any]])
 
         def variable(queries: tuple[stx.Query, ...]) -> tuple[stx.Result[Any], ...]:
-            return assert_type(stx.compute(queries), tuple[stx.Result[Any], ...])
+            return assert_type(stx.compute(queries, return_result=True),
+                               tuple[stx.Result[Any], ...])
 
         def lookup(queries: Mapping[str, stx.Query]) -> stx.Result[Any]:
-            return assert_type(stx.compute(queries)["rhs"], stx.Result[Any])
+            return assert_type(stx.compute(queries, return_result=True)["rhs"], stx.Result[Any])
 
-        assert_type(stx.compute({"rhs": rhs})["rhs"], stx.Result[Any])
-        assert_type(stx.compute({0: rhs})[0], stx.Result[Any])
+        assert_type(stx.compute({"rhs": rhs}, return_result=True)["rhs"], stx.Result[Any])
+        assert_type(stx.compute({0: rhs}, return_result=True)[0], stx.Result[Any])
 
-        assert_type(stx.compute({"nested": [(rhs, {"determinant": determinant})]}), Results)
+        assert_type(stx.compute({"nested": [(rhs, {"determinant": determinant})]},
+                                return_result=True), Results)
 
         def nested(tree: Queries) -> Results:
-            return assert_type(stx.compute(tree), Results)
-        assert_type(stx.plan(rhs)(rhs), stx.Result[Any])
-        assert_type(stx.plan(pair)(pair), tuple[stx.Result[Any], stx.Result[Any]])
-        assert_type(stx.plan(homogeneous)(homogeneous), list[stx.Result[Any]])
-        assert_type(stx.plan({"rhs": rhs})({"rhs": rhs})["rhs"], stx.Result[Any])
+            return assert_type(stx.compute(tree, return_result=True), Results)
+        assert_type(stx.plan(rhs)(rhs, return_result=True), stx.Result[Any])
+        assert_type(stx.plan(pair)(pair, return_result=True),
+                    tuple[stx.Result[Any], stx.Result[Any]])
+        assert_type(stx.plan(homogeneous)(homogeneous, return_result=True), list[stx.Result[Any]])
+        assert_type(stx.plan({"rhs": rhs})({"rhs": rhs}, return_result=True)["rhs"],
+                    stx.Result[Any])
         """)
 
     def check(source):
@@ -144,7 +148,7 @@ def test_optional_jaxtyping_operator_and_vector_shape():
             raise TypeError("K must be an operator of shape (m, n)")
         if not isinstance(x, vector_shape):
             raise TypeError("x must be a float vector with length equal to K's column count")
-        return stx.compute(stx.apply(K, x)).unwrap()
+        return stx.compute(stx.apply(K, x), return_result=True).unwrap()
 
     K = stx.dense(jnp.ones((2, 3)))
     np.testing.assert_array_equal(apply_checked(K, jnp.ones(3)), [3, 3])
@@ -160,7 +164,7 @@ def test_query_containers_accept_mappings_and_preserve_namedtuples():
     queries = UserDict({"both": pair(a @ np.ones(2), stx.trace(a))})
     plan = stx.plan(queries)
     assert plan is stx.plan(dict(queries))
-    for results in (stx.compute(queries), plan(queries)):
+    for results in (stx.compute(queries, return_result=True), plan(queries, return_result=True)):
         assert type(results) is dict
         assert type(results["both"]) is pair
         np.testing.assert_array_equal(results["both"].product.unwrap(), [2, 3])

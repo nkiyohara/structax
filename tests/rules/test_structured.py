@@ -44,10 +44,10 @@ def test_mapped_banded_solves_keep_the_shared_pivot_check():
         return stx.diagonal(stx.inv(upper))
 
     plan = stx.plan(query(1.0), limits=stx.Limits(form=0))
-    good = plan(query(1.0))
+    good = plan(query(1.0), return_result=True)
     assert good.ok
     np.testing.assert_allclose(good.value, [1.0, 0.5, 0.25])
-    unresolved = plan(query(1e-30))
+    unresolved = plan(query(1e-30), return_result=True)
     assert unresolved.status == stx.Status.UNRESOLVED
     assert np.isnan(unresolved.value).all()
 
@@ -148,7 +148,9 @@ DEFINITE = [
 def test_solve_and_determinant_match_the_dense_reference(name):
     operator, reference = operators().cases[name]()
     y = rng.standard_normal(reference.shape[0])
-    x, determinant = stx.compute((stx.solve(operator, y), stx.slogdet(operator)))
+    x, determinant = stx.compute(
+        (stx.solve(operator, y), stx.slogdet(operator)), return_result=True
+    )
     assert x.ok and np.allclose(x.value, np.linalg.solve(reference, y))
     assert determinant.ok
     assert np.allclose(determinant.value[1], np.linalg.slogdet(reference)[1])
@@ -157,7 +159,9 @@ def test_solve_and_determinant_match_the_dense_reference(name):
 @pytest.mark.parametrize("name", DEFINITE)
 def test_log_determinant_and_inverse_diagonal(name):
     operator, reference = operators().cases[name]()
-    logdet, variances = stx.compute((stx.logdet(operator), stx.diagonal(stx.inv(operator))))
+    logdet, variances = stx.compute(
+        (stx.logdet(operator), stx.diagonal(stx.inv(operator))), return_result=True
+    )
     assert logdet.ok and np.allclose(logdet.value, np.linalg.slogdet(reference)[1])
     assert variances.ok and np.allclose(variances.value, np.diag(np.linalg.inv(reference)))
 
@@ -177,13 +181,13 @@ def test_a_general_toeplitz_matrix_says_what_would_work():
     without_displacement = stx.rules.default_rules.without(*(r.name for r in displacement_rules))
     with pytest.raises(stx.PlanningError, match=r"Limits\(form="):
         stx.plan(stx.solve(matrix, np.ones(n)), rules=without_displacement)
-    answer = stx.compute(stx.solve(matrix, np.ones(n)))
+    answer = stx.compute(stx.solve(matrix, np.ones(n)), return_result=True)
     assert answer.ok
 
 
 def test_eigenvalues_of_a_tridiagonal_toeplitz_matrix():
     T = toeplitz(np.array([4.0, -1.0]), stx.positive_definite, n=n)
-    values = stx.compute(stx.eigvals(T)).value
+    values = stx.compute(stx.eigvals(T))
     k = np.arange(1, n + 1)
     assert np.allclose(np.sort(values), np.sort(4.0 - 2.0 * np.cos(k * np.pi / (n + 1))))
 
@@ -204,7 +208,7 @@ def test_cost_of_a_circulant_solve_is_n_log_n():
 
 def test_gradient_of_a_circulant_log_determinant():
     def loss(column):
-        return stx.compute(stx.logdet(circulant(column, stx.positive_definite))).value
+        return stx.compute(stx.logdet(circulant(column, stx.positive_definite)))
 
     def reference(column):
         index = (jnp.arange(n)[:, None] - jnp.arange(n)[None, :]) % n
@@ -216,7 +220,7 @@ def test_gradient_of_a_circulant_log_determinant():
 def test_gradient_of_a_banded_log_determinant():
     def loss(diagonal):
         bands = [diagonal, tri[1], tri[2]]
-        return stx.compute(stx.logdet(banded(bands, [0, 1, -1], stx.positive_definite))).value
+        return stx.compute(stx.logdet(banded(bands, [0, 1, -1], stx.positive_definite)))
 
     def reference(diagonal):
         matrix = jnp.diag(diagonal) + jnp.diag(tri[1], 1) + jnp.diag(tri[2], -1)

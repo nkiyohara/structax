@@ -83,7 +83,7 @@ def test_solve_spectrum(backend, axes, product, complex_data):
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2) / 7
     queries = (stx.solve(op, backend(rhs)), stx.slogdet(op), stx.eigvals(op))
     plan = stx.plan(queries, limits=stx.Limits(form=4))
-    answer, determinant, spectrum = plan(queries)
+    answer, determinant, spectrum = plan(queries, return_result=True)
     assert np.all(np.asarray(answer.status) == stx.Status.OK)
     np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, rhs), atol=2e-11, rtol=2e-11)
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), atol=2e-11)
@@ -101,7 +101,7 @@ def test_inverse_diagonal(backend, product):
     op = tensor_operator(tuple(map(backend, arrays)), product=product)
     result = stx.compute(stx.diagonal(stx.inv(op)), limits=stx.Limits(form=4))
     np.testing.assert_allclose(
-        result.value, np.diag(np.linalg.inv(tensor_matrix(arrays, product=product))), atol=1e-12
+        result, np.diag(np.linalg.inv(tensor_matrix(arrays, product=product))), atol=1e-12
     )
 
 
@@ -122,7 +122,9 @@ def test_exponential_queries(backend, axes):
     ):
         limit = matrix.size if isinstance(query, Matrix) else 4
         inverse = isinstance(query.operator, Inverse)
-        result = stx.compute(query, limits=stx.Limits(form=limit), check=not inverse)
+        result = stx.compute(
+            query, limits=stx.Limits(form=limit), check=not inverse, return_result=True
+        )
         assert np.all(np.asarray(result.status) == stx.Status.OK)
         np.testing.assert_allclose(result.value, expected, atol=2e-11, rtol=2e-11)
 
@@ -141,7 +143,7 @@ def test_global_cutoff(backend, structure):
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2)
     cutoff = 0.02
     query = stx.lstsq(op, backend(rhs), rtol=cutoff)
-    result = stx.compute(query, limits=stx.Limits(form=6))
+    result = stx.compute(query, limits=stx.Limits(form=6), return_result=True)
     assert np.all(np.asarray(result.status) == stx.Status.OK)
     np.testing.assert_allclose(
         result.value, np.linalg.lstsq(matrix, rhs, rcond=cutoff)[0], atol=1e-12
@@ -149,6 +151,7 @@ def test_global_cutoff(backend, structure):
     result = stx.compute(
         stx.apply(stx.pinv(op, rtol=cutoff), backend(np.eye(matrix.shape[0]))),
         limits=stx.Limits(form=6),
+        return_result=True,
     )
     np.testing.assert_allclose(result.value, np.linalg.pinv(matrix, rcond=cutoff), atol=1e-12)
 
@@ -159,16 +162,18 @@ def test_singular_and_nonfinite_columns(backend, product):
     shift = 0.2 if product else -1.8
     op = tensor_operator(axes, product=product, shift=shift)
     for rhs in (np.zeros(8), np.ones((8, 2))):
-        result = stx.compute(stx.solve(op, backend(rhs)), limits=stx.Limits(form=4))
+        result = stx.compute(
+            stx.solve(op, backend(rhs)), limits=stx.Limits(form=4), return_result=True
+        )
         assert np.all(np.asarray(result.status) == stx.Status.UNRESOLVED)
         assert np.isnan(np.asarray(result.value)).all()
-    determinant = stx.compute(stx.slogdet(op), limits=stx.Limits(form=4))
+    determinant = stx.compute(stx.slogdet(op), limits=stx.Limits(form=4), return_result=True)
     assert determinant.status == stx.Status.UNRESOLVED
     assert all(np.isnan(np.asarray(part)).all() for part in determinant.value)
     op = tensor_operator(axes, product=product)
     rhs = np.ones((8, 2))
     rhs[:, 1] = np.nan
-    result = stx.compute(stx.solve(op, backend(rhs)), limits=stx.Limits(form=4))
+    result = stx.compute(stx.solve(op, backend(rhs)), limits=stx.Limits(form=4), return_result=True)
     np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
     assert np.isnan(np.asarray(result.value)[:, 1]).all()
 
@@ -190,7 +195,7 @@ def test_jax_implicit_derivatives(product, complex_data):
 
     def action(a, b, c, rhs, shift):
         op = tensor_operator((a, b, c), product=product, shift=shift)
-        return stx.compute(stx.solve(op, rhs), limits=stx.Limits(form=4)).value
+        return stx.compute(stx.solve(op, rhs), limits=stx.Limits(form=4))
 
     def reference(a, b, c, rhs, shift):
         if product:
@@ -220,7 +225,7 @@ def test_jax_exponential_derivatives():
 
     def action(a, b, c, shift, rhs):
         op = tensor_operator((a, b, c), shift=shift)
-        return stx.compute(stx.apply(stx.exp(op), rhs), limits=stx.Limits(form=4)).value
+        return stx.compute(stx.apply(stx.exp(op), rhs), limits=stx.Limits(form=4))
 
     def reference(a, b, c, shift, rhs):
         matrix = shift * jnp.eye(8) + 0.3 * jnp.kron(a, jnp.eye(4))
@@ -245,7 +250,7 @@ def test_torch_implicit_derivative(product):
     a = torch.tensor([[0.4, -0.2], [0.1, 0.3]], dtype=torch.float64, requires_grad=True)
     rhs = torch.arange(8, dtype=torch.float64)
     op = tensor_operator((a, a, a), product=product)
-    result = stx.compute(stx.solve(op, rhs), limits=stx.Limits(form=4)).value
+    result = stx.compute(stx.solve(op, rhs), limits=stx.Limits(form=4))
     grad = torch.autograd.grad(result.sum(), a)[0]
     eye = torch.eye(2, dtype=a.dtype)
     matrix = 0.7 * torch.eye(8, dtype=a.dtype)
@@ -313,7 +318,9 @@ def test_checked_exponential_inverse_integration():
         arrays = (np.array([[0.1, -0.2], [0.3, 0.1]]),) * 3
         op = tensor_operator(arrays)
         rhs = np.arange(8.0)
-        result = stx.compute(stx.solve(stx.exp(op), rhs), limits=stx.Limits(form=4))
+        result = stx.compute(
+            stx.solve(stx.exp(op), rhs), limits=stx.Limits(form=4), return_result=True
+        )
         assert result.ok
         np.testing.assert_allclose(result.value, np.linalg.solve(expm(tensor_matrix(arrays)), rhs))
 
@@ -334,7 +341,7 @@ def test_exponential_independent_residual(backend):
 def test_positive_logdet(backend):
     axes = [stx.dense(backend(np.array([[2.0, 0.1], [0.1, 1.0]])), stx.positive_definite)] * 3
     op = stx.kron_sum(*axes) + stx.identity(8)
-    result = stx.compute(stx.logdet(op), limits=stx.Limits(form=4))
+    result = stx.compute(stx.logdet(op), limits=stx.Limits(form=4), return_result=True)
     assert result.ok
     matrix = sum(
         (
@@ -371,7 +378,9 @@ def test_global_cutoff_rotated_complex(backend, structure, wide):
     cutoff = 0.02
     rhs = np.arange(matrix.shape[0] * 2).reshape(-1, 2) * (1 + 0.3j)
     limit = max(a.size for a in arrays)
-    result = stx.compute(stx.lstsq(op, backend(rhs), rtol=cutoff), limits=stx.Limits(form=limit))
+    result = stx.compute(
+        stx.lstsq(op, backend(rhs), rtol=cutoff), limits=stx.Limits(form=limit), return_result=True
+    )
     assert np.all(np.asarray(result.status) == stx.Status.OK)
     np.testing.assert_allclose(
         result.value, np.linalg.lstsq(matrix, rhs, rcond=cutoff)[0], atol=2e-11
@@ -379,6 +388,7 @@ def test_global_cutoff_rotated_complex(backend, structure, wide):
     result = stx.compute(
         stx.apply(stx.pinv(op, rtol=cutoff), backend(np.eye(matrix.shape[0], dtype=complex))),
         limits=stx.Limits(form=limit),
+        return_result=True,
     )
     np.testing.assert_allclose(result.value, np.linalg.pinv(matrix, rcond=cutoff), atol=2e-11)
 
@@ -391,7 +401,7 @@ def test_mixed_precision_correction():
     assert sum(i.op == "kron_multi_triangular" for i in plan.program.body) == 2
     result = plan(stx.solve(op, rhs))
     matrix = tensor_matrix([np.asarray(a, dtype=np.float64) for a in axes])
-    np.testing.assert_allclose(result.value, np.linalg.solve(matrix, np.asarray(rhs)), atol=2e-11)
+    np.testing.assert_allclose(result, np.linalg.solve(matrix, np.asarray(rhs)), atol=2e-11)
 
 
 def test_jax_exponential_trace_derivative():
@@ -401,7 +411,7 @@ def test_jax_exponential_trace_derivative():
 
     def action(a):
         op = tensor_operator((a, a, a))
-        return stx.compute(stx.trace(stx.exp(op)), limits=stx.Limits(form=4)).value
+        return stx.compute(stx.trace(stx.exp(op)), limits=stx.Limits(form=4))
 
     def reference(a):
         matrix = 0.7 * jnp.eye(8) + 0.3 * jnp.kron(a, jnp.eye(4))
@@ -423,7 +433,7 @@ def test_jax_exponential_diagonal_derivative(offset):
         return stx.compute(
             stx.diagonal(stx.exp(tensor_operator((a, a, a))), offset=offset),
             limits=stx.Limits(form=4),
-        ).value
+        )
 
     def reference(a):
         matrix = 0.7 * jnp.eye(8) + 0.3 * jnp.kron(a, jnp.eye(4))
@@ -447,7 +457,7 @@ def test_zero_weight_axis(backend):
     rhs = np.arange(12.0)
     result = stx.compute(stx.apply(stx.exp(op), backend(rhs)), limits=stx.Limits(form=9))
     expected = np.kron(expm(np.asarray(a)), np.eye(6)) * np.e
-    np.testing.assert_allclose(result.value, expected @ rhs, atol=2e-12)
+    np.testing.assert_allclose(result, expected @ rhs, atol=2e-12)
 
 
 @pytest.mark.parametrize(

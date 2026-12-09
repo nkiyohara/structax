@@ -44,7 +44,7 @@ def test_complex_square_root_and_implicit_derivatives(backend, continuous):
         a0, b0 = array(a), array(b)
 
         def run(a, b):
-            return lyapunov_factor(stx.dense(a), b, continuous=continuous)
+            return lyapunov_factor(stx.dense(a), b, continuous=continuous, return_result=True)
 
         result = run(a0, b0)
         assert result.ok
@@ -91,6 +91,7 @@ def test_matrix_free_low_rank_residual_and_stability(continuous):
                 rtol=1e-11,
                 limits=stx.Limits(form=0),
                 **kw,
+                return_result=True,
             )
 
         result = run(d)
@@ -117,7 +118,7 @@ def test_square_root_preserves_unforced_subspace_and_small_pivots():
         a = -np.eye(3)
         for epsilon in (0.0, 1e-14):
             b = np.diag([1.0, epsilon, 0.0])
-            result = lyapunov_factor(stx.dense(a), b)
+            result = lyapunov_factor(stx.dense(a), b, return_result=True)
             assert result.ok
             np.testing.assert_allclose(
                 result.value @ result.value.T, b @ b.T / 2, atol=0, rtol=4e-15
@@ -182,7 +183,12 @@ def test_time_varying_lqr_against_kkt_and_derivatives(backend):
 
         def run(a):
             return finite_horizon_lqr(
-                a, array(b), array(Q), array(R), **{k: array(v) for k, v in terms.items()}
+                a,
+                array(b),
+                array(Q),
+                array(R),
+                **{k: array(v) for k, v in terms.items()},
+                return_result=True,
             )
 
         ans = run(array(a))
@@ -221,9 +227,9 @@ def test_time_varying_lqr_against_kkt_and_derivatives(backend):
 def test_invariant_policy_and_indefinite_pivot():
     with stx.use_backend("numpy"):
         a, b, Q, R, _ = lqr_problem()
-        sol = finite_horizon_lqr(a[0], b[0], Q, R, horizon=3)
+        sol = finite_horizon_lqr(a[0], b[0], Q, R, horizon=3, return_result=True)
         assert sol.ok and sol.value.states is None and sol.value.value_matrices.shape == (4, 2, 2)
-        bad = finite_horizon_lqr(a[0], b[0] * 0, Q, -R)
+        bad = finite_horizon_lqr(a[0], b[0] * 0, Q, -R, return_result=True)
         assert bad.status == stx.Status.VIOLATED and np.isnan(bad.value.gains).all()
 
 
@@ -304,7 +310,7 @@ def test_bridge_moments_and_samples_match_joint_conditioning(exact_start, exact_
 
 
 def _van_loan_value(*args, **kwargs):
-    step = stx.van_loan_step(*args, **kwargs)
+    step = stx.van_loan_step(*args, **kwargs, return_result=True)
     return step.value if isinstance(step, stx.Result) else step
 
 
@@ -362,7 +368,7 @@ def test_projected_factor_derivatives_under_formation_limit(backend, continuous)
                 continuous=continuous,
                 limits=stx.Limits(form=0),
                 max_iterations=4,
-            ).value
+            )
             return (z @ z.T).sum()
 
         d = array(d)
@@ -422,10 +428,10 @@ def test_zero_iteration_status_is_independent_of_forcing_scale(scale):
     with stx.use_backend("numpy"):
         a = stx.diag(np.array([-1.0]))
         b = np.array([[scale]])
-        result = lyapunov_factor(a, b, max_iterations=0)
+        result = lyapunov_factor(a, b, max_iterations=0, return_result=True)
         assert result.status == stx.Status.NOT_CONVERGED
         np.testing.assert_allclose(result.diagnostics.residual_norm / (scale * scale), 1)
-        root = lyapunov_factor(a, b)
+        root = lyapunov_factor(a, b, return_result=True)
         assert root.ok
         np.testing.assert_allclose(np.abs(root.value / scale), [[2**-0.5]])
 
@@ -435,7 +441,7 @@ def test_singular_gramian_rejects_unrestricted_jvp_and_vjp():
     b, db = jnp.ones((2, 1)), jnp.array([[1.0], [0.0]])
 
     def pivot(b):
-        return lyapunov_factor(a, b).value[1, 1]
+        return lyapunov_factor(a, b)[1, 1]
 
     primal, tangent = jax.jvp(pivot, (b,), (db,))
     assert abs(primal) < 1e-14
@@ -450,7 +456,9 @@ def test_adi_requires_explicit_iterative_inner_method():
         options = dict(method=stx.ADI(), max_iterations=1, limits=stx.Limits(form=0))
         with pytest.raises(stx.PlanningError):
             lyapunov_factor(a, b, **options)
-        result = lyapunov_factor(a, b, inner_method=stx.GMRES(preconditioner=None), **options)
+        result = lyapunov_factor(
+            a, b, inner_method=stx.GMRES(preconditioner=None), **options, return_result=True
+        )
         assert result.ok
         np.testing.assert_allclose(result.value @ result.value.T, b / 2, atol=1e-14)
 

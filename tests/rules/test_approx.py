@@ -62,14 +62,14 @@ def test_structured_exact_solve_wins_and_can_be_factored():
     assert plan.methods == ()
     assert "separate_axes" in stx.explain(query, limits=no_form)
     assert stx.cost(query, limits=no_form) == plan.cost()
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     expected = np.linalg.solve(dense_sum(a, b, c, extra=False), rhs)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected, atol=1e-15, rtol=1e-14)
 
     factored = stx.factor(operator, serve=partial(stx.solve, method=method), limits=no_form)
     np.testing.assert_allclose(
-        stx.compute(stx.solve(factored, rhs), limits=no_form).value, expected, rtol=1e-14
+        stx.compute(stx.solve(factored, rhs), limits=no_form), expected, rtol=1e-14
     )
 
 
@@ -88,7 +88,7 @@ def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it():
     assert "stx.CG(rtol=1e-06)" in explained
     assert "preconditioner: Kronecker (leading_terms)" in explained
     with stx.inspect() as report:
-        answer = stx.compute(query, limits=no_form)
+        answer = stx.compute(query, limits=no_form, return_result=True)
     assert report.plans == (plan,)
     assert answer.ok
     assert np.isfinite(answer.diagnostics.iterations)
@@ -103,7 +103,7 @@ def test_general_sparse_solve_uses_gmres():
     query = stx.solve(operator, rhs[:3], method=stx.Approx(rtol=1e-10, restart=3))
     plan = stx.plan(query, limits=no_form)
     assert plan.methods == (stx.GMRES,)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, rhs[:3]), rtol=1e-10)
 
@@ -111,7 +111,9 @@ def test_general_sparse_solve_uses_gmres():
 def test_iteration_failure_keeps_status_and_masks_the_value():
     operator = kron_sum(a, b, c, extra=True)
     policy = stx.Approx(rtol=1e-10, max_iterations=1, preconditioner=None)
-    answer = stx.compute(stx.solve(operator, rhs, method=policy), limits=no_form)
+    answer = stx.compute(
+        stx.solve(operator, rhs, method=policy), limits=no_form, return_result=True
+    )
     assert answer.status == stx.Status.NOT_CONVERGED
     assert np.isnan(answer.value).all()
 
@@ -121,7 +123,7 @@ def test_rectangular_least_squares_uses_lsmr():
     query = stx.lstsq(linear(matrix), rhs, method=stx.Approx(rtol=1e-10))
     plan = stx.plan(query, limits=no_form)
     assert plan.methods == (stx.LSMR,)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value, np.linalg.lstsq(matrix, rhs, rcond=None)[0], rtol=1e-10
@@ -142,14 +144,16 @@ def test_keyed_estimators_select_a_nested_solve_and_report_standard_error(query,
     key = jax.random.key(21)
     plan = stx.plan(estimate(key), limits=no_form)
     assert plan.methods == (estimator, stx.CG)
-    first = plan(estimate(key))
+    first = plan(estimate(key), return_result=True)
     second = plan(estimate(jax.random.key(21)))
     expected = stx.compute(
-        query(operator, method=estimator(12, solve=policy), key=key), limits=no_form
+        query(operator, method=estimator(12, solve=policy), key=key),
+        limits=no_form,
+        return_result=True,
     )
     assert first.ok
     assert np.all(np.isfinite(first.diagnostics.standard_error))
-    np.testing.assert_array_equal(first.value, second.value)
+    np.testing.assert_array_equal(first.value, second)
     np.testing.assert_array_equal(first.value, expected.value)
     np.testing.assert_array_equal(
         first.diagnostics.standard_error, expected.diagnostics.standard_error
@@ -177,7 +181,7 @@ def test_exact_trace_needs_no_key():
     query = stx.trace(stx.diag(a.diagonal()), method=stx.Approx())
     plan = stx.plan(query, limits=no_form)
     assert plan.exact
-    np.testing.assert_allclose(plan(query).value, np.trace(a))
+    np.testing.assert_allclose(plan(query), np.trace(a))
 
 
 def test_memory_cap_selects_the_cheapest_feasible_method():
@@ -193,7 +197,7 @@ def test_memory_cap_selects_the_cheapest_feasible_method():
     assert approximate.program.work.flops < exact.program.work.flops
     constrained = stx.plan(query, limits=stx.Limits(form=0, memory=memory))
     assert constrained.exact
-    np.testing.assert_allclose(constrained(query).value, np.trace(matrix))
+    np.testing.assert_allclose(constrained(query), np.trace(matrix))
 
 
 def test_joint_solve_and_log_determinants_use_cg_and_slq():
@@ -210,7 +214,7 @@ def test_joint_solve_and_log_determinants_use_cg_and_slq():
     assert plan.methods == (stx.CG, stx.SLQ)
     assert "logdet_slq" in plan.explain()
     assert "stx.SLQ(probes=32" in plan.explain()
-    solution, logdet, magnitude, signed = stx.compute(queries, limits=no_form)
+    solution, logdet, magnitude, signed = stx.compute(queries, limits=no_form, return_result=True)
     assert all(answer.ok for answer in (solution, logdet, magnitude, signed))
     phase, signed_magnitude = signed.value
     dense = dense_sum(a, b, c, extra=True)
@@ -224,7 +228,7 @@ def test_joint_solve_and_log_determinants_use_cg_and_slq():
     repeated = stx.compute(
         stx.logdet(operator, method=policy, key=jax.random.key(43)), limits=no_form
     )
-    np.testing.assert_array_equal(logdet.value, repeated.value)
+    np.testing.assert_array_equal(logdet.value, repeated)
     assert abs(logdet.value - np.linalg.slogdet(dense)[1]) <= 5 * logdet.diagnostics.standard_error
 
 
@@ -233,7 +237,7 @@ def test_eigenvalue_candidates_and_exact_full_spectrum():
     exact = stx.eigvals(stx.diag(entries, stx.hermitian), method=stx.Approx())
     plan = stx.plan(exact, limits=no_form)
     assert plan.exact
-    np.testing.assert_allclose(plan(exact).value, entries[::-1])
+    np.testing.assert_allclose(plan(exact), entries[::-1])
 
     operator = linear(np.diag(entries), stx.hermitian)
     key = jax.random.key(19)
@@ -244,7 +248,7 @@ def test_eigenvalue_candidates_and_exact_full_spectrum():
         stx.Lanczos,
         stx.LOBPCG,
     }
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, entries[:2], rtol=1e-6)
 
@@ -258,9 +262,7 @@ def test_solve_survives_jit_grad_and_jvp(extra):
 
     def solve(x):
         operator = kron_sum(x, left, right, extra=extra)
-        return jnp.sum(
-            stx.compute(stx.solve(operator, vector, method=method), limits=no_form).value
-        )
+        return jnp.sum(stx.compute(stx.solve(operator, vector, method=method), limits=no_form))
 
     def reference(x):
         dense = dense_sum(x, left, right, extra=extra, kron=jnp.kron)
@@ -282,7 +284,7 @@ def test_slq_derivatives_estimate_the_exact_derivative_on_the_same_probes():
     def value(x):
         operator = kron_sum(x, left, right, extra=True)
         query = stx.logdet(operator, method=method, key=key)
-        return stx.compute(query, limits=no_form).value
+        return stx.compute(query, limits=no_form)
 
     z = jax.random.rademacher(key, (4, method.probes), dtype=matrix.dtype)
     variation = jnp.kron(direction, left) + jnp.kron(right, direction)
@@ -302,7 +304,7 @@ def test_pytorch_executes_exact_and_approximate_choices(extra):
     query = stx.solve(operator, vector, method=stx.Approx(rtol=1e-8))
     plan = stx.plan(query, limits=no_form)
     assert plan.exact is (not extra)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     expected = torch.linalg.solve(
         dense_sum(left, middle, right, extra=extra, kron=torch.kron), vector
@@ -325,12 +327,12 @@ def test_cg_budget_from_spectrum_satisfies_relative_residual_and_reuses_plan():
     assert q.method == stx.CG(rtol=rtol, max_iterations=14, preconditioner=None)
     plan = stx.plan(q, limits=no_form)
     assert plan is stx.plan(query(entries[::-1], -rhs), limits=no_form)
-    answer = plan(q)
+    answer = plan(q, return_result=True)
     assert answer.ok and answer.diagnostics.iterations <= 14
     assert np.linalg.norm(entries * answer.value - rhs) <= rtol * np.linalg.norm(rhs)
 
     def loss(b):
-        return stx.compute(query(entries, b), limits=no_form).value.sum()
+        return stx.compute(query(entries, b), limits=no_form).sum()
 
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(rhs), 1 / entries, atol=2e-6)
 
@@ -343,7 +345,11 @@ def test_cg_spectral_bound_rejects_insufficient_budget_and_checks_actual_residua
     # An incorrect spectral promise produces an optimistic budget, then the
     # solve checks the original matrix and refuses to report convergence.
     method = stx.CG.from_spectrum(operator, (1, 1), rtol=1e-6)
-    answer = stx.compute(stx.solve(operator, jnp.ones_like(entries), method=method), limits=no_form)
+    answer = stx.compute(
+        stx.solve(operator, jnp.ones_like(entries), method=method),
+        limits=no_form,
+        return_result=True,
+    )
     assert method.max_iterations == 1
     assert answer.status == stx.Status.NOT_CONVERGED and np.isnan(answer.value).all()
 
@@ -374,7 +380,7 @@ def test_cg_spectral_budget_requires_positive_finite_bounds(interval):
 def test_slq_standard_error_excludes_quadrature_bias():
     operator = stx.diag(jnp.array([1.0, 9.0]), stx.positive_definite)
     query = stx.logdet(operator, method=stx.SLQ(probes=32, steps=1), key=jax.random.key(0))
-    answer = stx.compute(query)
+    answer = stx.compute(query, return_result=True)
     # Every sign probe has Rayleigh quotient 5. Additional probes cannot
     # resolve the quadrature bias of the one-step Lanczos approximation.
     assert answer.ok

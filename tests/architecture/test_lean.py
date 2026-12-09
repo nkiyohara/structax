@@ -602,7 +602,7 @@ def test_lean_checks_rectangular_woodbury_with_smaller_left_inner_dim(lean_libra
     with jax.enable_x64():
         query = stx.solve(stx.diag(d) + weight * (stx.dense(u) @ stx.dense(c) @ stx.dense(v).H), b)
         plan = stx.plan(query, limits=stx.Limits(form=4))
-        actual = plan(query)
+        actual = plan(query, return_result=True)
     generated = lean().proof(plan, LEAN)
     (validation,) = generated.validations
     assert validation.step.rule is woodbury
@@ -986,7 +986,7 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
         update = stx.dense(u) @ stx.dense(c) @ stx.dense(v).H
         query = stx.solve(weight * update + stx.diag(d), b)
         plan = stx.plan(query, limits=stx.Limits(form=4))
-        actual = plan(query)
+        actual = plan(query, return_result=True)
     proof = lean().proof(plan, LEAN)
     (validation,) = proof.validations
     assert validation.step.rule is woodbury

@@ -205,7 +205,7 @@ def test_plan_consumers(dtype, spd, lapack_calls):
         plan = stx.plan(request, limits=stx.Limits(form=0))
         if spd:
             assert any(ins.op == "banded_inverse_diagonal" for ins in plan.program.body)
-        results = plan(request)
+        results = plan(request, return_result=True)
         assert all(np.all(np.asarray(r.status) == stx.Status.OK) for r in results)
         return tuple(r.value for r in results)
 
@@ -233,7 +233,7 @@ def test_sample_and_gradient(dtype, inverse, lapack_calls):
     def sample(d, off, key):
         a = stx.banded((off, d, off.conj()), (-1, 0, 1), stx.positive_definite)
         query = stx.sample(stx.inv(a) if inverse else a, key, count=count)
-        return stx.plan(query, limits=stx.Limits(form=0))(query)
+        return stx.plan(query, limits=stx.Limits(form=0))(query, return_result=True)
 
     d, off = (torch.from_numpy(x).requires_grad_() for x in (diagonal, below))
     noise = torch.randn((n, count), dtype=off.dtype, generator=torch.Generator().manual_seed(seed))
@@ -311,7 +311,7 @@ def test_breakdown_preserves_factors_status_and_nan(problem, status, routine, la
         a = _banded(matrix, convert, 1, 1, *((stx.positive_definite,) if spd else ()))
         determinant = stx.logdet(a) if spd else stx.slogdet(a)
         request = stx.solve(a, convert(_rhs(len(matrix), np.complex128))), determinant
-        return stx.plan(request, limits=stx.Limits(form=0))(request)
+        return stx.plan(request, limits=stx.Limits(form=0))(request, return_result=True)
 
     def factor():
         if spd:

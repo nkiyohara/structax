@@ -41,7 +41,7 @@ def test_promised_unitary_cancellation():
         text = plan.explain()
         assert "apply_unitary_cancellation" in text
         assert "unitary" in text
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.status == stx.Status.OK
         np.testing.assert_array_equal(answer.value, rhs)
 
@@ -50,7 +50,7 @@ def test_promised_unitary_cancellation():
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert "apply_product_with_unitary_pair" in plan.explain()
     assert "unitary" in plan.explain()
-    np.testing.assert_array_equal(plan(query).value, outer.matvec(outer.matvec(rhs)))
+    np.testing.assert_array_equal(plan(query), outer.matvec(outer.matvec(rhs)))
 
 
 @pytest.mark.usefixtures("x64")
@@ -67,7 +67,7 @@ def test_shift_and_product_share_a_promised_unitary_basis():
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert "factor_shared_unitary_basis" in plan.explain()
     expected = q @ ((q.conj().T @ rhs) / (1.7 + (0.4 + 0.2j) * left * right))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, expected, atol=3e-14)
 
@@ -82,7 +82,7 @@ def test_unitary_shift_of_periodic_normal_equations():
     query = stx.solve(coefficient, rhs)
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert "factor_shared_unitary_basis" in plan.explain()
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(coefficient.matvec(answer.value), rhs, atol=2e-13)
 
@@ -108,7 +108,7 @@ def test_kronecker_exponential_under_axis_formation_limit(adjoint):
     assert sum(i.op == "schur" for i in plan.program.body) == 2
     matrix = w1 * np.kron(a, np.eye(2)) + w2 * np.kron(np.eye(3), b)
     expected = expm(matrix.conj().T if adjoint else matrix) @ rhs
-    answer = plan(q)
+    answer = plan(q, return_result=True)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(answer.value, expected, atol=3e-14, rtol=3e-14)
     if not adjoint:
@@ -130,7 +130,7 @@ def test_kronecker_exponential_jvp_and_pullback():
     def action(a, b, w, rhs):
         return stx.compute(
             stx.exp(_kron_sum(a, b, w, 1.0)) @ rhs, rules=rules, limits=stx.Limits(form=9)
-        ).value
+        )
 
     primals, directions = (a, b, w, rhs), (da, db, dw, drhs)
     result, tangent = jax.jit(lambda p, d: jax.jvp(action, p, d))(primals, directions)
@@ -163,7 +163,7 @@ def test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_p
     assert expected_rule in plan.explain()
 
     def materialize(a, b):
-        return plan(query(a, b)).value
+        return plan(query(a, b))
 
     ident = np.eye(2)
     matrix = np.kron(a, ident) + np.kron(ident, b)
@@ -206,13 +206,13 @@ def test_periodic_circulant_blocks(phase):
     compressed_plan = stx.plan(compressed, rules=rules, limits=stx.Limits(form=0))
     assert "subsample_circulant" in compressed_plan.explain()
     np.testing.assert_allclose(
-        compressed_plan(compressed).value, matrix[np.ix_(indices, indices)] @ rhs[: len(indices)]
+        compressed_plan(compressed), matrix[np.ix_(indices, indices)] @ rhs[: len(indices)]
     )
 
     queries = (stx.solve(coefficient, rhs), stx.logdet(coefficient), stx.slogdet(coefficient))
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=9))
     assert "blockwise_periodic_gram" in plan.explain()
-    solve, determinant, signed = plan(queries)
+    solve, determinant, signed = plan(queries, return_result=True)
     np.testing.assert_array_equal(solve.status, stx.Status.OK)
     assert determinant.status == stx.Status.OK
     np.testing.assert_allclose(solve.value, np.linalg.solve(dense, rhs), atol=8e-14)
@@ -244,7 +244,7 @@ def test_periodic_phase_and_weights_are_dynamic():
     args = tuple(map(jnp.asarray, ([1], 0.6, 1.2)))
     plan = stx.plan(query(*args), rules=rules, limits=stx.Limits(form=9))
     assert "blockwise_periodic_gram" in plan.explain()
-    run = jax.jit(lambda *args: plan(query(*args)))
+    run = jax.jit(lambda *args: plan(query(*args), return_result=True))
     result = run(*args)
     assert result.status == stx.Status.OK
     matrix = column[(np.arange(n)[:, None] - np.arange(n)[None, :]) % n][1::stride]
@@ -273,7 +273,7 @@ def test_lowrank_inverse_complement_resolves_small_entries(scale):
     queries = (a @ b, stx.diagonal(a))
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=9))
     assert "lowrank_inverse_complement" in plan.explain()
-    action, diagonal = plan(queries)
+    action, diagonal = plan(queries, return_result=True)
     assert action.status == diagonal.status == stx.Status.OK
     np.testing.assert_allclose(action.value, target @ b, rtol=2e-13, atol=0)
     np.testing.assert_allclose(diagonal.value, target.diagonal(), rtol=2e-13, atol=0)
@@ -292,7 +292,7 @@ def test_lowrank_inverse_complement_tangent_and_pullback(diagonal):
         a = _complement(v)
         query = stx.diagonal(a) if diagonal else a @ b
         answer = stx.compute(query, rules=rules, limits=stx.Limits(form=9))
-        return answer.value
+        return answer
 
     def reference(v):
         if diagonal:
@@ -344,14 +344,20 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
     basis = np.sqrt(2 / n) * np.cos(modes * (np.arange(n) + 0.5) * np.pi / n)
     basis[0] /= np.sqrt(2)
     rhs = np.arange(1.0, n + 1)
-    np.testing.assert_allclose(stx.compute(stx.cosine(n) @ rhs).unwrap(), basis @ rhs, atol=1e-12)
+    np.testing.assert_allclose(
+        stx.compute(stx.cosine(n) @ rhs, return_result=True).unwrap(), basis @ rhs, atol=1e-12
+    )
     operator = stx.reflective_tridiagonal(n, diagonal=3.0, off_diagonal=-1.0)
     matrix = np.diag([2.0, 3.0, 3.0, 3.0, 2.0]) - np.eye(n, k=1) - np.eye(n, k=-1)
     query = stx.solve(operator, rhs)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "diagonalize_reflective" in plan.explain()
-    np.testing.assert_allclose(plan(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
-    coefficients = stx.compute(stx.det_poly(operator, n), limits=stx.Limits(form=0)).unwrap()
+    np.testing.assert_allclose(
+        plan(query, return_result=True).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12
+    )
+    coefficients = stx.compute(
+        stx.det_poly(operator, n), limits=stx.Limits(form=0), return_result=True
+    ).unwrap()
     for shift in (0.0, 0.5, 2.0):
         np.testing.assert_allclose(
             np.polynomial.polynomial.polyval(shift, coefficients),
@@ -368,14 +374,16 @@ def test_unitary_cancellation_and_lowrank_complement():
     query = (unitary @ unitary.H) @ rhs
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "apply_unitary_cancellation" in plan.explain()
-    np.testing.assert_allclose(plan(query).unwrap(), basis @ basis.T @ rhs, atol=1e-12)
+    np.testing.assert_allclose(
+        plan(query, return_result=True).unwrap(), basis @ basis.T @ rhs, atol=1e-12
+    )
     column = np.linspace(0.1, 0.6, 6)[:, None]
     complement = stx.identity(6) - stx.inv(stx.identity(6) + stx.low_rank(column))
     query = complement @ rhs
     plan = stx.plan(query, limits=stx.Limits(form=1))
     assert "lowrank_inverse_complement" in plan.explain()
     expected = (np.eye(6) - np.linalg.inv(np.eye(6) + column @ column.T)) @ rhs
-    np.testing.assert_allclose(plan(query).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
 
 
 @pytest.mark.usefixtures("precision")
@@ -391,7 +399,7 @@ def test_kronecker_exponential_matches_dense_eigendecomposition():
     plan = stx.plan(query, limits=stx.Limits(form=4))
     assert "exponential_kronecker_sum" in plan.explain()
     expected = (basis * np.exp(values)) @ basis.T @ rhs
-    np.testing.assert_allclose(plan(query).unwrap(), expected, atol=1e-12)
+    np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-12)
 
 
 @pytest.mark.usefixtures("precision")
@@ -403,7 +411,9 @@ def test_periodic_restriction_preserves_circulant_action():
     assert "subsample_circulant" in plan.explain()
     matrix = column[(np.arange(12)[:, None] - np.arange(12)) % 12]
     indices = np.arange(1, 12, 3)
-    np.testing.assert_allclose(plan(query).unwrap(), matrix[np.ix_(indices, indices)] @ np.ones(4))
+    np.testing.assert_allclose(
+        plan(query, return_result=True).unwrap(), matrix[np.ix_(indices, indices)] @ np.ones(4)
+    )
 
 
 @pytest.mark.usefixtures("x64")

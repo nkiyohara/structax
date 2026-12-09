@@ -29,7 +29,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     query = stx.solve(stx.direct_sum(stx.dense, matrices), rhs.flatten())
     plan = stx.plan(query)
     assert any(ins.op == "map" for ins in plan.program.body)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     dense = torch.linalg.solve(matrices, rhs)
     assert answer.status == stx.Status.OK
     torch.testing.assert_close(answer.value.reshape_as(rhs), dense)
@@ -37,7 +37,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
         reference = stx.compute(
             stx.solve(stx.direct_sum(stx.dense, matrices.detach().numpy()), rhs.flatten().numpy())
         )
-    np.testing.assert_allclose(answer.value.detach(), reference.value, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(answer.value.detach(), reference, rtol=1e-5, atol=1e-6)
     (gradient,) = torch.autograd.grad(answer.value.abs().square().sum(), matrices)
     (expected_gradient,) = torch.autograd.grad(dense.abs().square().sum(), matrices)
     torch.testing.assert_close(gradient, expected_gradient)
@@ -303,7 +303,7 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
 
     compiled = torch.compile(plan.call, backend="aot_eager", fullgraph=True)
     (((value, status, _),), _) = compiled(*arrays)
-    eager = plan(query)
+    eager = plan(query, return_result=True)
     matrix = entries.diag() if name == "diagonal" else entries
     expected = torch.autograd.grad(torch.linalg.solve(matrix, b).square().sum(), (entries, b))
     assert status == eager.status == stx.Status.OK

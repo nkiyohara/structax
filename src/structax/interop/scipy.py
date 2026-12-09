@@ -181,7 +181,9 @@ def to_scipy_linear_operator(
         with use_backend("numpy"):
             x = _concrete(x)
             query = apply(operators[adjoint], x)
-            return _concrete(prepared(adjoint, x.shape, x.dtype)(query).unwrap())
+            return _concrete(
+                prepared(adjoint, x.shape, x.dtype)(query, return_result=True).unwrap()
+            )
 
     return LinearOperator(
         operator.shape,

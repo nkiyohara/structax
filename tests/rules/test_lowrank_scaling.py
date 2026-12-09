@@ -32,7 +32,7 @@ def factorizations(plan):
 
 
 def check_answers(plan, queries, reference, rhs):
-    solution, determinant = plan(queries)
+    solution, determinant = plan(queries, return_result=True)
     assert solution.ok and determinant.ok
     phase, magnitude = np.linalg.slogdet(reference)
     np.testing.assert_allclose(solution.value, np.linalg.solve(reference, rhs), atol=3e-14, rtol=0)
@@ -131,7 +131,7 @@ def test_canonical_choices_keep_kronecker_and_selection_updates():
     assert [choice for _, choice in lowrank_choices(matrix)] == [(0, 2), 0, 2]
     query = stx.solve(matrix, np.ones(12))
     plan = stx.plan(query, limits=stx.Limits(form=16))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok
     reference = (
         np.kron(u[:3] @ u[:3].T + np.diag(np.arange(1.0, 4.0)), np.diag(np.arange(1.0, 5.0)))
@@ -220,7 +220,7 @@ def test_indefinite_grouped_update_violates_logdet():
     logdet = stx.logdet(matrix)
     plan = stx.plan(logdet, limits=limits)
     assert "grouped update" in plan.explain()
-    result = plan(logdet)
+    result = plan(logdet, return_result=True)
     assert int(result.status) == int(stx.Status.VIOLATED)
     assert np.isnan(result.value)
 
@@ -247,7 +247,7 @@ def _check_grouped_jit_grad_and_jvp(n, rank):
     def structured(u):
         matrix = operator(diagonal, u)
         x, determinant = stx.compute((stx.solve(matrix, rhs), stx.logdet(matrix)), limits=limits)
-        return jnp.vdot(rhs, x.value) + determinant.value
+        return jnp.vdot(rhs, x) + determinant
 
     def dense(u):
         matrix = jnp.diag(diagonal) + u @ u.T

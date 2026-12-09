@@ -74,7 +74,7 @@ def test_banded_logdet_derivatives(backend, width, complex_data, orientation):
 
     def action(*values):
         a = orient(stx.banded(values, offsets, stx.positive_definite), orientation)
-        return stx.compute(stx.logdet(a), limits=limits).value
+        return stx.compute(stx.logdet(a), limits=limits)
 
     def reference(*values):
         xp = jnp if name == "jax" else np
@@ -178,7 +178,7 @@ def test_kron_inverse_contractions(backend, structure, complex_data, axis):
         (stx.trace(stx.inv(operator)), np.trace(reference)),
     ):
         plan = stx.plan(query, limits=limits)
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert np.all(host(result.ok))
         assert column_loops(plan.program) == 0
         np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
@@ -196,7 +196,7 @@ def _check_three_axes(backend, complex_data, n):
     b, mb = large_axis(convert, n, "banded", complex_data)
     op = stx.kron_sum(a, b, a) + 0.2 * stx.identity(4 * n)
     query = stx.diagonal(stx.inv(op))
-    result = stx.compute(query, limits=stx.Limits(form=4, column_loops=0))
+    result = stx.compute(query, limits=stx.Limits(form=4, column_loops=0), return_result=True)
     assert np.all(host(result.ok))
     expected = np.diag(np.linalg.inv(dense_sum((ma, mb, ma)) + 0.2 * np.eye(4 * n)))
     np.testing.assert_allclose(host(result.value), expected, atol=1e-12, rtol=0)
@@ -230,9 +230,7 @@ def test_kron_diagonal_ad(backend, complex_data):
             (0, -1, 1),
             stx.positive_definite,
         )
-        return stx.compute(
-            stx.diagonal(stx.inv(stx.kron_sum(a, b))), limits=stx.Limits(form=4)
-        ).value
+        return stx.compute(stx.diagonal(stx.inv(stx.kron_sum(a, b))), limits=stx.Limits(form=4))
 
     if name == "jax":
 
@@ -284,7 +282,9 @@ def test_weighted_axes_and_shift(backend):
         + shift * stx.identity(14)
     )
     op = stx.assume(op, stx.positive_definite)
-    result = stx.compute(stx.diagonal(stx.inv(op)), limits=stx.Limits(form=4, column_loops=0))
+    result = stx.compute(
+        stx.diagonal(stx.inv(op)), limits=stx.Limits(form=4, column_loops=0), return_result=True
+    )
     expected = np.diag(
         np.linalg.inv(
             0.6 * np.kron(ma, np.eye(7)) + 1.3 * np.kron(np.eye(2), mb) + 0.2 * np.eye(14)
@@ -302,7 +302,7 @@ def test_banded_logdet_compiled_gradient():
         return stx.compute(
             stx.logdet(stx.banded(values, offsets, stx.positive_definite)),
             limits=stx.Limits(form=0, column_loops=0),
-        ).value
+        )
 
     actual = jax.jit(jax.grad(action, tuple(range(len(inputs)))))(*inputs)
     expected = jax.grad(
@@ -323,7 +323,7 @@ def test_banded_logdet_keeps_quadrature_derivative():
         a = stx.banded((x, edge, edge), (0, -1, 1), stx.positive_definite)
         return stx.compute(
             stx.logdet(a, method=stx.SLQ(3, steps=2), key=key), limits=stx.Limits(form=0)
-        ).value
+        )
 
     epsilon = 1e-5
     expected = (action(x + epsilon * direction) - action(x - epsilon * direction)) / (2 * epsilon)

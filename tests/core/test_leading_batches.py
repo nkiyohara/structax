@@ -33,7 +33,7 @@ def test_joint_queries(backend, family, columns):
     arrays = tuple(map(convert, inputs))
     batch = stx.batch(queries, *arrays, ndims=2)
     plan = stx.plan(batch)
-    result = plan(batch)
+    result = plan(batch, return_result=True)
     rhs = inputs[-1]
     solution = np.linalg.solve(matrix, rhs[..., None] if columns is None else rhs)
     close(result[0].value, solution[..., 0] if columns is None else solution)
@@ -46,24 +46,28 @@ def test_joint_queries(backend, family, columns):
     for index in np.ndindex(2, 3):
         scalar = queries(*(a[index] for a in arrays))
         assert stx.plan(scalar) is plan
-        for actual, expected in zip(result, plan(scalar), strict=True):
+        for actual, expected in zip(result, plan(scalar, return_result=True), strict=True):
             close(actual.value[index], expected.value)
             close(actual.status[index], expected.status)
         close(
             result[0].diagnostics.backward_error[index],
-            plan(scalar)[0].diagnostics.backward_error,
+            plan(scalar, return_result=True)[0].diagnostics.backward_error,
         )
     if name == "jax":
-        mapped = jax.jit(jax.vmap(jax.vmap(lambda *a: plan(queries(*a)))))(*arrays)
+        mapped = jax.jit(jax.vmap(jax.vmap(lambda *a: plan(queries(*a), return_result=True))))(
+            *arrays
+        )
         for actual, expected in zip(result, mapped, strict=True):
             close(actual.value, expected.value)
             close(actual.status, expected.status)
         compiled = jax.jit(plan)(batch)
-        close(compiled[0].value, result[0].value)
+        close(compiled[0], result[0].value)
     flat = tuple(a.reshape((6, *a.shape[2:])) for a in arrays)
     direct_sum = stx.direct_sum(operator, *flat[:-1])
     stacked_rhs = flat[-1].reshape((-1, columns) if columns is not None else (-1,))
-    stacked = stx.compute((stx.solve(direct_sum, stacked_rhs), stx.logdet(direct_sum)))
+    stacked = stx.compute(
+        (stx.solve(direct_sum, stacked_rhs), stx.logdet(direct_sum)), return_result=True
+    )
     close(stacked[0].value, to_numpy(result[0].value).reshape(stacked_rhs.shape))
     close(stacked[1].value, to_numpy(result[1].value).sum())
     names = {rule.name for rule in plan.rules_used}
@@ -87,8 +91,8 @@ def test_broadcasting_cache(backend):
     other = stx.batch(query, d.reshape(4), convert(np.ones((7, 4))), ndims=(0, 1))
     assert stx.plan(other) is plan
     assert _compile.cache_info().misses == cache.misses
-    close(plan(batch).value, np.ones((2, 3, 4)) / np.arange(1.0, 5))
-    close(plan(other).value, np.ones((7, 4)) / np.arange(1.0, 5))
+    close(plan(batch), np.ones((2, 3, 4)) / np.arange(1.0, 5))
+    close(plan(other), np.ones((7, 4)) / np.arange(1.0, 5))
     assert not isinstance(batch, stx.Operator)
     assert stx.direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
 
@@ -99,7 +103,7 @@ def test_failure_locality(backend):
     a, b = arrays
     a[0, 1] = np.diag([2.0, -1, 2, 2])
     b[1, 2, :, 1] = np.nan
-    result = stx.compute(stx.batch(queries, convert(a), convert(b), ndims=2))
+    result = stx.compute(stx.batch(queries, convert(a), convert(b), ndims=2), return_result=True)
     for answer in result:
         assert np.all(to_numpy(answer.status[0, 1]) == stx.Status.VIOLATED)
         assert np.isnan(to_numpy(answer.value[0, 1])).all()
@@ -113,7 +117,7 @@ def test_failure_locality(backend):
     direct_sum = stx.direct_sum(
         lambda matrix: stx.dense(matrix, stx.positive_definite), convert(a.reshape(6, 4, 4))
     )
-    total = stx.compute(stx.logdet(direct_sum))
+    total = stx.compute(stx.logdet(direct_sum), return_result=True)
     assert total.status == stx.Status.VIOLATED
     assert np.isnan(to_numpy(total.value))
 
@@ -121,7 +125,7 @@ def test_failure_locality(backend):
 def test_empty_batch(backend):
     _, convert = backend
     inputs, _, queries, _ = problem("dense", shape=(2, 0))
-    result = stx.compute(stx.batch(queries, *map(convert, inputs), ndims=2))
+    result = stx.compute(stx.batch(queries, *map(convert, inputs), ndims=2), return_result=True)
     assert result[0].value.shape == (2, 0, 4)
     assert result[0].status.shape == (2, 0)
     assert all(answer.ok for answer in result)
@@ -177,7 +181,7 @@ def test_query_tree(backend):
         k = stx.diag(d)
         return {"answer": stx.solve(k, b), "diagonal": [stx.diagonal(k)]}
 
-    result = stx.compute(stx.batch(queries, b, ndims=3))
+    result = stx.compute(stx.batch(queries, b, ndims=3), return_result=True)
     assert result["answer"].value.shape == (1, 2, 3, 4, 0)
     assert result["answer"].status.shape == (1, 2, 3, 0)
     assert result["answer"].ok
@@ -244,9 +248,9 @@ def test_numpy_complex_bands(width):
 
     with stx.use_backend("numpy"):
         x, diagonal, ld = stx.compute(stx.batch(queries, *bands, rhs))
-    close(x.value, np.linalg.solve(matrix, rhs))
-    close(diagonal.value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1))
-    close(ld.value, np.linalg.slogdet(matrix)[1])
+    close(x, np.linalg.solve(matrix, rhs))
+    close(diagonal, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1))
+    close(ld, np.linalg.slogdet(matrix)[1])
 
 
 def test_general_dense_fallback(backend):
@@ -257,7 +261,9 @@ def test_general_dense_fallback(backend):
     def queries(a, b):
         return stx.solve(stx.dense(a), b), stx.slogdet(stx.dense(a))
 
-    solve, slogdet = stx.compute(stx.batch(queries, convert(matrices), convert(rhs)))
+    solve, slogdet = stx.compute(
+        stx.batch(queries, convert(matrices), convert(rhs)), return_result=True
+    )
     close(solve.value, np.linalg.solve(matrices, rhs[..., None])[..., 0])
     for actual, expected in zip(slogdet.value, np.linalg.slogdet(matrices), strict=True):
         close(actual, expected)
@@ -279,7 +285,7 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(backend):
         )
         assert stx.plan(query) is plan
         assert _compile.cache_info().misses == misses
-        close(plan(query).value, np.ones((*shape, 4)) / np.arange(2.0, 6))
+        close(plan(query), np.ones((*shape, 4)) / np.arange(2.0, 6))
 
 
 def test_banded_failure_locality(backend):
@@ -291,9 +297,9 @@ def test_banded_failure_locality(backend):
     arrays = tuple(map(convert, (diagonal, off, rhs)))
     binding = stx.batch(queries, *arrays)
     plan = stx.plan(binding)
-    actual = plan(binding)
+    actual = plan(binding, return_result=True)
     for i in range(3):
-        expected = plan(queries(*(array[i] for array in arrays)))
+        expected = plan(queries(*(array[i] for array in arrays)), return_result=True)
         for batched, scalar in zip(actual, expected, strict=True):
             close(batched.value[i], scalar.value)
             close(batched.status[i], scalar.status)
@@ -308,7 +314,9 @@ def test_banded_failure_locality(backend):
 def test_empty_rhs(backend, family):
     _, convert = backend
     inputs, _, queries, matrix = problem(family, shape=(2,), columns=0)
-    solve, logdet, diagonal = stx.compute(stx.batch(queries, *map(convert, inputs)))
+    solve, logdet, diagonal = stx.compute(
+        stx.batch(queries, *map(convert, inputs)), return_result=True
+    )
     assert solve.value.shape == inputs[-1].shape
     assert solve.status.shape == (2, 0)
     assert solve.diagnostics.backward_error.shape == (2, 0)

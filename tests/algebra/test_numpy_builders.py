@@ -66,9 +66,7 @@ def test_numpy_builders(backend):
             graphs = examples(stx, native)
             for g, reference in zip(graphs, expected, strict=True):
                 assert isinstance(g, stx.OpenHypergraph)
-                actual = np.asarray(
-                    stx.compute(g).value if backend == "numpy" else evaluate_dense(g)
-                )
+                actual = np.asarray(stx.compute(g) if backend == "numpy" else evaluate_dense(g))
                 np.testing.assert_allclose(actual, reference, atol=1e-5)
                 assert actual.dtype == reference.dtype
 
@@ -80,16 +78,14 @@ def test_boundaries_and_uniform_counts():
         grouped = g.reshape((6, 4))
         assert grouped.shape == g.shape and grouped.cod.shape == (6,)
         assert array_leaves(grouped)[0] is x
-        np.testing.assert_array_equal(
-            stx.compute(stx.repeat(x, [2, 2, 2], 1)).value, np.repeat(x, 2, 1)
-        )
+        np.testing.assert_array_equal(stx.compute(stx.repeat(x, [2, 2, 2], 1)), np.repeat(x, 2, 1))
         assert stx.zeros_like(stx.identity(3, dtype=np.complex64)).dtype == np.complex64
         assert stx.diff(2, order=2, dtype=np.float32).dtype == np.dtype(np.float32)
         data = np.arange(4, dtype=np.int8)
         for dtype in (None, np.float32):
-            result = stx.compute(stx.cumsum(data, dtype=dtype)).value
+            result = stx.compute(stx.cumsum(data, dtype=dtype))
             np.testing.assert_array_equal(result, np.cumsum(data, dtype=dtype), strict=True)
-        np.testing.assert_array_equal(stx.compute(grouped.reshape(x.shape)).value, x)
+        np.testing.assert_array_equal(stx.compute(grouped.reshape(x.shape)), x)
         with pytest.raises(ValueError, match="factor boundaries"):
             stx.reshape(x[0].T, (2, 6))
         with pytest.raises((TypeError, ValueError), match="uniform"):
@@ -163,14 +159,12 @@ def test_difference_and_prefix_inverse():
             (stx.solve(cumulative, x), np.diff(x, prepend=0)),
             (stx.apply(stx.diff(len(x), 3), x), np.diff(x, n=3)),
         ):
-            np.testing.assert_allclose(
-                stx.compute(query, limits=limits).value, expected, atol=1e-12
-            )
+            np.testing.assert_allclose(stx.compute(query, limits=limits), expected, atol=1e-12)
 
 
 def test_builder_gradient():
     def loss(x):
-        return stx.compute(stx.sum(stx.repeat(stx.cumsum(x), 2))).value
+        return stx.compute(stx.sum(stx.repeat(stx.cumsum(x), 2)))
 
     x = jnp.arange(4.0, dtype=jnp.float32)
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(x), [8, 6, 4, 2])

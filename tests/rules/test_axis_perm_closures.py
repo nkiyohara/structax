@@ -42,7 +42,7 @@ def array(value):
 
 def checked(query, expected, *, limits=LIMITS):
     plan = stx.plan(query, limits=limits)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert np.all(array(answer.ok)), plan.explain()
     np.testing.assert_allclose(array(answer.value), expected, atol=2e-11, rtol=2e-11)
     return plan
@@ -82,7 +82,7 @@ def test_axis_permutation_actions_and_determinants(backend, shape, axes):
             plan = checked(oriented @ xp(rhs), matrix @ rhs)
             assert plan.program.peak_formation == 0
             checked(stx.solve(oriented, xp(rhs)), matrix.T @ rhs)
-        signed = stx.compute(stx.slogdet(oriented), limits=LIMITS)
+        signed = stx.compute(stx.slogdet(oriented), limits=LIMITS, return_result=True)
         assert signed.ok
         np.testing.assert_array_equal([array(x) for x in signed.value], np.linalg.slogdet(matrix))
         checked(stx.logabsdet(oriented), 0)
@@ -119,7 +119,7 @@ def test_axis_permutation_jax_transformations():
     with stx.use_backend("jax"):
 
         def action(x):
-            return stx.compute(op @ x, limits=LIMITS).value
+            return stx.compute(op @ x, limits=LIMITS)
 
         x = jnp.arange(12.0)
         np.testing.assert_allclose(jax.jit(action)(x), matrix @ x)
@@ -137,7 +137,7 @@ def test_axis_permutation_torch_autograd():
     with stx.use_backend("torch"):
         x = torch.arange(24, dtype=torch.float64, requires_grad=True)
         p = stx.axis_permutation((2, 3, 4), (2, 0, 1))
-        y = stx.compute(p @ x, limits=LIMITS).value
+        y = stx.compute(p @ x, limits=LIMITS)
         np.testing.assert_array_equal(array(y), permutation_matrix((2, 3, 4), (2, 0, 1)) @ array(x))
         (gradient,) = torch.autograd.grad(y.square().sum(), x)
         np.testing.assert_array_equal(array(gradient), 2 * array(x))
@@ -170,7 +170,7 @@ def test_factored_sandwich_status_and_no_column_loops(backend, spectral, failed)
     kss = stx.diag(xp(np.linspace(30, 40, 20)))
     query = stx.diagonal(kss - cross @ stx.inv(f) @ cross.H)
     plan = stx.plan(query, limits=LIMITS)
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     if failed:
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(array(answer.value)).all()
@@ -182,7 +182,7 @@ def test_factored_sandwich_status_and_no_column_loops(backend, spectral, failed)
         assert answer.ok
         # A previously failed factor remains failed even if its held numeric arrays are valid.
         bad = replace(f, status=xp(np.int32(stx.Status.VIOLATED)))
-        result = plan(stx.diagonal(kss - cross @ stx.inv(bad) @ cross.H))
+        result = plan(stx.diagonal(kss - cross @ stx.inv(bad) @ cross.H), return_result=True)
         assert result.status == stx.Status.VIOLATED and np.isnan(array(result.value)).all()
 
 
@@ -190,7 +190,7 @@ def test_arrayless_factored_sandwich_retains_failure(backend):
     _, xp = backend
     f = Factored(stx.identity(3), stx.identity(3), xp(np.int32(stx.Status.VIOLATED)))
     a = stx.dense(xp(np.arange(6.0).reshape(2, 3)))
-    result = stx.compute(stx.diagonal(a @ stx.inv(f) @ a.H), limits=LIMITS)
+    result = stx.compute(stx.diagonal(a @ stx.inv(f) @ a.H), limits=LIMITS, return_result=True)
     assert result.status == stx.Status.VIOLATED and np.isnan(array(result.value)).all()
 
 
@@ -240,7 +240,7 @@ def test_selection_invalid_status_is_preserved(backend, kind, indices, distinct,
     r = stx.select(xp(indices), 12, distinct=distinct)
     op = r @ a if side == "left" else a @ r.H if side == "right" else r @ a @ r.H
     for query in (op @ xp(np.ones(op.shape[1])), stx.entries(op, xp([0]), xp([0]))):
-        result = stx.compute(query, limits=LIMITS)
+        result = stx.compute(query, limits=LIMITS, return_result=True)
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(array(result.value)).all()
 
@@ -266,7 +266,7 @@ def test_selection_jax_and_torch_gradients():
         r = stx.select(jnp.asarray(indices), 5)
 
         def loss(a):
-            return stx.compute((r @ stx.dense(a)) @ jnp.ones(4), limits=LIMITS).value.sum()
+            return stx.compute((r @ stx.dense(a)) @ jnp.ones(4), limits=LIMITS).sum()
 
         expected = np.zeros_like(matrix)
         expected[indices] = 1
@@ -275,7 +275,7 @@ def test_selection_jax_and_torch_gradients():
     with stx.use_backend("torch"):
         r = stx.select(torch.tensor(indices), 5)
         a = torch.tensor(matrix, requires_grad=True)
-        value = stx.compute((r @ stx.dense(a)) @ torch.ones(4, dtype=a.dtype), limits=LIMITS).value
+        value = stx.compute((r @ stx.dense(a)) @ torch.ones(4, dtype=a.dtype), limits=LIMITS)
         (gradient,) = torch.autograd.grad(value.sum(), a)
         np.testing.assert_array_equal(array(gradient), expected)
 
@@ -299,7 +299,7 @@ def test_empty_selection_entries_remain_guarded(backend, kind):
     r = stx.select(xp(np.array([], dtype=int)), 12)
     checked((r @ source) @ xp(np.ones(12)), np.empty(0))
     query = stx.entries(r @ source, xp([0]), xp([0]))
-    answer = stx.compute(query, limits=LIMITS)
+    answer = stx.compute(query, limits=LIMITS, return_result=True)
     assert answer.status == stx.Status.VIOLATED and np.isnan(array(answer.value)).all()
 
 

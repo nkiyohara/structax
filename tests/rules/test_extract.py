@@ -278,7 +278,7 @@ def test_a_form_of_each_slice_is_paid_per_block():
             base.extend(apply_in_sequence, apply_form),
         )
     )
-    answer = both(query)
+    answer = both(query, return_result=True)
     expected = (left @ (right @ rhs[..., None])).reshape(-1)
     np.testing.assert_allclose(answer.value, expected)
     assert answer.ok
@@ -572,7 +572,9 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
     limited = stx.plan(questions, limits=stx.Limits(**{resource: cap}))
     assert getattr(limited.program.work, resource) <= cap
     assert all(step.op != "batched_conjugate_gradient" for step in limited.program.body)
-    for answer, expected in zip(limited(questions), (np.ones(n), 1 / diagonal), strict=True):
+    for answer, expected in zip(
+        limited(questions, return_result=True), (np.ones(n), 1 / diagonal), strict=True
+    ):
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, rtol=1e-5)
 

@@ -382,6 +382,33 @@ def methods_used(assembled):
     )
 
 
+_KRYLOV_OPTION = re.compile(
+    r"method=stx\.(CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
+)
+
+
+class _ReportedPlanningError(PlanningError):
+    """Group interchangeable method suggestions for display, keeping every option as data."""
+
+    def __str__(self):
+        groups = defaultdict(list)
+        for option in self.options:
+            match = _KRYLOV_OPTION.search(option)
+            if match:
+                groups[_KRYLOV_OPTION.sub("method={}", option)].append((option, match[1]))
+        display = dict.fromkeys(self.options)
+        for alternatives in groups.values():
+            if len(alternatives) < 3:
+                continue
+            example = next((a for a in alternatives if a[1] in {"CG", "GMRES"}), alternatives[0])
+            others = ", ".join(method for _, method in alternatives if method != example[1])
+            display[alternatives[0][0]] = f"{example[0]} (also {others})"
+            for option, _ in alternatives[1:]:
+                del display[option]
+        options = [summary or option for option, summary in display.items()]
+        return str(PlanningError(self.query, self.where, self.missing, options))
+
+
 def with_key_options(graph, error):
     """Keep missing keys actionable when the diagnosis follows a failed exact route."""
     limited_roots = {goal for goal, _ in graph.roots} if "exceeded" in error.task() else set()
@@ -394,11 +421,11 @@ def with_key_options(graph, error):
             if refusal.option is not None
         )
     )
-    if not keys:
+    if not keys and len(error.options) < 3:
         return error
     reasons = tuple(dict.fromkeys((*error.missing, *keys)))
     options = tuple(dict.fromkeys((*error.options, *keys)))
-    return PlanningError(
+    return _ReportedPlanningError(
         error.query, error.where, reasons, options, task=error.task() | {"options": list(options)}
     )
 

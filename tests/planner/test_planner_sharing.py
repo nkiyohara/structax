@@ -73,7 +73,7 @@ def test_joint_woodbury_has_one_core_factorization(backend, middle):
     assert len(factors) == 1 + int(middle)
     assert "[shared]" in plan.explain()
     assert column_loops(plan.program) == 0
-    answers = plan(queries)
+    answers = plan(queries, return_result=True)
     expected = (
         np.diag(np.linalg.inv(dense)),
         np.linalg.solve(dense, host(rhs)),
@@ -95,7 +95,7 @@ def test_orientations_share_one_factorization(backend, orientation, positive):
     plan = stx.plan(queries)
     assert counts(plan.program)["cholesky"] + counts(plan.program)["lu"] == 1
     assert "[shared]" in plan.explain()
-    result = plan(queries)
+    result = plan(queries, return_result=True)
     np.testing.assert_allclose(
         host(result[0].value), np.linalg.solve(a, host(b)), rtol=2e-5, atol=2e-5
     )
@@ -154,7 +154,7 @@ def test_column_loop_limit_and_inspection(backend):
     assert "O(n^2)" in plan.explain()
     with stx.inspect() as report:
         answer = plan(query)
-    assert np.all(np.isfinite(host(answer.value)))
+    assert np.all(np.isfinite(host(answer)))
     assert any("column loop" in message for message in report.warnings)
     assert "O(n^2)" in str(report)
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0"):
@@ -225,7 +225,7 @@ def test_torch_woodbury_gradient_matches_dense():
     basis = stx.dense(u)
     operator = stx.diag(d, stx.positive_definite) + basis @ basis.H
     quadratic, determinant = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
-    actual = torch.autograd.grad((quadratic.value + determinant.value) / 2, (d, u))
+    actual = torch.autograd.grad((quadratic + determinant) / 2, (d, u))
     matrix = torch.diag(d) + u @ u.T
     expected = torch.autograd.grad(
         (y @ torch.linalg.solve(matrix, y) + torch.logdet(matrix)) / 2, (d, u)
@@ -322,7 +322,7 @@ def test_column_limit_can_select_an_alternative_policy():
     assert column_loops(plan.program) == 0
     answer = plan(query)
     expected = np.linalg.inv(np.exp(-np.abs(np.arange(8)[:, None] - np.arange(8))))
-    np.testing.assert_allclose(answer.value, np.diag(expected), rtol=1e-6)
+    np.testing.assert_allclose(answer, np.diag(expected), rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -348,7 +348,7 @@ def test_structured_kronecker_entry_maps_are_not_column_fallbacks():
     assert counts(plan.program)["map"] == 1
     assert column_loops(plan.program) == 0
     np.testing.assert_allclose(
-        plan(query).value, np.diag(np.kron(np.arange(9.0).reshape(3, 3), np.diag([1.0, 2.0])), 2)
+        plan(query), np.diag(np.kron(np.arange(9.0).reshape(3, 3), np.diag([1.0, 2.0])), 2)
     )
 
 
@@ -364,7 +364,7 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
         rhs = jnp.asarray(data)
 
         def loss(d):
-            return stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs)).value[0]
+            return stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
 
         actual = jax.grad(loss)(jnp.asarray(diagonal))
     else:
@@ -372,7 +372,7 @@ def test_retained_quad_actions_mask_unseeded_nan_columns(backend):
 
         rhs = torch.as_tensor(data)
         d = torch.tensor(diagonal, requires_grad=True)
-        value = stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs)).value[0]
+        value = stx.compute(stx.quad(stx.inv(stx.diag(d, stx.positive_definite)), rhs))[0]
         (actual,) = torch.autograd.grad(value, (d,))
     np.testing.assert_allclose(host(actual), expected, rtol=2e-6)
 
@@ -404,7 +404,7 @@ def test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, 
         np.linalg.solve(dense, np.ones(8)),
         np.linalg.slogdet(dense)[1],
     )
-    for answer, reference in zip(plan(queries), expected, strict=True):
+    for answer, reference in zip(plan(queries, return_result=True), expected, strict=True):
         np.testing.assert_allclose(host(answer.value), reference, rtol=3e-5, atol=3e-5)
 
 
@@ -414,7 +414,9 @@ def test_shared_signed_core_keeps_failed_logdet_local_to_its_query():
     basis = stx.dense(u)
     a = stx.diag(np.ones(8), stx.positive_definite)
     a = a + basis @ stx.dense(np.diag([-5.0, 0.0]), stx.hermitian) @ basis.H
-    solution, determinant = stx.compute((stx.solve(a, np.ones(8)), stx.logdet(a)))
+    solution, determinant = stx.compute(
+        (stx.solve(a, np.ones(8)), stx.logdet(a)), return_result=True
+    )
     np.testing.assert_allclose(solution.value, [-0.25, 1, 1, 1, 1, 1, 1, 1], atol=1e-6)
     assert solution.ok
     assert not determinant.ok
@@ -433,7 +435,7 @@ def test_signed_middle_nll_gradient_reuses_fixed_core():
         a = stx.diag(d, stx.positive_definite) + basis @ stx.dense(c, stx.hermitian) @ basis.H
         a = stx.assume(a, stx.positive_definite)
         fit, determinant = stx.compute((stx.quad(stx.inv(a), y), stx.logdet(a)))
-        return (fit.value + determinant.value) / 2
+        return (fit + determinant) / 2
 
     def dense(d, u, c):
         a = jnp.diag(d) + u @ c @ u.T

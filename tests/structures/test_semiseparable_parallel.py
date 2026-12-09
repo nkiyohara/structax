@@ -224,7 +224,7 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
 
     def structured(a, b, c, d, x):
         op = stx.causal_ssm(a, b, c, d, chunk_size=chunk_size)
-        return stx.compute(stx.apply(op, x), limits=LIMITS).value
+        return stx.compute(stx.apply(op, x), limits=LIMITS)
 
     if parallel:
         monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
@@ -258,18 +258,20 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
     y = entries[-1][:, 0]
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
 
-    solved = stx.compute(stx.solve(op, jnp.asarray(y)), limits=LIMITS)
+    solved = stx.compute(stx.solve(op, jnp.asarray(y)), limits=LIMITS, return_result=True)
     assert solved.ok and scans
     _close(solved.value, np.linalg.solve(matrix, y))
 
     scans.clear()
     reg = 0.25
     normal = stx.assume(op.H @ op + reg * stx.identity(len(y)), stx.positive_definite)
-    rhs = stx.compute(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
+    rhs = stx.compute(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS, return_result=True)
     assert rhs.ok
     scans.clear()
     method = stx.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
-    solved = stx.compute(stx.solve(normal, rhs.value, method=method), limits=LIMITS)
+    solved = stx.compute(
+        stx.solve(normal, rhs.value, method=method), limits=LIMITS, return_result=True
+    )
     assert solved.ok and scans
     gram = matrix.conj().T @ matrix + reg * np.eye(len(y))
     reference = np.linalg.solve(gram, matrix.conj().T @ y)
@@ -287,7 +289,7 @@ def test_proof_is_attached_to_diagonal_apply():
     query = stx.apply(operator, rhs)
     plan = stx.plan(query, limits=LIMITS, rules=rules)
     assert rule in plan.rules_used
-    _close(plan(query).value, matrix @ rhs)
+    _close(plan(query), matrix @ rhs)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
@@ -305,7 +307,7 @@ def test_other_cpu_backends(backend, chunk_size, diagonal, monkeypatch):
         entries = _entries(65, 2, np.complex128, diagonal)
         op, matrix = _operator("asymmetric", entries, chunk_size, array)
         rhs = entries[-1]
-        result = stx.compute(stx.apply(op.H, array(rhs)), limits=LIMITS)
+        result = stx.compute(stx.apply(op.H, array(rhs)), limits=LIMITS, return_result=True)
         assert result.ok
         _close(result.value, matrix.conj().T @ rhs)
 
@@ -335,7 +337,7 @@ with use_backend("numpy"):
     expected = 2 - 0.5 ** np.arange(65)
     for block in (None, 3):
         op = stx.causal_ssm(a, b, c, chunk_size=block)
-        result = stx.compute(stx.apply(op, x))
+        result = stx.compute(stx.apply(op, x), return_result=True)
         assert result.ok and isinstance(result.value, np.ndarray)
         np.testing.assert_allclose(result.value, expected, rtol=0, atol=2e-15)
 assert "jax" not in sys.modules

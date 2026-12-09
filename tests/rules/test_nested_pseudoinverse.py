@@ -78,7 +78,7 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
             "quad": lambda: stx.quad(operator, b),
             "matrix": lambda: stx.matrix(operator),
         }[kind]()
-        return stx.compute(query).value
+        return stx.compute(query)
 
     actual = jax.jit(
         lambda left_factor, right_factor: jax.jvp(evaluate, (left_factor, right_factor), (dl, dr))[
@@ -128,7 +128,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
         x = torch.tensor(a, requires_grad=True)
         left, rhs = torch.tensor(c), torch.tensor(b)
         operator = stx.dense(left) @ constructor(stx.dense(x), **({"rank": 2} if deficient else {}))
-        result = stx.compute(operator @ rhs).value
+        result = stx.compute(operator @ rhs)
         (gradient,) = torch.autograd.grad(torch.real(torch.sum(result)), x)
         actual = torch.real(torch.sum(torch.conj(gradient) * torch.tensor(e)))
     np.testing.assert_allclose(result.detach(), c @ value @ b, rtol=3e-12, atol=8e-13)
@@ -139,7 +139,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
 def test_nested_rank_jump_masks_both_directions(constructor):
     def evaluate(x):
         operator = constructor(stx.diag(x), rank=1) + stx.identity(2)
-        return stx.compute(operator @ jnp.ones(2))
+        return stx.compute(operator @ jnp.ones(2), return_result=True)
 
     good = jnp.array([2.0, 0.0])
     bad = jnp.array([2.0, 0.1])
@@ -154,7 +154,7 @@ def test_nested_rank_jump_masks_both_directions(constructor):
 @pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
 def test_nested_unpromised_rank_deficiency_has_no_derivative(constructor):
     def evaluate(x):
-        return stx.compute((constructor(stx.diag(x)) + stx.identity(2)) @ jnp.ones(2)).value
+        return stx.compute((constructor(stx.diag(x)) + stx.identity(2)) @ jnp.ones(2))
 
     x = jnp.array([2.0, 0.0])
     assert np.isfinite(evaluate(x)).all()
@@ -201,7 +201,7 @@ def test_mixed_nested_spectral_operators(kind):
             query = stx.lstsq(stx.exp(operator), b)
         # Matrix functions have no independent residual action for LeastSquares.
         # Its explicit unchecked mode retains the factor and derivative guards.
-        return stx.compute(query, check=kind != "lstsq_function").value
+        return stx.compute(query, check=kind != "lstsq_function")
 
     actual = jax.jit(lambda x, y: jax.jvp(evaluate, (x, y), (dl, dr))[1])(left, right)
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=2e-11)

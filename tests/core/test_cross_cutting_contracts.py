@@ -312,8 +312,8 @@ def test_padded_float32_condition(backend, check):
     def condition(design, observed, precision, columns):
         prior = Gaussian.from_covariance(stx.identity(4, dtype=np.float32), check=check)
         post = prior.condition(stx.dense(design), observed, noise_precision=stx.diag(precision))
-        mean = post.mean()
-        cov = stx.compute(post.covariance @ columns, check=check)
+        mean = post.mean(return_result=True)
+        cov = stx.compute(post.covariance @ columns, check=check, return_result=True)
         return mean.value, cov.value, mean.status, cov.status, mean.diagnostics.backward_error
 
     with stx.use_backend(backend), _unchecked_subplans() if not check else nullcontext():
@@ -350,8 +350,8 @@ def test_unchecked_condition_boundaries(backend):
     def observe(matrix, mu, y):
         prior = Gaussian.from_covariance(stx.identity(3, dtype=np.float32), mean=mu, check=False)
         h = stx.dense(matrix)
-        masked = prior.condition(h, y, noise_precision=0.0).mean()
-        exact = prior.condition(h, y, rank=1).mean()
+        masked = prior.condition(h, y, noise_precision=0.0).mean(return_result=True)
+        exact = prior.condition(h, y, rank=1).mean(return_result=True)
         # An inconsistent exact observation is outside the support. This domain
         # check must survive check=False and is identified in the diagnostics.
         assert exact.diagnostics.origin == "exact observation consistency"
@@ -374,7 +374,7 @@ def test_unchecked_condition_boundaries(backend):
 def test_unchecked_student_condition():
     with stx.use_backend("numpy"), _unchecked_subplans():
         student = StudentT.from_scale(5, stx.diag(np.ones(3, np.float32)), check=False)
-        answer = student.condition_on([0], np.array([1], np.float32)).mean()
+        answer = student.condition_on([0], np.array([1], np.float32)).mean(return_result=True)
         np.testing.assert_array_equal(answer.unwrap(), [0, 0])
         assert np.isnan(answer.diagnostics.backward_error)
 
@@ -758,7 +758,7 @@ def test_method_controls():
 def test_jit_low_rank_likelihood_shares_gram_factor():
     def nll(K, y):
         x, ld = stx.compute((stx.solve(K, y), stx.logdet(K)))
-        return 0.5 * (y @ x.value + ld.value)
+        return 0.5 * (y @ x + ld)
 
     d = np.arange(1.0, 5.0, dtype=np.float32)
     u = np.arange(4.0, dtype=d.dtype)[:, None] / 5

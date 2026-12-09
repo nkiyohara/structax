@@ -89,7 +89,7 @@ def test_block_jacobi_partitions(backend):
         pre = pc.block_jacobi_preconditioner(stx.assume(operator, stx.positive_definite))
         assert isinstance(pre, BlockDiagonal)
         rhs = array(np.arange(1.0, 5.0))
-        answer = stx.compute(stx.solve(pre, rhs), limits=stx.Limits(form=0))
+        answer = stx.compute(stx.solve(pre, rhs), limits=stx.Limits(form=0), return_result=True)
         np.testing.assert_allclose(
             host(answer.value),
             np.r_[np.linalg.solve(first, [1.0, 2.0]), np.linalg.solve(second, [3.0, 4.0])],
@@ -159,7 +159,9 @@ def test_ic0_exact_tridiagonal_without_fill(backend, storage):
     lower = pre.factors[0]
     assert all(i - j in (0, 1) for i, j in zip(lower.rows, lower.cols))
     np.testing.assert_allclose(host(pre.matvec(array(np.eye(n)))), matrix, atol=1e-12)
-    result = stx.compute(stx.solve(pre, array(np.ones(n))), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.solve(pre, array(np.ones(n))), limits=stx.Limits(form=0), return_result=True
+    )
     assert result.ok
     np.testing.assert_allclose(host(result.value), np.linalg.solve(matrix, np.ones(n)), rtol=1e-10)
 
@@ -168,7 +170,7 @@ def test_ic0_nonpositive_pivot_is_unresolved(backend):
     array, _ = backend
     a = stx.banded((array(np.array([1.0, -1.0, 2.0])),), (0,))
     query = stx.solve(a, array(np.ones(3)), method=stx.GMRES(preconditioner=pc.ic0_preconditioner))
-    result = stx.compute(query, limits=stx.Limits(form=0))
+    result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
     assert int(result.status) == stx.Status.UNRESOLVED
 
 
@@ -195,7 +197,7 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
         array(np.ones(10)),
         method=stx.GMRES(preconditioner=preconditioner, rtol=1e-9, max_iterations=30, restart=10),
     )
-    result = stx.compute(query, limits=stx.Limits(form=0))
+    result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
     assert result.ok
     reference = np.linalg.solve(host(u) @ host(u).T + 0.5 * np.eye(10), np.ones(10))
     np.testing.assert_allclose(host(result.value), reference, rtol=2e-8, atol=2e-8)
@@ -285,11 +287,11 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
     )
     rules = stx.rules.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
-    answers = plan(queries)
+    answers = plan(queries, return_result=True)
     separate = [stx.plan(q, limits=stx.Limits(form=0)) for q in queries]
     assert flops(plan) < sum(flops(p) for p in separate)
     for answer, q, p in zip(answers, queries, separate, strict=True):
-        expected = p(q)
+        expected = p(q, return_result=True)
         np.testing.assert_allclose(host(answer.value), host(expected.value), rtol=1e-10, atol=1e-10)
         np.testing.assert_allclose(
             host(answer.diagnostics.standard_error),
@@ -306,7 +308,7 @@ def test_slq_variants_share_krylov(backend):
     seed = key(10)
     queries = (stx.logdet(a, method=method, key=seed), stx.slogdet(a, method=method, key=seed))
     plan = stx.plan(queries, rules=stx.rules.default_rules, limits=stx.Limits(form=0))
-    answers = plan(queries)
+    answers = plan(queries, return_result=True)
     np.testing.assert_allclose(host(answers[0].value), host(answers[1].value[1]))
     assert flops(plan) < sum(flops(stx.plan(q, limits=stx.Limits(form=0))) for q in queries)
 
@@ -324,7 +326,7 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
             a = stx.dense(fixed + t * direction, stx.positive_definite)
             return stx.compute(
                 stx.logdet(a, method=stx.SLQ(5, steps=4), key=seed), limits=stx.Limits(form=0)
-            ).value
+            )
 
         actual = jax.grad(loss)(0.2) if mode == "reverse" else jax.jvp(loss, (0.2,), (1.0,))[1]
         finite = (loss(0.20001) - loss(0.19999)) / 0.00002
@@ -342,7 +344,7 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
         return stx.compute(
             stx.logdet(a, method=stx.SLQ(5, steps=4), key=torch.tensor(3)),
             limits=stx.Limits(form=0),
-        ).value
+        )
 
     t = torch.tensor(0.2, dtype=torch.float64, requires_grad=True)
     value = loss(t)
@@ -364,7 +366,7 @@ def test_trace_log_and_logdet_share_projection(backend):
     rules = stx.rules.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
     trace, determinant = plan(queries)
-    np.testing.assert_allclose(host(trace.value), host(determinant.value))
+    np.testing.assert_allclose(host(trace), host(determinant))
     assert flops(plan) < sum(
         flops(stx.plan(q, rules=rules, limits=stx.Limits(form=0))) for q in queries
     )
@@ -418,7 +420,7 @@ def test_trace_log_slq_jax_derivative():
             return stx.compute(
                 stx.trace(stx.log(a), method=stx.SLQ(4, steps=3), key=jax.random.key(4)),
                 rules=rules,
-            ).value
+            )
 
         finite = (loss(0.10001) - loss(0.09999)) / 0.00002
         np.testing.assert_allclose(jax.grad(loss)(0.1), finite, rtol=2e-5)
@@ -457,8 +459,8 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
     rules = stx.rules.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(form=0))
     assert "shared_probes" not in plan.explain()
-    for q, result in zip(queries, plan(queries), strict=True):
-        np.testing.assert_allclose(host(result.value), host(stx.compute(q).value))
+    for q, result in zip(queries, plan(queries, return_result=True), strict=True):
+        np.testing.assert_allclose(host(result.value), host(stx.compute(q)))
 
 
 def test_cost_ranks_all_prefix_candidates_and_forwards_target():
@@ -500,9 +502,9 @@ def test_joint_slq_logdet_derivatives_match_separate():
                 stx.slogdet(a, method=method, key=seed),
             )
             values = (
-                stx.compute(queries, rules=rules)
+                stx.compute(queries, rules=rules, return_result=True)
                 if joint
-                else tuple(stx.compute(q) for q in queries)
+                else tuple(stx.compute(q, return_result=True) for q in queries)
             )
             return values[0].value + values[1].value[1]
 
@@ -556,9 +558,9 @@ def test_joint_probe_gradients_match_separate(exchangeable):
                 stx.diagonal(a, method=methods[1], key=seed),
             )
             results = (
-                stx.compute(queries, rules=rules)
+                stx.compute(queries, rules=rules, return_result=True)
                 if joint
-                else tuple(stx.compute(q) for q in queries)
+                else tuple(stx.compute(q, return_result=True) for q in queries)
             )
             return results[0].value + jnp.sum(results[1].value)
 
@@ -600,7 +602,7 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     query = stx.solve(a, array(np.ones(9)), method=stx.CG(rtol=1e-9, max_iterations=20))
     plan = stx.plan(query, limits=limits)
     assert "chan" in plan.explain()
-    assert plan(query).ok
+    assert plan(query, return_result=True).ok
     with pytest.raises(stx.PlanningError):
         stx.plan(query, limits=stx.Limits(form=0, memory=0, target=target))
 

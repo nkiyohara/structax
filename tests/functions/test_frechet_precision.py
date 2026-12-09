@@ -54,7 +54,7 @@ def test_frechet_high_precision_finite_difference(name, complex_input, record_pr
         a, e, b = map(jnp.asarray, (a, e, b))
 
         def evaluate(x):
-            return stx.compute((function(stx.dense(x)) + stx.identity(2)) @ b).value
+            return stx.compute((function(stx.dense(x)) + stx.identity(2)) @ b)
 
         actual = np.asarray(jax.jit(lambda x: jax.jvp(evaluate, (x,), (e,))[1])(a))
     error = np.linalg.norm(actual - expected) / max(np.linalg.norm(expected), 1e-30)

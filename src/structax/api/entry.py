@@ -2,9 +2,10 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from functools import partial, update_wrapper
 from math import prod
 from pathlib import Path
-from typing import Any, Literal, overload
+from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import OpenHypergraph
 from ..answers import Result
@@ -54,6 +55,44 @@ def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) ->
     return batch_queries(function, arrays, ndims)
 
 
+_P = ParamSpec("_P")
+
+
+class ComputedFunction(Generic[_P]):
+    """A query builder with cached execution and plan inspection."""
+
+    def __init__(
+        self,
+        function: Callable[_P, Any],
+        rules: Rules,
+        limits: Limits,
+        check: bool,
+        return_result: bool,
+    ):
+        update_wrapper(self, function, updated=())
+        self.queries = function
+        self._options: dict[str, Any] = dict(rules=rules, limits=limits, check=check)
+        self._return_result = return_result
+
+    def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        queries = self.queries(*args, **kwargs)
+        return _execute(queries, return_result=self._return_result, **self._options)
+
+    def result(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Results:
+        """Execute and return the results with their status and diagnostics."""
+        queries = self.queries(*args, **kwargs)
+        return _execute(queries, return_result=True, **self._options)
+
+    def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
+        return plan(self.queries(*args, **kwargs), **self._options)
+
+    def explain(self, /, *args: _P.args, **kwargs: _P.kwargs) -> str:
+        return explain(self.queries(*args, **kwargs), **self._options)
+
+    def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
+        return cost(self.queries(*args, **kwargs), **self._options)
+
+
 @overload
 def compute(
     queries: Query | OpenHypergraph,
@@ -61,6 +100,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> Result[Any]: ...
 
 
@@ -71,6 +111,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> tuple[Result[Any], Result[Any]]: ...
 
 
@@ -81,6 +122,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -91,6 +133,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -101,6 +144,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> tuple[Result[Any], ...]: ...
 
 
@@ -111,6 +155,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> list[Result[Any]]: ...
 
 
@@ -121,6 +166,7 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> dict[_K, Result[Any]]: ...
 
 
@@ -131,27 +177,82 @@ def compute(
     rules: Rules = ...,
     limits: Limits = ...,
     check: bool = ...,
+    return_result: Literal[True],
 ) -> Results: ...
 
 
+@overload
 def compute(
     queries: _QueryRoot[_Tree],
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    check: bool = ...,
+    return_result: bool = ...,
+) -> Any: ...
+
+
+@overload
+def compute(
+    queries: Callable[_P, _QueryRoot],
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    check: bool = ...,
+    return_result: bool = ...,
+) -> ComputedFunction[_P]: ...
+
+
+@overload
+def compute(
+    *, rules: Rules = ..., limits: Limits = ..., check: bool = ..., return_result: bool = ...
+) -> Callable[[Callable[_P, _QueryRoot]], ComputedFunction[_P]]: ...
+
+
+def compute(
+    queries=...,
     *,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
     check: bool = True,
-) -> Results:
-    """Answer the queries together, sharing every factorization they have in common.
+    return_result: bool = False,
+) -> Any:
+    """Execute a query tree or decorate a function that builds one.
 
-    The plan depends only on the structure of the queries and is cached, so calling
-    this inside a compiled or differentiated function plans once.
+    Return backend-native values by default. Inexact failed answers contain NaN
+    in eager and compiled execution. Pass `return_result=True` to keep each
+    answer's status and diagnostics, or call a decorated function's `.result()`.
 
-    `check=False` skips the independent residual check on solves. Numerical kernels
-    still report their own status, including iteration stopping tests.
+        @stx.compute
+        def gp_terms(K, y):
+            return stx.solve(K, y), stx.logdet(K)
 
-    Raises `PlanningError` when no plan exists, before any numerical work.
+        solution, logdet = gp_terms(K, y)
+
+    The builder is available as `gp_terms.queries`. Its `.plan`, `.explain` and
+    `.cost` methods take the same arguments. Configure execution on the decorator,
+    for example with `@stx.compute(limits=stx.Limits(form=0))`.
+
+    A plan shares factorizations across the tree and is cached by structure.
+    `check=False` skips the independent residual check on solves. Numerical
+    kernels still report their own status, including iteration stopping tests.
+    An unplannable query raises `PlanningError` before any numerical work.
     """
-    return plan(queries, rules=rules, limits=limits, check=check)(queries)
+    if queries is ...:
+        return partial(
+            ComputedFunction, rules=rules, limits=limits, check=check, return_result=return_result
+        )
+    if callable(queries) and not isinstance(
+        queries, (Operator, Query, Batch, Mapping, tuple, list)
+    ):
+        return ComputedFunction(queries, rules, limits, check, return_result)
+    return _execute(queries, rules=rules, limits=limits, check=check, return_result=return_result)
+
+
+def _execute(queries, *, rules, limits, check, return_result):
+    return plan(queries, rules=rules, limits=limits, check=check)(
+        queries, return_result=return_result
+    )
 
 
 def unwrap(results: Any, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> Any:
@@ -187,9 +288,7 @@ def plan(
         if tune or cache is not None:
             raise Unsupported("Relational plans support static in-memory planning")
         structure, _ = split(queries)
-        return relational_plan(
-            structure, rules, limits, check, by_name(structure.backend).default_dtype
-        )
+        return _static_plan(relational_plan, structure, rules, limits, check)
     if not isinstance(queries, (Batch, Mapping, tuple, list)):
         require_query(queries)
     structure, arrays = split(queries)
@@ -217,9 +316,7 @@ def plan(
                         rules=rules,
                     )
                 )
-            return checked(
-                _compile(structure, rules, limits, check, by_name(structure.backend).default_dtype)
-            )
+            return checked(_static_plan(_compile, structure, rules, limits, check))
         return tune_plan(
             structure,
             arrays,
@@ -237,6 +334,15 @@ def plan(
         raise
 
 
+def _static_plan(compile_plan, structure, rules, limits, check):
+    dtype = by_name(structure.backend).default_dtype
+    if structure.backend == "torch":
+        from ._torch import select_plan
+
+        return select_plan(compile_plan, structure, rules, limits, check, dtype)
+    return compile_plan(structure, rules, limits, check, dtype)
+
+
 def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
@@ -244,11 +350,14 @@ def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None
     An explicit `limits` is honored unchanged; raise `Limits(form=...)` for larger arrays.
     A stored dense array retains its native backend and precision unless a backend
     was selected. Under JAX transformations a failed status raises on execution.
-    Use `compute(matrix(a))` to work with the status as an array.
+    Use `compute(matrix(a), return_result=True)` to work with the status as an array.
     """
     with storage_backend(a.matrix if isinstance(a, Dense) else None):
         return compute(
-            matrix(a), rules=rules, limits=Limits(form=1_000_000) if limits is None else limits
+            matrix(a),
+            rules=rules,
+            limits=Limits(form=1_000_000) if limits is None else limits,
+            return_result=True,
         ).unwrap()
 
 

@@ -45,7 +45,7 @@ def test_the_gram_of_a_selection_is_a_diagonal(weighted, orientation):
     text = stx.explain(stx.diagonal(K), limits=stx.Limits(form=0))
     assert "contract_selection" in text
     np.testing.assert_allclose(
-        stx.compute(stx.diagonal(K), limits=stx.Limits(form=0)).value, jnp.diag(dense(weighted))
+        stx.compute(stx.diagonal(K), limits=stx.Limits(form=0)), jnp.diag(dense(weighted))
     )
 
 
@@ -56,7 +56,7 @@ def test_contraction_keeps_the_orientation_of_a_complex_diagonal(orientation):
     values = weights + 1j * jnp.arange(1, 6)
     query = stx.diagonal(left @ stx.diag(values).H @ R)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert "contract_selection" in plan.explain() and answer.ok
     expected = selection.T @ jnp.diag(values.conj()) @ selection
     np.testing.assert_allclose(answer.value, jnp.diag(expected))
@@ -74,7 +74,7 @@ def test_opposite_or_different_selections_are_not_contracted():
     ):
         query = stx.diagonal(operator)
         plan = stx.plan(query, limits=stx.Limits(form=0))
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok and "contract_selection" not in plan.explain()
         np.testing.assert_allclose(answer.value, np.diag(reference))
 
@@ -82,7 +82,9 @@ def test_opposite_or_different_selections_are_not_contracted():
 def test_a_damped_gram_is_solved_directly_without_forming():
     """Rᴴ D R + λ I is diagonal, so it is solved exactly, with no iteration."""
     K = gram() + 0.5 * stx.identity(n)
-    x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)), limits=stx.Limits(form=0))
+    x, logdet = stx.compute(
+        (stx.solve(K, y), stx.logdet(K)), limits=stx.Limits(form=0), return_result=True
+    )
     reference = dense() + 0.5 * jnp.eye(n)
     assert x.ok and logdet.ok
     np.testing.assert_allclose(x.value, jnp.linalg.solve(reference, y))
@@ -105,7 +107,7 @@ def test_products_of_two_contracted_diagonals_compose(combine):
     vector = np.arange(1.0, entries.size + 1)
     query = stx.solve(stx.identity(entries.size) + product, vector)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok and "merge_diagonals" in plan.explain()
     np.testing.assert_allclose(answer.value, vector / (1 + entries))
 
@@ -129,7 +131,7 @@ def test_with_a_low_rank_term_it_composes_with_woodbury():
     K = gram() + 0.5 * stx.identity(n) + stx.low_rank(u)
     queries = (stx.solve(K, y), stx.logdet(K))
     plan = stx.plan(queries, limits=stx.Limits(form=4))
-    x, logdet = plan(queries)
+    x, logdet = plan(queries, return_result=True)
     text = plan.explain()
     assert "woodbury  (K)  [update K.terms[2]]" in text
     assert "logdet_lowrank_update  (K)  [update K.terms[2]]" in text
@@ -156,7 +158,7 @@ def test_determinant_chooses_the_same_small_update_in_either_term_order(kind):
     ):
         query = kind(K)
         plan = stx.plan(query, limits=stx.Limits(form=4))
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference[1] if kind is stx.logdet else reference)
         graph = search(plan.structure, plan.rules, plan.limits, check=True)
@@ -175,7 +177,7 @@ def test_determinant_chooses_the_same_small_update_in_either_term_order(kind):
 def test_an_out_of_range_index_reaches_the_contracted_diagonal():
     R = stx.select(jnp.asarray([4, 0, 6, 5, 2]), n)
     K = R.H @ stx.diag(weights, stx.positive_definite) @ R + 0.5 * stx.identity(n)
-    x = stx.compute(stx.solve(K, y), limits=stx.Limits(form=0))
+    x = stx.compute(stx.solve(K, y), limits=stx.Limits(form=0), return_result=True)
     assert int(x.status) == int(stx.Status.VIOLATED)
     assert np.isnan(x.value).all()
 
@@ -184,7 +186,7 @@ def test_bad_index_in_an_integer_contraction_returns_violated_and_zeros():
     R = stx.select(jnp.array([1, -1, 1]), 4)
     query = stx.diagonal(R.H @ stx.diag(jnp.array([4, 8, 2], dtype=jnp.int32)) @ R)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert "contract_selection" in plan.explain()
     assert answer.status == stx.Status.VIOLATED
     assert answer.value.dtype == jnp.int32
@@ -195,7 +197,7 @@ def test_derivatives_with_respect_to_the_weights():
     def logdet(w):
         R = stx.select(indices, n)
         K = R.H @ stx.diag(w, stx.positive_definite) @ R + 0.5 * stx.identity(n)
-        return stx.compute(stx.logdet(K), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.logdet(K), limits=stx.Limits(form=0))
 
     def reference(w):
         return jnp.linalg.slogdet(selection.T @ jnp.diag(w) @ selection + 0.5 * jnp.eye(n))[1]

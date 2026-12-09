@@ -34,7 +34,7 @@ def backend(request):
 
 
 def _compute(query):
-    answer = stx.compute(query, limits=NO_FORM)
+    answer = stx.compute(query, limits=NO_FORM, return_result=True)
     assert answer.ok.all()
     return answer.value
 
@@ -252,7 +252,7 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
         matrix = _sketch_matrix(operator, backend)
 
     def action(op, x):
-        return stx.compute(stx.apply(op, x), limits=NO_FORM).value
+        return stx.compute(stx.apply(op, x), limits=NO_FORM)
 
     rng = np.random.default_rng(21)
     for op, reference in ((operator, matrix), (operator.H, matrix.T)):
@@ -292,7 +292,7 @@ def test_sparse_sketch_composite_derivatives(backend):
 
     def loss(a):
         op = s @ stx.dense(a) @ s.H
-        return (bar * stx.compute(stx.apply(op, b), limits=NO_FORM).value).sum()
+        return (bar * stx.compute(stx.apply(op, b), limits=NO_FORM)).sum()
 
     expected_gradient = np.outer(matrix.T @ y, matrix.T @ x)
     expected_tangent = np.sum(expected_gradient * backend.host(direction))
@@ -318,7 +318,9 @@ def test_haar_pair_and_transform_determinants(backend):
     pair = stx.wavelet(n=2, levels=1)
     np.testing.assert_allclose(backend.host(stx.to_dense(pair)), _wavelet_matrix(2, "haar", 1))
     for op in (pair, stx.wavelet(4), stx.cosine(5)):
-        phase, magnitude = stx.compute(stx.slogdet(op), limits=stx.Limits(form=25)).unwrap()
+        phase, magnitude = stx.compute(
+            stx.slogdet(op), limits=stx.Limits(form=25), return_result=True
+        ).unwrap()
         sign, _ = np.linalg.slogdet(backend.host(stx.to_dense(op)))
         np.testing.assert_allclose(backend.host(phase), sign)
         np.testing.assert_allclose(backend.host(magnitude), 0, atol=1e-6)
@@ -327,5 +329,7 @@ def test_haar_pair_and_transform_determinants(backend):
 def test_batched_axis_permutation(backend):
     values = np.arange(8.0).reshape(2, 4)
     op = stx.axis_permutation((2, 2), (1, 0))
-    result = stx.compute(stx.batch(lambda x: stx.apply(op, x), backend.array(values)))
+    result = stx.compute(
+        stx.batch(lambda x: stx.apply(op, x), backend.array(values)), return_result=True
+    )
     np.testing.assert_array_equal(backend.host(result.unwrap()), values[:, [0, 2, 1, 3]])

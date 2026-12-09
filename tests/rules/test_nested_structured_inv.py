@@ -178,8 +178,8 @@ def test_nested_action(left_kind, kind, side):
 
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=LIMITS)
-    assert np.all(plan(query(t)).ok)
-    function = jax.jit(lambda t: plan(query(t)).value)
+    assert np.all(plan(query(t), return_result=True).ok)
+    function = jax.jit(lambda t: plan(query(t)))
     compare(function, reference, t, jnp.array(0.7))
     points = t + jnp.array([-0.1, 0.1])
     np.testing.assert_allclose(
@@ -238,8 +238,8 @@ def test_nested_quantities(kind, quantity):
 
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=LIMITS)
-    assert np.all(plan(query(t)).ok)
-    compare(lambda t: plan(query(t)).value, reference, t, jnp.array(0.7))
+    assert np.all(plan(query(t), return_result=True).ok)
+    compare(lambda t: plan(query(t)), reference, t, jnp.array(0.7))
     no_factor_derivatives(plan)
 
 
@@ -266,7 +266,7 @@ def test_joint_factorization(kind, determinant, nested):
     queries = action, getattr(stx, determinant)(b)
     plan = stx.plan(queries, limits=LIMITS)
     with stx.inspect() as report:
-        results = plan(queries)
+        results = plan(queries, return_result=True)
     assert report.duplicate_factorizations == ()
     assert all(np.all(result.ok) for result in results)
     solution = jnp.linalg.solve(dense_b, rhs)
@@ -325,11 +325,16 @@ def test_mixed_sum_inverse_and_joint_derivatives(base):
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=LIMITS)
     with stx.inspect() as report:
-        results = plan(query(t))
+        results = plan(query(t), return_result=True)
     assert all(np.all(result.ok) for result in results)
     assert report.duplicate_factorizations == ()
     assert "[shared" in plan.explain()
-    compare(lambda t: tuple(r.value for r in plan(query(t))), reference, t, jnp.array(0.7))
+    compare(
+        lambda t: tuple(r.value for r in plan(query(t), return_result=True)),
+        reference,
+        t,
+        jnp.array(0.7),
+    )
     no_factor_derivatives(plan)
 
 
@@ -375,7 +380,7 @@ def test_congruent_nested_inverse_plus_diagonal(quantity):
 
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=LIMITS)
-    compare(lambda t: plan(query(t)).value, reference, t, jnp.array(0.7))
+    compare(lambda t: plan(query(t)), reference, t, jnp.array(0.7))
     no_factor_derivatives(plan)
 
 
@@ -394,10 +399,10 @@ def test_nested_congruence_samples(kind):
     plan = stx.plan(query(t), limits=LIMITS)
 
     def function(t):
-        return plan(query(t)).value
+        return plan(query(t))
 
     value, tangent = jax.jvp(function, (t,), (jnp.array(1.0),))
-    assert np.all(plan(query(t)).ok)
+    assert np.all(plan(query(t), return_result=True).ok)
     np.testing.assert_array_equal(value, function(t))
     if kind in ("diagonal", "semiseparable", "banded"):
         noise = kernels.normal(key, shape=(N, 3), dtype=t.dtype)
@@ -434,7 +439,7 @@ def test_jit_vmap_and_grad_of_a_shared_plan():
     plan = stx.plan(query(jnp.array(0.2)), limits=LIMITS)
 
     def function(t):
-        values = plan(query(t))
+        values = plan(query(t), return_result=True)
         return jnp.sum(values[0].value) + values[1].value
 
     points = jnp.array([0.1, 0.2, 0.4])
@@ -501,7 +506,7 @@ def test_torch_nested_queries_and_shared_derivatives(kind):
     plan = stx.plan(query(t), limits=LIMITS)
 
     def function(t):
-        return tuple(r.value for r in plan(query(t)))
+        return tuple(r.value for r in plan(query(t), return_result=True))
 
     value, tangent = torch.func.jvp(function, (t,), (torch.ones_like(t),))
     expected, expected_tangent = torch.func.jvp(reference, (t,), (torch.ones_like(t),))
@@ -542,7 +547,10 @@ def test_complex_nested_diagonal_and_quad(offset):
 
     plan = stx.plan(query(jnp.array(0.2)), limits=stx.Limits(form=0))
     compare(
-        lambda t: tuple(r.value for r in plan(query(t))), reference, jnp.array(0.2), jnp.array(0.7)
+        lambda t: tuple(r.value for r in plan(query(t), return_result=True)),
+        reference,
+        jnp.array(0.2),
+        jnp.array(0.7),
     )
     no_factor_derivatives(plan)
 
@@ -560,12 +568,12 @@ def test_nested_failure_masks_primal_and_derivatives(quantity):
 
     t = jnp.array(0.0)
     plan = stx.plan(query(t), limits=stx.Limits(form=0))
-    result = plan(query(t))
+    result = plan(query(t), return_result=True)
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
 
     def function(t):
-        return plan(query(t)).value
+        return plan(query(t))
 
     assert np.isnan(jax.jvp(function, (t,), (jnp.array(1.0),))[1]).all()
     assert np.isnan(jax.grad(lambda t: jnp.sum(function(t)))(t))
@@ -592,7 +600,12 @@ def test_diagonal_plus_bands_preserves_orientation(adjoint):
 
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=stx.Limits(form=0))
-    compare(lambda t: tuple(r.value for r in plan(query(t))), reference, t, jnp.array(0.7))
+    compare(
+        lambda t: tuple(r.value for r in plan(query(t), return_result=True)),
+        reference,
+        t,
+        jnp.array(0.7),
+    )
     no_factor_derivatives(plan)
 
 

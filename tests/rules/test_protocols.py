@@ -36,7 +36,7 @@ def array(request):
 
 
 def compute(query, *, form=0):
-    return stx.compute(query, rules=RULES, limits=stx.Limits(form=form))
+    return stx.compute(query, rules=RULES, limits=stx.Limits(form=form), return_result=True)
 
 
 def test_sum_coalesces_nonadjacent_terms_and_cancellation(array):
@@ -64,7 +64,7 @@ def test_sum_dynamic_weights_jax():
     def value(w):
         op = w[0] * a + w[1] * a
         assert isinstance(op, Sum) and len(op.terms) == 1
-        return stx.compute(stx.apply(op, x)).value.sum()
+        return stx.compute(stx.apply(op, x)).sum()
 
     weights = jnp.array([2.0, 3.0])
     expected = (a.matrix @ x).sum()
@@ -81,7 +81,7 @@ def test_sum_dynamic_weights_torch():
     weights = torch.tensor([2.0, 3.0], dtype=torch.float64, requires_grad=True)
     op = weights[0] * a + weights[1] * a
     assert len(op.terms) == 1
-    value = stx.compute(stx.apply(op, torch.ones(3, dtype=torch.float64))).value.sum()
+    value = stx.compute(stx.apply(op, torch.ones(3, dtype=torch.float64))).sum()
     value.backward()
     torch.testing.assert_close(weights.grad, torch.full_like(weights, a.matrix.sum()))
 
@@ -316,7 +316,7 @@ def test_coalesced_products_cost_less_than_repeated_terms():
     repeated = flops(Sum((1, 1), (b @ c, b @ c)))
     for op in (b @ c + b @ c, b @ (c + c), (b + b) @ c):
         assert flops(op) <= flops(2 * (b @ c)) < repeated
-        np.testing.assert_allclose(stx.compute(stx.apply(op, x)).value, 1600)
+        np.testing.assert_allclose(stx.compute(stx.apply(op, x)), 1600)
 
 
 def test_entries_of_inverse_derivatives():
@@ -471,7 +471,7 @@ def test_custom_leaf_capability_supports_composite_solve():
             limits=stx.Limits(form=0),
         )
         assert solve_custom_diagonal in plan.rules_used
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert result.status == stx.Status.OK
         np.testing.assert_allclose(result.value, rhs / np.array([6.0, 6.0, 20.0]))
 
@@ -548,7 +548,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
             operator = operator.T
         elif orientation == "adjoint":
             operator = operator.H
-        result = stx.compute(stx.diagonal(stx.inv(operator)), check=False)
+        result = stx.compute(stx.diagonal(stx.inv(operator)), check=False, return_result=True)
         assert result.status == stx.Status.UNRESOLVED
 
 

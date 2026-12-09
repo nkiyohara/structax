@@ -53,7 +53,7 @@ def host(x):
 def value(query, *, required=()):
     plan = stx.plan(query, limits=LIMITS)
     assert set(required) <= {r.name for r in plan.rules_used}
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert np.all(host(result.ok)), result
     return host(result.value)
 
@@ -220,7 +220,7 @@ def test_kalman_hero(backend, weight_kind):
     query = stx.sample(stx.inv(Q), key=key)
     plan = stx.plan(query, limits=LIMITS)
     assert "block_tridiagonal_cholesky" in {r.name for r in plan.rules_used}
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert np.all(host(result.ok))
     draws = host(k.normal(key, shape=(6,), dtype=Q.dtype))
     expected = np.linalg.solve(np.linalg.cholesky(full).T, draws)
@@ -311,7 +311,7 @@ def test_kalman_forward_reverse_ad():
         Q = stx.assume(
             L.T @ stx.diag(jnp.arange(6.0) + 1) @ L + stx.diag(jnp.ones(6)), stx.positive_definite
         )
-        return stx.compute(stx.logdet(Q), limits=LIMITS).value
+        return stx.compute(stx.logdet(Q), limits=LIMITS)
 
     def reference(t):
         L = jnp.eye(6) - t * jnp.diag(jnp.ones(4), -2)
@@ -350,7 +350,7 @@ def test_sparse_dynamic_coordinates(backend, kind, adjoint):
     assert "assemble_sparse_sum" in {r.name for r in plan.rules_used}
     for indices in ([2, 0, 1], [1, 2, 0]):
         q = query(convert(np.array(indices, dtype=np.int32)))
-        result = plan(q)
+        result = plan(q, return_result=True)
         assert np.all(host(result.ok))
         pick = np.eye(3)[indices]
         expected = np.linalg.solve(
@@ -383,7 +383,7 @@ def test_shifted_false_positive_definite_promise(backend, kind):
     else:
         base = hierarchy(kind, convert)
     a = stx.assume(base - 10 * stx.identity(4), stx.positive_definite)
-    result = stx.compute(stx.logdet(a), limits=LIMITS)
+    result = stx.compute(stx.logdet(a), limits=LIMITS, return_result=True)
     assert np.all(host(result.status) == stx.Status.VIOLATED)
 
 
@@ -442,7 +442,7 @@ def test_torch_forward_reverse_ad():
                 L.T @ stx.diag(torch.arange(6, dtype=torch.float64) + 1) @ L + stx.identity(6),
                 stx.positive_definite,
             )
-            return stx.compute(stx.logdet(Q), limits=LIMITS).value
+            return stx.compute(stx.logdet(Q), limits=LIMITS)
 
         def reference(t):
             L = torch.eye(6, dtype=torch.float64) - t * torch.diag(
@@ -500,7 +500,7 @@ def test_tensor_train_action_avoids_rank_growth(backend):
     plan = stx.plan(query, limits=LIMITS)
     assert "multiply_tensor_train_terms" not in {r.name for r in plan.rules_used}
     np.testing.assert_allclose(
-        host(plan(query).value), matrix(a, convert) @ matrix(b, convert) @ np.ones(8), atol=1e-12
+        host(plan(query)), matrix(a, convert) @ matrix(b, convert) @ np.ones(8), atol=1e-12
     )
 
 
@@ -525,7 +525,7 @@ def test_tensor_train_trace_forward_reverse_ad():
 
     def objective(t):
         a = stx.tensor_train((x + t, y))
-        return stx.compute(stx.trace(a @ a.H), limits=LIMITS).value
+        return stx.compute(stx.trace(a @ a.H), limits=LIMITS)
 
     def reference(t):
         full = jnp.einsum("aijb,bklc->ikjl", x + t, y).reshape(4, 4)
@@ -576,7 +576,7 @@ def test_bidiagonal_diagonal_reads_only_pivots(backend):
         assert {ins.op for ins in plan.program.body}.isdisjoint(
             {"tril", "triu", "matmul", "lu", "solve_triangular"}
         )
-        actual = host(plan(query).value)
+        actual = host(plan(query))
         assert actual.dtype == np.dtype(np.complex128)
         np.testing.assert_allclose(actual, reference, rtol=1e-12, atol=1e-12)
 

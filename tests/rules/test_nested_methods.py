@@ -55,14 +55,14 @@ def test_trace_of_an_inverse_by_hutchinson_with_conjugate_gradients():
     query = stx.trace(
         stx.inv(structured(a)), method=stx.Hutchinson(200, solve=cg), key=jax.random.key(0)
     )
-    assert within(stx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
+    assert within(stx.compute(query, return_result=True), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_diagonal_of_an_inverse_by_hutchinson_with_conjugate_gradients():
     query = stx.diagonal(
         stx.inv(structured(a)), method=stx.Hutchinson(400, solve=cg), key=jax.random.key(1)
     )
-    assert within(stx.compute(query), jnp.diag(jnp.linalg.inv(dense(a))))
+    assert within(stx.compute(query, return_result=True), jnp.diag(jnp.linalg.inv(dense(a))))
 
 
 def test_trace_of_a_product_with_an_inverse():
@@ -72,14 +72,14 @@ def test_trace_of_a_product_with_an_inverse():
         stx.inv(structured(a)) @ dK, method=stx.Hutchinson(200, solve=cg), key=jax.random.key(2)
     )
     exact = jnp.trace(jnp.linalg.solve(dense(a), jnp.kron(jnp.eye(m), b)))
-    assert within(stx.compute(query), exact)
+    assert within(stx.compute(query, return_result=True), exact)
 
 
 def test_hutchpp_with_conjugate_gradients():
     query = stx.trace(
         stx.inv(structured(a)), method=stx.HutchPP(30, solve=cg), key=jax.random.key(3)
     )
-    assert within(stx.compute(query), jnp.trace(jnp.linalg.inv(dense(a))))
+    assert within(stx.compute(query, return_result=True), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_an_estimator_without_a_solve_says_what_would_work():
@@ -94,7 +94,7 @@ def test_slq_gradient_is_hutchinson_on_the_same_probes():
     method = stx.SLQ(probes=probes, steps=size, solve=cg, derivative="logdet")
 
     def logdet(a):
-        return stx.compute(stx.logdet(structured(a), method=method, key=key)).value
+        return stx.compute(stx.logdet(structured(a), method=method, key=key))
 
     v = spd(m) - m * jnp.eye(m)
     z = jax.random.rademacher(key, (size, probes), jnp.float64)
@@ -109,7 +109,7 @@ def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient
 
     def logdet(a):
         query = stx.logdet(structured(a), method=method, key=key)
-        return stx.compute(query, limits=stx.Limits(form=0)).value
+        return stx.compute(query, limits=stx.Limits(form=0))
 
     # One Gauss node per probe, zᴴ K z / n. Its log slope needs no inverse of K.
     v = jnp.diag(jnp.arange(1.0, m + 1))

@@ -39,7 +39,9 @@ def close(actual, expected, *, atol=2e-11, rtol=2e-11):
 
 
 def action(a, x, *, rules=stx.default_rules):
-    return stx.compute(stx.apply(a, x), limits=MATRIX_FREE, rules=rules).unwrap()
+    return stx.compute(
+        stx.apply(a, x), limits=MATRIX_FREE, rules=rules, return_result=True
+    ).unwrap()
 
 
 def trace_reference(a, shape, axes):
@@ -217,7 +219,7 @@ def test_factored_spectrum_norm_and_normal_equations(backend):
     explanation = plan.explain()
     for step in ("tucker_singular_values", "apply_tucker_normal", "spider_trace"):
         assert step in explanation
-    for result, reference in zip(plan(queries), expected, strict=True):
+    for result, reference in zip(plan(queries, return_result=True), expected, strict=True):
         close(result.unwrap(), reference)
     close(action(cp.H @ cp, native_x, rules=TENSOR_RULES), c.conj().T @ (c @ x))
 
@@ -235,7 +237,10 @@ def test_isometric_tucker_reductions_keep_the_promoted_dtype(backend):
     x = backend.array(np.ones(3, dtype=np.float32))
     queries = (stx.norm(a), stx.apply(a.H @ a, x))
     n, applied = (
-        result.unwrap() for result in stx.compute(queries, rules=TENSOR_RULES, limits=MATRIX_FREE)
+        result.unwrap()
+        for result in stx.compute(
+            queries, rules=TENSOR_RULES, limits=MATRIX_FREE, return_result=True
+        )
     )
     matrix = tucker_reference(host(core), tuple(host(f.matrix) for f in factors), (1, 2))
     assert host(n).dtype == np.float64
@@ -366,7 +371,9 @@ def test_cp_norm_derivatives_without_column_maps(backend):
 
     def observed(w, *factors):
         a = stx.cp_unfold(factors, w, row_modes=(2, 0))
-        return stx.compute(stx.norm(a), rules=TENSOR_RULES, limits=MATRIX_FREE).unwrap()
+        return stx.compute(
+            stx.norm(a), rules=TENSOR_RULES, limits=MATRIX_FREE, return_result=True
+        ).unwrap()
 
     def expected(w, *factors):
         return np.linalg.norm(cp_reference(factors, w, (2, 0)))
@@ -384,7 +391,7 @@ def test_tucker_singular_value_derivatives(backend):
             g, tuple(stx.orthonormal(f) for f in backend.array(factors)), row_modes=1
         )
         return stx.compute(
-            stx.svdvals(a, k=2), limits=stx.Limits(form=0), rules=TENSOR_RULES
+            stx.svdvals(a, k=2), limits=stx.Limits(form=0), rules=TENSOR_RULES, return_result=True
         ).unwrap()
 
     def expected(g):
@@ -425,11 +432,13 @@ def test_cp_cancellation_norm_and_normal_trace(backend):
     cp = stx.cp_unfold([factor], weights, row_modes=0)
     reference = np.linalg.norm(host(factor) @ host(weights))
     for query, expected in ((stx.norm(cp), reference), (stx.trace(cp.H @ cp), reference**2)):
-        close(stx.compute(query, limits=MATRIX_FREE).unwrap(), expected, atol=0)
+        close(stx.compute(query, limits=MATRIX_FREE, return_result=True).unwrap(), expected, atol=0)
     # The same column embedded into a two-mode CP has a cancelling signed Gram sum.
     cp = stx.cp_unfold([factor, backend.array(np.ones((1, 2)))], weights, row_modes=0)
     for query in (stx.norm(cp), stx.trace(cp.H @ cp)):
-        assert stx.compute(query, limits=MATRIX_FREE).status_name == "UNRESOLVED"
+        assert (
+            stx.compute(query, limits=MATRIX_FREE, return_result=True).status_name == "UNRESOLVED"
+        )
 
 
 def test_tensor_builders_inside_batch(backend):
@@ -439,7 +448,9 @@ def test_tensor_builders_inside_batch(backend):
         return stx.trace(stx.partial_trace(a=stx.dense(a), shape=(2, 2), axes=0))
 
     close(
-        stx.compute(stx.batch(trace_query, backend.array(batch)), limits=MATRIX_FREE).unwrap(),
+        stx.compute(
+            stx.batch(trace_query, backend.array(batch)), limits=MATRIX_FREE, return_result=True
+        ).unwrap(),
         batch.trace(axis1=1, axis2=2),
     )
 
@@ -449,7 +460,9 @@ def test_tensor_builders_inside_batch(backend):
         return stx.apply(stx.partial_trace(stx.dense(a), shape=(2, 2), axes=0), x)
 
     close(
-        stx.compute(stx.batch(apply_partial, backend.array(batch)), limits=MATRIX_FREE).unwrap(),
+        stx.compute(
+            stx.batch(apply_partial, backend.array(batch)), limits=MATRIX_FREE, return_result=True
+        ).unwrap(),
         np.stack([trace_reference(a, (2, 2), (0,)) @ host(x) for a in batch]),
     )
 
@@ -460,7 +473,9 @@ def test_tensor_builders_inside_batch(backend):
         return stx.apply(stx.tucker_unfold(core, factors, row_modes=(2, 0)), x)
 
     close(
-        stx.compute(stx.batch(apply_core, backend.array(cores)), limits=MATRIX_FREE).unwrap(),
+        stx.compute(
+            stx.batch(apply_core, backend.array(cores)), limits=MATRIX_FREE, return_result=True
+        ).unwrap(),
         np.stack([unfold_reference(core, (2, 0)) @ host(x) for core in cores]),
     )
 
@@ -471,13 +486,17 @@ def test_tensor_builders_inside_batch(backend):
         return stx.norm(stx.tucker_unfold(core, factors, row_modes=(2, 0)))
 
     close(
-        stx.compute(stx.batch(core_norm, backend.array(cores)), limits=MATRIX_FREE).unwrap(),
+        stx.compute(
+            stx.batch(core_norm, backend.array(cores)), limits=MATRIX_FREE, return_result=True
+        ).unwrap(),
         np.linalg.norm(cores.reshape(3, -1), axis=1),
     )
 
     factors = cores[:, 0]
     close(
-        stx.compute(stx.batch(apply_cp, backend.array(factors)), limits=MATRIX_FREE).unwrap(),
+        stx.compute(
+            stx.batch(apply_cp, backend.array(factors)), limits=MATRIX_FREE, return_result=True
+        ).unwrap(),
         np.stack([cp_reference((f, f, f), np.ones(2), (0, 1)) @ host(x) for f in factors]),
     )
 
@@ -513,11 +532,13 @@ def test_cp_gram_both_cuts_stay_in_rank_coordinates():
             query = (a.H @ a) @ rhs
             plan = stx.plan(query, limits=MATRIX_FREE)
             assert plan.program.peak_formation == 0
-            close(plan(query).unwrap(), m.conj().T @ (m @ rhs))
+            close(plan(query, return_result=True).unwrap(), m.conj().T @ (m @ rhs))
 
 
 def test_integer_cp_norm_uses_working_precision():
     with stx.use_backend("numpy"):
         f = np.full((2, 2), 120, dtype=np.int8)
-        result = stx.compute(stx.norm(stx.cp_unfold((f, f))), limits=MATRIX_FREE)
+        result = stx.compute(
+            stx.norm(stx.cp_unfold((f, f))), limits=MATRIX_FREE, return_result=True
+        )
         assert result.unwrap() == 57_600

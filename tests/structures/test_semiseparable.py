@@ -98,7 +98,7 @@ def close(actual, expected):
 
 
 def compute(q):
-    return stx.compute(q, rules=RULES, limits=LIMITS)
+    return stx.compute(q, rules=RULES, limits=LIMITS, return_result=True)
 
 
 @pytest.mark.slow
@@ -191,7 +191,7 @@ def test_triangular_solve_and_determinants(dtype):
             op, matrix = orient(t), orient_dense(reference)
             queries = stx.solve(op, rhs), stx.slogdet(op), stx.logabsdet(op)
             plan = stx.plan(queries, rules=RULES, limits=LIMITS)
-            solve, signed, magnitude = plan(queries)
+            solve, signed, magnitude = plan(queries, return_result=True)
             assert "solve_semiseparable_triangular" in plan.explain()
             assert solve.ok and signed.ok and magnitude.ok
             close(solve.value, np.linalg.solve(matrix, rhs))
@@ -241,7 +241,9 @@ def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     assert sum(i.op == "_semiseparable_factor_scan" for i in plan.program.body) == 1
     if case in ("diagonal", "tridiagonal", "full_banded"):
         assert "fuse_semiseparable_bands" in plan.explain()
-    solve, determinant, selected, sample, inverse_sample, trace, diagonal = plan(queries)
+    solve, determinant, selected, sample, inverse_sample, trace, diagonal = plan(
+        queries, return_result=True
+    )
     assert all(answer.ok for answer in (solve, determinant, selected, sample, inverse_sample))
     lower = np.linalg.cholesky(reference)
     draws = jax.random.normal(key, (len(d), 4), dtype=op.dtype)
@@ -467,7 +469,7 @@ def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
         (stx.diagonal(inverse), np.diag(np.linalg.inv(matrix))),
     )
     for query, expected in cases:
-        result = stx.compute(query, limits=stx.Limits(form=0))
+        result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
         assert result.ok
         np.testing.assert_allclose(result.value, expected, rtol=1e-12, atol=1e-12)
 

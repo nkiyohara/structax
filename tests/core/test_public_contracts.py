@@ -46,7 +46,7 @@ def test_solver_families_and_shifted_chebyshev(backend):
     planned = stx.plan(queries)
     assert "shared_shifted_lanczos" not in {rule.name for rule in planned.rules_used}
     assert stx.Chebyshev in planned.methods
-    assert stx.ok(planned(queries))
+    assert stx.ok(planned(queries, return_result=True))
 
 
 @pytest.mark.parametrize("method", [stx.CG, stx.MINRES, stx.GMRES, stx.BiCGSTAB])
@@ -56,7 +56,7 @@ def test_distribution_solver_is_not_silently_discarded(backend, method):
     model = Gaussian.from_precision(
         operator, linear=array([1.0, 1.0]), method=method(max_iterations=0, preconditioner=None)
     )
-    assert model.mean().status == stx.Status.NOT_CONVERGED
+    assert model.mean(return_result=True).status == stx.Status.NOT_CONVERGED
 
 
 @pytest.mark.parametrize("method", ["cg", object(), stx.RandomizedSVD()])
@@ -79,20 +79,20 @@ def test_distribution_keys_and_density_uncertainty(backend):
     with pytest.raises(ValueError, match="explicit caller key"):
         model.log_prob_queries(x)
     queries = model.log_prob_queries(x, key=17)
-    determinant = stx.compute(queries[-1])
-    density = model.log_prob(x, key=17)
+    determinant = stx.compute(queries[-1], return_result=True)
+    density = model.log_prob(x, key=17, return_result=True)
     np.testing.assert_allclose(
         np.asarray(density.diagnostics.standard_error),
         0.5 * np.asarray(determinant.diagnostics.standard_error),
     )
-    np.testing.assert_allclose(model.log_prob(x, key=17).value, density.value)
+    np.testing.assert_allclose(model.log_prob(x, key=17), density.value)
     variance = Gaussian.from_covariance(operator, method=stx.Hutchinson(8))
     with pytest.raises(ValueError, match="key"):
         variance.variance()
-    assert variance.variance(key=13).ok
+    assert variance.variance(key=13, return_result=True).ok
     with pytest.raises(ValueError, match="key"):
         model.kl_divergence(model)
-    assert model.kl_divergence(model, key=13).diagnostics.standard_error is None
+    assert model.kl_divergence(model, key=13, return_result=True).diagnostics.standard_error is None
 
 
 def test_distribution_rules_provenance_and_private_signature(backend):
@@ -102,7 +102,7 @@ def test_distribution_rules_provenance_and_private_signature(backend):
     model = Gaussian.from_covariance(stx.diag(array([1.0, 2.0])), mean=loc, rules=custom)
     saved = model.factor()
     assert saved._rules is custom
-    assert saved.log_prob(array([0.0, 0.0])).diagnostics.origin == "given mean"
+    assert saved.log_prob(array([0.0, 0.0]), return_result=True).diagnostics.origin == "given mean"
     student = StudentT.from_scale(4, model.operator, rules=custom).factor()
     assert student.rules is custom
     assert not any(name.startswith("_") for name in inspect.signature(Gaussian).parameters)
@@ -117,8 +117,11 @@ def test_condition_estimates_are_named_and_exact_spectral_default(backend):
     planned = stx.plan(query)
     assert planned.methods == (stx.HagerHigham,)
     assert "exact" not in repr(planned)
-    assert planned(query).ok
-    assert np.allclose(stx.compute(stx.cond(operator, ord=2)).unwrap(), np.linalg.cond(matrix, 2))
+    assert planned(query, return_result=True).ok
+    assert np.allclose(
+        stx.compute(stx.cond(operator, ord=2), return_result=True).unwrap(),
+        np.linalg.cond(matrix, 2),
+    )
     with pytest.raises(stx.PlanningError, match="HagerHigham"):
         stx.plan(stx.cond(operator))
 
@@ -126,10 +129,10 @@ def test_condition_estimates_are_named_and_exact_spectral_default(backend):
 @pytest.mark.parametrize("setting", [None, "direct"])
 def test_fixed_point_direct_derivative_budget(setting):
     args = (lambda x, p: 0.5 * x + p, jnp.zeros(2), jnp.ones(2))
-    answer = implicit.fixed_point(*args, derivative_method=setting)
+    answer = implicit.fixed_point(*args, derivative_method=setting, return_result=True)
     np.testing.assert_allclose(answer.unwrap(), [2.0, 2.0], atol=1e-8)
     derivative = jax.jacfwd(
-        lambda p: implicit.fixed_point(args[0], args[1], p, derivative_method=setting).value
+        lambda p: implicit.fixed_point(args[0], args[1], p, derivative_method=setting)
     )(args[2])
     np.testing.assert_allclose(derivative, 2 * np.eye(2), atol=1e-8)
 
@@ -138,11 +141,11 @@ def test_fixed_point_direct_derivative_budget(setting):
 def test_dynamic_scalar_guards(backend, bad):
     _, array = backend
     operator = curvature.gauss_newton(stx.dense(array(np.eye(2))), damping=array(bad))
-    answer = stx.compute(stx.matrix(operator))
+    answer = stx.compute(stx.matrix(operator), return_result=True)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(np.asarray(answer.value)).all()
     jacobian = curvature.layernorm_jacobian(array([1.0, 2.0]), eps=array(bad))
-    assert stx.compute(stx.matrix(jacobian)).status == stx.Status.VIOLATED
+    assert stx.compute(stx.matrix(jacobian), return_result=True).status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize("count", [True, 1.5, -1])
@@ -183,11 +186,13 @@ def test_low_precision_lapack_refused_by_plan(name):
         query = stx.solve(stx.dense(a, stx.positive_definite), b)
         with pytest.raises(stx.PlanningError, match="float32"):
             stx.plan(query)
-        assert stx.plan(query, limits=stx.Limits(working_dtype="float32"))(query).ok
+        assert stx.plan(query, limits=stx.Limits(working_dtype="float32"))(
+            query, return_result=True
+        ).ok
         wider_rhs = b.float() if name == "torch" else b.astype(np.float32)
         mixed = stx.solve(stx.triangular(a, lower=True), wider_rhs)
         np.testing.assert_allclose(
-            np.asarray(stx.plan(mixed)(mixed).unwrap()),
+            np.asarray(stx.plan(mixed)(mixed, return_result=True).unwrap()),
             np.linalg.solve(np.tril(np.asarray(a, dtype=float)), np.ones(2)),
             rtol=1e-6,
         )
@@ -216,7 +221,8 @@ def test_recursive_unwrap_and_numerical_error():
 
 
 def test_public_api_has_one_spelling_and_explicit_keywords():
-    assert not any(hasattr(stx, name) for name in ("stack", "batched", "lazy_nystrom"))
+    assert stx.stack is stx.algebra.stack
+    assert not any(hasattr(stx, name) for name in ("batched", "lazy_nystrom"))
     assert not hasattr(implicit, "root")
     assert {"load_or_save_plan", "plan_cache_key"}.isdisjoint(serialization.__all__)
     for function in (stx.explain, stx.cost):
@@ -268,7 +274,7 @@ def test_dynamic_requirements_and_recursive_checks_under_jit():
     @jax.jit
     def curvature_result(damping):
         operator = curvature.gauss_newton(stx.dense(jnp.eye(2)), damping=damping)
-        return stx.compute(stx.matrix(operator))
+        return stx.compute(stx.matrix(operator), return_result=True)
 
     assert curvature_result(jnp.array(0.25)).ok
     invalid = curvature_result(jnp.array(-1.0))
@@ -315,13 +321,13 @@ def test_complex_density_standard_error_and_student_variance_scaling():
         operator = stx.dense(np.array([[2.0, 0.5j], [-0.5j, 3.0]]), stx.positive_definite)
         model = Gaussian.from_covariance(operator, method=stx.SLQ(10, steps=2))
         x = np.zeros(2, dtype=complex)
-        determinant = stx.compute(model.log_prob_queries(x, key=7)[-1])
-        density = model.log_prob(x, key=7)
+        determinant = stx.compute(model.log_prob_queries(x, key=7)[-1], return_result=True)
+        density = model.log_prob(x, key=7, return_result=True)
         assert density.diagnostics.standard_error == determinant.diagnostics.standard_error
         scale = stx.dense(np.array([[2.0, 0.5], [0.5, 3.0]]), stx.positive_definite)
         student = StudentT.from_scale(4, scale, method=stx.Hutchinson(12))
         gaussian = Gaussian.from_covariance(scale, method=stx.Hutchinson(12))
         np.testing.assert_allclose(
-            student.variance(key=7).diagnostics.standard_error,
-            2 * gaussian.variance(key=7).diagnostics.standard_error,
+            student.variance(key=7, return_result=True).diagnostics.standard_error,
+            2 * gaussian.variance(key=7, return_result=True).diagnostics.standard_error,
         )

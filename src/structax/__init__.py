@@ -18,8 +18,8 @@ The names fall into five groups:
   `stx.sample` and `stx.singular_triplets`. A query is lazy.
 - Methods: named algorithms such as `stx.CG` and `stx.SLQ`, for a query that
   should not be answered exactly.
-- Entry points: `stx.compute` answers queries together as checked `stx.Result`
-  values; `stx.plan`, `stx.explain` and `stx.cost` inspect the plan first.
+- Entry points: `stx.compute` returns values, or checked `stx.Result` trees with
+  `return_result=True`; `stx.plan`, `stx.explain` and `stx.cost` inspect the plan first.
 
 Domain packages import on first use: `stx.distributions`, `stx.state_space`,
 `stx.riccati`, `stx.scaling`, `stx.curvature`, `stx.implicit` and `stx.interop`.

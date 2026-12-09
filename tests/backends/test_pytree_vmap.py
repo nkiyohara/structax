@@ -34,7 +34,7 @@ def test_jax_factored_vmap_with_partially_mapped_saved_forms(axes):
     def apply(op, vector):
         assert op.original.matrix is op.saved_forms[0][0].matrix
         assert op.saved_forms[1][0].matrix is op.saved_forms[1][1].matrix
-        return stx.compute(op @ vector).value, jax.tree.leaves(op)
+        return stx.compute(op @ vector), jax.tree.leaves(op)
 
     values, saved = jax.vmap(apply, in_axes=(tree.unflatten(axes), 0))(
         tree.unflatten(batch), vectors
@@ -47,7 +47,7 @@ def test_jax_factored_vmap_with_partially_mapped_saved_forms(axes):
 def test_jax_factored_vmap_with_unmapped_operator():
     operator = stx.factor(stx.dense(jnp.eye(2), stx.positive_definite))
     vectors = jnp.arange(6.0).reshape((3, 2))
-    values = jax.vmap(lambda a, v: stx.compute(a @ v).value, in_axes=(None, 0))(operator, vectors)
+    values = jax.vmap(lambda a, v: stx.compute(a @ v), in_axes=(None, 0))(operator, vectors)
     np.testing.assert_allclose(values, vectors)
 
 

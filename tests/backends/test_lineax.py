@@ -45,7 +45,7 @@ def test_leaves_keep_their_kind(make, kind):
     from_lineax, _ = convert()
     op = make()
     K = from_lineax(op)
-    np.testing.assert_allclose(stx.compute(K @ y).value, op.mv(y))
+    np.testing.assert_allclose(stx.compute(K @ y), op.mv(y))
     assert kind in repr(K).lower()
 
 
@@ -54,10 +54,8 @@ def test_composites_keep_their_structure():
     op = lx.MatrixLinearOperator(jnp.asarray(a)) @ lx.DiagonalLinearOperator(d)
     op = op + 2.0 * lx.IdentityLinearOperator(jax.ShapeDtypeStruct((n,), jnp.float64))
     K = from_lineax(op)
-    np.testing.assert_allclose(stx.compute(K @ y).value, op.mv(y))
-    np.testing.assert_allclose(
-        stx.compute(stx.solve(K, y)).value, jnp.linalg.solve(op.as_matrix(), y)
-    )
+    np.testing.assert_allclose(stx.compute(K @ y), op.mv(y))
+    np.testing.assert_allclose(stx.compute(stx.solve(K, y)), jnp.linalg.solve(op.as_matrix(), y))
 
 
 def test_a_function_operator_becomes_a_map_known_by_its_action():
@@ -70,7 +68,9 @@ def test_a_function_operator_becomes_a_map_known_by_its_action():
     assert stx.positive_semidefinite in K.properties
     # Lineax has no tag for definiteness, so CG needs the stronger promise from the user.
     K = stx.assume(K, stx.positive_definite)
-    x = stx.compute(stx.solve(K, y, method=stx.CG(rtol=1e-12)), limits=stx.Limits(form=0))
+    x = stx.compute(
+        stx.solve(K, y, method=stx.CG(rtol=1e-12)), limits=stx.Limits(form=0), return_result=True
+    )
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.solve(spd, y), rtol=1e-8)
 
@@ -108,7 +108,7 @@ def test_imports_only_the_written_tags(matrix, tag, promises):
     wrapped = lx.TaggedLinearOperator(lx.MatrixLinearOperator(matrix), tag)
     operator = from_lineax(wrapped)
     assert operator.properties == promises
-    np.testing.assert_allclose(stx.compute(operator.H @ y[:2]).value, matrix.conj().T @ y[:2])
+    np.testing.assert_allclose(stx.compute(operator.H @ y[:2]), matrix.conj().T @ y[:2])
 
 
 @pytest.mark.parametrize(
@@ -149,7 +149,7 @@ def test_tridiagonal_keeps_the_bands_in_their_original_order(size):
     assert isinstance(operator, Banded)
     for op, matrix in ((operator, native.as_matrix()), (operator.T, native.as_matrix().T)):
         result = stx.compute(op @ y[:size], limits=stx.Limits(form=0))
-        np.testing.assert_allclose(result.value, matrix @ y[:size])
+        np.testing.assert_allclose(result, matrix @ y[:size])
 
 
 @pytest.mark.parametrize(("dtype", "kind"), [(jnp.float32, Diagonal), (jnp.float64, Linear)])
@@ -158,7 +158,9 @@ def test_pytree_diagonal_keeps_each_leafs_arithmetic(dtype, kind):
     vector = (jnp.array(4097, dtype=jnp.float32), jnp.array(1, dtype=dtype))
     native = lx.DiagonalLinearOperator(vector)
     operator = from_lineax(native)
-    answer = stx.compute(operator @ ravel_pytree(vector)[0], limits=stx.Limits(form=0))
+    answer = stx.compute(
+        operator @ ravel_pytree(vector)[0], limits=stx.Limits(form=0), return_result=True
+    )
     expected = ravel_pytree(native.mv(vector))[0]
     assert answer.ok and answer.value.dtype == expected.dtype
     np.testing.assert_array_equal(answer.value, expected)
@@ -177,7 +179,7 @@ def test_mixed_tridiagonal_accumulates_into_the_main_diagonal_dtype(dtype, off):
     )
     vector = jnp.ones(2, dtype=dtype)
     operator = from_lineax(native)
-    answer = stx.compute(operator @ vector, limits=stx.Limits(form=0))
+    answer = stx.compute(operator @ vector, limits=stx.Limits(form=0), return_result=True)
     expected = native.mv(vector)
     assert answer.ok and answer.value.dtype == expected.dtype
     np.testing.assert_array_equal(answer.value, expected)
@@ -196,7 +198,7 @@ def test_identity_between_widths_preserves_native_rounding(in_dtype, out_dtype):
     vector = jnp.array([1 + 2**-30], dtype=in_dtype)
     operator = from_lineax(native)
     assert isinstance(operator, Linear)
-    result = stx.compute(operator @ vector, limits=stx.Limits(form=0))
+    result = stx.compute(operator @ vector, limits=stx.Limits(form=0), return_result=True)
     assert result.ok and result.value.dtype == jnp.result_type(in_dtype, out_dtype)
     np.testing.assert_array_equal(result.value, native.mv(vector))
 
@@ -208,7 +210,7 @@ def test_rectangular_identity_preserves_padding_and_transpose_truncation():
     native = lx.IdentityLinearOperator(domain, codomain)
     operator = from_lineax(native)
     for op, source, vector in ((operator, native, y[:2]), (operator.T, native.T, y[:3])):
-        answer = stx.compute(op @ vector, limits=stx.Limits(form=0))
+        answer = stx.compute(op @ vector, limits=stx.Limits(form=0), return_result=True)
         assert answer.ok
         np.testing.assert_array_equal(answer.value, source.mv(vector))
 
@@ -220,7 +222,7 @@ def test_imports_composite_weights_and_nested_tags():
     operator = from_lineax(native)
     assert isinstance(operator, Sum)
     assert operator.properties == {stx.symmetric, stx.hermitian}
-    np.testing.assert_allclose(stx.compute(operator @ y).value, native.mv(y))
+    np.testing.assert_allclose(stx.compute(operator @ y), native.mv(y))
 
 
 def test_a_pytree_map_and_its_complex_adjoint_act_on_flat_vectors():
@@ -235,7 +237,7 @@ def test_a_pytree_map_and_its_complex_adjoint_act_on_flat_vectors():
     orientations = ((operator, matrix), (operator.H, matrix.conj().T), (operator.T, matrix.T))
     for op, reference in orientations:
         vector = (1 + 2j) * y[: reference.shape[1]]
-        answer = stx.compute(op @ vector, limits=stx.Limits(form=0))
+        answer = stx.compute(op @ vector, limits=stx.Limits(form=0), return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference @ vector)
 
@@ -267,7 +269,7 @@ def test_a_real_function_acts_on_both_parts_of_a_complex_vector():
     operator = from_lineax(native)
     vector = jnp.array([2 + 3j, -1j])
     for op, reference in ((operator, matrix), (operator.H, matrix.T)):
-        answer = stx.compute(op @ vector, limits=stx.Limits(form=0))
+        answer = stx.compute(op @ vector, limits=stx.Limits(form=0), return_result=True)
         assert answer.ok and answer.value.dtype == vector.dtype
         np.testing.assert_allclose(answer.value, reference @ vector)
 
@@ -282,7 +284,9 @@ def test_a_function_without_a_native_transpose_uses_its_linear_transpose():
     matrix = jnp.array([[1j, 2.0], [-2j, 3.0]])
     native = ForwardOnly(lambda x: matrix @ x, jax.ShapeDtypeStruct((2,), matrix.dtype))
     vector = jnp.array([0.5j, 1.0])
-    answer = stx.compute(from_lineax(native).H @ vector, limits=stx.Limits(form=0))
+    answer = stx.compute(
+        from_lineax(native).H @ vector, limits=stx.Limits(form=0), return_result=True
+    )
     assert answer.ok
     np.testing.assert_allclose(answer.value, matrix.conj().T @ vector)
 
@@ -299,7 +303,7 @@ def test_jacobian_arrays_remain_inputs_of_the_imported_map():
         return from_lineax(lx.JacobianLinearOperator(model, x, scale))
 
     def loss(scale):
-        return stx.compute(imported(scale) @ v, limits=stx.Limits(form=0)).value.sum().real
+        return stx.compute(imported(scale) @ v, limits=stx.Limits(form=0)).sum().real
 
     first, second = jnp.array([3.0, 1.5]), jnp.array([4.0, -2.0])
     assert stx.plan(imported(first) @ v) is stx.plan(imported(second) @ v)
@@ -311,10 +315,10 @@ def test_to_lineax_applies_by_the_plan_and_solves_in_lineax():
     _, to_lineax = convert()
     K = stx.diag(d, stx.positive_definite) + stx.low_rank(jnp.asarray(rng.standard_normal((n, 2))))
     op = to_lineax(K, limits=stx.Limits(form=0))
-    np.testing.assert_allclose(op.mv(y), stx.compute(K @ y, limits=stx.Limits(form=0)).value)
+    np.testing.assert_allclose(op.mv(y), stx.compute(K @ y, limits=stx.Limits(form=0)))
     assert lx.is_positive_semidefinite(op) and lx.is_symmetric(op)
     solution = lx.linear_solve(op, y, lx.CG(rtol=1e-12, atol=1e-12)).value
-    np.testing.assert_allclose(solution, stx.compute(stx.solve(K, y)).value, rtol=1e-8)
+    np.testing.assert_allclose(solution, stx.compute(stx.solve(K, y)), rtol=1e-8)
 
 
 def test_to_lineax_works_under_jit_and_grad():
@@ -333,7 +337,7 @@ def test_a_round_trip_keeps_the_action():
     from_lineax, to_lineax = convert()
     K = stx.dense(spd, stx.positive_definite)
     back = from_lineax(to_lineax(K))
-    np.testing.assert_allclose(stx.compute(back @ y).value, spd @ y)
+    np.testing.assert_allclose(stx.compute(back @ y), spd @ y)
 
 
 def test_a_round_trip_keeps_an_oriented_banded_solve_plan():
@@ -349,7 +353,7 @@ def test_a_round_trip_keeps_an_oriented_banded_solve_plan():
     original = stx.solve(matrix, y[:3])
     restored = stx.solve(back, y[:3])
     assert stx.plan(restored, limits=limits) is stx.plan(original, limits=limits)
-    answer = stx.compute(restored, limits=limits)
+    answer = stx.compute(restored, limits=limits, return_result=True)
     assert answer.ok
     explicit = np.diag(np.full(3, 4.0)) + np.diag(lower, -1) + np.diag(lower.conj(), 1)
     np.testing.assert_allclose(answer.value, np.linalg.solve(explicit.T, y[:3]))

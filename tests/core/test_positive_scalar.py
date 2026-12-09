@@ -109,7 +109,9 @@ def test_arithmetic_closure_and_arrays(backend):
     mask = convert([0.0, 1.0, 0.0, 2.0])
     for actual in (mask / p, p * mask / 4, mask * p / 4):
         np.testing.assert_allclose(array(actual), [0, 0.5, 0, 1])
-    result = stx.compute(stx.diagonal(stx.diag(mask / p)), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.diagonal(stx.diag(mask / p)), limits=stx.Limits(form=0), return_result=True
+    )
     assert result.ok
     np.testing.assert_allclose(array(result.value), [0, 0.5, 0, 1])
     assert positive(p) is p and p.conjugate() is p
@@ -146,7 +148,7 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
     )
     query = query_for(a, convert(B), kind)
     plan = stx.plan(query, limits=stx.Limits(form=25 if kind in ("root", "qr") else 4))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok, plan.explain()
     reference = 1.3 * U @ U.T + 0.7 * (np.diag(D) if diagonal else np.eye(5))
     if kind in ("root", "qr"):
@@ -170,7 +172,7 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
     for bad in (0.0, -0.1, np.nan, np.inf, -np.inf):
         for s, eps in ((bad, 0.7), (1.3, bad)):
             bad_query = query_for(operator(convert, s, eps, diagonal=diagonal), convert(B), kind)
-            failed = plan(bad_query)
+            failed = plan(bad_query, return_result=True)
             assert failed.status == stx.Status.VIOLATED, (kind, s, eps, failed)
             assert np.isnan(array(failed.value)).all()
 
@@ -200,7 +202,7 @@ def test_jax_transformations_and_static_inference():
     def run(s, eps):
         a = positive(s) * stx.low_rank(jnp.asarray(U)) + positive(eps) * stx.identity(5)
         assert stx.positive_definite in infer(a, stx.rules.default_rules)
-        return stx.compute(stx.logdet(a), limits=stx.Limits(form=4))
+        return stx.compute(stx.logdet(a), limits=stx.Limits(form=4), return_result=True)
 
     assert run(jnp.asarray(1.3), jnp.asarray(0.7)).ok
     for bad in (0.0, -1.0, np.nan, np.inf):
@@ -212,7 +214,7 @@ def test_jax_transformations_and_static_inference():
 def test_jax_derivatives(kind):
     def f(w):
         a = positive(w[0]) * stx.low_rank(jnp.asarray(U)) + positive(w[1]) * stx.identity(5)
-        value = stx.compute(query_for(a, jnp.asarray(B), kind), limits=stx.Limits(form=25)).value
+        value = stx.compute(query_for(a, jnp.asarray(B), kind), limits=stx.Limits(form=25))
         return jnp.sum(value)
 
     def reference(w):
@@ -243,7 +245,7 @@ def test_torch_backward(kind):
     w = torch.tensor([1.3, 0.7], dtype=torch.float64, requires_grad=True)
     with stx.use_backend("torch"):
         a = positive(w[0]) * stx.low_rank(u) + positive(w[1]) * stx.identity(5)
-        value = stx.compute(query_for(a, b, kind), limits=stx.Limits(form=25)).value.sum()
+        value = stx.compute(query_for(a, b, kind), limits=stx.Limits(form=25)).sum()
         reference = w[0] * (u @ u.T) + w[1] * torch.eye(5, dtype=w.dtype)
         if kind in ("root", "qr"):
             expected = torch.linalg.cholesky(reference).sum()
@@ -270,7 +272,7 @@ def test_unweighted_diagonal_base(backend):
     a = positive(convert(1.3)) * stx.low_rank(convert(U)) + stx.diag(
         convert(D), stx.positive_definite
     )
-    result = stx.compute(stx.root(a), limits=stx.Limits(form=25))
+    result = stx.compute(stx.root(a), limits=stx.Limits(form=25), return_result=True)
     assert result.ok
     np.testing.assert_allclose(
         array(result.value), np.linalg.cholesky(1.3 * U @ U.T + np.diag(D)), rtol=3e-14, atol=3e-14
@@ -297,7 +299,7 @@ def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
     query = stx.lstsq(a, convert(rhs))
     plan = stx.plan(query, limits=stx.Limits(form=10))
     assert rule.batchable and rule.name in plan.explain()
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert array(result.status)[0] != stx.Status.OK
     assert array(result.status)[1] == stx.Status.OK
     assert np.isnan(array(result.value)[:, 0]).all()
@@ -315,7 +317,7 @@ def test_default_root_preserves_unpromised_update_signs(backend):
     a = stx.assume(
         convert(-0.1) * stx.low_rank(convert(U)) + stx.identity(5), stx.positive_definite
     )
-    result = stx.compute(stx.root(a), limits=stx.Limits(form=25))
+    result = stx.compute(stx.root(a), limits=stx.Limits(form=25), return_result=True)
     assert result.ok
     root = array(result.value)
     np.testing.assert_allclose(root @ root.T, np.eye(5) - 0.1 * U @ U.T, atol=3e-14)

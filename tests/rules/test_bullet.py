@@ -28,7 +28,7 @@ def test_cotangent_status_is_isolated_by_rhs_column(failure):
     rules = Rules((positive_inputs, derivatives.apply_pullback))
 
     def apply(matrix, rhs):
-        return stx.compute(stx.apply(stx.dense(matrix), rhs), rules=rules).value
+        return stx.compute(stx.apply(stx.dense(matrix), rhs), rules=rules)
 
     a = jnp.array([[2.0, 0.5], [0.1, 3.0]])
     b = jnp.array([[1.0, 2.0, 0.5], [0.5, 1.0, 4.0]])
@@ -55,7 +55,7 @@ def test_nested_square_root_derivatives_at_a_scaled_identity():
 
     def value(a):
         root = stx.sqrt(stx.dense(a, stx.positive_definite))
-        return stx.compute(stx.apply(root @ stx.dense(factor), vector)).value
+        return stx.compute(stx.apply(root @ stx.dense(factor), vector))
 
     _, tangent = jax.jvp(value, (matrix,), (direction,))
     _, pullback = jax.vjp(value, matrix)
@@ -76,7 +76,7 @@ def test_dense_solve_and_logdet_under_jit_and_reverse_mode():
     def structured(a, b):
         operator = stx.dense(a, stx.positive_definite)
         x, ell = stx.compute((stx.solve(operator, b), stx.logdet(operator)))
-        return x.value, ell.value
+        return x, ell
 
     def reference(a, b):
         return jnp.linalg.solve(a, b), jnp.linalg.slogdet(a)[1]
@@ -117,7 +117,7 @@ def test_complex_quad_pullbacks_agree_with_real_directional_differences():
         def loss(a, b):
             operator = stx.dense(a)
             q = stx.quad(stx.inv(operator) if inverse else operator, b)
-            return jnp.real(jnp.conj(weight) * stx.compute(q).value)
+            return jnp.real(jnp.conj(weight) * stx.compute(q))
 
         def reference(a, b):
             x = jnp.linalg.solve(a, b) if inverse else a @ b
@@ -144,7 +144,7 @@ def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
     root, _ = planned.graph.roots[0]
     trips = [int(times) for _, _, _, _, times in planned.choice[root].holes]
     assert trips == [4, 2]  # One iteration per column, plus a final action per column.
-    answer = planned(query)
+    answer = planned(query, return_result=True)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     np.testing.assert_allclose(answer.value[:, 0], [0.5, 0.0, 0.0])
     assert np.isnan(answer.value[:, 1]).all()
@@ -261,9 +261,7 @@ def test_pullback_rejects_a_factorization_inside_a_map_and_selects_a_valid_trace
     (mapped,) = [ins for ins in program.body if ins.op == "map"]
     assert "cholesky" not in [ins.op for ins in mapped.inputs[0].body]
     grad = jax.grad(
-        lambda matrix: (
-            stx.compute(stx.trace(stx.dense(matrix, stx.positive_definite)), rules=safe).value
-        )
+        lambda matrix: stx.compute(stx.trace(stx.dense(matrix, stx.positive_definite)), rules=safe)
     )
     np.testing.assert_allclose(grad(a), np.eye(2))
 
@@ -287,7 +285,7 @@ def test_unused_factorization_in_a_map_with_a_subquery_is_pruned():
     for program in (plan.program, plan.reverse.scalar_program):
         (mapped,) = (ins for ins in program.body if ins.op == "map")
         assert all(ins.op != "cholesky" for ins in mapped.inputs[0].body)
-    np.testing.assert_allclose(plan(query).value, np.trace(matrix))
+    np.testing.assert_allclose(plan(query), np.trace(matrix))
 
 
 def test_pullback_verifier_refuses_cholesky_on_a_subquery_right_hand_side():
@@ -310,12 +308,12 @@ def test_pullback_verifier_refuses_cholesky_on_a_subquery_right_hand_side():
     matrix = jnp.array([[1.0, 2.0], [-0.5, 3.0]])
     query = stx.trace(stx.dense(matrix))
     plan = stx.plan(query, rules=rules)
-    np.testing.assert_allclose(plan(query).value, np.trace(matrix))
+    np.testing.assert_allclose(plan(query), np.trace(matrix))
     message = r"No admissible derivative for Trace\(Dense\): varied inputs reach cholesky"
     with pytest.raises(Unsupported, match=message):
         _ = plan.reverse.scalar_program
     with pytest.raises(Unsupported, match=message):
-        jax.grad(lambda a: stx.compute(stx.trace(stx.dense(a)), rules=rules).value)(matrix)
+        jax.grad(lambda a: stx.compute(stx.trace(stx.dense(a)), rules=rules))(matrix)
 
 
 @pytest.mark.parametrize("quantity", ["apply", "solve", "logdet"])
@@ -328,9 +326,9 @@ def test_hadamard_pullbacks_use_linear_form_producers(quantity):
     def structured(x, y):
         operator = stx.assume(stx.hadamard(stx.dense(x), stx.dense(y)), stx.positive_definite)
         if quantity == "logdet":
-            return stx.compute(stx.logdet(operator)).value
+            return stx.compute(stx.logdet(operator))
         query = stx.solve(operator, rhs) if quantity == "solve" else stx.apply(operator, rhs)
-        return weight @ stx.compute(query).value
+        return weight @ stx.compute(query)
 
     def reference(x, y):
         matrix = x * y
@@ -374,7 +372,7 @@ def test_logabsdet_pullback_matches_the_magnitude_of_a_complex_determinant(inver
 
     def loss(x):
         a = stx.dense(x)
-        return stx.compute(logabsdet(stx.inv(a) if inverse else a)).value
+        return stx.compute(logabsdet(stx.inv(a) if inverse else a))
 
     expected = jax.grad(lambda x: jnp.linalg.slogdet(jnp.linalg.inv(x) if inverse else x)[1])
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(matrix), expected(matrix), rtol=1e-12)

@@ -127,7 +127,10 @@ def test_structured_solve_and_determinant(
     _assert_only_small_formed(plan, size, 64)
 
     def evaluate(operator, rhs):
-        return plan((stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)))
+        return plan(
+            (stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)),
+            return_result=True,
+        )
 
     answers = (jax.jit(evaluate) if name == "jax" else evaluate)(coefficient, array(rhs))
     for answer in answers:
@@ -151,7 +154,9 @@ def test_other_small_spectra(backend, size, complex_values, columns, kind):
     j, jdense = _large("banded", array, complex_values)
     rhs = np.ones((size * 64, 2) if columns else (size * 64,), dtype=a.dtype)
     coefficient = _coefficient(stx.dense(array(a)), j, kind, True)
-    result = stx.compute(stx.solve(coefficient, array(rhs)), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.solve(coefficient, array(rhs)), limits=stx.Limits(form=0), return_result=True
+    )
     assert np.all(np.asarray(result.status) == stx.Status.OK)
     np.testing.assert_allclose(
         result.value, np.linalg.solve(_reference(a, jdense, kind, True), rhs), atol=2e-11
@@ -167,7 +172,7 @@ def test_jax_implicit_derivatives(kind, reverse, complex_values):
     def action(a, d, w, b):
         j = stx.banded((d, jnp.full(n - 1, 0.08)), (0, 1))
         coefficient = _coefficient(stx.dense(a), j, kind, reverse, w)
-        return stx.compute(stx.solve(coefficient, b), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.solve(coefficient, b), limits=stx.Limits(form=0))
 
     def reference(a, d, w, b):
         j = jnp.diag(d) + jnp.diag(jnp.full(n - 1, 0.08), 1)
@@ -213,7 +218,7 @@ def test_torch_implicit_autograd(kind, reverse, complex_values):
         w = torch.tensor(0.2, dtype=a.dtype, requires_grad=True)
         j = stx.banded((d, torch.full((7,), 0.08, dtype=a.dtype)), (0, 1))
         coefficient = _coefficient(stx.dense(a), j, kind, reverse, w)
-        answer = stx.compute(stx.solve(coefficient, b), limits=stx.Limits(form=0)).value
+        answer = stx.compute(stx.solve(coefficient, b), limits=stx.Limits(form=0))
         jdense = torch.diag(d) + torch.diag(torch.full((7,), 0.08, dtype=a.dtype), 1)
         left, right = (jdense, a) if reverse else (a, jdense)
         matrix = (
@@ -240,7 +245,9 @@ def test_status_original_residual_and_adjoint(backend, kind):
     matrix = _reference(a.conj().T, jdense.conj().T, kind, True)
     rhs = np.ones((24, 2), dtype=complex)
     rhs[0, 1] = np.nan
-    answer = stx.compute(stx.solve(coefficient, array(rhs)), limits=stx.Limits(form=0))
+    answer = stx.compute(
+        stx.solve(coefficient, array(rhs)), limits=stx.Limits(form=0), return_result=True
+    )
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.UNRESOLVED])
     np.testing.assert_allclose(matrix @ np.asarray(answer.value)[:, 0], rhs[:, 0], atol=3e-12)
     assert np.isnan(np.asarray(answer.value)[:, 1]).all()
@@ -254,7 +261,10 @@ def test_nonfinite_schur_and_singular_inner_solve(backend):
         for rhs in (np.zeros((16, 2)), np.ones((16, 2))):
             for check in (True, False):
                 answer = stx.compute(
-                    stx.solve(coefficient, array(rhs)), limits=stx.Limits(form=0), check=check
+                    stx.solve(coefficient, array(rhs)),
+                    limits=stx.Limits(form=0),
+                    check=check,
+                    return_result=True,
                 )
                 assert np.all(np.asarray(answer.status) == stx.Status.UNRESOLVED)
                 assert np.isnan(np.asarray(answer.value)).all()
@@ -267,7 +277,7 @@ def test_small_formation_limit_and_dense_preference():
         q = stx.solve(_coefficient(a, j, "shift", False), np.ones(128))
         plan = stx.plan(q, limits=stx.Limits(form=4))
         _assert_only_small_formed(plan, 2, 64)
-        assert np.all(plan(q).status == stx.Status.OK)
+        assert np.all(plan(q, return_result=True).status == stx.Status.OK)
         with pytest.raises(stx.PlanningError):
             stx.plan(q, limits=stx.Limits(form=0))
         a, j = stx.dense(_small(2)), stx.dense(np.array([[2.0, -0.1], [0.3, 3.0]]))
@@ -285,7 +295,7 @@ def test_positive_definite_logdet(backend):
     coefficient = stx.assume(
         _coefficient(stx.dense(array(a)), op, "sum", False), stx.positive_definite
     )
-    answer = stx.compute(stx.logdet(coefficient), limits=stx.Limits(form=0))
+    answer = stx.compute(stx.logdet(coefficient), limits=stx.Limits(form=0), return_result=True)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(
         answer.value, np.linalg.slogdet(_reference(a, j, "sum", False))[1], atol=2e-12
@@ -307,7 +317,7 @@ def test_matrix_free_inner_gmres(backend, kind):
     q = stx.solve(coefficient, array(np.ones(16)), method=method)
     plan = stx.plan(q, limits=stx.Limits(form=0), rules=stx.rules.default_rules)
     assert "solve_one_sided_schur" in plan.explain()
-    answer = plan(q)
+    answer = plan(q, return_result=True)
     assert answer.status == stx.Status.OK
     np.testing.assert_allclose(
         answer.value,
@@ -340,7 +350,7 @@ def test_composite_and_boundary_axes(backend, kind, reverse, structure):
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert "solve_one_sided_schur" in plan.explain()
     _assert_only_small_formed(plan, 2, 64)
-    solution, determinant = plan(queries)
+    solution, determinant = plan(queries, return_result=True)
     assert np.all(np.asarray(solution.status) == stx.Status.OK)
     assert determinant.status == stx.Status.OK
     reference = _reference(a, jdense, kind, reverse)
@@ -363,6 +373,7 @@ def test_lower_triangular_axis_and_negative_phase(backend, kind):
     answer, determinant = stx.compute(
         (stx.solve(coefficient, array(np.ones(14))), stx.slogdet(coefficient)),
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert answer.status == stx.Status.OK
     assert determinant.status == stx.Status.OK
@@ -379,7 +390,7 @@ def test_mixed_precision_correction(backend):
     rhs = np.linspace(0, 1, 24)
     query = stx.solve(coefficient, array(rhs))
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.status == stx.Status.OK
     assert np.asarray(answer.value).dtype == np.float64
     np.testing.assert_allclose(
@@ -395,7 +406,7 @@ def test_jax_determinant_derivatives(kind):
     def value(a, d):
         j = stx.banded((d, jnp.full(3, 0.07)), (0, 1))
         coefficient = _coefficient(stx.dense(a), j, kind, False)
-        phase, magnitude = stx.compute(stx.slogdet(coefficient), limits=stx.Limits(form=0)).value
+        phase, magnitude = stx.compute(stx.slogdet(coefficient), limits=stx.Limits(form=0))
         return magnitude + 0.2 * jnp.real(phase)
 
     def reference(a, d):
@@ -432,7 +443,9 @@ def test_larger_triangular_axis_under_zero_formation(backend, reverse):
     b, dense = _large("banded", array, n=3)
     q = _coefficient(a, b, "shift", reverse)
     rhs = np.arange(12.0)
-    result = stx.compute(stx.solve(q, array(rhs)), limits=stx.Limits(form=0, column_loops=0))
+    result = stx.compute(
+        stx.solve(q, array(rhs)), limits=stx.Limits(form=0, column_loops=0), return_result=True
+    )
     np.testing.assert_allclose(
         result.unwrap(),
         np.linalg.solve(_reference(matrix, dense, "shift", reverse), rhs),

@@ -225,7 +225,7 @@ def _exported_solve(dtype):
     plan = stx.plan(query(*inputs))
 
     def run(d, b):
-        return plan(query(d, b))
+        return plan(query(d, b), return_result=True)
 
     def arrays(d, b):
         result = run(d, b)

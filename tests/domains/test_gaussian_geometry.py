@@ -34,7 +34,9 @@ def _equal(value, reference, *, atol=5e-12, rtol=5e-12):
 
 def _covariance(law):
     n = law.operator.shape[0]
-    return stx.compute(stx.matrix(law.covariance), limits=stx.Limits(form=n * n))
+    return stx.compute(
+        stx.matrix(law.covariance), limits=stx.Limits(form=n * n), return_result=True
+    )
 
 
 def _sqrt(matrix):
@@ -67,9 +69,9 @@ def test_wasserstein_dense_and_banded(backend, form):
         if form == "factored":
             first, second = first.factor(), second.factor()
     reference = _wasserstein(left, right) + np.sum((m1 - m2[:, None]) ** 2, axis=0)
-    _equal(first.wasserstein2_squared(second).unwrap(), reference)
-    _equal(second.wasserstein2_squared(first).unwrap(), reference)
-    _equal(first.wasserstein2_squared(first).unwrap(), np.zeros(2))
+    _equal(first.wasserstein2_squared(second, return_result=True).unwrap(), reference)
+    _equal(second.wasserstein2_squared(first, return_result=True).unwrap(), reference)
+    _equal(first.wasserstein2_squared(first, return_result=True).unwrap(), np.zeros(2))
 
 
 def test_wasserstein_structured_without_full_formation(backend):
@@ -83,10 +85,15 @@ def test_wasserstein_structured_without_full_formation(backend):
     first = np.kron(a, np.diag(d))
     for op, dense in [(right, np.kron(b, np.diag(e))), (2 * stx.identity(6), 2 * np.eye(6))]:
         other = Gaussian.from_covariance(op, limits=limits)
-        _equal(law.wasserstein2_squared(other).unwrap(), _wasserstein(first, dense))
+        _equal(
+            law.wasserstein2_squared(other, return_result=True).unwrap(), _wasserstein(first, dense)
+        )
     diag = Gaussian.from_precision(stx.diag(array(1 / d)), limits=stx.Limits(form=0))
     isotropic = Gaussian.from_covariance(stx.identity(3) * array(np.float64(2)), limits=limits)
-    _equal(diag.wasserstein2_squared(isotropic).unwrap(), np.sum((np.sqrt(d) - np.sqrt(2)) ** 2))
+    _equal(
+        diag.wasserstein2_squared(isotropic, return_result=True).unwrap(),
+        np.sum((np.sqrt(d) - np.sqrt(2)) ** 2),
+    )
 
 
 @pytest.mark.parametrize("structure", ["dense", "diagonal", "tensor"])
@@ -106,7 +113,9 @@ def test_wasserstein_near_equal(backend, structure):
     first, second = (Gaussian.from_covariance(op(x)) for x in (covariance, scale * covariance))
     expected = ((scale - 1) / (np.sqrt(scale) + 1)) ** 2 * np.trace(covariance)
     expected *= 3 if structure == "tensor" else 1
-    _equal(first.wasserstein2_squared(second).unwrap(), expected, rtol=1e-5, atol=0)
+    _equal(
+        first.wasserstein2_squared(second, return_result=True).unwrap(), expected, rtol=1e-5, atol=0
+    )
 
 
 def test_wasserstein_status_and_diagnostics(backend):
@@ -118,15 +127,18 @@ def test_wasserstein_status_and_diagnostics(backend):
     )
     valid = Gaussian.from_covariance(stx.dense(array(np.eye(2))))
     invalid = Gaussian.from_covariance(stx.dense(array(np.eye(2))), mean=loc)
-    answer = valid.wasserstein2_squared(invalid)
+    answer = valid.wasserstein2_squared(invalid, return_result=True)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(_host(answer.value))
     _equal(answer.diagnostics.backward_error, 0.25)
     assert answer.diagnostics.origin == "input"
     indefinite = Gaussian.from_covariance(stx.diag(array(np.array([1.0, -1.0]))))
-    assert valid.wasserstein2_squared(indefinite).status == stx.Status.VIOLATED
+    assert valid.wasserstein2_squared(indefinite, return_result=True).status == stx.Status.VIOLATED
     ill_conditioned = Gaussian.from_covariance(stx.dense(array(np.diag([1.0, 1e-40]))))
-    assert valid.wasserstein2_squared(ill_conditioned).status == stx.Status.UNRESOLVED
+    assert (
+        valid.wasserstein2_squared(ill_conditioned, return_result=True).status
+        == stx.Status.UNRESOLVED
+    )
 
 
 @pytest.mark.parametrize("form", ["covariance", "precision", "low_rank", "complex"])
@@ -158,27 +170,29 @@ def test_condition_exact_affine_support(backend, form):
     assert posterior.rank == prior.rank - 1
     assert posterior.support_factor is not None
     assert posterior.status == stx.Status.OK
-    _equal(posterior.mean().unwrap(), reference)
+    _equal(posterior.mean(return_result=True).unwrap(), reference)
     _equal(_covariance(posterior).unwrap(), spread)
-    support = stx.compute(stx.matrix(posterior.support_factor)).unwrap()
+    support = stx.compute(stx.matrix(posterior.support_factor), return_result=True).unwrap()
     _equal(h @ _host(support), np.zeros((len(target), support.shape[1])))
-    _equal(_host(posterior.sample(5, count=0).unwrap()).shape, (4, 0))
-    draws = _host(posterior.sample(5, count=6).unwrap())
+    _equal(_host(posterior.sample(5, count=0, return_result=True).unwrap()).shape, (4, 0))
+    draws = _host(posterior.sample(5, count=6, return_result=True).unwrap())
     _equal(h @ draws, np.repeat(target[:, None], draws.shape[1], axis=1))
     observed_prediction = posterior.predict(observation, rank=0)
-    _equal(observed_prediction.mean().unwrap(), target)
+    _equal(observed_prediction.mean(return_result=True).unwrap(), target)
     _equal(_covariance(observed_prediction).unwrap(), np.zeros((2, 2)))
     _equal(_covariance(posterior.predict(observation, noise=0.3)).unwrap(), 0.3 * np.eye(2))
     unchanged = posterior.condition(observation, array(target), rank=0)
-    _equal(unchanged.mean().unwrap(), reference)
+    _equal(unchanged.mean(return_result=True).unwrap(), reference)
     assert unchanged.rank == posterior.rank
     prediction = posterior.predict(stx.dense(array(image)))
-    _equal(prediction.mean().unwrap(), image @ reference)
+    _equal(prediction.mean(return_result=True).unwrap(), image @ reference)
     _equal(_covariance(prediction).unwrap(), image @ spread @ image.conj().T)
     noisy = posterior.predict(stx.dense(array(image)), noise=0.3)
     _equal(_covariance(noisy).unwrap(), image @ spread @ image.conj().T + 0.3 * np.eye(2))
     _equal(
-        posterior.expected_quad(stx.identity(2), linear=stx.dense(array(image))).unwrap(),
+        posterior.expected_quad(
+            stx.identity(2), linear=stx.dense(array(image)), return_result=True
+        ).unwrap(),
         np.linalg.norm(image @ reference) ** 2 + np.trace(image @ spread @ image.conj().T),
     )
 
@@ -190,17 +204,17 @@ def test_exact_point_mass_and_inconsistent_channels(backend):
     replica = prior.condition(h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), rank=1)
     assert replica.rank == 0
     _equal(replica.status, [stx.Status.OK, stx.Status.VIOLATED])
-    _equal(replica.mean().value, [[1.0, np.nan], [2.0, np.nan]])
-    assert replica.mean().diagnostics.backward_error[1] > 0
+    _equal(replica.mean(), [[1.0, np.nan], [2.0, np.nan]])
+    assert replica.mean(return_result=True).diagnostics.backward_error[1] > 0
     assert _covariance(replica).status == stx.Status.VIOLATED
     point = prior.condition(h, array(np.array([1.0, 2.0])), rank=1)
     _equal(_covariance(point).unwrap(), np.zeros((2, 2)))
-    _equal(point.expected_quad(stx.identity(2)).unwrap(), 5.0)
-    _equal(point.sample(4, count=3).unwrap(), [[1.0] * 3, [2.0] * 3])
+    _equal(point.expected_quad(stx.identity(2), return_result=True).unwrap(), 5.0)
+    _equal(point.sample(4, count=3, return_result=True).unwrap(), [[1.0] * 3, [2.0] * 3])
     assert point.condition(h, array(np.array([1.0, 2.0]))).status == stx.Status.OK
     violated = point.condition(h, array(np.array([1.0, 3.0])))
     assert violated.status == stx.Status.VIOLATED
-    assert np.isnan(_host(violated.sample(4).value)).all()
+    assert np.isnan(_host(violated.sample(4))).all()
 
 
 @pytest.mark.parametrize("scale", [1e-140, 1e140])
@@ -224,7 +238,7 @@ def test_exact_condition_banded_under_rectangular_form_limit(backend):
     posterior = prior.condition(observation, array(np.array([0.5])))
     assert posterior.rank == n - 1
     assert posterior.status == stx.Status.OK
-    _equal(_host(posterior.sample(3, count=2).unwrap()).sum(axis=0), [0.5, 0.5])
+    _equal(_host(posterior.sample(3, count=2, return_result=True).unwrap()).sum(axis=0), [0.5, 0.5])
 
 
 def test_affine_support_rank_promise_and_empty_observation(backend):
@@ -232,13 +246,15 @@ def test_affine_support_rank_promise_and_empty_observation(backend):
     factor = array(np.array([[1.0, 2.0], [0.0, 0.0], [1.0, 2.0]]))
     law = Gaussian.from_low_rank(None, factor, rank=1)
     assert law.rank == 1
-    _equal(law.variance().unwrap(), [5.0, 0.0, 5.0])
+    _equal(law.variance(return_result=True).unwrap(), [5.0, 0.0, 5.0])
     invalid = Gaussian.from_low_rank(None, factor, rank=0)
     assert invalid.status == stx.Status.VIOLATED
     observation = stx.dense(array(np.empty((0, 3))))
     unchanged = law.condition(observation, array(np.empty(0)))
     assert unchanged.rank == law.rank
-    _equal(unchanged.variance().unwrap(), law.variance().unwrap())
+    _equal(
+        unchanged.variance(return_result=True).unwrap(), law.variance(return_result=True).unwrap()
+    )
 
 
 def _wasserstein_path(xp, t, structure):
@@ -252,7 +268,7 @@ def _wasserstein_path(xp, t, structure):
     first = stx.dense(left, stx.positive_definite)
     if structure == "tensor":
         first = stx.kron(first, stx.diag(xp.ones(3, dtype=t.dtype) * (1 + t / 7)))
-    return Gaussian.from_covariance(first).wasserstein2_squared(Gaussian.from_covariance(op)).value
+    return Gaussian.from_covariance(first).wasserstein2_squared(Gaussian.from_covariance(op))
 
 
 def _exact_path(xp, t):
@@ -268,8 +284,8 @@ def _exact_path(xp, t):
     target = xp.stack((one / 4, t / 3, one / 4 + t / 3))
     law = Gaussian.from_low_rank(means, factor)
     posterior = law.condition(observation, target, rank=2)
-    quadratic = posterior.expected_quad(stx.identity(4)).value
-    return quadratic + xp.sum(posterior.sample(3).value)
+    quadratic = posterior.expected_quad(stx.identity(4))
+    return quadratic + xp.sum(posterior.sample(3))
 
 
 @pytest.mark.parametrize("structure", ["dense", "isotropic", "tensor", "exact"])
@@ -304,10 +320,13 @@ def test_negative_kronecker_factors(backend):
     d = stx.diag(backend(np.array([-1.0, -2.0])))
     prior = Gaussian.from_covariance(stx.kron(d, d), limits=stx.Limits(form=4))
     other = Gaussian.from_covariance(stx.identity(4, dtype=np.float64))
-    _equal(prior.wasserstein2_squared(prior).unwrap(), 0)
-    _equal(prior.wasserstein2_squared(other).unwrap(), 1 + 2 * (np.sqrt(2) - 1) ** 2)
+    _equal(prior.wasserstein2_squared(prior, return_result=True).unwrap(), 0)
+    _equal(
+        prior.wasserstein2_squared(other, return_result=True).unwrap(),
+        1 + 2 * (np.sqrt(2) - 1) ** 2,
+    )
     posterior = prior.condition(stx.dense(backend(np.eye(1, 4))), backend(np.array([3.0])))
-    _equal(posterior.mean().unwrap(), [3.0, 0.0, 0.0, 0.0])
+    _equal(posterior.mean(return_result=True).unwrap(), [3.0, 0.0, 0.0, 0.0])
     _equal(_covariance(posterior).unwrap(), np.diag([0.0, 2.0, 2.0, 4.0]))
 
 
@@ -325,8 +344,11 @@ def test_covariance_status_in_geometry_and_conditioning(backend, entries, status
     operator = stx.diag(data) if data.ndim == 1 else stx.dense(data)
     prior = Gaussian.from_covariance(operator)
     identity = stx.identity(2, dtype=np.float64)
-    assert prior.variance().status == status
-    assert prior.wasserstein2_squared(Gaussian.from_covariance(identity)).status == status
+    assert prior.variance(return_result=True).status == status
+    assert (
+        prior.wasserstein2_squared(Gaussian.from_covariance(identity), return_result=True).status
+        == status
+    )
     h, y = stx.dense(backend(np.eye(1, 2))), backend(np.array([0.5]))
     for kwargs in ({}, {"noise": 1.0}):
         assert prior.condition(h, y, **kwargs).status == status
@@ -337,7 +359,7 @@ def test_kronecker_whole_root_respects_form_limit():
         d = stx.dense(np.array([[-2.0, 0.3], [0.3, -1.0]]))
         covariance = stx.kron(d, d)
         prior = Gaussian.from_covariance(covariance, limits=stx.Limits(form=16))
-        _equal(prior.wasserstein2_squared(prior).unwrap(), 0.0)
+        _equal(prior.wasserstein2_squared(prior, return_result=True).unwrap(), 0.0)
         restricted = Gaussian.from_covariance(covariance, limits=stx.Limits(form=4))
         with pytest.raises(stx.PlanningError):
             restricted.wasserstein2_squared(restricted)

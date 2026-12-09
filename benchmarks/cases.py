@@ -61,8 +61,7 @@ def _built(arrays, queries, dense, *, limits=stx.Limits()):
     arrays = tuple(jnp.asarray(x) for x in arrays)
 
     def structured(*values, check=True):
-        answers = stx.compute(queries(*values), check=check, limits=limits)
-        return tuple(answer.value for answer in answers)
+        return stx.compute(queries(*values), check=check, limits=limits)
 
     return Built(arrays, structured, dense, queries(*arrays), limits)
 

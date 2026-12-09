@@ -40,7 +40,7 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
     )
     (svd,) = (ins for ins in planned.forward.assembled.program.body if ins.op == "svd")
     assert svd.inputs[0].shape == (max(shape), min(shape))
-    answer = planned(query)
+    answer = planned(query, return_result=True)
     assert np.all(answer.ok)
     u, _, vh = np.linalg.svd(x, full_matrices=False)
     np.testing.assert_allclose(answer.value, u @ vh @ rhs, atol=2e-12)
@@ -52,7 +52,7 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
 def test_polar_reports_singular_or_unresolved_gram(singular, status):
     x = jnp.array([[1.0, 0], [0.0, singular], [0.0, 0.0]])
     query = stx.apply(_polar(x, "right", stx.inv_sqrt), jnp.ones(2))
-    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES)
+    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES, return_result=True)
     assert answer.status == status
     assert np.isnan(answer.value).all()
 
@@ -69,7 +69,7 @@ def test_polar_derivative_at_repeated_singular_values(side, shape):
         return stx.apply(_polar(a, side, stx.inv_sqrt), b)
 
     planned = stx.plan(query(x, rhs), limits=stx.Limits(form=0), rules=RULES)
-    function = jax.jit(lambda a, b: planned(query(a, b)).value)
+    function = jax.jit(lambda a, b: planned(query(a, b)))
     _, tangent = jax.jvp(function, (x, rhs), (dx, db))
 
     def reference(a, b):
@@ -96,7 +96,7 @@ def test_trace_gram_root_without_forming_gram():
     a = jnp.asarray(rng.normal(size=(13, 3)))
     x = stx.dense(a)
     query = stx.trace(stx.sqrt(x @ x.H))
-    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES)
+    answer = stx.compute(query, limits=stx.Limits(form=0), rules=RULES, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.svd(a, compute_uv=False).sum(), atol=2e-12)
 
@@ -107,7 +107,7 @@ def test_trace_gram_root_of_a_product():
     s = jnp.asarray(rng.normal(size=(10, 2)))
     x = stx.dense(r).H @ stx.dense(s)
     query = stx.trace(stx.sqrt(x @ x.H))
-    answer = stx.compute(query, limits=stx.Limits(form=12), rules=RULES)
+    answer = stx.compute(query, limits=stx.Limits(form=12), rules=RULES, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value, np.linalg.svd(r.T @ s, compute_uv=False).sum(), atol=2e-12
@@ -137,7 +137,7 @@ def test_compact_wy_cost_limits_and_singular_steps(columns, form, compact):
         planned.forward.assembled.choice[planned.forward.graph.roots[0][0]].rule
         is (polar_wy.apply_compact_wy)
     ) == compact
-    answer = planned(query)
+    answer = planned(query, return_result=True)
     assert np.all(answer.ok)
     np.testing.assert_allclose(answer.value, reduce(matmul, explicit) @ rhs, atol=2e-12)
 

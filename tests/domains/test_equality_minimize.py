@@ -74,6 +74,7 @@ def test_kkt_primal_dual_derivatives(backend, representation):
             hessian=lambda x, d, c: stx.diag(d, stx.positive_definite),
             limits=stx.Limits(form=0 if representation == "static_sparse" else 16),
             atol=1e-12,
+            return_result=True,
         )
 
     with stx.use_backend(backend):
@@ -128,6 +129,7 @@ def test_default_hessian_kkt_solvers(method):
             linear_method=method,
             limits=stx.Limits(form=16),
             atol=1e-12,
+            return_result=True,
         )
 
     answer = jax.jit(solve)(c)
@@ -179,6 +181,7 @@ def test_failed_kkt_values_derivatives(backend, kind):
             p,
             constraints=(a, b),
             max_iterations=0,
+            return_result=True,
         )
 
     with stx.use_backend(backend):
@@ -199,6 +202,7 @@ def test_constrained_minimum_with_singular_objective_hessian():
             lambda x: x[1] ** 2,
             jnp.zeros(2),
             constraints=(jnp.array([[1.0, 0.0]]), jnp.array([2.0])),
+            return_result=True,
         )
     )()
     assert answer.ok
@@ -236,6 +240,7 @@ def test_redundant_constraints_at_stationary_initial_point(backend, sparse):
             constraints=(operator, x),
             hessian=lambda x: stx.diag(x * 0 + 2),
             limits=stx.Limits(form=0 if sparse else 16),
+            return_result=True,
         )
         assert answer.status == stx.Status.UNRESOLVED
         assert all(
@@ -256,6 +261,7 @@ def test_nonlinear_constrained_solution_uses_exact_hessian():
             c,
             constraints=(a, b),
             atol=1e-12,
+            return_result=True,
         )
 
     result = jax.jit(solve)(c)
@@ -279,6 +285,7 @@ def test_constraint_operator_can_contain_an_inverse():
         jnp.zeros(2),
         constraints=(a, jnp.array([1.0, 2.0])),
         limits=stx.Limits(form=16),
+        return_result=True,
     )
     assert result.ok
     np.testing.assert_allclose(result.value[0], [2.2, 2.1], atol=1e-12)
@@ -286,7 +293,12 @@ def test_constraint_operator_can_contain_an_inverse():
 
 def test_constraint_identity_without_declared_dtype():
     target = jnp.array([1.0, 2.0])
-    answer = minimize(lambda x: (x * x).sum(), jnp.zeros(2), constraints=(stx.identity(2), target))
+    answer = minimize(
+        lambda x: (x * x).sum(),
+        jnp.zeros(2),
+        constraints=(stx.identity(2), target),
+        return_result=True,
+    )
     assert answer.ok
     np.testing.assert_allclose(answer.value[0], target, atol=1e-12)
     np.testing.assert_allclose(answer.value[1], -2 * target, atol=1e-12)
@@ -309,6 +321,7 @@ def test_constraint_coordinates_restore_tree_and_dual(backend):
             lambda x: x["a"] ** 2 + x["b"].sum() ** 2,
             initial,
             constraints=(array([[1.0, 1.0]]), target),
+            return_result=True,
         )
 
     with stx.use_backend(backend):

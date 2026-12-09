@@ -50,7 +50,7 @@ def solvable_shapes(monkeypatch):
 
 
 def compute(q):
-    return stx.compute(q, limits=LIMITS, rules=RULES)
+    return stx.compute(q, limits=LIMITS, rules=RULES, return_result=True)
 
 
 def plan(q):
@@ -119,7 +119,7 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     planned = plan(q)
     assert "hodlr_cholesky" in planned.explain()
     assert {stx.hermitian, stx.positive_definite} <= {prop for _, prop in planned.verified}
-    solve, logdet, slogdet, sample, inverse_sample = planned(q)
+    solve, logdet, slogdet, sample, inverse_sample = planned(q, return_result=True)
     assert all(np.all(x.ok) for x in (solve, logdet, slogdet, sample, inverse_sample))
     close(solve.value, np.linalg.solve(matrix, rhs))
     assert np.all(solve.diagnostics.backward_error < 1e-13)
@@ -151,7 +151,7 @@ def test_ulv_solve_and_det(general, dtype):
     q = (stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a))
     planned = plan(q)
     assert "hss_ulv" in planned.explain()
-    solve, slogdet, logabsdet = planned(q)
+    solve, slogdet, logabsdet = planned(q, return_result=True)
     assert all(np.all(result.ok) for result in (solve, slogdet, logabsdet))
     close(solve.value, np.linalg.solve(matrix, rhs))
     assert np.all(solve.diagnostics.backward_error < 1e-13)
@@ -226,7 +226,7 @@ def test_uncompressed_ulv_root_respects_form_limit():
     q = stx.solve(a, np.ones(2))
     with pytest.raises(stx.PlanningError, match="the limit is 0"):
         plan(q)
-    result = stx.compute(q, rules=RULES, limits=stx.Limits(form=4))
+    result = stx.compute(q, rules=RULES, limits=stx.Limits(form=4), return_result=True)
     assert result.ok
     close(result.value, np.full(2, 1 / 3))
 
@@ -343,7 +343,7 @@ def hierarchical_backends():
 
 
 def _hierarchical_compute(query):
-    return stx.compute(query, limits=stx.Limits(form=0))
+    return stx.compute(query, limits=stx.Limits(form=0), return_result=True)
 
 
 @pytest.mark.slow
@@ -363,7 +363,7 @@ def test_selected_inverse(kind, dtype):
     )
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert "column_loop" not in plan.explain()
-    results = plan(queries)
+    results = plan(queries, return_result=True)
     assert all(np.all(x.ok) for x in results)
     expected = np.linalg.inv(dense)
     for result, reference in zip(
@@ -511,7 +511,7 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
         planned = stx.plan(q, limits=stx.Limits(form=0))
         text = planned.explain()
         assert "column_loop" not in text
-        results = planned(q)
+        results = planned(q, return_result=True)
         assert all(np.all(host(x.ok)) for x in results)
         inverse = np.linalg.inv(dense)
         np.testing.assert_allclose(host(results[2].value), np.diag(inverse), atol=1e-10)
@@ -751,7 +751,7 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
             if kind == "hodlr"
             else ("hss_cholesky" in planned.explain() or "hss_ulv" in planned.explain())
         )
-        solution, logdet, slogdet = planned(queries)
+        solution, logdet, slogdet = planned(queries, return_result=True)
         assert all(np.all(answer.ok) for answer in (solution, logdet, slogdet))
         np.testing.assert_allclose(
             solution.value, np.linalg.solve(dense, rhs), rtol=1e-12, atol=1e-12

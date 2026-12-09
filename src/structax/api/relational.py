@@ -10,6 +10,7 @@ import numpy as np
 
 from .. import kernels
 from ..algebra import OpenHypergraph
+from ..answers import values
 from ..backends import by_name
 from ..egraph import EGraph, ExtractedPlan, execute, extract, saturate
 from ..egraph.lower import query_node
@@ -87,7 +88,7 @@ class _QueryStage:
         )
         values = arrays + extra
         queries = join(self.plan.structure, tuple(values[i] for i in self.inputs))
-        return self.plan(queries)
+        return self.plan(queries, return_result=True)
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,7 +119,7 @@ class RelationalPlan(Plan):
     def backend(self):
         return by_name(self.structure.backend)
 
-    def __call__(self, queries):
+    def __call__(self, queries, *, return_result: bool = False):
         structure, arrays = split(queries)
         if structure != self.structure:
             raise ValueError("The query structure differs from this plan")
@@ -131,7 +132,8 @@ class RelationalPlan(Plan):
             native, i = next(routes)
             return _answer(q, results[i]) if native else legacy[i]
 
-        return _map_roots(queries, answer)
+        tree = _map_roots(queries, answer)
+        return tree if return_result else values(tree)
 
     def explain(self, *, brief=False, derivative=None):
         if derivative is not None:

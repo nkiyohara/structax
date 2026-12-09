@@ -19,7 +19,7 @@ def test_scalar_root_and_implicit_derivatives():
         return x**2 - theta
 
     def solve(theta):
-        return find_root(residual, jnp.array([0.1]), theta, atol=1e-13)
+        return find_root(residual, jnp.array([0.1]), theta, atol=1e-13, return_result=True)
 
     answer = jax.jit(solve)(4.0)
     assert isinstance(answer, stx.Result)
@@ -37,7 +37,7 @@ def test_scalar_root_and_implicit_derivatives():
     np.testing.assert_allclose(jax.jit(jax.grad(value))(theta), 0.25, atol=1e-13)
 
     def at_root(theta):
-        return find_root(residual, jnp.array([2.0]), theta)
+        return find_root(residual, jnp.array([2.0]), theta, return_result=True)
 
     assert at_root(theta).diagnostics.iterations == 0
     np.testing.assert_allclose(jax.grad(lambda t: at_root(t).value[0])(theta), 0.25, atol=1e-13)
@@ -49,7 +49,7 @@ def test_default_jacobian_accepts_pytree_parameters():
 
     def value(theta):
         params = {"scale": jnp.int32(2), "target": theta}
-        return find_root(residual, jnp.ones(1), params).value[0]
+        return find_root(residual, jnp.ones(1), params)[0]
 
     theta = jnp.array(8.0)
     x, dx = jax.jvp(value, (theta,), (jnp.ones_like(theta),))
@@ -59,7 +59,7 @@ def test_default_jacobian_accepts_pytree_parameters():
 
 
 def test_empty_vector_is_already_a_root():
-    answer = find_root(lambda x: x, jnp.empty(0), limits=stx.Limits(form=0))
+    answer = find_root(lambda x: x, jnp.empty(0), limits=stx.Limits(form=0), return_result=True)
     assert answer.ok and answer.value.shape == (0,)
     assert answer.diagnostics.iterations == 0
     assert answer.diagnostics.residual_norm == 0
@@ -67,7 +67,9 @@ def test_empty_vector_is_already_a_root():
 
 def test_an_unconverged_roots_diagnostic_has_zero_derivative():
     def diagnostic(target):
-        answer = find_root(lambda x, t: x - t, jnp.zeros(1), target, max_iterations=0)
+        answer = find_root(
+            lambda x, t: x - t, jnp.zeros(1), target, max_iterations=0, return_result=True
+        )
         return answer.diagnostics.residual_norm
 
     target = jnp.array([2.0])
@@ -106,6 +108,7 @@ def test_nonsymmetric_banded_root_and_transpose_under_jit():
             jacobian=jacobian,
             limits=stx.Limits(form=0),
             atol=1e-12,
+            return_result=True,
         )
 
     rhs = residual(target, jnp.zeros_like(target), alpha)
@@ -173,6 +176,7 @@ def test_sparse_root_uses_named_iteration_under_form_limit(method):
             linear_method=method,
             limits=stx.Limits(form=0),
             atol=1e-12,
+            return_result=True,
         )
 
     answer = jax.jit(solve)(rhs)
@@ -212,6 +216,7 @@ def test_minimize_with_banded_hessian():
             hessian=hessian,
             limits=stx.Limits(form=0),
             atol=1e-12,
+            return_result=True,
         )
 
     answer = jax.jit(solve)(alpha)
@@ -234,7 +239,7 @@ def test_minimize_defaults_to_hessian():
         return jnp.sum(x**4) / 4 - theta * x[0]
 
     def value(theta):
-        return minimize(objective, jnp.ones(1), theta).value[0]
+        return minimize(objective, jnp.ones(1), theta)[0]
 
     np.testing.assert_allclose(value(8.0), 2.0, atol=1e-12)
     np.testing.assert_allclose(jax.grad(value)(8.0), 1 / 12, atol=1e-12)
@@ -252,7 +257,7 @@ def test_complex_linear_jacobian_uses_jax_cotangent_convention():
         return stx.diag(2 * x)
 
     def value(theta):
-        return find_root(residual, jnp.array([1 + 0.2j]), theta, jacobian=jacobian).value[0]
+        return find_root(residual, jnp.array([1 + 0.2j]), theta, jacobian=jacobian)[0]
 
     actual, dx = jax.jvp(value, (theta,), (seed,))
     _, pullback = jax.vjp(value, theta)
@@ -262,7 +267,7 @@ def test_complex_linear_jacobian_uses_jax_cotangent_convention():
 
 
 def test_failed_roots_keep_status_and_residual_diagnostics():
-    exhausted = find_root(lambda x: x**2 - 4, jnp.ones(1), max_iterations=1)
+    exhausted = find_root(lambda x: x**2 - 4, jnp.ones(1), max_iterations=1, return_result=True)
     assert not exhausted.ok
     assert exhausted.status == stx.Status.NOT_CONVERGED
     assert exhausted.diagnostics.iterations == 1
@@ -270,7 +275,7 @@ def test_failed_roots_keep_status_and_residual_diagnostics():
     assert np.isnan(exhausted.value).all()
 
     x0 = jnp.zeros(1, dtype=jnp.float32)
-    singular = jax.jit(lambda x: find_root(lambda u: u**2 + 1, x))(x0)
+    singular = jax.jit(lambda x: find_root(lambda u: u**2 + 1, x, return_result=True))(x0)
     assert not singular.ok
     assert singular.status == stx.Status.UNRESOLVED
     assert singular.diagnostics.iterations == 1
@@ -278,7 +283,7 @@ def test_failed_roots_keep_status_and_residual_diagnostics():
     assert singular.value.shape == x0.shape and singular.value.dtype == x0.dtype
     assert np.isnan(singular.value).all()
 
-    nonfinite = find_root(lambda x: jnp.zeros_like(x), jnp.array([jnp.inf]))
+    nonfinite = find_root(lambda x: jnp.zeros_like(x), jnp.array([jnp.inf]), return_result=True)
     assert nonfinite.status == stx.Status.UNRESOLVED
     assert nonfinite.diagnostics.iterations == 0
     assert np.isnan(nonfinite.value).all()
@@ -317,7 +322,7 @@ def test_torch_scalar_root_and_pytree_gradient(torch, dtype, atol):
         return scale * x.square() - target
 
     params = {"values": [torch.tensor(2), theta, unused], "model": ("square", True)}
-    answer = find_root(residual, x0, params, atol=atol)
+    answer = find_root(residual, x0, params, atol=atol, return_result=True)
     assert answer.ok
     assert 0 < answer.diagnostics.iterations < 50
     assert answer.diagnostics.residual_norm <= atol
@@ -366,6 +371,7 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
             jacobian=jacobian,
             limits=stx.Limits(form=0),
             atol=1e-12,
+            return_result=True,
         )
         assert answer.ok and grad_modes and not any(grad_modes)
         grad_modes.clear()
@@ -415,6 +421,7 @@ def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
             linear_method=method,
             limits=stx.Limits(form=0),
             atol=1e-12,
+            return_result=True,
         )
         assert answer.ok
         (gradient,) = torch.autograd.grad(answer.value, rhs, seed)
@@ -450,6 +457,7 @@ def test_torch_minimize_hyperparameter_gradient(torch, structured):
             hessian=hessian if structured else None,
             limits=stx.Limits(form=0 if structured else target.numel() ** 2),
             atol=1e-12,
+            return_result=True,
         )
         assert answer.ok
         (gradient,) = torch.autograd.grad(answer.value, alpha, weights)
@@ -471,6 +479,7 @@ def test_torch_complex_root_uses_conjugate_adjoint(torch):
         theta,
         jacobian=lambda x, theta: stx.diag(2 * x),
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert answer.ok
     (gradient,) = torch.autograd.grad(answer.value, theta, seed)
@@ -498,7 +507,11 @@ def test_torch_failed_roots_return_nan_values_and_gradients(
     x0 = torch.tensor([initial], dtype=torch.float32)
     theta = x0.new_tensor(4.0, requires_grad=True)
     answer = find_root(
-        lambda x, p: x.square() - p["theta"], x0, {"theta": theta}, max_iterations=max_iterations
+        lambda x, p: x.square() - p["theta"],
+        x0,
+        {"theta": theta},
+        max_iterations=max_iterations,
+        return_result=True,
     )
     assert not answer.ok and answer.status == status
     assert answer.diagnostics.iterations == iterations
@@ -553,6 +566,7 @@ def test_equinox_space_minimize_and_data_gradients():
             linear_method=stx.CG(preconditioner=None, rtol=1e-13),
             check_minimum=False,
             limits=stx.Limits(form=0),
+            return_result=True,
         )
 
     answer = solve(labels, strength)
@@ -593,6 +607,7 @@ def test_torch_space_minimize_and_data_gradients(torch):
         linear_method=stx.CG(preconditioner=None, rtol=1e-13),
         check_minimum=False,
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert answer.ok
     grads = torch.autograd.grad(answer.value, (labels, strength), seed)
@@ -634,7 +649,7 @@ def test_torch_root_forward_mode_jvp_and_transpose(torch):
             jacobian=jacobian,
             limits=stx.Limits(form=0),
             atol=1e-12,
-        ).value
+        )
 
     val, dx = torch.func.jvp(solve_val, (rhs, alpha), (rhs_dir, cubic_dir))
     torch.testing.assert_close(val, target, atol=1e-12, rtol=0)
@@ -666,7 +681,7 @@ def test_default_vector_root_jax(n, complex_values):
     theta = target**2
 
     def solve(t):
-        return find_root(lambda x, p: x**2 - p, jnp.ones_like(t) * 0.5, t)
+        return find_root(lambda x, p: x**2 - p, jnp.ones_like(t) * 0.5, t, return_result=True)
 
     answer = jax.jit(solve)(theta)
     assert answer.ok
@@ -687,7 +702,9 @@ def test_default_vector_root_torch(torch, n, complex_values):
     theta = target.square().requires_grad_()
 
     def solve(t):
-        return find_root(lambda x, p: x.square() - p, torch.ones_like(t) * 0.5, t)
+        return find_root(
+            lambda x, p: x.square() - p, torch.ones_like(t) * 0.5, t, return_result=True
+        )
 
     answer = solve(theta)
     assert answer.ok
@@ -705,7 +722,9 @@ def test_default_vector_minimize_jax(n):
     target = jnp.linspace(-1.0, 2.0, n)
 
     def solve(t):
-        return minimize(lambda x, p: jnp.sum((x - p) ** 2), jnp.zeros_like(t), t)
+        return minimize(
+            lambda x, p: jnp.sum((x - p) ** 2), jnp.zeros_like(t), t, return_result=True
+        )
 
     answer = jax.jit(solve)(target)
     assert answer.ok
@@ -722,7 +741,9 @@ def test_default_vector_minimize_torch(torch, n):
     target = torch.linspace(-1.0, 2.0, n, dtype=torch.float64).requires_grad_()
 
     def solve(t):
-        return minimize(lambda x, p: (x - p).square().sum(), torch.zeros_like(t), t)
+        return minimize(
+            lambda x, p: (x - p).square().sum(), torch.zeros_like(t), t, return_result=True
+        )
 
     answer = solve(target)
     assert answer.ok
@@ -767,6 +788,7 @@ def test_implicit_default_budget_respects_explicit_controls(backend, kind):
         x,
         linear_method=stx.GMRES(preconditioner=None),
         limits=stx.Limits(form=0),
+        return_result=True,
         **options,
     ).ok
 

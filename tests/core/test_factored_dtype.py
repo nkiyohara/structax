@@ -147,11 +147,13 @@ def test_factored_operator_families(backend, family, wide):
             (stx.diagonal(stx.inv(factored)), np.diag(np.linalg.inv(matrix))),
             (stx.logdet(factored), np.linalg.slogdet(matrix)[1]),
         ):
-            assert_answer(stx.compute(query, limits=limits, check=check), reference)
+            assert_answer(
+                stx.compute(query, limits=limits, check=check, return_result=True), reference
+            )
     for status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED):
         failed = replace(factored, status=array(np.int32(status)))
         for query in (stx.apply(failed, b), stx.solve(failed, b)):
-            answer = stx.compute(query, limits=limits, check=False)
+            answer = stx.compute(query, limits=limits, check=False, return_result=True)
             assert np.all(host(answer.status) == int(status))
             assert np.all(np.isnan(host(answer.value)))
 
@@ -183,7 +185,9 @@ def test_factored_embedded_status(backend, wide, status):
     for expression, reference in cases:
         for check in (False, True):
             b = array(np.ones(expression.shape[1], dtype=np.float32))
-            answer = stx.compute(stx.apply(expression, b), limits=limits, check=check)
+            answer = stx.compute(
+                stx.apply(expression, b), limits=limits, check=check, return_result=True
+            )
             if status == stx.Status.OK:
                 expected_dtype = expression.dtype
                 assert_answer(answer, reference @ host(b), dtype=expected_dtype)
@@ -214,8 +218,8 @@ def test_condition_retained_root(backend, family, rows, wide):
         assert prior.operator.dtype == np.dtype("float32")
         if wide and family != "lowrank":
             assert prior.operator.form.dtype == np.dtype("float64")
-        assert_answer(prior.mean(), np.zeros(4))
-        assert_answer(prior.sample(0))
+        assert_answer(prior.mean(return_result=True), np.zeros(4))
+        assert_answer(prior.sample(0, return_result=True))
         observation = stx.dense(array(design)) @ stx.inv(prior.operator)
         post = prior.condition(
             observation,
@@ -223,17 +227,19 @@ def test_condition_retained_root(backend, family, rows, wide):
             noise_precision=stx.diag(array(weights), stx.positive_semidefinite),
         )
         assert post.operator.dtype == np.dtype("float32")
-        assert_answer(post.mean(), expected)
-        assert_answer(post.variance(), np.diag(posterior))
-        assert_answer(post.sample(1))
-        assert_answer(post.log_prob(array(np.zeros((4, 2), dtype=np.float32))))
-        assert_answer(stx.compute(stx.matrix(post._covariance), limits=limits), posterior)
+        assert_answer(post.mean(return_result=True), expected)
+        assert_answer(post.variance(return_result=True), np.diag(posterior))
+        assert_answer(post.sample(1, return_result=True))
+        assert_answer(post.log_prob(array(np.zeros((4, 2), dtype=np.float32)), return_result=True))
+        assert_answer(
+            stx.compute(stx.matrix(post._covariance), limits=limits, return_result=True), posterior
+        )
         unfactored = raw.condition(
             stx.dense(array(H.astype(np.float32))),
             array(y),
             noise_precision=stx.diag(array(weights), stx.positive_semidefinite),
         )
-        assert_answer(unfactored.mean(), expected)
+        assert_answer(unfactored.mean(return_result=True), expected)
 
 
 @pytest.mark.parametrize("x64", (False, True))
@@ -282,9 +288,9 @@ def test_weight_dtype_matrix(backend, x64, dtype, weight_kind):
                 np.empty((), dtype=expected_dtype).real.dtype,
             ),
         ):
-            assert_answer(stx.compute(query), reference, dtype=result_dtype)
+            assert_answer(stx.compute(query, return_result=True), reference, dtype=result_dtype)
         prior = Gaussian.from_covariance(op, check=False).factor()
-        assert_answer(prior.sample(0), dtype=expected_dtype)
+        assert_answer(prior.sample(0, return_result=True), dtype=expected_dtype)
 
 
 @pytest.mark.slow
@@ -300,11 +306,16 @@ def test_positive_literal_arithmetic(backend):
         invalid = stx.positive(array(np.int32(integer)))
         assert np.isnan(host(checked_positive(invalid**0)))
         op = invalid * stx.identity(4)
-        result = stx.compute(stx.apply(op, array(np.ones(4, dtype=np.float32))), check=False)
+        result = stx.compute(
+            stx.apply(op, array(np.ones(4, dtype=np.float32))), check=False, return_result=True
+        )
         assert np.all(host(result.status) == int(stx.Status.VIOLATED))
         assert np.all(np.isnan(host(result.value)))
     op = p * stx.identity(4)
-    assert_answer(stx.compute(stx.apply(op, array(np.ones(4, dtype=np.float32)))), np.full(4, 0.2))
+    assert_answer(
+        stx.compute(stx.apply(op, array(np.ones(4, dtype=np.float32))), return_result=True),
+        np.full(4, 0.2),
+    )
 
 
 @pytest.mark.parametrize("family", ("dense", "lowrank", "banded", "toeplitz"))
@@ -317,28 +328,28 @@ def test_distribution_boundaries(backend, family):
     raw = Gaussian.from_covariance(op, limits=limits)
     factored = raw.factor()
     for model in (raw, factored):
-        assert_answer(model.mean(), np.zeros(4))
-        assert_answer(model.variance(), np.diag(matrix))
-        assert_answer(model.sample(0))
-        assert_answer(model.log_prob(x))
-        assert_answer(model.kl_divergence(raw), 0)
-        assert_answer(model.whiten(x))
-        assert_answer(model.unwhiten(model.whiten(x).value), host(x))
+        assert_answer(model.mean(return_result=True), np.zeros(4))
+        assert_answer(model.variance(return_result=True), np.diag(matrix))
+        assert_answer(model.sample(0, return_result=True))
+        assert_answer(model.log_prob(x, return_result=True))
+        assert_answer(model.kl_divergence(raw, return_result=True), 0)
+        assert_answer(model.whiten(x, return_result=True))
+        assert_answer(model.unwhiten(model.whiten(x), return_result=True), host(x))
         for transformed in (
             model.marginal([2, 0]),
             model.pushforward(stx.dense(array(np.eye(4, dtype=np.float32)[:2]))),
         ):
-            assert_answer(transformed.mean())
-            assert_answer(transformed.variance())
-            assert_answer(transformed.sample(1))
+            assert_answer(transformed.mean(return_result=True))
+            assert_answer(transformed.variance(return_result=True))
+            assert_answer(transformed.sample(1, return_result=True))
     student = StudentT.from_scale(5, op, limits=limits)
     for model in (student, student.factor()):
-        assert_answer(model.mean(), np.zeros(4))
-        assert_answer(model.sample(0))
-        assert_answer(model.log_prob(x))
+        assert_answer(model.mean(return_result=True), np.zeros(4))
+        assert_answer(model.sample(0, return_result=True))
+        assert_answer(model.log_prob(x, return_result=True))
         conditional = model.condition_on([0], x[:1])
-        assert_answer(conditional.mean())
-        assert_answer(conditional.sample(1))
+        assert_answer(conditional.mean(return_result=True))
+        assert_answer(conditional.sample(1, return_result=True))
 
 
 @pytest.mark.parametrize("status", (stx.Status.VIOLATED, stx.Status.UNRESOLVED))
@@ -354,7 +365,11 @@ def test_failed_prior_distribution_status(backend, status):
     x = array(np.ones(4, dtype=np.float32))
     post = prior.condition(stx.identity(4), x, noise=1.0)
     for model in (prior, post, prior.pushforward(stx.identity(4)), prior.marginal([0, 2])):
-        for answer in (model.mean(), model.variance(), model.sample(0)):
+        for answer in (
+            model.mean(return_result=True),
+            model.variance(return_result=True),
+            model.sample(0, return_result=True),
+        ):
             assert np.all(host(answer.status) == int(status))
             assert np.all(np.isnan(host(answer.value)))
 
@@ -379,7 +394,7 @@ def test_condition_jit_grad(family, wide, rows):
                 )
             prior = Gaussian.from_covariance(op, limits=limits).factor()
             observation = stx.dense(h) @ stx.inv(prior.operator)
-            return jnp.sum(prior.condition(observation, y, noise=1.0).mean().value)
+            return jnp.sum(prior.condition(observation, y, noise=1.0).mean())
 
         def reference(scale):
             k = scale * (u @ u.T) + 0.4 * jnp.eye(4, dtype=jnp.float32)
@@ -413,7 +428,7 @@ def test_saved_root_retains_conditioning_accuracy(backend):
     expected = np.linalg.solve(
         np.linalg.inv(matrix.astype(np.float64)) + 100 * np.eye(5), 100 * y.astype(np.float64)
     )
-    assert_answer(post.mean(), expected, atol=1e-7)
+    assert_answer(post.mean(return_result=True), expected, atol=1e-7)
 
 
 @pytest.mark.slow
@@ -430,7 +445,8 @@ def test_curvature_with_retained_factors(backend):
     ):
         b = array(np.ones(op.shape[0], dtype=np.float32))
         assert_answer(
-            stx.compute(stx.solve(op, b), limits=limits), np.linalg.solve(matrix, host(b))
+            stx.compute(stx.solve(op, b), limits=limits, return_result=True),
+            np.linalg.solve(matrix, host(b)),
         )
 
 
@@ -475,7 +491,9 @@ def test_weak_weight_compositions(backend, kind, dtype):
         (stx.solve(op, b), np.linalg.solve(matrix, host(b))),
     ):
         assert_answer(
-            stx.compute(query, limits=stx.Limits(form=64)), expected, dtype=expected_dtype
+            stx.compute(query, limits=stx.Limits(form=64), return_result=True),
+            expected,
+            dtype=expected_dtype,
         )
 
 
@@ -487,13 +505,15 @@ def test_literal_scaled_determinant_and_norm(backend, complex_weight):
     weight = 0.2 + 0.1j if complex_weight else stx.positive(0.2)
     op = weight * stx.diag(array(diagonal), stx.positive_definite)
     w = 0.2 + 0.1j if complex_weight else 0.2
-    sign, magnitude = stx.compute(stx.slogdet(op)).value
+    sign, magnitude = stx.compute(stx.slogdet(op))
     expected_sign, expected_magnitude = np.linalg.slogdet(w * np.diag(diagonal))
     assert host(sign).dtype == diagonal.dtype
     assert host(magnitude).dtype == np.dtype("float32")
     np.testing.assert_allclose(host(sign), expected_sign, atol=1e-6)
     np.testing.assert_allclose(host(magnitude), expected_magnitude, atol=1e-6)
-    assert_answer(stx.compute(stx.norm(op)), np.linalg.norm(w * diagonal), atol=1e-6)
+    assert_answer(
+        stx.compute(stx.norm(op), return_result=True), np.linalg.norm(w * diagonal), atol=1e-6
+    )
 
 
 @pytest.mark.slow
@@ -514,7 +534,7 @@ def test_implicit_root_with_retained_jacobian():
                 jacobian=lambda x, b: factored,
                 limits=limits,
                 atol=1e-6,
-            ).value
+            )
 
         actual = jax.jit(solve)(rhs)
         np.testing.assert_allclose(actual, np.linalg.solve(host(matrix), host(rhs)), atol=1e-6)

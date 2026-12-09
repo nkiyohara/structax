@@ -59,7 +59,7 @@ def _phi_data(order, complex_):
 
 
 def _phi(a, sides):
-    return stx.compute(stx.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS).value
+    return stx.compute(stx.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
 
 
 @pytest.mark.parametrize("order", range(4))
@@ -147,7 +147,7 @@ def _lanczos(function, a, b, steps=4):
         b,
         method=stx.LanczosFunction(steps=steps, rtol=2e-14),
     )
-    return stx.compute(query, limits=LIMITS).value
+    return stx.compute(query, limits=LIMITS)
 
 
 @pytest.mark.parametrize("name,function,reference", FUNCTIONS, ids=[x[0] for x in FUNCTIONS])
@@ -229,7 +229,7 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
         return stx.apply(stx.exp(-t * op), b, method=stx.LanczosFunction(steps=n))
 
     def f(t):
-        return stx.compute(query(t), limits=LIMITS).value
+        return stx.compute(query(t), limits=LIMITS)
 
     value, derivative = jax.jit(lambda t: jax.jvp(f, (t,), (jnp.array(1.0),)))(jnp.array(0.4))
     _close(value, sla.expm(-0.4 * laplacian) @ b)
@@ -256,7 +256,7 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
 
     plan = stx.plan(query(diagonal), limits=LIMITS)
     result = jax.jit(
-        lambda w: jax.jvp(lambda z: stx.compute(query(z), limits=LIMITS).value, (w,), (w / 5,))[1]
+        lambda w: jax.jvp(lambda z: stx.compute(query(z), limits=LIMITS), (w,), (w / 5,))[1]
     )(diagonal)
     matrix = np.diag(diagonal) - left @ left.T
     block = np.block([[matrix, np.diag(diagonal / 5)], [np.zeros((n, n)), matrix]])
@@ -299,7 +299,7 @@ def test_lanczos_truncated_held_projection_finite_difference(complex_):
             rhs,
             method=stx.LanczosFunction(steps=2, rtol=1.0),
         )
-        return stx.compute(query, limits=LIMITS).value
+        return stx.compute(query, limits=LIMITS)
 
     x, rhs, dx, drhs = map(jnp.asarray, (a, b, e, db))
     value, tangent = jax.jit(lambda x, rhs: jax.jvp(f, (x, rhs), (dx, drhs)))(x, rhs)
@@ -343,7 +343,7 @@ def test_sparse_shifted_laplacian_root_derivatives(function, reference):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.positive_definite)
         return stx.compute(
             stx.apply(function(op), b, method=stx.LanczosFunction(steps=n)), limits=LIMITS
-        ).value
+        )
 
     block = reference(np.block([[a, e], [np.zeros_like(a), a]]))
     expected = block[:n, n:] @ b

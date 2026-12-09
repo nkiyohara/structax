@@ -91,7 +91,7 @@ def _planned(query, inputs, *, form):
     plan = stx.plan(query(*inputs), limits=stx.Limits(form=form))
 
     def run(*arrays):
-        return _checked(plan(query(*arrays)))
+        return _checked(plan(query(*arrays), return_result=True))
 
     return plan, run
 
@@ -288,7 +288,9 @@ def test_queries(mode, dtype, quantity):
     plan = stx.plan(query(*inputs))
     if quantity == "sample":
         assert "cholesky" in {r.name for r in plan.rules_used}
-    _check(lambda *x: _checked(plan(query(*x))), reference, inputs, tangents, mode)
+    _check(
+        lambda *x: _checked(plan(query(*x), return_result=True)), reference, inputs, tangents, mode
+    )
 
 
 def _action(x, a):
@@ -358,10 +360,12 @@ def test_sample_differentiates_its_factor_and_solve_and_logdet_hold_theirs(mode,
         return stx.solve(op, b), stx.logdet(op)
 
     def sample(a):
-        return _checked(stx.compute(stx.sample(stx.dense(a, stx.positive_definite), key)))
+        return _checked(
+            stx.compute(stx.sample(stx.dense(a, stx.positive_definite), key), return_result=True)
+        )
 
     def value(a):
-        return tuple(map(_checked, stx.compute(queries(a))))
+        return tuple(map(_checked, stx.compute(queries(a), return_result=True)))
 
     _jvp(value, (a,), (da,), mode)
     assert calls == [False]
@@ -389,7 +393,9 @@ def test_partial_tangents(mode, dtype, active):
 
 def test_joint_exact_results_and_diagnostics(mode):
     def values(x):
-        floating, exact = stx.compute((stx.identity(2) @ x, stx.identity(2) @ x.to(torch.int32)))
+        floating, exact = stx.compute(
+            (stx.identity(2) @ x, stx.identity(2) @ x.to(torch.int32)), return_result=True
+        )
         return floating.value, exact.value, floating.status
 
     b = torch.tensor([1.5, -2.5])
@@ -406,7 +412,7 @@ def test_joint_exact_results_and_diagnostics(mode):
         torch.testing.assert_close(ds, torch.zeros_like(status))
 
     def solve(b):
-        result = stx.compute(stx.solve(stx.diag(torch.tensor([2.0, 3.0])), b))
+        result = stx.compute(stx.solve(stx.diag(torch.tensor([2.0, 3.0])), b), return_result=True)
         return result.value, result.diagnostics.backward_error
 
     _, (_, error_tangent) = _jvp(solve, (b,), (db,), mode)
@@ -436,11 +442,11 @@ def test_failure_masks_tangents(mode, dtype, failure, status):
         )
         op = stx.dense(a, *props)
         if failure == "repeated_eigenvalues":
-            return stx.compute(stx.eigvals(op))
+            return stx.compute(stx.eigvals(op), return_result=True)
         method = (
             stx.GMRES(max_iterations=0, preconditioner=None) if failure == "no_iterations" else None
         )
-        return stx.compute(stx.solve(op, b, method=method))
+        return stx.compute(stx.solve(op, b, method=method), return_result=True)
 
     plain = result(a)
     assert (plain.status == status).all()
@@ -462,7 +468,7 @@ def test_transpose_along_directions_outside_the_promise(mode, dtype):
     def run(a):
         op = stx.dense(a, stx.positive_definite)
         queries = stx.solve(op, b), stx.logdet(op), stx.quad(stx.inv(op), b)
-        return tuple(map(_checked, stx.compute(queries)))
+        return tuple(map(_checked, stx.compute(queries, return_result=True)))
 
     _, tangent = _jvp(run, (a,), (da,), mode)
     _transpose(run, (a,), (da,), tangent, 3e-6 if a.real.dtype == torch.float32 else 1e-12)
@@ -509,7 +515,7 @@ def test_forward_holds_the_hutchpp_sketch_basis(mode):
     a = _random((6, 6), torch.float64, 48)
 
     def run(a):
-        return stx.compute(stx.trace(stx.dense(a), method=stx.HutchPP(9), key=key)).value
+        return stx.compute(stx.trace(stx.dense(a), method=stx.HutchPP(9), key=key))
 
     direction = torch.ones_like(a)
     value, tangent = _jvp(run, (a,), (direction,), mode)
@@ -524,7 +530,7 @@ def test_second_order_transforms_are_refused(transform):
     b = torch.tensor([1.0, -1.0])
 
     def run(d):
-        return stx.compute(stx.solve(stx.diag(d), b)).value
+        return stx.compute(stx.solve(stx.diag(d), b))
 
     def tangent(d):
         return torch.func.jvp(run, (d,), (dd,))[1]

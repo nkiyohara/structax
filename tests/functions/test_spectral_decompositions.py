@@ -15,7 +15,7 @@ MATRIX_FREE = stx.Limits(form=0)
 
 
 def compute(query, **options):
-    return stx.compute(query, rules=RULES, **options)
+    return stx.compute(query, rules=RULES, **options, return_result=True)
 
 
 @pytest.fixture(params=("jax", "torch"))
@@ -205,7 +205,7 @@ def test_randomized_triplets_share_the_keyed_projection(backend, wide):
     )
     plan = stx.plan(outputs, rules=RULES, limits=MATRIX_FREE)
     assert sum(op.op == "svd" for op in plan.program.body) == 1
-    triplets, values = plan(outputs)
+    triplets, values = plan(outputs, return_result=True)
     u, s, v = map(np.asarray, triplets.unwrap())
     np.testing.assert_array_equal(s, values.unwrap())
     np.testing.assert_allclose(u.conj().T @ u, np.eye(3), atol=1e-13)
@@ -263,7 +263,7 @@ def test_exact_full_spectra_accept_an_approximation_policy(quantity):
     policy = quantity(a, method=stx.Approx())
     plan = stx.plan(policy)
     assert plan.exact
-    actual, expected = plan(policy), compute(quantity(a))
+    actual, expected = plan(policy, return_result=True), compute(quantity(a))
     assert actual.ok and expected.ok
     for x, y in zip(jax.tree.leaves(actual.value), jax.tree.leaves(expected.value), strict=True):
         np.testing.assert_array_equal(x, y)
@@ -428,7 +428,7 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         query = eigenpairs(a, k=3, method=method, key=jax.random.key(0))
         plan = stx.plan(query, rules=RULES, limits=MATRIX_FREE)
         assert sum(step.op == "restarted_arnoldi" for step in plan.program.body) == 1
-        result = jax.jit(plan)(query)
+        result = jax.jit(lambda q: plan(q, return_result=True))(query)
         values, vectors = result.unwrap()
         grid = np.arange(1, 4) * np.pi / (n + 1)
         expected = 2 + 2 * np.sqrt(lower * upper) * np.cos(grid)

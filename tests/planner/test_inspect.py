@@ -21,13 +21,13 @@ def array(request):
 
 def solve_at(operator, rhs):
     line = _getframe().f_lineno + 1
-    result = stx.compute(stx.solve(operator, rhs))
+    result = stx.compute(stx.solve(operator, rhs), return_result=True)
     return f"{Path(__file__)}:{line}", result
 
 
 def logdet_at(operator):
     line = _getframe().f_lineno + 1
-    result = stx.compute(stx.logdet(operator))
+    result = stx.compute(stx.logdet(operator), return_result=True)
     return f"{Path(__file__)}:{line}", result
 
 
@@ -123,7 +123,7 @@ def test_detects_matrix_formation_and_preserves_limits(array):
     query = stx.logdet(operator)
 
     with stx.inspect() as report:
-        answer = stx.compute(query, limits=stx.Limits(form=4))
+        answer = stx.compute(query, limits=stx.Limits(form=4), return_result=True)
         with pytest.raises(stx.PlanningError):
             stx.compute(query, limits=stx.Limits(form=0))
 
@@ -153,12 +153,12 @@ def test_preserves_plan_identity_and_results(array):
     operator = stx.dense(array([[4, 1], [1, 2]]), stx.positive_definite)
     query = stx.solve(operator, array([2, 1]))
     planned = stx.plan(query)
-    expected = stx.compute(query)
+    expected = stx.compute(query, return_result=True)
 
     with stx.inspect() as report:
         assert stx.plan(query) is planned
-        actual = stx.compute(query)
-        direct = planned(query)
+        actual = stx.compute(query, return_result=True)
+        direct = planned(query, return_result=True)
 
     assert stx.plan(query) is planned
     assert report.plans == (planned,)

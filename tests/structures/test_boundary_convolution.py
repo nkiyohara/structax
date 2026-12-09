@@ -46,7 +46,7 @@ def test_exact_queries(backend, boundary, shape, complex_values):
         stx.solve(a, cast(rhs)),
         stx.diagonal(stx.inv(a)),
     )
-    answers = stx.compute(queries, limits=stx.Limits(form=0))
+    answers = stx.compute(queries, limits=stx.Limits(form=0), return_result=True)
     expected = (dense @ rhs, dense.conj().T @ rhs, inverse @ rhs, np.diag(inverse))
     for result, wanted in zip(answers, expected, strict=True):
         assert result.ok, result
@@ -56,7 +56,7 @@ def test_exact_queries(backend, boundary, shape, complex_values):
     assert "diagonal_by_columns" not in text
     if not complex_values:
         a = stx.assume(a, stx.positive_definite)
-        result = stx.compute(stx.logdet(a), limits=stx.Limits(form=0))
+        result = stx.compute(stx.logdet(a), limits=stx.Limits(form=0), return_result=True)
         assert result.ok
         np.testing.assert_allclose(array(result.value), np.linalg.slogdet(dense)[1], atol=3e-12)
 
@@ -67,7 +67,7 @@ def test_wide_kernel_aliases(backend, boundary):
     taps = np.array([0.1, 0.2, 0.3, 0.4, 4, 0.4, 0.3, 0.2, 0.1])
     shape = (2,)
     a = stx.convolve(cast(taps), shape, boundary=boundary)
-    result = stx.compute(stx.apply(a, cast(np.eye(2))))
+    result = stx.compute(stx.apply(a, cast(np.eye(2))), return_result=True)
     assert result.ok
     np.testing.assert_allclose(
         array(result.value), convolution_matrix(taps, shape, boundary), atol=2e-12
@@ -81,13 +81,14 @@ def test_runtime_symmetry_validation(backend, boundary):
     query = stx.solve(valid, cast(np.ones(5)))
     plan = stx.plan(query)
     invalid = stx.convolve(cast(np.array([1.0, 4.0, 2.0])), (5,), boundary=boundary)
-    answer = plan(stx.solve(invalid, cast(np.ones(5))))
+    answer = plan(stx.solve(invalid, cast(np.ones(5))), return_result=True)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(array(answer.value)).all()
     # Central symmetry alone is insufficient in several dimensions.
     taps = np.array([[1.0, 0.0, 2.0], [0.0, 5.0, 0.0], [2.0, 0.0, 1.0]])
     answer = stx.compute(
-        stx.apply(stx.convolve(cast(taps), (2, 2), boundary=boundary), cast(np.ones(4)))
+        stx.apply(stx.convolve(cast(taps), (2, 2), boundary=boundary), cast(np.ones(4))),
+        return_result=True,
     )
     assert answer.status == stx.Status.VIOLATED
 
@@ -99,7 +100,9 @@ def test_sample_covariance(backend, boundary, complex_dtype):
     taps = np.array([0.2, 2.0, 0.2], dtype=complex if complex_dtype else float)
     a = stx.convolve(cast(taps), (4,), stx.positive_definite, boundary=boundary)
     key = jax.random.key(31) if name == "jax" else cast(np.array(31, dtype=np.int64))
-    samples = stx.compute(stx.sample(a, key=key, count=12000), limits=stx.Limits(form=0))
+    samples = stx.compute(
+        stx.sample(a, key=key, count=12000), limits=stx.Limits(form=0), return_result=True
+    )
     assert samples.ok
     x = array(samples.value)
     np.testing.assert_allclose(
@@ -116,7 +119,7 @@ def test_jax_derivatives(boundary):
                 jnp.stack((x, x * 0 + 4, x)), (5,), stx.positive_definite, boundary=boundary
             )
             answer = stx.compute(stx.solve(a, jnp.arange(5.0, dtype=jnp.float64)))
-            return jnp.sum(answer.value)
+            return jnp.sum(answer)
 
         value, tangent = jax.jvp(objective, (jnp.array(0.2),), (jnp.array(1.0),))
         gradient = jax.grad(objective)(jnp.array(0.2))
@@ -142,7 +145,7 @@ def test_torch_derivative():
         a = stx.convolve(
             torch.stack((x, x * 0 + 4, x)), (5,), stx.positive_definite, boundary="reflect"
         )
-        value = stx.compute(stx.logdet(a)).value
+        value = stx.compute(stx.logdet(a))
         (gradient,) = torch.autograd.grad(value, (x,))
         dense = convolution_matrix(np.array([0.2, 4.0, 0.2]), (5,), "reflect")
         variation = convolution_matrix(np.array([1.0, 0.0, 1.0]), (5,), "reflect")
@@ -183,7 +186,7 @@ def test_complex_jax_derivative(boundary):
 
         def objective(x):
             a = stx.convolve(jnp.stack((x, x * 0 + 3, x)), (4,), boundary=boundary)
-            return stx.compute(stx.solve(a, b)).value
+            return stx.compute(stx.solve(a, b))
 
         z, dz = jnp.array(0.2 + 0.1j), jnp.array(0.3 - 0.2j)
         value, tangent = jax.jvp(objective, (z,), (dz,))
@@ -197,7 +200,7 @@ def test_singularity_and_nonfinite_taps(backend, boundary):
     _, cast = backend
     for taps in (np.zeros(3), np.array([0.2, np.nan, 0.2])):
         a = stx.convolve(cast(taps), (4,), boundary=boundary)
-        answer = stx.compute(stx.solve(a, cast(np.ones(4))), check=False)
+        answer = stx.compute(stx.solve(a, cast(np.ones(4))), check=False, return_result=True)
         assert answer.status == stx.Status.UNRESOLVED
         assert np.isnan(array(answer.value)).all()
 
@@ -210,10 +213,10 @@ def test_complex_torch_derivative():
         taps = torch.stack((z, z * 0 + 3, z))
         a = stx.convolve(taps, (4,), boundary="dirichlet")
         result = stx.compute(stx.solve(a, rhs))
-        (gradient,) = torch.autograd.grad(result.value.real.sum(), (z,))
+        (gradient,) = torch.autograd.grad(result.real.sum(), (z,))
         matrix = convolution_matrix(np.array([0.2 + 0.1j, 3.0, 0.2 + 0.1j]), (4,), "dirichlet")
         variation = convolution_matrix(np.array([1.0, 0.0, 1.0]), (4,), "dirichlet")
-        derivative = -np.linalg.solve(matrix, variation @ array(result.value)).sum()
+        derivative = -np.linalg.solve(matrix, variation @ array(result)).sum()
         np.testing.assert_allclose(array(gradient), np.conj(derivative), atol=2e-12)
 
 
@@ -225,7 +228,9 @@ def test_single_precision_boundary(backend, dtype, boundary):
     if dtype == np.complex64:
         taps *= 1 + 0.2j
     a = stx.convolve(cast(taps), (8,), boundary=boundary)
-    result = stx.compute(stx.diagonal(stx.inv(a)), limits=stx.Limits(form=0, column_loops=0))
+    result = stx.compute(
+        stx.diagonal(stx.inv(a)), limits=stx.Limits(form=0, column_loops=0), return_result=True
+    )
     assert result.ok, result
     assert array(result.value).dtype == np.dtype(dtype)
     expected = np.diag(np.linalg.inv(convolution_matrix(taps, (8,), boundary)))

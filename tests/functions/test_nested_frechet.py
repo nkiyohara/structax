@@ -77,7 +77,7 @@ def test_nested_block_frechet_jax(name, function, reference, complex_input, norm
 
     def evaluate(x, rhs):
         op = stx.dense(c) @ function(stx.dense(x)) + 0.2 * stx.identity(3)
-        return stx.compute(op @ rhs).value
+        return stx.compute(op @ rhs)
 
     primal, tangent = jax.jit(lambda x, rhs: jax.jvp(evaluate, (x, rhs), (e, b / 7)))(a, b)
     expected = c @ la @ b + (c @ fa + 0.2 * np.eye(3)) @ (b / 7)
@@ -118,7 +118,7 @@ def test_nested_function_chain_quantities(normal, kind):
             "matrix": lambda: stx.matrix(operator),
             "solve": lambda: stx.solve(operator, b),
         }[kind]()
-        return stx.compute(query).value
+        return stx.compute(query)
 
     expected = {
         "apply": lambda: dop @ b,
@@ -148,7 +148,7 @@ def test_nested_block_frechet_torch(name, function, reference, complex_input, no
     with stx.use_backend("torch"):
         x = torch.tensor(a, requires_grad=True)
         rhs, left, bar = map(torch.tensor, (b, c, b[::-1].copy()))
-        result = stx.compute((stx.dense(left) @ function(stx.dense(x))) @ rhs).value
+        result = stx.compute((stx.dense(left) @ function(stx.dense(x))) @ rhs)
         (gradient,) = torch.autograd.grad(torch.real(torch.sum(torch.conj(bar) * result)), x)
         actual = torch.real(torch.sum(torch.conj(gradient) * torch.tensor(e)))
     np.testing.assert_allclose(result.detach(), c @ fa @ b, rtol=3e-13, atol=3e-13)
@@ -160,7 +160,7 @@ def test_scalar_callback_requires_enough_taylor_data_for_defective_derivative():
     a, e, b, _ = map(jnp.asarray, _data(False))
 
     def evaluate(x):
-        return stx.compute((function(stx.dense(x)) + stx.identity(3)) @ b).value
+        return stx.compute((function(stx.dense(x)) + stx.identity(3)) @ b)
 
     assert np.isnan(jax.jvp(evaluate, (a,), (e,))[1]).all()
 
@@ -175,7 +175,7 @@ def test_complex_frobenius_adjoint(function, reference):
     a, g = map(jnp.asarray, (a, g))
 
     def loss(x):
-        value = stx.compute(stx.matrix(function(stx.dense(x)) + stx.identity(3))).value
+        value = stx.compute(stx.matrix(function(stx.dense(x)) + stx.identity(3)))
         return jnp.real(jnp.vdot(g, value))
 
     gradient = jax.jit(jax.grad(loss))(a)
@@ -207,7 +207,9 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
 
 def test_nested_function_domain_failure_masks_derivatives():
     def evaluate(x):
-        return stx.compute((stx.log(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2))
+        return stx.compute(
+            (stx.log(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2), return_result=True
+        )
 
     a = jnp.diag(jnp.array([-1.0, 2.0]))
     assert jax.jit(evaluate)(a).status == stx.Status.VIOLATED
@@ -265,7 +267,7 @@ def test_schur_spectrum_frechet(kind):
     a, e, b, bar = map(jnp.asarray, (a, e, b, bar))
 
     def evaluate(x):
-        return stx.compute((stx.exp(stx.dense(x)) + stx.identity(3)) @ b).value
+        return stx.compute((stx.exp(stx.dense(x)) + stx.identity(3)) @ b)
 
     actual = jax.jit(lambda x: jax.jvp(evaluate, (x,), (e,))[1])(a)
     gradient = jax.jit(jax.grad(lambda x: jnp.vdot(bar, evaluate(x))))(a)
@@ -283,7 +285,7 @@ def test_saved_expression_rebinds_both_primal_and_factors(normal):
     def evaluate(x):
         operand = stx.dense(x, *((stx.normal,) if normal else ()))
         operator = stx.dense(jnp.asarray(c)) @ stx.exp(stx.inv(operand))
-        return stx.compute(operator @ jnp.asarray(rhs)).value
+        return stx.compute(operator @ jnp.asarray(rhs))
 
     derivative = jax.jit(lambda x: jax.jvp(evaluate, (x,), (direction,))[1])
     for shift in (0.0, 0.3):

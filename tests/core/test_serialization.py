@@ -126,7 +126,10 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
         np.testing.assert_array_equal(restored.form.matvec(rhs), factor.form.matvec(rhs))
         np.testing.assert_allclose(restored.matvec(rhs), operator.matvec(rhs))
         answer = stx.compute(
-            stx.solve(restored, rhs), rules=rules.without("banded_qr"), limits=limits
+            stx.solve(restored, rhs),
+            rules=rules.without("banded_qr"),
+            limits=limits,
+            return_result=True,
         )
         assert answer.ok
         np.testing.assert_allclose(operator.matvec(answer.value), rhs)
@@ -223,7 +226,7 @@ def test_imported_lineax_function_plan_summary_and_export(tmp_path):
     operator = from_lineax(native)
     query = operator @ jnp.ones(2, dtype=jnp.float32)
     planned = stx.plan(query)
-    assert planned(query).ok
+    assert planned(query, return_result=True).ok
     summary = plan_summary(planned)
     changed = stx.plan(from_lineax(native) @ jnp.array([2.0, -3.0], dtype=jnp.float32))
     assert plan_summary(changed) == summary
@@ -244,7 +247,7 @@ def test_jax_export_after_loading_operator(tmp_path):
     plan = stx.plan(stx.solve(operator, rhs))
 
     def solve(values, vector):
-        result = plan(stx.solve(stx.diag(values), vector))
+        result = plan(stx.solve(stx.diag(values), vector), return_result=True)
         return result.value, result.status, result.diagnostics.backward_error
 
     compiled = export.export(jax.jit(solve))(operator.values, rhs)
@@ -267,7 +270,7 @@ def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     query = stx.solve(operator, rhs)
     plan = stx.plan(query)
     _, arrays = split(query)
-    result = plan(query)
+    result = plan(query, return_result=True)
     torch.save(
         {
             "arrays": arrays,
@@ -279,7 +282,7 @@ def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     )
     contents = torch.load(weights_path, weights_only=True, map_location="cpu")
     a, b = contents["arrays"]
-    changed = plan(stx.solve(stx.dense(a, stx.positive_definite).H, b))
+    changed = plan(stx.solve(stx.dense(a, stx.positive_definite).H, b), return_result=True)
     assert changed.ok and changed.status.item() == contents["status"].item()
     torch.testing.assert_close(changed.value, contents["value"])
     torch.testing.assert_close(changed.value, torch.linalg.solve(matrix, rhs))
@@ -320,7 +323,9 @@ def test_cross_lane_serialization_and_numpy_execution(tmp_path):
             path = tmp_path / f"wave5_{idx}.npz"
             stx.save_operator(op, path)
             restored = stx.load_operator(path, backend="numpy")
-            res = stx.compute(stx.solve(restored, rhs), limits=stx.Limits(form=0))
+            res = stx.compute(
+                stx.solve(restored, rhs), limits=stx.Limits(form=0), return_result=True
+            )
             assert res.ok
             np.testing.assert_allclose(restored.matvec(res.value), rhs, atol=1e-11)
 
@@ -397,14 +402,14 @@ def test_plan_disk_cache_roundtrip_without_search(tmp_path, monkeypatch):
     query = stx.solve(a, b)
     with use_backend("numpy"):
         first = stx.plan(query, cache=tmp_path)
-        expected = first(query)
+        expected = first(query, return_result=True)
         monkeypatch.setattr(
             import_module("structax.api.plan"),
             "search",
             lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should load from cache")),
         )
         second = stx.plan(query, cache=tmp_path)
-        actual = second(query)
+        actual = second(query, return_result=True)
     assert expected.ok and actual.ok
     np.testing.assert_allclose(actual.value, expected.value, atol=1e-14)
     assert any(tmp_path.glob("*.json"))
@@ -416,14 +421,14 @@ def test_plan_compile_jax_and_numpy():
     with use_backend("numpy"):
         q = stx.solve(stx.dense(a_np, stx.positive_definite), b_np)
         compiled = stx.plan(q).compile()
-        res = compiled(q)
+        res = compiled(q, return_result=True)
         assert res.ok
         np.testing.assert_allclose(res.value, np.linalg.solve(a_np, b_np))
 
     with jax.enable_x64(), use_backend("jax"):
         q = stx.solve(stx.dense(jnp.asarray(a_np), stx.positive_definite), jnp.asarray(b_np))
         compiled = stx.plan(q).compile()
-        res = compiled(q)
+        res = compiled(q, return_result=True)
         assert res.ok
         np.testing.assert_allclose(res.value, np.linalg.solve(a_np, b_np))
 

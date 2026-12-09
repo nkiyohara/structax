@@ -55,7 +55,7 @@ def close(actual, expected, tol=2e-11):
 
 def value(query, *, rules=None):
     options = {} if rules is None else {"rules": rules}
-    answer = stx.compute(query, limits=LIMITS, **options)
+    answer = stx.compute(query, limits=LIMITS, **options, return_result=True)
     assert np.all(host(answer.status) == stx.Status.OK), answer
     return answer.value
 
@@ -115,11 +115,11 @@ def test_zero_leading_pivots_and_singularity(arrays, kind):
     op = semiseparable(array(d), array(u), array(u), upper_u=array(p), upper_v=array(u))
     matrix = np.diag(d) + np.tril(u @ u.T, -1) + np.triu(p @ u.T, 1)
     rhs = np.arange(1.0, n + 1)
-    answer = stx.compute(stx.solve(op, array(rhs)), limits=LIMITS)
+    answer = stx.compute(stx.solve(op, array(rhs)), limits=LIMITS, return_result=True)
     if kind == "singular":
         assert np.all(host(answer.status) == stx.Status.UNRESOLVED)
         assert np.isnan(host(answer.value)).all()
-        det = stx.compute(stx.slogdet(op), limits=LIMITS)
+        det = stx.compute(stx.slogdet(op), limits=LIMITS, return_result=True)
         assert np.all(host(det.status) == stx.Status.UNRESOLVED)
     else:
         assert np.all(host(answer.status) == stx.Status.OK)
@@ -155,7 +155,7 @@ def test_generator_closure(arrays):
             limits=LIMITS,
         )
         assert saved.form.u.shape == (n, rank)
-        close(planned(query).value, matrix)
+        close(planned(query), matrix)
         close(value(stx.solve(expression, array(np.ones(n)))), np.linalg.solve(matrix, np.ones(n)))
         close(value(stx.diagonal(expression)), np.diag(matrix))
         close(value(stx.trace(expression)), np.trace(matrix))
@@ -228,7 +228,7 @@ def test_mimo_rectangular_empty_and_singular(arrays):
     singular = lti_ssm(
         a, array(np.ones((2, 2))), array(np.ones((2, 2))), length=3, d=array(np.zeros((2, 2)))
     )
-    result = stx.compute(stx.solve(singular, array(np.ones(6))), limits=LIMITS)
+    result = stx.compute(stx.solve(singular, array(np.ones(6))), limits=LIMITS, return_result=True)
     assert np.all(host(result.status) == stx.Status.UNRESOLVED)
     assert np.isnan(host(result.value)).all()
 
@@ -276,7 +276,7 @@ def test_parallel_inverse_uses_logarithmic_depth(arrays):
     planned = stx.plan(query, limits=LIMITS, rules=rules)
     assert "solve_lti_parallel" in {r.name for r in planned.rules_used}
     matrix = host(op.matvec(array(np.eye(n))))
-    close(planned(query).value, np.linalg.solve(matrix, np.ones(n)))
+    close(planned(query), np.linalg.solve(matrix, np.ones(n)))
     from structax import kernels as k
 
     transfer = array(np.broadcast_to(np.eye(2), (n, 2, 2)))
@@ -292,7 +292,7 @@ def test_jax_solve_forward_reverse_and_jit():
 
     def solve(diagonal, rhs):
         op = semiseparable(diagonal, u, u, upper_u=-u, upper_v=u)
-        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS)
 
     matrix = np.diag(d) + np.tril(np.asarray(u @ u.T), -1) - np.triu(np.asarray(u @ u.T), 1)
     x, dx = jax.jvp(jax.jit(solve), (d, rhs), (jnp.ones_like(d), jnp.ones_like(rhs)))
@@ -314,7 +314,7 @@ def test_torch_mimo_solve_forward_reverse():
 
     def solve(d, rhs):
         op = lti_ssm(transition, b, c, length=3, d=d)
-        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS)
 
     matrix = host(lti_ssm(transition, b, c, length=3, d=d).matvec(torch.eye(6, dtype=dtype)))
     x, dx = torch.func.jvp(solve, (d, rhs), (torch.ones_like(d), torch.ones_like(rhs)))
@@ -340,7 +340,7 @@ def test_saved_general_factor_reuses_rotations(arrays):
         query = stx.solve(current, array(rhs))
         planned = stx.plan(query, limits=LIMITS)
         assert all(i.op != "semisep_banded_qr" for i in planned.program.body)
-        close(planned(query).value, np.linalg.solve(reference, rhs))
+        close(planned(query), np.linalg.solve(reference, rhs))
 
 
 def test_parallel_triangular_solve(arrays):
@@ -363,7 +363,7 @@ def test_parallel_triangular_solve(arrays):
         query = stx.solve(current, array(rhs))
         planned = stx.plan(query, rules=rules, limits=LIMITS)
         assert "solve_semiseparable_parallel" in {r.name for r in planned.rules_used}
-        close(planned(query).value, np.linalg.solve(reference, rhs))
+        close(planned(query), np.linalg.solve(reference, rhs))
 
 
 def test_positive_block_logdet(arrays):
@@ -389,7 +389,7 @@ def test_jax_mimo_parameter_derivatives():
 
     def solve(a, b, c, d):
         op = lti_ssm(stx.dense(a), b, c, length=3, d=d)
-        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS)
 
     def reference(a, b, c, d):
         zero = jnp.zeros_like(d)
@@ -424,7 +424,7 @@ def test_torch_general_equation_derivatives():
 
     def solve(d):
         op = semiseparable(d, u, u, upper_u=-u, upper_v=u)
-        return stx.compute(stx.solve(op, rhs), limits=LIMITS).value
+        return stx.compute(stx.solve(op, rhs), limits=LIMITS)
 
     matrix = np.diag(host(d)) + np.tril(host(u @ u.T), -1) - np.triu(host(u @ u.T), 1)
     x, dx = torch.func.jvp(solve, (d,), (torch.ones_like(d),))

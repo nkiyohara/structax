@@ -135,10 +135,10 @@ def test_empty_axes(dtype):
 def _public_answers(monkeypatch, make_query, args):
     plan = stx.plan(make_query(*args), limits=stx.Limits(form=0))
     assert any(step.op == "banded_substitution" for step in plan.program.body)
-    result = jax.jit(lambda *xs: plan(make_query(*xs)))(*args)
+    result = jax.jit(lambda *xs: plan(make_query(*xs), return_result=True))(*args)
     with monkeypatch.context() as patch:
         patch.setitem(by_name("jax").kernels, "banded_substitution", REFERENCE)
-        sequential = jax.jit(lambda *xs: plan(make_query(*xs)))(*args)
+        sequential = jax.jit(lambda *xs: plan(make_query(*xs), return_result=True))(*args)
     return result, sequential
 
 
@@ -255,10 +255,10 @@ def test_public_solve_and_sample_differentiation(operation):
     assert "banded_cholesky" in steps
     if operation != "sample":
         assert "banded_substitution" in steps
-    assert plan(query(0.0)).ok
+    assert plan(query(0.0), return_result=True).ok
 
     def value(t):
-        return plan(query(t)).value
+        return plan(query(t))
 
     def dense(t):
         d, o = bands(t)

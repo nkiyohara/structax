@@ -73,7 +73,10 @@ def test_diagnostics_only_suggest_alternatives_that_compile():
     with pytest.raises(stx.PlanningError) as viable:
         stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert viable.value.options == ("limits=stx.Limits(form=16)",)
-    assert stx.compute(query, rules=rules, limits=stx.Limits(form=16)).unwrap() == 4
+    assert (
+        stx.compute(query, rules=rules, limits=stx.Limits(form=16), return_result=True).unwrap()
+        == 4
+    )
     with pytest.raises(stx.PlanningError) as unavailable:
         stx.plan(query, rules=rules.without("apply_leaf"), limits=stx.Limits(form=0))
     assert unavailable.value.options == ()
@@ -96,7 +99,9 @@ def test_auto_preconditioner_trials_fall_back_and_solve(excluded, factory):
     assert any(choice.name == factory for choice in choices)
     if excluded:
         assert any("inverse has no exact plan" in reason for c in choices for reason in c.skipped)
-    np.testing.assert_allclose(plan(query).unwrap(), np.linalg.solve(a.matvec(np.eye(7)), rhs))
+    np.testing.assert_allclose(
+        plan(query, return_result=True).unwrap(), np.linalg.solve(a.matvec(np.eye(7)), rhs)
+    )
 
 
 def test_automatic_prefix_choice_is_invariant_under_term_order():
@@ -118,7 +123,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
                 if c.preconditioner
             )
         )
-        np.testing.assert_allclose(plan(query).unwrap(), expected, rtol=1e-10)
+        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, rtol=1e-10)
     assert choices[0]
     assert all(choice == choices[0] for choice in choices)
 
@@ -149,7 +154,7 @@ def test_auto_chan_matches_explicit_factory_solve():
     answers = []
     for preconditioner in ("auto", stx.chan_preconditioner):
         query = stx.solve(a, rhs, method=stx.CG(preconditioner=preconditioner, rtol=1e-12))
-        answers.append(stx.compute(query))
+        answers.append(stx.compute(query, return_result=True))
     assert all(answer.ok for answer in answers)
     assert answers[0].diagnostics.iterations == answers[1].diagnostics.iterations
     np.testing.assert_allclose(answers[0].value, answers[1].value, rtol=1e-12)

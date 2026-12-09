@@ -43,7 +43,9 @@ def test_finite_factor_bounds_and_checked_solve(backend):
         np.testing.assert_allclose(operator.norm_bound(), magnitude, rtol=2e-6)
         query = stx.solve(operator, one * magnitude)
         for check in (False, True):
-            np.testing.assert_allclose(stx.compute(query, check=check).unwrap(), [1], rtol=2e-6)
+            np.testing.assert_allclose(
+                stx.compute(query, check=check, return_result=True).unwrap(), [1], rtol=2e-6
+            )
 
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])
@@ -91,18 +93,18 @@ def test_inverse_coefficient_uses_original_frobenius_norm(backend):
     op = stx.inv(stx.dense(backend(2 * eye))) + stx.dense(backend(matrix - 0.5 * eye))
     rhs = backend(np.array([1.0, -0.75, 0.25], np.float32))
     query = stx.solve(op, rhs)
-    checked = stx.compute(query)
+    checked = stx.compute(query, return_result=True)
     value = np.asarray(checked.unwrap())
     expected = checked.diagnostics.residual_norm / (
         np.linalg.norm(matrix) * np.linalg.norm(value) + np.linalg.norm(rhs)
     )
     np.testing.assert_allclose(checked.diagnostics.backward_error, expected, rtol=2e-6)
-    assert np.isnan(stx.compute(query, check=False).diagnostics.backward_error)
+    assert np.isnan(stx.compute(query, check=False, return_result=True).diagnostics.backward_error)
 
     iterative = stx.solve(op, rhs, method=stx.GMRES(rtol=0.1, preconditioner=None))
     plan = stx.plan(iterative, limits=stx.Limits(form=0))
     assert "norm_fallback" not in {rule.name for rule in plan.rules_used}
-    result = plan(iterative)
+    result = plan(iterative, return_result=True)
     assert result.ok
     assert np.isfinite(np.asarray(result.diagnostics.backward_error))
 
@@ -117,7 +119,7 @@ def test_optional_norm_respects_total_work_budget():
         assert int(stx.plan(query).program.work.flops) > budget
         limited = stx.plan(query, limits=stx.Limits(flops=budget))
         assert int(limited.program.work.flops) <= budget
-        np.testing.assert_allclose(limited(query).unwrap(), [1, 1, 1])
+        np.testing.assert_allclose(limited(query, return_result=True).unwrap(), [1, 1, 1])
 
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])
@@ -164,7 +166,7 @@ def test_compiled_torch_checked_factor_bounds():
         structure, arrays = split(queries)
 
         def checked_solutions(*values):
-            answers = plan(join(structure, values))
+            answers = plan(join(structure, values), return_result=True)
             return tuple((a.value, a.status) for a in answers)
 
         # Capture the mixed plan's tensor program before full-graph compilation.

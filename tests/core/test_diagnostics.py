@@ -163,7 +163,7 @@ def test_implicit_uses_unified_diagnostics():
     from structax import implicit
 
     assert not hasattr(implicit, "_RootDiagnostics")
-    result = implicit.find_root(lambda x: x - 2, jnp.array([0.0]))
+    result = implicit.find_root(lambda x: x - 2, jnp.array([0.0]), return_result=True)
     assert type(result.diagnostics) is Diagnostics
     assert float(result.diagnostics.residual_norm) < 1e-10
 
@@ -250,7 +250,7 @@ def test_condition_queries(backend, kind):
     a, dense = operator_case(kind, array)
     query = (cond(a, method=stx.HagerHigham()), rcond(a, method=stx.HagerHigham()))
     plan = stx.plan(query, rules=RULES)
-    result, reciprocal = plan(query)
+    result, reciprocal = plan(query, return_result=True)
     assert result.ok and reciprocal.ok
     expected = np.linalg.cond(dense, 1)
     np.testing.assert_allclose(host(result.value), expected, rtol=0.15)
@@ -266,8 +266,8 @@ def test_unitary_norm_distinction(backend):
     _, array = backend
     a, _ = operator_case("orthonormal", array)
     one, two = stx.compute((cond(a, method=stx.HagerHigham()), cond(a, ord=2)), rules=RULES)
-    assert host(one.value) == pytest.approx(2)
-    assert host(two.value) == pytest.approx(1)
+    assert host(one) == pytest.approx(2)
+    assert host(two) == pytest.approx(1)
 
 
 def test_condition_saved_factors_and_jit():
@@ -276,7 +276,7 @@ def test_condition_saved_factors_and_jit():
     query = cond(saved, method=stx.HagerHigham())
     plan = stx.plan(query, rules=RULES)
     assert not any(ins.op in ("lu", "cholesky") for ins in plan.program.body)
-    result = jax.jit(lambda op: plan(cond(op, method=stx.HagerHigham())))(saved)
+    result = jax.jit(lambda op: plan(cond(op, method=stx.HagerHigham()), return_result=True))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
 
@@ -284,7 +284,7 @@ def test_condition_saved_factors_and_jit():
 def test_condition_validation_and_singular_reciprocal(backend):
     _, array = backend
     a = stx.diag(array(np.array([0.0, 2.0])))
-    result = stx.compute(rcond(a), rules=RULES)
+    result = stx.compute(rcond(a), rules=RULES, return_result=True)
     assert result.ok and float(result.value) == 0
     with pytest.raises(ValueError, match="ord="):
         cond(a, ord=3)
@@ -400,7 +400,7 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
         else {"x": solve, "d": [logdet, solve]}
     )
     plan = stx.plan(query, check=False)
-    expected = plan(query)
+    expected = plan(query, return_result=True)
     path = tmp_path / "plan.json"
     save_plan(plan, path)
 
@@ -414,7 +414,7 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
     assert loaded.structure == plan.structure
     assert loaded.graph.check is False
     assert loaded.explain() == plan.explain()
-    got = loaded(query)
+    got = loaded(query, return_result=True)
     expected_values = jax.tree.leaves(expected, is_leaf=lambda x: isinstance(x, Result))
     actual_values = jax.tree.leaves(got, is_leaf=lambda x: isinstance(x, Result))
     for x, y in zip(expected_values, actual_values, strict=True):
@@ -479,7 +479,7 @@ def test_disk_cache_and_atomic_readers(tmp_path):
         first = load_or_save_plan(tmp_path, key, build)
         second = load_or_save_plan(tmp_path, key, build)
         assert len(calls) == 1
-        np.testing.assert_allclose(first(query).value, second(query).value)
+        np.testing.assert_allclose(first(query), second(query))
         path = tmp_path / f"{key}.json"
 
         def write_or_read(i):
@@ -530,7 +530,7 @@ def test_condition_complex_scale_and_determinism(backend):
         operator = stx.dense(array(matrix * scale))
         query = cond(operator, method=stx.HagerHigham())
         plan = stx.plan(query, rules=RULES)
-        first, second = plan(query), plan(query)
+        first, second = plan(query, return_result=True), plan(query, return_result=True)
         assert first.ok
         np.testing.assert_array_equal(host(first.value), host(second.value))
         results.append(float(first.value))
@@ -541,7 +541,10 @@ def test_lowrank_condition_respects_formation_limit():
     with use_backend("numpy"):
         operator, matrix = operator_case("lowrank", np.asarray)
         result = stx.compute(
-            cond(operator, method=stx.HagerHigham()), rules=RULES, limits=stx.Limits(form=1)
+            cond(operator, method=stx.HagerHigham()),
+            rules=RULES,
+            limits=stx.Limits(form=1),
+            return_result=True,
         )
         assert result.ok
         assert float(result.value) == pytest.approx(np.linalg.cond(matrix, 1), rel=0.15)
@@ -550,7 +553,9 @@ def test_lowrank_condition_respects_formation_limit():
 def test_general_singular_condition_retains_solve_failure():
     with use_backend("numpy"):
         operator = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
-        result = stx.compute(rcond(operator, method=stx.HagerHigham()), rules=RULES)
+        result = stx.compute(
+            rcond(operator, method=stx.HagerHigham()), rules=RULES, return_result=True
+        )
         assert result.status == Status.UNRESOLVED
         assert np.isnan(result.value)
 
@@ -579,7 +584,7 @@ def test_status_custom_pytree():
 def test_nonfinite_reciprocal_is_not_success(backend, invalid):
     _, array = backend
     query = rcond(stx.diag(array(np.array([invalid, 2.0]))))
-    result = stx.compute(query, rules=RULES)
+    result = stx.compute(query, rules=RULES, return_result=True)
     assert not result.ok
     assert np.isnan(host(result.value))
 
@@ -587,7 +592,7 @@ def test_nonfinite_reciprocal_is_not_success(backend, invalid):
 def test_condition_integer_magnitudes(backend):
     _, array = backend
     operator = stx.diag(array(np.array([-(2**63), 2], dtype=np.int64)))
-    result = stx.compute(cond(operator), rules=RULES)
+    result = stx.compute(cond(operator), rules=RULES, return_result=True)
     assert result.ok
     assert float(result.value) == pytest.approx(2**62)
 
@@ -595,7 +600,7 @@ def test_condition_integer_magnitudes(backend):
 def test_unsigned_singular_reciprocal():
     with use_backend("numpy"):
         operator = stx.diag(np.array([0, 2, 8], dtype=np.uint32))
-        result = stx.compute(rcond(operator), rules=RULES)
+        result = stx.compute(rcond(operator), rules=RULES, return_result=True)
         assert result.ok and result.value == 0
 
 
@@ -603,7 +608,7 @@ def test_solve_exposes_residual_norm_and_rhs_norm_diagnostics():
     a = np.array([[5.0, 1.0], [1.0, 4.0]])
     b = np.array([3.0, -2.0])
     with use_backend("numpy"):
-        res = stx.compute(stx.solve(stx.dense(a, stx.positive_definite), b))
+        res = stx.compute(stx.solve(stx.dense(a, stx.positive_definite), b), return_result=True)
     assert res.ok
     assert np.isfinite(res.diagnostics.backward_error)
     assert np.isfinite(res.diagnostics.residual_norm)

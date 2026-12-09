@@ -396,7 +396,7 @@ def test_compiled_plans_match_eager_and_jax(kind):
     jax_result = stx.compute(query(jnp.asarray), limits=limits, rules=rules)
     ((value, status, _),) = actual
     assert (status == stx.Status.OK).all()
-    np.testing.assert_allclose(value, jax_result.value, rtol=2e-12, atol=2e-12)
+    np.testing.assert_allclose(value, jax_result, rtol=2e-12, atol=2e-12)
 
 
 def test_map_vectorizes_complex_ops_and_warns_on_required_fallback():

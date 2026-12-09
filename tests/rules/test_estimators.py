@@ -42,14 +42,18 @@ decaying = spd(n, decay=0.7)
 
 
 def test_hutchinson_trace_within_its_standard_error():
-    t = stx.compute(stx.trace(action(symmetric), method=stx.Hutchinson(200), key=jax.random.key(0)))
+    t = stx.compute(
+        stx.trace(action(symmetric), method=stx.Hutchinson(200), key=jax.random.key(0)),
+        return_result=True,
+    )
     assert np.isfinite(t.diagnostics.standard_error) and t.diagnostics.standard_error > 0
     assert within(t, np.trace(symmetric))
 
 
 def test_hutchinson_diagonal_within_its_standard_error():
     d = stx.compute(
-        stx.diagonal(action(symmetric), method=stx.Hutchinson(400), key=jax.random.key(1))
+        stx.diagonal(action(symmetric), method=stx.Hutchinson(400), key=jax.random.key(1)),
+        return_result=True,
     )
     assert d.diagnostics.standard_error.shape == (n,)
     assert within(d, np.diag(symmetric))
@@ -57,8 +61,12 @@ def test_hutchinson_diagonal_within_its_standard_error():
 
 def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
     key = jax.random.key(2)
-    plain = stx.compute(stx.trace(action(decaying), method=stx.Hutchinson(30), key=key))
-    better = stx.compute(stx.trace(action(decaying), method=stx.HutchPP(30), key=key))
+    plain = stx.compute(
+        stx.trace(action(decaying), method=stx.Hutchinson(30), key=key), return_result=True
+    )
+    better = stx.compute(
+        stx.trace(action(decaying), method=stx.HutchPP(30), key=key), return_result=True
+    )
     assert within(better, np.trace(decaying))
     assert better.diagnostics.standard_error < plain.diagnostics.standard_error
 
@@ -66,7 +74,8 @@ def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
 def test_slq_log_determinant_within_its_standard_error():
     a = action(symmetric, stx.positive_definite)
     estimate = stx.compute(
-        stx.logdet(a, method=stx.SLQ(probes=100, steps=n), key=jax.random.key(3))
+        stx.logdet(a, method=stx.SLQ(probes=100, steps=n), key=jax.random.key(3)),
+        return_result=True,
     )
     assert within(estimate, np.linalg.slogdet(symmetric)[1])
 
@@ -74,7 +83,7 @@ def test_slq_log_determinant_within_its_standard_error():
 def test_the_same_key_gives_the_same_estimate():
     def estimate(seed):
         query = stx.trace(action(symmetric), method=stx.Hutchinson(10), key=jax.random.key(seed))
-        return stx.compute(query).value
+        return stx.compute(query)
 
     assert estimate(4) == estimate(4)
     assert estimate(4) != estimate(5)
@@ -107,7 +116,10 @@ def test_explain_names_the_estimator_and_its_source():
 
 def test_sample_has_the_requested_covariance():
     a = spd(3)
-    z = stx.compute(stx.sample(stx.dense(a, stx.positive_definite), jax.random.key(6), count=40000))
+    z = stx.compute(
+        stx.sample(stx.dense(a, stx.positive_definite), jax.random.key(6), count=40000),
+        return_result=True,
+    )
     assert z.ok and z.value.shape == (3, 40000)
     assert np.allclose(np.cov(z.value), a, rtol=0.05, atol=0.05 * np.abs(a).max())
 
@@ -117,13 +129,13 @@ def test_sample_of_a_kronecker_product_never_forms_it():
     K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
     z = stx.compute(stx.sample(K, jax.random.key(7), count=40000), limits=stx.Limits(form=9))
     expected = np.kron(a, b)
-    assert np.allclose(np.cov(z.value), expected, atol=0.05 * np.abs(expected).max())
+    assert np.allclose(np.cov(z), expected, atol=0.05 * np.abs(expected).max())
 
 
 def test_the_same_key_gives_the_same_sample():
     A = stx.dense(spd(4), stx.positive_definite)
-    first = stx.compute(stx.sample(A, jax.random.key(8))).value
-    second = stx.compute(stx.sample(A, jax.random.key(8))).value
+    first = stx.compute(stx.sample(A, jax.random.key(8)))
+    second = stx.compute(stx.sample(A, jax.random.key(8)))
     assert first.shape == (4,) and np.array_equal(first, second)
 
 
@@ -133,9 +145,9 @@ def test_sample_gradient_is_the_reparameterization_gradient():
     key = jax.random.key(9)
 
     def total(d):
-        return stx.compute(stx.sample(stx.diag(d, stx.positive_definite), key)).value.sum()
+        return stx.compute(stx.sample(stx.diag(d, stx.positive_definite), key)).sum()
 
-    x = stx.compute(stx.sample(stx.diag(d, stx.positive_definite), key)).value
+    x = stx.compute(stx.sample(stx.diag(d, stx.positive_definite), key))
     assert np.allclose(jax.grad(total)(d), x / (2 * d))
 
 
@@ -145,7 +157,7 @@ def test_hutchinson_gradient_is_the_derivative_of_the_estimate():
     key = jax.random.key(10)
 
     def estimate(m):
-        return stx.compute(stx.trace(stx.dense(m), method=stx.Hutchinson(20), key=key)).value
+        return stx.compute(stx.trace(stx.dense(m), method=stx.Hutchinson(20), key=key))
 
     assert np.isclose(estimate(m), jnp.vdot(jax.grad(estimate)(m), m))
 
@@ -154,7 +166,7 @@ def test_hutchpp_has_a_held_basis_derivative():
     key = jax.random.key(11)
 
     def estimate(m):
-        return stx.compute(stx.trace(stx.dense(m), method=stx.HutchPP(9), key=key)).value
+        return stx.compute(stx.trace(stx.dense(m), method=stx.HutchPP(9), key=key))
 
     assert np.isfinite(jax.grad(estimate)(jnp.asarray(symmetric))).all()
 
@@ -164,9 +176,9 @@ def test_torch_sample_and_estimate_from_an_integer_key():
     a = torch.tensor(spd(4), dtype=torch.float64)
     A = stx.dense(a, stx.positive_definite)
     key = torch.tensor(12)
-    first = stx.compute(stx.sample(A, key)).value
-    assert torch.equal(first, stx.compute(stx.sample(A, key)).value)
-    t = stx.compute(stx.trace(A, method=stx.Hutchinson(400), key=key))
+    first = stx.compute(stx.sample(A, key))
+    assert torch.equal(first, stx.compute(stx.sample(A, key)))
+    t = stx.compute(stx.trace(A, method=stx.Hutchinson(400), key=key), return_result=True)
     assert within(t, float(torch.trace(a)))
 
 
@@ -181,5 +193,7 @@ def test_graph_probing_uses_public_operator_product():
     matrix = np.array([[4.0, -1.0, 0.0], [-1.0, 3.0, -1.0], [0.0, -1.0, 2.0]])
     rows, columns = np.nonzero(matrix)
     method = stx.GraphProbing(rows, columns)
-    answer = stx.compute(stx.diagonal(stx.dense(jnp.asarray(matrix)), method=method))
+    answer = stx.compute(
+        stx.diagonal(stx.dense(jnp.asarray(matrix)), method=method), return_result=True
+    )
     np.testing.assert_array_equal(answer.unwrap(), np.diag(matrix))

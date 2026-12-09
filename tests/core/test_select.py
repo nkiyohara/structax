@@ -22,14 +22,14 @@ def test_it_picks_and_its_adjoint_adds_back():
     R = stx.select(indices, n)
     x, y = jnp.asarray(rng.standard_normal(n)), jnp.asarray(rng.standard_normal(5))
     assert R.shape == (5, n)
-    np.testing.assert_allclose(stx.compute(R @ x).value, dense @ x)
-    np.testing.assert_allclose(stx.compute(R.H @ y).value, dense.T @ y)
+    np.testing.assert_allclose(stx.compute(R @ x), dense @ x)
+    np.testing.assert_allclose(stx.compute(R.H @ y), dense.T @ y)
 
 
 def test_several_right_hand_sides():
     R = stx.select(indices, n)
     X = jnp.asarray(rng.standard_normal((n, 3)))
-    np.testing.assert_allclose(stx.compute(R @ X).value, dense @ X)
+    np.testing.assert_allclose(stx.compute(R @ X), dense @ X)
 
 
 def test_one_plan_serves_new_indices_of_the_same_length():
@@ -38,7 +38,7 @@ def test_one_plan_serves_new_indices_of_the_same_length():
     for positions in (indices, jnp.asarray([1, 1, 3, 5, 0])):
         query = stx.select(positions, n) @ x
         assert stx.plan(query) is plan
-        np.testing.assert_array_equal(plan(query).value, x[positions])
+        np.testing.assert_array_equal(plan(query), x[positions])
 
 
 def test_the_norm_bound_is_the_root_of_the_largest_multiplicity():
@@ -59,7 +59,9 @@ def test_small_diagonals_check_indices_against_large_logical_dimensions(backend)
     array = jnp.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
 
     def diagonal(positions, n):
-        return stx.compute(stx.diagonal(stx.select(positions, n)), limits=stx.Limits(form=0))
+        return stx.compute(
+            stx.diagonal(stx.select(positions, n)), limits=stx.Limits(form=0), return_result=True
+        )
 
     if backend == "jax":
         diagonal = jax.jit(diagonal, static_argnums=1)
@@ -88,9 +90,12 @@ def test_wide_numpy_indices_cannot_alias_a_valid_jax_index(dtype):
         bad = stx.select(positions, 2)
         good = stx.select(np.array([1], dtype=dtype), 2)
         plan = stx.plan(good @ vector)
-        assert plan(good @ vector).value[0] == 22
+        assert plan(good @ vector)[0] == 22
         np.testing.assert_array_equal(bad.checked_indices(), [0])
-        for result in (plan(bad @ vector), jax.jit(lambda x: plan(bad @ x))(vector)):
+        for result in (
+            plan(bad @ vector, return_result=True),
+            jax.jit(lambda x: plan(bad @ x, return_result=True))(vector),
+        ):
             assert result.status == stx.Status.VIOLATED
             assert np.isnan(result.value).all()
         with pytest.raises(ValueError, match="jax_enable_x64"):
@@ -103,7 +108,7 @@ def test_selection_diagonal_uses_the_shorter_side_in_each_orientation(picks, wid
     queries = tuple(stx.diagonal(operator) for operator in (r, r.T, r.H))
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     expected = np.diag(np.eye(width)[picks])
-    for answer in plan(queries):
+    for answer in plan(queries, return_result=True):
         assert answer.ok
         np.testing.assert_array_equal(answer.value, expected)
 
@@ -118,7 +123,7 @@ def test_square_selection_and_permutation_use_the_fixed_indices_for_diagonal_and
         plan = stx.plan(queries, limits=stx.Limits(form=0))
         tree = plan.explain().split("\n\nRules")[0]
         assert "diagonal_selection" in tree and "diagonal_by_columns" not in tree
-        diagonal, trace = plan(queries)
+        diagonal, trace = plan(queries, return_result=True)
         assert diagonal.ok and trace.ok
         assert np.asarray(diagonal.value).dtype.kind == "f"
         np.testing.assert_array_equal(diagonal.value, [1, 0, 1, 0])
@@ -131,7 +136,7 @@ def test_an_invalid_index_beyond_the_diagonal_violates_the_answer():
         return stx.diagonal(r), stx.diagonal(r.H)
 
     plan = stx.plan(queries(0), limits=stx.Limits(form=0))
-    for answer in plan(queries(2)):
+    for answer in plan(queries(2), return_result=True):
         assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value).all()
 
 
@@ -139,7 +144,7 @@ def test_empty_selection_has_an_empty_diagonal():
     r = stx.select(jnp.array([], dtype=jnp.int32), 0)
     query = stx.diagonal(r)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok and answer.value.shape == (0,)
     assert all(step.op != "map" for step in plan.program.body)
 
@@ -152,9 +157,9 @@ def test_the_gram_trace_propagates_an_invalid_selection_index(adjoint_first):
 
     valid = query(0)
     plan = stx.plan(valid, limits=stx.Limits(form=0))
-    answer = plan(valid)
+    answer = plan(valid, return_result=True)
     assert answer.ok and answer.value == 3
-    failed = plan(query(-1))
+    failed = plan(query(-1), return_result=True)
     assert failed.status == stx.Status.VIOLATED and np.isnan(failed.value)
 
 
@@ -180,7 +185,7 @@ def test_repeated_indices_give_a_semidefinite_gram_and_damped_cg_uses_its_action
     assert stx.positive_definite in stx.rules.infer(damped, stx.rules.default_rules)
     rhs = jnp.array([2.0, 0.5, -1.0])
     query = stx.solve(damped, rhs, method=stx.CG(rtol=1e-12, preconditioner=None))
-    answer = stx.compute(query, limits=stx.Limits(form=0))
+    answer = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
     reference = matrix[picks].T @ matrix[picks] + np.eye(3)
     assert answer.ok
     expected = np.linalg.solve(reference, rhs)
@@ -192,7 +197,7 @@ def test_composes_with_a_dense_matrix_and_a_solve():
     R = stx.select(indices, n)
     G = stx.assume(R.H @ R + 0.5 * stx.identity(n), stx.positive_definite)
     b = jnp.asarray(rng.standard_normal(n))
-    answer = stx.compute(stx.solve(G, b, method=stx.CG(rtol=1e-12)))
+    answer = stx.compute(stx.solve(G, b, method=stx.CG(rtol=1e-12)), return_result=True)
     expected = jnp.linalg.solve(dense.T @ dense + 0.5 * jnp.eye(n), b)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected, rtol=1e-10)
@@ -200,7 +205,7 @@ def test_composes_with_a_dense_matrix_and_a_solve():
 
 def test_derivatives_with_respect_to_the_values_and_not_the_indices():
     def picked(x):
-        return stx.compute(stx.select(indices, n) @ x).value.sum()
+        return stx.compute(stx.select(indices, n) @ x).sum()
 
     x = jnp.asarray(rng.standard_normal(n))
     np.testing.assert_allclose(jax.grad(picked)(x), dense.sum(axis=0))
@@ -233,7 +238,9 @@ def test_empty_selection_and_its_adjoint(size):
     r = stx.select([], size)
     assert r.shape == (0, size) and r.H.shape == (size, 0)
     assert r.norm_bound() == 0
-    picked, added = stx.compute((r @ np.ones((size, 2)), r.H @ np.empty((0, 2))))
+    picked, added = stx.compute(
+        (r @ np.ones((size, 2)), r.H @ np.empty((0, 2))), return_result=True
+    )
     assert picked.ok and added.ok
     assert picked.value.shape == (0, 2)
     np.testing.assert_array_equal(added.value, np.zeros((size, 2)))
@@ -253,7 +260,7 @@ def test_selection_indices_have_no_tangent_or_cotangent(adjoint):
     assert varied == {1}
 
     def action(i, values):
-        return plan(query(i, values)).value
+        return plan(query(i, values))
 
     direction = 1 + values
     weights = jnp.arange(matrix.shape[0], dtype=float) + 0.5
@@ -275,7 +282,7 @@ def test_selection_bounds_are_checked_at_runtime(adjoint, dtype):
     @jax.jit
     def action(positions, x):
         r = stx.select(positions, 3)
-        return stx.compute((r.H if adjoint else r) @ x)
+        return stx.compute((r.H if adjoint else r) @ x, return_result=True)
 
     valid = action(jnp.array([1, 2]), values)
     assert valid.ok and valid.value.dtype == dtype
@@ -295,7 +302,7 @@ def test_failed_exact_selection_does_not_affect_a_floating_selections_derivative
     def selected(x):
         valid = stx.select(jnp.array([2, 0, 2]), 3) @ x
         invalid = stx.select(jnp.array([-1]), 3) @ x.astype(jnp.int32)
-        return stx.compute((valid, invalid))
+        return stx.compute((valid, invalid), return_result=True)
 
     x = jnp.array([1.5, 2.5, 3.5])
     tangents = jnp.array([0.25, 0.5, 1.0])
@@ -312,7 +319,7 @@ def test_torch_selection_and_its_gradient():
     torch = pytest.importorskip("torch")
     idx = torch.tensor(np.asarray(indices))
     x = torch.tensor(rng.standard_normal(n), requires_grad=True)
-    value = stx.compute(stx.select(idx, n) @ x).value.sum()
+    value = stx.compute(stx.select(idx, n) @ x).sum()
     value.backward()
     np.testing.assert_allclose(x.grad.numpy(), np.asarray(dense.sum(axis=0)))
 
@@ -329,5 +336,5 @@ def test_numpy_index_sharing_is_independent_of_values_when_jax_narrows_indices()
         limits = stx.Limits(form=0)
         plan = stx.plan(good, limits=limits)
         assert stx.plan(bad, limits=limits) is plan
-        np.testing.assert_allclose(plan(good).value, [1 / 2, 1 / 3])
-        assert plan(bad).status == stx.Status.VIOLATED
+        np.testing.assert_allclose(plan(good), [1 / 2, 1 / 3])
+        assert plan(bad, return_result=True).status == stx.Status.VIOLATED

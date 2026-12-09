@@ -52,9 +52,9 @@ def test_elevated_solve_and_checks(backend, complex):
     a, b, reference = problem(complex)
     assert 5e5 < np.linalg.cond(a) < 2e6
     query = stx.solve(stx.dense(array(a)), array(b))
-    ordinary = stx.compute(query)
+    ordinary = stx.compute(query, return_result=True)
     planned = stx.plan(query, limits=WIDE)
-    result = planned(query)
+    result = planned(query, return_result=True)
     assert bool(result.ok)
     assert host(result.value).dtype == a.dtype
     np.testing.assert_allclose(host(result.value), reference, rtol=8e-8, atol=0.02)
@@ -79,7 +79,7 @@ def test_wider_inputs_and_explicit_complex_precision(backend, target):
     b = array(np.array([1, 2], dtype=dtype))
     query = stx.solve(stx.dense(a), b)
     planned = stx.plan(query, limits=stx.Limits(working_dtype=target))
-    result = planned(query)
+    result = planned(query, return_result=True)
     assert bool(result.ok)
     assert host(result.value).dtype == np.dtype(dtype)
     np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-14)
@@ -102,7 +102,7 @@ def test_both_ad_directions_retain_unrounded_answers(name, complex):
     tangent_ref = np.linalg.solve(a64, db.astype(wide) - da.astype(wide) @ x)
 
     def solve(a, b):
-        return stx.compute(stx.solve(stx.dense(a), b), limits=WIDE).value
+        return stx.compute(stx.solve(stx.dense(a), b), limits=WIDE)
 
     with jax.enable_x64(), stx.use_backend(name):
         if name == "jax":
@@ -142,7 +142,7 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
     values = array(np.array([1, 2, 3], dtype="float32"))
     query = stx.select(indices, 3) @ values
     planned = stx.plan(query, limits=WIDE)
-    result = planned(query)
+    result = planned(query, return_result=True)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [3, 1])
     discrete = [v for v in planned.program.inputs if v.dtype.kind in "iu"]
@@ -157,7 +157,7 @@ def test_selection_coordinates_and_random_keys_stay_discrete(backend):
     keys = [v for v in planned.program.inputs if v.dtype == "key"]
     assert keys
     assert not any(ins.op == "astype" and ins.inputs[0] in keys for ins in planned.program.body)
-    result = planned(query)
+    result = planned(query, return_result=True)
     assert bool(result.ok)
     assert host(result.value).dtype == np.float32
 
@@ -169,7 +169,7 @@ def test_cast_back_overflow_is_checked_even_without_residual_checks(backend):
         array(np.array([1e20], dtype="float32")),
     )
     with np.errstate(over="ignore"):
-        result = stx.compute(query, limits=WIDE, check=False)
+        result = stx.compute(query, limits=WIDE, check=False, return_result=True)
     assert not bool(result.ok)
     assert np.isnan(host(result.value)).all()
 
@@ -230,14 +230,14 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
     operator = stx.dense(a, stx.positive_definite)
     queries = (stx.solve(operator, b), stx.logdet(operator), stx.slogdet(operator))
     planned = stx.plan(queries, limits=WIDE)
-    solve, logdet, slogdet = planned(queries)
+    solve, logdet, slogdet = planned(queries, return_result=True)
     assert all(bool(result.ok) for result in (solve, logdet, slogdet))
     for value in (solve.value, logdet.value, *slogdet.value):
         assert host(value).dtype == np.float32
     np.testing.assert_allclose(host(logdet.value), np.log(5), rtol=1e-7)
     np.testing.assert_allclose(host(slogdet.value[1]), np.log(5), rtol=1e-7)
     factored = stx.factor(operator, limits=WIDE)
-    result = stx.compute(stx.solve(factored, b), limits=WIDE)
+    result = stx.compute(stx.solve(factored, b), limits=WIDE, return_result=True)
     assert bool(result.ok)
     np.testing.assert_allclose(host(result.value), [0, 1], atol=1e-7)
 
@@ -246,7 +246,7 @@ def test_joint_queries_factors_and_sparse_coordinates(backend):
     cols = array(np.array([2, 0, 1], dtype="int32"))
     query = stx.sparse(values, rows, cols, (3, 3)) @ values
     planned = stx.plan(query, limits=WIDE)
-    result = planned(query)
+    result = planned(query, return_result=True)
     assert bool(result.ok)
     np.testing.assert_array_equal(host(result.value), [8, 6, 12])
     assert all(v.dtype.kind in "iu" for v in planned.assembled.working.program.inputs[1:3])
@@ -259,7 +259,7 @@ def test_real_derivatives_with_explicit_complex_working_dtype(name):
     limits = stx.Limits(working_dtype="complex128")
 
     def loss(d):
-        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite)), limits=limits).value
+        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite)), limits=limits)
 
     with jax.enable_x64(), stx.use_backend(name):
         if name == "jax":
@@ -283,6 +283,6 @@ def test_resource_caps_keep_public_bindings_and_derivative_limits():
         planned = stx.plan(query, limits=limits)
         assert planned.graph.inputs == planned.program.inputs
         assert planned.assembled.working.graph.limits == limits
-        assert bool(planned(query).ok)
+        assert bool(planned(query, return_result=True).ok)
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=stx.Limits(working_dtype="float64", flops=1))

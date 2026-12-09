@@ -24,13 +24,13 @@ def test_joint_derivatives(backend, family):
 
         def actual(*args):
             x, ld, diagonal = stx.compute(stx.batch(queries, *args))
-            return (x.value**2).sum() + ld.value.sum() + diagonal.value.sum()
+            return (x**2).sum() + ld.sum() + diagonal.sum()
 
         def loop(*args):
             total = 0
             for i in range(2):
                 x, ld, diagonal = stx.compute(queries(*(a[i] for a in args)))
-                total = total + (x.value**2).sum() + ld.value + diagonal.value.sum()
+                total = total + (x**2).sum() + ld + diagonal.sum()
             return total
 
         directions = tuple(a * 0 + 0.1 for a in arrays)
@@ -77,7 +77,7 @@ def test_shared_parameter_gradient(backend):
 
         def objective(d):
             query = stx.batch(lambda d, b: stx.solve(stx.diag(d), b), d, b, ndims=(0, 2))
-            return stx.compute(query).value.sum()
+            return stx.compute(query).sum()
 
         gradient = (
             jax.grad(objective)(d) if backend == "jax" else torch.autograd.grad(objective(d), d)[0]
@@ -94,7 +94,7 @@ def test_empty_derivatives(backend):
         def objective(d, b):
             return stx.compute(
                 stx.batch(lambda d, b: stx.solve(stx.diag(d), b), d, b, ndims=(0, 1))
-            ).value.sum()
+            ).sum()
 
         d, b = np.ones(4), np.empty((0, 4))
         if backend == "jax":
@@ -115,7 +115,7 @@ def test_torch_functional_forward():
         d = torch.tensor([[2.0, 3], [4, 5]], dtype=torch.float64)
 
         def objective(d):
-            return stx.compute(stx.batch(lambda d: stx.logdet(stx.diag(d)), d)).value.sum()
+            return stx.compute(stx.batch(lambda d: stx.logdet(stx.diag(d)), d)).sum()
 
         with pytest.warns(RuntimeWarning, match="leading-batch forward mode"):
             _, tangent = torch.func.jvp(objective, (d,), (torch.ones_like(d),))
@@ -134,7 +134,7 @@ def test_failed_neighbor_gradient(backend):
             result = stx.compute(
                 stx.batch(lambda d: stx.logdet(stx.diag(d, stx.positive_definite)), d)
             )
-            return result.value[0]
+            return result[0]
 
         gradient = (
             jax.grad(objective)(d) if backend == "jax" else torch.autograd.grad(objective(d), d)[0]

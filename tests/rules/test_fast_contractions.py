@@ -124,7 +124,7 @@ def test_inverse_and_determinant_contractions(backend, family, quantity):
 
         def function(t):
             q = _quantity(_structured(family, t, convert), quantity)
-            return _contract(stx.compute(q, limits=LIMITS).value, quantity, convert)
+            return _contract(stx.compute(q, limits=LIMITS), quantity, convert)
 
         _check(function, lambda t: _reference(_matrix(family, t), quantity), backend)
 
@@ -160,7 +160,7 @@ def test_determinants_contract_each_factor_or_sparse_support(backend, quantity, 
 
         def function(t):
             q = _quantity(operator(t), quantity)
-            return _contract(stx.compute(q, limits=LIMITS).value, quantity, convert)
+            return _contract(stx.compute(q, limits=LIMITS), quantity, convert)
 
         _check(function, lambda t: _reference(matrix(t), quantity), backend)
 
@@ -187,7 +187,7 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
         p = a.H @ a @ a.H @ a + 0.2 * stx.identity(n)
         expected = dense.T @ dense @ dense.T @ dense + 0.2 * np.eye(n)
         rhs = convert(np.linspace(0.2, 1.0, n))
-        direct = stx.compute(stx.solve(p, rhs), limits=LIMITS)
+        direct = stx.compute(stx.solve(p, rhs), limits=LIMITS, return_result=True)
         assert direct.ok
         np.testing.assert_allclose(
             _numpy(direct.value), np.linalg.solve(expected, _numpy(rhs)), atol=1e-10
@@ -199,6 +199,7 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
                 method=stx.CG(preconditioner=p, rtol=1e-10, max_iterations=10),
             ),
             limits=LIMITS,
+            return_result=True,
         )
         assert iterative.ok
         np.testing.assert_allclose(_numpy(iterative.value), _numpy(direct.value), atol=1e-9)
@@ -220,7 +221,7 @@ def test_block_solve_retains_diagonal_pivot_eligibility(backend):
             a = stx.assume(stx.block([[h, c.H], [c, None]]), stx.hermitian)
             value = stx.compute(
                 stx.solve(a, convert(rhs) * (1 + 0.1 * t)), limits=stx.Limits(form=n * m)
-            ).value
+            )
             return (value * convert(weights)).sum()
 
         def reference(t):
@@ -246,7 +247,7 @@ def test_exact_embedding_sample_derivatives(backend):
                     method=stx.CirculantEmbedding(),
                 ),
                 limits=LIMITS,
-            ).value.sum()
+            ).sum()
 
         # Same key, so finite differences differentiate the identical exact draw.
         _check(function, lambda t: float(_numpy(function(convert(np.array(t))))), backend)
@@ -272,7 +273,7 @@ def test_sparse_complex_phase_and_duplicate_support(backend, orientation):
         def function(t):
             a = stx.static_sparse(convert(entries) + t * convert(direction), rows, cols, (3, 3))
             a = a if orientation == "plain" else a.T if orientation == "transpose" else a.H
-            phase, magnitude = stx.compute(stx.slogdet(a), limits=LIMITS).value
+            phase, magnitude = stx.compute(stx.slogdet(a), limits=LIMITS)
             return magnitude + 0.3 * phase.real + 0.2 * phase.imag
 
         def reference(t):
@@ -294,7 +295,7 @@ def test_complex_toeplitz_lag_contractions(backend, quantity):
 
         def function(t):
             a = stx.toeplitz(convert(column) + t * convert(direction), stx.positive_definite)
-            value = stx.compute(_quantity(a, quantity), limits=LIMITS).value
+            value = stx.compute(_quantity(a, quantity), limits=LIMITS)
             return _contract(value, quantity, convert).real
 
         _check(

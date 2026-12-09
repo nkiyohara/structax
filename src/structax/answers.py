@@ -348,20 +348,36 @@ def unwrap(tree, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto
     """Check and unwrap every nested Result, preserving ordinary leaves and containers."""
     if mode not in ("auto", "raise", "checkify", "assert"):
         raise ValueError("unwrap mode must be 'auto', 'raise', 'checkify', or 'assert'")
+    return _map_results(tree, lambda result: result.unwrap(mode=mode))
+
+
+def values(tree):
+    """Extract values from a result tree without inspecting status or raising."""
+    return _map_results(tree, lambda result: result.value)
+
+
+def _map_results(tree, extract):
     if isinstance(tree, Result):
-        return unwrap(tree.unwrap(mode=mode), mode=mode)
+        return _map_results(extract(tree), extract)
     if isinstance(tree, Structured):
         result = copy_structure(tree)
         for field in fields(tree):
             if not field.metadata.get("static"):
-                object.__setattr__(result, field.name, unwrap(getattr(tree, field.name), mode=mode))
+                object.__setattr__(
+                    result, field.name, _map_results(getattr(tree, field.name), extract)
+                )
         return result
     if isinstance(tree, (tuple, list, Mapping)):
-        return map_container(tree, lambda _, child: unwrap(child, mode=mode))
+        return map_container(tree, lambda _, child: _map_results(child, extract))
     if not is_structure(tree) and not hasattr(tree, "shape"):
-        from jax.tree_util import tree_flatten, tree_unflatten
+        try:
+            from jax.tree_util import tree_flatten, tree_unflatten
+        except ModuleNotFoundError as error:
+            if error.name not in {"jax", "jaxlib"}:
+                raise
+            return tree
 
         leaves, structure = tree_flatten(tree, is_leaf=lambda value: isinstance(value, Result))
         if any(leaf is not tree for leaf in leaves):
-            return tree_unflatten(structure, [unwrap(leaf, mode=mode) for leaf in leaves])
+            return tree_unflatten(structure, [_map_results(leaf, extract) for leaf in leaves])
     return tree

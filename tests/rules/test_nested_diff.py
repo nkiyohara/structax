@@ -70,7 +70,7 @@ def test_nested_inverse(kind, complex_input):
         return jnp.trace(jnp.linalg.solve(b, a))
 
     planned = stx.plan(query(a, b, x))
-    function = jax.jit(lambda a, b, x: planned(query(a, b, x)).value)
+    function = jax.jit(lambda a, b, x: planned(query(a, b, x)))
     directions = (a.T / 7 + 0.2, -b.T / 9 + 0.1, x.T / 5)
     _check_differential(function, reference, (a, b, x), directions)
     assert list(_instructions(planned.forward.assembled.program.body)).count("lu") == 1
@@ -85,12 +85,12 @@ def test_nested_inverse_failure_reaches_both_directions():
     def query(b):
         return stx.apply(stx.dense(jnp.eye(2) * 2) @ stx.inv(stx.dense(b)), x)
 
-    result = stx.compute(query(matrix))
+    result = stx.compute(query(matrix), return_result=True)
     assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
 
     def function(b):
-        return stx.compute(query(b)).value
+        return stx.compute(query(b))
 
     _, tangent = jax.jvp(function, (matrix,), (jnp.eye(2),))
     cotangent = jax.grad(lambda b: jnp.sum(function(b)))(matrix)
@@ -133,7 +133,7 @@ def test_nested_normal_function_chain(kind):
     planned = stx.plan(query(a, b, x))
 
     def function(a, b, x):
-        return planned(query(a, b, x)).value
+        return planned(query(a, b, x))
 
     da = jnp.array([[1.0, -0.2], [0.7, -0.4]])
     _check_differential(function, reference, (a, b, x), (da, b.T / 5, x / 3))
@@ -145,7 +145,7 @@ def test_nested_normal_function_preserves_domain_status():
     matrix = stx.dense(jnp.array([[0.3, 1.0], [0.1, 0.5]]), stx.hermitian)
     operator = stx.exp(stx.exp(matrix))
     query = stx.trace(operator @ stx.dense(jnp.ones((2, 2))))
-    answer = stx.compute(query)
+    answer = stx.compute(query, return_result=True)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
 

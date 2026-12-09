@@ -111,7 +111,7 @@ def test_joint_lowrank_plan(m, n, form, axis, complex_data):
     assert (small, small) in sizes
     assert max(map(prod, sizes)) <= small**2
     assert factor_sizes(plan, nested_only=True) <= {(1, 1)}
-    check_solve_and_logdet(plan(queries), dense_coefficient(*parts), y)
+    check_solve_and_logdet(plan(queries, return_result=True), dense_coefficient(*parts), y)
 
 
 @pytest.mark.slow
@@ -151,12 +151,12 @@ def test_direct_sum_queries(axis):
     )
     plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=n**2))
     assert kron_diagonal_to_stack in plan.rules_used and query_kron_blocks in plan.rules_used
-    solve, logdet, inverse_diagonal, sample = plan(queries)
+    solve, logdet, inverse_diagonal, sample = plan(queries, return_result=True)
     check_solve_and_logdet((solve, logdet), matrix, y)
     assert inverse_diagonal.ok and sample.ok
     np.testing.assert_allclose(inverse_diagonal.value, np.diag(np.linalg.inv(matrix)), rtol=2e-14)
     np.testing.assert_allclose(np.cov(sample.value), matrix, atol=0.04 * np.max(np.abs(matrix)))
-    np.testing.assert_array_equal(plan(queries)[-1].value, sample.value)
+    np.testing.assert_array_equal(plan(queries)[-1], sample.value)
 
 
 @pytest.mark.usefixtures("enable_x64")
@@ -173,14 +173,14 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
     array_queries = queries(jnp.asarray(1.5))
     plan = stx.plan(array_queries, limits=limits)
     assert kron_diagonal_to_stack in plan.rules_used
-    python_results = stx.compute(queries(1.5), limits=limits)
-    for array, python in zip(plan(array_queries), python_results, strict=True):
+    python_results = stx.compute(queries(1.5), limits=limits, return_result=True)
+    for array, python in zip(plan(array_queries, return_result=True), python_results, strict=True):
         assert array.ok and python.ok
         np.testing.assert_allclose(array.value, python.value, rtol=2e-14)
 
     new_queries = queries(jnp.asarray(2.5))
     assert stx.plan(new_queries, limits=limits) is plan
-    solve, determinant = plan(new_queries)
+    solve, determinant = plan(new_queries, return_result=True)
     expected = np.kron(np.eye(4), 2.5 * np.asarray(block)) + np.diag(noise)
     assert solve.ok and determinant.ok
     np.testing.assert_allclose(solve.value, np.linalg.solve(expected, rhs), rtol=2e-14)
@@ -195,7 +195,7 @@ def test_indefinite_blocks_violate_positive_definiteness(axis):
     parts = (block, diagonal) if axis else (diagonal, block)
     k = stx.assume(stx.kron(*parts) + stx.diag(jnp.full(30, 0.25)), PD)
     queries = stx.logdet(k), stx.sample(k, jax.random.key(0))
-    results = stx.compute(queries, rules=RULES, limits=stx.Limits(form=25))
+    results = stx.compute(queries, rules=RULES, limits=stx.Limits(form=25), return_result=True)
     for result in results:
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
@@ -248,7 +248,7 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
             matrix = stx.kron(stx.diag(d, PD), axis) + stx.diag(noise, PD)
         queries = solve_and_logdet(matrix, y)
         x, logdet = stx.compute(queries, rules=RULES)
-        return y @ x.value + logdet.value
+        return y @ x + logdet
 
     def reference(noise):
         matrix = (
@@ -275,7 +275,7 @@ def test_torch_cpu():
     queries = solve_and_logdet(coefficient(*arrays), torch.tensor(y, device="cpu"))
     plan = stx.plan(queries, rules=RULES)
     assert kron_diagonal_to_stack in plan.rules_used
-    results = plan(queries)
+    results = plan(queries, return_result=True)
     assert all(isinstance(result.value, torch.Tensor) for result in results)
     check_solve_and_logdet(results, dense_coefficient(*parts), y)
 
@@ -304,7 +304,7 @@ def _check_grouped_lowrank_updates(m, n):
     plan = stx.plan(queries, limits=stx.Limits(form=100))
     assert kron_diagonal_to_stack in plan.rules_used
     assert "grouped update" in plan.explain()
-    check_solve_and_logdet(plan(queries), expected, y)
+    check_solve_and_logdet(plan(queries, return_result=True), expected, y)
 
 
 @pytest.fixture(autouse=False)
@@ -327,7 +327,9 @@ def test_circulant_kronecker_adi_uses_public_helpers():
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert "solve_adi" in plan.explain()
     matrix = np.kron(left, np.eye(2)) + np.kron(np.eye(3), np.diag(right))
-    np.testing.assert_allclose(plan(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
+    np.testing.assert_allclose(
+        plan(query, return_result=True).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12
+    )
 
 
 @pytest.mark.usefixtures("enable_x64")

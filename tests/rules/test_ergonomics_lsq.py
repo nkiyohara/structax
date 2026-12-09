@@ -24,7 +24,9 @@ def test_default_positive_definite_factor_serves_later_queries():
     queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
     plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=0))
     assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan.program.body)
-    solved, determinant, diagonal, sampled = (result.unwrap() for result in plan(queries))
+    solved, determinant, diagonal, sampled = (
+        result.unwrap() for result in plan(queries, return_result=True)
+    )
     np.testing.assert_allclose(solved, np.linalg.solve(matrix, rhs))
     np.testing.assert_allclose(determinant, np.linalg.slogdet(matrix)[1])
     np.testing.assert_allclose(diagonal, np.diag(np.linalg.inv(matrix)))
@@ -47,10 +49,10 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     plan = stx.plan(query, rules=selected, limits=stx.Limits(form=2))
     assert "sample_precision" in plan.explain(brief=True)
     assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan.program.body if ins.outputs)
-    rhs = stx.compute(stx.sample(p, key, count=3), rules=selected).unwrap()
-    answer = plan(query).unwrap()
+    rhs = stx.compute(stx.sample(p, key, count=3), rules=selected, return_result=True).unwrap()
+    answer = plan(query, return_result=True).unwrap()
     np.testing.assert_allclose(matrix @ answer, rhs, atol=2e-12, rtol=2e-12)
-    np.testing.assert_array_equal(answer, plan(query).unwrap())
+    np.testing.assert_array_equal(answer, plan(query, return_result=True).unwrap())
 
 
 def test_perturb_and_map_propagates_a_failed_precision_solve():
@@ -61,7 +63,7 @@ def test_perturb_and_map_propagates_a_failed_precision_solve():
         jax.random.key(1),
         method=stx.CG(rtol=1e-12, max_iterations=1),
     )
-    result = stx.compute(query, rules=RULES, limits=stx.Limits(form=0))
+    result = stx.compute(query, rules=RULES, limits=stx.Limits(form=0), return_result=True)
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(result.value).all()
 
@@ -82,7 +84,7 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=6))
     assert "lstsq_stack" in plan.explain(brief=True)
     assert "qr" in plan.explain(brief=True)
-    fit = jax.jit(lambda b: plan(stx.lstsq(a, b)))(rhs)
+    fit = jax.jit(lambda b: plan(stx.lstsq(a, b), return_result=True))(rhs)
     assert fit.status.shape == (3,)
     expected = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
     np.testing.assert_allclose(fit.unwrap(), expected, atol=3e-13, rtol=3e-13)
@@ -90,7 +92,7 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     np.testing.assert_allclose(residual, rhs - matrix @ expected, atol=3e-13)
     np.testing.assert_allclose(matrix.conj().T @ residual, 0, atol=3e-13)
     # One bad right-hand side only affects its own column.
-    invalid = plan(stx.lstsq(a, rhs.at[0, 1].set(jnp.nan)))
+    invalid = plan(stx.lstsq(a, rhs.at[0, 1].set(jnp.nan)), return_result=True)
     np.testing.assert_array_equal(
         invalid.status, [stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.OK]
     )
@@ -104,16 +106,18 @@ def test_stack_cutoff_and_rank_are_global(options):
     query = stx.lstsq(a, np.ones(4), **options)
     if "rank" in options:
         # Full rank contradicts this promise at a precision that resolves both singular values.
-        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=8)).ok
+        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=8), return_result=True).ok
     else:
         np.testing.assert_allclose(
-            stx.compute(query, rules=RULES, limits=stx.Limits(form=8)).unwrap(), [1.0, 0.0]
+            stx.compute(query, rules=RULES, limits=stx.Limits(form=8), return_result=True).unwrap(),
+            [1.0, 0.0],
         )
     if "rank" in options:
-        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=2)).ok
+        assert not stx.compute(query, rules=RULES, limits=stx.Limits(form=2), return_result=True).ok
     else:
         np.testing.assert_allclose(
-            stx.compute(query, rules=RULES, limits=stx.Limits(form=2)).unwrap(), [1.0, 0.0]
+            stx.compute(query, rules=RULES, limits=stx.Limits(form=2), return_result=True).unwrap(),
+            [1.0, 0.0],
         )
 
 
@@ -158,8 +162,8 @@ def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
     assert "qr" in direct_plan.explain(brief=True)
     assert plan.program.work.flops < direct_plan.program.work.flops
     assert plan.program.work.memory < direct_plan.program.work.memory
-    fit = plan(query)
-    direct = direct_plan(direct_query)
+    fit = plan(query, return_result=True)
+    direct = direct_plan(direct_query, return_result=True)
     np.testing.assert_allclose(fit.unwrap(), direct.unwrap(), rtol=6e-8, atol=1e-6)
     residual = matrix @ fit.value - rhs
     expected_residual = matrix @ direct.value - rhs
@@ -171,7 +175,9 @@ def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
 @pytest.mark.parametrize("deficient", ["local", "shared"])
 def test_coupled_qr_refuses_unresolved_rank(deficient):
     a, _, rhs = _coupled_design(True, True, deficient)
-    fit = stx.compute(stx.lstsq(a, rhs), rules=RULES, limits=stx.Limits(form=60))
+    fit = stx.compute(
+        stx.lstsq(a, rhs), rules=RULES, limits=stx.Limits(form=60), return_result=True
+    )
     np.testing.assert_array_equal(fit.status, stx.Status.UNRESOLVED)
     assert np.isnan(fit.value).all()
 
@@ -183,7 +189,8 @@ def test_tensor_train_vector_uses_the_existing_tensor_train_operator():
     assert isinstance(column, TensorTrain)
     assert column.shape == (6, 1)
     np.testing.assert_allclose(
-        stx.compute(column @ jnp.ones(1)).unwrap(), (first[0] @ last[..., 0]).reshape(-1)
+        stx.compute(column @ jnp.ones(1), return_result=True).unwrap(),
+        (first[0] @ last[..., 0]).reshape(-1),
     )
 
 
@@ -205,7 +212,9 @@ def test_block_least_squares_matches_dense_reference():
     plan = stx.plan(query, limits=stx.Limits(form=2))
     assert "lstsq_stack" in plan.explain()
     np.testing.assert_allclose(
-        plan(query).unwrap(), np.linalg.lstsq(matrix, rhs, rcond=None)[0], atol=1e-12
+        plan(query, return_result=True).unwrap(),
+        np.linalg.lstsq(matrix, rhs, rcond=None)[0],
+        atol=1e-12,
     )
 
 

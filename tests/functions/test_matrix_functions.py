@@ -40,7 +40,7 @@ def double_precision():
 
 
 def compute(query, **kwargs):
-    return stx.compute(query, rules=RULES, **kwargs)
+    return stx.compute(query, rules=RULES, **kwargs, return_result=True)
 
 
 def check_answer(answer, expected, *, atol=2e-10, rtol=2e-10):
@@ -106,7 +106,7 @@ def test_complex_pair_and_custom_function_against_funm():
     ):
         query = stx.apply(function(stx.dense(a)), b)
         plan = stx.plan(query, rules=RULES)
-        check_answer(jax.jit(lambda: plan(query))(), expected @ b)
+        check_answer(jax.jit(lambda: plan(query, return_result=True))(), expected @ b)
 
 
 @pytest.mark.usefixtures("double_precision")
@@ -115,7 +115,7 @@ def test_sine_preserves_small_complex_coefficients(value):
     with use_backend("numpy"):
         a = stx.diag(np.array([value], dtype=np.complex128))
         x = np.array([1e20])
-        check_answer(stx.compute(stx.sin(a) @ x), np.sin(value) * x, atol=0)
+        check_answer(stx.compute(stx.sin(a) @ x, return_result=True), np.sin(value) * x, atol=0)
 
 
 @pytest.mark.usefixtures("double_precision")
@@ -142,9 +142,9 @@ def test_nonhermitian_normal_operator():
     rules = RULES.without("matrix_function_schur")
     plan = stx.plan(query, rules=rules)
     assert "normal_schur_eigen" in plan.explain()
-    check_answer(plan(query), sla.sinm(a) @ b)
+    check_answer(plan(query, return_result=True), sla.sinm(a) @ b)
     bad = stx.apply(mf.sin(stx.dense(a + np.diag([0.0, 1.0]), stx.normal)), b)
-    answer = plan(bad)
+    answer = plan(bad, return_result=True)
     assert np.all(answer.status == stx.Status.VIOLATED)
     assert np.isnan(answer.value).all()
 
@@ -214,7 +214,7 @@ def test_sine_frechet_for_large_nodes(node, gap):
     x = jnp.array([0.0, 1.0])
 
     def action(matrix):
-        return stx.compute(stx.sin(stx.dense(matrix, stx.hermitian)) @ x).value
+        return stx.compute(stx.sin(stx.dense(matrix, stx.hermitian)) @ x)
 
     if gap < 1:
         # At adjacent floats, expand sin(node + gap) with the angle addition formula.
@@ -248,9 +248,11 @@ def test_slq_traces(function, reference):
     f = function(stx.dense(a, stx.positive_definite))
     query = stx.trace(f, method=stx.SLQ(64, steps=2), key=jax.random.key(40))
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
-    out = jax.jit(lambda: plan(query))()
+    out = jax.jit(lambda: plan(query, return_result=True))()
     assert out.ok and out.diagnostics.standard_error > 0
-    np.testing.assert_array_equal(out.value, jax.jit(lambda: plan(query))().value)
+    np.testing.assert_array_equal(
+        out.value, jax.jit(lambda: plan(query, return_result=True))().value
+    )
     np.testing.assert_allclose(out.value, target, atol=4 * out.diagnostics.standard_error)
     assert "trace_function_slq" in plan.explain() and "form_matrix" not in plan.explain()
 
@@ -300,7 +302,7 @@ def test_lanczos_action_and_nonconvergence(kind):
     query = stx.apply(f, b, method=mf.LanczosFunction(steps=12, rtol=1e-9))
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
     assert query.method.describe() in plan.explain()
-    answer = jax.jit(lambda: plan(query))()
+    answer = jax.jit(lambda: plan(query, return_result=True))()
     check_answer(answer, sla.expm(matrix) @ b, atol=1e-8)
     assert 0 < answer.diagnostics.iterations <= 12
     assert "form_matrix" not in plan.explain()
@@ -409,6 +411,7 @@ def test_cross_lane_composition_and_diagnostics():
     lanczos_res = stx.compute(
         stx.apply(stx.log(k_op), rhs, method=stx.LanczosFunction(steps=10, rtol=1e-7)),
         limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert lanczos_res.ok
     assert np.isfinite(float(lanczos_res.diagnostics.error_indicator))
@@ -427,6 +430,7 @@ def test_cross_lane_composition_and_diagnostics():
                 key=key,
             ),
             limits=stx.Limits(form=0),
+            return_result=True,
         )
         assert ep.ok
         np.testing.assert_allclose(ep.value[0], eigs[:2], rtol=1e-5)
@@ -445,7 +449,7 @@ def test_cross_lane_composition_and_diagnostics():
             (stx.diagonal(stx.exp(dense_small)), stx.diagonal(stx.inv(tri), method=probing)),
             limits=stx.Limits(form=9),
         )
-        return jnp.sum(d1.value) + jnp.sum(d2.value)
+        return jnp.sum(d1) + jnp.sum(d2)
 
     val, tangent = jax.jvp(combined, (diag_entries, off_entries), (jnp.ones(5), jnp.ones(4)))
     gd, go = jax.grad(combined, (0, 1))(diag_entries, off_entries)
@@ -513,8 +517,8 @@ def test_direct_hermitian_matrix_function_and_eigenpairs():
     expected_function = (expected_vectors / np.sqrt(expected_values)) @ expected_vectors.T
     with use_backend("numpy"):
         operator = stx.dense(matrix, stx.positive_definite)
-        actual = stx.compute(stx.matrix(inv_sqrt(operator))).unwrap()
-        values, vectors = stx.compute(eigenpairs(operator)).unwrap()
+        actual = stx.compute(stx.matrix(inv_sqrt(operator)), return_result=True).unwrap()
+        values, vectors = stx.compute(eigenpairs(operator), return_result=True).unwrap()
     np.testing.assert_allclose(actual, expected_function, atol=1e-13)
     np.testing.assert_allclose(values, expected_values, atol=1e-13)
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)
@@ -533,7 +537,7 @@ def test_direct_matrix_function_schur_parlett():
         query = stx.matrix(cos(stx.dense(matrix)))
         plan = stx.plan(query)
         assert "matrix_function_schur" in plan.explain()
-        np.testing.assert_allclose(plan(query).unwrap(), expected, atol=1e-13)
+        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, atol=1e-13)
 
 
 EXPECTED_RULES = (
@@ -768,7 +772,7 @@ def test_phi_action_eager_torch_rhs(dtype, columns):
             torch.as_tensor(b1),
             method=stx.TaylorExp(rtol=1e-6),
         )
-        answer = stx.compute(query)
+        answer = stx.compute(query, return_result=True)
         assert answer.ok, answer
         values = answer.value.detach().cpu().numpy()
         assert values.dtype == np.dtype(dtype)

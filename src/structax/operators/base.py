@@ -289,7 +289,7 @@ class Operator(Structured):
         if not hasattr(other, "shape") or not hasattr(other, "dtype"):
             return NotImplemented
         if len(other.shape) == 2:
-            raise ValueError("For a matrix B on the left of A, use stx.compute(A.T @ B.T).value.T")
+            raise ValueError("For a matrix B on the left of A, use stx.compute(A.T @ B.T).T")
         if len(other.shape) != 1:
             raise ValueError("left multiplication of an operator needs a one-dimensional vector")
         return self.T @ other

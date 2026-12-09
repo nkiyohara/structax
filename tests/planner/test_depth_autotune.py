@@ -131,7 +131,7 @@ def test_torch_cuda_calibration_and_tuning():
         assert default.device == "cuda:0"
         q = stx.solve(stx.diag(torch.arange(1.0, 9.0)), torch.ones(8))
         p = stx.plan(q, tune=True, tune_repeats=2, limits=stx.Limits(target=profile))
-        assert p(q).value.is_cuda
+        assert p(q).is_cuda
         assert p.tuning.device == "cuda:0"
 
 
@@ -168,7 +168,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
             t.work.flops <= limits.flops and t.work.memory <= limits.memory for t in measurements
         )
         expected = np.linalg.solve(np.diag(np.arange(1, 9)) + np.ones((8, 8)) / 32, np.ones(8))
-        np.testing.assert_allclose(tuned(query).unwrap(), expected, rtol=1e-5)
+        np.testing.assert_allclose(tuned(query, return_result=True).unwrap(), expected, rtol=1e-5)
         stages = tuned.telemetry
         assert {"plan", "factor", "check", "execute"} <= {stage.stage for stage in stages}
         assert any(stage.stage.startswith("solve") for stage in stages)
@@ -176,7 +176,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         assert sum((t.work for t in static.telemetry), k.Work()) == static.program.work
         assert "depth" in str(tuned.cost()) and "Depth" in tuned.cost()._repr_html_()
         if backend == "jax":
-            function = jax.jit(lambda b: tuned(stx.apply(query.operator, b)).value)
+            function = jax.jit(lambda b: tuned(stx.apply(query.operator, b)))
             np.testing.assert_allclose(function(rhs), expected, rtol=1e-5)
 
 
@@ -188,9 +188,7 @@ def test_automatic_calibration_and_tracing_rejection():
         assert tuned.tuning.target.device == "cpu"
     with pytest.raises(ValueError, match="concrete"):
         jax.jit(
-            lambda b: (
-                stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b)).value
-            )
+            lambda b: stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b))
         )(jnp.ones(2))
 
 
@@ -198,7 +196,9 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")
 
-    monkeypatch.setattr(stx.Plan, "_primal", forbidden)
+    from structax.api.plan import RulePlan
+
+    monkeypatch.setattr(RulePlan, "_primal", forbidden)
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),
@@ -225,7 +225,7 @@ def test_calibrated_cost_rank_correlation(record_property):
                 p = stx.plan(q, limits=stx.Limits(target=target))
                 cases.append(f"{family}-{size}")
                 predicted.append(float(target_time(target, p.program.body, p.program.work)))
-                observed.append(measure(lambda: p(q).value, repeats=5))
+                observed.append(measure(lambda: p(q), repeats=5))
     record_property("cases", cases)
     correlation = float(spearmanr(predicted, observed).statistic)
     record_property("spearman", correlation)
@@ -253,7 +253,7 @@ def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
                 work = plan.program.work
                 depths[name].append(float(work.depth))
                 prices.append(target_time(target, plan.program.body, work))
-                assert plan(query).ok
+                assert plan(query, return_result=True).ok
             assert prices[1] < prices[0]
     assert depths["sweep"][1] > 2 * depths["sweep"][0]
     assert depths["parallel"][1] < 2 * depths["parallel"][0]

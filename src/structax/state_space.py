@@ -135,7 +135,7 @@ def _sample_key(key, like):
 
 
 def _discretize(drift, diffusion, intervals):
-    step = van_loan_step(drift, diffusion, intervals)
+    step = van_loan_step(drift, diffusion, intervals, return_result=True)
     xp = array_namespace(drift)
     if isinstance(step, Result):
         codes = _asarray(xp, step.status, drift)
@@ -164,7 +164,9 @@ def _stationary_covariance(a, q, discrete, limits, rules):
     safe = xp.where(code == 0, a, -0.5 * _eye(a))
     coefficient = equation_operator(_adjoint(safe), discrete)
     rhs = q if discrete else -q
-    answer = compute(solve(coefficient, rhs.reshape(-1)), limits=limits, rules=rules)
+    answer = compute(
+        solve(coefficient, rhs.reshape(-1)), limits=limits, rules=rules, return_result=True
+    )
     p = answer.value.reshape(a.shape)
     code = xp.maximum(code, answer.status)
     return xp.where(code == 0, (p + _adjoint(p)) / 2, float("nan")), code
@@ -178,7 +180,7 @@ def _pd(a, rhs, limits, rules):
         return solve(op, rhs), logdet(op)
 
     query = batch(queries, a, rhs) if a.ndim == 3 else queries(a, rhs)
-    solved, determinant = compute(query, limits=limits, rules=rules)
+    solved, determinant = compute(query, limits=limits, rules=rules, return_result=True)
     xp = array_namespace(a)
     status = xp.maximum(xp.max(solved.status), xp.max(determinant.status))
     return solved.value, determinant.value, status
@@ -266,7 +268,7 @@ def _posterior(diagonal, lower, linear, limits, rules):
         )
         if diagonal.shape[0] > 1:
             queries += (inverse_blocks(precision, 1),)
-        parts = compute(queries, limits=limits, rules=rules)
+        parts = compute(queries, limits=limits, rules=rules, return_result=True)
         mean, covariance, determinant = parts[:3]
         cross = parts[3].value if len(parts) > 3 else lower
         status = xp.max(xp.stack(tuple(xp.max(p.status) for p in parts)))
@@ -399,12 +401,14 @@ class LinearGaussianSSM(Structured):
             if isinstance(a, Operator):
                 # The domain constructor explicitly requests these small local
                 # matrices. As with to_dense, an explicit caller limit prevails.
-                answer = compute(matrix(a), limits=limits, rules=rules)
+                answer = compute(matrix(a), limits=limits, rules=rules, return_result=True)
                 a = answer.value
                 statuses.append(answer.status)
             values.append(a)
         if isinstance(initial_covariance, Operator):
-            answer = compute(matrix(initial_covariance), limits=limits, rules=rules)
+            answer = compute(
+                matrix(initial_covariance), limits=limits, rules=rules, return_result=True
+            )
             initial_covariance = answer.value
             statuses.append(answer.status)
         stationary = isinstance(initial_covariance, str)
@@ -897,7 +901,10 @@ class LinearGaussianSSM(Structured):
             if first < stop and columns:
                 precision = block_tridiagonal(diagonal, lower_free, positive_definite)
                 result = compute(
-                    sample(inv(precision), key, count=columns), limits=self.limits, rules=self.rules
+                    sample(inv(precision), key, count=columns),
+                    limits=self.limits,
+                    rules=self.rules,
+                    return_result=True,
                 )
                 draws = mean[..., None] + result.value.reshape(stop - first, d, columns)
                 status = xp.maximum(status, xp.max(result.status))
@@ -953,6 +960,7 @@ class LinearGaussianSSM(Structured):
             ),
             limits=self.limits,
             rules=self.rules,
+            return_result=True,
         )
         state_noise, observation_noise = draws
         columns = 1 if count is None else count

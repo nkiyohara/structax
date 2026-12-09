@@ -47,7 +47,7 @@ def _plan(query, limits=LIMITS):
 
 
 def _answer(query, limits=LIMITS):
-    return _plan(query, limits)(query)
+    return _plan(query, limits)(query, return_result=True)
 
 
 def _reference(a, *properties, **kwargs):
@@ -170,8 +170,8 @@ def test_static_sparse_duplicate_narrow_integers():
         coords = (0, 0)
         a = static_sparse(values, coords, coords, (1, 1))
         x = jnp.ones(1, dtype=jnp.float64)
-        answer = stx.compute(a @ x)
-        adjoint = stx.compute(a.H @ x)
+        answer = stx.compute(a @ x, return_result=True)
+        adjoint = stx.compute(a.H @ x, return_result=True)
         for result in (answer, adjoint):
             assert result.ok
             assert result.value.dtype == np.float64
@@ -208,7 +208,7 @@ def test_spd_solve_determinants_and_selected_inverse(complex_):
         inertia(a),
     )
     plan = _plan(queries)
-    results = plan(queries)
+    results = plan(queries, return_result=True)
     for result in results:
         assert result.ok, result
     x, log, slog, diagonal, entries, counts = (r.value for r in results)
@@ -271,7 +271,7 @@ def test_sqd_ldlt_and_breakdown():
     b = jnp.array([3.0, 5.0])
     queries = stx.solve(a, b), stx.slogdet(a), stx.diagonal(stx.inv(a)), inertia(a)
     plan = _plan(queries)
-    solution, determinant, diagonal, counts = plan(queries)
+    solution, determinant, diagonal, counts = plan(queries, return_result=True)
     assert all(result.ok for result in (solution, determinant, diagonal, counts))
     np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, b), rtol=2e-6)
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(matrix), rtol=2e-6)
@@ -328,14 +328,14 @@ def test_bordering_and_woodbury():
     rhs = jnp.arange(5, dtype=jnp.float32)
     query = stx.solve(block, rhs)
     plan = _plan(query, stx.Limits(form=1))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok and "eliminate_block" in plan.explain()
     np.testing.assert_allclose(result.value, np.linalg.solve(bordered, rhs), rtol=2e-6, atol=2e-7)
 
     update = stx.low_rank(u)
     queries = stx.solve(a, rhs[:4]), stx.solve(a + update, rhs[:4])
     plan = _plan(queries, stx.Limits(form=1))
-    base, updated = plan(queries)
+    base, updated = plan(queries, return_result=True)
     reference = np.linalg.solve(matrix + u @ u.T, rhs[:4])
     assert base.ok and updated.ok and "woodbury" in plan.explain()
     assert sum(ins.op == "_sparse_eliminate" for ins in plan.program.body) == 1
@@ -344,7 +344,7 @@ def test_bordering_and_woodbury():
     factored = stx.factor(a, rules=RULES, limits=LIMITS)
     query = stx.solve(factored + update, rhs[:4])
     plan = _plan(query, stx.Limits(form=1))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok and "woodbury" in plan.explain()
     assert "sparse_cholesky" not in plan.explain()
     np.testing.assert_allclose(result.value, reference, rtol=2e-6)
@@ -361,7 +361,7 @@ def test_explicit_cholesky_rank_one_update(alpha):
     u = jnp.array([0.0, 1j, 0.5, 0.0], dtype=jnp.complex64)
     query = sparse_cholesky_update(lower, u, alpha)
     plan = _plan(query)
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok and "update_sparse_cholesky" in plan.explain()
     updated = query.factored(result)
     rhs = np.arange(4, dtype=np.float32)
@@ -498,7 +498,7 @@ def test_sparse_elimination_and_substitution_have_constant_ir_size():
         counts.append(len(plan.program.body))
         assert sum(ins.op == "_sparse_eliminate" for ins in plan.program.body) == 1
         assert sum(ins.op == "_sparse_substitute" for ins in plan.program.body) == 2
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert result.ok
         np.testing.assert_allclose(matrix @ result.value, rhs, atol=2e-6)
     assert abs(counts[1] - counts[0]) <= 4
@@ -535,10 +535,10 @@ def test_static_sum_weighted_gram_joint_factor_and_derivatives():
     assert sum(ins.op == "_sparse_eliminate" for ins in p.program.body) == 1
 
     def observed(v):
-        return tuple(answer.value for answer in p(queries(v)))
+        return tuple(answer.value for answer in p(queries(v), return_result=True))
 
     for v in (values, values.at[2].set(0)):
-        assert all(r.ok for r in p(queries(v)))
+        assert all(r.ok for r in p(queries(v), return_result=True))
         for actual, expected in zip(observed(v), reference(v), strict=True):
             np.testing.assert_allclose(actual, expected, rtol=4e-6, atol=3e-7)
 
@@ -570,7 +570,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     assert "diagonal_sparse_inverse_sandwich" in p.explain()
     assert "selected_sparse_inverse_block" in p.explain()
     assert sum(ins.op == "_sparse_selected" for ins in p.program.body) == 1
-    diagonal_answer, block_answer = p(queries)
+    diagonal_answer, block_answer = p(queries, return_result=True)
     assert diagonal_answer.ok and block_answer.ok
     expected = b @ np.linalg.solve(matrix, b.conj().T)
     np.testing.assert_allclose(diagonal_answer.value, np.diag(expected), atol=3e-7)
@@ -581,7 +581,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     p = _plan(saved)
     assert "selected_sparse_inverse_block" in p.explain()
     assert not any(ins.op == "_sparse_eliminate" for ins in p.program.body)
-    answer = p(saved)
+    answer = p(saved, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected[np.ix_([0, 29, 4], saved_cols)], atol=3e-7)
 
@@ -592,7 +592,7 @@ def test_inverse_sandwich_contraction_and_cross_block():
     q = sparse_direct.sparse_inverse_block(a, missing, rows=(0,), cols=(0,))
     p = _plan(q)
     assert "solved_sparse_inverse_block" in p.explain()
-    answer = p(q)
+    answer = p(q, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, off @ np.linalg.solve(matrix, off.conj().T), atol=3e-7)
 
@@ -613,7 +613,7 @@ def test_batched_sparse_cholesky_update_with_fill_and_permutation(alpha):
     update = sparse_cholesky_update(factor, _reference(u), alpha)
     plan = _plan(update)
     assert sum(ins.op == "_sparse_update" for ins in plan.program.body) == 1
-    result = plan(update)
+    result = plan(update, return_result=True)
     assert result.ok
     assert result.value.shape[0] > old.shape[0]
     np.testing.assert_array_equal(lower.values, old)
@@ -653,7 +653,7 @@ def test_general_sparse_lu_selected_entries_and_shift_reuse():
     assert "sparse_lu" in p.explain()
     assert sum(ins.op == "_sparse_eliminate" for ins in p.program.body) == 1
     for shift in (first, second):
-        solution, selected, columns = p(queries(shift))
+        solution, selected, columns = p(queries(shift), return_result=True)
         assert solution.ok and selected.ok and columns.ok
         matrix = h - np.asarray(shift) * s
         np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=6e-7)
@@ -677,7 +677,7 @@ def test_sparse_lu_distinct_row_and_column_permutations():
     queries = stx.solve(a, rhs), selected_inverse_entries(a, rows, cols)
     p = _plan(queries)
     assert "sparse_lu" in p.explain()
-    solution, entries = p(queries)
+    solution, entries = p(queries, return_result=True)
     assert solution.ok and entries.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), atol=2e-7)
     np.testing.assert_allclose(entries.value, np.linalg.inv(matrix)[rows, cols], atol=2e-7)
@@ -783,7 +783,7 @@ def test_sparse_direct_solve_and_selected_inverse():
     rhs = np.array([1.0, 2.0, 3.0], dtype=np.float32)
     queries = (stx.solve(operator, rhs), stx.diagonal(stx.inv(operator)), stx.logdet(operator))
     plan = stx.plan(queries, limits=stx.Limits(form=0))
-    answers = plan(queries)
+    answers = plan(queries, return_result=True)
     assert all(answer.ok for answer in answers)
     assert "sparse_cholesky" in {rule.name for rule in plan.rules_used}
     for answer, expected in zip(

@@ -29,7 +29,7 @@ def test_weak_jax_weight_keeps_the_plan_dtype_and_forward_reverse_pairing():
     assert stx.plan(query(weak)) is planned
 
     def value(weight):
-        return planned(query(weight)).value
+        return planned(query(weight))
 
     direction = jnp.array(0.25, dtype=jnp.float64)
     seed = jnp.array([2.0, -3.0], dtype=jnp.float64)
@@ -41,12 +41,12 @@ def test_weak_jax_weight_keeps_the_plan_dtype_and_forward_reverse_pairing():
         np.testing.assert_array_equal(primal, [2.0, 4.0])
         np.testing.assert_array_equal(tangent, [0.25, 0.5])
         np.testing.assert_allclose(jnp.vdot(seed, tangent), bar * direction)
-        assert jax.grad(lambda w: stx.compute(query(w)).value.sum())(weight) == 3
+        assert jax.grad(lambda w: stx.compute(query(w)).sum())(weight) == 3
 
 
 def test_logdet_pullback_accepts_a_python_scalar_cotangent():
     def value(d):
-        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite))).value
+        return stx.compute(stx.logdet(stx.diag(d, stx.positive_definite)))
 
     _, back = jax.vjp(value, jnp.array([2.0, 3.0]))
     (gradient,) = back(0.75)
@@ -69,7 +69,7 @@ def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
         assert sum(ins.op == "matmul" for ins in action.body) == 1
 
     def iterative(b):
-        return plan(queries(b))[1].value
+        return plan(queries(b))[1]
 
     vector = jnp.array([0.3, -0.5])
     _, tangent = jax.jvp(iterative, (rhs,), (vector,))
@@ -100,7 +100,7 @@ def test_rectangular_diagonal_pullback(backend, storage, shape):
     point = array((1 + 0.5j) * np.arange(expected.size).reshape(expected.shape))
 
     def value(x):
-        return stx.compute(stx.diagonal(operator(x)), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.diagonal(operator(x)), limits=stx.Limits(form=0))
 
     if backend == "jax":
         (actual,) = jax.vjp(value, point)[1](array(bar))
@@ -124,7 +124,7 @@ def test_least_squares_complex_matrix_and_multiple_right_hand_sides(shape):
     rank = stx.full_column_rank if m > n else stx.full_row_rank
 
     def objective(t):
-        result = stx.compute(lstsq(stx.dense(a + t * da, rank), b + t * db)).value
+        result = stx.compute(lstsq(stx.dense(a + t * da, rank), b + t * db))
         return jnp.vdot(bar, result).real
 
     def reference(t):
@@ -142,7 +142,7 @@ def test_least_squares_uses_adjoint_iterations_for_a_linear_map():
     def objective(t):
         op = stx.linear(lambda v, m: m @ v, a.shape, a.dtype, inputs=(a + t * da,))
         query = lstsq(op, b, method=stx.LSMR(rtol=1e-12, max_iterations=30))
-        return jnp.dot(bar, stx.compute(query).value)
+        return jnp.dot(bar, stx.compute(query))
 
     def reference(t):
         return bar @ np.linalg.lstsq(a + t * da, b, rcond=None)[0]
@@ -158,7 +158,7 @@ def test_truncated_least_squares_differentiates_rotating_singular_subspaces():
     bar = rng.normal(size=(3, 2)) + 1j * rng.normal(size=(3, 2))
 
     def objective(t):
-        x = stx.compute(lstsq(stx.dense(a + t * da), b, rtol=0.3)).value
+        x = stx.compute(lstsq(stx.dense(a + t * da), b, rtol=0.3))
         return jnp.vdot(bar, x).real
 
     def reference(t):
@@ -171,7 +171,7 @@ def test_truncated_least_squares_differentiates_rotating_singular_subspaces():
 def test_least_squares_at_the_cutoff(rtol, constant):
     def objective(t):
         a = stx.diag(jnp.array([2.0, 1.0 + t]))
-        return jnp.sum(stx.compute(lstsq(a, jnp.ones(2), rtol=rtol)).value)
+        return jnp.sum(stx.compute(lstsq(a, jnp.ones(2), rtol=rtol)))
 
     gradient = jax.grad(objective)(0.0)
     if constant:
@@ -187,7 +187,7 @@ def test_eigenvalue_pullback_uses_the_complex_pairing():
 
     def objective(t):
         result = stx.compute(stx.eigvals(stx.diag(values + t * direction)))
-        return jnp.vdot(bar, result.value).real
+        return jnp.vdot(bar, result).real
 
     def reference(t):
         spectrum = np.linalg.eigvals(np.diag(values + t * direction))
@@ -204,7 +204,7 @@ def test_singular_value_pullback_tracks_phase_and_descending_order():
 
     def objective(t):
         result = stx.compute(svdvals(stx.diag(values + t * direction)))
-        return jnp.dot(weights, result.value)
+        return jnp.dot(weights, result)
 
     def reference(t):
         return np.dot(weights, np.linalg.svd(np.diag(values + t * direction), compute_uv=False))
@@ -218,7 +218,7 @@ def test_singular_value_pullback_tracks_phase_and_descending_order():
 )
 def test_direct_top_singular_value_pullback_ignores_unseeded_values(values, k):
     def largest(d):
-        return stx.compute(svdvals(stx.diag(d), k=k)).value[0]
+        return stx.compute(svdvals(stx.diag(d), k=k))[0]
 
     expected = np.zeros(len(values))
     expected[2] = 1
@@ -227,7 +227,7 @@ def test_direct_top_singular_value_pullback_ignores_unseeded_values(values, k):
 
 def test_direct_top_singular_value_at_a_tie_with_the_first_omitted_value():
     def largest(d):
-        return stx.compute(svdvals(stx.diag(d), k=1)).value[0]
+        return stx.compute(svdvals(stx.diag(d), k=1))[0]
 
     assert jnp.all(jnp.isnan(jax.grad(largest)(jnp.array([4.0, 1.0, 4.0]))))
 
@@ -239,7 +239,7 @@ def test_singular_value_pullback_of_a_kronecker_product():
     weights = np.array([0.5, -0.3, 2.0, 1.1])
 
     def objective(t):
-        values = stx.compute(svdvals(stx.kron(stx.dense(a + t * da), stx.dense(b)))).value
+        values = stx.compute(svdvals(stx.kron(stx.dense(a + t * da), stx.dense(b))))
         return jnp.dot(weights, values)
 
     def reference(t):
@@ -254,7 +254,7 @@ def test_structural_zero_singular_values_have_zero_cotangent():
 
     def objective(t):
         product = stx.kron(stx.dense(a * t), b)
-        return stx.compute(svdvals(product)).value[-1]
+        return stx.compute(svdvals(product))[-1]
 
     assert objective(1.0) == 0
     assert jax.grad(objective)(1.0) == 0
@@ -268,7 +268,7 @@ def test_matrix_function_pullback_at_a_repeated_eigenvalue():
 
     def objective(t):
         y = stx.compute(stx.apply(sqrt(stx.dense(a + t * da, stx.positive_definite)), v))
-        return jnp.vdot(bar, y.value).real
+        return jnp.vdot(bar, y).real
 
     np.testing.assert_allclose(jax.grad(objective)(0.0), bar @ da @ v / 4)
 
@@ -285,7 +285,7 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
     def objective(t):
         q = stx.orthonormal(rotation(t, jnp))
         a = stx.assume(q @ stx.diag(values) @ q.H, stx.normal)
-        return jnp.vdot(bar, stx.compute(stx.apply(exp(a), b)).value).real
+        return jnp.vdot(bar, stx.compute(stx.apply(exp(a), b))).real
 
     def reference(t):
         q = rotation(t, np)
@@ -298,7 +298,7 @@ def test_matrix_function_derivative_inherits_its_violated_domain():
     def objective(t):
         values = jnp.array([-1 + 0j, 2 + 0j]) + t * jnp.array([1 + 0j, -0.2 + 0j])
         a = log(stx.diag(values, stx.hermitian))
-        return jnp.real(jnp.sum(stx.compute(stx.apply(a, jnp.ones(2))).value))
+        return jnp.real(jnp.sum(stx.compute(stx.apply(a, jnp.ones(2)))))
 
     assert jnp.isnan(objective(0.0))
     assert jnp.isnan(jax.grad(objective)(0.0))
@@ -310,7 +310,7 @@ def test_an_invalid_root_does_not_contaminate_an_independent_gradient(bad_first)
         spectrum = jnp.array([-1 + 0j, 2 + 0j]) + t
         bad = stx.apply(log(stx.diag(spectrum, stx.hermitian)), jnp.ones(2))
         good = stx.apply(stx.diag(scale * jnp.array([2.0, -1.0])), jnp.ones(2))
-        answers = stx.compute((bad, good) if bad_first else (good, bad))
+        answers = stx.compute((bad, good) if bad_first else (good, bad), return_result=True)
         result, other = answers if bad_first else answers[::-1]
         return result.value.real.sum(), other.value.sum()
 
@@ -327,7 +327,7 @@ def test_derivative_of_individual_clustered_values_is_unresolved(query):
     def objective(t):
         values = jnp.array([2.0 + t, 2.0 - t, 4.0])
         result = stx.compute(query(stx.diag(values, stx.hermitian)))
-        return jnp.dot(result.value, jnp.array([1.0, -2.0, 0.5]))
+        return jnp.dot(result, jnp.array([1.0, -2.0, 0.5]))
 
     assert jnp.isnan(jax.grad(objective)(0.0))
 
@@ -349,7 +349,7 @@ def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
         return query(a, k=2, method=method(rtol=1e-9, max_iterations=5 * n), key=key)
 
     def objective(t):
-        return jnp.dot(weights, stx.compute(problem(t)).value)
+        return jnp.dot(weights, stx.compute(problem(t)))
 
     step = _difference(lambda t: objective(float(t)))
     np.testing.assert_allclose(jax.grad(objective)(0.0), step, rtol=1e-6)
@@ -375,7 +375,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
 
     def objective(t):
         sample, logdet = stx.compute(queries(t))
-        return weights @ sample.value + logdet.value
+        return weights @ sample + logdet
 
     def reference(t):
         a = matrix + t * direction
@@ -439,8 +439,8 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
         one = stx.sample(a, keys[0])
         if joint:
             first, _ = stx.compute((one, stx.sample(a, keys[1], count=2)), rules=rules)
-            return first.value
-        return stx.compute(one, rules=rules).value
+            return first
+        return stx.compute(one, rules=rules)
 
     z = jax.random.normal(keys[0], (3,), dtype=d.dtype)
     np.testing.assert_allclose(samples(d, False), jnp.sqrt(d) * z)
@@ -493,7 +493,7 @@ def test_forward_masks_only_the_failed_rhs_column():
     a = stx.dense(jnp.array([[2.0, 0.5], [0.1, 3.0]]))
 
     def apply(rhs):
-        return stx.compute(stx.apply(a, rhs), rules=rules).value
+        return stx.compute(stx.apply(a, rhs), rules=rules)
 
     rhs = jnp.array([[1.0, -1.0, 3.0], [1.0, 3.0, 2.0]])
     delta = jnp.array([[1.0, 2.0, 0.0], [0.0, -1.0, 3.0]])

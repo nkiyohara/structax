@@ -76,11 +76,13 @@ def test_preconditioned_toeplitz_converges_faster(backend):
     )
     for method, pre in cases:
         base = stx.compute(
-            stx.solve(a, b, method=method(rtol=1e-9, preconditioner=None)), limits=NO_FORM
+            stx.solve(a, b, method=method(rtol=1e-9, preconditioner=None)),
+            limits=NO_FORM,
+            return_result=True,
         )
         query = stx.solve(a, b, method=method(rtol=1e-9, preconditioner=pre))
         plan = stx.plan(query, limits=NO_FORM)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert base.ok and answer.ok
         assert int(answer.diagnostics.iterations) < int(base.diagnostics.iterations)
         np.testing.assert_allclose(answer.value, reference, rtol=1e-8, atol=1e-8)
@@ -105,7 +107,7 @@ def test_block_schur_solves_saddle_point_system(backend):
     )
     for pre in preconditioners:
         method = stx.GMRES(rtol=1e-10, max_iterations=4, preconditioner=pre)
-        answer = stx.compute(stx.solve(a, b, method=method), limits=NO_FORM)
+        answer = stx.compute(stx.solve(a, b, method=method), limits=NO_FORM, return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference, atol=1e-10)
     pre = pc.block_schur_preconditioner(stx.block(((a11, a12), (a12.H, a11))))
@@ -152,14 +154,14 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(backend):
         method = stx.CG(rtol=1e-10, max_iterations=25, preconditioner=pre)
         query = stx.solve(a, b, method=method)
         plan = stx.plan(query, limits=NO_FORM)
-        first = plan(query)
+        first = plan(query, return_result=True)
         repeated = plan(query)
-        assert first.ok and np.array_equal(first.value, repeated.value)
+        assert first.ok and np.array_equal(first.value, repeated)
         np.testing.assert_allclose(first.value, np.linalg.solve(matrix, b), atol=1e-8)
 
         method = stx.LOBPCG(rtol=1e-8, max_iterations=30, preconditioner=pre)
         query = stx.eigvals(a, k=2, which="largest", method=method, key=key(3))
-        answer = stx.compute(query, limits=NO_FORM)
+        answer = stx.compute(query, limits=NO_FORM, return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, [91, 31], atol=1e-7)
 
@@ -213,7 +215,7 @@ def test_adi_solves_weighted_poisson_on_both_backends(backend, storage, schedule
     assert all(
         step.op not in ("schur", "hessenberg", "sylvester_triangular") for step in plan.program.body
     )
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     rhs = np.asarray(rhs)
     value = np.asarray(answer.value)
@@ -230,7 +232,9 @@ def test_adi_reports_a_missed_tolerance_and_validates_schedules():
     matrix = _sylvester(a, b, 1, 1)
     method = pc.ADI(bounds=((0.5, 3.5), (0.3, 3.7)), max_iterations=1, rtol=1e-12)
     rhs = jnp.stack((jnp.zeros(12), jnp.arange(1.0, 13.0)), axis=1)
-    answer = stx.compute(stx.solve(matrix, rhs, method=method), rules=RULES, limits=NO_FORM)
+    answer = stx.compute(
+        stx.solve(matrix, rhs, method=method), rules=RULES, limits=NO_FORM, return_result=True
+    )
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
     assert np.isnan(answer.value[:, 1]).all()
     assert np.all(answer.value[:, 0] == 0)
@@ -266,7 +270,7 @@ def test_adi_jit_grad_and_jvp_use_the_equation():
         method = pc.ADI(shifts=(p, -1.5 - 0.5j), rtol=1e-12)
         return stx.compute(
             stx.solve(_sylvester(a, b, 1, 1), rhs, method=method), rules=RULES, limits=NO_FORM
-        ).value
+        )
 
     def expected(left, right, rhs, p):
         a = jnp.diag(left) + jnp.diag(off, k=1)
@@ -302,7 +306,7 @@ def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(back
     )
     for method in cases:
         query = stx.solve(_sylvester(a, b, 1, 1), rhs, method=method)
-        answer = stx.compute(query, rules=RULES, limits=NO_FORM)
+        answer = stx.compute(query, rules=RULES, limits=NO_FORM, return_result=True)
         assert answer.ok
         assert np.asarray(answer.value).dtype == np.float64
         np.testing.assert_allclose(
@@ -340,7 +344,7 @@ def test_graph_probing_exact_and_inverse_estimate(backend):
         assert method.describe().startswith("stx.GraphProbing(")
         assert method.describe() in plan.explain()
         assert sum(rule.name == "diagonal_graph" for rule in plan.rules_used) == 1
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok
         np.testing.assert_array_equal(answer.value, expected)
 
@@ -352,7 +356,7 @@ def test_graph_probing_exact_and_inverse_estimate(backend):
     query = stx.diagonal(stx.inv(a), method=method)
     plan = stx.plan(query, rules=RULES, limits=NO_FORM)
     assert "Approximate the inverse diagonal" in plan.explain()
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected, atol=1e-12)
     assert not np.allclose(answer.value, np.diag(exact_inverse), atol=1e-4)
@@ -370,9 +374,7 @@ def test_graph_probing_differentiates_the_colored_estimate():
 
     def observed(x):
         a = stx.banded((x, -jnp.ones(n - 1), -jnp.ones(n - 1)), (0, -1, 1), stx.positive_definite)
-        return stx.compute(
-            stx.diagonal(stx.inv(a), method=method), rules=RULES, limits=NO_FORM
-        ).value
+        return stx.compute(stx.diagonal(stx.inv(a), method=method), rules=RULES, limits=NO_FORM)
 
     def expected(x):
         matrix = jnp.diag(x) - jnp.eye(n, k=1) - jnp.eye(n, k=-1)
@@ -413,7 +415,7 @@ def test_probe_sparse_recovers_hessian_in_three_products(backend):
     np.testing.assert_array_equal(probing.probe_sparse(hessian, rows, cols), matrix[rows, cols])
 
     query = stx.diagonal(hessian, method=stx.GraphProbing(rows, cols, distance=1))
-    answer = stx.compute(query, rules=RULES, limits=NO_FORM)
+    answer = stx.compute(query, rules=RULES, limits=NO_FORM, return_result=True)
     assert answer.ok
     np.testing.assert_array_equal(answer.value, np.diag(matrix))
 
@@ -447,7 +449,7 @@ def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond):
     with jax.enable_x64(), use_backend("jax"):
         op = stx.low_rank(jnp.asarray(u)) + 0.5 * stx.identity(12)
         q = stx.solve(op, jnp.asarray(b), method=stx.GMRES(preconditioner=precond, rtol=1e-10))
-        res = stx.compute(q, limits=stx.Limits(form=48))
+        res = stx.compute(q, limits=stx.Limits(form=48), return_result=True)
     assert res.ok
     np.testing.assert_allclose(res.value, np.linalg.solve(mat, b), rtol=1e-9, atol=1e-9)
 
@@ -470,7 +472,9 @@ def test_block_schur_preconditioner_solves_original_system():
     matrix = np.block(
         [[np.diag(diagonal), np.diag(coupling)], [np.diag(coupling), np.zeros((2, 2))]]
     )
-    answer = stx.compute(stx.solve(operator, rhs, method=method), limits=stx.Limits(form=0))
+    answer = stx.compute(
+        stx.solve(operator, rhs, method=method), limits=stx.Limits(form=0), return_result=True
+    )
     np.testing.assert_allclose(answer.unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
 
 

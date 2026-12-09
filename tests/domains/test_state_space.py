@@ -523,6 +523,7 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
         assert len(seen) == 1
         queries, options = seen[0]
         assert len(queries) == 4
+        assert options.pop("return_result")
         explanation = str(stx.explain(queries, **options))
         assert options["rules"] is global_rules
         assert "inverse_blocks_from_root" in explanation
@@ -604,7 +605,8 @@ def test_checked_discretization_propagates_status(monkeypatch):
     with stx.use_backend("numpy"):
         unit = np.eye(1)
 
-        def checked_step(drift, diffusion, intervals):
+        def checked_step(drift, diffusion, intervals, *, return_result=False):
+            assert return_result
             pair = np.broadcast_to(unit, (len(intervals), 1, 1))
             return stx.Result((pair, pair), stx.Status.UNRESOLVED, stx.Diagnostics())
 

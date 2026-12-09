@@ -43,8 +43,8 @@ dense = jnp.kron(a, b) + jnp.kron(c, d)
 def test_an_operator_times_an_array_is_a_lazy_query():
     q = K @ y
     assert isinstance(q, stx.Query)
-    np.testing.assert_allclose(stx.compute(q).value, dense @ y)
-    np.testing.assert_allclose(stx.compute(stx.inv(K) @ y).value, jnp.linalg.solve(dense, y))
+    np.testing.assert_allclose(stx.compute(q), dense @ y)
+    np.testing.assert_allclose(stx.compute(stx.inv(K) @ y), jnp.linalg.solve(dense, y))
 
 
 def test_matvec_stays_the_explicit_unchecked_action():
@@ -109,7 +109,7 @@ def test_lazy_product_and_solve_compose_with_jit_and_vmap():
 
     def both(entries, b):
         operator = stx.diag(entries)
-        return stx.compute((operator @ b, stx.inv(operator) @ b))
+        return stx.compute((operator @ b, stx.inv(operator) @ b), return_result=True)
 
     product, solve = jax.jit(jax.vmap(both))(diagonal, rhs)
     assert isinstance(product, stx.Result) and product.ok and solve.ok
@@ -139,7 +139,7 @@ def test_reflected_and_unary_arithmetic_point_to_the_computed_value():
         lambda: -query,
         lambda: 2**query,
     ):
-        with pytest.raises(TypeError, match=r"stx\.compute\(query\)\.value"):
+        with pytest.raises(TypeError, match=r"stx\.compute\(query\) for arithmetic"):
             operation()
 
 
@@ -263,7 +263,7 @@ def test_unwrap_reports_status_diagnostics_and_remedy(failure, remedy):
 
 def test_unwrap_checks_results_under_jax_transformations():
     def answer(vector):
-        return stx.compute(stx.diag(jnp.array([2.0, 3.0])) @ vector).unwrap()
+        return stx.compute(stx.diag(jnp.array([2.0, 3.0])) @ vector, return_result=True).unwrap()
 
     vector = jnp.ones(2)
     np.testing.assert_array_equal(answer(vector), [2.0, 3.0])
@@ -303,8 +303,8 @@ def test_unwrap_after_a_mapped_conditional_checks_only_selected_branches():
     def choose(enabled, indices):
         return jax.lax.cond(
             enabled,
-            lambda i: stx.compute(stx.matrix(stx.select(i, 2)), limits=limits),
-            lambda _: stx.compute(stx.matrix(stx.identity(2)), limits=limits),
+            lambda i: stx.compute(stx.matrix(stx.select(i, 2)), limits=limits, return_result=True),
+            lambda _: stx.compute(stx.matrix(stx.identity(2)), limits=limits, return_result=True),
             indices,
         )
 
@@ -322,7 +322,7 @@ def test_unwrap_after_a_mapped_conditional_checks_only_selected_branches():
 def test_unwrap_checks_an_exact_integer_result_under_jit():
     @jax.jit
     def pick(indices):
-        return stx.compute(stx.select(indices, 2) @ jnp.array([5, 7])).unwrap()
+        return stx.compute(stx.select(indices, 2) @ jnp.array([5, 7]), return_result=True).unwrap()
 
     np.testing.assert_array_equal(pick(jnp.array([1, 0])), [7, 5])
     with pytest.raises(RuntimeError, match="VIOLATED"):

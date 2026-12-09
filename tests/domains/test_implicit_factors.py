@@ -49,6 +49,7 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             jacobian=jacobian,
             limits=stx.Limits(form=4),
             atol=1e-12,
+            return_result=True,
         )
 
     if backend == "jax":
@@ -136,7 +137,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
             atol=1e-6,
             derivative_method=derivative_method,
             derivative_rtol=1e-12,
-        ).value
+        )
 
     if backend == "jax":
         value, pullback = jax.vjp(solve, p)
@@ -180,6 +181,7 @@ def test_derivative_failure_preserves_primal_status(backend):
             unused,
             derivative_method=stx.GMRES(max_iterations=1, restart=1, preconditioner=None),
             derivative_rtol=1e-14,
+            return_result=True,
         )
 
     if backend == "jax":
@@ -236,7 +238,7 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
             derivative_method="direct",
             limits=stx.Limits(form=4),
             atol=1e-12,
-        ).value
+        )
 
     with stx.use_backend(backend):
         if backend == "jax":

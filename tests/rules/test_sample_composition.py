@@ -37,7 +37,7 @@ def covariance_close(z, expected):
 
 
 def compute(query, form=0):
-    answer = stx.compute(query, limits=stx.Limits(form=form))
+    answer = stx.compute(query, limits=stx.Limits(form=form), return_result=True)
     assert answer.ok
     return answer.value
 
@@ -76,7 +76,7 @@ def test_a_mixed_precision_root_returns_the_same_key_draw_in_the_query_dtype(
         else np.kron(integers, singles)
     )
     expected = np.sqrt(entries).astype(np.float32)[:, None] * np.asarray(normal)
-    answer = stx.compute(stx.sample(K, key, count=3), limits=stx.Limits(form=0))
+    answer = stx.compute(stx.sample(K, key, count=3), limits=stx.Limits(form=0), return_result=True)
     assert answer.ok and np.asarray(answer.value).dtype == np.float32
     np.testing.assert_allclose(answer.value, expected, rtol=1e-6)
 
@@ -115,9 +115,9 @@ def test_joint_samples_preserve_the_solve_and_factor_each_matrix_once():
             if i.op in ("cholesky", "eigh", "lu", "svd")
         ]
         assert sorted(factored) == factors
-        solution, draw = joint((solve, sample))
+        solution, draw = joint((solve, sample), return_result=True)
         assert solution.ok and draw.ok
-        np.testing.assert_array_equal(solution.value, alone(solve).value)
+        np.testing.assert_array_equal(solution.value, alone(solve))
 
 
 def test_both_sample_derivatives_include_each_copy_of_a_shared_block():
@@ -129,7 +129,7 @@ def test_both_sample_derivatives_include_each_copy_of_a_shared_block():
     def draw(matrix):
         block = stx.dense(matrix, stx.positive_definite)
         query = stx.sample(stx.block_diag(block, block), key, count=2)
-        return stx.compute(query, limits=stx.Limits(form=0)).value
+        return stx.compute(query, limits=stx.Limits(form=0))
 
     step = 1e-5
     difference = (draw(matrix + step * direction) - draw(matrix - step * direction)) / (2 * step)
@@ -191,7 +191,7 @@ def test_real_terms_use_one_draw_per_split_key_in_term_order():
     diagonal = jnp.sqrt(entries)[:, None] * jax.random.normal(first, (3, 4), dtype=jnp.float64)
     low_rank = factor @ jax.random.normal(second, (1, 4), dtype=jnp.float32)
     expected = np.sqrt(2.0) * diagonal.astype(jnp.float32) + 0.5 * low_rank
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok and answer.value.dtype == jnp.float32
     np.testing.assert_allclose(answer.value, expected, rtol=2e-6)
 
@@ -207,7 +207,7 @@ def test_derivatives_through_two_subsamples_of_the_same_diagonal_values():
         middle = stx.diag(d, stx.positive_definite)
         diagonal = stx.diag(jnp.tile(d, 2), stx.positive_definite)
         covariance = diagonal + 0.25 * (basis @ middle @ basis.H)
-        return stx.compute(stx.sample(covariance, key, count=3), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.sample(covariance, key, count=3), limits=stx.Limits(form=0))
 
     step = 1e-5
     difference = (draw(d + step * direction) - draw(d - step * direction)) / (2 * step)
@@ -253,7 +253,7 @@ def test_derivative_in_the_low_rank_factor(mode):
 
     def draw(u):
         K = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-        return stx.compute(stx.sample(K, key), limits=stx.Limits(form=0)).value
+        return stx.compute(stx.sample(K, key), limits=stx.Limits(form=0))
 
     step = 1e-6
     difference = (draw(u + step * v) - draw(u - step * v)) / (2 * step)
@@ -267,7 +267,9 @@ def test_derivative_in_the_low_rank_factor(mode):
 
 def test_a_false_promise_on_a_term_is_reported():
     K = stx.diag(-d, stx.positive_definite) + stx.low_rank(u)
-    answer = stx.compute(stx.sample(K, jax.random.key(11)), limits=stx.Limits(form=0))
+    answer = stx.compute(
+        stx.sample(K, jax.random.key(11)), limits=stx.Limits(form=0), return_result=True
+    )
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value).all()
 
@@ -281,7 +283,7 @@ def test_a_bad_block_or_congruence_middle_invalidates_all_draws(kind):
         x = stx.dense(jnp.array([[1.0, 0.0], [2.0, 0.0], [-1.0, 0.0]]))
         K = x @ middle @ x.H
     query = stx.sample(K, jax.random.key(14), count=4)
-    answer = stx.compute(query, limits=stx.Limits(form=0))
+    answer = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
     assert answer.status == stx.Status.VIOLATED and answer.value.shape == (3, 4)
     assert np.isnan(answer.value).all()
 
@@ -302,7 +304,7 @@ def test_an_infinite_diagonal_entry_violates_the_covariance_promise(sample_backe
     query = stx.sample(covariance, key)
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert ("K.terms[0]" if updated else "K", stx.positive_definite) in plan.verified
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(np.asarray(result.value)).all()
 
@@ -361,8 +363,10 @@ def test_torch_diagonal_plus_low_rank():
         torch.tensor(np.asarray(u))
     )
     key = torch.tensor(12)
-    first = stx.compute(stx.sample(K, key, count=draws), limits=stx.Limits(form=0))
+    first = stx.compute(
+        stx.sample(K, key, count=draws), limits=stx.Limits(form=0), return_result=True
+    )
     assert first.ok
     second = stx.compute(stx.sample(K, key, count=draws), limits=stx.Limits(form=0))
-    assert torch.equal(first.value, second.value)
+    assert torch.equal(first.value, second)
     covariance_close(first.value.numpy(), np.diag(d) + u @ u.T)

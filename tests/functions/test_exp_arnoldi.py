@@ -31,7 +31,7 @@ def _host(value):
 
 
 def _compute(query):
-    return stx.compute(query, limits=LIMITS)
+    return stx.compute(query, limits=LIMITS, return_result=True)
 
 
 def _low_rank_data():
@@ -52,7 +52,7 @@ def test_nilpotent_low_rank(backend):
         q = stx.apply(stx.exp(stx.low_rank(array(u), array(v))), array(b))
         plan = stx.plan(q, limits=LIMITS)
         assert "exponential_low_rank" in {r.name for r in plan.rules_used}
-        result = plan(q)
+        result = plan(q, return_result=True)
         assert np.all(_host(result.status) == stx.Status.OK)
         np.testing.assert_allclose(_host(result.value), expected, atol=9e-16, rtol=0)
         assert all(out.shape != (7, 7) for ins in plan.program.body for out in ins.outputs)
@@ -310,7 +310,7 @@ def test_dense_off_block_frechet_and_rectangular_summands():
         q = stx.apply(stx.exp(op), np.ones(3))
         p = stx.plan(q, limits=stx.Limits(form=9))
         assert "exponential_blocks" not in {r.name for r in p.rules_used}
-        np.testing.assert_allclose(p(q).value, la.expm(la.block_diag(left, right)) @ np.ones(3))
+        np.testing.assert_allclose(p(q), la.expm(la.block_diag(left, right)) @ np.ones(3))
 
 
 def test_matrix_free_projection_and_core_memory():
@@ -348,7 +348,9 @@ def test_shifted_hermitian_exponential_backward_error(backend, shift):
             stx.kron(a, stx.diag(array(np.array([0.4, 0.6])))), shape=(2, 2), axes=1
         )
         b = array(np.array([1.0, 2.0]))
-        result = stx.compute(stx.solve(stx.exp(traced), b), limits=stx.Limits(form=16))
+        result = stx.compute(
+            stx.solve(stx.exp(traced), b), limits=stx.Limits(form=16), return_result=True
+        )
         x = np.asarray(result.unwrap())
         small = np.array([[np.cosh(0.2), np.sinh(0.2)], [np.sinh(0.2), np.cosh(0.2)]])
         np.testing.assert_allclose(np.exp(shift) * small @ x, b, rtol=1e-14)

@@ -180,7 +180,7 @@ class _Action(eqx.Module):
 
     def __call__(self, vector):
         operator = join(self.structure, self.arrays)
-        return compute(operator @ vector, limits=self.limits).value
+        return compute(operator @ vector, limits=self.limits)
 
 
 class _PlannedOperator(lx.FunctionLinearOperator):
@@ -194,7 +194,7 @@ class _PlannedOperator(lx.FunctionLinearOperator):
         return to_lineax(self.operator().T, limits=self.fn.limits)
 
     def as_matrix(self):
-        result = compute(matrix(self.operator()), limits=self.fn.limits)
+        result = compute(matrix(self.operator()), limits=self.fn.limits, return_result=True)
         return jnp.where(result.ok, result.value.astype(self.in_structure().dtype), jnp.nan)
 
 

@@ -39,7 +39,7 @@ def test_the_diagonal_of_a_product_of_grams(count):
     product, expected = chain(count)
     query = stx.diagonal(product)
     plan = stx.plan(query, limits=stx.Limits(form=0))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_array_equal(answer.value, expected)
 
@@ -47,7 +47,9 @@ def test_the_diagonal_of_a_product_of_grams(count):
 def test_a_damped_product_of_two_grams_is_solved_without_forming():
     product, expected = chain(2)
     b = jnp.arange(1.0, n + 1)
-    x = stx.compute(stx.solve(stx.identity(n) + product, b), limits=stx.Limits(form=0))
+    x = stx.compute(
+        stx.solve(stx.identity(n) + product, b), limits=stx.Limits(form=0), return_result=True
+    )
     assert x.ok
     np.testing.assert_allclose(x.value, b / (1 + expected))
 
@@ -75,7 +77,7 @@ def test_one_producer_serves_every_consumer():
     assert scatters(stx.plan(queries, limits=limits, check=False)) == 2
     plan = stx.plan(queries, limits=limits)
     assert scatters(plan) == 4
-    diagonal, x = plan(queries)
+    diagonal, x = plan(queries, return_result=True)
     assert diagonal.ok and x.ok and x.diagnostics.backward_error < 1e-14
     np.testing.assert_array_equal(diagonal.value, expected)
     np.testing.assert_allclose(x.value, b / (1 + expected))
@@ -99,7 +101,7 @@ def test_orientation_and_complex_entries_survive_the_shared_form(orientation):
         product = product.T
     b = jnp.asarray([1 - 1j, 2, -1], dtype=weights.dtype)
     queries = stx.diagonal(product), stx.solve(stx.identity(n) + product, b)
-    diagonal, solve = stx.compute(queries, limits=stx.Limits(form=0))
+    diagonal, solve = stx.compute(queries, limits=stx.Limits(form=0), return_result=True)
     assert diagonal.ok and solve.ok
     assert diagonal.value.dtype == solve.value.dtype == weights.dtype
     np.testing.assert_allclose(diagonal.value, expected, rtol=1e-6)
@@ -117,10 +119,10 @@ def test_a_bad_index_in_one_factor_is_violated(check):
     valid = queries(first, second)
     plan = stx.plan(valid, limits=stx.Limits(form=0), check=check)
     for broken in (queries(first.at[0].set(-1), second), queries(first, second.at[0].set(n))):
-        for answer in plan(broken):
+        for answer in plan(broken, return_result=True):
             assert answer.status == stx.Status.VIOLATED
             assert np.isnan(answer.value).all()
-    assert all(answer.ok for answer in plan(valid))
+    assert all(answer.ok for answer in plan(valid, return_result=True))
 
 
 def test_dense_forms_are_unchanged():
@@ -135,7 +137,7 @@ def test_dense_forms_are_unchanged():
     entrywise = stx.hadamard(K, K)  # solved only by forming it
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(entrywise, b), limits=stx.Limits(form=24))
-    assert stx.compute(stx.solve(entrywise, b), limits=stx.Limits(form=25)).ok
+    assert stx.compute(stx.solve(entrywise, b), limits=stx.Limits(form=25), return_result=True).ok
 
 
 @pytest.mark.slow
@@ -148,4 +150,4 @@ def test_a_product_of_twelve_grams_plans_quickly():
     start = perf_counter()
     plan = stx.plan(query, limits=stx.Limits(form=0))
     assert perf_counter() - start < 0.5
-    np.testing.assert_array_equal(plan(query).value, expected)
+    np.testing.assert_array_equal(plan(query), expected)

@@ -49,7 +49,7 @@ def close(x, y):
 
 
 def value(query):
-    answer = stx.compute(query, limits=LIMITS)
+    answer = stx.compute(query, limits=LIMITS, return_result=True)
     if not isinstance(answer.status, jax.core.Tracer):
         assert np.all(host(answer.status) == stx.Status.OK)
     return answer.value
@@ -223,7 +223,7 @@ def test_structured_runtime_failures(arrays, bad):
         diagonal_low_rank(*map(arrays, (w, left, right))),
         chunk_size=4,
     )
-    answer = stx.compute(stx.solve(op, arrays(x)), limits=LIMITS)
+    answer = stx.compute(stx.solve(op, arrays(x)), limits=LIMITS, return_result=True)
     assert np.all(host(answer.status) != stx.Status.OK)
     assert np.isnan(host(answer.value)).all()
 
@@ -298,7 +298,11 @@ def test_subsequence_order_is_checked(arrays, indices):
     u = arrays(np.full((6, 1), 0.1))
     op = semiseparable(arrays(np.ones(6)), u, u, arrays(np.full((5, 1), 0.8)))
     selection = stx.select(arrays(np.array(indices)), 6, distinct=True)
-    result = stx.compute(stx.apply(selection @ op @ selection.H, arrays(np.ones(3))), limits=LIMITS)
+    result = stx.compute(
+        stx.apply(selection @ op @ selection.H, arrays(np.ones(3))),
+        limits=LIMITS,
+        return_result=True,
+    )
     assert np.all(host(result.status) == stx.Status.VIOLATED)
     assert np.isnan(host(result.value)).all()
 

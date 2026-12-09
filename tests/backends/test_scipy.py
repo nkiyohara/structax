@@ -46,7 +46,7 @@ def test_formats_keep_shape_dtype_and_action(monkeypatch, dtype, format_name):
         assert operator.dtype == matrix.dtype
         assert isinstance(operator.values, jax.Array)
         rhs = jnp.array([2, -1], dtype=dtype)
-        answer = stx.compute(operator.H @ rhs, limits=stx.Limits(form=0))
+        answer = stx.compute(operator.H @ rhs, limits=stx.Limits(form=0), return_result=True)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference.conj().T @ rhs)
 
@@ -58,7 +58,7 @@ def test_duplicate_coordinates_and_promises():
         assert operator.properties == {stx.symmetric, stx.positive_definite}
         assert operator.values.size == matrix.nnz == 3
         assert not matrix.has_canonical_format
-        answer = stx.compute(stx.diagonal(operator), limits=stx.Limits(form=0))
+        answer = stx.compute(stx.diagonal(operator), limits=stx.Limits(form=0), return_result=True)
         assert answer.ok
         np.testing.assert_array_equal(answer.value, [4.0, 5.0])
 
@@ -69,7 +69,9 @@ def test_empty_coordinates(shape):
     assert operator.shape == shape
     assert operator.values.size == 0
     answer = stx.compute(
-        operator @ jnp.ones(shape[1], dtype=jnp.float32), limits=stx.Limits(form=0)
+        operator @ jnp.ones(shape[1], dtype=jnp.float32),
+        limits=stx.Limits(form=0),
+        return_result=True,
     )
     assert answer.ok
     np.testing.assert_array_equal(answer.value, np.zeros(shape[0]))
@@ -80,7 +82,7 @@ def test_explicit_converter_selects_torch_and_preserves_precision():
     matrix = sp.csc_matrix([[1 + 2j, 0], [0, 3 - 1j]])
     with jax.enable_x64(False):
         operator = from_scipy(matrix, asarray=torch.as_tensor)
-        answer = stx.compute(operator @ torch.ones(2, dtype=torch.complex128))
+        answer = stx.compute(operator @ torch.ones(2, dtype=torch.complex128), return_result=True)
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([1 + 2j, 3 - 1j], dtype=torch.complex128))
 
@@ -124,7 +126,7 @@ def test_export_round_trip_without_dense_conversion(
     np.testing.assert_array_equal(exported.toarray(), expected)
     round_trip = from_scipy(exported, static_pattern=static_pattern)
     vector = jnp.arange(1.0, expected.shape[1] + 1, dtype=jnp.float32)
-    answer = stx.compute(round_trip @ vector, limits=stx.Limits(form=0))
+    answer = stx.compute(round_trip @ vector, limits=stx.Limits(form=0), return_result=True)
     np.testing.assert_array_equal(answer.unwrap(), expected @ vector)
 
 
@@ -182,12 +184,11 @@ def test_numpy_import_and_actions_without_jax():
         )
         for static in (False, True):
             a = from_scipy(sparse.eye_array(3), asarray=np.asarray, static_pattern=static)
-            np.testing.assert_equal(stx.compute(a @ np.ones(3)).unwrap(), np.ones(3))
+            result = stx.compute(a @ np.ones(3), return_result=True)
+            np.testing.assert_equal(result.unwrap(), np.ones(3))
         a = from_scipy_linear_operator(aslinearoperator(np.eye(3)))
-        np.testing.assert_equal(
-            stx.compute(a @ np.ones((3, 2)), limits=stx.Limits(form=0)).unwrap(),
-            np.ones((3, 2)),
-        )
+        result = stx.compute(a @ np.ones((3, 2)), limits=stx.Limits(form=0), return_result=True)
+        np.testing.assert_equal(result.unwrap(), np.ones((3, 2)))
         np.testing.assert_equal(to_scipy_linear_operator(a) @ np.ones(3), np.ones(3))
         assert not any(n.split(".")[0] in {"jax", "jaxlib"} for n in sys.modules)
     """)
@@ -261,7 +262,8 @@ def test_import_native_actions_and_roundtrip(complex_entries, orientation):
             shape = (a.shape[1],) if columns is None else (a.shape[1], columns)
             x = np.arange(np.prod(shape), dtype=float).reshape(shape)
             np.testing.assert_allclose(
-                stx.compute(a @ x, limits=stx.Limits(form=0)).unwrap(), expected @ x
+                stx.compute(a @ x, limits=stx.Limits(form=0), return_result=True).unwrap(),
+                expected @ x,
             )
     assert calls == Counter(matvec=1, matmat=1, rmatvec=1, rmatmat=1)
     exported = interop.to_scipy_linear_operator(wrapped, limits=stx.Limits(form=0))
@@ -288,8 +290,8 @@ def test_import_properties_conversion_and_scipy_fallbacks():
     )
     assert a.properties == {stx.hermitian, stx.positive_definite}
     x = np.ones((2, 3))
-    np.testing.assert_equal(stx.compute(a @ x).unwrap(), matrix @ x)
-    np.testing.assert_equal(stx.compute(a.H @ x).unwrap(), matrix @ x)
+    np.testing.assert_equal(stx.compute(a @ x, return_result=True).unwrap(), matrix @ x)
+    np.testing.assert_equal(stx.compute(a.H @ x, return_result=True).unwrap(), matrix @ x)
     assert conversions == [(2, 3), (2, 3)]
     no_adjoint = interop.from_scipy_linear_operator(spla.LinearOperator((2, 2), matvec=lambda x: x))
     with pytest.raises(NotImplementedError):

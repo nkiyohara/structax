@@ -23,7 +23,7 @@ def test_calibrate_target_returns_usable_rates(backend, dtype):
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
         plan = stx.plan(query, limits=stx.Limits(target=profile))
-        np.testing.assert_allclose(plan(query).unwrap(), [0.5, 1 / 3])
+        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), [0.5, 1 / 3])
 
 
 def test_calibration_uses_active_backend_and_explicit_name():

@@ -42,7 +42,7 @@ def test_one_cholesky_serves_the_solve_and_the_sample():
 
 def test_the_sample_is_the_adjoint_solve_with_the_cholesky_factor():
     """x = L⁻ᴴ z for z standard normal from the same key, where P = L Lᴴ."""
-    x, sample = stx.compute(queries(p))
+    x, sample = stx.compute(queries(p), return_result=True)
     assert x.ok and sample.ok
     lower = jnp.linalg.cholesky(p)
     z = jax.random.normal(key, (n,), p.dtype)
@@ -61,11 +61,11 @@ def test_explain_distinguishes_the_inverse_root_from_its_triangular_coefficient(
 
 
 def test_the_same_key_gives_the_same_draw_and_the_covariance_is_the_inverse():
-    _, first = stx.compute(queries(p))
-    _, second = stx.compute(queries(p))
+    _, first = stx.compute(queries(p), return_result=True)
+    _, second = stx.compute(queries(p), return_result=True)
     np.testing.assert_array_equal(first.value, second.value)
     P = stx.dense(p, stx.positive_definite)
-    draws = stx.compute(stx.sample(stx.inv(P), jax.random.key(4), count=40000)).value
+    draws = stx.compute(stx.sample(stx.inv(P), jax.random.key(4), count=40000))
     np.testing.assert_allclose(
         np.cov(draws), np.linalg.inv(p), atol=0.05 * np.abs(np.linalg.inv(p)).max()
     )
@@ -75,7 +75,7 @@ def test_derivatives_in_both_modes():
     """The sample differentiates its root, as every sample does; both modes agree."""
 
     def draw(p):
-        return stx.compute(stx.sample(stx.inv(stx.dense(p, stx.positive_definite)), key)).value
+        return stx.compute(stx.sample(stx.inv(stx.dense(p, stx.positive_definite)), key))
 
     def reference(p):
         lower = jnp.linalg.cholesky(p)
@@ -107,7 +107,7 @@ def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matri
 
 def test_a_matrix_that_is_not_positive_definite_is_violated():
     q = p.at[0, 0].set(-1.0)
-    _, sample = stx.compute(queries(q))
+    _, sample = stx.compute(queries(q), return_result=True)
     assert int(sample.status) == int(stx.Status.VIOLATED)
     assert np.isnan(sample.value).all()
 
@@ -116,7 +116,7 @@ def check_structured_inverse_sample(precision, matrix):
     rhs = jnp.arange(1.0, matrix.shape[0] + 1)
     queries = stx.solve(precision, rhs), stx.sample(stx.inv(precision), key, count=3)
     plan = stx.plan(queries, limits=stx.Limits(form=0))
-    solution, sample = plan(queries)
+    solution, sample = plan(queries, return_result=True)
     assert solution.ok and sample.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(matrix, rhs), rtol=1e-12, atol=1e-12)
     z = jax.random.normal(key, (matrix.shape[0], 3), matrix.dtype)

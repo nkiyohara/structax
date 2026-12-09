@@ -58,7 +58,7 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
     plan = stx.plan(queries, limits=LIMITS)
     explained = plan.explain()
     assert "separate_axes" in explained or "factor_transform_algebra" in explained
-    results = plan(queries)
+    results = plan(queries, return_result=True)
     assert all(result.ok for result in results)
     expected = (
         jnp.linalg.solve(matrix, rhs),
@@ -70,9 +70,9 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
         close(result.value, value)
     close(jnp.sort(results[-1].value), jnp.linalg.eigvalsh(matrix))
     sample = stx.sample(stx.assume(a, stx.positive_definite), jax.random.key(5), count=3)
-    result = stx.compute(sample, limits=LIMITS)
+    result = stx.compute(sample, limits=LIMITS, return_result=True)
     assert result.ok and result.value.shape == (a.shape[0], 3)
-    close(result.value, stx.compute(sample, limits=LIMITS).value)
+    close(result.value, stx.compute(sample, limits=LIMITS))
 
 
 def test_joint_weighted_identities_and_repeated_pencil():
@@ -101,7 +101,7 @@ def test_joint_weighted_identities_and_repeated_pencil():
         # Only the root trace uses the joint family; its factors use ordinary trace rules.
         rules = stx.rules.default_rules.extend(joint_trace)
         plan = stx.plan(query, rules=rules, limits=LIMITS)
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert result.ok
         close(result.value, np.prod([np.trace(p.matvec(jnp.eye(2))) for p in family]))
         assert "separate_repeated" in plan.explain() or "separate_with_identity" in plan.explain()
@@ -121,7 +121,7 @@ def test_separable_differentials(kind):
         ] * stx.identity(12)
 
     def actual(theta):
-        return stx.compute(stx.logdet(operator(theta)), limits=LIMITS).value
+        return stx.compute(stx.logdet(operator(theta)), limits=LIMITS)
 
     def expected(theta):
         return jnp.linalg.slogdet(operator(theta).matvec(jnp.eye(12)))[1]
@@ -149,9 +149,7 @@ def test_builders_validate_structure():
         stx.tridiagonal_toeplitz(3, 2.0, 1j)
     assert isinstance(stx.tridiagonal_toeplitz(1), Operator)
     close(stx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0])
-    close(
-        stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS).value, [0.5]
-    )
+    close(stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS), [0.5])
 
 
 @pytest.mark.parametrize("backend", ("numpy", "torch"))
@@ -172,7 +170,9 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
         a = stx.kron_sum(
             stx.tridiagonal_toeplitz(3, *coefficients), stx.tridiagonal_toeplitz(2, 2.0, -0.1)
         ) + 0.4 * stx.identity(6)
-        solution, result = stx.compute((stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS)
+        solution, result = stx.compute(
+            (stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS, return_result=True
+        )
         matrix = a.matvec(eye)
     assert solution.ok and result.ok
     if backend == "torch":
@@ -200,7 +200,7 @@ def test_distinct_stencils_share_one_family(kind):
     plan = stx.plan(query, limits=LIMITS)
     explained = plan.explain()
     assert "separate_axes" in explained or "factor_transform_algebra" in explained
-    close(plan(query).value, jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)))
+    close(plan(query), jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)))
 
 
 @pytest.mark.slow
@@ -216,12 +216,12 @@ def test_separable_sample_covariance_and_derivative(kind):
     a = operator(jnp.array(2.0))
     queries = (stx.solve(a, jnp.ones(6)), stx.sample(a, key, count=16000))
     plan = stx.plan(queries, limits=LIMITS)
-    solve, draw = plan(queries)
+    solve, draw = plan(queries, return_result=True)
     assert solve.ok and draw.ok
     np.testing.assert_allclose(np.cov(draw.value), a.matvec(jnp.eye(6)), rtol=0.04, atol=0.12)
 
     def sample(theta):
-        return stx.compute(stx.sample(operator(theta), key), limits=LIMITS).value
+        return stx.compute(stx.sample(operator(theta), key), limits=LIMITS)
 
     theta = jnp.array(2.0)
     direction = jnp.array(0.2)
@@ -250,7 +250,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     ):
         plan = stx.plan(query, limits=stx.Limits(form=4))
         assert rule in plan.explain()
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok
         close(answer.value, expected)
     a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
@@ -259,7 +259,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     query = stx.solve(operator, rhs, method=stx.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10))
     plan = stx.plan(query, limits=LIMITS)
     assert "solve_adi" in plan.explain()
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert answer.ok
     close(operator.matvec(answer.value), rhs)
 

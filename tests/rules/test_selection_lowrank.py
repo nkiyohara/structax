@@ -40,7 +40,7 @@ def arr(x):
 
 def answer(query, expected, *, form=0, rtol=2e-11, atol=2e-11):
     plan = stx.plan(query, limits=stx.Limits(form=form))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok, (result, plan.explain())
     np.testing.assert_allclose(arr(result.value), expected, rtol=rtol, atol=atol)
     return plan
@@ -54,7 +54,7 @@ def test_distinct_promise_is_runtime_checked(backend):
     plan = answer(query, d[[4, 1, 3]])
     assert "select_diagonal" in plan.explain()
     bad = stx.select(xp([4, 1, 4]), 6, distinct=True)
-    result = plan(stx.diagonal(bad @ stx.diag(xp(d)) @ bad.H))
+    result = plan(stx.diagonal(bad @ stx.diag(xp(d)) @ bad.H), return_result=True)
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(arr(result.value)).all()
     repeated = stx.select(xp([4, 1, 4]), 6)
@@ -99,7 +99,9 @@ def test_contiguous_structured_closures(backend, kind):
     assert "select_contiguous" in plan.explain()
     wrong = replace(r, indices=xp([1, 3, 4, 5]))
     assert (
-        stx.compute(stx.norm(wrong @ operator @ wrong.H), limits=stx.Limits(form=16)).status
+        stx.compute(
+            stx.norm(wrong @ operator @ wrong.H), limits=stx.Limits(form=16), return_result=True
+        ).status
         == stx.Status.VIOLATED
     )
 
@@ -195,7 +197,7 @@ def test_qr_root(backend, complex_values):
     a = stx.diag(xp(d), stx.positive_definite) + stx.low_rank(xp(u))
     query = stx.root(a, method=stx.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(form=64))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok and "qr_lowrank_root" in plan.explain()
     assert plan.exact and plan.methods == (stx.QRCholesky,)
     root = arr(result.value)
@@ -212,7 +214,9 @@ def test_qr_root_ill_conditioned(backend):
     u = np.array([[1.0], [1.0]]) / np.sqrt(2)
     d = np.full(2, 1e-12)
     a = stx.diag(xp(d), stx.positive_definite) + stx.low_rank(xp(u))
-    result = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=4))
+    result = stx.compute(
+        stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=4), return_result=True
+    )
     assert result.ok
     root = arr(result.value)
     cholesky = np.linalg.cholesky(u @ u.T + np.diag(d))
@@ -287,7 +291,7 @@ def test_norm_large_and_tiny_entries(backend):
     _, xp = backend
     for scale in (1e200, 1e-200):
         a = np.array([[3.0, 0.0], [0.0, 4.0]]) * scale
-        result = stx.compute(stx.norm(stx.dense(xp(a))))
+        result = stx.compute(stx.norm(stx.dense(xp(a))), return_result=True)
         assert result.ok
         np.testing.assert_allclose(arr(result.value) / scale, 5.0, atol=1e-14)
     with pytest.raises(ValueError, match="supports only"):
@@ -312,7 +316,7 @@ def test_psd_zero_mask_values_and_checks(backend):
     operator = A.H @ stx.diag(xp(w), stx.positive_semidefinite) @ A
     answer(operator @ xp(np.ones(3)), a.T @ np.diag(w) @ a @ np.ones(3))
     bad = A.H @ stx.diag(xp([0.0, -2.0, 0.0, 3.0]), stx.positive_semidefinite) @ A
-    result = stx.compute(bad @ xp(np.ones(3)))
+    result = stx.compute(bad @ xp(np.ones(3)), return_result=True)
     assert result.status == stx.Status.VIOLATED
 
 
@@ -323,7 +327,7 @@ def test_psd_zero_mask_analytic_jax_derivatives():
     def f(w):
         A = stx.dense(a)
         K = stx.identity(3) + A.H @ stx.diag(w, stx.positive_semidefinite) @ A
-        return stx.compute(stx.logdet(K), limits=stx.Limits(form=9)).value
+        return stx.compute(stx.logdet(K), limits=stx.Limits(form=9))
 
     def reference(w):
         return jnp.linalg.slogdet(jnp.eye(3) + a.T @ (w[:, None] * a))[1]
@@ -337,7 +341,7 @@ def test_norm_analytic_jax_derivatives():
     v = jnp.arange(1.0, 11.0).reshape(5, 2) / 10
 
     def f(u):
-        return stx.compute(stx.norm(stx.low_rank(u, v))).value
+        return stx.compute(stx.norm(stx.low_rank(u, v)))
 
     def ref(u):
         return jnp.linalg.norm(u @ v.T)
@@ -355,7 +359,7 @@ def test_psd_zero_mask_torch_derivatives():
     def f(w):
         A = stx.dense(a)
         K = stx.identity(3) + A.H @ stx.diag(w, stx.positive_semidefinite) @ A
-        return stx.compute(stx.logdet(K), limits=stx.Limits(form=9)).value
+        return stx.compute(stx.logdet(K), limits=stx.Limits(form=9))
 
     def reference(w):
         return torch.linalg.slogdet(torch.eye(3, dtype=w.dtype) + a.T @ (w[:, None] * a))[1]
@@ -377,7 +381,7 @@ def test_psd_sampling_zero_masks_have_finite_derivatives():
     def f(w):
         A = stx.dense(a)
         K = A @ stx.diag(w, stx.positive_semidefinite) @ A.H
-        return stx.compute(stx.sample(K, key), limits=stx.Limits(form=0)).value.sum()
+        return stx.compute(stx.sample(K, key), limits=stx.Limits(form=0)).sum()
 
     assert np.isfinite(f(w))
     assert np.isfinite(jax.grad(f)(w)).all()
@@ -391,7 +395,7 @@ def test_qr_root_general_core(backend):
     U = stx.dense(xp(u))
     operator = 0.3 * stx.identity(8) + U @ stx.dense(xp(c), stx.positive_definite) @ U.H
     query = stx.root(operator, method=stx.QRCholesky())
-    result = stx.compute(query, limits=stx.Limits(form=64))
+    result = stx.compute(query, limits=stx.Limits(form=64), return_result=True)
     assert result.ok
     r = arr(result.value)
     np.testing.assert_allclose(r @ r.T, 0.3 * np.eye(8) + u @ c @ u.T, atol=2e-14)
@@ -401,7 +405,7 @@ def test_spectral_norm_analytic_derivatives():
     a = jnp.array([[3.0, 0.2], [-0.3, 1.0], [0.1, 0.4]])
 
     def f(a):
-        return stx.compute(stx.norm(stx.dense(a), ord=2)).value
+        return stx.compute(stx.norm(stx.dense(a), ord=2))
 
     def reference(a):
         return jnp.linalg.svd(a, compute_uv=False)[0]
@@ -424,7 +428,9 @@ def test_thin_core_respects_formation_limit(backend):
 def test_kronecker_norm_rescales_intermediate_products(backend):
     _, xp = backend
     factors = [stx.diag(xp([scale])) for scale in (1e200, 1e200, 1e-200)]
-    result = stx.compute(stx.norm(stx.kron(*factors)), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.norm(stx.kron(*factors)), limits=stx.Limits(form=0), return_result=True
+    )
     assert result.ok
     np.testing.assert_allclose(arr(result.value) / 1e200, 1.0, atol=2e-14)
 
@@ -460,7 +466,7 @@ def test_norm_validates_index_promises(backend):
         stx.select(xp([0, 3]), 3),
         stx.permutation(xp([1, 1])),
     ):
-        result = stx.compute(stx.norm(operator), limits=stx.Limits(form=0))
+        result = stx.compute(stx.norm(operator), limits=stx.Limits(form=0), return_result=True)
         assert result.status == stx.Status.VIOLATED
 
 
@@ -485,7 +491,7 @@ def test_qr_root_positive_term_weights(backend, identity_base, dynamic):
     w1, w2 = (xp(0.7), xp(1.3)) if dynamic else (0.7, 1.3)
     query = stx.root(update * w1 + base * w2, method=stx.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(form=64))
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok
     r = arr(result.value)
     expected = 0.7 * u @ u.T + 1.3 * (np.eye(8) if identity_base else np.diag(d))
@@ -494,7 +500,7 @@ def test_qr_root_positive_term_weights(backend, identity_base, dynamic):
     if dynamic:
         for bad in (-0.7, 0.0, np.nan):
             q = stx.root(update * xp(bad) + base * w2, method=stx.QRCholesky())
-            assert plan(q).status == stx.Status.VIOLATED
+            assert plan(q, return_result=True).status == stx.Status.VIOLATED
 
 
 def test_qr_root_dynamic_weight_derivatives():
@@ -502,7 +508,7 @@ def test_qr_root_dynamic_weight_derivatives():
 
     def f(w):
         a = stx.low_rank(u) * w[0] + stx.identity(6) * w[1]
-        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=36)).value
+        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=36))
         return jnp.sum(r * r)
 
     w = jnp.array([0.7, 1.3])
@@ -515,7 +521,7 @@ def test_dense_norm_large_entry_derivatives():
     a = jnp.array([[3e200, 0.0], [0.0, 4e200]])
 
     def f(a):
-        return stx.compute(stx.norm(stx.dense(a))).value
+        return stx.compute(stx.norm(stx.dense(a)))
 
     np.testing.assert_allclose(jax.grad(f)(a), np.array([[0.6, 0.0], [0.0, 0.8]]), atol=1e-14)
 
@@ -526,7 +532,7 @@ def test_selection_contractions_do_not_drop_mismatched_promises(backend):
     promised = stx.select(indices, 4, distinct=True)
     plain = stx.select(indices, 4)
     for a in (promised.H @ plain, plain.H @ promised, plain @ promised.H, promised @ plain.H):
-        result = stx.compute(stx.diagonal(a), limits=stx.Limits(form=0))
+        result = stx.compute(stx.diagonal(a), limits=stx.Limits(form=0), return_result=True)
         assert result.status == stx.Status.VIOLATED
 
 
@@ -537,7 +543,7 @@ def test_qr_root_zero_mask_analytic_jax_derivatives():
     def f(w):
         U = stx.dense(u)
         a = stx.identity(4) + U @ stx.diag(w, stx.positive_semidefinite) @ U.H
-        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=16)).value
+        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=16))
         return jnp.sum(r)
 
     def reference(w):
@@ -557,7 +563,7 @@ def test_qr_root_zero_mask_analytic_torch_derivatives():
     def f(w):
         U = stx.dense(u)
         a = stx.identity(4) + U @ stx.diag(w, stx.positive_semidefinite) @ U.H
-        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=16)).value
+        r = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=16))
         return torch.sum(r)
 
     def reference(w):
@@ -576,7 +582,9 @@ def test_qr_root_allows_semidefinite_diagonal_base(backend):
     u = np.array([[1.0], [0.2], [-0.3]])
     d = np.array([0.0, 1.0, 2.0])
     a = stx.diag(xp(d), stx.positive_semidefinite) + stx.low_rank(xp(u))
-    result = stx.compute(stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=9))
+    result = stx.compute(
+        stx.root(a, method=stx.QRCholesky()), limits=stx.Limits(form=9), return_result=True
+    )
     assert result.ok
     root = arr(result.value)
     np.testing.assert_allclose(root @ root.T, np.diag(d) + u @ u.T, atol=2e-14)

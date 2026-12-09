@@ -62,7 +62,7 @@ def test_array_damping_cg_keeps_status_dtype(backend):
     assert host(a.status).dtype == np.int32
     query = stx.solve(a, array(np.ones(2)), method=stx.CG(preconditioner=None, rtol=1e-12))
     close(
-        stx.compute(query, limits=stx.Limits(form=0)),
+        stx.compute(query, limits=stx.Limits(form=0), return_result=True),
         np.linalg.solve(matrix.T @ matrix + 0.2 * np.eye(2), np.ones(2)),
     )
 
@@ -76,6 +76,7 @@ def test_array_damping_cg_jit():
             return stx.compute(
                 stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=None)),
                 limits=stx.Limits(form=0),
+                return_result=True,
             )
 
         close(jax.jit(solve)(jnp.asarray(0.2)), np.ones(2) / (np.cos(1.0) ** 2 + 0.2))
@@ -93,7 +94,7 @@ def test_weighted_rank_deficient_precision(backend, zero_weight):
     rhs = np.cos(np.arange(20.0))
     queries = stx.solve(a, array(rhs)), stx.logdet(a)
     plan = stx.plan(queries, limits=stx.Limits(form=36))
-    solution, determinant = plan(queries)
+    solution, determinant = plan(queries, return_result=True)
     close(solution, np.linalg.solve(expected, rhs))
     close(determinant, np.linalg.slogdet(expected)[1])
     assert "woodbury" in plan.explain()
@@ -123,7 +124,7 @@ def test_saved_implicit_gram_keeps_shared_leaves():
                 limits=stx.Limits(form=4),
                 atol=1e-11,
             )
-            return jnp.sum(result.value)
+            return jnp.sum(result)
 
         theta = 0.3
         coefficient = np.exp(theta) * np.eye(6) + host(basis) @ host(basis).T
@@ -142,7 +143,9 @@ def test_inverse_toeplitz_diagonal_extreme_scale(backend, scale, correlation):
     a = stx.toeplitz(array(scale * column), stx.positive_definite)
     reference = np.linalg.inv(correlation ** np.abs(np.arange(5)[:, None] - np.arange(5))) / scale
     limits = stx.Limits(form=0, column_loops=0)
-    diagonal, trace = stx.compute((stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))), limits=limits)
+    diagonal, trace = stx.compute(
+        (stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))), limits=limits, return_result=True
+    )
     close(diagonal, np.diag(reference), rtol=2e-12, atol=0)
     close(trace, np.trace(reference), rtol=2e-12, atol=0)
 
@@ -153,7 +156,7 @@ def test_sparse_product_checks_unused_diagonal(backend, invalid):
     a = stx.static_sparse(array(np.ones(2)), (0, 1), (1, 0), (3, 3), stx.hermitian)
     diagonal = stx.diag(array(np.array([1.0, 1.0, invalid])))
     query = stx.apply(diagonal @ a @ diagonal, array(np.ones(3)))
-    result = stx.compute(query, limits=stx.Limits(form=0))
+    result = stx.compute(query, limits=stx.Limits(form=0), return_result=True)
     assert np.all(host(result.status) == stx.Status.UNRESOLVED)
     assert np.isnan(host(result.value)).all()
 
@@ -180,7 +183,9 @@ def test_exchangeable_trace_has_two_residual_projections(backend, complex_, rank
         samples.append(
             np.trace(basis.conj().T @ matrix @ basis) + residual.conj() @ matrix @ residual
         )
-    result = stx.compute(stx.trace(a, method=stx.XTrace(8), key=seed), limits=stx.Limits(form=0))
+    result = stx.compute(
+        stx.trace(a, method=stx.XTrace(8), key=seed), limits=stx.Limits(form=0), return_result=True
+    )
     close(result, np.mean(samples))
     np.testing.assert_allclose(
         host(result.diagnostics.standard_error), np.std(samples, ddof=1) / 2, rtol=2e-10, atol=2e-11
@@ -193,7 +198,7 @@ def test_randomized_svd_preserves_status_under_jit():
         def compress(indices):
             a = stx.select(indices, 8, distinct=True)
             compressed = stx.randomized_svd_operator(a, 2, key=jax.random.key(13), oversampling=1)
-            return stx.compute(stx.apply(compressed, jnp.ones(8)))
+            return stx.compute(stx.apply(compressed, jnp.ones(8)), return_result=True)
 
         compiled = jax.jit(compress)
         assert compiled(jnp.asarray([0, 1, 2, 3])).ok
@@ -207,7 +212,7 @@ def test_randomized_svd_preserves_diagonal_promise(backend):
     array, key = backend
     a = stx.diag(array(np.array([1.0, -2.0, 3.0, 4.0])), stx.positive_semidefinite)
     compressed = stx.randomized_svd_operator(a, 2, key=key(3), oversampling=1)
-    result = stx.compute(stx.apply(compressed, array(np.ones(4))))
+    result = stx.compute(stx.apply(compressed, array(np.ones(4))), return_result=True)
     assert np.all(host(result.status) == stx.Status.VIOLATED)
 
 
@@ -219,7 +224,7 @@ def test_randomized_factors_preserve_selection_failure(backend, indices, builder
     array, key = backend
     a = stx.select(array(np.array(indices)), 12, distinct=True)
     compressed = builder(a, 2, key=key(7), oversampling=1)
-    result = stx.compute(stx.apply(compressed, array(np.ones(12))))
+    result = stx.compute(stx.apply(compressed, array(np.ones(12))), return_result=True)
     assert np.all(host(result.status) == stx.Status.VIOLATED)
     assert np.isnan(host(result.value)).all()
 
@@ -237,7 +242,7 @@ def test_selected_factor_actions_retain_only_thin_arrays(backend, builder):
         )
         query = stx.apply(compressed, array(np.ones(n)))
         plan = stx.plan(query, limits=stx.Limits(form=0))
-        close(plan(query), matrix @ np.ones(n))
+        close(plan(query, return_result=True), matrix @ np.ones(n))
         costs.append(work(plan)[0])
     assert costs[1] < 2.5 * costs[0]
 
@@ -261,10 +266,10 @@ def test_static_inverse_entries_use_selected_factors(backend):
         plan = stx.plan(query, limits=stx.Limits(form=0, column_loops=0))
         assert "read_selected_inverse_entries" in plan.explain()
         reference = np.linalg.inv(3 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1))
-        close(plan(query), reference[rows, cols])
+        close(plan(query, return_result=True), reference[rows, cols])
         costs.append(work(plan)[0])
         changed = replace(query, rows=array(np.zeros(len(rows), dtype=np.int64)))
-        assert np.all(host(plan(changed).status) == stx.Status.VIOLATED)
+        assert np.all(host(plan(changed, return_result=True).status) == stx.Status.VIOLATED)
     assert costs[1] < 2.5 * costs[0]
 
 
@@ -273,7 +278,7 @@ def test_static_entries_outside_fill_keep_column_fallback(backend):
     a = chain(array, 6)
     query = stx.entries(stx.inv(a), (0,), (5,))
     close(
-        stx.compute(query, limits=stx.Limits(form=0)),
+        stx.compute(query, limits=stx.Limits(form=0), return_result=True),
         np.linalg.inv(3 * np.eye(6) - np.eye(6, k=1) - np.eye(6, k=-1))[[0], [5]],
     )
     with pytest.raises(stx.PlanningError, match="column_loops"):
@@ -315,7 +320,7 @@ def test_updated_root_has_quadratic_extraction_cost(backend):
         update = np.cos(np.arange(n, dtype=float))[:, None] / n
         query = stx.root(base + stx.low_rank(array(update)))
         plan = stx.plan(query)
-        result = plan(query)
+        result = plan(query, return_result=True)
         close(result, np.linalg.cholesky(np.eye(n) + update @ update.T))
         assert "updated_cholesky" in plan.explain()
         assert not any(

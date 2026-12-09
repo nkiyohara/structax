@@ -70,7 +70,9 @@ def test_explain_distinguishes_the_two_triangular_factors_of_each_block_lu():
 def test_solve_and_determinant_match_the_dense_reference(name):
     operator, reference = operators().cases[name]()
     y = rng.standard_normal(reference.shape[0])
-    x, determinant = stx.compute((stx.solve(operator, y), stx.slogdet(operator)))
+    x, determinant = stx.compute(
+        (stx.solve(operator, y), stx.slogdet(operator)), return_result=True
+    )
     phase, magnitude = determinant.value
     assert x.ok and np.allclose(x.value, np.linalg.solve(reference, y))
     assert determinant.ok and np.allclose(magnitude, np.linalg.slogdet(reference)[1])
@@ -81,7 +83,7 @@ def test_several_right_hand_sides_share_the_factors():
     operators()
     y1, y2 = rng.standard_normal((m * n, 3)), rng.standard_normal(m * n)
     queries = (stx.solve(kronecker_sum(), y1), stx.solve(kronecker_sum(), y2))
-    x1, x2 = stx.compute(queries)
+    x1, x2 = stx.compute(queries, return_result=True)
     assert x1.status.shape == (3,) and x1.ok and x2.ok
     assert np.allclose(x1.value, np.linalg.solve(k, y1))
     assert np.allclose(x2.value, np.linalg.solve(k, y2))
@@ -94,7 +96,9 @@ def test_complex_hermitian():
     h = h @ h.conj().T + m * np.eye(m)
     H = stx.dense(h, stx.positive_definite)
     y = general(m, 1)[:, 0] + 1j * general(m, 1)[:, 0]
-    x, logdet, determinant = stx.compute((stx.solve(H, y), stx.logdet(H), stx.slogdet(H)))
+    x, logdet, determinant = stx.compute(
+        (stx.solve(H, y), stx.logdet(H), stx.slogdet(H)), return_result=True
+    )
     assert np.allclose(x.value, np.linalg.solve(h, y))
     assert np.allclose(logdet.value, np.linalg.slogdet(h)[1])
     assert np.allclose(determinant.value[0], 1.0)
@@ -102,7 +106,7 @@ def test_complex_hermitian():
     def loss(matrix):
         operator = stx.dense(matrix, stx.positive_definite)
         fit, logdet = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
-        return fit.value.real + logdet.value
+        return fit.real + logdet
 
     def dense_loss(matrix):
         return (y.conj() @ jnp.linalg.solve(matrix, y)).real + jnp.linalg.slogdet(matrix)[1]
@@ -119,8 +123,8 @@ def test_three_queries_share_one_factorization():
         stx.diagonal(stx.inv(kronecker_sum())),
     )
     x, logdet, variances = stx.compute(queries)
-    assert np.allclose(logdet.value, np.linalg.slogdet(k)[1])
-    assert np.allclose(variances.value, np.diag(np.linalg.inv(k)))
+    assert np.allclose(logdet, np.linalg.slogdet(k)[1])
+    assert np.allclose(variances, np.diag(np.linalg.inv(k)))
     together = stx.cost(queries).factor.flops.value
     alone = [stx.cost(query).factor.flops.value for query in queries]
     # The diagonal of the inverse needs the most; the other two queries add nothing to it.
@@ -155,7 +159,7 @@ def test_nothing_larger_than_the_inputs_is_formed():
 def test_a_refuted_promise_is_violated_and_nan():
     operators()
     indefinite = stx.dense(np.diag([1.0, -1.0, 2.0]), stx.positive_definite)
-    answer = stx.compute(stx.logdet(indefinite))
+    answer = stx.compute(stx.logdet(indefinite), return_result=True)
     assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value)
 
 
@@ -175,7 +179,7 @@ def test_cancellation_is_unresolved_not_wrong():
     operators()
     base = stx.diag(np.array([2.0**-30, 1.0, 1.0, 1.0], np.float32))
     update = stx.low_rank(np.array([[1.0], [0.0], [0.0], [0.0]], np.float32))
-    answer = stx.compute(stx.solve(base + update, np.ones(4, np.float32)))
+    answer = stx.compute(stx.solve(base + update, np.ones(4, np.float32)), return_result=True)
     exact = np.array([1 / (1 + 2.0**-30), 1, 1, 1])
     assert answer.status in (stx.Status.OK, stx.Status.UNRESOLVED)
     assert bool(answer.ok) == bool(np.allclose(answer.value, exact))
@@ -188,9 +192,9 @@ def loss(scale, method=None):
     y = jnp.ones(m * n)
     if method is None:
         fit, logdet = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
-        return fit.value + logdet.value
+        return fit + logdet
     operator = stx.assume(operator, stx.positive_definite)
-    return y @ stx.compute(stx.solve(operator, y, method=method)).value
+    return y @ stx.compute(stx.solve(operator, y, method=method))
 
 
 def dense_loss(scale):
@@ -213,7 +217,7 @@ def test_gradient_with_respect_to_the_matrices():
         )
         operator = operator + stx.kron(stx.dense(c, stx.hermitian), stx.dense(d, stx.hermitian))
         fit, logdet = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
-        return fit.value + logdet.value
+        return fit + logdet
 
     def dense_loss(a, b, c, d):
         operator = jnp.kron(a, b) + jnp.kron(c, d)
@@ -229,7 +233,7 @@ def test_gradient_with_respect_to_the_matrices():
 def test_gradient_of_a_low_rank_update():
     def loss(a, u):
         operator = stx.dense(a, stx.positive_definite) + stx.low_rank(u)
-        return stx.compute(stx.logdet(operator)).value
+        return stx.compute(stx.logdet(operator))
 
     def dense_loss(a, u):
         return jnp.linalg.slogdet(a + u @ u.T)[1]
@@ -266,14 +270,16 @@ def test_an_iteration_runs_only_when_named():
     y = np.ones(8)
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(operator, y))
-    answer = stx.compute(stx.solve(operator, y, method=stx.CG(preconditioner=None)))
+    answer = stx.compute(
+        stx.solve(operator, y, method=stx.CG(preconditioner=None)), return_result=True
+    )
     assert answer.ok and np.allclose(answer.value, 0.5)
 
 
 def test_inverse_spectrum_derivatives_use_the_forward_eigenbasis():
     def spectrum(matrix):
         a = stx.dense(matrix, stx.positive_definite)
-        return stx.compute(stx.eigvals(stx.inv(a))).value
+        return stx.compute(stx.eigvals(stx.inv(a)))
 
     matrix = jnp.diag(jnp.array([2.0, 4.0]))
     direction = jnp.array([[3.0, 0.5], [0.5, 5.0]])
@@ -293,7 +299,7 @@ def test_named_solve_checks_the_residual_at_the_solution_precision(dtype):
     operator = stx.diag(entries, stx.positive_definite)
     rhs = np.ones(2, dtype=dtype)
     method = stx.CG(max_iterations=1, preconditioner=None)
-    answer = stx.compute(stx.solve(operator, rhs, method=method))
+    answer = stx.compute(stx.solve(operator, rhs, method=method), return_result=True)
 
     if dtype == np.float32:
         assert answer.ok and answer.value.dtype == dtype
@@ -309,13 +315,13 @@ def test_a_factored_operator_keeps_its_status_and_is_updated_not_refactored():
     y = rng.standard_normal(m * n)
     F = stx.factor(kronecker_sum(), serve=(stx.solve,))
     assert F.ok
-    answer = stx.compute(stx.solve(F + stx.low_rank(u), y))
+    answer = stx.compute(stx.solve(F + stx.low_rank(u), y), return_result=True)
     assert answer.ok and np.allclose(answer.value, np.linalg.solve(k + u @ u.T, y))
     assert "separate_axes" not in stx.explain(stx.solve(F + stx.low_rank(u), y))
 
     broken = stx.factor(stx.dense(np.diag([1.0, -1.0]), stx.positive_definite), serve=(stx.logdet,))
     assert not broken.ok
-    assert stx.compute(stx.logdet(broken)).status == stx.Status.VIOLATED
+    assert stx.compute(stx.logdet(broken), return_result=True).status == stx.Status.VIOLATED
 
 
 def test_factor_serves_solve_by_default_and_accepts_a_single_query_function():
@@ -325,9 +331,9 @@ def test_factor_serves_solve_by_default_and_accepts_a_single_query_function():
     for saved in (stx.factor(a), stx.factor(a, stx.solve), stx.factor(a, (stx.solve,))):
         query = stx.solve(saved, rhs)
         assert saved.ok and stx.plan(query).cost().factor.flops.value == 0
-        np.testing.assert_allclose(stx.compute(query).value, np.linalg.solve(matrix, rhs))
+        np.testing.assert_allclose(stx.compute(query), np.linalg.solve(matrix, rhs))
     saved = stx.factor(a, serve=stx.logdet)
-    np.testing.assert_allclose(stx.compute(stx.logdet(saved)).value, np.linalg.slogdet(matrix)[1])
+    np.testing.assert_allclose(stx.compute(stx.logdet(saved)), np.linalg.slogdet(matrix)[1])
 
 
 def test_cost_is_a_formula_in_the_named_sizes():
@@ -348,7 +354,7 @@ def test_jit_preserves_shared_slots_when_queries_are_built_inside():
     message = str(failure.value)
     assert "queries[0].operator.values" in message and "queries[1].operator.values" in message
     assert "inside the jitted function" in message
-    result = jax.jit(lambda values: plan(queries(values)))(x)
+    result = jax.jit(lambda values: plan(queries(values), return_result=True))(x)
     np.testing.assert_allclose([a.value for a in result], [3, np.log(2)])
     with pytest.raises(ValueError, match="shares one array"):
         plan((queries(x)[0], queries(x + 1)[1]))

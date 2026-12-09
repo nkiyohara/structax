@@ -39,12 +39,12 @@ def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
     assert "woodbury" in capped.explain(brief=True)
     expected = np.linalg.solve(np.diag(diagonal) + update @ update.T, rhs)
     for plan in (portable, targeted, capped):
-        result = plan(query)
+        result = plan(query, return_result=True)
         assert result.ok
         np.testing.assert_allclose(result.value, expected, rtol=1e-5)
 
     def solve(b):
-        return targeted(stx.solve(matrix, b)).value
+        return targeted(stx.solve(matrix, b))
 
     solution, tangent = jax.jit(lambda b: jax.jvp(solve, (b,), (b,)))(rhs)
     np.testing.assert_allclose(solution, expected, rtol=1e-5)
@@ -125,7 +125,7 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
             return instructions
 
     plan = stx.plan(query, limits=stx.Limits(target=PlainModel()))
-    assert plan(query).ok
+    assert plan(query, return_result=True).ok
     with pytest.raises(stx.Unsupported, match="frozen dataclass"):
         stx.serialization.plan_summary(plan)
 
@@ -159,7 +159,7 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
     first, second, third, fourth = matrices
     expected = np.linalg.slogdet(np.kron(first, second) + np.kron(third, fourth))[1]
     for plan in (uncapped, capped):
-        np.testing.assert_allclose(plan(query).unwrap(), expected, rtol=1e-6)
+        np.testing.assert_allclose(plan(query, return_result=True).unwrap(), expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize("field", ["budget", "flops", "form", "memory"])

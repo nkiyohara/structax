@@ -79,12 +79,12 @@ def test_cholesky_signed_rank_k(backend, complex_):
     np.testing.assert_allclose(root @ root.conj().T, expected, atol=2e-13)
     np.testing.assert_array_equal(np.triu(root, 1), 0)
     rhs = convert(np.arange(7.0) + 1)
-    answer = stx.compute(stx.solve(result, rhs))
+    answer = stx.compute(stx.solve(result, rhs), return_result=True)
     assert answer.ok
     np.testing.assert_allclose(
         array(answer.value), np.linalg.solve(expected, array(rhs)), atol=1e-12
     )
-    det = stx.compute(stx.logdet(result))
+    det = stx.compute(stx.logdet(result), return_result=True)
     assert det.ok
     np.testing.assert_allclose(array(det.value), np.linalg.slogdet(expected)[1], atol=1e-12)
     restored = updates.downdate_cholesky(updates.update_cholesky(lower, convert(u)), convert(u))
@@ -103,7 +103,7 @@ def test_downdate_breakdown(backend, value, status):
     result = updates.downdate_cholesky(lower, u)
     assert int(result.status) == status
     assert np.isnan(root_values(result)).all()
-    answer = stx.compute(stx.solve(result, convert(np.ones(3))), check=False)
+    answer = stx.compute(stx.solve(result, convert(np.ones(3))), check=False, return_result=True)
     assert int(answer.status) == status
     assert np.isnan(array(answer.value)).all()
 
@@ -141,7 +141,7 @@ def test_qr_rank_k(backend, complex_, m, n):
     np.testing.assert_allclose(q1.conj().T @ q1, np.eye(n), atol=3e-13)
     np.testing.assert_array_equal(np.tril(r1, -1), 0)
     rhs = convert(np.arange(float(m)) + 1)
-    answer = stx.compute(stx.lstsq(result, rhs))
+    answer = stx.compute(stx.lstsq(result, rhs), return_result=True)
     assert answer.ok
     expected = np.linalg.lstsq(a + u @ v.conj().T, array(rhs), rcond=None)[0]
     np.testing.assert_allclose(array(answer.value), expected, atol=1e-11)
@@ -186,7 +186,9 @@ def test_banded_cholesky(backend, complex_, width):
     np.testing.assert_allclose(
         l1 @ l1.conj().T, lower @ lower.conj().T + (u * weights) @ u.conj().T, atol=2e-13
     )
-    answer = stx.compute(stx.solve(result, convert(np.ones(n))), limits=stx.Limits(form=0))
+    answer = stx.compute(
+        stx.solve(result, convert(np.ones(n))), limits=stx.Limits(form=0), return_result=True
+    )
     assert answer.ok
     np.testing.assert_allclose(
         array(answer.value), np.linalg.solve(l1 @ l1.conj().T, np.ones(n)), atol=2e-13
@@ -245,7 +247,7 @@ def test_planner_rule(backend):
     query = stx.sample(expression, key)
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "updated_cholesky" for rule in plan.rules_used)
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok
     assert any(i.op == "cholesky_update" for i in plan.program.body)
 
@@ -326,7 +328,7 @@ def test_qr_planner_and_banded_fit(backend):
     query = stx.lstsq(old + stx.low_rank(convert(u), convert(v)), convert(np.ones(9)))
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "updated_qr" for rule in plan.rules_used)
-    result = plan(query)
+    result = plan(query, return_result=True)
     assert result.ok
     np.testing.assert_allclose(
         array(result.value), np.linalg.lstsq(q @ r + u @ v.T, np.ones(9), rcond=None)[0], atol=1e-12
@@ -341,7 +343,7 @@ def test_qr_planner_and_banded_fit(backend):
     query = stx.lstsq(updated, convert(np.ones(9)))
     plan = stx.plan(query, rules=rules, limits=stx.Limits(form=0))
     assert any(rule.name == "banded_qr_lstsq" for rule in plan.rules_used)
-    assert plan(query).ok
+    assert plan(query, return_result=True).ok
 
 
 @pytest.mark.slow

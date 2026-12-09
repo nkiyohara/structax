@@ -79,7 +79,7 @@ def test_dense_values_and_plan(backend, complex_values, kind):
         operator = stx.dense(convert(backend, a), stx.invertible)
         query = stx.apply(expression(operator, kind), convert(backend, b))
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13, rtol=2e-13)
     ops = [ins.op for ins in plan.program.body]
@@ -103,7 +103,7 @@ def test_triangular_root_uses_one_substitution(kind, canonical):
         inverse = stx.inv if canonical else Inverse
         query = stx.apply(expression(operator, kind, inverse), b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan.program.body) == 1
@@ -123,7 +123,7 @@ def test_singular_factors_never_succeed(backend, complex_values, kind, promised,
     with stx.use_backend(backend):
         operator = stx.dense(convert(backend, a), *((stx.invertible,) if promised else ()))
         query = stx.apply(expression(operator, kind), convert(backend, b))
-        result = stx.compute(query, rules=RULES, check=check)
+        result = stx.compute(query, rules=RULES, check=check, return_result=True)
     assert np.all(np.isin(result.status, [stx.Status.UNRESOLVED, stx.Status.VIOLATED]))
     assert not result.ok
 
@@ -138,7 +138,7 @@ def test_gradients(backend, complex_values, kind):
 
     def structured(x):
         operator = stx.dense(x, stx.invertible)
-        value = stx.compute(stx.apply(expression(operator, kind), b), rules=RULES).value
+        value = stx.compute(stx.apply(expression(operator, kind), b), rules=RULES)
         return (value.conj() * value).real.sum()
 
     if backend == "jax":
@@ -175,7 +175,7 @@ def test_surrounding_factors_and_multiple_pairs():
         product = left @ stx.inv(operator) @ operator @ operator @ stx.inv(operator) @ right
         query = stx.apply(product, b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value, np.arange(1.0, 5)[:, None] * np.arange(2.0, 6)[:, None] * b
@@ -189,7 +189,7 @@ def test_inferred_promise_and_general_operator():
         operator = stx.assume(stx.dense(a @ a.T) + stx.identity(4), stx.positive_definite)
         query = stx.apply(stx.inv(operator) @ operator, b)
         plan = stx.plan(query, rules=RULES)
-        result = plan(query)
+        result = plan(query, return_result=True)
     assert result.ok
     np.testing.assert_allclose(result.value, b, atol=2e-13)
     assert "cancel_inverse_product_query" in plan.explain()
@@ -233,7 +233,7 @@ def test_lowrank_expansions_do_not_increase(k, monkeypatch):
                 _compile.cache_clear()
                 counts.append(0)
                 plan = stx.plan(queries, rules=rules, limits=limits)
-                solution, determinant = plan(queries)
+                solution, determinant = plan(queries, return_result=True)
                 assert solution.ok and determinant.ok
             assert counts[-1] == counts[-2] > 0
 
@@ -273,7 +273,7 @@ def test_retained_factored_root_cancels_in_plan():
         root = retained.form.factors[0]
         query = stx.apply(stx.inv(retained) @ root, b)
         plan = stx.plan(query, rules=RULES)
-        answer = plan(query)
+        answer = plan(query, return_result=True)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan.program.body) == 1
@@ -287,7 +287,7 @@ def test_factored_status_survives_queries(status):
         coefficient = stx.dense(a @ a.T, stx.positive_definite)
         retained = Factored(coefficient, root @ root.H, np.asarray(status, dtype=np.int32))
         query = stx.apply(stx.inv(retained) @ root, b)
-        answer = stx.compute(query, rules=RULES)
+        answer = stx.compute(query, rules=RULES, return_result=True)
     np.testing.assert_array_equal(answer.status, status)
     if status == stx.Status.OK:
         np.testing.assert_allclose(answer.value, np.linalg.solve(a.T, b), atol=2e-13)
@@ -305,7 +305,7 @@ def test_runtime_certificates_keep_leaf_checks(kind):
         else:
             operator = stx.permutation(np.array([0, 0]))
         query = stx.apply(Product((Inverse(operator), operator)), np.ones(2))
-        result = stx.compute(query, rules=RULES, check=False)
+        result = stx.compute(query, rules=RULES, check=False, return_result=True)
     assert not result.ok
 
 
@@ -317,7 +317,7 @@ def test_triangular_certificate_ignores_unused_storage(unit):
             np.fill_diagonal(a, np.nan)
         operator = stx.assume(stx.triangular(a, lower=True, unit=unit), stx.invertible)
         query = stx.apply(stx.inv(operator) @ operator, np.ones(2))
-        result = stx.compute(query, rules=RULES, check=False)
+        result = stx.compute(query, rules=RULES, check=False, return_result=True)
     assert result.ok
     np.testing.assert_allclose(result.value, np.ones(2))
 

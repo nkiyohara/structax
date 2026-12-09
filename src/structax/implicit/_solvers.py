@@ -337,7 +337,12 @@ def _torch_root(
             return coefficient(x, *restore(params))
 
     def solve(operator, rhs, selected=method):
-        return compute(linear_solve(operator, rhs, method=selected), limits=limits, rules=rules)
+        return compute(
+            linear_solve(operator, rhs, method=selected),
+            limits=limits,
+            rules=rules,
+            return_result=True,
+        )
 
     def primal(initial, params):
         with torch.no_grad():
@@ -497,7 +502,12 @@ def _vector_root(
         jacobian = _operator_at(_root_jacobian, residual, args)
 
     def solve(operator, rhs, selected=method):
-        return compute(linear_solve(operator, rhs, method=selected), limits=limits, rules=rules)
+        return compute(
+            linear_solve(operator, rhs, method=selected),
+            limits=limits,
+            rules=rules,
+            return_result=True,
+        )
 
     def primal(initial, params):
         def evaluate(x):
@@ -603,7 +613,12 @@ def _quasi_newton(
         point, steps, changes, iterations, _ = state
         x, g, norm, value = point
         approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
-        direction = compute(apply(approximation, -g), rules=rules, limits=replace(limits, form=0))
+        direction = compute(
+            apply(approximation, -g),
+            rules=rules,
+            limits=replace(limits, form=0),
+            return_result=True,
+        )
         delta = xp.astype(direction.value, initial.dtype)
         slope = g @ delta
 
@@ -673,9 +688,10 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
             inertia(operator),
             limits=limits,
             rules=rules.without("inertia_spectral", "eigh"),
+            return_result=True,
         )
     except PlanningError:
-        spectrum = compute(eigvals(operator), limits=limits, rules=rules)
+        spectrum = compute(eigvals(operator), limits=limits, rules=rules, return_result=True)
         xp = array_namespace(spectrum.value)
         values = xp.real(spectrum.value)
         # A tiny computed eigenvalue of a rank-deficient KKT matrix is not a
@@ -816,8 +832,8 @@ def _vector_minimize(
 
     def residual(z, params, operator, target):
         x, multiplier = z[:n], z[n:]
-        primal_action = compute(apply(operator, x), limits=limits, rules=rules).value
-        dual_action = compute(apply(operator.H, multiplier), limits=limits, rules=rules).value
+        primal_action = compute(apply(operator, x), limits=limits, rules=rules)
+        dual_action = compute(apply(operator.H, multiplier), limits=limits, rules=rules)
         return xp.concat(
             (
                 gradient(x, *params) + dual_action,

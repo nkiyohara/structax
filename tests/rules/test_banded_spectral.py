@@ -57,7 +57,7 @@ def host(value):
 
 def result(query, *, target=None, form=0):
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=form, target=target))
-    answer = plan(query)
+    answer = plan(query, return_result=True)
     assert np.all(host(answer.ok)), answer
     return answer.value, plan
 
@@ -227,7 +227,7 @@ def test_rectangular_qr_and_rank_failure(backend):
     np.testing.assert_allclose(host(value), np.linalg.lstsq(dense, rhs, rcond=None)[0], atol=2e-12)
     zero = block_banded((convert(np.zeros((n, b, b))),), (0,), block_shape=(m, n))
     query = stx.lstsq(zero, convert(rhs))
-    answer = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))(query)
+    answer = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))(query, return_result=True)
     assert not np.all(host(answer.ok))
 
 
@@ -238,7 +238,7 @@ def test_spectral_equation_derivatives_jax():
 
         def objective(t):
             a = stx.banded((d, edge * t, edge.conj() * t), (0, -1, 1), stx.hermitian)
-            values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value
+            values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0))
             return jnp.sum(values**2)
 
         t = jnp.asarray(0.7)
@@ -261,7 +261,7 @@ def test_cyclic_equation_derivatives_jax():
             return jnp.sum(
                 stx.compute(
                     stx.solve(a, rhs), rules=RULES, limits=stx.Limits(form=0, target=PARALLEL)
-                ).value
+                )
             )
 
         dense = dense_blocks(tuple(map(np.asarray, (lower, d, upper))), (-1, 0, 1), (5, 5))
@@ -284,7 +284,7 @@ def test_selected_entries_and_inverse_block_derivatives():
                 bands[1] + t * jnp.eye(2), bands[0], stx.positive_definite, upper=bands[2]
             )
             return jnp.sum(
-                stx.compute(inverse_blocks(a, 1), rules=RULES, limits=stx.Limits(form=0)).value
+                stx.compute(inverse_blocks(a, 1), rules=RULES, limits=stx.Limits(form=0))
             )
 
         point = 0.3
@@ -312,7 +312,7 @@ def test_secular_and_band_spectral_gradients_torch():
         )
         update = stx.dense(u)
         a = stx.assume(stx.diag(d) + point * (update @ update.H), stx.hermitian)
-        values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value
+        values = stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0))
         objective = (values**2).sum()
         objective.backward()
         uu = host(u) @ host(u).conj().T
@@ -356,13 +356,11 @@ def test_values_only_limits_and_complex_gradient():
         query = stx.eigvals(a)
         plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0, memory=100 * n))
         assert "eigvals_hermitian_banded" in {rule.name for rule in plan.rules_used}
-        assert bool(plan(query).ok)
+        assert bool(plan(query, return_result=True).ok)
 
         def objective(z):
             a = stx.banded((d, z, z.conj()), (0, -1, 1), stx.hermitian)
-            return jnp.sum(
-                stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)).value ** 2
-            )
+            return jnp.sum(stx.compute(stx.eigvals(a), rules=RULES, limits=stx.Limits(form=0)) ** 2)
 
         np.testing.assert_allclose(jax.jit(jax.grad(objective))(edge), 4 * edge.conj(), atol=1e-11)
 

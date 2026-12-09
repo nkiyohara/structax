@@ -70,13 +70,13 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
     assert int(joint.program.work.memory) > memory_cap
     capped = stx.plan(questions, rules=rules, limits=stx.Limits(target=target, memory=memory_cap))
     assert count(capped) == 2 and int(capped.program.work.memory) <= memory_cap
-    for answer, vector in zip(joint(questions), (x, y), strict=True):
+    for answer, vector in zip(joint(questions, return_result=True), (x, y), strict=True):
         assert answer.ok
         np.testing.assert_allclose(answer.value, matrix @ vector)
 
     def loss(matrix):
         first, second = stx.compute(queries(matrix), rules=rules, limits=limits)
-        return first.value.sum() + 2 * second.value.sum()
+        return first.sum() + 2 * second.sum()
 
     expected = np.broadcast_to(x + 2 * y, matrix.shape)
     np.testing.assert_allclose(jax.jit(jax.grad(loss))(matrix), expected)
@@ -118,7 +118,7 @@ def test_joint_answers_can_share_one_component_of_a_tuple():
     rules = stx.rules.Rules((slogdet_leaf, logabsdet_leaf, signed_and_magnitude))
     plan = stx.plan(queries, rules=rules)
     assert plan.rules_used == (signed_and_magnitude,)
-    signed, magnitude = plan(queries)
+    signed, magnitude = plan(queries, return_result=True)
     assert signed.ok and magnitude.ok
     np.testing.assert_allclose(signed.value, (-1.0, np.log(6)))
     np.testing.assert_allclose(magnitude.value, signed.value[1])
@@ -173,7 +173,7 @@ def test_slq_with_a_different_output_schema_keeps_its_own_reduction(determinant)
     )
     plan = stx.plan(questions)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
-    x, det = plan(questions)
+    x, det = plan(questions, return_result=True)
     assert x.ok and det.ok
     np.testing.assert_allclose(x.value, 0.5)
     np.testing.assert_allclose(
@@ -189,7 +189,7 @@ def test_dynamic_weight_in_distributed_inverse_keeps_independent_cg():
     queries = tuple(stx.apply(inverse, b, method=method) for b in vectors)
     plan = stx.plan(queries)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
-    for b, answer in zip(vectors, plan(queries), strict=True):
+    for b, answer in zip(vectors, plan(queries, return_result=True), strict=True):
         assert answer.ok
         np.testing.assert_allclose(answer.value, 2 * b)
 
@@ -236,7 +236,7 @@ def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives()
 
     def objective(b):
         first, second = plan(questions(b))
-        return first.value + second.value
+        return first + second
 
     expected = 10 * b / diagonal
     np.testing.assert_allclose(jax.jit(jax.grad(objective))(b), expected, rtol=1e-5)
@@ -281,7 +281,7 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
     assert [i.op for i in plan.program.body if "conjugate_gradient" in i.op] == [
         "batched_conjugate_gradient"
     ]
-    quad, energy = plan(questions)
+    quad, energy = plan(questions, return_result=True)
     np.testing.assert_array_equal(
         quad.status, [stx.Status.OK, stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.NOT_CONVERGED]
     )
@@ -307,7 +307,7 @@ def test_replacing_the_cg_implementation_keeps_its_own_guard():
     queries = tuple(stx.quad(stx.inv(a), b, method=method) for b in (np.ones(2), -np.ones(2)))
     plan = stx.plan(queries, rules=rules)
     assert custom_cg in plan.rules_used and "shared_krylov" not in plan.explain(brief=True)
-    good, bad = plan(queries)
+    good, bad = plan(queries, return_result=True)
     assert good.ok and bad.status == stx.Status.UNRESOLVED
     np.testing.assert_allclose(good.value, 1 / 2 + 1 / 3)
     assert np.isnan(bad.value)
@@ -333,7 +333,7 @@ def test_one_trip_map_keeps_its_solve_in_its_own_scope():
     )
     plan = stx.plan(queries, rules=rules)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
-    quad, solved = plan(queries)
+    quad, solved = plan(queries, return_result=True)
     assert quad.ok and solved.ok
     np.testing.assert_allclose(quad.value, 1 / 2 + 1 / 3)
     np.testing.assert_allclose(solved.value, [0.5, 0.0])
@@ -363,9 +363,9 @@ def test_joint_randomized_svd_preserves_the_estimator_derivative_policy():
 
     def estimate(d):
         first, _ = stx.compute(questions(d), rules=rules)
-        return first.value[0]
+        return first[0]
 
-    independent = stx.compute(questions(entries)[0]).unwrap()[0]
+    independent = stx.compute(questions(entries)[0], return_result=True).unwrap()[0]
     np.testing.assert_allclose(estimate(entries), independent)
     with pytest.raises(Unsupported, match="no derivative rule for SVDvals"):
         jax.grad(estimate)(entries)
@@ -444,7 +444,7 @@ def test_overlapping_trace_fusions_are_selected_for_the_whole_plan(reverse, chea
         assert independent not in chosen
         assert "trace_by_multiplication" not in plan.explain()
     assert not any(ins.op == "matmul" for ins in plan.program.body)
-    answers = plan(queries)
+    answers = plan(queries, return_result=True)
     assert all(answer.ok for answer in answers)
     t, u = (np.trace(f @ g) for f, g in factors)
     np.testing.assert_allclose([r.value for r in answers], [t, t + u, u], rtol=1e-5)
@@ -455,7 +455,8 @@ def test_overlapping_trace_fusions_are_selected_for_the_whole_plan(reverse, chea
         f, g = factors[1]
         invalid = stx.dense(np.full_like(f, np.nan)) @ stx.dense(g)
         a, b, c = plan(
-            (stx.trace(left), stx.trace(stx.block_diag(left, invalid)), stx.trace(invalid))
+            (stx.trace(left), stx.trace(stx.block_diag(left, invalid)), stx.trace(invalid)),
+            return_result=True,
         )
         assert a.ok and np.isclose(a.value, t, rtol=1e-5)
         assert b.status == c.status == stx.Status.UNRESOLVED
@@ -493,7 +494,7 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
 
     def loss(t):
         first, second = stx.compute(queries(t), rules=rules)
-        return first.value.sum() + 2 * second.value.sum()
+        return first.sum() + 2 * second.sum()
 
     left, right = (jax.random.normal(key, (2,), dtype=base.dtype) for key in keys)
 

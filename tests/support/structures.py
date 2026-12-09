@@ -579,7 +579,7 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
         plan = stx.plan(query, limits=stx.Limits(form=0))
         if kind == "positive_definite":
             assert (promise_path, stx.positive_definite) in plan.verified, where
-        answer = plan(query)
+        answer = plan(query, return_result=True)
         assert answer.ok, (where, name)
         np.testing.assert_allclose(answer.value, expected(dense(valid)), err_msg=where)
     source = (

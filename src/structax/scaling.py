@@ -136,11 +136,11 @@ class ScalingSolution(Structured):
 
     def apply(self, x):
         """Apply the scaled plan to a vector or a matrix of columns."""
-        return compute(apply(self.operator, x), rules=self.rules, limits=self.limits).value
+        return compute(apply(self.operator, x), rules=self.rules, limits=self.limits)
 
     def rmatvec(self, y):
         """Apply the transpose of the scaled plan."""
-        return compute(apply(self.operator.T, y), rules=self.rules, limits=self.limits).value
+        return compute(apply(self.operator.T, y), rules=self.rules, limits=self.limits)
 
     def _column_panels(self):
         xp = array_namespace(self.log_v)
@@ -205,8 +205,8 @@ class ScalingSolution(Structured):
                 limits=self.limits,
                 rules=self.rules,
             )
-            d_rows = d_rows - row_change.value
-            d_cols = d_cols - col_change.value
+            d_rows = d_rows - row_change
+            d_cols = d_cols - col_change
         if log_kernel_tangent is not None:
             if log_kernel_tangent.shape != self.operator.shape:
                 raise ValueError("log_kernel_tangent must have the kernel shape")
@@ -253,7 +253,7 @@ def _operator_action(kernel, weights, transpose, evaluate):
     xp = array_namespace(weights)
     peak = xp.max(weights)
     normalized = xp.exp(weights - peak) / len(weights)
-    image = evaluate(apply(kernel.T if transpose else kernel, normalized)).value
+    image = evaluate(apply(kernel.T if transpose else kernel, normalized))
     return (xp.log(xp.where(image > 0, image, float("nan"))) + log(len(weights))) + peak
 
 
@@ -282,12 +282,8 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
         plan = _balanced_operator(kernel, logs, f, g)
         ar, ac = evaluate((apply(plan, one_c), apply(plan.T, one_r)))
         return (
-            xp.where(
-                xp.all(ar.value > 0), xp.max(xp.abs(ar.value - rows)) / xp.max(rows), float("nan")
-            ),
-            xp.where(
-                xp.all(ac.value > 0), xp.max(xp.abs(ac.value - cols)) / xp.max(cols), float("nan")
-            ),
+            xp.where(xp.all(ar > 0), xp.max(xp.abs(ar - rows)) / xp.max(rows), float("nan")),
+            xp.where(xp.all(ac > 0), xp.max(xp.abs(ac - cols)) / xp.max(cols), float("nan")),
         )
 
     def advance(state):
@@ -347,7 +343,7 @@ def _anchored_jacobian(plan, row, col):
 
 def _sensitivity(system, rhs, method, valid, limits, rules):
     def resolved():
-        return compute(solve(system, rhs, method=method), limits=limits, rules=rules).value
+        return compute(solve(system, rhs, method=method), limits=limits, rules=rules)
 
     def failed():
         return array_namespace(rhs).full_like(rhs, float("nan"))
@@ -366,9 +362,9 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     ar, ac = compute(
         (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))), limits=limits, rules=rules
     )
-    rhs = xp.concat((rows - ar.value, (cols - ac.value)[1:]))
+    rhs = xp.concat((rows - ar, (cols - ac)[1:]))
     point = xp.where(status == Status.OK, xp.concat((f, g[1:])), float("nan"))
-    system = _anchored_jacobian(plan, ar.value, ac.value)
+    system = _anchored_jacobian(plan, ar, ac)
     if backend.name == "torch":
         from torch.utils._pytree import tree_flatten
 
@@ -410,7 +406,8 @@ def matrix_scaling(
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     tile_size: int = 64,
-) -> Result[ScalingSolution]:
+    return_result: bool = False,
+) -> ScalingSolution | Result[ScalingSolution]:
     """Balance a positive real kernel to positive row and column sums of equal mass.
 
     Supply a structured operator, a matrix of finite log entries, or a callable
@@ -443,7 +440,7 @@ def matrix_scaling(
         tile_size: The block size for a callable `log_kernel`.
 
     Returns:
-        A `Result` whose value is a `ScalingSolution`.
+        A `ScalingSolution`, or its checked `Result` with `return_result=True`.
 
     Raises:
         ValueError: If neither or both of `kernel` and `log_kernel` are given, or
@@ -559,7 +556,7 @@ def matrix_scaling(
 
             def check_column(j, positive):
                 basis = xp.astype(indices == j, dtype)
-                column = evaluate(apply(primal[0], basis)).value
+                column = evaluate(apply(primal[0], basis))
                 return positive & xp.all(xp.isfinite(column) & (column > 0))
 
             if backend.name == "jax":
@@ -593,4 +590,4 @@ def matrix_scaling(
     diagnostics = Diagnostics(
         iterations=count, residual_norm=xp.maximum(er, ec), origin="matrix_scaling"
     )
-    return Result(solution, status, diagnostics)
+    return Result(solution, status, diagnostics) if return_result else solution

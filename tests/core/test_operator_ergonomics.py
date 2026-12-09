@@ -80,7 +80,9 @@ def test_astype_preserves_structure_entries_and_shared_arrays(family, source, ta
         rhs = np.arange(operator.shape[1], dtype=target)
         limits = stx.Limits(form=operator.shape[0] * operator.shape[1])
         expected = np.asarray(stx.to_dense(operator, limits=limits)).astype(target) @ rhs
-        actual = stx.compute(changed @ make(rhs), limits=stx.Limits(form=0)).unwrap()
+        actual = stx.compute(
+            changed @ make(rhs), limits=stx.Limits(form=0), return_result=True
+        ).unwrap()
         np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-6)
         assert canonical_dtype(actual) == np.dtype(target)
     cast_sparse = sparse.astype(target)
@@ -133,7 +135,9 @@ def test_native_cpu_move_preserves_properties_coordinates_and_aliases(family):
         assert leaf.device == cpu
         assert backend_of(leaf).name == backend_of(x).name
     assert canonical_dtype(moved.terms[0].rows) == np.dtype("int32")
-    np.testing.assert_array_equal(stx.compute(moved @ x).unwrap(), 2 * np.asarray(x) ** 2)
+    np.testing.assert_array_equal(
+        stx.compute(moved @ x, return_result=True).unwrap(), 2 * np.asarray(x) ** 2
+    )
 
 
 def test_cast_transform_precision_without_forming_a_matrix(family):
@@ -152,7 +156,7 @@ def test_cast_transform_precision_without_forming_a_matrix(family):
         (cast_fourier, np.fft.ifft(vector, norm="ortho")),
         (cast_sine, np.sqrt(2 / 5) * np.sin(np.pi / 5 * np.outer(vector, vector)) @ vector),
     ]:
-        result = stx.compute(operator @ rhs, limits=limits).unwrap()
+        result = stx.compute(operator @ rhs, limits=limits, return_result=True).unwrap()
         assert canonical_dtype(result) == operator.dtype
         np.testing.assert_allclose(result, expected, rtol=2e-6, atol=2e-6)
     with pytest.raises(ValueError, match="complex dtype"):
@@ -182,7 +186,9 @@ def test_action_only_device_moves_keep_model_dtype(family):
         assert moved.properties == op.properties
         assert moved.function is op.function
         assert all(leaf.device == cpu for leaf in moved.inputs)
-        np.testing.assert_allclose(stx.compute(moved @ point).unwrap(), expected)
+        np.testing.assert_allclose(
+            stx.compute(moved @ point, return_result=True).unwrap(), expected
+        )
         with pytest.raises(TypeError, match="action-only operator"):
             op.astype("float64")
 
@@ -195,7 +201,9 @@ def test_stack_cast_and_saved_factorization(family):
     assert cast.dtype == np.dtype("complex128") and cast.count == 2
     assert cast.block().properties == stacked.block().properties
     rhs = make(np.ones(4, dtype=np.complex128))
-    np.testing.assert_array_equal(stx.compute(cast @ rhs).unwrap(), [2, 3, 4, 5])
+    np.testing.assert_array_equal(
+        stx.compute(cast @ rhs, return_result=True).unwrap(), [2, 3, 4, 5]
+    )
     saved = stx.factor(stx.dense(make(np.eye(2, dtype=np.float32)), stx.positive_definite))
     with pytest.raises(ValueError, match="before computing a factorization"):
         saved.astype("float64")
@@ -232,7 +240,9 @@ def test_row_and_column_selections_for_leaves_sums_and_products(family, dtype):
     query = stx.diagonal(principal)
     limits = stx.Limits(form=0)
     assert "diagonal_selected_principal" in stx.explain(query, limits=limits)
-    np.testing.assert_array_equal(stx.compute(query, limits=limits).unwrap(), [4, 2, 2])
+    np.testing.assert_array_equal(
+        stx.compute(query, limits=limits, return_result=True).unwrap(), [4, 2, 2]
+    )
 
 
 def test_selected_kronecker_uses_its_existing_matrix_free_rule(family):
@@ -247,7 +257,7 @@ def test_selected_kronecker_uses_its_existing_matrix_free_rule(family):
     queries = selected @ x, selected.H @ y
     plan = stx.plan(queries, limits=stx.Limits(form=0))
     assert "apply_selected_kronecker" in plan.explain()
-    direct, adjoint = plan(queries)
+    direct, adjoint = plan(queries, return_result=True)
     np.testing.assert_allclose(direct.unwrap(), reference @ np.asarray(x))
     np.testing.assert_allclose(adjoint.unwrap(), reference.conj().T @ np.asarray(y))
 
@@ -292,7 +302,7 @@ def test_left_and_right_vector_actions_are_lazy_and_use_transpose(family, dtype)
     for vector, operator in [(make(left) @ op, op.T), (op @ make(right), op)]:
         assert isinstance(vector, stx.Query)
         assert same(vector.operator, operator)
-    actual_left, actual_right = stx.compute((make(left) @ op, op @ make(right)))
+    actual_left, actual_right = stx.compute((make(left) @ op, op @ make(right)), return_result=True)
     np.testing.assert_allclose(actual_left.unwrap(), left @ matrix)
     np.testing.assert_allclose(actual_right.unwrap(), matrix @ right)
     if np.iscomplexobj(matrix):
@@ -303,7 +313,8 @@ def test_left_and_right_vector_actions_are_lazy_and_use_transpose(family, dtype)
         make(right) @ op
     batch_left = make(np.stack([left, left * 2]))
     np.testing.assert_allclose(
-        stx.compute(op.T @ batch_left.T).unwrap().T, np.asarray(batch_left) @ matrix
+        stx.compute(op.T @ batch_left.T, return_result=True).unwrap().T,
+        np.asarray(batch_left) @ matrix,
     )
 
 
@@ -312,7 +323,9 @@ def test_numpy_left_action():
     vector = np.array([2, 3j])
     query = vector @ op
     assert isinstance(query, stx.Query)
-    np.testing.assert_allclose(stx.compute(query).unwrap(), vector @ np.asarray(op.matrix))
+    np.testing.assert_allclose(
+        stx.compute(query, return_result=True).unwrap(), vector @ np.asarray(op.matrix)
+    )
 
 
 def test_identity_like_respects_the_operator_dtype(family):

@@ -35,7 +35,7 @@ def test_cold_compiled_sum_derivative(method, mode):
         def f(t):
             quantity = stx.logdet if method_name == "SLQ" else stx.trace
             query = quantity(operator(t), method=method, key=key)
-            return stx.compute(query, limits=stx.Limits(form=0)).value
+            return stx.compute(query, limits=stx.Limits(form=0))
         point = jnp.array(.17)
         # No eager derivative or cost call precedes compilation.
         forward = lambda t: jax.jvp(f, (t,), (jnp.ones_like(t),))[1]

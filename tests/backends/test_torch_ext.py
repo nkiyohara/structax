@@ -39,10 +39,12 @@ def test_sparse_import_actions_solves_round_trips_and_gradients(
     assert operator.values.device == source.device and operator.values.dtype == dtype
     assert stx.positive_definite in operator.properties
     rhs = tensor([1, 2, -1], dtype=dtype)
-    product = stx.compute(operator @ rhs, limits=stx.Limits(form=0))
+    product = stx.compute(operator @ rhs, limits=stx.Limits(form=0), return_result=True)
     torch.testing.assert_close(product.unwrap(), matrix @ rhs)
     method = None if static_pattern else stx.CG(preconditioner=None, rtol=1e-12)
-    answer = stx.compute(stx.solve(operator, rhs, method=method), limits=stx.Limits(form=0))
+    answer = stx.compute(
+        stx.solve(operator, rhs, method=method), limits=stx.Limits(form=0), return_result=True
+    )
     torch.testing.assert_close(answer.unwrap(), torch.linalg.solve(matrix, rhs))
     np.testing.assert_array_equal(to_scipy(operator.H).toarray(), matrix.mH.resolve_conj().numpy())
     gradient = torch.autograd.grad(answer.value.real.sum(), source)[0].to_dense()
@@ -58,7 +60,7 @@ def test_sparse_duplicate_entries_keep_gradients(static_pattern):
         torch.tensor([[0, 0, 1], [0, 0, 1]]), values, (2, 2), check_invariants=True
     )
     operator = sxt.from_torch_sparse(source, static_pattern=static_pattern)
-    result = stx.compute(operator @ tensor([2, 3]), limits=stx.Limits(form=0))
+    result = stx.compute(operator @ tensor([2, 3]), limits=stx.Limits(form=0), return_result=True)
     torch.testing.assert_close(result.unwrap(), tensor([6, 12]))
     gradient = torch.autograd.grad(result.value.sum(), values)[0]
     torch.testing.assert_close(gradient, tensor([2, 2, 3]))
@@ -72,7 +74,9 @@ def test_sparse_integer_duplicates_are_not_coalesced_before_promotion(static_pat
     )
     operator = sxt.from_torch_sparse(source, static_pattern=static_pattern)
     torch.testing.assert_close(operator.values, values)
-    torch.testing.assert_close(stx.compute(operator @ tensor([1])).unwrap(), tensor([200]))
+    torch.testing.assert_close(
+        stx.compute(operator @ tensor([1]), return_result=True).unwrap(), tensor([200])
+    )
 
 
 @pytest.mark.filterwarnings("ignore:Sparse CSR tensor support is in beta state:UserWarning")
@@ -88,12 +92,16 @@ def test_sparse_compressed_duplicates_and_empty_inputs(layout, static_pattern):
         check_invariants=False,
     )
     operator = sxt.from_torch_sparse(source, static_pattern=static_pattern)
-    torch.testing.assert_close(stx.compute(operator @ tensor([2, 3])).unwrap(), tensor([6, 12]))
+    torch.testing.assert_close(
+        stx.compute(operator @ tensor([2, 3]), return_result=True).unwrap(), tensor([6, 12])
+    )
     source = getattr(torch.zeros((2, 3), dtype=torch.float64), f"to_sparse_{layout}")()
     operator = sxt.from_torch_sparse(source, static_pattern=static_pattern)
     assert operator.shape == (2, 3)
     assert operator.values.numel() == 0
-    torch.testing.assert_close(stx.compute(operator @ tensor([1, 2, 3])).unwrap(), tensor([0, 0]))
+    torch.testing.assert_close(
+        stx.compute(operator @ tensor([1, 2, 3]), return_result=True).unwrap(), tensor([0, 0])
+    )
 
 
 def test_sparse_import_rejects_dense_nonmatrix_and_hybrid_tensors():
@@ -115,7 +123,7 @@ def test_sparse_import_keeps_cuda_storage(static_pattern):
     if not static_pattern:
         assert operator.rows.device == operator.cols.device == source.device
     rhs = torch.ones(3, dtype=torch.float64, device="cuda")
-    torch.testing.assert_close(stx.compute(operator @ rhs).unwrap(), rhs)
+    torch.testing.assert_close(stx.compute(operator @ rhs, return_result=True).unwrap(), rhs)
 
 
 class Model(torch.nn.Module):
@@ -148,7 +156,9 @@ def test_gauss_newton_solve_and_gradient_with_tied_weights():
         model.weight
     )
     assert jac.shape == (3, 2)
-    pred, adjoint, diag = stx.compute((jac @ g, jac.H @ target, stx.diagonal(jac)))
+    pred, adjoint, diag = stx.compute(
+        (jac @ g, jac.H @ target, stx.diagonal(jac)), return_result=True
+    )
     assert pred.ok and adjoint.ok and diag.ok
     torch.testing.assert_close(pred.value, jac_dense @ g)
     torch.testing.assert_close(adjoint.value, jac_dense.mH @ target)
@@ -156,7 +166,9 @@ def test_gauss_newton_solve_and_gradient_with_tied_weights():
 
     precision = jac.H @ jac + stx.identity(params.size)
     method = stx.CG(preconditioner=None, rtol=1e-12)
-    solve = stx.compute(stx.solve(precision, g, method=method), limits=stx.Limits(form=0))
+    solve = stx.compute(
+        stx.solve(precision, g, method=method), limits=stx.Limits(form=0), return_result=True
+    )
     expected = torch.linalg.solve(jac_dense.mH @ jac_dense + torch.eye(2, dtype=g.dtype), g)
     assert solve.ok
     torch.testing.assert_close(solve.value, expected)
@@ -188,9 +200,11 @@ def test_hessian_solve_diagonal_and_gradients():
     assert stx.hermitian in hess.properties
     hess = stx.assume(hess, stx.positive_definite)
     dense = scale * (x.mT @ x + torch.eye(2, dtype=x.dtype))
-    direct, diag = stx.compute((stx.solve(hess, rhs), stx.diagonal(hess)))
+    direct, diag = stx.compute((stx.solve(hess, rhs), stx.diagonal(hess)), return_result=True)
     method = stx.GMRES(preconditioner=None, rtol=1e-12, restart=2)
-    iterative = stx.compute(stx.solve(hess, rhs, method=method), limits=stx.Limits(form=0))
+    iterative = stx.compute(
+        stx.solve(hess, rhs, method=method), limits=stx.Limits(form=0), return_result=True
+    )
     assert direct.ok and iterative.ok and diag.ok
     expected = torch.linalg.solve(dense, rhs)
     torch.testing.assert_close(direct.value, expected)
@@ -246,7 +260,7 @@ def test_resource_copies_capture_third_party_modules_without_copy_hooks():
     del model
     gc.collect()
     assert old() is None
-    value, jvp, hvp = stx.compute((operator @ x, jac @ x, hess @ x))
+    value, jvp, hvp = stx.compute((operator @ x, jac @ x, hess @ x), return_result=True)
     torch.testing.assert_close(value.unwrap(), 3 * params.vector * x)
     torch.testing.assert_close(jvp.unwrap(), 3 * x.square())
     torch.testing.assert_close(hvp.unwrap(), 9 * x.pow(3))
@@ -304,7 +318,7 @@ def test_module_copy_hooks_capture_configuration_for_operators(slots):
     model.eval()
     jac = params.jacobian(lambda m, v: m(v), x)
     hess = params.hessian(lambda m, v: m(v).square().sum() / 2, x)
-    product, jvp, hvp = stx.compute((operator @ x, jac @ x, hess @ x))
+    product, jvp, hvp = stx.compute((operator @ x, jac @ x, hess @ x), return_result=True)
     assert product.ok and jvp.ok and hvp.ok
     torch.testing.assert_close(product.value, model.weight * x)
     torch.testing.assert_close(jvp.value, x.square())
@@ -329,8 +343,8 @@ def test_plan_reuse_reads_the_copied_module_configuration():
     plan = stx.plan(first)
     assert stx.plan(changed) is not plan
     assert stx.plan(repeated) is plan
-    torch.testing.assert_close(stx.compute(first).value, 2 * x)
-    torch.testing.assert_close(stx.compute(changed).value, 3 * x)
+    torch.testing.assert_close(stx.compute(first), 2 * x)
+    torch.testing.assert_close(stx.compute(changed), 3 * x)
 
 
 def test_a_copy_hook_can_rebuild_a_child_but_must_capture_its_configuration():
@@ -356,7 +370,7 @@ def test_a_copy_hook_can_rebuild_a_child_but_must_capture_its_configuration():
     x = torch.ones(2)
     operator = sxt.linear(model, x)
     model[0].scale = 3
-    torch.testing.assert_close(stx.compute(operator @ x).unwrap(), 2 * x)
+    torch.testing.assert_close(stx.compute(operator @ x, return_result=True).unwrap(), 2 * x)
     with pytest.raises(TypeError, match="live source module"):
         sxt.linear(SharesChild(model[0]), x)
 
@@ -368,7 +382,9 @@ def test_linear_layer_action_adjoint_and_weight_gradient(dtype):
     if dtype.is_complex:
         x, y = (1 + 1j) * x, (1 - 2j) * y
     operator = sxt.linear(model, x)
-    product, adjoint = stx.compute((operator @ x, operator.H @ y), limits=stx.Limits(form=0))
+    product, adjoint = stx.compute(
+        (operator @ x, operator.H @ y), limits=stx.Limits(form=0), return_result=True
+    )
     assert product.ok and adjoint.ok
     torch.testing.assert_close(product.value, model(x))
     torch.testing.assert_close(adjoint.value, model.weight.mH @ y)
@@ -383,7 +399,9 @@ def test_linear_pytree_and_parameterless_module():
 
     operator = sxt.linear(Double(), {"a": tensor([1, 2]), "b": tensor(3)})
     vector = tensor([1 + 2j, 2, 3 - 1j], dtype=torch.complex128)
-    product, diagonal = stx.compute((operator.H @ vector, stx.diagonal(operator)))
+    product, diagonal = stx.compute(
+        (operator.H @ vector, stx.diagonal(operator)), return_result=True
+    )
     assert product.ok and diagonal.ok
     torch.testing.assert_close(product.value, 2 * vector)
     torch.testing.assert_close(diagonal.value, tensor([2, 2, 2]))
@@ -406,7 +424,7 @@ def test_linear_reuses_the_plan_and_releases_module_state():
     del model, first
     gc.collect()
     assert module() is None and original_weight() is None
-    answer = planned(second)
+    answer = planned(second, return_result=True)
     assert answer.ok
     torch.testing.assert_close(answer.value, rhs)
     del second, answer
@@ -422,7 +440,7 @@ def test_differential_plan_reuses_structure_for_new_values():
     first = sxt.space(model).jacobian(residual, {"x": x, "target": target}) @ rhs
     second = sxt.space(model).jacobian(residual, {"x": 2 * x, "target": target}) @ rhs
     assert stx.plan(first) is stx.plan(second)
-    assert not torch.equal(stx.compute(first).value, stx.compute(second).value)
+    assert not torch.equal(stx.compute(first), stx.compute(second))
 
 
 def test_differential_accepts_unhashable_static_arguments():
@@ -434,7 +452,7 @@ def test_differential_accepts_unhashable_static_arguments():
     rhs = tensor([1.0, -2.0])
     jac = params.jacobian(select, x, np.array([0, 1]))
     reverse = params.jacobian(select, x, np.array([1, 0]))
-    first, second = stx.compute((jac @ rhs, reverse @ rhs))
+    first, second = stx.compute((jac @ rhs, reverse @ rhs), return_result=True)
     assert first.ok and second.ok
     torch.testing.assert_close(first.value, second.value.flip((0,)))
 
@@ -463,9 +481,9 @@ def test_linear_captures_configuration_independently_of_the_source_lifetime():
     del source
     gc.collect()
     assert before is not after
-    torch.testing.assert_close(before(train).value, 2 * x)
-    torch.testing.assert_close(after(evaluation).value, 3 * x)
-    torch.testing.assert_close(stx.compute(changed).value, 4 * x)
+    torch.testing.assert_close(before(train), 2 * x)
+    torch.testing.assert_close(after(evaluation), 3 * x)
+    torch.testing.assert_close(stx.compute(changed), 4 * x)
 
 
 def test_linear_snapshots_inherited_slots_and_their_shared_attributes():
@@ -490,8 +508,8 @@ def test_linear_snapshots_inherited_slots_and_their_shared_attributes():
     source[0].scale = [2]
     separate = sxt.linear(source, x) @ x
     assert stx.plan(separate) is not stx.plan(shared)
-    torch.testing.assert_close(stx.compute(shared).value, 2 * x)
-    torch.testing.assert_close(stx.compute(separate).value, torch.zeros_like(x))
+    torch.testing.assert_close(stx.compute(shared), 2 * x)
+    torch.testing.assert_close(stx.compute(separate), torch.zeros_like(x))
 
 
 def test_linear_keeps_opaque_configuration_private_to_its_plan():
@@ -515,8 +533,8 @@ def test_linear_keeps_opaque_configuration_private_to_its_plan():
     config.scale = 3
     second = sxt.linear(Scale(config), x) @ x
     assert stx.plan(first) is not stx.plan(second)
-    torch.testing.assert_close(stx.compute(first).value, 2 * x)
-    torch.testing.assert_close(stx.compute(second).value, 3 * x)
+    torch.testing.assert_close(stx.compute(first), 2 * x)
+    torch.testing.assert_close(stx.compute(second), 3 * x)
 
 
 def test_parameter_space_captures_configuration_for_both_derivatives():
@@ -550,7 +568,7 @@ def test_parameter_space_captures_configuration_for_both_derivatives():
     gc.collect()
     assert source() is None
     for pair, expected in ((before, (1, 1)), (after, (3, 9))):
-        jac, hess = stx.compute(pair)
+        jac, hess = stx.compute(pair, return_result=True)
         assert jac.ok and hess.ok
         torch.testing.assert_close(jac.value, expected[0] * x)
         torch.testing.assert_close(hess.value, expected[1] * x)
@@ -612,11 +630,11 @@ def test_rebuilt_module_callbacks_use_owned_config_and_dynamic_tensor_inputs():
     for factor in (1.0, 2.0):
         with torch.no_grad():
             weight.fill_(3 * factor)
-        result = plan(q).unwrap()
+        result = plan(q, return_result=True).unwrap()
         torch.testing.assert_close(result, 2 * x * weight)
         (gradient,) = torch.autograd.grad(result.sum(), (weight,))
         torch.testing.assert_close(gradient, 2 * x)
-    torch.testing.assert_close(stx.compute(jac @ tensor([1.0])).unwrap(), 2 * x)
+    torch.testing.assert_close(stx.compute(jac @ tensor([1.0]), return_result=True).unwrap(), 2 * x)
 
 
 @pytest.mark.parametrize("capture", ["default", "keyword", "object", "slot", "bound"])
@@ -657,7 +675,7 @@ def test_callbacks_cannot_share_mutable_captures(capture):
     if capture == "bound":
         operator = sxt.linear(source, x)
         source.action.__self__.values[0] = 5
-        torch.testing.assert_close(stx.compute(operator @ x).unwrap(), 2 * x)
+        torch.testing.assert_close(stx.compute(operator @ x, return_result=True).unwrap(), 2 * x)
     else:
         with pytest.raises(TypeError, match="live source"):
             sxt.linear(source, x)
@@ -706,7 +724,7 @@ def test_copy_hooks_must_copy_builtin_method_receivers(method, independent):
     if independent:
         operator = sxt.linear(source, x)
         values.append(2)
-        torch.testing.assert_close(stx.compute(operator @ x).unwrap(), x)
+        torch.testing.assert_close(stx.compute(operator @ x, return_result=True).unwrap(), x)
     else:
         with pytest.raises(TypeError, match="live source"):
             sxt.linear(source, x)

@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import Any, Literal, overload
 
 from ..algebra import OpenHypergraph
-from ..answers import Diagnostics, Result
+from ..answers import Diagnostics, Result, values
 from ..backends import by_name
 from ..backends.base import Backend
 from ..backends.batching import batch_implicit
@@ -94,34 +94,45 @@ class Plan:
     limits: Limits
 
     @overload
-    def __call__(self, queries: Query | OpenHypergraph) -> Result[Any]: ...
-
-    @overload
-    def __call__(self, queries: tuple[Query, Query]) -> tuple[Result[Any], Result[Any]]: ...
+    def __call__(
+        self, queries: Query | OpenHypergraph, *, return_result: Literal[True]
+    ) -> Result[Any]: ...
 
     @overload
     def __call__(
-        self, queries: tuple[Query, Query, Query]
+        self, queries: tuple[Query, Query], *, return_result: Literal[True]
+    ) -> tuple[Result[Any], Result[Any]]: ...
+
+    @overload
+    def __call__(
+        self, queries: tuple[Query, Query, Query], *, return_result: Literal[True]
     ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
     @overload
     def __call__(
-        self, queries: tuple[Query, Query, Query, Query]
+        self, queries: tuple[Query, Query, Query, Query], *, return_result: Literal[True]
     ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
     @overload
-    def __call__(self, queries: tuple[Query, ...]) -> tuple[Result[Any], ...]: ...
+    def __call__(
+        self, queries: tuple[Query, ...], *, return_result: Literal[True]
+    ) -> tuple[Result[Any], ...]: ...
 
     @overload
-    def __call__(self, queries: list[_Q]) -> list[Result[Any]]: ...
+    def __call__(self, queries: list[_Q], *, return_result: Literal[True]) -> list[Result[Any]]: ...
 
     @overload
-    def __call__(self, queries: Mapping[_K, Query]) -> dict[_K, Result[Any]]: ...
+    def __call__(
+        self, queries: Mapping[_K, Query], *, return_result: Literal[True]
+    ) -> dict[_K, Result[Any]]: ...
 
     @overload
-    def __call__(self, queries: _QueryRoot[_Tree]) -> Results: ...
+    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: Literal[True]) -> Results: ...
 
-    def __call__(self, queries: _QueryRoot[_Tree]) -> Results:
+    @overload
+    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any: ...
+
+    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any:
         raise NotImplementedError
 
     def explain(self, *, brief=False, derivative=None) -> str:
@@ -135,7 +146,10 @@ class Plan:
         if self.backend.name == "jax":
             import jax
 
-            return jax.jit(self, **kwargs)
+            static = kwargs.pop("static_argnames", ()) or ()
+            if isinstance(static, str):
+                static = (static,)
+            return jax.jit(self, static_argnames=(*static, "return_result"), **kwargs)
         if self.backend.name == "torch":
             import torch
 
@@ -309,7 +323,7 @@ class RulePlan(Plan):
 
         return restore(records)
 
-    def __call__(self, queries: _QueryRoot[_Tree]) -> Results:
+    def __call__(self, queries: _QueryRoot[_Tree], *, return_result: bool = False) -> Any:
         """Answer `queries`, which must have the structure the plan was made for."""
         structure, arrays = split(queries)
         if structure != self.structure:
@@ -349,7 +363,8 @@ class RulePlan(Plan):
                 )
             )
         template = self.structure.tree if isinstance(queries, Batch) else queries
-        return _pack(template, iter(answers))
+        results = _pack(template, iter(answers))
+        return results if return_result else values(results)
 
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
