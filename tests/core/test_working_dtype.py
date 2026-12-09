@@ -305,9 +305,10 @@ def test_contraction_budget_includes_optional_residual():
         q = stx.solve(stx.einsum("ij->ij", np.eye(2)), np.ones(2))
         cheap, checked = (stx.cost(q, check=c) for c in (False, True))
         assert checked.checks.flops > cheap.checks.flops
-        budget = int(
+        total = (
             cheap.factor.flops + sum(w.flops for w in cheap.queries.values()) + cheap.checks.flops
         )
+        budget = int(np.ceil(float(total)))
         np.testing.assert_array_equal(
             stx.compute(q, check=False, limits=stx.Limits(flops=budget)), 1
         )

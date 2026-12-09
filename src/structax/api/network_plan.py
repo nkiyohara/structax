@@ -4,24 +4,47 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from html import escape
+from itertools import islice
 from math import prod
+from time import perf_counter
 
 import numpy as np
 
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..backends import by_name
-from ..egraph import EGraph, ExtractedPlan, execute, extract, saturate
+from ..backends.batching import map_batch
+from ..egraph import EGraph, ExtractedPlan, compile_network_program, saturate
+from ..egraph.extraction import ranked_extractions
 from ..egraph.lower import lower_query
 from ..errors import PlanningError, Unsupported
 from ..fields import Structured, dataclass_fields, map_container, map_leaves, map_nodes
+from ..ir import Output, Program
+from ..ir.trace import live, target_time
 from ..kernels.cost import Cost, Work
 from ..kernels.declare import resolve_dtype
 from ..limits import Limits
 from ..operators import Dense, Operator
-from ..planner.autotune import StageTelemetry
+from ..planner.assemble import Fragments, LimitExceeded, check_limits
+from ..planner.autotune import (
+    CandidateTiming,
+    TuningResult,
+    array_device,
+    measure,
+    require_concrete,
+    tune_plan,
+    validate_count,
+)
+from ..planner.extract import feasible_candidates
 from ..planner.goals import RewriteStep
-from ..planner.structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
+from ..planner.structure import (
+    Batch,
+    InputLayout,
+    InputSlot,
+    input_slots,
+    strong_arrays,
+    torch_input_binding,
+)
 from ..properties import hermitian, implied
 from ..queries import (
     Apply,
@@ -35,9 +58,11 @@ from ..queries import (
     entry_dtype,
     promoted_working_dtype,
 )
+from ..rules import Rules
 from ..rules.schur_values import magnitude_order
-from .plans import Plan, _compile_rule_plan, _plan_cache, _raw_value
-from .recording import _inspection, _promises_html
+from .calibrate import calibrate_target
+from .plans import _compile_rule_plan, _plan_cache, _ProgramPlan
+from .recording import _promises_html
 
 
 def contains_network(tree):
@@ -129,43 +154,50 @@ class _NetworkOutputSlot(Dense):
         return (self.status,)
 
 
-@dataclass(frozen=True)
-class _FallbackStage:
-    """A fallback query kernel over checked outputs of the extracted DAG."""
-
-    plan: Plan
-    inputs: tuple[int, ...]
-    contractions: tuple[tuple[int, tuple], ...]
-
-    def run(self, arrays, results):
-        extra = tuple(
-            value
-            for i, shape in self.contractions
-            for value in (results[i].value.reshape(shape), results[i].status)
-        )
-        values = arrays + extra
-        queries = bind_inputs(self.plan.structure, tuple(values[i] for i in self.inputs))
-        token = _inspection.set(None)
-        try:
-            return self.plan(queries, return_result=True)
-        finally:
-            _inspection.reset(token)
-
-
 @dataclass(frozen=True, eq=False)
-class _NetworkPlan(Plan):
+class _NetworkPlan(_ProgramPlan):
+    _native_autodiff = True
+
     structure: InputLayout
-    _program: ExtractedPlan
-    _storage: dict
+    _program: Program
+    _extracted: ExtractedPlan
+    rules: Rules
     limits: Limits
     check: bool
-    output_bindings: tuple
-    fallback_stage: _FallbackStage | None
-    _verified: tuple = ()
-    _relied_on: tuple = ()
+    _fallback_description: str
+    _fallback_steps: tuple
+    _fallback_rules: tuple
+    _fallback_methods: tuple
+    _verified: tuple
+    _relied_on: tuple
+    tuning: TuningResult | None = None
 
-    def compile(self, **kwargs):
-        return super().compile(**kwargs)
+    def __post_init__(self):
+        if self.structure.backend == "torch":
+            object.__setattr__(self, "_bind_tensors", torch_input_binding(self.structure))
+
+    def _bind_queries(self, queries):
+        if self.structure.backend == "torch" and not isinstance(queries, Batch):
+            from torch.compiler import is_compiling
+
+            if is_compiling():
+                return self.structure, self._bind_tensors(queries)
+        return super()._bind_queries(queries)
+
+    @property
+    def _root_count(self):
+        return len(self._program.results)
+
+    def call(self, *arrays):
+        return self._primal(*arrays)
+
+    def _batch_call(self, *arrays):
+        if arrays[0].shape[0] == 0:
+            return self._empty_batch(*arrays)
+        if self.backend.name == "torch":
+            # Inputs are already flat and the primal returns only nested tuples.
+            return self.backend.kernels["map"](self._primal, *arrays, count=arrays[0].shape[0])
+        return map_batch(self._primal, arrays, self.backend)
 
     @property
     def exact(self):
@@ -173,97 +205,103 @@ class _NetworkPlan(Plan):
 
     @property
     def methods(self):
-        fallback = self.fallback_stage.plan.methods if self.fallback_stage else ()
-        return tuple(dict.fromkeys((*self._program.methods, *fallback)))
+        return tuple(dict.fromkeys((*self._extracted.methods, *self._fallback_methods)))
 
     @property
     def rewrite_steps(self):
         steps = tuple(
             RewriteStep(rule, None, None, source, result)
-            for rule, source, result in self._program.rewrite_steps
+            for rule, source, result in self._extracted.rewrite_steps
         )
-        return steps + (self.fallback_stage.plan.rewrite_steps if self.fallback_stage else ())
+        return steps + self._fallback_steps
 
     @property
     def rules_used(self):
-        fallback = self.fallback_stage.plan.rules_used if self.fallback_stage else ()
-        return tuple(dict.fromkeys((*[s.rule for s in self.rewrite_steps], *fallback)))
+        return tuple(dict.fromkeys((*[s.rule for s in self.rewrite_steps], *self._fallback_rules)))
 
     @property
     def verified(self):
-        return self._verified + (self.fallback_stage.plan.verified if self.fallback_stage else ())
+        return self._verified
 
     @property
     def relied_on(self):
-        return self._relied_on + (self.fallback_stage.plan.relied_on if self.fallback_stage else ())
-
-    @property
-    def telemetry(self):
-        cost = self.cost()
-        return (
-            StageTelemetry("factor", cost.factor),
-            *(StageTelemetry(name, work) for name, work in cost.queries.items()),
-            StageTelemetry("check", cost.checks),
-        )
+        return self._relied_on
 
     def _repr_html_(self):
         promises = _promises_html(self.verified, self.relied_on)
         return f"<div><pre>{escape(self.explain())}</pre>{promises}</div>"
 
     def __repr__(self):
-        roots = len(self.output_bindings)
-        return f"Plan({roots} network roots, {len(self._program.chosen)} operations)"
+        roots = self._root_count
+        return f"Plan({roots} network roots, {len(self._program.body)} operations)"
 
     @cached_property
     def backend(self):
         return by_name(self.structure.backend)
 
-    def __call__(self, queries, *, return_result: bool = False):
-        structure, arrays = separate_inputs(queries)
-        if structure != self.structure:
-            raise ValueError("The query structure differs from this plan")
-        recording = _inspection.get()
-        if recording is not None:
-            recording._record(self, arrays)
-        bindings = map_leaves(self._storage, lambda _, slot: arrays[slot.index])
-        results = execute(self._program, bindings, verify_residuals=self.check)
-        fallback = self.fallback_stage.run(arrays, results) if self.fallback_stage else ()
-        output_bindings = iter(self.output_bindings)
-
-        def answer(q):
-            native, i = next(output_bindings)
-            result = _answer(q, results[i]) if native else fallback[i]
-            return result if return_result else _raw_value(result)
-
-        return _map_roots(queries, answer)
-
     def explain(self, *, brief=False, derivative=None):
         if derivative is not None:
             raise Unsupported("Relational plans use native backend differentiation")
-        description = self._program.explain()
-        if brief:
-            description = description.rsplit("\n", 1)[0]
-        if self.fallback_stage:
-            description += "\n" + self.fallback_stage.plan.explain(brief=brief)
-        return description
+        description = self._extracted.explain().rsplit("\n", 1)[0]
+        if self._fallback_description:
+            description += "\n" + self._fallback_description
+        return description if brief else f"{description}\n{self.cost()}"
 
     def cost(self, *, paths=None, derivative=None):
         if derivative is not None:
             raise Unsupported("Derivative costs are unavailable for relational plans")
-        roots = set(self._program.roots)
-        setup = sum(
-            (work for i, work in self._program._numerical_work.items() if i not in roots), Work()
+        return self._instruction_cost
+
+    @cached_property
+    def _instruction_cost(self):
+        # Status and diagnostic dependencies which do not also compute numerical
+        # answers belong to checks. Ignore the mask predicate at output boundaries.
+        program = self._program
+        checks, _ = live(
+            program.body,
+            [v for r in program.results for v in (r.status, *(v for _, v in r.diagnostics))],
         )
-        queries = {f"%{i}": self._program._numerical_work[i] for i in self._program.roots}
-        if self.fallback_stage:
-            stage = self.fallback_stage.plan.cost(paths=paths)
-            return Cost(
-                setup + stage.factor,
-                queries | stage.queries,
-                stage.checks + self._program._check_work,
-                stage.sizes,
-            )
-        return Cost(setup, queries, self._program._check_work, {})
+        status_values = {v for ins in checks for v in ins.outputs}
+        dependencies = {v: ins for ins in program.body for v in ins.outputs}
+        uses = {}
+        for i, result in enumerate(program.results):
+            pending = list(result.value if isinstance(result.value, tuple) else (result.value,))
+            seen = set()
+            while pending:
+                value = pending.pop()
+                ins = dependencies.get(value)
+                if ins is None or id(ins) in seen:
+                    continue
+                seen.add(id(ins))
+                if ins.op == "where":
+                    predicate = dependencies.get(ins.inputs[0])
+                    if (
+                        predicate is not None
+                        and predicate.op == "eq"
+                        and predicate.inputs[0] in status_values
+                    ):
+                        # The query masks invalid output using its execution status.
+                        pending.append(ins.inputs[1])
+                        continue
+                uses.setdefault(id(ins), []).append(i)
+                args = ins.inputs[:1] if ins.op == "guard" else ins.inputs
+                pending.extend(v for arg in args for v in getattr(arg, "captures", (arg,)))
+        shared, checks = [], []
+        queries = [[] for _ in program.results]
+        for ins in program.body:
+            owners = uses.get(id(ins), ())
+            bucket = checks if not owners else shared if len(owners) > 1 else queries[owners[0]]
+            bucket.append(ins.work)
+        return Cost(
+            Work.sum(shared),
+            {f"%{i}": Work.sum(q) for i, q in enumerate(queries)},
+            Work.sum(checks),
+            {},
+        )
+
+
+def is_network_plan(plan):
+    return isinstance(plan, _NetworkPlan)
 
 
 def named_sizes(queries, names):
@@ -293,6 +331,10 @@ def named_sizes(queries, names):
 
 @_plan_cache
 def _compile_network_plan(structure, rules, limits, check, default_dtype):
+    return _network_candidates(structure, rules, limits, check, default_dtype, count=1)[0]
+
+
+def _network_candidates(structure, rules, limits, check, default_dtype, *, count):
     # Operator wrappers can be rebuilt independently at each occurrence by separate_inputs().
     # Intern their slot-based structures so both query roots share the same generator.
     storage_ids = {}
@@ -371,7 +413,7 @@ def _compile_network_plan(structure, rules, limits, check, default_dtype):
 
     _map_roots(structure.tree, lower)
     if not roots:
-        return _compile_rule_plan(structure, rules, limits, check, default_dtype)
+        return (_compile_rule_plan(structure, rules, limits, check, default_dtype),)
     saturate(graph, rules.network_rewrites)
     # Only explicitly requested tensor outputs enlarge the implicit form bound.
     if limits.form is None and contractions:
@@ -386,45 +428,179 @@ def _compile_network_plan(structure, rules, limits, check, default_dtype):
         extraction_limits = replace(limits, form=allowance)
     else:
         extraction_limits = limits
-    program = extract(graph, roots, extraction_limits, target=limits.target, check=check)
-    program._output_dtypes.update((program.roots[i], dtype) for i, dtype in output_dtypes.items())
     stage = None
+    inputs = {}
     if fallback:
-        inputs = {}
 
         def compact(_, slot):
             return replace(slot, index=inputs.setdefault(slot.index, len(inputs)))
 
         template = InputLayout(map_leaves(tuple(fallback), compact), structure.backend)
-        remaining = replace(
+        # Only its query outputs survive fusion. Standalone rule programs retain
+        # additional factors for differentiation, which do not count here.
+        stage_limits = replace(limits, flops=None, memory=None, column_loops=None)
+        stage = _compile_rule_plan(template, rules, stage_limits, check, default_dtype)
+
+    def finalize(builder, records, stage):
+        rule_outputs = []
+        if stage:
+            extra = tuple(
+                value
+                for i, shape in contractions.values()
+                for value in (records[i].value.reshape(shape), records[i].status)
+            )
+            values = builder.inputs + extra
+            bound = dict(zip(stage._program.inputs, (values[i] for i in inputs), strict=True))
+            resolve = Fragments(builder, stage._assembled.graph, stage._assembled.choice).resolver(
+                stage._program.body, bound, ()
+            )
+            for r in stage._program.results[: len(fallback)]:
+                value = (
+                    tuple(map(resolve, r.value)) if isinstance(r.value, tuple) else resolve(r.value)
+                )
+                rule_outputs.append(
+                    Output(
+                        value, resolve(r.status), tuple((n, resolve(v)) for n, v in r.diagnostics)
+                    )
+                )
+        outputs = []
+        binding = iter(output_bindings)
+
+        def output(q):
+            native, i = next(binding)
+            outputs.append(_answer(q, records[i]) if native else rule_outputs[i])
+
+        _map_roots(structure.tree, output)
+        return outputs
+
+    def compile_policy(program, stage=stage):
+        program._output_dtypes.update(
+            (program.roots[i], dtype) for i, dtype in output_dtypes.items()
+        )
+        executable = compile_network_program(
+            program,
+            InputLayout(graph.storage, structure.backend),
+            slots=bound,
+            default_dtype=default_dtype,
+            working_dtype=limits.working_dtype,
+            verify_residuals=check,
+            finalize=lambda builder, records: finalize(builder, records, stage),
+        )
+        checked = program.verified_properties
+        verified, relied_on = [], []
+        for source, path, prop in promises:
+            root = graph.find(source)
+            if (root, prop) in checked:
+                verified.append((path, prop))
+            elif any((root, p) in program.required_properties for p in implied((prop,))):
+                relied_on.append((path, prop))
+        planned = _NetworkPlan(
+            structure,
+            executable,
+            program,
+            rules,
             limits,
-            **{
-                resource: getattr(limits, resource) - int(getattr(program.total_work, resource))
-                for resource in ("memory", "flops")
-                if getattr(limits, resource) is not None
-            },
+            check,
+            stage.explain(brief=True) if stage else "",
+            stage.rewrite_steps if stage else (),
+            stage.rules_used if stage else (),
+            stage.methods if stage else (),
+            tuple(dict.fromkeys((*verified, *(stage.verified if stage else ())))),
+            tuple(dict.fromkeys((*relied_on, *(stage.relied_on if stage else ())))),
         )
-        stage = _FallbackStage(
-            _compile_rule_plan(template, rules, remaining, check, default_dtype),
-            tuple(inputs),
-            tuple(contractions.values()),
+        check_limits(planned, executable)
+        return planned
+
+    # Formation constrains representation selection. FLOP and storage budgets
+    # apply to the complete SSA including casts, checks and the rule stage.
+    if limits.flops is None and limits.memory is None and limits.column_loops is None:
+        return tuple(
+            compile_policy(p)
+            for p in ranked_extractions(
+                graph, roots, extraction_limits, limits.target, check=check, count=count
+            )
         )
-    checked = program.verified_properties
-    verified, relied_on = [], []
-    for source, path, prop in promises:
-        root = graph.find(source)
-        if (root, prop) in checked:
-            verified.append((path, prop))
-        elif any((root, p) in program.required_properties for p in implied((prop,))):
-            relied_on.append((path, prop))
-    return _NetworkPlan(
-        structure,
-        program,
-        graph.storage,
-        limits,
-        check,
-        tuple(output_bindings),
-        stage,
-        tuple(dict.fromkeys(verified)),
-        tuple(dict.fromkeys(relied_on)),
+
+    def feasible(policy):
+        try:
+            return compile_policy(policy)
+        except LimitExceeded:
+            if stage is not None:
+                alternatives = feasible_candidates(stage._assembled.graph, stage._assembled.choice)
+                for choice in islice(alternatives, 1, None):
+                    try:
+                        return compile_policy(policy, replace(stage, _assembled=choice))
+                    except LimitExceeded:
+                        continue
+            return None
+
+    return ranked_extractions(
+        graph,
+        roots,
+        replace(extraction_limits, flops=None, memory=None),
+        limits.target,
+        check=check,
+        count=count,
+        compile_feasible=feasible,
     )
+
+
+def tune_network_plan(structure, arrays, rules, limits, check, *, tune_candidates, tune_repeats):
+    count = validate_count("tune_candidates", tune_candidates)
+    repeats = validate_count("tune_repeats", tune_repeats)
+    require_concrete(arrays)
+    start = perf_counter()
+    backend = by_name(structure.backend)
+    base = _compile_network_plan.__wrapped__(structure, rules, limits, check, backend.default_dtype)
+    if not isinstance(base, _NetworkPlan):
+        return tune_plan(
+            structure,
+            arrays,
+            rules,
+            limits,
+            check,
+            tune_candidates=count,
+            tune_repeats=repeats,
+            make_runner=_compile_rule_plan.__wrapped__,
+            calibrate_target=calibrate_target,
+        )
+    slots = input_slots(structure)
+    numeric = next((s for s in slots if getattr(s.dtype, "kind", None) in ("f", "c")), None)
+    dtype = numeric.dtype if numeric else backend.default_dtype
+    device = array_device(arrays[numeric.index]) if numeric else None
+    target = limits.target or calibrate_target(
+        backend=backend.name, device=device, dtype=dtype, size=64, repeats=repeats
+    )
+    limits = replace(limits, target=target)
+    candidates = _network_candidates(
+        structure, rules, limits, check, backend.default_dtype, count=count
+    )
+    inputs = strong_arrays(arrays, backend, structure)
+    timings = []
+    for index, candidate in enumerate(candidates):
+        records, _ = candidate.call(*inputs)
+        if all(bool((status == 0).all()) for _, status, _ in records):
+            seconds = measure(lambda: candidate.call(*inputs), repeats=repeats)
+            program = candidate._program
+            timings.append(
+                CandidateTiming(
+                    index,
+                    tuple(r.name for r in candidate.rules_used),
+                    seconds,
+                    float(target_time(target, program.body, program.work)),
+                    program.work,
+                )
+            )
+    if not timings:
+        raise ValueError("No tuned candidate returned OK on the supplied values")
+    selected = min(timings, key=lambda t: t.seconds).index
+    tuning = TuningResult(
+        target,
+        tuple(timings),
+        selected,
+        repeats,
+        perf_counter() - start,
+        str(device or "default"),
+        str(dtype),
+    )
+    return replace(candidates[selected], tuning=tuning)

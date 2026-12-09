@@ -473,6 +473,15 @@ class JAX(Backend):
         "pad": lambda x, *, before=0, after=0: jnp.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
         ),
+        "logical_or": jnp.logical_or,
+        "logical_not": jnp.logical_not,
+        "einsum": lambda *xs, subscripts: jnp.einsum(subscripts, *xs),
+        "matrix_power": lambda x, *, exponent: jnp.linalg.matrix_power(x, exponent),
+        "slogdet": jnp.linalg.slogdet,
+        "pow": jnp.power,
+        "expand_dims": jnp.expand_dims,
+        "stack": lambda *xs, axis=0: jnp.stack(xs, axis=axis),
+        "diag": jnp.diag,
         "diagonal": jnp.diagonal,
         "tril": jnp.tril,
         "triu": jnp.triu,
@@ -481,9 +490,12 @@ class JAX(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda *, value, dtype: jnp.asarray(value, dtype=dtype),
+        "constant": lambda like=None, *, value, dtype: jnp.asarray(
+            value, dtype=dtype, device=getattr(like, "device", None)
+        ),
         "zeros": partial(_full, 0),
         "ones": partial(_full, 1),
+        "random_key": jax.random.key,
         "normal": lambda key, *, shape, dtype: jax.random.normal(
             key, tuple(map(int, shape)), dtype
         ),
@@ -491,7 +503,7 @@ class JAX(Backend):
             key, tuple(map(int, shape)), dtype
         ),
         "split_key": lambda key, *, count: tuple(jax.random.split(key, count)),
-        "eye": lambda *, n, dtype, like=None: jnp.eye(
+        "eye": lambda like=None, *, n, dtype: jnp.eye(
             int(n),
             dtype=dtype,
             device=getattr(like, "device", None) if isinstance(like, jax.Array) else None,

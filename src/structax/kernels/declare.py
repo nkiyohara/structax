@@ -1,6 +1,7 @@
 """Declaring a kernel."""
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from functools import partial, wraps
 from inspect import signature
 from math import prod
@@ -14,8 +15,11 @@ from ..errors import Unsupported
 from .cost import Poly, Work
 
 _declarations = {}
-_is_value = None
-_emit = None
+active_builder = ContextVar("structax_builder")
+
+
+class SymbolicValue:
+    """An operand whose kernel calls belong to a symbolic builder."""
 
 
 class RegionArgument(NamedTuple):
@@ -42,13 +46,6 @@ def _eager_region(function, ok, *args):
     if isinstance(values, tuple) and len(values) == 1:
         values = values[0]
     return values, ok
-
-
-def symbolic(is_value, emit):
-    """Tell kernels how to recognize a symbolic value and how to record an instruction.
-    Called once by structax.ir."""
-    global _is_value, _emit
-    _is_value, _emit = is_value, emit
 
 
 def inexact(*operands):
@@ -227,10 +224,11 @@ def kernel(
                 elif arg is None:
                     label = parameters[i] if i < len(parameters) else str(i + 1)
                     raise TypeError(f"{op} argument {label!r} cannot be None")
-            traced = _is_value is not None and any(_is_value(x) for x in inputs)
-            if _emit is not None and (traced or not inputs):
-                outputs = _emit(op, *inputs, **static)
-                if outputs is not None:
+            traced = any(isinstance(x, SymbolicValue) for x in inputs)
+            if traced or not inputs:
+                builder = active_builder.get(None)
+                if builder is not None:
+                    outputs = builder.emit(op, *inputs, **static)
                     return outputs[0] if len(outputs) == 1 else outputs
                 if traced:
                     raise Unsupported(f"Symbolic {op} needs an active Builder")

@@ -72,13 +72,16 @@ def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, 
     return tuple(map(read, program.results))
 
 
-def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[Any, ...]:
+def run(
+    program: Program, arrays: tuple[Array, ...], backend: Backend, *, native_autodiff=True
+) -> tuple[Any, ...]:
     """The results of `program` for these input arrays.
 
     Each instruction is handed to the backend operation of its name, in order; a region
     is passed as a function of its parameters. The result is a pure function of
     `arrays` with static control flow, which the backend can compile, batch and
-    differentiate.
+    differentiate. Callers providing their own derivative program can run iterative
+    kernels directly by setting `native_autodiff=False`.
     """
     values = dict(zip(program.inputs, arrays, strict=True))
     retained = tuple(
@@ -90,7 +93,7 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
             *(v for _, v in result.diagnostics),
         )
     )
-    _execute(program.body, values, backend, retained)
+    _execute(program.body, values, backend, retained, native_autodiff=native_autodiff)
 
     def read(result):
         value = result.value
@@ -134,13 +137,60 @@ def _release_schedule(edges, retained):
     return tuple(tuple(values) for values in releases)
 
 
-def _execute(body, values, backend, retained):
+def _jax_krylov(backend, routine, operands, options):
+    """Differentiate the solved equation while retaining the primal convergence diagnostics."""
+    from jax.lax import custom_linear_solve
+
+    action, rhs, *precondition = operands
+    kernels = backend.kernels
+
+    def forward(_, b):
+        value, *info = routine(action, b, *precondition, **options)
+        return value, tuple(info)
+
+    def transposed(matvec, b):
+        ok = kernels["constant"](b, value=0, dtype="int32")
+        pre = None
+        if precondition:
+            zero = kernels["zeros"](b, shape=b.shape, dtype=b.dtype)
+
+            def pre(x):
+                # Backend VJPs use the Hermitian pairing. The linear-solve
+                # primitive supplies a plain transpose, including for complex data.
+                value, status = backend.vjp(precondition[0], zero, x.conj(), has_aux=True)
+                return value.conj(), status
+
+        value, converged, iterations, status = routine(lambda x: (matvec(x), ok), b, pre, **options)
+        return kernels["where"](converged & (status == 0), value, float("nan")), (
+            converged,
+            iterations,
+            status,
+        )
+
+    def column(b):
+        return custom_linear_solve(lambda x: action(x)[0], b, forward, transposed, has_aux=True)
+
+    if rhs.ndim == 1:
+        return column(rhs)
+    if not rhs.shape[1]:
+        return routine(*operands, **options)
+    values, info = kernels["map"](column, rhs.T, count=rhs.shape[1])
+    return values.T, info
+
+
+def _execute(body, values, backend, retained, *, native_autodiff=False):
     def function(region):
         captures = {v: values[v] for v in region.captures}
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}
-            _execute(region.body, local, backend, (*region.results, region.status))
+            _execute(
+                region.body,
+                local,
+                backend,
+                (*region.results, region.status),
+                native_autodiff=native_autodiff,
+            )
             values = tuple(local[v] for v in region.results)
             return (values[0] if len(values) == 1 else values), local[region.status]
 
@@ -158,7 +208,16 @@ def _execute(body, values, backend, retained):
 
     for ins, release in zip(body, _last_uses(body, retained), strict=True):
         operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
-        result = backend.kernels[ins.op](*operands, **dict(ins.static))
+        routine = backend.kernels[ins.op]
+        options = dict(ins.static)
+        if (
+            native_autodiff
+            and ins.op in ("conjugate_gradient", "gmres", "minres")
+            and backend.name == "jax"
+        ):
+            result = _jax_krylov(backend, routine, operands, options)
+        else:
+            result = routine(*operands, **options)
         values.update(zip(ins.outputs, _leaves(result), strict=True))
         del operands, result
         for value in release:

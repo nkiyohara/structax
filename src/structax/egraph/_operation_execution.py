@@ -8,7 +8,6 @@ from math import prod
 from operator import mul
 
 import numpy as np
-from array_api_compat import array_namespace
 
 from .. import checks
 from .. import kernels as k
@@ -72,7 +71,7 @@ def _factored(node, parts, strategy, like):
         q, r = k.qr(left.matrix / d[:, None])
         update = r @ (right.matrix / d[None, :])
         small = update @ q
-        tol = checks.tolerance(len(d), d.dtype)
+        tol = checks.tolerance(int(d.shape[0]), d.dtype)
         symmetric = _magnitude(update - small @ _h(q)) <= tol * (1 + _magnitude(update))
         chol = _factor(
             "cholesky",
@@ -80,11 +79,11 @@ def _factored(node, parts, strategy, like):
         )
         z = k.normal(
             key,
-            shape=(len(d), *sig.inputs.shape),
+            shape=(int(d.shape[0]), *sig.inputs.shape),
             dtype=working_dtype(
                 canonical_dtype(left.like), canonical_dtype(right.like), canonical_dtype(d)
             ),
-        ).reshape((len(d), sig.inputs.size))
+        ).reshape((int(d.shape[0]), sig.inputs.size))
         thin = _h(q) @ z
         draw = _dense(sig, d[:, None] * (z + q @ (chol.cholesky @ thin - thin)))
         draw.status = k.maximum(chol.status, _status(symmetric, Status.VIOLATED))
@@ -156,11 +155,11 @@ def _factored(node, parts, strategy, like):
             cols = x.shape[1]
 
             def reindex(v, shape, perm):
-                return (
-                    array_namespace(v)
-                    .permute_dims(v.reshape((*shape, cols)), (*perm, len(shape)))
-                    .reshape((prod(shape), cols))
-                )
+                return k.moveaxis(
+                    v.reshape((*shape, cols)),
+                    source=tuple(map(int, perm)),
+                    destination=tuple(range(len(shape))),
+                ).reshape((prod(shape), cols))
 
             return reindex(fn(reindex(x, sig.inputs.shape, order)), op.sig.outputs.shape, reverse)
 
@@ -182,7 +181,9 @@ def _factored(node, parts, strategy, like):
             n = sig.inputs.size
             grid = k.arange(like, n=n)
             cols = [
-                a.action(parts[1].action(k.astype(grid == j, dtype=canonical_dtype(like))[:, None]))
+                a.action(
+                    parts[1].action(k.astype(k.eq(grid, j), dtype=canonical_dtype(like))[:, None])
+                )
                 for j in range(n)
             ]
             v = (
@@ -194,10 +195,7 @@ def _factored(node, parts, strategy, like):
             v = a.action(parts[1].matrix)
         return _dense(
             sig,
-            v
-            + array_namespace(v).eye(
-                sig.inputs.size, dtype=v.dtype, device=getattr(v, "device", None)
-            ),
+            v + k.eye(v, n=sig.inputs.size, dtype=v.dtype),
         )
     if form == "woodbury":
         base, left, core, right = parts
@@ -217,7 +215,7 @@ def _factored(node, parts, strategy, like):
             ]
         else:
             terms = [(p.tensor, 1) for p in parts]
-        phase = reduce(mul, (p[0] ** w for p, w in terms))
+        phase = reduce(mul, (k.pow(p[0], w) for p, w in terms))
         log = sum(k.real(p[1]) * w for p, w in terms)
         return _det_answer(sig, phase, log, "slogdet" in form)
     if form == "eigenvalue_products":
@@ -230,8 +228,8 @@ def _factored(node, parts, strategy, like):
     if form == "inverse_diagonal":
         grid = k.arange(a.like, n=a.sig.inputs.size)
         d = [
-            a.solve(k.astype(grid == j, dtype=canonical_dtype(a.like))[:, None])[j, 0]
-            for j in range(len(grid))
+            a.solve(k.astype(k.eq(grid, j), dtype=canonical_dtype(a.like))[:, None])[j, 0]
+            for j in range(int(grid.shape[0]))
         ]
         return _dense(sig, _stack(d) if d else grid)
     if form == "tucker":

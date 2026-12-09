@@ -69,6 +69,7 @@ class ExtractedPlan:
     _check: bool = True
     _working_dtype: str | None = None
     _output_dtypes: dict = field(default_factory=dict)
+    _compiled_layouts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     rewrite_steps: tuple = ()
 
@@ -583,6 +584,10 @@ class _Search:
 
 
 def extract(egraph, roots, limits=Limits(), target=None, *, check=True):
+    return ranked_extractions(egraph, roots, limits, target, check=check)[0]
+
+
+def ranked_extractions(egraph, roots, limits, target, *, check, count=1, compile_feasible=None):
     """Enumerate acyclic assignments with a single representation per reachable class.
 
     The numeric search includes contraction frontiers. A bounded search that
@@ -643,19 +648,27 @@ def extract(egraph, roots, limits=Limits(), target=None, *, check=True):
     ]
     form = limits.form if limits.form is not None else max([dimension, *stored, *requested])
     search = _Search(egraph, limits, target, form, check)
-    best = None
+    best = []
     visited = 0
     # The agenda holds (pending postorder visits, immutable assignment, setup cost).
     # Ancestors belong to a visit, so sibling queries can share a completed class.
     agenda = [([(i, None, frozenset()) for i in reversed(roots)], {}, _Cost())]
     while agenda:
         pending, chosen, cost = agenda.pop()
-        if best and search.score(cost) >= best[0]:
+        if len(best) == count and search.score(cost) >= best[-1][0]:
             continue
         while pending and pending[-1][0] in chosen:
             pending = pending[:-1]
         if not pending:
-            best = search.score(cost), cost, chosen
+            score = search.score(cost)
+            plan = _selected(egraph, roots, limits, check, score, cost, chosen)
+            if compile_feasible is not None:
+                plan = compile_feasible(plan)
+                if plan is None:
+                    continue
+            best.append((score, plan))
+            best.sort(key=lambda pair: pair[0])
+            del best[count:]
             continue
         i, node, path = pending[-1]
         rest = pending[:-1]
@@ -680,20 +693,25 @@ def extract(egraph, roots, limits=Limits(), target=None, *, check=True):
                     ("Raise Limits.budget.",),
                 )
             if i in roots:
-                count = egraph[i].signature.outputs.size * egraph[i].signature.inputs.size
-                choice = replace(choice, checks=choice.checks + _step(2 * count, count, count))
+                entries = egraph[i].signature.outputs.size * egraph[i].signature.inputs.size
+                choice = replace(
+                    choice, checks=choice.checks + _step(2 * entries, entries, entries)
+                )
             total = cost + choice.setup + choice.checks
             if search.feasible(total):
                 agenda.append((rest, chosen | {i: choice}, total))
 
-    if best is None:
+    if not best:
         raise PlanningError(
             "joint extraction",
             "e-graph roots",
             ("no feasible acyclic assignment",),
             ("Raise Limits or add a structured representation.",),
         )
-    score, total, choices = best
+    return tuple(plan for _, plan in best)
+
+
+def _selected(egraph, roots, limits, check, score, total, choices):
     uses = Counter(roots)
     for c in choices.values():
         uses.update(children(c.node))

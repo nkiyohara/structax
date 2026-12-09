@@ -40,7 +40,7 @@ def test_shared_plan_and_rebinding():
         q = queries(*args)
         plan = stx.plan(q, limits=stx.Limits(form=16))
         assert isinstance(plan, stx.Plan)
-        assert "woodbury_inverse" in plan.explain() and "lu" in plan._program.strategies.values()
+        assert "woodbury_inverse" in plan.explain() and "lu" in plan._extracted.strategies.values()
         assert "[shared]" in stx.explain(q, limits=stx.Limits(form=16))
         assert plan.cost() == stx.cost(q, limits=stx.Limits(form=16))
         for c in (1, 2):

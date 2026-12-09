@@ -5,7 +5,6 @@ from __future__ import annotations
 from math import prod
 
 import numpy as np
-from array_api_compat import array_namespace
 
 from .. import checks
 from .. import kernels as k
@@ -43,17 +42,21 @@ from ._wire_execution import _wire
 def _leaf(node, bindings, like):
     sig, kind, key = node.signature, node.kind, node.key
     n = sig.inputs.size
-    xp = array_namespace(like)
     if kind == "status":
-        code = xp.asarray(bindings[key], dtype=xp.int32, device=getattr(like, "device", None))
-        worst = xp.max(code) if prod(code.shape) else k.zeros((), like=like, dtype=np.int32)
+        stored = bindings[key]
+        code = (
+            k.astype(stored, dtype=np.int32)
+            if hasattr(stored, "dtype")
+            else k.constant(like, value=stored, dtype=np.int32)
+        )
+        worst = k.max(code) if int(prod(code.shape)) else k.zeros((), like=like, dtype=np.int32)
         return _dense(sig, worst)
     if kind == "key":
         return bindings[key]
     if kind == "axis_order":
         return key
     if kind == "scalar":
-        return _dense(sig, xp.asarray(key, device=getattr(like, "device", None)))
+        return _dense(sig, k.constant(value=key, dtype=np.result_type(like.dtype, key)))
     if kind in ("fourier", "fourier_adjoint"):
         return ExecutableLinearMap(
             sig,
@@ -72,7 +75,7 @@ def _leaf(node, bindings, like):
             lambda x: k.zeros((sig.outputs.size, x.shape[1]), like=x, dtype=canonical_dtype(x)),
         )
     if kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
-        value = _wire(key[2], bindings, xp)
+        value = _wire(key[2], bindings)
     else:
         value = bindings[key]
     if kind == "circulant_column" and isinstance(value, Circulant):
@@ -81,7 +84,7 @@ def _leaf(node, bindings, like):
             column = k.concatenate((column[:1], k.flip(column[1:], axis=0)))
         value = column.conj() if value.orientation in ("adjoint", "conjugate") else column
     if kind == "circulant" and not isinstance(value, Operator):
-        value = Circulant(xp.asarray(value))
+        value = Circulant(value)
     if isinstance(value, (Dense, Orthonormal)):
         value = value.oriented(value.matrix)
     if isinstance(value, Diagonal):
@@ -93,7 +96,7 @@ def _leaf(node, bindings, like):
     if kind == "triangular":
         meta = dict(node.meta)
         lower = meta.get("triangular_axis", (0, "lower" if meta.get("lower", True) else "upper"))[1]
-        a = value.entries() if isinstance(value, Triangular) else xp.asarray(value)
+        a = value.entries() if isinstance(value, Triangular) else value
         a = k.tril(a) if lower == "lower" else k.triu(a)
         v = _dense(sig, a)
         v.solve = lambda x: k.solve_triangular(a, x, lower=lower == "lower")
@@ -108,15 +111,19 @@ def _leaf(node, bindings, like):
             v.status = value.index_status()
         elif isinstance(inverse := value.known_inverse(), Banded):
             pivots, off = inverse.bands
-            v.status = _status(k.all((pivots != 0) & k.isfinite(pivots)) & k.all(k.isfinite(off)))
+            v.status = _status(k.all(k.ne(pivots, 0) & k.isfinite(pivots)) & k.all(k.isfinite(off)))
         return v
-    a = xp.asarray(value)
+    a = (
+        value
+        if hasattr(value, "shape")
+        else k.constant(like, value=value, dtype=np.asarray(value).dtype)
+    )
     meta = dict(node.meta)
     if kind == "diagonal" or meta.get("bandwidth") == (0, 0):
         d = a.reshape((n,)) if prod(a.shape) == n else k.diagonal(a.reshape((n, n)))
         v = _diag(sig, d)
         if positive_definite in meta.get("properties", ()):
-            valid = k.all((k.real(d) > 0) & (k.imag(d) == 0))
+            valid = k.all((k.real(d) > 0) & k.eq(k.imag(d), 0))
             v.status = k.maximum(v.status, _status(valid | ~k.all(k.isfinite(d)), Status.VIOLATED))
         return v
     if a.shape != sig.outputs.shape + sig.inputs.shape:
@@ -137,12 +144,12 @@ def _real_result(a, *sources):
 
 
 def _eye(a):
-    return array_namespace(a).eye(a.shape[0], dtype=a.dtype, device=getattr(a, "device", None))
+    return k.eye(a, n=a.shape[0], dtype=a.dtype)
 
 
 def _hermitian_status(a):
     finite = k.all(k.isfinite(a))
-    symmetric = _magnitude(a - _h(a)) <= checks.tolerance(len(a), a.dtype) * _magnitude(a)
+    symmetric = _magnitude(a - _h(a)) <= checks.tolerance(int(a.shape[0]), a.dtype) * _magnitude(a)
     return k.maximum(_status(finite), _status(symmetric | ~finite, Status.VIOLATED))
 
 
@@ -175,8 +182,7 @@ def _factor(form, op):
 
         def det():
             phase, log = _det_pivots(d)
-            swaps = k.sum(k.astype(pivots != k.arange(pivots, n=len(pivots)), dtype=np.int32))
-            return (1 - 2 * (swaps % 2)) * phase, log
+            return k.permutation_sign(permutation) * phase, log
 
         return ExecutableLinearMap(
             sig, a, op.action, solve, det, status=_status(checks.resolved(d, _magnitude(a)))
@@ -189,7 +195,7 @@ def _factor(form, op):
 
         def det():
             phase, log = _det_pivots(k.diagonal(r))
-            return array_namespace(q).linalg.slogdet(q)[0] * phase, log
+            return k.slogdet(q)[0] * phase, log
 
         v = ExecutableLinearMap(sig, a, op.action, solve, det)
         if sig.inputs == sig.outputs:
@@ -222,17 +228,16 @@ def _factor(form, op):
 
 def _triangular_sqrt(t):
     """Principal triangular square root by superdiagonal substitution."""
-    xp = array_namespace(t)
-    n = len(t)
-    d = xp.sqrt(k.diagonal(t))
-    s = xp.diag(d)
+    n = int(t.shape[0])
+    d = k.sqrt(k.diagonal(t))
+    s = k.diag(d)
     for gap in range(1, n):
         count = n - gap
         rows = k.arange(t, n=count)
         cross = k.sum(s[:count] * s.T[gap:], axis=1)
-        numerator = t[rows, rows + gap] - cross
+        numerator = k.diagonal(t, offset=gap) - cross
         den = d[:count] + d[gap:]
-        entries = numerator / k.where((den == 0) & (numerator == 0), 1, den)
+        entries = numerator / k.where(k.eq(den, 0) & k.eq(numerator, 0), 1, den)
         s = s + k.scatter_add(entries, rows * (n + 1) + gap, n=n * n).reshape(t.shape)
     return s
 
@@ -241,9 +246,11 @@ def _function_domain(function, d):
     finite = k.all(k.isfinite(d))
     real = k.real(d)
     if function.domain == "complex":
-        allowed = k.all(d != 0) if function.name == "power" and function.exponent < 0 else finite
+        allowed = (
+            k.all(k.ne(d, 0)) if function.name == "power" and function.exponent < 0 else finite
+        )
     else:
-        on_axis = k.abs(k.imag(d)) <= checks.tolerance(len(d), d.dtype) * _magnitude(d)
+        on_axis = k.abs(k.imag(d)) <= checks.tolerance(int(d.shape[0]), d.dtype) * _magnitude(d)
         allowed = k.all(on_axis & (real > 0 if function.domain == "positive" else real >= 0))
     return k.maximum(_status(finite), _status(allowed | ~finite, Status.VIOLATED))
 
@@ -286,11 +293,11 @@ def _triangular_function(function, t):
         )
         if integer < 0:
             s = k.solve_triangular(s, eye, lower=False)
-        f = f @ array_namespace(s).linalg.matrix_power(s, abs(integer))
+        f = f @ k.matrix_power(s, exponent=abs(integer))
         for _ in range(steps):
             f = f @ f
     # Scalar evaluation avoids cancellation in the diagonal after scaling.
-    return f + array_namespace(t).diag(function.scalar(k.diagonal(t)) - k.diagonal(f))
+    return f + k.diag(function.scalar(k.diagonal(t)) - k.diagonal(f))
 
 
 def _function(node, op):
@@ -308,10 +315,10 @@ def _function(node, op):
         if p < 0:
             inverse = _factor("lu", op)
             value = inverse.solve(_eye(a))
-            v = _dense(node.signature, array_namespace(a).linalg.matrix_power(value, -p))
+            v = _dense(node.signature, k.matrix_power(value, exponent=-p))
             v.status = inverse.status
             return v
-        return _dense(node.signature, array_namespace(a).linalg.matrix_power(a, p))
+        return _dense(node.signature, k.matrix_power(a, exponent=p))
     if op.hermitian:
         d, q = k.eigh(a)
         v = _dense(node.signature, k.matmul(q * function.scalar(d), _h(q)))
@@ -327,7 +334,7 @@ def _function(node, op):
 def _inverse(op, strategy):
     if strategy == "diagonal inverse":
         d = op.diagonal
-        v = _diag(op.sig, 1 / k.where((d != 0) & k.isfinite(d), _inexact(d), float("nan")))
+        v = _diag(op.sig, 1 / k.where(k.ne(d, 0) & k.isfinite(d), _inexact(d), float("nan")))
         v.real_fourier = op.real_fourier
     elif strategy == "dense inverse":
         solver = _factor("lu", op)
@@ -439,6 +446,6 @@ def _det_answer(sig, sign, log, signed):
         return _dense(sig, _stack((sign, log)))
     v = _dense(sig, k.real(log))
     valid = k.abs(sign - 1) <= checks.tolerance(1, sign.dtype, c=64)
-    resolved = k.isfinite(sign) & (sign != 0)
+    resolved = k.isfinite(sign) & k.ne(sign, 0)
     v.status = k.maximum(_status(resolved), _status(valid | ~resolved, Status.VIOLATED))
     return v

@@ -1,4 +1,4 @@
-"""Evaluate the selected network representations in dependency order."""
+"""Emit the selected network representations into the shared SSA runtime."""
 
 from __future__ import annotations
 
@@ -6,14 +6,15 @@ from collections.abc import Mapping
 from math import prod
 
 import numpy as np
-from array_api_compat import array_namespace
 
 from .. import checks
 from .. import kernels as k
 from ..algebra import Axis, Signature, TensorSpace
-from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends import by_name, canonical_dtype, working_dtype
 from ..errors import PlanningError
 from ..fields import array_leaves, map_leaves
+from ..ir import Builder, Output, Program, Value, run
+from ..ir.layout import bind_inputs, input_slots, separate_storage, strong_arrays
 from ..kernels.declare import resolve_dtype
 from ..limits import Limits
 from ..operators import Operator
@@ -67,14 +68,13 @@ def _permutation_query(op, kind, offset):
                 i = indices[i]
                 length += 1
             roots.extend(np.exp((2j * np.pi / length) * np.arange(length)))
-        xp = array_namespace(op.like)
-        dtype = getattr(xp, np.promote_types(canonical_dtype(op.like), np.complex64).name)
-        value = xp.asarray(roots, dtype=dtype, device=getattr(op.like, "device", None))
+        dtype = np.promote_types(canonical_dtype(op.like), np.complex64)
+        value = k.constant(op.like, value=tuple(map(complex, roots)), dtype=dtype)
         return _dense(Signature(outputs=op.sig.outputs), value)
     offset = offset or 0
     rows = k.arange(op.like, n=max(n - abs(offset), 0)) + max(-offset, 0)
     columns = op.action(k.arange(op.like, n=n)[:, None])[:, 0]
-    d = k.astype(k.gather(columns, rows) == rows + offset, dtype=canonical_dtype(op.like))
+    d = k.astype(k.eq(k.gather(columns, rows), rows + offset), dtype=canonical_dtype(op.like))
     if kind == "trace":
         return _dense(Signature(), k.sum(d))
     return _dense(Signature(outputs=TensorSpace((Axis(d.shape[0]),))), d)
@@ -95,16 +95,17 @@ def _query(node, parts, strategy, check):
             b = k.astype(b, dtype=working_dtype(canonical_dtype(b), canonical_dtype(op.like)))
             n = sig.inputs.size
             options = dict(atol=0.0, rtol=checks.tolerance(n, b.dtype), max_iterations=n)
-            solver = "conjugate_gradient" if strategy == "cg" else "gmres"
+            solver = k.conjugate_gradient if strategy == "cg" else k.gmres
             if strategy == "gmres":
                 options["restart"] = max(n, 1)
-            ok = k.zeros((), like=b, dtype=np.int32)
 
             def action(x):
-                return op.action(x[:, None])[:, 0], ok
+                return op.action(x[:, None])[:, 0]
 
-            x, converged, iterations, status = backend_of(b).kernels[solver](action, b, **options)
-            status = k.maximum(status, _status(converged, Status.NOT_CONVERGED))
+            x, converged, iterations = solver(action, b, **options)
+            status = _status(converged, Status.NOT_CONVERGED)
+            for guard in x.guards:
+                status = k.maximum(status, guard)
         else:
             x = op.solve(b) if kind == "solve" else op.action(b)
         v = _dense(out, x)
@@ -122,7 +123,7 @@ def _query(node, parts, strategy, check):
     if strategy.startswith("permutation "):
         return _permutation_query(op, kind, node.parameter)
     if kind == "offset_diagonal":
-        d = array_namespace(op.like).diagonal(op.matrix, offset=node.parameter)
+        d = k.diagonal(op.matrix, offset=node.parameter)
         return _dense(Signature(outputs=TensorSpace((Axis(d.shape[0]),))), d)
     if kind == "contract":
         return _dense(sig, op.matrix)
@@ -132,9 +133,7 @@ def _query(node, parts, strategy, check):
             if kind == "eigenvalues":
                 if strategy == "Hermitian eigvals":
                     a = _inexact(op.matrix)
-                    v = _dense(
-                        Signature(outputs=sig.outputs), array_namespace(a).linalg.eigvalsh(a)
-                    )
+                    v = _dense(Signature(outputs=sig.outputs), k.eigh(a)[0])
                     v.status = _hermitian_status(a)
                     return v
                 t, _, status = k.schur(_complex(op.matrix))
@@ -148,7 +147,7 @@ def _query(node, parts, strategy, check):
     if kind in ("logdet", "slogdet"):
         if strategy == "positive diagonal logdet":
             d = op.diagonal
-            valid = k.all((k.real(d) > 0) & (k.imag(d) == 0))
+            valid = k.all((k.real(d) > 0) & k.eq(k.imag(d), 0))
             result = _dense(Signature(), k.sum(k.log(k.real(_inexact(d)))))
             result.status = _status(valid | ~k.all(k.isfinite(d)), Status.VIOLATED)
             return result
@@ -167,12 +166,10 @@ def _query(node, parts, strategy, check):
         a = _factor("cholesky", op)
         if len(parts) == 2:
             key = parts[1].tensor if isinstance(parts[1], ExecutableLinearMap) else parts[1]
-        elif backend_of(op.like).name == "jax":
-            from jax.random import key as make_key
-
-            key = make_key(0)
+            if key.dtype != "key" and not key.shape:
+                key = k.random_key(key)
         else:
-            key = k.zeros((), like=op.like, dtype=np.int32)
+            key = k.random_key(k.zeros((), like=op.like, dtype=np.int32))
         columns = (
             TensorSpace((Axis(node.parameter),)) if node.parameter is not None else TensorSpace()
         )
@@ -202,10 +199,10 @@ def _result(v, dtype=None):
         if canonical_dtype(a).kind in "biu"
         else float("nan")
     )
-    value = k.where(status == 0, a, invalid).reshape(v.sig.outputs.shape + v.sig.inputs.shape)
+    value = k.where(k.eq(status, 0), a, invalid).reshape(v.sig.outputs.shape + v.sig.inputs.shape)
     shape = v.sig.inputs.shape if v.per_column else ()
     status = status.reshape(shape)
-    diagnostics = Diagnostics(
+    diagnostics = dict(
         backward_error=missing if v.error is None else v.error.reshape(shape),
         iterations=missing if v.iterations is None else v.iterations.reshape(shape),
         standard_error=missing,
@@ -214,7 +211,7 @@ def _result(v, dtype=None):
         rhs_norm=missing,
         condition_estimate=missing,
     )
-    return Result(value, status, diagnostics)
+    return Output(value, status, tuple(diagnostics.items()))
 
 
 def _storage_dtype(node, inputs, bindings, default, strategy):
@@ -231,7 +228,7 @@ def _storage_dtype(node, inputs, bindings, default, strategy):
         return (
             value.dtype
             if isinstance(value, Operator)
-            else canonical_dtype(value)
+            else canonical_dtype(value if hasattr(value, "dtype") else np.asarray(value))
             if value is not None
             else None
         )
@@ -268,37 +265,31 @@ def _storage_dtype(node, inputs, bindings, default, strategy):
     return dtype
 
 
-def execute(
-    plan: ExtractedPlan, bindings: Mapping | None = None, *, verify_residuals: bool | None = None
-) -> tuple[Result, ...]:
-    """Run a topologically ordered plan once, returning answers in requested root order.
-
-    Bind atom and wire storage keys to arrays or Operator leaves. For a lifted
-    TensorNetwork pass the graph's storage mapping. Tensor outputs follow the
-    signature (codomain axes then domain axes). A slogdet is its typed two-entry
-    tensor [phase, log magnitude]. Multi-RHS solves have one status per column.
-    verify_residuals=False omits the optional solve residual while retaining factor and
-    finiteness checks. Explicit results materialize their requested output.
-    """
-    bindings = {} if bindings is None else bindings
-    keys, metadata_keys = [], []
+def _storage_keys(plan):
+    """The selected policy's external storage, including weights, statuses and keys."""
     for node in plan.chosen.values():
         if isinstance(node, NetworkNode):
-            keys.extend(w[0] for w in node.wire_weights if w is not None)
-        elif isinstance(node, LeafNode):
+            yield from ((w[0], True) for w in node.wire_weights if w is not None)
+        elif isinstance(node, LeafNode) and node.kind not in (
+            "identity",
+            "zero",
+            "scalar",
+            "axis_order",
+            "fourier",
+            "fourier_adjoint",
+        ):
             key = node.key
             if node.kind == "diagonal" and isinstance(key, tuple) and key[:1] == ("spider",):
                 key = key[2][0]
-            if key in bindings:
-                (metadata_keys if node.kind in ("key", "status") else keys).append(key)
-    arrays = array_leaves(tuple(bindings[key] for key in dict.fromkeys(keys)))
-    metadata = array_leaves(tuple(bindings[key] for key in dict.fromkeys(metadata_keys)))
-    backend = backend_of(*arrays, *metadata)
-    if verify_residuals is None:
-        verify_residuals = plan._check
+            yield key, node.kind not in ("key", "status")
+
+
+def _emit_network(plan, bindings, default_dtype, working, verify_residuals):
+    keys = dict.fromkeys(key for key, numeric in _storage_keys(plan) if numeric)
+    arrays = array_leaves(tuple(bindings[key] for key in keys))
     original = bindings
     dtypes = {}
-    if plan._working_dtype is not None:
+    if working is not None:
         memo = {}
 
         def promote(_, x):
@@ -306,38 +297,23 @@ def execute(
             if getattr(dtype, "kind", None) not in ("f", "c"):
                 return x
             if id(x) not in memo:
-                wider = promoted_working_dtype(dtype, plan._working_dtype)
+                wider = promoted_working_dtype(dtype, working)
                 memo[id(x)] = k.astype(x, dtype=wider) if wider != dtype else x
             return memo[id(x)]
 
-        if backend.name == "jax":
-            import jax
-
-            if not jax.config.x64_enabled and np.dtype(plan._working_dtype).name in (
-                "float64",
-                "complex128",
-            ):
-                raise PlanningError(
-                    "execute",
-                    "working_dtype",
-                    ("requested working precision requires jax_enable_x64",),
-                    ("enable jax_enable_x64 before planning",),
-                )
         bindings = map_leaves(bindings, promote)
     source = next((a for a in arrays if hasattr(a, "dtype") and canonical_dtype(a) != "key"), None)
-    dtype = canonical_dtype(source) if source is not None else backend.default_dtype
-    if plan._working_dtype is not None:
-        dtype = promoted_working_dtype(dtype, plan._working_dtype)
-    like = k.ones(
-        (), dtype=dtype, like=source if source is not None else next(iter(metadata), None)
-    )
+    dtype = canonical_dtype(source) if source is not None else default_dtype
+    if working is not None:
+        dtype = promoted_working_dtype(dtype, working)
+    like = k.ones((), dtype=dtype, like=source)
     values = {}
     for i, node in plan.chosen.items():
         args = [values[j] for j in children(node)]
         strategy = plan.strategies[i]
-        if plan._working_dtype is not None and not plan._output_dtypes:
+        if working is not None and not plan._output_dtypes:
             dtypes[i] = _storage_dtype(
-                node, [dtypes[j] for j in children(node)], original, backend.default_dtype, strategy
+                node, [dtypes[j] for j in children(node)], original, default_dtype, strategy
             )
         match node:
             case LeafNode():
@@ -374,13 +350,92 @@ def execute(
                             and j == 0
                         )
                     ):
-                        inherited = k.max(inherited) if prod(inherited.shape) else 0
+                        inherited = k.max(inherited) if int(prod(inherited.shape)) else 0
                     v.status = k.maximum(v.status, inherited)
         values[i] = v
     # Public plans carry the declared query dtype. Lower-level plans resolve it from bindings.
     boundary = plan._output_dtypes or dtypes
     results = {i: _result(values[i], boundary.get(i)) for i in dict.fromkeys(plan.roots)}
     return tuple(results[i] for i in plan.roots)
+
+
+def compile_network_program(
+    extracted_plan,
+    layout,
+    *,
+    default_dtype,
+    working_dtype,
+    verify_residuals,
+    slots=None,
+    finalize=None,
+) -> Program:
+    """Trace a storage-key layout once. A mixed plan can append rule outputs before pruning."""
+    if working_dtype is not None and layout.backend == "jax":
+        import jax
+
+        if not jax.config.x64_enabled and np.dtype(working_dtype).name in ("float64", "complex128"):
+            raise PlanningError(
+                "plan",
+                "working_dtype",
+                ("requested working precision requires jax_enable_x64",),
+                ("enable jax_enable_x64 before planning",),
+            )
+    slots = input_slots(layout) if slots is None else slots
+    inputs = tuple(Value(slot.shape, slot.dtype, repeats=slot.repeats) for slot in slots)
+    with Builder(inputs, default_dtype=default_dtype, check=verify_residuals) as builder:
+        records = _emit_network(
+            extracted_plan,
+            bind_inputs(layout, inputs),
+            default_dtype,
+            working_dtype,
+            verify_residuals,
+        )
+        if finalize is not None:
+            records = finalize(builder, records)
+        return builder.finish(records)
+
+
+def _bind_program(plan, bindings, check):
+    layout, arrays = separate_storage({key: bindings[key] for key, _ in _storage_keys(plan)})
+    backend = by_name(layout.backend)
+    # Retain one shape specialization per backend and residual policy. Key the
+    # entire extracted policy so edits to a low-level plan cannot reuse stale IR.
+    signature = (
+        layout,
+        backend.default_dtype,
+        plan._working_dtype,
+        plan.roots,
+        tuple(plan.chosen.items()),
+        tuple(plan.strategies.items()),
+        tuple(plan.contraction_trees.items()),
+        tuple(plan._output_dtypes.items()),
+    )
+    key = backend.name, check
+    previous = plan._compiled_layouts.get(key)
+    if previous is None or previous[0] != signature:
+        program = compile_network_program(
+            plan,
+            layout,
+            default_dtype=backend.default_dtype,
+            working_dtype=plan._working_dtype,
+            verify_residuals=check,
+        )
+        plan._compiled_layouts[key] = signature, program
+    else:
+        program = previous[1]
+    return program, strong_arrays(arrays, backend, layout), backend
+
+
+def execute(
+    plan: ExtractedPlan, bindings: Mapping | None = None, *, verify_residuals: bool | None = None
+) -> tuple[Result, ...]:
+    """Run the selected SSA program, specializing on the first binding of its input layout."""
+    check = plan._check if verify_residuals is None else verify_residuals
+    program, arrays, backend = _bind_program(plan, {} if bindings is None else bindings, check)
+    return tuple(
+        Result(r.value, r.status, Diagnostics(**dict(r.diagnostics)))
+        for r in run(program, arrays, backend)
+    )
 
 
 def make_runner(graph, roots, limits=Limits(), *, verify_residuals=True):
@@ -394,6 +449,9 @@ def make_runner(graph, roots, limits=Limits(), *, verify_residuals=True):
     saturate(graph, rules)
     plan = extract(graph, roots, limits, check=verify_residuals)
     storage = dict(graph.storage)
+
+    if all(key in storage for key, _ in _storage_keys(plan)):
+        _bind_program(plan, storage, verify_residuals)
 
     def run(bindings=None):
         return execute(

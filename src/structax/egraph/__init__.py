@@ -8,7 +8,7 @@ a factorization or evaluates an input array.
 """
 
 from .contraction import ContractionTree, contraction_paths, optimize_contraction
-from .execution import execute, make_runner
+from .execution import compile_network_program, execute, make_runner
 from .extraction import ExtractedPlan, extract
 from .graph import (
     DirectSumNode,
@@ -57,6 +57,7 @@ __all__ = [
     "make_runner",
     "contraction_paths",
     "execute",
+    "compile_network_program",
     "extract",
     "merge_facts",
     "optimize_contraction",

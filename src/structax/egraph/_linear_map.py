@@ -8,7 +8,6 @@ from functools import cached_property
 from math import prod
 
 import numpy as np
-from array_api_compat import array_namespace
 
 from .. import checks
 from .. import kernels as k
@@ -27,7 +26,7 @@ def _h(a):
 
 
 def _magnitude(a):
-    return k.max(k.abs(a)) if prod(a.shape) else k.zeros((), dtype="real", like=a)
+    return k.max(k.abs(a)) if int(prod(a.shape)) else k.zeros((), dtype="real", like=a)
 
 
 def _det_pivots(d):
@@ -38,7 +37,7 @@ def _det_pivots(d):
 
 
 def _stack(items, axis=0):
-    return array_namespace(items[0]).stack(tuple(items), axis=axis)
+    return k.stack(items, axis=axis)
 
 
 def _inexact(a):
@@ -81,7 +80,7 @@ class ExecutableLinearMap:
         if self.stored is not None:
             return self.stored
         if self.diagonal is not None:
-            return array_namespace(self.diagonal).diag(self.diagonal)
+            return k.diag(self.diagonal)
         if self.star_incidence is not None:
             rows, cols, weights, rank, _ = self.star_incidence
             return star_matrix(rows, cols, weights, rank)
@@ -94,7 +93,7 @@ class ExecutableLinearMap:
         # Form only the requested output, including for wide, thin maps.
         return k.concatenate(
             tuple(
-                self.action(k.astype(grid == i, dtype=canonical_dtype(self.like))[:, None])
+                self.action(k.astype(k.eq(grid, i), dtype=canonical_dtype(self.like))[:, None])
                 for i in range(n)
             ),
             axis=1,
@@ -115,7 +114,7 @@ class ExecutableLinearMap:
         grid = k.arange(self.like, n=n)
         rows = []
         for j in range(n):
-            column = self.action(k.astype(grid == j, dtype=canonical_dtype(self.like))[:, None])
+            column = self.action(k.astype(k.eq(grid, j), dtype=canonical_dtype(self.like))[:, None])
             rows.append(k.matmul(_h(column), x))
         return k.concatenate(tuple(rows), axis=0)
 
@@ -144,7 +143,7 @@ def _diag(sig, d):
         sig,
         d,
         lambda x: d[:, None] * x,
-        lambda x: x / k.where((d != 0) & k.isfinite(d), _inexact(d), float("nan"))[:, None],
+        lambda x: x / k.where(k.ne(d, 0) & k.isfinite(d), _inexact(d), float("nan"))[:, None],
         lambda: _det_pivots(d),
         diagonal=d,
         status=_status(k.all(k.isfinite(d))),

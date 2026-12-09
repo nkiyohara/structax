@@ -832,6 +832,15 @@ class Torch(Backend):
         "transpose": lambda x: x.permute(tuple(reversed(range(x.ndim)))),
         "flip": lambda x, *, axis=0: torch.flip(x, (axis,) if isinstance(axis, int) else axis),
         "pad": _pad,
+        "logical_or": torch.logical_or,
+        "logical_not": torch.logical_not,
+        "einsum": lambda *xs, subscripts: torch.einsum(subscripts, *xs),
+        "matrix_power": lambda x, *, exponent: torch.linalg.matrix_power(x, exponent),
+        "slogdet": torch.linalg.slogdet,
+        "pow": torch.pow,
+        "expand_dims": lambda x, *, axis: torch.unsqueeze(x, axis),
+        "stack": lambda *xs, axis=0: torch.stack(xs, dim=axis),
+        "diag": torch.diag,
         "diagonal": torch.diagonal,
         "tril": lambda x, *, k=0: torch.tril(x, diagonal=k),
         "triu": lambda x, *, k=0: torch.triu(x, diagonal=k),
@@ -840,13 +849,16 @@ class Torch(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda *, value, dtype: torch.as_tensor(value, dtype=_dtype(dtype)),
+        "constant": lambda like=None, *, value, dtype: torch.as_tensor(
+            value, dtype=_dtype(dtype), device=getattr(like, "device", None)
+        ),
         "zeros": partial(_full, 0),
+        "random_key": lambda seed: seed,
         "normal": _normal,
         "rademacher": _rademacher,
         "split_key": _split_key,
         "ones": partial(_full, 1),
-        "eye": lambda *, n, dtype, like=None: torch.eye(
+        "eye": lambda like=None, *, n, dtype: torch.eye(
             int(n), dtype=_dtype(dtype), device=getattr(like, "device", None)
         ),
         "guard": lambda x, *statuses: x,

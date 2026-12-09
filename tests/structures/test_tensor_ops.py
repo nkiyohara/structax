@@ -531,7 +531,7 @@ def test_cp_gram_both_cuts_stay_in_rank_coordinates():
             rhs = random(rng, (m.shape[1],))
             query = (a.H @ a) @ rhs
             plan = stx.plan(query, limits=MATRIX_FREE)
-            assert plan._program.peak_formation == 0
+            assert plan._extracted.peak_formation == 0
             close(plan(query, return_result=True).unwrap(), m.conj().T @ (m @ rhs))
 
 

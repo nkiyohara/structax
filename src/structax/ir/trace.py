@@ -6,7 +6,6 @@ what a body uses besides kernels.
 """
 
 from collections.abc import Callable
-from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from math import prod
@@ -17,14 +16,12 @@ import numpy as np
 from .. import kernels
 from ..backends import backend_of, working_dtype
 from ..fields import array_leaves, literal_key
-from ..kernels import declare
+from ..kernels.declare import active_builder
 from ..operators import Operator
 from ..properties import Property
 from ..queries import Query
 from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from .program import Instruction, Output, Program, Region, Value, deepest_repeats
-
-_active = ContextVar("structax_builder")
 
 
 class Builder:
@@ -50,13 +47,14 @@ class Builder:
         self._known = {}
         self._defined = set(self.inputs)
         self._outer = None
+        self._tokens = []
 
     def __enter__(self):
-        self._token = _active.set(self)
+        self._tokens.append(active_builder.set(self))
         return self
 
     def __exit__(self, *error):
-        _active.reset(self._token)
+        active_builder.reset(self._tokens.pop())
 
     def visible(self, value):
         """Whether `value` is defined in this builder or in one that encloses it."""
@@ -106,7 +104,7 @@ class Builder:
         options = tuple(sorted(static.items()))
         if op == "constant":
             scalar = np.asarray(static["value"], dtype=static["dtype"])
-            key = op, scalar.dtype, scalar.tobytes()
+            key = op, operands, scalar.dtype, scalar.shape, scalar.tobytes()
         else:
             key = op, operands, literal_key(options) if options else (), per_column
         if key not in self._known:
@@ -438,7 +436,7 @@ def variation(body, inputs, *, recomputed=frozenset()):
 
 def current() -> Builder:
     """The builder a rule body is recording into."""
-    return _active.get()
+    return active_builder.get()
 
 
 def hold(name: str, value: Value) -> Value:
@@ -513,14 +511,6 @@ def guard(value: Value, *statuses: Value, per_column=False) -> Value:
             for s in statuses
         )
     return builder.emit("guard", value, *dict.fromkeys((*visible(value), *statuses)))[0]
-
-
-def _emit(op, *inputs, **static):
-    builder = _active.get(None)
-    return None if builder is None else builder.emit(op, *inputs, **static)
-
-
-declare.symbolic(lambda x: isinstance(x, Value), _emit)
 
 
 __all__ = [

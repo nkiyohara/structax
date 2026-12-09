@@ -100,7 +100,7 @@ def plan_summary(plan) -> dict:
         "library_version": _library_version(),
         "queries": _encode(plan.structure.tree),
         "limits": limits,
-        "check": plan._assembled.graph.check,
+        "check": plan.check if hasattr(plan, "check") else plan._assembled.graph.check,
         "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
@@ -396,12 +396,17 @@ def save_plan(plan, path):
     compiled instructions, selected candidates and derivative metadata; loading
     neither explores candidates nor repeats planner search.
     """
+    from ..api.network_plan import is_network_plan
     from ..api.plans import Plan
 
-    if not isinstance(plan, Plan) or not hasattr(plan, "_assembled"):
+    if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
-    root = codec.encode((plan.structure, plan._assembled, plan.limits))
+    root = codec.encode(
+        plan
+        if is_network_plan(plan)
+        else (plan.structure, plan._assembled, plan.limits, plan.tuning)
+    )
     payload = {"root": root, "objects": codec.objects}
     document = {
         "schema": "structax.plan",
@@ -417,7 +422,9 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
+    from ..api.network_plan import is_network_plan
     from ..api.plans import restore_rule_plan
+    from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
 
@@ -438,7 +445,20 @@ def load_plan(path, *, rules=None):
             raise ValueError("Plan checksum mismatch")
         codec = _PlanCodec(rules)
         codec.objects = payload["objects"]
-        structure, assembled, limits = codec.decode(payload["root"])
+        root = codec.decode(payload["root"])
+        if is_network_plan(root):
+            if (
+                not isinstance(root._program, Program)
+                or not isinstance(root.structure, InputLayout)
+                or root.structure.backend != document["backend"]
+                or root.rules is not rules
+            ):
+                raise ValueError("Inconsistent executable network plan")
+            check_limits(root, root._program)
+            return root
+        if len(root) == 3:
+            root = (*root, None)
+        structure, assembled, limits, tuning = root
         if not isinstance(structure, InputLayout) or not isinstance(assembled, Assembled):
             raise ValueError("Invalid executable plan")
         if structure != assembled.graph.structure or structure.backend != document["backend"]:
@@ -446,7 +466,7 @@ def load_plan(path, *, rules=None):
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
         check_limits(assembled.graph, assembled.program)
-        return restore_rule_plan(structure, assembled, rules, limits)
+        return restore_rule_plan(structure, assembled, rules, limits, tuning)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 

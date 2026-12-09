@@ -80,7 +80,7 @@ def test_axis_permutation_actions_and_determinants(backend, shape, axes):
     for oriented, matrix in ((op, expected), (op.H, expected.T), (op.T, expected.T)):
         for rhs in (np.arange(n, dtype=float) + 0.5j, np.arange(n * 2.0).reshape(n, 2)):
             plan = checked(oriented @ xp(rhs), matrix @ rhs)
-            assert plan._program.peak_formation == 0
+            assert plan._extracted.peak_formation == 0
             checked(stx.solve(oriented, xp(rhs)), matrix.T @ rhs)
         signed = stx.compute(stx.slogdet(oriented), limits=LIMITS, return_result=True)
         assert signed.ok

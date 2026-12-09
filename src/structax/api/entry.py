@@ -9,7 +9,7 @@ from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
 from ..backends import by_name, storage_backend
-from ..errors import PlanningError, Unsupported
+from ..errors import PlanningError
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
@@ -29,7 +29,13 @@ from ..serialization.plans import load_or_save_plan, plan_cache_key
 from ._batch_cost import _batch_cost
 from ._types import _K, _Q, Results, _QueryRoot, _Tree
 from .calibrate import calibrate_target
-from .network_plan import _compile_network_plan, _NetworkPlan, contains_network, named_sizes
+from .network_plan import (
+    _compile_network_plan,
+    _NetworkPlan,
+    contains_network,
+    named_sizes,
+    tune_network_plan,
+)
 from .plans import Plan, _compile_rule_plan, _named_paths
 from .registry import default_rules
 
@@ -295,13 +301,10 @@ def plan(
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
-    if contains_network(queries):
-        if tune or cache is not None:
-            raise Unsupported("Relational plans support static in-memory planning")
-        structure, _ = separate_inputs(queries)
-        return _static_plan(_compile_network_plan, structure, rules, limits, check)
-    if not isinstance(queries, (Batch, Mapping, tuple, list)):
+    network = contains_network(queries.layout.tree if isinstance(queries, Batch) else queries)
+    if not network and not isinstance(queries, (Batch, Mapping, tuple, list)):
         require_query(queries)
+    compile_plan = _compile_network_plan if network else _compile_rule_plan
     structure, arrays = separate_inputs(queries)
 
     def checked(planned):
@@ -317,7 +320,7 @@ def plan(
                     load_or_save_plan(
                         cache,
                         key,
-                        lambda: _compile_rule_plan(
+                        lambda: compile_plan(
                             structure,
                             rules,
                             limits,
@@ -327,7 +330,17 @@ def plan(
                         rules=rules,
                     )
                 )
-            return checked(_static_plan(_compile_rule_plan, structure, rules, limits, check))
+            return checked(_static_plan(compile_plan, structure, rules, limits, check))
+        if network:
+            return tune_network_plan(
+                structure,
+                arrays,
+                rules,
+                limits,
+                check,
+                tune_candidates=tune_candidates,
+                tune_repeats=tune_repeats,
+            )
         return tune_plan(
             structure,
             arrays,
@@ -388,7 +401,13 @@ def explain(
     """
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
     if isinstance(planned, _NetworkPlan):
-        text = planned.explain(brief=brief, derivative=derivative)
+        text = planned.explain(brief=brief or isinstance(queries, Batch), derivative=derivative)
+        if isinstance(queries, Batch):
+            text = f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
+            if not brief:
+                text += "\n" + str(
+                    _batch_cost(planned.cost(), queries.shape, queries.layout.backend)
+                )
         if names:
             labels = named_sizes(queries, names)
             text += "\n" + ", ".join(f"{name} = {size}" for name, size in labels.items())
@@ -429,7 +448,13 @@ def cost(
     planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
     if isinstance(planned, _NetworkPlan):
         result = planned.cost(derivative=derivative)
-        return replace(result, sizes=named_sizes(queries, names)) if names else result
+        if names:
+            result = replace(result, sizes=named_sizes(queries, names))
+        return (
+            _batch_cost(result, queries.shape, queries.layout.backend)
+            if isinstance(queries, Batch)
+            else result
+        )
     paths = (
         _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
         if names

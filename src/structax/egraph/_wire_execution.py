@@ -7,8 +7,6 @@ from math import prod
 from operator import mul
 from string import ascii_letters
 
-from array_api_compat import array_namespace
-
 from .. import checks
 from .. import kernels as k
 from ..algebra.evaluate import permute_action
@@ -28,14 +26,12 @@ def _einsum(values, labels, output):
         return "".join(symbols[w] for w in p)
 
     equation = ",".join(fmt(p) for p in labels) + "->" + fmt(output)
-    xp = array_namespace(*values)
-    dtype = xp.result_type(*(v.dtype for v in values))
-    return xp.einsum(equation, *(xp.astype(v, dtype, copy=False) for v in values))
+    return k.einsum(*values, subscripts=equation)
 
 
-def _wire(binding, weights, xp):
+def _wire(binding, weights):
     key, conjugated = binding
-    a = xp.asarray(weights[key])
+    a = weights[key]
     return a.conj() if conjugated else a
 
 
@@ -49,7 +45,6 @@ def _network(node, tree, parts, bindings, like):
             if canonical_dtype(sources[0]) == dtype
             else k.ones((), like=sources[0], dtype=dtype)
         )
-    xp = array_namespace(like)
     ports = list(node.ports)
     used = set(sum(node.ports, ()))
     if tree.action:
@@ -59,7 +54,7 @@ def _network(node, tree, parts, bindings, like):
         if weight is not None or i not in used:
             ports.append((i,))
             constants.append(
-                _wire(weight, bindings, xp)
+                _wire(weight, bindings)
                 if weight is not None
                 else k.ones((node.wire_axes[i].size,), dtype=canonical_dtype(like), like=like)
             )
@@ -129,11 +124,11 @@ def _network(node, tree, parts, bindings, like):
                 grid = k.arange(value, n=size)
                 shape = [1] * (len(current) + 1)
                 shape[current.index(w)] = shape[pos] = size
-                mask = (grid[:, None] == grid).reshape(tuple(shape))
-                value = xp.expand_dims(value, axis=pos) * mask
+                mask = k.eq(grid[:, None], grid).reshape(tuple(shape))
+                value = k.expand_dims(value, axis=pos) * mask
                 current.insert(pos, w)
         if node.coefficient == 0:
-            return xp.zeros_like(value)
+            return k.zeros(value.shape, like=value, dtype=value.dtype)
         return value if node.coefficient == 1 else value * node.coefficient
 
     if not tree.action:
@@ -177,7 +172,7 @@ def _wire_map(node, parts, bindings, like):
     ]
     weight = node.wire_weights[layout.rank_wire]
     if weight is not None:
-        weight = _wire(weight, bindings, array_namespace(like))
+        weight = _wire(weight, bindings)
     dtype = promote_dtypes(
         *(canonical_dtype(a) for a in entries),
         canonical_dtype(weight) if weight is not None else None,
@@ -218,7 +213,7 @@ def _wire_squared(data):
         squared = k.sum(k.real(entries.conj() * entries))
         scale = k.max(k.sum(k.abs(columns), axis=1))
         return squared, _status(
-            (scale == 0) | (k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * scale)
+            k.eq(scale, 0) | (k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * scale)
         )
     core = gram_matrix(factors)
     if weights is not None:
@@ -227,7 +222,7 @@ def _wire_squared(data):
     magnitude = k.sum(k.abs(core))
     terms = rank**2 + sum(f.shape[0] for f in factors)
     return squared, _status(
-        ((magnitude == 0) | (squared > checks.tolerance(terms, core.dtype) * magnitude))
+        (k.eq(magnitude, 0) | (squared > checks.tolerance(terms, core.dtype) * magnitude))
         & k.isfinite(magnitude)
     )
 

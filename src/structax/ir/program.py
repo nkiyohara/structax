@@ -6,10 +6,11 @@ from typing import Any
 from .. import kernels
 from ..errors import Unsupported
 from ..kernels.cost import Poly, Work
+from ..kernels.declare import SymbolicValue
 
 
 @dataclass(frozen=True, eq=False)
-class Value:
+class Value(SymbolicValue):
     """An array that an instruction will produce, known by its shape and dtype.
 
     Sizes are polynomials in the named sizes of the inputs, which is how cost comes out
@@ -102,6 +103,15 @@ class Value:
     @property
     def ndim(self):
         return len(self.shape)
+
+    def __or__(self, other):
+        return kernels.logical_or(self, other)
+
+    def __invert__(self):
+        return kernels.logical_not(self)
+
+    def reshape(self, shape):
+        return kernels.reshape(self, shape=tuple(shape))
 
     def __getitem__(self, item):
         indices = item if isinstance(item, tuple) else (item,)
