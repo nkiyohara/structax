@@ -3018,14 +3018,19 @@ the structure instead of forming the matrix.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>(6, 6) (12, 12) (10, 10)
 </code></pre></div>
-<p><code>stx.positive_definite</code> is a promise: Structax takes it on trust, uses it to choose
+<p><a class="autorefs autorefs-internal" title="            positive_definite
+
+
+  
+      module-attribute
+  " href="../reference/properties/#structax.properties.positive_definite"><code>stx.positive_definite</code></a> is a promise: Structax takes it on trust, uses it to choose
 algorithms, and reports a false one as <code>VIOLATED</code> when the plan's work checks it, such
 as a Cholesky factorization that fails.
-<code>stx.to_dense</code> forms the matrix when you ask for it, here to check the expressions; the
+<a class="autorefs autorefs-internal" title="            to_dense" href="../reference/planning/#structax.api.to_dense"><code>stx.to_dense</code></a> forms the matrix when you ask for it, here to check the expressions; the
 <a href="../guide/operators-and-queries/">operators guide</a> lists every builder.</p>
 <h2 id="ask-for-what-you-need">Ask for what you need<a class="headerlink" href="#ask-for-what-you-need" title="Permanent link">&para;</a></h2>
-<p>A query is a quantity of an operator: <code>stx.solve(K, y)</code> is <span class="arithmatex">\(K^{-1} y\)</span> and <code>stx.logdet(K)</code>
-is <span class="arithmatex">\(\log\det K\)</span>. <code>stx.compute</code> plans the queries together and runs them.</p>
+<p>A query is a quantity of an operator: <a class="autorefs autorefs-internal" title="            solve" href="../reference/queries/#structax.queries.solve"><code>stx.solve(K, y)</code></a> is <span class="arithmatex">\(K^{-1} y\)</span> and <a class="autorefs autorefs-internal" title="            logdet" href="../reference/queries/#structax.queries.logdet"><code>stx.logdet(K)</code></a>
+is <span class="arithmatex">\(\log\det K\)</span>. <a class="autorefs autorefs-internal" title="            compute" href="../reference/planning/#structax.api.compute"><code>stx.compute</code></a> plans the queries together and runs them.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3053,14 +3058,19 @@ is <span class="arithmatex">\(\log\det K\)</span>. <code>stx.compute</code> plan
 </details>
 <p>The 200 × 200 matrix is never formed. The plan applies the Woodbury identity and the
 matrix determinant lemma, and factors only the 5 × 5 matrix <span class="arithmatex">\(I + U^{\mathsf T} D^{-1} U\)</span>,
-which both queries share. Each answer is a <code>Result</code> with a <code>value</code> and a <code>status</code>; a
+which both queries share. Each answer is a <a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../reference/planning/#structax.answers.Result"><code>Result</code></a> with a <code>value</code> and a <code>status</code>; a
 failed answer is NaN with a status that says why, never a plausible wrong number.
-<code>stx.unwrap</code> returns the values and raises if any status is not <code>OK</code>. See
+<a class="autorefs autorefs-internal" title="            unwrap" href="../reference/planning/#structax.api.unwrap"><code>stx.unwrap</code></a> returns the values and raises if any status is not <code>OK</code>. See
 <a href="../guide/results-and-failures/">results and failures</a>.</p>
 <h2 id="see-the-plan-before-it-runs">See the plan before it runs<a class="headerlink" href="#see-the-plan-before-it-runs" title="Permanent link">&para;</a></h2>
 <p>A plan depends only on the structure of the queries and the promises, never on the
-numbers, so Structax can show it and cost it first. <code>stx.cost</code> gives the work of each
-stage; <code>stx.explain</code> prints the rules chosen, as <a href="../concepts/how-it-works/">how it works</a>
+numbers, so Structax can show it and cost it first. <a class="autorefs autorefs-internal" title="            cost" href="../reference/planning/#structax.api.cost"><code>stx.cost</code></a> gives the work of each
+stage; <a class="autorefs autorefs-internal" title="            explain" href="../reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the rules chosen, as <a href="../concepts/how-it-works/">how it works</a>
 describes.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3086,7 +3096,12 @@ describes.</p>
 both answers are finite.</p>
 <h2 id="set-limits-get-options">Set limits, get options<a class="headerlink" href="#set-limits-get-options" title="Permanent link">&para;</a></h2>
 <p>By default a plan may form no matrix larger than your largest input array.
-<code>stx.Limits(form=0)</code> forbids forming any matrix at all. When no plan fits, Structax
+<a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../reference/planning/#structax.limits.Limits"><code>stx.Limits(form=0)</code></a> forbids forming any matrix at all. When no plan fits, Structax
 refuses before running anything, and says what would work.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3122,8 +3137,8 @@ refuses before running anything, and says what would work.</p>
 without forming anything, by an iteration you name. Structax never switches to an
 iterative method by itself.</p>
 <h2 id="reuse-a-factorization">Reuse a factorization<a class="headerlink" href="#reuse-a-factorization" title="Permanent link">&para;</a></h2>
-<p>Queries passed to one <code>stx.compute</code> share their work. To reuse a factorization across
-calls, <code>stx.factor</code> returns the operator already factored for the kinds of query you
+<p>Queries passed to one <a class="autorefs autorefs-internal" title="            compute" href="../reference/planning/#structax.api.compute"><code>stx.compute</code></a> share their work. To reuse a factorization across
+calls, <a class="autorefs autorefs-internal" title="            factor" href="../reference/planning/#structax.api.factor.factor"><code>stx.factor</code></a> returns the operator already factored for the kinds of query you
 name.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3154,11 +3169,11 @@ name.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>OK OK OK
 <a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>4 calls, duplicate factorizations: ()
 </code></pre></div>
-<p><code>stx.inspect()</code> records every call inside the block; here it confirms that the
+<p><a class="autorefs autorefs-internal" title="            inspect" href="../reference/planning/#structax.api.inspect"><code>stx.inspect()</code></a> records every call inside the block; here it confirms that the
 factorization ran once. Solves on <code>F</code> still measure their backward error against <code>P</code> as
 written.</p>
 <h2 id="starting-from-a-dense-array">Starting from a dense array<a class="headerlink" href="#starting-from-a-dense-array" title="Permanent link">&para;</a></h2>
-<p>If you already have a dense array, <code>stx.diagnose_structure</code> inspects its entries and
+<p>If you already have a dense array, <a class="autorefs autorefs-internal" title="            diagnose_structure" href="../reference/planning/#structax.diagnostics.diagnose_structure"><code>stx.diagnose_structure</code></a> inspects its entries and
 suggests builders and promises for you to check before you use them.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>

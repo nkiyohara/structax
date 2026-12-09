@@ -2893,9 +2893,59 @@ for examples.</p>
 <details class="info">
 <summary>Details</summary>
 <p>Structax never changes the mathematical problem unless you wrote the change into
-the expression or named the method. Iterative and randomized methods (<code>CG</code>,
-<code>MINRES</code>, <code>GMRES</code>, <code>Lanczos</code>, <code>Hutchinson</code>, <code>HutchPP</code>, <code>XTrace</code>, <code>XDiag</code>, <code>SLQ</code>)
-run only when you select them or allow them with <code>stx.Approx()</code>. Damping in
+the expression or named the method. Iterative and randomized methods (<a class="autorefs autorefs-internal" title="            CG
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.CG"><code>CG</code></a>,
+<a class="autorefs autorefs-internal" title="            MINRES
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.MINRES"><code>MINRES</code></a>, <a class="autorefs autorefs-internal" title="            GMRES
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.GMRES"><code>GMRES</code></a>, <a class="autorefs autorefs-internal" title="            Lanczos
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Lanczos"><code>Lanczos</code></a>, <a class="autorefs autorefs-internal" title="            Hutchinson
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Hutchinson"><code>Hutchinson</code></a>, <a class="autorefs autorefs-internal" title="            HutchPP
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.HutchPP"><code>HutchPP</code></a>, <a class="autorefs autorefs-internal" title="            XTrace
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.XTrace"><code>XTrace</code></a>, <a class="autorefs autorefs-internal" title="            XDiag
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.XDiag"><code>XDiag</code></a>, <a class="autorefs autorefs-internal" title="            SLQ
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.SLQ"><code>SLQ</code></a>)
+run only when you select them or allow them with <a class="autorefs autorefs-internal" title="            Approx
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Approx"><code>stx.Approx()</code></a>. Damping in
 <code>structax.curvature</code> is added only when you pass <code>damping</code>.</p>
 </details>
 </li>
@@ -2904,10 +2954,20 @@ run only when you select them or allow them with <code>stx.Approx()</code>. Damp
    numbers in your arrays.</p>
 <details class="info">
 <summary>Details</summary>
-<p>A property such as <code>stx.positive_definite</code> is a promise the planner takes on
+<p>A property such as <a class="autorefs autorefs-internal" title="            positive_definite
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_definite"><code>stx.positive_definite</code></a> is a promise the planner takes on
 trust. A plan checks a promise when its own work makes that free (a Cholesky
 factorization confirms definiteness), reports a false one as <code>VIOLATED</code>, and
-lists the promises it relied on unchecked in <code>plan.relied_on</code>. See
+lists the promises it relied on unchecked in <a class="autorefs autorefs-internal" title="            relied_on
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.Plan.relied_on"><code>plan.relied_on</code></a>. See
 <a href="../../guide/results-and-failures/#promises">promises</a>.</p>
 </details>
 </li>
@@ -2937,9 +2997,14 @@ SLQ also includes finite quadrature error. See
 <p>By default a plan may form no matrix with more entries than the largest input
 array, and forms one through its shorter side. This limit does not bound every
 output or workspace array; <code>Limits.memory</code> caps the plan's stored entries.
-<code>stx.cost</code> gives the cost of a plan before anything runs, and a plan over
-<code>stx.Limits(form=..., memory=..., flops=...)</code> is refused, never replaced; the error
-lists options that would work. Explicit <code>stx.to_dense(a)</code> allows up to 1,000,000
+<a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>stx.cost</code></a> gives the cost of a plan before anything runs, and a plan over
+<a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>stx.Limits(form=..., memory=..., flops=...)</code></a> is refused, never replaced; the error
+lists options that would work. Explicit <a class="autorefs autorefs-internal" title="            to_dense" href="../../reference/planning/#structax.api.to_dense"><code>stx.to_dense(a)</code></a> allows up to 1,000,000
 formed entries by default (8 MB in float64), and an explicit <code>limits</code> is honored
 unchanged. See <a href="../../guide/planning-and-limits/">planning and limits</a>.</p>
 </details>
@@ -2951,7 +3016,7 @@ unchanged. See <a href="../../guide/planning-and-limits/">planning and limits</a
 <summary>Details</summary>
 <p>The derivative of a query is the derivative of the quantity it names, stated as
 further queries: the derivative of a solve is another solve with the same
-factors. The one exception is <code>sample</code>, whose value is defined by the square root
+factors. The one exception is <a class="autorefs autorefs-internal" title="            sample" href="../../reference/queries/#structax.queries.sample"><code>sample</code></a>, whose value is defined by the square root
 the plan chose, so its derivative differentiates that factorization. Linear
 estimators such as <code>Hutchinson</code> differentiate their own draw from the same key.
 <code>HutchPP</code>, <code>XTrace</code> and <code>XDiag</code> hold their random orthonormal sketch bases fixed,
@@ -2969,9 +3034,9 @@ direction. See <a href="../../guide/derivatives/">derivatives</a>.</p>
    says what is missing and what would work.</p>
 <details class="info">
 <summary>Details</summary>
-<p><code>stx.explain</code> prints the rule tree, each rule's statement, its published source
+<p><a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a> prints the rule tree, each rule's statement, its published source
 and its Lean theorem, and the promises verified and relied on. A
-<code>PlanningError</code> lists the missing pieces and options that the planner has tried.
+<a class="autorefs autorefs-internal" title="            PlanningError" href="../../reference/planning/#structax.errors.PlanningError"><code>PlanningError</code></a> lists the missing pieces and options that the planner has tried.
 See <a href="../how-it-works/">how it works</a>.</p>
 </details>
 </li>
@@ -2983,7 +3048,7 @@ See <a href="../how-it-works/">how it works</a>.</p>
 <p>Plans are cached by structure, so a plan is built once and reused for new values,
 under <code>jax.jit</code> and in loops. Every randomized method and <code>sample</code> takes an
 explicit key, and the same key gives the same draws. This is the default
-<code>tune=False</code> contract. Explicit <code>plan(..., tune=True)</code> benchmarks concrete
+<code>tune=False</code> contract. Explicit <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>plan(..., tune=True)</code></a> benchmarks concrete
 inputs and records its measurements; it does not change static planning or
 its cache. Tune outside compiled or differentiated functions.</p>
 </details>
@@ -2994,20 +3059,25 @@ theorem: see <a href="../lean-proofs/">Lean proofs</a> and the full
 <a href="../rules-and-theorems/">table of rules and theorems</a>.</p>
 <h2 id="consequences-in-the-api">Consequences in the API<a class="headerlink" href="#consequences-in-the-api" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Estimates are named.</strong> <code>cond(A, ord=2)</code> uses exact singular values;
+<li><strong>Estimates are named.</strong> <a class="autorefs autorefs-internal" title="            cond" href="../../reference/queries/#structax.queries.cond"><code>cond(A, ord=2)</code></a> uses exact singular values;
   <code>cond(A, method=stx.HagerHigham())</code> asks for a deterministic 1-norm estimate, named in
   the plan. Exact 1-norm condition numbers exist for supported structures, and other
   structures are refused with the estimator among the options.</li>
-<li><strong>Errors have one root.</strong> <code>stx.unwrap(tree)</code> checks every nested <code>Result</code>, including
+<li><strong>Errors have one root.</strong> <a class="autorefs autorefs-internal" title="            unwrap" href="../../reference/planning/#structax.api.unwrap"><code>stx.unwrap(tree)</code></a> checks every nested <a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.answers.Result"><code>Result</code></a>, including
   results inside another result's value, and leaves ordinary leaves alone;
-  <code>Result.unwrap()</code> checks only that result. A failure raises <code>NumericalError</code> with its
+  <a class="autorefs autorefs-internal" title="            unwrap" href="../../reference/planning/#structax.answers.Result.unwrap"><code>Result.unwrap()</code></a> checks only that result. A failure raises <a class="autorefs autorefs-internal" title="            NumericalError" href="../../reference/planning/#structax.errors.NumericalError"><code>NumericalError</code></a> with its
   <code>status</code> and <code>diagnostics</code>, and every planning and numerical error derives from
-  <code>StructaxError</code>.</li>
-<li><strong>Callbacks see shapes only.</strong> <code>stx.direct_sum(fn, *arrays)</code> builds one operator from
-  blocks along a leading axis, and <code>stx.batch(fn, *arrays, ndims=1)</code> builds independent
+  <a class="autorefs autorefs-internal" title="            StructaxError" href="../../reference/planning/#structax.errors.StructaxError"><code>StructaxError</code></a>.</li>
+<li><strong>Callbacks see shapes only.</strong> <a class="autorefs autorefs-internal" title="            direct_sum" href="../../reference/operators/#structax.operators.direct_sum"><code>stx.direct_sum(fn, *arrays)</code></a> builds one operator from
+  blocks along a leading axis, and <a class="autorefs autorefs-internal" title="            batch" href="../../reference/planning/#structax.api.batch"><code>stx.batch(fn, *arrays, ndims=1)</code></a> builds independent
   batches of queries. Both callbacks receive shape-only slices and must arrange them
   without reading or computing their values.</li>
-<li><strong>Persistence is uniform.</strong> <code>save_operator</code> and <code>save_plan</code> take <code>(object, path)</code>, and
+<li><strong>Persistence is uniform.</strong> <a class="autorefs autorefs-internal" title="            save_operator" href="../../reference/planning/#structax.serialization.save_operator"><code>save_operator</code></a> and <a class="autorefs autorefs-internal" title="            save_plan" href="../../reference/planning/#structax.serialization.save_plan"><code>save_plan</code></a> take <code>(object, path)</code>, and
   a loaded plan is never searched again. See the
   <a href="../../reference/planning/#persistence">planning reference</a>.</li>
 </ul>

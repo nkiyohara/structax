@@ -3144,7 +3144,7 @@ twice. <a href="../../concepts/how-it-works/">How it works</a> explains how the 
 <h2 id="structure-not-values">Structure, not values<a class="headerlink" href="#structure-not-values" title="Permanent link">&para;</a></h2>
 <p>Two operators with the same structure and promises get the same plan, whatever their
 entries. A different promise is a different structure. The plan is cached, so
-<code>stx.compute</code> inside <code>jax.jit</code> or a loop plans once.</p>
+<a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a> inside <code>jax.jit</code> or a loop plans once.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
@@ -3185,7 +3185,7 @@ entries. A different promise is a different structure. The plan is cached, so
 It never inspects the matrix to find out that it is positive definite.</p>
 <h3 id="starting-from-an-array">Starting from an array<a class="headerlink" href="#starting-from-an-array" title="Permanent link">&para;</a></h3>
 <p>The planner never reads entries, so it cannot discover structure in a matrix you
-already have. <code>stx.diagnose_structure(array)</code> can: it inspects a concrete 2D array once,
+already have. <a class="autorefs autorefs-internal" title="            diagnose_structure" href="../../reference/planning/#structax.diagnostics.diagnose_structure"><code>stx.diagnose_structure(array)</code></a> can: it inspects a concrete 2D array once,
 reports the properties it observes, and suggests builders and promises. It is a hint for
 you to check, not an input to the planner.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3204,26 +3204,41 @@ you to check, not an input to the planner.</p>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>  stx.dense(..., stx.positive_definite)
 </code></pre></div>
 <p>Comparisons are relative to the largest entry (<code>rtol=1e-8</code> by default), and
-<code>positive_definite</code> is tested only for nonempty Hermitian inputs of order at most 512;
+<a class="autorefs autorefs-internal" title="            positive_definite
+
+
+  
+      module-attribute
+  " href="../../reference/properties/#structax.properties.positive_definite"><code>positive_definite</code></a> is tested only for nonempty Hermitian inputs of order at most 512;
 otherwise it is <code>None</code>. The <a href="../../reference/planning/#structax.diagnostics.StructureReport"><code>StructureReport</code></a> fields hold each
 observation.</p>
 <h2 id="derivative-plans-and-column-loops">Derivative plans and column loops<a class="headerlink" href="#derivative-plans-and-column-loops" title="Permanent link">&para;</a></h2>
-<p>Pass <code>derivative="reverse"</code> or <code>derivative="forward"</code> to <code>stx.explain</code>, <code>stx.cost</code>,
-<code>Plan.explain</code>, or <code>Plan.cost</code> to compile and inspect derivative work before running
+<p>Pass <code>derivative="reverse"</code> or <code>derivative="forward"</code> to <a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain</code></a>, <a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>stx.cost</code></a>,
+<a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.Plan.explain"><code>Plan.explain</code></a>, or <a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.Plan.cost"><code>Plan.cost</code></a> to compile and inspect derivative work before running
 any arrays. Reports separate primal and derivative work and identify retained factors
 and contractions. Reverse arithmetic uses a conservative three-times estimate for
 the scalar contraction regions differentiated by the backend, matching the convention
 used for forward directional regions; backend fusion can reduce that work.</p>
-<p><code>Limits(column_loops=0)</code> excludes plans that traverse matrix columns in maps, including
+<p><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits(column_loops=0)</code></a> excludes plans that traverse matrix columns in maps, including
 derivative column maps. The default, <code>None</code>, leaves the count unrestricted. A selected
-column loop is reported by <code>explain</code> and <code>InspectionReport.warnings</code>: column-by-column
+column loop is reported by <code>explain</code> and <a class="autorefs autorefs-internal" title="            warnings
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.InspectionReport.warnings"><code>InspectionReport.warnings</code></a>: column-by-column
 actions can require quadratic work or more. Ordinary batch maps do not count.</p>
 <p>Automatic preconditioning orders sum terms by structure and keeps structurally tied
 terms together. Reordering a sum therefore does not change which subset is chosen.</p>
 <h2 id="reading-explain">Reading <code>explain</code><a class="headerlink" href="#reading-explain" title="Permanent link">&para;</a></h2>
-<p><code>plan.explain()</code> prints the rule tree, then each rule's statement and source, then the
+<p><a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.Plan.explain"><code>plan.explain()</code></a> prints the rule tree, then each rule's statement and source, then the
 promises: those the plan verifies as a side effect of its own work, and those it relies
-on unverified. The cost table comes last. <code>stx.explain(queries, names={...})</code> labels
+on unverified. The cost table comes last. <a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.explain"><code>stx.explain(queries, names={...})</code></a> labels
 operands by your names instead of their paths.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3269,8 +3284,8 @@ The Cholesky factorization verifies positive definiteness, since a breakdown wou
 refute it; the plan reads only the lower triangle, so Hermitian symmetry is relied on.
 <code>brief=True</code> prints the tree alone.</p>
 <h2 id="cost-before-it-runs">Cost before it runs<a class="headerlink" href="#cost-before-it-runs" title="Permanent link">&para;</a></h2>
-<p><code>stx.cost</code> evaluates the plan's program symbolically. Name the sizes of stored operands
-to get a formula in those names; <code>plan.cost()</code> gives the same table in numbers.</p>
+<p><a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>stx.cost</code></a> evaluates the plan's program symbolically. Name the sizes of stored operands
+to get a formula in those names; <a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.Plan.cost"><code>plan.cost()</code></a> gives the same table in numbers.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
@@ -3307,14 +3322,19 @@ backward-error measurement of the solve and finiteness checks on both answers.
 pair with the highest flop count (breaking ties by stored entries), or <code>None</code> for an
 empty plan.</p>
 <p>Some convenience builders compute their representation when you call them, before
-any plan exists: <code>stx.convolve</code>, for example, transforms its kernel once. That work is
+any plan exists: <a class="autorefs autorefs-internal" title="            convolve" href="../../reference/structures/#structax.structures.tiled.convolve"><code>stx.convolve</code></a>, for example, transforms its kernel once. That work is
 not part of the plan's cost.</p>
 <h3 id="ranking-by-estimated-time">Ranking by estimated time<a class="headerlink" href="#ranking-by-estimated-time" title="Permanent link">&para;</a></h3>
 <p>Among the plans within the limits, the planner chooses the cheapest. By default,
 cheapest means the fewest coefficient-operator passes when shared and independent
 iterations compete, then the fewest flops, then the fewest stored entries, then the
 fewest instructions. Work shared between queries is counted once.</p>
-<p>A <code>TargetProfile</code> replaces that order with one objective: estimated seconds on a target.
+<p>A <a class="autorefs autorefs-internal" title="            TargetProfile
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.TargetProfile"><code>TargetProfile</code></a> replaces that order with one objective: estimated seconds on a target.
 The estimate adds arithmetic time, the time to read and write each operand, and an
 optional latency per instruction and sequential step. <code>Work.depth</code> adds across
 sequential instructions, grows linearly for scans and logarithmically for associative
@@ -3322,7 +3342,7 @@ scans, and preserves the body depth for independent maps and batches. Empty work
 views have zero depth. Arithmetic is partitioned into immutable <code>kernel_flops</code> pairs;
 <code>TargetProfile.kernel_rates</code> supplies rates for GEMM, GEMV, FFT, TRSM and elementwise
 work, falling back to <code>flops_per_second</code> for other classes.</p>
-<p><code>stx.calibrate_target(device="cpu")</code> measures deterministic GEMM, GEMV, FFT, triangular
+<p><a class="autorefs autorefs-internal" title="            calibrate_target" href="../../reference/planning/#structax.api.calibrate_target"><code>stx.calibrate_target(device="cpu")</code></a> measures deterministic GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch workloads. It warms up and synchronizes each operation
 and returns immutable device/dtype metadata. An omitted device uses the backend's
 active default. PyTorch also accepts <code>"cuda:0"</code> or <code>torch.device(...)</code>; JAX accepts a
@@ -3347,10 +3367,15 @@ the real time lower. The limits on formed matrices, flops and stored entries app
 before. To rank with a cost model of your own, see
 <a href="../extending/#a-custom-target">a custom target</a>.</p>
 <h3 id="explicit-measurement-based-tuning">Explicit measurement-based tuning<a class="headerlink" href="#explicit-measurement-based-tuning" title="Permanent link">&para;</a></h3>
-<p><code>stx.plan(query, tune=True)</code> measures the top feasible candidate policies on the input
+<p><a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>stx.plan(query, tune=True)</code></a> measures the top feasible candidate policies on the input
 arrays' active backend and device, then selects the smallest synchronized median.
 <code>tune_candidates</code> bounds the number of policies tried (default 5), and <code>tune_repeats</code>
-controls repetitions after warmup (default 5). Every candidate must satisfy <code>Limits</code>
+controls repetitions after warmup (default 5). Every candidate must satisfy <a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>Limits</code></a>
 before it executes. Candidates returning a failure status are excluded; if none return
 <code>OK</code>, tuning raises an error. Tuning with no target first calibrates one on that device.</p>
 <p>Tuning reads values and clocks, so use it outside <code>jax.jit</code> and differentiation. The
@@ -3358,12 +3383,23 @@ returned plan can be reused inside JAX transformations. Measurements describe ea
 execution and can rank differently from a fused, compiled application. With
 <code>tune=False</code>, planning remains static, deterministic and cached by structure.</p>
 <p><code>plan.tuning</code> records immutable candidate times, predictions, the selected index,
-profile, device and dtype. <code>plan.telemetry</code> reports work for factorization, each query
+profile, device and dtype. <a class="autorefs autorefs-internal" title="            telemetry
+
+
+  
+      cached
+      property
+  " href="../../reference/planning/#structax.api.Plan.telemetry"><code>plan.telemetry</code></a> reports work for factorization, each query
 and checking. Tuned plans additionally report planning/tuning wall time and median
 whole-program execution time; individual stage timings are left unspecified rather
 than inferred from the whole-program measurement. Neither record retains input arrays.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
-<p><code>stx.Limits</code> caps what a plan may use.</p>
+<p><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+  " href="../../reference/planning/#structax.limits.Limits"><code>stx.Limits</code></a> caps what a plan may use.</p>
 <table>
 <thead>
 <tr>
@@ -3374,7 +3410,7 @@ than inferred from the whole-program measurement. Neither record retains input a
 <tbody>
 <tr>
 <td><code>form</code></td>
-<td>The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array (<code>stx.to_dense</code> defaults to 1,000,000 entries when <code>limits</code> is omitted).</td>
+<td>The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array (<a class="autorefs autorefs-internal" title="            to_dense" href="../../reference/planning/#structax.api.to_dense"><code>stx.to_dense</code></a> defaults to 1,000,000 entries when <code>limits</code> is omitted).</td>
 </tr>
 <tr>
 <td><code>flops</code></td>
@@ -3426,7 +3462,7 @@ admit the plan.</p>
 </code></pre></div>
 <p>The <code>missing</code> line gives the cost as a formula and its value. <code>input[i]</code> is the <code>i</code>-th
 array the queries read, in order of appearance: here <code>input[0]</code> is the matrix of <code>K</code> and
-<code>input[1]</code> is the right-hand side. <code>stx.cost</code> with <code>names=</code> gives the same formula in your
+<code>input[1]</code> is the right-hand side. <a class="autorefs autorefs-internal" title="            cost" href="../../reference/planning/#structax.api.cost"><code>stx.cost</code></a> with <code>names=</code> gives the same formula in your
 own names.</p>
 <h2 id="when-there-is-no-plan">When there is no plan<a class="headerlink" href="#when-there-is-no-plan" title="Permanent link">&para;</a></h2>
 <p>A coordinate-sparse matrix with no promises can be applied, but not factored without
@@ -3485,19 +3521,24 @@ a Dirichlet boundary is, and names conjugate gradients.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>OK
 </code></pre></div>
-<p>For a fixed sparsity pattern, <code>stx.static_sparse</code> gives a sparse Cholesky factorization
+<p>For a fixed sparsity pattern, <a class="autorefs autorefs-internal" title="            static_sparse" href="../../reference/structures/#structax.structures.sparse_direct.static_sparse"><code>stx.static_sparse</code></a> gives a sparse Cholesky factorization
 instead; see the <a href="../../examples/sparse-matrices/">sparse matrices example</a> and
 <a href="../frameworks-and-backends/#scipy-sparse-matrices">SciPy sparse matrices</a>.</p>
 <h2 id="finding-and-reusing-repeated-work">Finding and reusing repeated work<a class="headerlink" href="#finding-and-reusing-repeated-work" title="Permanent link">&para;</a></h2>
-<p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Queries made
+<p>A plan shares work only among the queries passed to one <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a>. Queries made
 later on the same values factor again unless you keep the factorization. Two tools
 help:</p>
 <ul>
-<li><code>with stx.inspect() as report:</code> records every plan that runs inside the block.
-  <code>report.duplicate_factorizations</code> lists the factorizations of the same arrays that ran
+<li><a class="autorefs autorefs-internal" title="            inspect" href="../../reference/planning/#structax.api.inspect"><code>with stx.inspect() as report:</code></a> records every plan that runs inside the block.
+  <a class="autorefs autorefs-internal" title="            duplicate_factorizations
+
+
+  
+      property
+  " href="../../reference/planning/#structax.api.InspectionReport.duplicate_factorizations"><code>report.duplicate_factorizations</code></a> lists the factorizations of the same arrays that ran
   more than once, each with a remedy, and <code>print(report)</code> lists every call with its
   location, its cost and the promises it relied on.</li>
-<li><code>stx.factor(K, serve=...)</code> factors once and returns an operator that holds the factors.</li>
+<li><a class="autorefs autorefs-internal" title="            factor" href="../../reference/planning/#structax.api.factor.factor"><code>stx.factor(K, serve=...)</code></a> factors once and returns an operator that holds the factors.</li>
 </ul>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3537,7 +3578,12 @@ identity around the kept factor, and solves on <code>F</code> still measure thei
 against <code>K</code> as written.</p>
 <h2 id="choosing-a-cg-budget-from-spectral-bounds">Choosing a CG budget from spectral bounds<a class="headerlink" href="#choosing-a-cg-budget-from-spectral-bounds" title="Permanent link">&para;</a></h2>
 <p>If every eigenvalue of a positive definite operator lies in a known interval, CG has an a
-priori bound on its relative residual. <code>CG.from_spectrum</code> turns that bound into a maximum
+priori bound on its relative residual. <a class="autorefs autorefs-internal" title="            from_spectrum
+
+
+  
+      classmethod
+  " href="../../reference/methods/#structax.methods.CG.from_spectrum"><code>CG.from_spectrum</code></a> turns that bound into a maximum
 iteration count. The bound holds in exact arithmetic; the run still checks convergence
 on the operator as written.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3559,7 +3605,7 @@ on the operator as written.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>OK OK True
 </code></pre></div>
-<p>CG solves and SLQ estimates on the same operator in one <code>stx.compute</code> share their products
+<p>CG solves and SLQ estimates on the same operator in one <a class="autorefs autorefs-internal" title="            compute" href="../../reference/planning/#structax.api.compute"><code>stx.compute</code></a> share their products
 with the operator. Each keeps its own preconditioner, stopping test and probes, and when
 their budgets differ the longer recurrence finishes on its own. Sharing stores several
 Lanczos bases at once; a <code>memory</code> limit makes the planner choose independent calls that
@@ -3567,7 +3613,12 @@ stream one probe at a time instead. The solve meets its tolerance; the log deter
 reports the standard error across probes, and finite Lanczos quadrature can add error
 even when every probe agrees.</p>
 <p>Rule authors can declare their own shared computations and offer methods to
-<code>stx.Approx</code>; see <a href="../extending/">Extending Structax</a>.</p>
+<a class="autorefs autorefs-internal" title="            Approx
+
+
+  
+      dataclass
+  " href="../../reference/methods/#structax.methods.Approx"><code>stx.Approx</code></a>; see <a href="../extending/">Extending Structax</a>.</p>
 
 
 
