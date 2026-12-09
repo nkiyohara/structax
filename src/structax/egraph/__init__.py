@@ -8,6 +8,7 @@ a factorization or evaluates an input array.
 """
 
 from .contraction import ContractionTree, contraction_paths, optimize_contraction
+from .execute import compile_plan, execute
 from .extract import ExtractedPlan, extract
 from .graph import (
     AtomNode,
@@ -44,7 +45,9 @@ __all__ = [
     "Saturation",
     "SumNode",
     "add_hypergraph",
+    "compile_plan",
     "contraction_paths",
+    "execute",
     "extract",
     "merge",
     "optimize_contraction",
