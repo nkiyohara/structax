@@ -67,10 +67,11 @@ public import Structax.WaveletSketch
 Rules name their theorems in `proof`; public kernels cite theirs in their documentation.
 The Lean exporter uses these declarations to check supported rewrite steps.
 
-The modules mirror the Python ones:
+The modules group theorems by subject.
 
 * `Structax.Algebra`      identities between expressions
 * `Structax.AlgebraExtra` unitary bases, Kronecker exponentials, periodic Fourier and complements
+* `Structax.Hypergraph`   open tensor networks, wire fusion and monoidal interchange
 * `Structax.Dense`        factorizations of stored matrices
 * `Structax.Structured`   circulant, banded and Toeplitz matrices
 * `Structax.Toeplitz`     prediction, inversion and determinants of Toeplitz matrices

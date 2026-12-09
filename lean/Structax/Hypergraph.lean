@@ -5,7 +5,11 @@ public import Mathlib.LinearAlgebra.Matrix.Trace
 
 public section
 
-/-! # Coordinate semantics of typed hypergraph contractions -/
+/-! # Coordinate semantics of typed open hypergraph contractions
+
+The network rewrites `diagonal_wire_fusion` and `kronecker_factorization` cite
+`weighted_spider_fuse` and `monoidal_interchange`, respectively.
+-/
 
 open scoped BigOperators Matrix Kronecker
 

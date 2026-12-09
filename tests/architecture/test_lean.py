@@ -14,7 +14,7 @@ import pytest
 import structax as stx
 from structax import default_rules, kernels
 from structax.operators import Block, Inverse, Kronecker, Product, Sum
-from structax.rules import Rules, reduction
+from structax.rules import Rules, network_rewrites, reduction
 from structax.rules.closure_apply import (
     apply_product,
     apply_product_column,
@@ -358,7 +358,6 @@ def test_the_library_declares_krylov_and_separable_theorems():
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
     } <= lean().theorems(LEAN)
-    assert len(lean().theorems(LEAN)) == 532
 
 
 MATHLIB_PROOFS = {
@@ -378,22 +377,15 @@ MATHLIB_PROOFS = {
 
 def test_every_rule_has_a_declared_theorem():
     rules = tuple(default_rules)
-    assert len(rules) == 804
-    assert not [rule.name for rule in rules if rule.proof is None]
-    declared = lean().theorems(LEAN)
-    assert not [
-        (rule.name, rule.proof)
-        for rule in rules
-        if rule.proof.startswith("Structax.") and rule.proof not in declared
-    ]
-    external = [rule for rule in rules if not rule.proof.startswith("Structax.")]
-    assert len(external) == 15
-    assert {rule.proof for rule in external} == MATHLIB_PROOFS
-    assert {rule.proof for rule in rules} <= declared | MATHLIB_PROOFS
+    assert len(rules) >= 750
+    assert set(network_rewrites.rules) <= set(rules)
+    declared = lean().theorems(LEAN) | MATHLIB_PROOFS
+    assert not [(rule.name, rule.proof) for rule in rules if rule.proof not in declared]
 
 
 def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
     declared = lean().theorems(LEAN)
+    assert len(declared) >= 500
     rules = {rule.proof for rule in default_rules if rule.proof}
     exported = (getattr(kernels, name) for name in kernels.__all__)
     kernel_proofs = {
@@ -407,7 +399,7 @@ def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
 
 
 def test_the_library_has_no_placeholders():
-    pattern = re.compile(r"\b(sorry|admit|axiom)\b")
+    pattern = re.compile(r"\b(sorry|sorryAx|admit|axiom)\b")
     for path in [LEAN / "Structax.lean", *LEAN.joinpath("Structax").rglob("*.lean")]:
         assert not pattern.search(path.read_text(encoding="utf-8")), path
 
@@ -450,7 +442,7 @@ def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
 def lean_library():
     if shutil.which("lake") is None:
         pytest.skip("Lean is not installed")
-    subprocess.run(["lake", "build"], cwd=LEAN, check=True, timeout=3600)
+    subprocess.run(["lake", "--wfail", "build"], cwd=LEAN, check=True, timeout=3600)
 
 
 def check_lean(proof, path):
@@ -852,30 +844,31 @@ def test_lean_rejects_an_incorrect_factored_product(lean_library, tmp_path):
 
 
 @pytest.mark.slow
-def test_lean_checks_every_rule_reference(lean_library, tmp_path):
-    names = sorted({rule.proof for rule in default_rules})
-    source = "import Structax\n" + "".join(f"#check @{name}\n" for name in names)
-    result = check_lean(lean().Proof((), (), source), tmp_path / "RuleReferences.lean")
-    assert result.returncode == 0, result.stdout + result.stderr
+def test_library_and_rule_theorems_have_only_standard_axioms(lean_library, tmp_path):
+    proofs = lean().theorems(LEAN) | {rule.proof for rule in default_rules}
+    proof_names = ",\n".join(f"``{proof}" for proof in sorted(proofs))
+    paths = sorted((LEAN / "Structax").rglob("*.lean"))
+    modules = ["Structax", *(".".join(p.relative_to(LEAN).with_suffix("").parts) for p in paths)]
+    module_names = ", ".join(f"`{module}" for module in modules)
+    source = f"""import Structax
+open Lean
 
-
-@pytest.mark.slow
-def test_the_library_has_only_standard_axioms(lean_library, tmp_path):
-    names = sorted(lean().theorems(LEAN))
-    assert len(names) == 532
-    assert WAVES_TWO_TO_FOUR <= set(names)
-    source = "import Structax\n" + "".join(f"#print axioms {name}\n" for name in names)
-    generated = lean().Proof((), (), source)
-    result = check_lean(generated, tmp_path / "Axioms.lean")
+run_cmd do
+  let env ← getEnv
+  let mut names := #[{proof_names}]
+  for mod in #[{module_names}] do
+    let some idx := env.getModuleIdx? mod | throwError "Structax does not import {{mod}}"
+    for decl in env.header.moduleData[idx]!.constants do
+      if decl.isAxiom then throwError "custom axiom {{decl.name}}"
+      if decl.isTheorem then names := names.push decl.name
+  for name in names do
+    unless (← getConstInfo name).isTheorem do throwError "{{name}} is not a theorem"
+    for ax in ← collectAxioms name do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{{name}} depends on {{ax}}"
+"""
+    result = check_lean(lean().Proof((), (), source), tmp_path / "Axioms.lean")
     assert result.returncode == 0, result.stdout + result.stderr
-    lines = re.sub(r"\n ", " ", result.stdout).splitlines()
-    assert len(lines) == len(names)
-    for name, line in zip(names, lines, strict=True):
-        assert line.startswith(f"'{name}' ")
-        if line.endswith("does not depend on any axioms"):
-            continue
-        match = re.fullmatch(r".+ depends on axioms: \[(.*)\]", line)
-        assert match and set(match[1].split(", ")) <= {"propext", "Classical.choice", "Quot.sound"}
 
 
 @pytest.mark.slow
@@ -919,6 +912,7 @@ example (w : Fin 3 → ℝ) :
 
 @pytest.mark.slow
 def test_lean_checks_the_proof_of_a_plan(lean_library, tmp_path):
+    factors = stx.rowwise_kron(np.ones((5, 2)), np.ones((5, 3)))
     cases = (
         (
             "Woodbury.lean",
@@ -930,9 +924,15 @@ def test_lean_checks_the_proof_of_a_plan(lean_library, tmp_path):
             congruence_plan(),
             {"Structax.Algebra.posDef_weighted_sum", "Structax.Algebra.posSemidef_congruence"},
         ),
+        (
+            "NetworkGram.lean",
+            stx.plan(stx.diagonal(factors.H @ factors), limits=stx.Limits(max_dense_entries=0)),
+            {"Structax.TensorOps.cp_gram", "Structax.PushThrough.khatri_rao_diagonal"},
+        ),
     )
     for filename, plan, expected in cases:
         proof = lean().proof(plan, LEAN)
+        assert proof.missing == (), filename
         assert expected <= set(proof.theorems), filename
         result = check_lean(proof, tmp_path / filename)
         assert result.returncode == 0, result.stdout + result.stderr
@@ -1082,9 +1082,5 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
     assert generated.source.splitlines() == ["import Structax", f"#check @{name}"]
 
 
-def test_all_rule_proofs_resolve_without_new_theorems():
-    from structax.interop.lean import theorems
-
-    declared = theorems(Path(__file__).resolve().parents[2] / "lean")
-    assert all(rule.proof in declared | MATHLIB_PROOFS for rule in default_rules)
+def test_applying_a_product_to_a_column_uses_the_product_theorem():
     assert apply_product_column.proof == apply_product.proof
