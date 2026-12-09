@@ -61,6 +61,7 @@ class Reverse:
         self.rules = self.graph.rules
         self.backend = backend
         self.count = len(self.graph.roots)
+        self.floating = tuple(i for i, v in enumerate(self.program.inputs) if differentiable(v))
         self.saved = Held(assembled)
         self._partition = lru_cache(maxsize=16)(self._split_fixed)
         self._project = lru_cache(maxsize=16)(self._build_contributions)
@@ -90,16 +91,14 @@ class Reverse:
 
     def _compile(self, seeded):
         original = self.program.inputs
-        varied = tuple(_fresh(v) for v in original)
+        varied = tuple(_fresh(original[i]) for i in self.floating)
         held = tuple(_fresh(r.value) for r in self.program.results[self.count :])
         primals = tuple(_fresh(r.value) for r in self.program.results[: self.count])
         bars = tuple(_fresh(r.value) for r in self.program.results[: self.count])
         masks = tuple(Value(r.status.shape, bool) for r in self.program.results[: self.count])
         inputs = original + held + _flat(primals) + _flat(bars) + masks + varied
-        moving = {
-            v: point if differentiable(v) else v for v, point in zip(original, varied, strict=True)
-        }
-        primal_slots = {point: v for v, point in moving.items() if v is not point}
+        moving = {original[i]: point for i, point in zip(self.floating, varied, strict=True)}
+        primal_slots = {point: v for v, point in moving.items()}
         builder = Builder(
             inputs,
             properties=lambda op: infer(op, self.rules),
@@ -118,13 +117,13 @@ class Reverse:
                     continue
                 query = primal_query(goal, actuals)
                 rule = self.saved.differential("derivative", query, index)
-                variable = varied_query(goal, tuple(moving[v] for v in actuals))
+                variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
                 variable = linearize_nested_singular_maps(variable, primal_slots)
                 recomputed = ()
                 if not rule.holds_forms:
                     fixed = query
                     n = len(goal.operator.values)
-                    args = (*[moving[v] for v in actuals[:n]], *actuals[n:])
+                    args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])
                     result, recomputed = self.saved.recompute(builder, goal, args)
                 else:
                     fixed = query if rule.via else self.saved.query(query, held)
@@ -136,8 +135,11 @@ class Reverse:
                     terms.append(pullback.scalar(variable.operator))
                 for name, weight in pullback.arguments.items():
                     argument = getattr(variable, name)
-                    terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
-                scalars.append(sum(terms[1:], terms[0]))
+                    if differentiable(argument):
+                        terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
+                scalars.append(
+                    sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")
+                )
                 permissions.append((rule, recomputed))
         primals = self.program.results[: self.count]
         if not builder.holes:
@@ -182,7 +184,7 @@ class Reverse:
     def _split_fixed(self, seeded):
         """Execute fixed contractions once, shared by every root's pullback."""
         program = self.scalar_program if all(seeded) else self._program_for(seeded)
-        start = len(program.inputs) - len(self.program.inputs)
+        start = len(program.inputs) - len(self.floating)
         moving, _ = variation(program.body, program.inputs[start:])
         fixed = tuple(ins for ins in program.body if moving.isdisjoint(ins.outputs))
         values = tuple(v for ins in fixed for v in ins.outputs)
@@ -220,7 +222,9 @@ class Reverse:
         for (goal, actuals), scalar in zip(self.graph.roots, program.results, strict=True):
             part = project(program, (scalar,))
             indices = tuple(positions[v] for v in part.inputs)
-            varied = {i - start for i in indices if start <= i < start + len(self.program.inputs)}
+            varied = {
+                self.floating[i - start] for i in indices if start <= i < start + len(self.floating)
+            }
             query = make_query(goal, actuals)
             vector = getattr(query, "vector", None)
             rhs = None
@@ -238,7 +242,9 @@ class Reverse:
         weights = []
         for (bar, status, diagnostics), root in zip(bars, self.program.results):
             parts = tuple(
-                cast_precision(v, slot.dtype, self.backend.kernels) if v is not None else None
+                cast_precision(v, slot.dtype, self.backend.kernels)
+                if v is not None and differentiable(slot)
+                else None
                 for v, slot in zip(components(bar), components(root.value), strict=True)
             )
             weights.append((parts if isinstance(bar, tuple) else parts[0], status, diagnostics))
@@ -296,6 +302,7 @@ class Reverse:
         seeded = tuple(mask is not None for mask in active)
         prelude, _, _ = self._partition(seeded)
         shared = tuple(r.value for r in run(prelude, fixed, self.backend))
+        points = tuple(arrays[i] for i in self.floating)
         groups = self._project(seeded)
         for i, (program, positions, depends, rhs) in enumerate(groups):
             if active[i] is None:
@@ -307,11 +314,11 @@ class Reverse:
                 return result.value, result.status
 
             one = table["constant"](value=1, dtype=program.results[0].value.dtype)
-            gradients, status = self.backend.vjp(scalar, arrays, one, has_aux=True)
+            gradients, status = self.backend.vjp(scalar, points, one, has_aux=True)
             valid = (status == 0) & (records[i][1] == 0)
             failed = active[i] & ~valid
-            for j, (slot, g) in enumerate(zip(self.program.inputs, gradients, strict=True)):
-                if j not in depends or g is None or not differentiable(slot):
+            for j, g in zip(self.floating, gradients, strict=True):
+                if j not in depends or g is None:
                     if totals[j] is None:
                         totals[j] = g
                     continue

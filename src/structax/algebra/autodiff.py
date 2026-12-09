@@ -54,6 +54,18 @@ def _directions(slots, nodes, wires):
     return by_storage
 
 
+def _insert_direction(network, key, direction):
+    """Replace one generator or weighted wire while preserving its port orientation."""
+    kind, i = key
+    if kind == "factor":
+        nodes = list(network.nodes)
+        nodes[i] = replace(nodes[i], value=direction, properties=frozenset())
+        return replace(network, nodes=tuple(nodes), properties=frozenset())
+    wires = list(network.wires)
+    wires[i] = replace(wires[i], weight=direction)
+    return replace(network, wires=tuple(wires), properties=frozenset())
+
+
 def network_jvp(
     network: TensorNetwork,
     node_tangents: dict[int, Any],
@@ -67,18 +79,10 @@ def network_jvp(
     slots = _slots(network)
     directions = _directions(slots, node_tangents, wire_tangents)
     terms = []
-    for (kind, i), slot in slots.items():
+    for key, slot in slots.items():
         tangent = directions.get(id(_storage(slot)))
-        if tangent is None:
-            continue
-        if kind == "factor":
-            nodes = list(network.nodes)
-            nodes[i] = replace(slot, value=tangent, properties=frozenset())
-            terms.append(replace(network, nodes=tuple(nodes), properties=frozenset()))
-        else:
-            wires = list(network.wires)
-            wires[i] = replace(slot, weight=tangent)
-            terms.append(replace(network, wires=tuple(wires), properties=frozenset()))
+        if tangent is not None:
+            terms.append(_insert_direction(network, key, tangent))
     return tuple(terms)
 
 
@@ -139,6 +143,63 @@ def _attach(hole, seed, f):
     )
 
 
+def _occurrence_environment(network, seed, key, slot):
+    """The entrywise cotangent of one occurrence, in its original port order."""
+    return _attach(_open_hole(network, key, slot), seed, _as_factor(slot, key[1]))
+
+
+def _pair_networks(left, right):
+    """Close matching tensor boundaries to compute the complex Frobenius pairing."""
+    if left.signature.axes != right.signature.axes:
+        raise ValueError("pairing needs matching ordered axes")
+    left = left.H.T
+    nodes, wires, rows, cols = left._union(right)
+    return TensorNetwork(
+        nodes,
+        wires,
+        (),
+        (),
+        left.coefficient * right.coefficient,
+        tuple(zip(left.output_ports + left.input_ports, rows + cols, strict=True)),
+    )
+
+
+def _inline_generators(network, replacements):
+    """Splice entry-equivalent networks into the indicated generator occurrences."""
+    if not replacements:
+        return network
+    nodes, wires, joins = [], list(network.wires), []
+    coefficient = network.coefficient
+    for i, node in enumerate(network.nodes):
+        replacement = replacements.get(i)
+        if replacement is None:
+            nodes.append(node)
+            continue
+        if node.conjugated:
+            replacement = replacement.H.T
+        start = len(wires)
+        labels = range(start, start + len(replacement.wires))
+        wires.extend(replacement.wires)
+        nodes.extend(f.rewire(labels) for f in replacement._generators)
+        joins.extend(
+            zip(
+                node.ports,
+                (labels[w] for w in replacement.output_ports + replacement.input_ports),
+                strict=True,
+            )
+        )
+        coefficient *= replacement.coefficient
+    return TensorNetwork(
+        tuple(nodes),
+        tuple(wires),
+        network.output_ports,
+        network.input_ports,
+        coefficient,
+        tuple(joins),
+        _coefficients=network._coefficients,
+    )
+
+
 def _tensor(value, ports, wires):
     return TensorNode(
         value, Signature(outputs=TensorSpace(tuple(wires[w].axis for w in ports))), ports
@@ -192,8 +253,7 @@ def _project(network, target):
 
 
 def _single(network, seed, key, slot):
-    f = _as_factor(slot, key[1])
-    return _project(_attach(_open_hole(network, key, slot), seed, f), f.value)
+    return _project(_occurrence_environment(network, seed, key, slot), _storage(slot))
 
 
 def node_cotangent(network: TensorNetwork, node_index: int, cotangent) -> TensorNetwork:

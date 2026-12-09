@@ -16,6 +16,7 @@ from inspect import signature
 from types import MappingProxyType
 
 from .. import kernels
+from ..algebra import TensorNode
 from ..errors import Unsupported
 from ..fields import array_leaves, copy_structure, map_nodes
 from ..ir.trace import live, variation
@@ -319,7 +320,13 @@ def varied_query(goal, args):
         # The operator varies through its original data; its cached factors are held.
         while isinstance(node, Factored):
             node = node.operator
-        if isinstance(node, Operator) and node.properties:
+        if isinstance(node, TensorNode):
+            # A generator can carry an isometry promise separately from its operator.
+            # Recompute its inherited promises after the varied storage is rebound.
+            node = copy_structure(node)
+            object.__setattr__(node, "properties", frozenset())
+            node.__dict__.pop("known_properties", None)
+        elif isinstance(node, Operator) and node.properties:
             node = copy_structure(node)
             object.__setattr__(node, "properties", frozenset())
         return node

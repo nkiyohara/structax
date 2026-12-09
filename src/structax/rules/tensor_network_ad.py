@@ -1,0 +1,639 @@
+"""Analytical derivatives of tensor contractions and matrix queries on their wires."""
+
+from dataclasses import replace
+from functools import reduce
+from operator import add
+
+from .. import kernels
+from ..algebra import Axis, Signature, TensorNetwork, TensorSpace, Wire
+from ..algebra.autodiff import (
+    _inline_generators,
+    _insert_direction,
+    _occurrence_environment,
+    _pair_networks,
+    _slots,
+    _storage,
+)
+from ..backends import canonical_dtype
+from ..fields import array_leaves, map_leaves
+from ..ir import ask, guard, require
+from ..operators import (
+    Banded,
+    Circulant,
+    Dense,
+    Diagonal,
+    Factored,
+    Guarded,
+    Kronecker,
+    Operator,
+    Orthonormal,
+    Product,
+    Sparse,
+    Sum,
+    Toeplitz,
+    Triangular,
+    diag,
+    selection,
+)
+from ..operators.positive_scalars import PositiveScalar
+from ..queries import (
+    Apply,
+    Contract,
+    DenseEntries,
+    DiagonalEntries,
+    Norm,
+    QuadraticForm,
+    Trace,
+    action_shape,
+    entry_dtype,
+)
+from . import tangents
+from .core import Pullback, Rule, derivative, tangent
+from .derivatives import (
+    _pair,
+    apply_pullback,
+    diagonal_pullback,
+    has_nested_action,
+    matrix_pullback,
+    nested_trace_pullback,
+    operator_variation,
+    quad_pullback,
+    trace_pullback,
+)
+from .norms import norm_pullback, norm_tangent
+
+
+def _wire_query(query):
+    return isinstance(query.operator, TensorNetwork) and query.method is None
+
+
+def _wire_action(query):
+    return _wire_query(query) and not isinstance(query.vector, Operator)
+
+
+def _entries(network):
+    products = {
+        i: _product_network(node.value, node.signature)
+        for i, node in enumerate(network.nodes)
+        if isinstance(node.value, Product)
+    }
+    return ask(Contract(_inline_generators(network, products)))
+
+
+def _diagonal_environment(network):
+    return TensorNetwork(
+        network.nodes,
+        network.wires,
+        network.output_ports,
+        (),
+        network.coefficient,
+        tuple(zip(network.output_ports, network.input_ports, strict=True)),
+        _coefficients=network._coefficients,
+    )
+
+
+def _action_pairing(environment, fixed, varied):
+    """Pair a composed operator variation with the environment one column at a time."""
+    n = varied.shape[1]
+    if not int(n):
+        return kernels.constant(value=0, dtype="real")
+
+    def column(i):
+        basis = kernels.one_hot(i, n=n, dtype=entry_dtype(varied))
+        rhs = _rhs(basis, environment.inputs, TensorSpace())
+        weight = _entries(environment.compose(rhs)).reshape((varied.shape[0],))
+        return _pair(weight, operator_variation(fixed, varied, basis))
+
+    return kernels.sum(kernels.map(column, kernels.arange(n=n), count=n, column_loop=True))
+
+
+def _product_network(value, signature):
+    # Expose the product's internal bonds to the contraction planner. In
+    # particular, a low-rank generator needs only its two thin factors.
+    factors = value.factors
+    spaces = (
+        signature.outputs,
+        *(TensorSpace((Axis(int(part.shape[1])),)) for part in factors[:-1]),
+        signature.inputs,
+    )
+    return reduce(
+        TensorNetwork.compose,
+        (
+            TensorNetwork.from_array(part, Signature(outputs=out, inputs=inp))
+            for part, out, inp in zip(factors, spaces[:-1], spaces[1:], strict=True)
+        ),
+    )
+
+
+def _pair_occurrence(environment, fixed, value):
+    # The primal query supplies the status mask. A status code is fixed
+    # metadata for the numerical variation of its operator.
+    while isinstance(value, Guarded):
+        value = value.operator
+    while isinstance(fixed, (Factored, Guarded)):
+        fixed = fixed.operator
+    if isinstance(value, TensorNetwork) and isinstance(fixed, TensorNetwork):
+        seed = (
+            environment
+            if environment.signature == fixed.signature
+            else TensorNetwork.from_array(environment, fixed.signature)
+        )
+        return _operator_scalar(fixed, seed)(value)
+    elif isinstance(value, Dense):
+        value = value.oriented(value.matrix).reshape(environment.tensor_shape)
+    elif isinstance(value, Diagonal) and environment.inputs == environment.outputs:
+        values = value.values
+        if value.orientation in ("adjoint", "conjugate"):
+            values = kernels.conj(values)
+        environment = _diagonal_environment(environment)
+        value = values.reshape(environment.tensor_shape)
+    elif isinstance(value, Operator):
+        if has_nested_action(value):
+            return _action_pairing(environment, fixed, value)
+        # Leave the structured generator in the pairing so the contraction
+        # planner can use its action and compact representation.
+        varied = TensorNetwork.from_array(value, environment.signature)
+        return kernels.real(_entries(_pair_networks(environment, varied)))
+    return _pair(_entries(environment), value)
+
+
+def _operator_scalar(network, seed):
+    original = _slots(network)
+    environments = {
+        key: _occurrence_environment(network, seed, key, slot)
+        for key, slot in original.items()
+        if any(
+            getattr(canonical_dtype(v), "kind", None) in ("f", "c")
+            for v in array_leaves(_storage(slot))
+        )
+    }
+
+    def scalar(variable):
+        slots = _slots(variable)
+        terms = [
+            _pair_occurrence(environment, _storage(original[key]), _storage(slots[key]))
+            for key, environment in environments.items()
+        ]
+        # Each occurrence contributes once. The planner ties any repeated input
+        # slots when it differentiates these linear pairings.
+        return sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")
+
+    return scalar
+
+
+def _entry_seed(operator, cotangent):
+    return TensorNetwork.from_array(cotangent.reshape(operator.tensor_shape), operator.signature)
+
+
+@derivative(Contract, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
+def contract_pullback(query, value, cotangent, *, original):
+    """Pair each varied generator or wire weight with its fixed contraction environment."""
+    operator = original.operator
+    return Pullback({}, _operator_scalar(operator, _entry_seed(operator, cotangent)))
+
+
+@derivative(
+    DenseEntries,
+    where=_wire_query,
+    specializes=matrix_pullback,
+    proof="Structax.Hypergraph.hole_vjp_trace_identity",
+)
+def network_matrix_pullback(query, value, cotangent, *, original):
+    """Read the flattened matrix cotangent in the tensor's original boundary coordinates."""
+    return contract_pullback.body(query, value, cotangent, original=original)
+
+
+def _diagonal_seed(operator, values, offset=0):
+    m, n = operator.shape
+    if not offset and operator.outputs == operator.inputs:
+        ports = tuple(range(len(operator.outputs)))
+        if not ports:
+            return TensorNetwork.from_array(values.reshape(()))
+        weights = TensorNetwork.from_array(
+            values.reshape(operator.outputs.shape), Signature(outputs=operator.outputs)
+        )
+        return TensorNetwork(weights.nodes, weights.wires, ports, ports)
+    row, col = max(0, -offset), max(0, offset)
+    length = int(values.shape[0])
+    weights = diag(values)
+    if row or length != m:
+        weights = selection(slice(row, row + length), m).H @ weights
+    if col or length != n:
+        weights = weights @ selection(slice(col, col + length), n)
+    return TensorNetwork.from_array(weights, operator.signature)
+
+
+@derivative(
+    Trace,
+    where=lambda q: _wire_query(q) and not has_nested_action(q.operator),
+    specializes=trace_pullback,
+    proof="Structax.Derivatives.trace",
+)
+def network_trace_pullback(query, value, cotangent, *, original):
+    """Close corresponding row and column coordinates against the scalar trace seed."""
+    operator = original.operator
+    if operator.outputs == operator.inputs:
+        ports = tuple(range(len(operator.outputs)))
+        seed = TensorNetwork(
+            TensorNetwork.from_array(cotangent).nodes,
+            tuple(Wire(axis) for axis in operator.outputs),
+            ports,
+            ports,
+        )
+    else:
+        seed = _diagonal_seed(operator, kernels.broadcast_to(cotangent, shape=operator.shape[:1]))
+    return Pullback({}, _operator_scalar(operator, seed))
+
+
+@derivative(
+    Trace,
+    where=lambda q: _wire_query(q) and has_nested_action(q.operator),
+    specializes=nested_trace_pullback,
+    proof="Structax.Derivatives.trace",
+)
+def network_nested_trace_pullback(query, value, cotangent, *, original):
+    """Pair the diagonal trace seed with each generator's composed variation."""
+    return network_trace_pullback.body(query, value, cotangent, original=original)
+
+
+@derivative(
+    DiagonalEntries,
+    where=_wire_query,
+    specializes=diagonal_pullback,
+    proof="Structax.Protocols.entries_pairing",
+)
+def network_diagonal_pullback(query, value, cotangent, *, original):
+    """Seed the tensor's flattened diagonal support at the requested offset."""
+    if not int(cotangent.shape[0]):
+        return Pullback({}, lambda _: kernels.constant(value=0, dtype="real"))
+    operator = original.operator
+    return Pullback(
+        {}, _operator_scalar(operator, _diagonal_seed(operator, cotangent, query.offset))
+    )
+
+
+def _rhs(vector, space, columns):
+    signature = Signature(inputs=columns, outputs=space)
+    if isinstance(vector, TensorNetwork):
+        cut = len(vector.signature.axes) - len(columns)
+        state = vector._recut(range(cut), range(cut, len(vector.signature.axes)))
+        if state.signature == signature:
+            return state
+        return TensorNetwork.from_array(state, signature)
+    if isinstance(vector, Operator):
+        return TensorNetwork.from_array(vector, signature)
+    return TensorNetwork.from_array(vector.reshape(space.shape + columns.shape), signature)
+
+
+def _rhs_columns(query):
+    _, columns = action_shape(query.operator, query.vector)
+    return TensorSpace(tuple(Axis(int(size)) for size in columns))
+
+
+@derivative(
+    Apply,
+    where=_wire_action,
+    specializes=apply_pullback,
+    proof="Structax.Derivatives.apply",
+)
+def network_apply_pullback(query, value, cotangent, *, original):
+    """Join the output cotangent and conjugated right-hand side over the RHS columns."""
+    operator, vector = original.operator, query.vector
+    columns = _rhs_columns(original)
+    left = _rhs(cotangent, operator.outputs, columns)
+    right = _rhs(vector, operator.inputs, columns)
+    seed = left.compose(right.H)
+    adjoint = _entries(operator.H.compose(left)).reshape(vector.shape)
+    return Pullback({"vector": adjoint}, _operator_scalar(operator, seed))
+
+
+@derivative(
+    QuadraticForm,
+    where=_wire_action,
+    specializes=quad_pullback,
+    proof="Structax.Derivatives.quad",
+)
+def network_quad_pullback(query, value, cotangent, *, original):
+    """Seed each column with a weighted outer product and pull back both RHS occurrences."""
+    operator, vector = original.operator, query.vector
+    columns = _rhs_columns(original)
+    row = _rhs(vector, operator.outputs, columns)
+    col = _rhs(vector, operator.inputs, columns)
+    weighted = _rhs(
+        vector.reshape(operator.outputs.shape + columns.shape) * cotangent,
+        operator.outputs,
+        columns,
+    )
+    seed = weighted.compose(col.H)
+    image = _entries(operator.compose(col)).reshape(vector.shape)
+    adjoint = _entries(operator.H.compose(row)).reshape(vector.shape)
+    gradient = kernels.conj(cotangent) * image + cotangent * adjoint
+    return Pullback({"vector": gradient}, _operator_scalar(operator, seed))
+
+
+@derivative(
+    Norm,
+    where=lambda q: _wire_query(q) and q.ord == "fro",
+    specializes=norm_pullback,
+    proof="Structax.SelectionLowRank.frobenius_differential",
+)
+def network_frobenius_pullback(query, value, cotangent, *, original):
+    """Use the fixed network, scaled by its Frobenius norm, as the contraction seed."""
+    operator = original.operator
+    valid = require(value > 0)
+    scale = cotangent / kernels.where(value > 0, value, 1)
+    scalar = _operator_scalar(operator, operator * scale)
+    return Pullback({}, lambda variable: guard(scalar(variable), valid))
+
+
+def _network_directions(network, d):
+    """Replace each occurrence once. Repeated storage shares its input direction."""
+    for key, slot in _slots(network).items():
+        for direction in _generator_directions(_storage(slot), d):
+            yield _insert_direction(network, key, direction)
+
+
+def _direction_of_storage(operator, d):
+    """Substitute directions, keeping integer coordinates and other exact fields."""
+
+    def vary(_, value):
+        direction = d.direction(value)
+        if direction is not None:
+            return direction
+        if getattr(value.dtype, "kind", None) in ("f", "c"):
+            return kernels.zeros(value.shape, dtype=value.dtype, like=value)
+        return value
+
+    return replace(map_leaves(operator, vary), properties=frozenset())
+
+
+def _generator_directions(value, d):
+    if not isinstance(value, Operator):
+        direction = d.direction(value)
+        if direction is not None:
+            yield direction
+        return
+
+    if not any(d.direction(x) is not None for x in array_leaves(value)):
+        return
+
+    match value:
+        case TensorNetwork():
+            yield from _network_directions(value, d)
+        case Factored():
+            yield from _generator_directions(value.operator, d)
+        case Guarded():
+            for direction in _generator_directions(value.operator, d):
+                yield replace(value, operator=direction, properties=frozenset())
+        case Orthonormal():
+            yield Dense(d.direction(value.matrix), orientation=value.orientation)
+        case Triangular():
+            triangle = _direction_of_storage(value, d)
+            if value.unit:
+                # The stored diagonal was ignored, and the implicit unit is constant.
+                triangle = replace(triangle, matrix=triangle._triangle(), unit=False)
+            yield triangle
+        case Dense() | Diagonal() | Banded() | Circulant() | Toeplitz() | Sparse():
+            yield _direction_of_storage(value, d)
+        case Product() | Kronecker():
+            for i, part in enumerate(value.factors):
+                for direction in _generator_directions(part, d):
+                    factors = (*value.factors[:i], direction, *value.factors[i + 1 :])
+                    yield replace(value, factors=factors, properties=frozenset())
+        case Sum():
+            for weight, term in zip(value.weights, value.terms, strict=True):
+                stored = weight.value if isinstance(weight, PositiveScalar) else weight
+                dw = d.direction(stored)
+                if dw is not None:
+                    yield Sum((dw,), (term,))
+                for direction in _generator_directions(term, d):
+                    yield Sum((weight,), (direction,))
+        case _:
+            yield from _generator_column_directions(value, d)
+
+
+def _generator_column_directions(generator, d):
+    """Insert local action tangents one column at a time using rank-one factors."""
+    m, n = generator.shape
+    if not int(m):
+        return
+    dtype = entry_dtype(generator)
+
+    def apply_column(query):
+        return operator_variation(generator, query.operator, query.vector)
+
+    for i in range(int(n)):
+        index = kernels.constant(value=i, dtype="index")
+        column = kernels.one_hot(index, n=n, dtype=dtype)
+
+        delta = d(apply_column, at=Apply(operator=generator, vector=column))
+        change = Dense(kernels.reshape(delta, shape=(m, 1)))
+        yield change @ selection(slice(i, i + 1), int(n))
+
+
+def _sum_directions(terms, value):
+    terms = iter(terms)
+    first = next(terms, None)
+    if first is None:
+        return kernels.zeros(value.shape, dtype=value.dtype, like=value)
+    return reduce(add, terms, first)
+
+
+def _read_directional_contractions(query, value, d):
+    return _sum_directions(
+        (
+            kernels.reshape(_entries(term), shape=value.shape)
+            for term in _network_directions(query.operator, d)
+        ),
+        value,
+    )
+
+
+@tangent(
+    Contract,
+    where=_wire_query,
+    proof="Structax.Hypergraph.hole_vjp_trace_identity",
+    reference="ContinuousMultilinearMap.hasFDerivAt and ContinuousMultilinearMap.linearDeriv_apply",
+)
+def network_contract_tangent(query, value, d, *, original):
+    """Insert each direction in its generator or weight slot and sum by multilinearity."""
+    return _read_directional_contractions(original, value, d)
+
+
+@tangent(
+    DenseEntries,
+    where=_wire_query,
+    specializes=tangents.matrix_tangent,
+    proof="Structax.Hypergraph.hole_vjp_trace_identity",
+)
+def network_dense_entries_tangent(query, value, d, *, original):
+    """Read the directional contractions at the flattened matrix cut."""
+    return _read_directional_contractions(original, value, d)
+
+
+def _diagonal_direction(operator, row, col, length, *, main):
+    if not main or operator.outputs != operator.inputs:
+        indices = TensorSpace((Axis(int(length)),))
+        lhs = TensorNetwork.from_array(
+            selection(slice(int(row), int(row + length)), int(operator.shape[0])),
+            Signature(inputs=operator.outputs, outputs=indices),
+        )
+        rhs = TensorNetwork.from_array(
+            selection(slice(int(col), int(col + length)), int(operator.shape[1])),
+            Signature(inputs=operator.inputs, outputs=indices),
+        )
+        operator = lhs.compose(operator).compose(rhs.H)
+    return _diagonal_environment(operator)
+
+
+@tangent(
+    Trace,
+    where=lambda q: _wire_query(q) and not has_nested_action(q.operator),
+    specializes=tangents.trace_tangent,
+    proof="Structax.Derivatives.trace",
+)
+def network_trace_tangent(query, value, d, *, original):
+    """Close the matching row and column coordinates of each directional contraction."""
+    return _sum_directions(
+        (
+            _entries(
+                _diagonal_direction(term, 0, 0, term.shape[0], main=True).sum(),
+            )
+            for term in _network_directions(original.operator, d)
+        ),
+        value,
+    )
+
+
+@tangent(
+    Trace,
+    where=lambda q: _wire_query(q) and has_nested_action(q.operator),
+    specializes=tangents.nested_trace_tangent,
+    proof="Structax.Derivatives.nested_trace",
+)
+def network_nested_trace_tangent(query, value, d, *, original):
+    """Trace the composed variation of a network with nonlinear generators."""
+    return network_trace_tangent.body(query, value, d, original=original)
+
+
+@tangent(
+    DiagonalEntries,
+    where=_wire_query,
+    specializes=tangents.diagonal_tangent,
+    proof="Structax.Derivatives.diag",
+)
+def network_diagonal_tangent(query, value, d, *, original):
+    """Retain the open diagonal coordinates of each directional contraction."""
+    row, col, length = original.span()
+    if not int(length):
+        return kernels.zeros(value.shape, dtype=value.dtype, like=value)
+    return _sum_directions(
+        (
+            kernels.reshape(
+                _entries(
+                    _diagonal_direction(term, row, col, length, main=original.offset == 0),
+                ),
+                shape=value.shape,
+            )
+            for term in _network_directions(original.operator, d)
+        ),
+        value,
+    )
+
+
+@tangent(
+    Apply,
+    where=_wire_query,
+    specializes=tangents.apply_tangent,
+    proof="Structax.Derivatives.apply",
+)
+def network_apply_tangent(query, value, d, *, original):
+    """Compose the changed operator or right-hand side with the other primal operand."""
+    a, b = original.operator, original.vector
+    columns = _rhs_columns(original)
+    rhs = _rhs(b, a.inputs, columns)
+
+    def terms():
+        for term in _network_directions(a, d):
+            yield term.compose(rhs)
+        for db in _generator_directions(b, d):
+            yield a.compose(_rhs(db, a.inputs, columns))
+
+    return _sum_directions(
+        (kernels.reshape(_entries(term), shape=value.shape) for term in terms()), value
+    )
+
+
+@tangent(
+    QuadraticForm,
+    where=_wire_query,
+    specializes=tangents.quad_tangent,
+    proof="Structax.Derivatives.quad",
+)
+def network_quadratic_form_tangent(query, value, d, *, original):
+    """Vary the operator and both copies of the right-hand side in bᴴ A b."""
+    a, b = original.operator, original.vector
+    columns = _rhs_columns(original)
+    lhs = _rhs(b, a.outputs, columns)
+    rhs = _rhs(b, a.inputs, columns)
+
+    def terms():
+        for term in _network_directions(a, d):
+            yield lhs.H.compose(term).compose(rhs)
+        for db in _generator_directions(b, d):
+            yield _rhs(db, a.outputs, columns).H.compose(a).compose(rhs)
+            yield lhs.H.compose(a).compose(_rhs(db, a.inputs, columns))
+
+    return _sum_directions(
+        (
+            kernels.reshape(
+                _entries(_diagonal_direction(term, 0, 0, columns.size, main=True)),
+                shape=value.shape,
+            )
+            for term in terms()
+        ),
+        value,
+    )
+
+
+@tangent(
+    Norm,
+    where=lambda q: _wire_query(q) and q.ord == "fro",
+    specializes=norm_tangent,
+    proof="Structax.SelectionLowRank.frobenius_differential",
+)
+def network_norm_tangent(query, value, d, *, original):
+    """Pair the directional contraction with the normalized operator over its wires."""
+    a = original.operator
+    valid = require(value > 0)
+    normalized = a * (1 / kernels.where(value > 0, value, 1))
+    return guard(
+        _sum_directions(
+            (
+                kernels.real(_entries(_pair_networks(normalized, term)))
+                for term in _network_directions(a, d)
+            ),
+            value,
+        ),
+        valid,
+    )
+
+
+rules: tuple[Rule, ...] = (
+    contract_pullback,
+    network_matrix_pullback,
+    network_trace_pullback,
+    network_nested_trace_pullback,
+    network_diagonal_pullback,
+    network_apply_pullback,
+    network_quad_pullback,
+    network_frobenius_pullback,
+    network_contract_tangent,
+    network_dense_entries_tangent,
+    network_trace_tangent,
+    network_nested_trace_tangent,
+    network_diagonal_tangent,
+    network_apply_tangent,
+    network_quadratic_form_tangent,
+    network_norm_tangent,
+)

@@ -7,6 +7,10 @@ that is planned by the same search, extraction and assembly as any query. So the
 tangent of a solve reuses the plan's factors, or runs the same named iteration on the
 new right-hand side, and the backend differentiates only the regions of `directional`.
 
+Rules for multilinear maps can use `d.direction(value)` to read the tangent of a
+primal input directly. They use those directions to build ordinary queries for
+the terms of the product rule.
+
 A region of `directional` that would factor or iterate on a varied input is not
 admissible, and the tangent is then refused, as for a derivative. A tangent rule
 declared with `holds_forms=False` recomputes its forms, as `sample` does in reverse.
@@ -35,11 +39,27 @@ from .differential import (
     primal_query,
     varied_query,
 )
-from .goals import operand
+from .goals import answer_call, operand
 
 
 def _fresh(value):
     return Value(value.shape, value.dtype)
+
+
+class _InputDifferential:
+    """A directional derivative with access to the individual input directions."""
+
+    def __init__(self, differentiate, directions):
+        self._differentiate = differentiate
+        self._directions = directions
+
+    def __call__(self, function, *, at=None):
+        """Differentiate on the root query or on a subquery of its primal inputs."""
+        return self._differentiate(function, at)
+
+    def direction(self, value):
+        """Return the direction of a primal input, or None if the input is fixed."""
+        return self._directions.get(value)
 
 
 class Forward:
@@ -70,17 +90,18 @@ class Forward:
         )
 
     def _differential(self, goal, actuals, rule, directions):
-        points = tuple(dict.fromkeys(v for v in actuals if v in directions))
-        tangents = tuple(directions[v] for v in points)
+        def d(function, at):
+            subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
+            points = tuple(dict.fromkeys(v for v in slots if v in directions))
+            tangents = tuple(directions[v] for v in points)
 
-        def d(function):
             def region(*params):
                 target = current()
                 moving = dict(zip(points, params, strict=True))
-                args = tuple(moving.get(v, v) for v in actuals)
+                args = tuple(moving.get(v, v) for v in slots)
                 trace = self._builder(params)
                 with trace:
-                    query = varied_query(goal, args)
+                    query = varied_query(subject, args)
                     query = linearize_nested_singular_maps(
                         query, dict(zip(params, points, strict=True))
                     )
@@ -91,7 +112,7 @@ class Forward:
                     if not rule.holds_forms and operand(q, self.backend.name) == operand(
                         query, self.backend.name
                     ):
-                        result, allowed = self.saved.recompute(target, goal, args)
+                        result, allowed = self.saved.recompute(target, subject, args)
                         bound.update(zip(components(out), components(result), strict=True))
                         recomputed.update(allowed)
                     else:
@@ -119,7 +140,7 @@ class Forward:
             value = region()
             return guard(kernels.zeros(value.shape, dtype=value.dtype), *value.guards)
 
-        return d
+        return _InputDifferential(d, directions)
 
     @cached_property
     def program(self):
