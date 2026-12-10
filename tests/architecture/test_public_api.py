@@ -973,11 +973,15 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 
 def test_no_submodule_shares_a_name_with_its_package_attribute():
     optional = {
+        "structax.api._torch": "torch",
         "structax.backends.torch": "torch",
         "structax.backends.torch_banded": "torch",
+        "structax.backends.torch_lapack": "torch",
+        "structax.backends.torch_loops": "torch",
         "structax.interop.equinox": "equinox",
         "structax.interop.flax": "flax",
         "structax.interop.lineax": "lineax",
+        "structax.interop.torch": "torch",
     }
     for item in pkgutil.walk_packages(stx.__path__, "structax."):
         owner, name = item.name.rsplit(".", 1)
